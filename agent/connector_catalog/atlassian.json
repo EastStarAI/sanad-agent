@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "atlassian",
+  "name": "Atlassian",
+  "description": "Jira issues and Confluence pages via Atlassian's hosted remote MCP.",
+  "category": "project_management",
+  "rank": 3,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.atlassian.com/v1/mcp/authv2"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about Jira issues or Confluence pages to see which tools this connection exposes.",
+  "source": "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/"
+}

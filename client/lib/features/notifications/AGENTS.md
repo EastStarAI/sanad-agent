@@ -16,9 +16,11 @@ This contract applies to `client/lib/features/notifications/`.
   and the Client presents it.
 - Mobile delivery is a wake-up only. The hosted relay resolves a target to device
   tokens; the Client owns the token lifecycle and the foreground decision. No
-  provider credential, provider SDK, or provider configuration is part of the
-  public dependency graph, and the token never reaches the Agent, a log line, or
-  workspace state.
+  provider credential or `google-services.json` is committed in the public
+  repository (Android compiles `firebase-messaging` and applies
+  `com.google.gms.google-services` only when `google-services.json` exists;
+  without it Firebase stays uninitialized and no device registers), and the token
+  never reaches the Agent, a log line, or workspace state.
 - Web delivery adds a browser wake-up, never a decision. A visible tab receives
   the envelope and decides with the same display policy; with no visible tab the
   owned worker renders the Agent's already-redacted copy from the payload alone.
@@ -46,14 +48,16 @@ This contract applies to `client/lib/features/notifications/`.
   surface.
 
 ## Mobile Delivery Ownership
-- `MobilePushMessage` rebuilds the canonical envelope from the provider payload so
+- `MobilePushMessage` reads only the canonical `sanad_envelope` JSON (§7.11) so
   `NotificationPayload.fromEvent` remains the only parser on every transport; a
-  second parser is a drift risk and is not allowed.
+  second parser or flat-key fallback is not allowed.
 - `MobilePushTransport` is the only push platform boundary. It carries messages,
   interactions, and the device token, and it decides nothing. A build with no
   provider resolves a total no-op.
 - `MobilePushTokenRegistrar` owns the token lifecycle: register after
-  authentication, refresh on rotation, re-register on reconnect, and withdraw on
+  authentication, refresh on rotation, re-register on reconnect (an unchanged
+  acknowledged token is announced again, because the relay resolves the account
+  from the authenticated socket), and withdraw on
   logout, session revocation, and account deletion. A withdrawal is durable: it
   is recorded before it is sent and flushed on the next authenticated connection
   ahead of any registration, because the account lifecycle tears the cloud socket
@@ -69,8 +73,27 @@ This contract applies to `client/lib/features/notifications/`.
 - `MobilePushService` adds sequencing only: an arrival goes through the existing
   display pipeline (so preferences, permission, collapse, quiet window, and
   `event_id` dedupe against the socket copy apply unchanged), and an interaction
-  goes through the existing action router. A terminated Client renders from the
-  payload alone and answers nothing until the replayed ask state arrives.
+  requires an authenticated session and goes through the existing action router.
+  A terminated Client renders from the payload alone and answers nothing until
+  the replayed ask state arrives. On both phones, the interaction path waits on
+  `GatewayConnectionCubit` bootstrap readiness and uses its fresh device
+  snapshot, matches the payload's explicit `device_id` against exactly one
+  inventory row (no hardware-identifier fallback; no match opens only the app),
+  verifies session membership strictly against that origin device (refreshing
+  via `ConversationRepository.refreshSessions` on a cache miss), rechecks
+  account/session generation and expiry, and runs drained and live taps through
+  one serial lane so acknowledgement order equals tap order; the pending
+  snapshot reserves that lane first, so a live tap arriving while it is read is
+  handled after the drained taps, and each tap keeps the account generation,
+  origin device, and request id it arrived with. Android launcher
+  intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
+  is present (keeping local-only intents unchanged), pass only `sanad_envelope`
+  with `action_id = "open"` (ignored when Firebase is unconfigured), and hold
+  unhandled taps in a bounded in-process FIFO until the active engine
+  acknowledges each `tap_id` after handling. iOS holds one bounded FIFO in
+  `SanadPushCore`: sink, drain, and acknowledgement belong to the active engine
+  binding, and a superseded engine's calls are ignored. Legacy local, desktop,
+  and web paths keep `NotificationSessionOpener` unchanged.
 
 ## Presentation and Platform
 - `NotificationPlatformAdapter` is the only platform boundary. The native
@@ -80,11 +103,21 @@ This contract applies to `client/lib/features/notifications/`.
   transport.
 - Android channel importance is fixed at creation, so the adapter creates every
   channel at high importance at initialization and never recreates one lower.
+  Android posts and cancels local notifications by their numeric `request.id`
+  without a tray tag or shared id `0`, because `flutter_local_notifications`
+  keys tap/action `PendingIntent`s by numeric id.
 - iOS fixes a notification's buttons in the registered category, so the categories
-  are registered at initialization with the payload contract's action set.
-- The iOS foreground hook is a notification-center delegate that answers per
-  event from the mirrored visible session and preserves the previously installed
-  chain. A globally silent foreground is rejected.
+  are registered at initialization with the payload contract's action set. Every
+  iOS approval action requires the phone to be unlocked
+  (`DarwinNotificationActionOption.authenticationRequired`); the plain tap does
+  not, because it only opens the app.
+- The iOS foreground hook is a notification-center delegate installed at launch,
+  before the engine exists, that answers per event from the mirrored visible
+  session and preserves the previously installed chain. Each system handler is
+  owned by the first delegate that responds to it, even when that delegate
+  answers later; the bridge completes it itself only when nobody responds, so it
+  never answers early with an empty result. A globally silent foreground is
+  rejected.
 - A permission read is ordered after platform initialization, and the first one
   is published before any display path decides. Every adapter builds the objects
   it answers a read with inside `initialize`, so `NotificationService.start()`

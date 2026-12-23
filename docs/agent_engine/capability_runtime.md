@@ -124,9 +124,29 @@ catalog is name sorted, so identical input always produces byte-identical output
 The model is told what exists before it searches. `tool_search`'s description
 carries a listing of the deferred tools — name sorted, bounded at forty entries
 and 1,200 characters with one `+N more` marker — so a deferred tool is never
-undiscoverable while the payload stays bounded. The listing is read when the
-bridge registers, after the turn's connector specs, so it names exactly what
-that turn withheld.
+undiscoverable while the payload stays bounded. The listing is projected from
+the registry's current deferred set whenever the bridge spec is read, so it names
+exactly what that turn withheld regardless of when its bridge registered.
+
+A connector that is removed or disabled stops naming its tools on the next turn.
+The registry never unregisters a live tool, so `McpRuntimeManager.listToolSpecs`
+— the same per-turn answer the turn registers connector tools from — is recorded
+as that turn's connector offering, and the deferred listing, the search index,
+`tool_describe`, `tool_call`, and call resolution all stop serving a connector
+tool outside it. A call to a withdrawn or disabled connector tool fails closed
+with a typed `permission_denied` refusal naming the tool and connector, never
+`not_found` — whether the turn registered it before narrowing or withheld it
+before registration — and refusing opens no connector connection. Ordinary
+unknown names still answer `not_found`, and a plugin tool is never withdrawn
+because no runtime manager owns it.
+
+The payload array has one order, and the projection owns it rather than
+registration: `payloadTools` returns names ascending with the three bridges
+closing the array, and the deferred listing in `tool_search` is derived from the
+current deferred set rather than a registration snapshot. The same tool set
+therefore transmits the same bytes after a restart, after a shuffled assembly
+order, and after a connector joins the session. That is what keeps a provider's
+cached request prefix valid across those events.
 
 A model that emits a deferred tool's own name is routed through `tool_call`
 instead of failing lookup: the executor resolves every call through the registry
@@ -146,6 +166,43 @@ answered to `tool_call` would receive the arguments of every deferred call. The
 two lookups are parallel safe; `tool_call` is not, because the wrapped tool's own
 concurrency is unknown. A bridge call is restart-replay safe only when the
 wrapped tool is, which the executor takes from the model-emitted target name.
+
+## Tool Groups
+
+A device and each of its workspaces can switch a whole tool family off. The Agent
+declares ten agent-owned groups (`files`, `shell`, `web_search`, `computer_use`,
+`planning_memory`, `skills`, `interaction_secrets`, `host_platform`, `discovery`,
+`other`) and derives membership from the live tool specification, never from a
+Client-side list. The same versioned `tool_groups` block is stored twice: the
+global baseline in the Agent Home's settings, and one workspace's narrowing in
+its settings document. Effective state is the baseline narrowed by the
+workspace, so a workspace can only take capability away.
+
+`LocalRuntimeCatalog` returns only allowed tools, and `ToolsRegistry` plus
+`ToolExecutionCoordinator` refuse a blocked name, so a group that is off reaches
+neither the model-facing payload nor execution. Skill loading and connector
+execution are enforced at their own owners as well. Connectors keep their own
+per-server `enabled` and `disabledTools` state; the tool documents only add a
+narrowing and never rewrite connector configuration. That narrowing is
+two-level: a connector can be switched off whole, and one of its tools can be
+switched off inside it, in either scope. `McpRuntimeManager.executeTool` is the
+executor boundary for both, refusing a narrowed connector tool before it opens
+or reuses a connection and naming the tool and connector in the denial.
+[Workspace Tool Control](../technical/tool_groups.md) owns the design,
+protocol, and surface rules.
+
+The policy and the deferred path compose in one direction. A tool whose group is
+switched off is withheld from the payload *and* absent from the deferred set, so
+the deferred path can narrow what the model sees but never resurrect what was
+disabled: `tool_search` does not list it, `tool_describe` and `tool_call` refuse
+it with the same named permission denial the executor reports, and a call by its
+own name is refused by policy instead of being wrapped for the bridge. A
+disabled connector tool follows the same rule even when the turn withheld it
+before registration: `tool_search` withholds it, `tool_describe`, `tool_call`,
+and the direct-call rejection refuse it with named `permission_denied`, never
+`not_found`, and the refusal makes zero connector calls. Switching a group or
+connector tool off therefore stays effective whether the model reaches the tool
+directly or through discovery.
 
 ## Tool Output Budgets
 
@@ -186,10 +243,14 @@ emitted.
 ## MCP and Skills
 
 MCP settings merge user and workspace scopes. Enabled stdio, SSE, and
-streamable-HTTP servers use persistent managed sessions with configuration
-fingerprints for tool-spec caching and reconnect/retry after connection loss.
-The daemon remains the source of truth for snapshots and mutations exposed to
-clients.
+streamable-HTTP servers use persistent managed sessions with per-connector
+configuration fingerprints for tool-spec caching and reconnect/retry after
+connection loss. The turn catalog and the workspace MCP coordinator share one
+runtime manager: removing or revoking one connector invalidates only its cached
+offering, and a stale pooled connection is reconnected once before that
+connector is omitted, so every other connected connector stays in the deferred
+catalog for new sessions without a daemon restart. The daemon remains the
+source of truth for snapshots and mutations exposed to clients.
 
 MCP configuration management is local-only while the remote-management
 security review remains open. The cloud adapter rejects remote list, inspect,

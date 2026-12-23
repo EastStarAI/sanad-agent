@@ -111,6 +111,10 @@ class MobilePushTokenRegistrar {
 
   bool _authenticated = false;
   bool _disposed = false;
+
+  /// Set by a reconnect, so the next pass announces the token even when this
+  /// process already saw it acknowledged.
+  bool _announceAgain = false;
   Future<void>? _flight;
   bool _queued = false;
   StreamSubscription<MobilePushToken>? _rotationSubscription;
@@ -219,6 +223,10 @@ class MobilePushTokenRegistrar {
 
   Future<void> _onReadinessChanged(bool ready) async {
     if (!ready || _disposed || !_authenticated) return;
+    // The relay resolves the account from the authenticated socket, so an
+    // acknowledgement from the previous connection is no evidence that the
+    // reconnected one still holds the binding: announce the token again.
+    if (_state == MobilePushRegistrationState.registered) _announceAgain = true;
     await _requestReconcile();
   }
 
@@ -246,7 +254,11 @@ class MobilePushTokenRegistrar {
     // finds `_state == registered` and returns. A non-null `_token` is never older
     // than the snapshot, so this is the token to announce.
     final token = _token ?? snapshot;
-    if (_state == MobilePushRegistrationState.registered && _acknowledged == token) {
+    final announceAgain = _announceAgain;
+    _announceAgain = false;
+    if (!announceAgain &&
+        _state == MobilePushRegistrationState.registered &&
+        _acknowledged == token) {
       return;
     }
     if (owed == null || owed.contains(token)) {

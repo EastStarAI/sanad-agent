@@ -37,6 +37,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/sidebar
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_search_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/home/presentation/widgets/history_transition_overlay.dart';
@@ -614,7 +615,8 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       sessionId: selectedSession?.id,
     );
 
-    return BlocListener<SessionCubit, SessionState>(
+    return ConversationSearchShortcut(
+      child: BlocListener<SessionCubit, SessionState>(
       listenWhen: (previous, current) {
         final previousSession = previous.selectedSession;
         final currentSession = current.selectedSession;
@@ -683,6 +685,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                 // suppressed because the drawer is Home's.
                 final workspace = ConversationWorkspaceLayout(
                   showSidebar: isDesktop,
+                  onSearch: () => unawaited(openConversationSearchShortcut(context)),
                   rightPanelController: _rightPanelController,
                   rightPanelTabRegistry: _rightPanelTabRegistry,
                   child:
@@ -719,6 +722,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
           },
         ),
       ), // end BlocListener<DeviceCubit>
+      ), // end ConversationSearchShortcut
     );
   }
 }

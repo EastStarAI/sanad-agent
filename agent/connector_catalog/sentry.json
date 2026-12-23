@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "sentry",
+  "name": "Sentry",
+  "description": "Issues, stack traces, and error context from Sentry.",
+  "category": "observability",
+  "rank": 23,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.sentry.dev/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about Sentry issues, stack traces, or error context to see which tools this connection exposes.",
+  "source": "https://docs.sentry.io/product/sentry-mcp/"
+}

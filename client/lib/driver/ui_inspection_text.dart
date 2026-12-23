@@ -143,3 +143,42 @@ String? allInspectableDescendantText(
   visit(root);
   return parts.isEmpty ? null : parts.join('\n');
 }
+
+/// Extracts hint and non-obscured controller text from a `TextField` or `TextFormField`.
+({String? text, String? hint}) inspectableTextFieldDetails(Element element) {
+  final widget = element.widget;
+  String? hint;
+  String? text;
+  bool obscured = false;
+  if (widget is TextField) {
+    hint = widget.decoration?.hintText;
+    obscured = widget.obscureText;
+    if (!obscured) text = widget.controller?.text;
+  }
+  void visit(Element child) {
+    final childWidget = child.widget;
+    if (childWidget is TextField) {
+      hint ??= childWidget.decoration?.hintText;
+      if (childWidget.obscureText) {
+        obscured = true;
+        text = null;
+        return;
+      }
+      text ??= childWidget.controller?.text;
+    } else if (childWidget is EditableText) {
+      if (childWidget.obscureText) {
+        obscured = true;
+        text = null;
+        return;
+      }
+      text ??= childWidget.controller.text;
+      return;
+    }
+    child.visitChildren(visit);
+  }
+
+  if (!obscured && (text == null || hint == null)) {
+    element.visitChildren(visit);
+  }
+  return (text: obscured ? null : text, hint: hint);
+}

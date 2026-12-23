@@ -62,6 +62,8 @@ const Set<String> clientCliRelayLongValueOptions = {
   'comment',
   'cursor',
   'decision',
+  'elicitation-action',
+  'elicitation-content',
   'execution-root',
   'expected-version',
   'file',

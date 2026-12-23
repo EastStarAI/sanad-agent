@@ -42,6 +42,7 @@ import 'package:sanad_agent/evolution/db/user_secret_metadata_repository.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
@@ -70,6 +71,8 @@ import 'handlers/computer_use_command_handler.dart';
 import 'handlers/mcp_command_handler.dart';
 import 'handlers/remote_cli_command_handler.dart';
 import 'handlers/support/agent_event_envelope.dart' as canonical_envelope;
+import 'handlers/capability_command_handler.dart';
+import 'handlers/tool_groups_command_handler.dart';
 import 'handlers/workspace_command_handler.dart';
 import 'protocol/canonical_command_translator.dart';
 import 'protocol/canonical_events.dart';
@@ -89,6 +92,7 @@ class SanadProtocolBridge {
   McpCommandHandler? __mcpHandler;
   CapabilityDiscoveryCommandHandler? __capabilityDiscoveryHandler;
   ComputerUseCommandHandler? __computerUseHandler;
+  CapabilityCommandHandler? __capabilityCommandHandler;
   SessionRecoveryCommandHandler? __recoveryHandler;
   SessionTurnReplayCommandHandler? __turnReplayHandler;
   AttachmentAdmissionCommandHandler? __attachmentAdmissionHandler;
@@ -165,6 +169,9 @@ class SanadProtocolBridge {
         searchExecutor: getIt.isRegistered<SessionSearchExecutor>()
             ? getIt<SessionSearchExecutor>()
             : null,
+        runtimeBridge: getIt.isRegistered<PlatformRuntimeBridge>()
+            ? getIt<PlatformRuntimeBridge>()
+            : null,
         usageService: getIt.isRegistered<ProviderUsageService>()
             ? getIt<ProviderUsageService>()
             : null,
@@ -200,6 +207,9 @@ class SanadProtocolBridge {
         usageService: getIt.isRegistered<ProviderUsageService>()
             ? getIt<ProviderUsageService>()
             : null,
+        runtimeBridge: getIt.isRegistered<PlatformRuntimeBridge>()
+            ? getIt<PlatformRuntimeBridge>()
+            : null,
         bridge: this,
       );
 
@@ -226,6 +236,17 @@ class SanadProtocolBridge {
   CapabilityDiscoveryCommandHandler get _capabilityDiscoveryHandler =>
       __capabilityDiscoveryHandler ??= CapabilityDiscoveryCommandHandler(
         runtimeService: getIt<LocalWorkspaceRuntimeService>(),
+      );
+
+  CapabilityCommandHandler get _capabilityCommandHandler =>
+      __capabilityCommandHandler ??= CapabilityCommandHandler(
+        mcpHandler: () => _mcpHandler,
+        toolGroupsHandler: () => ToolGroupsCommandHandler(
+          runtimeService: getIt<LocalWorkspaceRuntimeService>(),
+          resolveWorkspacePolicy: getIt.isRegistered<WorkspacePolicyStore>()
+              ? getIt<WorkspacePolicyStore>().resolveForRoot
+              : null,
+        ),
       );
 
   ComputerUseCommandHandler get _computerUseHandler =>
@@ -478,6 +499,13 @@ class SanadProtocolBridge {
     CanonicalEvent event,
     Future<void> Function(Map<String, dynamic> envelope) emitEnvelope,
   ) async {
+    final capabilityEnvelope = await _capabilityCommandHandler.buildEnvelope(
+      event,
+    );
+    if (capabilityEnvelope != null) {
+      await emitEnvelope(capabilityEnvelope);
+      return;
+    }
     switch (event.type) {
       case 'attachment.admit':
         final handler = _attachmentAdmissionHandler;
@@ -547,51 +575,19 @@ class SanadProtocolBridge {
         }
         return;
       case CanonicalEventTypes.listWorkspaces:
-        await emitEnvelope(
-          await _workspaceHandler.buildWorkspacesEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.createWorkspace:
-        await emitEnvelope(
-          await _workspaceHandler.buildCreateWorkspaceEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.renameWorkspace:
-        await emitEnvelope(
-          await _workspaceHandler.buildRenameWorkspaceEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.removeWorkspace:
-        await emitEnvelope(
-          await _workspaceHandler.buildRemoveWorkspaceEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.relocateWorkspace:
-        await emitEnvelope(
-          await _workspaceHandler.buildRelocateWorkspaceEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.browseWorkspaceTree:
-        await emitEnvelope(
-          await _workspaceHandler.buildWorkspaceTreeEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.readWorkspaceFile:
-        await emitEnvelope(await _workspaceHandler.buildReadWorkspaceFileEnvelope(event));
-        return;
       case CanonicalEventTypes.createFolder:
-        await emitEnvelope(
-          await _workspaceHandler.buildCreateFolderEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.renameFolder:
-        await emitEnvelope(
-          await _workspaceHandler.buildRenameFolderEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.deleteFolder:
+      case CanonicalEventTypes.workspaceGetPolicy:
+      case CanonicalEventTypes.workspaceSetPermissionMode:
         await emitEnvelope(
-          await _workspaceHandler.buildDeleteFolderEnvelope(event),
+          await _workspaceHandler.buildEnvelope(event, emitEnvelope),
         );
         return;
       case CanonicalEventTypes.listMcpServers:
@@ -797,19 +793,6 @@ class SanadProtocolBridge {
         );
         await emitEnvelope(
           await _providerHandler.buildCapabilitiesChangedEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.workspaceGetPolicy:
-        await emitEnvelope(
-          await _workspaceHandler.buildWorkspaceGetPolicyEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.workspaceSetPermissionMode:
-        await emitEnvelope(
-          await _workspaceHandler.buildWorkspaceSetPermissionModeEnvelope(
-            event,
-            emitEnvelope,
-          ),
         );
         return;
       case CanonicalEventTypes.providerTemplatesList:

@@ -45,6 +45,11 @@ class ConversationWorkspaceLayout extends StatefulWidget {
   final RightPanelController? rightPanelController;
   final RightPanelTabRegistry? rightPanelTabRegistry;
 
+  /// Opens the conversation search. The workspace handler owns the desktop
+  /// shortcut, so the page that can act on it passes the action down instead
+  /// of letting the handler swallow Ctrl+F with no listener.
+  final VoidCallback? onSearch;
+
   const ConversationWorkspaceLayout({
     super.key,
     required this.child,
@@ -53,6 +58,7 @@ class ConversationWorkspaceLayout extends StatefulWidget {
     this.sidebarPreferences,
     this.rightPanelController,
     this.rightPanelTabRegistry,
+    this.onSearch,
   });
 
   @override
@@ -364,6 +370,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
     return WorkspaceShortcutHandler(
       historyController: historyController,
       onToggleSidebar: togglePin,
+      onSearch: widget.onSearch,
       onNavigate: (destination) => navigate(destination, 'shortcut'),
       child: Stack(
         children: [

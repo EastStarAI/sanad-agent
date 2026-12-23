@@ -81,6 +81,7 @@ const Set<String> _uiDriverValueFlags = {
   '-u',
   '--file',
   '-f',
+  '--var',
   '--json-steps',
   '--report-file',
   '--name',

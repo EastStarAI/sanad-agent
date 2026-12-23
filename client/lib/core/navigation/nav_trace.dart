@@ -30,6 +30,7 @@ String destTrace(ConversationDestination? dest) {
     ConversationDestinationKind.session => 'session',
     ConversationDestinationKind.newConversation => 'new',
     ConversationDestinationKind.conversationsList => 'list',
+    ConversationDestinationKind.capabilities => 'capabilities',
   };
   final workspace = dest.workspaceId == null || dest.workspaceId!.isEmpty
       ? ''

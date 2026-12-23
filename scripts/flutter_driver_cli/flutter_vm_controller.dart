@@ -51,6 +51,14 @@ String _rpcErrorMessage(Object? error) {
   return error?.toString() ?? 'Unknown VM service error';
 }
 
+/// Only the absence marker from a result payload, never other details.
+Map<String, dynamic>? _absentOnly(Map<String, dynamic>? payload) =>
+    payload?['target_absent'] == true ? const {'target_absent': true} : null;
+
+/// The absence marker carried by a selector-miss error, when the Client set it.
+Map<String, dynamic>? _targetAbsentData(Object? error) =>
+    error is _DriverException ? _absentOnly(error.payload) : null;
+
 /// One inspected widget tree plus its change-detection signature.
 class UiTreeCapture {
   const UiTreeCapture(this.elements, this.signature, {this.settled = true});
@@ -545,10 +553,13 @@ class FlutterVmController {
       // whatever is painted above the target. Reporting `no_observable_change`
       // here is what made an obscured composer read as an inert button.
       final blockerKey = res['blocker_key'];
+      final blockerPage = res['blocker_page'];
       final blocker = res['blocker'];
       final blockerType = blocker is Map ? blocker['type'] : null;
       final blockerLabel = blockerKey is String
-          ? 'by $blockerKey'
+          ? (blockerPage is String ? 'by $blockerKey (on $blockerPage)' : 'by $blockerKey')
+          : blockerPage is String
+          ? 'by $blockerPage'
           : blockerType is String
           ? 'by $blockerType'
           : 'by a widget above it';
@@ -576,6 +587,7 @@ class FlutterVmController {
         action: 'tap',
         message:
             'Failed to tap $targetDesc$withinDesc: ${extensionError == null ? "extension returned no result" : _conciseError(extensionError)}',
+        data: _targetAbsentData(extensionError),
         duration: stopwatch.elapsed,
         targetKey: key,
         verification: UiVerification.none,
@@ -769,6 +781,7 @@ class FlutterVmController {
         action: 'hover',
         message:
             'Failed to hover $targetDesc$withinDesc: ${_conciseError(enterError)}',
+        data: _targetAbsentData(enterError),
         duration: stopwatch.elapsed,
         targetKey: key,
         verification: UiVerification.none,
@@ -990,6 +1003,7 @@ class FlutterVmController {
           success: false,
           action: 'enter_text',
           message: 'Failed to focus $key: ${focusResult.message}',
+          data: _absentOnly(focusResult.data),
           duration: stopwatch.elapsed,
           targetKey: key,
           verification: UiVerification.none,
@@ -1011,6 +1025,7 @@ class FlutterVmController {
     }
 
     Object? extensionError;
+    bool? controllerMatched;
     try {
       final isolateId = await _discoverIsolateId('ext.sanad_client.enter_text');
       final response = await _callRpc('ext.sanad_client.enter_text', {
@@ -1022,6 +1037,8 @@ class FlutterVmController {
         extensionError = const _DriverException(
           'extension returned no result',
         );
+      } else if (response?['controller_matched'] is bool) {
+        controllerMatched = response!['controller_matched'] as bool;
       }
     } catch (error) {
       extensionError = error;
@@ -1034,6 +1051,7 @@ class FlutterVmController {
         action: 'enter_text',
         message:
             'Failed entering text${key == null ? '' : ' into $key'}: ${_conciseError(extensionError)}',
+        data: _targetAbsentData(extensionError),
         duration: stopwatch.elapsed,
         targetKey: key,
         verification: UiVerification.none,
@@ -1058,6 +1076,34 @@ class FlutterVmController {
         duration: stopwatch.elapsed,
         targetKey: key,
         // --no-verify: the entry was dispatched without an observation.
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+
+    if (controllerMatched == true) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: true,
+        action: 'enter_text',
+        message: message,
+        duration: stopwatch.elapsed,
+        targetKey: key,
+        verification: UiVerification.text,
+        generation: _nextGeneration(),
+      );
+    }
+
+    if (controllerMatched == false) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'enter_text',
+        message:
+            'enter-text reported success but the controller text did not match '
+            'the entered value on ${key ?? 'the focused field'}.',
+        duration: stopwatch.elapsed,
+        targetKey: key,
         verification: UiVerification.none,
         generation: _nextGeneration(),
       );
@@ -1432,6 +1478,7 @@ class FlutterVmController {
         success: false,
         action: 'scroll',
         message: 'Scroll failed: ${_conciseError(error)}',
+        data: _targetAbsentData(error),
         duration: stopwatch.elapsed,
         targetKey: key,
         verification: UiVerification.none,
@@ -1535,6 +1582,7 @@ class FlutterVmController {
         message:
             '$offstageTargetGuidance: $targetKey could not be scrolled into view '
             '(${_conciseError(error)}).',
+        data: _targetAbsentData(error),
         duration: stopwatch.elapsed,
         targetKey: targetKey,
         verification: UiVerification.none,
@@ -1805,7 +1853,9 @@ class FlutterVmController {
           ? stepTimeout
           : defaultVerifyTimeout;
 
-      switch (step.action.toLowerCase()) {
+      final action = step.action.toLowerCase();
+
+      switch (action) {
         case 'tap':
           final res = await tap(
             key: step.key,
@@ -1880,7 +1930,28 @@ class FlutterVmController {
             timeout: stepTimeout,
             noWait: step.noWait,
           );
-          results.add(res);
+          if (step.optional &&
+              !step.absent &&
+              step.type == null &&
+              (step.key != null || step.text != null) &&
+              !res.success &&
+              res.data?.containsKey('probes') == true) {
+            results.add(
+              DriverActionResult(
+                success: true,
+                skipped: true,
+                action: 'wait_for',
+                message: 'Skipped optional wait_for: ${res.message}',
+                data: res.data,
+                duration: res.duration,
+                targetKey: step.key,
+                verification: UiVerification.none,
+                generation: res.generation,
+              ),
+            );
+          } else {
+            results.add(res);
+          }
           break;
 
         case 'sleep':
@@ -1975,12 +2046,52 @@ class FlutterVmController {
           );
       }
 
+      if (step.optional &&
+          results.isNotEmpty &&
+          !results.last.success &&
+          results.last.data?['target_absent'] == true) {
+        final failed = results.removeLast();
+        final targetDesc = step.key ?? step.text ?? step.type ?? 'target';
+        results.add(
+          DriverActionResult(
+            success: true,
+            skipped: true,
+            action: action,
+            message: 'Skipped optional $action: $targetDesc is absent',
+            data: failed.data,
+            duration: failed.duration,
+            targetKey: failed.targetKey,
+            verification: UiVerification.none,
+            generation: failed.generation,
+          ),
+        );
+      }
+
       onProgress?.call(List.unmodifiable(results));
 
       if (results.isNotEmpty &&
           !results.last.success &&
           !step.continueOnError) {
         break;
+      }
+
+      // Settle bounds after a step that changed the page before the next step runs.
+      if (results.isNotEmpty &&
+          results.last.success &&
+          !results.last.skipped &&
+          i + 1 < steps.length) {
+        final next = steps[i + 1];
+        final nextAction = next.action.toLowerCase();
+        final nextSkipsSettle =
+            nextAction == 'sleep' ||
+            nextAction == 'delay' ||
+            (nextAction == 'snapshot' && next.fresh);
+        final changedPage =
+            (action == 'tap' && results.last.verified) ||
+            (action == 'wait_for' && !step.absent && !step.noWait);
+        if (changedPage && !nextSkipsSettle) {
+          await captureSettledTree(timeout: stepVerifyTimeout);
+        }
       }
     }
 

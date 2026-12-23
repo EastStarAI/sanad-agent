@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:sanad_agent/capabilities/mcp/catalog/connector_catalog_entry.dart';
+import 'package:sanad_agent/capabilities/mcp/tool_selection.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/auth/device_authorization_client.dart';
 import 'package:sanad_agent/core/config.dart';
@@ -357,6 +359,32 @@ class TrackingWorkspaceRuntimeService extends LocalWorkspaceRuntimeService {
   }) async {
     calls.add(CanonicalEventTypes.inspectMcpServer);
     return const {};
+  }
+
+  @override
+  Future<Map<String, dynamic>> listConnectorCatalog({String? workspaceId}) async {
+    calls.add(CanonicalEventTypes.listConnectorCatalog);
+    return const {'entries': <Map<String, dynamic>>[], 'catalog_size': 0};
+  }
+
+  @override
+  Future<ConnectorConnectOutcome> connectConnector({
+    required String entryId,
+    required String scope,
+    String? workspaceId,
+    String? clientId,
+    String? clientSecret,
+  }) async {
+    calls.add(CanonicalEventTypes.connectConnector);
+    return ConnectorConnectOutcome(
+      entryId: entryId,
+      connectionState: ConnectorConnectionState.connected,
+      authorization: ConnectorAuthorizationKind.none,
+      toolSelection: McpToolSelection.all,
+      selectionSource: ConnectorSelectionSource.all,
+      config: const {},
+      snapshot: const {},
+    );
   }
 }
 
@@ -1030,6 +1058,63 @@ void main() {
         expect(saved['event'], CanonicalEventTypes.mcpServerSaved);
       },
     );
+
+    test('dispatches list_connector_catalog without a confirmation ticket', () async {
+      await socket.trigger('execute_command', {
+        'command': CanonicalEventTypes.listConnectorCatalog,
+        'device_id': 'test-device-id',
+        'payload': {'request_id': 'req-catalog', 'session_id': 'sess-123'},
+      });
+
+      expect(workspaceRuntime.calls, [CanonicalEventTypes.listConnectorCatalog]);
+      expect(runtimeBridge.registeredSessionCount, 0);
+      final data = socket.emittedEvents.single['data'] as Map<String, dynamic>;
+      expect(data['event'], CanonicalEventTypes.connectorCatalogList);
+      expect((data['payload'] as Map)['request_id'], 'req-catalog');
+    });
+
+    test('connector connect needs the reviewed ticket on cloud', () async {
+      await socket.trigger('execute_command', {
+        'command': CanonicalEventTypes.connectConnector,
+        'device_id': 'test-device-id',
+        'payload': {
+          'request_id': 'req-connect-preview',
+          'session_id': 'sess-123',
+          'entry_id': 'deepwiki',
+          'scope': 'global',
+        },
+      });
+
+      expect(workspaceRuntime.calls, isEmpty);
+      final preview = socket.emittedEvents.single['data'] as Map<String, dynamic>;
+      expect(preview['event'], CanonicalEventTypes.mcpServerSavePreview);
+      final previewPayload = preview['payload'] as Map<String, dynamic>;
+      expect(previewPayload['operation'], CanonicalEventTypes.connectConnector);
+      final token = previewPayload['confirmation_token']?.toString() ?? '';
+      final fingerprint =
+          previewPayload['confirmation_fingerprint']?.toString() ?? '';
+      expect(token, isNotEmpty);
+      expect(fingerprint, isNotEmpty);
+
+      socket.emittedEvents.clear();
+      await socket.trigger('execute_command', {
+        'command': CanonicalEventTypes.connectConnector,
+        'device_id': 'test-device-id',
+        'payload': {
+          'request_id': 'req-connect-confirm',
+          'session_id': 'sess-123',
+          'entry_id': 'deepwiki',
+          'scope': 'global',
+          'confirmation_token': token,
+          'confirmation_fingerprint': fingerprint,
+        },
+      });
+
+      expect(workspaceRuntime.calls, [CanonicalEventTypes.connectConnector]);
+      final connected =
+          socket.emittedEvents.single['data'] as Map<String, dynamic>;
+      expect(connected['event'], CanonicalEventTypes.connectorConnected);
+    });
 
     test(
       'still rejects replace_mcp_config before session or MCP runtime access',

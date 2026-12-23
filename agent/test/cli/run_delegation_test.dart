@@ -97,12 +97,17 @@ class MockDelegationTurnClient extends CliTurnClientBase {
     String? decision,
     String? answer,
     String? comment,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
     String? sessionId,
   }) async {
     permissionResponses.add({
       'requestId': requestId,
       'allowed': allowed,
+      'scope': scope,
       'decision': decision,
+      'elicitationAction': elicitationAction,
+      'elicitationContent': elicitationContent,
       'sessionId': sessionId,
     });
   }

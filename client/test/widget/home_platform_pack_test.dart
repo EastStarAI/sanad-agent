@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
@@ -52,6 +53,63 @@ void main() {
     expect(sidebarToggled, isFalse);
 
     controller.dispose();
+  });
+
+  // The workspace handler owns the desktop Ctrl+F / Cmd+F shortcut, so it must
+  // dispatch a real search action even while a text field has focus.
+  testWidgets('Ctrl+F and Cmd+F run search and move focus to its field', (
+    tester,
+  ) async {
+    final editorFocus = FocusNode();
+    final searchFocus = FocusNode();
+    addTearDown(editorFocus.dispose);
+    addTearDown(searchFocus.dispose);
+    var searches = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WorkspaceShortcutHandler(
+            onSearch: () {
+              searches++;
+              searchFocus.requestFocus();
+            },
+            child: Column(
+              children: [
+                TextField(focusNode: editorFocus),
+                TextField(
+                  key: const Key('search_field'),
+                  focusNode: searchFocus,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Future<void> press(LogicalKeyboardKey modifier) async {
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pump();
+    }
+
+    // Focus starts in the editor: the text field's own editing shortcuts must
+    // not swallow the workspace search key.
+    await tester.tap(find.byType(TextField).first);
+    await tester.pump();
+    expect(editorFocus.hasFocus, isTrue);
+
+    await press(LogicalKeyboardKey.controlLeft);
+    expect(searches, 1);
+    expect(searchFocus.hasFocus, isTrue);
+
+    await tester.tap(find.byType(TextField).first);
+    await tester.pump();
+    await press(LogicalKeyboardKey.metaLeft);
+    expect(searches, 2);
+    expect(searchFocus.hasFocus, isTrue);
   });
 
   testWidgets('shows a readable worktree label and full branch tooltip', (

@@ -73,6 +73,36 @@ void main() {
       final ar = _keys('lib/l10n/app_ar.arb');
       expect(ar, en);
     });
+
+    test('the device settings heading is a plain phrase in both locales', () {
+      for (final path in ['lib/l10n/app_en.arb', 'lib/l10n/app_ar.arb']) {
+        final body =
+            jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+        final heading = body['deviceSettings'];
+        expect(heading, isA<String>(), reason: path);
+        expect((heading as String).trim(), isNotEmpty, reason: path);
+        expect(heading.contains('{'), isFalse, reason: path);
+        expect(
+          body.containsKey('@deviceSettings'),
+          isFalse,
+          reason: '$path must not declare a device placeholder',
+        );
+      }
+    });
+
+    test('the schedules product name is scheduling, not tables', () {
+      // The sidebar row, page title, and back tooltip all read this one key.
+      // "الجداول" means tables and mislabels the product; "الجدولة" is the
+      // product name the owner approved.
+      final ar =
+          jsonDecode(File('lib/l10n/app_ar.arb').readAsStringSync())
+              as Map<String, dynamic>;
+      expect(ar['schedules'], 'الجدولة');
+      final en =
+          jsonDecode(File('lib/l10n/app_en.arb').readAsStringSync())
+              as Map<String, dynamic>;
+      expect(en['schedules'], 'Schedules');
+    });
   });
 
   group('schedules screen strings', () {
@@ -171,8 +201,7 @@ void main() {
     });
   });
 
-  group('secrets screen strings', () {
-    // Task 140 C4: every key the task names is authored in both locales.
+  group('secrets screen strings', () {    // Task 140 C4: every key the task names is authored in both locales.
     const required = <String>{
       'privacyAndSecurity',
       'secrets',
@@ -212,6 +241,68 @@ void main() {
           required.difference(_keys(path)),
           isEmpty,
           reason: '$path is missing Secrets screen keys',
+        );
+      }
+    });
+  });
+
+  group('capabilities screen strings', () {
+    // Task 546d: one capabilities page with Skills, Connectors, and Tools tabs.
+    const required = <String>{
+      'capabilities',
+      'capabilitiesSubtitle',
+      'capabilitiesTabConnectors',
+      'capabilitiesTabTools',
+      'capabilitiesToolsSubtitle',
+      'capabilitiesToolGroupsConnectors',
+      'capabilitiesToolGroupsAgent',
+      'capabilitiesToolGroupConnector',
+      'capabilitiesToolGroupAgent',
+      'capabilitiesToolGroupEnabled',
+      'capabilitiesToolGroupDisabled',
+      'capabilitiesToolGroupConnectorNote',
+      'capabilitiesToolGroupAgentNote',
+      'capabilitiesOpenConnectors',
+      'capabilitiesToolGroupSelectHint',
+      'capabilitiesToolGroupDetails',
+      'capabilitiesToolGroupsEmptyConnectors',
+      'capabilitiesToolGroupsFailed',
+      'capabilitiesToolsOffline',
+      'capabilitiesCoreGroupFiles',
+      'capabilitiesCoreGroupShell',
+      'capabilitiesCoreGroupWebSearch',
+      'capabilitiesCoreGroupComputerUse',
+      // Task 546f: the writable core-group surface, its scope and its refusals.
+      'capabilitiesToolGroupToolCount',
+      'capabilitiesToolGroupSwitchTitle',
+      'capabilitiesToolGroupsWorkspace',
+      'capabilitiesToolGroupsNoWorkspace',
+      'capabilitiesToolGroupsEmptyAgent',
+      'capabilitiesToolGroupsEnableAll',
+      'capabilitiesToolGroupsDisableAll',
+      'capabilitiesToolGroupWriteFailed',
+      'capabilitiesToolGroupNewerAgent',
+      'capabilitiesToolGroupOwnerRequired',
+      'capabilitiesToolGroupUnsupported',
+      'capabilitiesComputerUseAccessGranted',
+      'capabilitiesComputerUseAccessRequired',
+      'capabilitiesComputerUseAccessDenied',
+      'capabilitiesComputerUseCapabilityOff',
+      'capabilitiesComputerUseGrantAccess',
+      'capabilitiesComputerUseManagedExternally',
+      'capabilitiesComputerUseStatusEnabled',
+      'capabilitiesComputerUseStatusDisabled',
+      'capabilitiesComputerUseOpenTools',
+      'skills',
+      'retry',
+    };
+
+    test('every capabilities screen key exists in en and ar', () {
+      for (final path in ['lib/l10n/app_en.arb', 'lib/l10n/app_ar.arb']) {
+        expect(
+          required.difference(_keys(path)),
+          isEmpty,
+          reason: '$path is missing capabilities screen keys',
         );
       }
     });

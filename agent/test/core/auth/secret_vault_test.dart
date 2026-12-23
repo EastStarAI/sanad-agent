@@ -139,6 +139,44 @@ void main() {
     expect(store.read('inst-2'), isNull);
   });
 
+  test('targeted removal deletes only the named MCP references', () async {
+    await open();
+    final store = McpSecretStore();
+    final target = await store.put('target-vault-token');
+    final keep = await store.put('keep-vault-token');
+
+    expect(await store.removeReferences({target}), 1);
+    expect(store.resolve(target), isNull);
+    expect(store.resolve(keep), 'keep-vault-token');
+    expect(vault.values[AgentSecretNamespaces.mcpKey(target)], isNull);
+    expect(
+      vault.values[AgentSecretNamespaces.mcpKey(keep)],
+      'keep-vault-token',
+    );
+  });
+
+  test('targeted removal leaves secrets untouched while the vault is opening', () async {
+    await SecretVaults.closeAll();
+    await SanadHomeBootstrap.identity().writeSecretBytes(
+      'mcp_secrets.json',
+      utf8.encode(jsonEncode({'mcp-secret://legacy-ref': 'legacy-value'})),
+    );
+    final store = _NeverAnsweringStore();
+    final vaults = SecretVaults.beginOpen(store: store);
+
+    expect(
+      await McpSecretStore().removeReferences({'mcp-secret://legacy-ref'}),
+      0,
+    );
+    expect(legacyMcp().existsSync(), isTrue);
+    final raw =
+        jsonDecode(await legacyMcp().readAsString()) as Map<String, dynamic>;
+    expect(raw['mcp-secret://legacy-ref'], 'legacy-value');
+
+    store.refuse();
+    await vaults.ready;
+  });
+
   test(
     'migration is idempotent and never overwrites a newer vault value',
     () async {

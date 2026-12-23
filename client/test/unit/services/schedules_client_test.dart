@@ -599,6 +599,16 @@ void main() {
         throwsA(isA<ScheduleException>().having((error) => error.code, 'code', ScheduleErrorCode.deviceUnavailable)),
       );
 
+      commands.error = DeviceCommandException(
+        'Timed out waiting for schedules.pause on Laptop.',
+        code: 'timeout',
+        command: 'schedules.pause',
+      );
+      await expectLater(
+        client.pause(device, 'task_1'),
+        throwsA(isA<ScheduleException>().having((error) => error.code, 'code', ScheduleErrorCode.deviceUnavailable)),
+      );
+
       commands.error = TimeoutException('Timed out');
       await expectLater(
         client.pause(device, 'task_1'),

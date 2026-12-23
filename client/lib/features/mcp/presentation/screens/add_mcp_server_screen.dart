@@ -14,10 +14,12 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/mcp_inspection_review.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/mcp_server_form_fields.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
@@ -28,14 +30,12 @@ class AddMcpServerScreen extends StatefulWidget {
   const AddMcpServerScreen({
     super.key,
     this.workspaceId,
-    this.scopeLabel,
     this.scope = McpConfigScope.global,
     this.device,
     this.initialConfig,
   });
 
   final String? workspaceId;
-  final String? scopeLabel;
   final McpConfigScope scope;
   final DeviceConfig? device;
   final McpServerConfig? initialConfig;
@@ -71,6 +71,18 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
   McpOAuthFlow? _oauthFlow;
 
   bool get _isEditing => widget.initialConfig != null;
+
+  /// Whether the draft names an address other than the saved connector's.
+  ///
+  /// A sign-in belongs to one resource address, so after an address edit the
+  /// saved client identity, endpoints and grant no longer apply.
+  bool get _addressChanged =>
+      widget.initialConfig != null &&
+      widget.initialConfig!.serverUrl.trim() != _url.text.trim();
+
+  /// Whether the saved sign-in may be offered to the draft's address.
+  bool get _savedSignInMatchesAddress =>
+      widget.initialConfig?.oauthConfigured == true && !_addressChanged;
 
   @override
   void initState() {
@@ -147,10 +159,22 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       secretHeadersConfigured: widget.initialConfig?.secretHeadersConfigured ?? const {},
       bearerConfigured: widget.initialConfig?.bearerConfigured ?? false,
       oauthConfigured: widget.initialConfig?.oauthConfigured ?? false,
-      oauthClientId: remote && _authType == McpAuthType.oauth ? _trimOrNull(_oauthClientId.text) : null,
-      oauthAuthUrl: widget.initialConfig?.oauthAuthUrl,
-      oauthTokenUrl: widget.initialConfig?.oauthTokenUrl,
+      oauthClientId: _draftOAuthClientId(),
+      oauthAuthUrl: _savedSignInMatchesAddress ? widget.initialConfig?.oauthAuthUrl : null,
+      oauthTokenUrl: _savedSignInMatchesAddress ? widget.initialConfig?.oauthTokenUrl : null,
     );
+  }
+
+  /// The OAuth client id the draft may carry.
+  ///
+  /// The seeded saved id belongs to the saved address, so it is dropped for
+  /// another one; a value the owner typed for the new address is kept.
+  String? _draftOAuthClientId() {
+    if (_serverType != McpServerFormType.remote || _authType != McpAuthType.oauth) return null;
+    final value = _trimOrNull(_oauthClientId.text);
+    if (value == null) return null;
+    if (_addressChanged && value == widget.initialConfig?.oauthClientId) return null;
+    return value;
   }
 
   Map<String, dynamic> _secretMutations() {
@@ -175,7 +199,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
 
   Future<void> _test() async {
     if (!_validate()) return;
-    if (_authType == McpAuthType.oauth && widget.initialConfig?.oauthConfigured != true) {
+    if (_authType == McpAuthType.oauth && !_savedSignInMatchesAddress) {
       await _authorizeOAuth();
       return;
     }
@@ -194,29 +218,78 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       );
       if (mounted) setState(() => _inspection = result);
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        setState(
+          () => _inspection = McpServerInspection(
+            name: _name.text.trim(),
+            success: false,
+            tools: const [],
+            scope: widget.scope,
+            errorCode: error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isTesting = false);
     }
   }
 
   Future<void> _authorizeOAuth() async {
-    setState(() => _isTesting = true);
+    setState(() {
+      _isTesting = true;
+      _inspection = null;
+      _oauthFlow = null;
+    });
     try {
-      var flow = await context.read<McpRuntimeClient>().startOAuth(
-        device: widget.device,
-        draft: _draft(),
-        secrets: _secretMutations(),
-      );
+      final McpOAuthFlow started;
+      try {
+        started = await context.read<McpRuntimeClient>().startOAuth(
+          device: widget.device,
+          draft: _draft(),
+          secrets: _secretMutations(),
+        );
+      } catch (error) {
+        // A refused start is a failed test, not a transient notice: render it
+        // in the inspection area in the user's language instead of a toast
+        // that disappears before it can be read.
+        if (mounted) {
+          setState(
+            () => _inspection = McpServerInspection(
+              name: _name.text.trim(),
+              success: false,
+              tools: const [],
+              scope: widget.scope,
+              errorCode: error is DeviceCommandException && error.code == 'timeout'
+                  ? 'timeout'
+                  : 'connector_authorization_unavailable',
+            ),
+          );
+        }
+        return;
+      }
+      var flow = started;
       if (!mounted) return;
       setState(() => _oauthFlow = flow);
       final authorizationUrl = flow.authorizationUrl;
       if (authorizationUrl != null) {
-        final launched = await launchUrl(
-          authorizationUrl,
-          mode: LaunchMode.externalApplication,
-        );
-        if (!launched) throw StateError(AppLocalizations.of(context)!.mcpCouldNotOpenAuthUrl);
+        // Only a web address reaches the platform handler, exactly as the
+        // connectors tab already decides for its launcher.
+        final launched =
+            (authorizationUrl.scheme == 'http' ||
+                authorizationUrl.scheme == 'https') &&
+            await launchUrl(
+              authorizationUrl,
+              mode: LaunchMode.externalApplication,
+            );
+        if (!launched) {
+          if (mounted) {
+            ToastUtils.showError(
+              context,
+              AppLocalizations.of(context)!.mcpCouldNotOpenAuthUrl,
+            );
+          }
+          return;
+        }
       }
       while (mounted && !flow.isTerminal) {
         await Future<void>.delayed(const Duration(seconds: 2));
@@ -242,11 +315,21 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           workspaceId: widget.workspaceId,
         );
         if (mounted) setState(() => _inspection = inspection);
-      } else if (flow.error != null) {
-        ToastUtils.showError(context, flow.error!);
+      } else if (flow.errorCode != null || flow.error != null) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.authorizationFailureMessage(flow.errorCode),
+        );
       }
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isTesting = false);
     }
@@ -262,7 +345,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       );
       if (mounted) setState(() => _oauthFlow = cancelled);
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     }
   }
 
@@ -292,7 +382,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       }
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -396,7 +493,11 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                           error = null;
                         });
                       } catch (value) {
-                        setDialogState(() => error = value.toString());
+                        setDialogState(
+                          () => error = AppLocalizations.of(context)!.inspectionFailureMessage(
+                            value is DeviceCommandException ? value.code : null,
+                          ),
+                        );
                       } finally {
                         setDialogState(() => busy = false);
                       }
@@ -591,7 +692,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       transport: _transport,
       isEditing: _isEditing,
       bearerConfigured: widget.initialConfig?.bearerConfigured == true,
-      oauthConfigured: widget.initialConfig?.oauthConfigured == true,
+      oauthConfigured: _savedSignInMatchesAddress,
       removeBearer: _removeBearer,
       obscureBearer: _obscureBearer,
       obscureOAuthSecret: _obscureOAuthSecret,
@@ -620,7 +721,8 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       onAddHeaderRow: () => setState(() => _headers.add(McpKeyValueRowState())),
       onRowSecretToggled: (row) => setState(() => row.secret = !row.secret),
       onRowRemoved: (row) => setState(() => row.removed = true),
-      onFieldChanged: () => _inspection = null,
+      // Rebuild so an address edit updates the sign-in controls at once.
+      onFieldChanged: () => setState(() => _inspection = null),
     );
   }
 
@@ -648,7 +750,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
               label: Text(
                 _isTesting
                     ? AppLocalizations.of(context)!.mcpWorking
-                    : _authType == McpAuthType.oauth && widget.initialConfig?.oauthConfigured != true
+                    : _authType == McpAuthType.oauth && !_savedSignInMatchesAddress
                     ? AppLocalizations.of(context)!.mcpAuthAndTest
                     : AppLocalizations.of(context)!.mcpTestConnection,
               ),
@@ -668,8 +770,18 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
             ),
             tileColor: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
             leading: const Icon(Icons.key_outlined),
-            title: Text(AppLocalizations.of(context)!.mcpOAuthStatus(_oauthFlow!.status.name)),
-            subtitle: _oauthFlow!.error == null ? null : Text(_oauthFlow!.error!),
+            title: Text(
+              AppLocalizations.of(context)!.mcpOAuthStatus(
+                AppLocalizations.of(context)!.mcpOAuthStatusLabel(_oauthFlow!.status),
+              ),
+            ),
+            subtitle: _oauthFlow!.errorCode == null && _oauthFlow!.error == null
+                ? null
+                : Text(
+                    AppLocalizations.of(context)!.authorizationFailureMessage(
+                      _oauthFlow!.errorCode,
+                    ),
+                  ),
             trailing: _oauthFlow!.isTerminal
                 ? null
                 : TextButton(
@@ -716,6 +828,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
     final barColor = isCustomBg
         ? (theme.cardTheme.color ?? theme.colorScheme.surface).withValues(alpha: 0.60)
         : theme.colorScheme.surface;
+    final l10n = AppLocalizations.of(context)!;
+    // Why Save changes would do nothing, stated where the button is. Editing an
+    // address clears the inspection, so this is the line the edit form shows.
+    final saveHint = _inspection?.success != true
+        ? l10n.mcpTestSuccessNote
+        : !_acceptedRisks
+        ? l10n.mcpRiskAckSave
+        : null;
 
     final bar = Container(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
@@ -727,9 +847,21 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           ),
         ),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          if (saveHint != null) ...[
+            Text(
+              saveHint,
+              key: const Key('mcp_form_save_hint'),
+              style: TextStyle(fontSize: 12, color: theme.colorScheme.error),
+            ),
+            const SizedBox(height: 6),
+          ],
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
             TextButton(
               onPressed: _isSaving ? null : () => Navigator.pop(context),
               child: Text(AppLocalizations.of(context)!.cancel),
@@ -750,9 +882,11 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                     : AppLocalizations.of(context)!.mcpAddToList,
               ),
             ),
-          ],
-        ),
-      );
+            ],
+          ),
+        ],
+      ),
+    );
 
     final barWidget = SafeArea(
       top: false,
