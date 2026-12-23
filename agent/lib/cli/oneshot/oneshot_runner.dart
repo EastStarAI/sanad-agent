@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/sanad_home/runtime_ownership.dart';
 import '../../core/sanad_home/sanad_home_identity.dart';
 import '../../interfaces/models/agent_turn_request.dart';
+import '../../interfaces/notifications/session_notification_switch.dart';
 import '../artifacts/run_artifacts.dart';
 import '../client/cli_turn_client.dart';
 import '../client/local_gateway_cli_client.dart';
@@ -1297,8 +1298,6 @@ class OneshotRunner {
             );
             return 3;
           }
-        } on CliClientException catch (e) {
-          _logger.fine('Pre-dispatch session check: $e');
         } catch (e) {
           _logger.fine('Pre-dispatch session check: $e');
         }
@@ -1317,6 +1316,7 @@ class OneshotRunner {
         metadata: {
           'execution_root': ?effectiveExecutionRoot,
           if (automaticallyApproveTools) 'allow_all_tools': true,
+          runCommandTurnMetadataKey: true,
         },
       );
 

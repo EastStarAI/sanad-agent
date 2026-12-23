@@ -106,6 +106,10 @@ export function planProviderWait({
 // Exit 78 is the CLI's own "the daemon is not healthy yet" signal. It is
 // produced during the health pre-check, before any turn exists.
 export const LAUNCH_RETRY_EXIT_CODE = 78;
+// The CLI cause of a command the daemon could not process before any turn
+// owned it. Nothing ran, so a relaunch cannot duplicate work; an admitted
+// failure (`turn_failed`) is never relaunched automatically.
+export const TURN_NOT_ADMITTED_CAUSE = 'turn_not_admitted';
 export const DEFAULT_LAUNCH_RETRY_MAX_ATTEMPTS = 3;
 // 15/30/60 s: three relaunches, then the cap holds any later schedule at 60 s.
 export const DEFAULT_LAUNCH_RETRY_BACKOFF_MS = 15_000;
@@ -196,6 +200,7 @@ export function planAutoRetry({
  */
 export function planLaunchRetry({
   exitCode,
+  cause = null,
   startedAtMs = null,
   endedAtMs = null,
   attempts = 0,
@@ -203,11 +208,18 @@ export function planLaunchRetry({
   backoffMs = DEFAULT_LAUNCH_RETRY_BACKOFF_MS,
   windowMs = LAUNCH_RETRY_WINDOW_MS,
 } = {}) {
-  if (exitCode !== LAUNCH_RETRY_EXIT_CODE) return { action: 'none', reason: 'not_transient_exit' };
+  // A turn the daemon never admitted is the same kind of repair as a spawn that
+  // never reached a healthy daemon: both leave nothing to duplicate.
+  const turnNotAdmitted = cause === TURN_NOT_ADMITTED_CAUSE;
+  if (exitCode !== LAUNCH_RETRY_EXIT_CODE && !turnNotAdmitted) {
+    return { action: 'none', reason: 'not_transient_exit' };
+  }
   if (attempts >= maxAttempts) {
     return { action: 'none', reason: 'attempts_exhausted', attempts, maxAttempts };
   }
-  if (Number.isFinite(startedAtMs) && Number.isFinite(endedAtMs)) {
+  // The per-spawn window bounds a daemon-health race only; a not-admitted
+  // result is itself the proof that no turn ran.
+  if (!turnNotAdmitted && Number.isFinite(startedAtMs) && Number.isFinite(endedAtMs)) {
     const elapsedMs = Math.max(0, endedAtMs - startedAtMs);
     if (elapsedMs > windowMs) return { action: 'none', reason: 'slow_exit', elapsedMs };
   }
@@ -217,6 +229,7 @@ export function planLaunchRetry({
     attempt,
     maxAttempts,
     delayMs: backoffDelay(attempts, backoffMs, LAUNCH_RETRY_BACKOFF_CAP_MS),
+    retryCause: turnNotAdmitted ? TURN_NOT_ADMITTED_CAUSE : 'daemon_unavailable',
   };
 }
 

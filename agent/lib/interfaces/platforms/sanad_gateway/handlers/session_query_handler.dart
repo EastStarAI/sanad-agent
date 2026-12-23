@@ -5,7 +5,6 @@ import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_preference_store.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
-import 'package:sanad_agent/core/provider_thinking/thinking_selection_errors.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 import 'package:sanad_agent/evolution/models/session_query.dart';
 import 'package:sanad_agent/evolution/models/session_search.dart';
@@ -21,7 +20,7 @@ import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
-import 'package:sanad_agent/interfaces/models/delivery/models.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
@@ -30,6 +29,7 @@ import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 import '../sanad_protocol_bridge.dart';
 import 'session_history/history_row_placement.dart';
 import 'session_history/session_history_projector.dart';
+import 'support/session_preferences_envelope.dart' as session_preferences;
 import 'support/session_provider_usage_projection.dart';
 import 'support/session_runtime_projection.dart';
 
@@ -57,6 +57,7 @@ class SessionQueryHandler {
   final SessionSearchExecutor? _searchExecutor;
   final ProviderUsageService? _usageService;
   final SessionRuntimeProjection _runtimeProjection;
+  final NotificationDispatcher? _notifications;
 
   static final Logger _logger = Logger('SessionQueryHandler');
 
@@ -76,6 +77,7 @@ class SessionQueryHandler {
     SessionSearchExecutor? searchExecutor,
     PlatformRuntimeBridge? runtimeBridge,
     ProviderUsageService? usageService,
+    NotificationDispatcher? notifications,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _broadcastFamilyEvent = broadcastFamilyEvent,
@@ -90,6 +92,7 @@ class SessionQueryHandler {
        _searchExecutor = searchExecutor,
        _runtimeBridge = runtimeBridge,
        _usageService = usageService,
+       _notifications = notifications,
        _runtimeProjection = SessionRuntimeProjection(
          sessionManager: sessionManager,
          orchestrator: orchestrator,
@@ -160,7 +163,10 @@ class SessionQueryHandler {
     if (usage == null) return envelope;
     return {
       ...envelope,
-      'payload': {...Map<String, dynamic>.from(payload), 'provider_usage': usage},
+      'payload': {
+        ...Map<String, dynamic>.from(payload),
+        'provider_usage': usage,
+      },
     };
   }
 
@@ -269,8 +275,8 @@ class SessionQueryHandler {
     // revision); the page read below supplies the message rows.
     final session = _sessionManager.getSessionRecord(sessionId);
     final sessionMetadata = _sessionManager.getSessionMetadata(sessionId);
-    final pendingPermissionRequest =
-        _runtimeProjection.pendingPermissionRequest(sessionId);
+    final pendingPermissionRequest = _runtimeProjection
+        .pendingPermissionRequest(sessionId);
     final request = SessionHistoryRequest.fromPayload(event.payload);
     final cursor = request.cursor;
     final cursorDirection = cursor == null
@@ -782,7 +788,8 @@ class SessionQueryHandler {
     }
 
     final metadata = Map<String, dynamic>.from(
-      _sessionManager.getSessionMetadata(sessionId) ?? const <String, dynamic>{},
+      _sessionManager.getSessionMetadata(sessionId) ??
+          const <String, dynamic>{},
     );
     metadata['allow_all_tools'] = fullAccess;
     metadata['permission_mode'] = fullAccess ? 'full_access' : 'default_mode';
@@ -807,6 +814,9 @@ class SessionQueryHandler {
     }
 
     _sessionManager.deleteSession(sessionId);
+    // A deleted conversation cannot still be waiting on the user: withdraw its
+    // pending asks through the one owner of notification lifecycles.
+    _notifications?.onSessionTerminal(sessionId);
     _broadcastFamilyEvent?.call(
       CanonicalEvent(
         type: CanonicalEventTypes.sessionDeleted,
@@ -824,140 +834,16 @@ class SessionQueryHandler {
     );
   }
 
-  bool _routeOffersThinkingSelection({
-    required String providerInstanceId,
-    required String modelId,
-    required String selectionId,
-  }) {
-    final resolver = _thinkingSelectionResolver;
-    if (resolver == null) return false;
-    try {
-      resolver.resolve(
-        providerInstanceId: providerInstanceId,
-        modelId: modelId,
-        selectionId: selectionId,
-      );
-      return true;
-    } on ThinkingSelectionException {
-      return false;
-    }
-  }
-
   Map<String, dynamic>? buildSessionPreferencesEnvelope(CanonicalEvent event) {
-    final sessionId = event.sessionId;
-    final model = event.payload['model'] as String?;
-    final requestedProvider =
-        (event.payload['provider_instance_id'] ?? event.payload['provider_id'])
-            as String?;
-    final thinkingMode = event.payload['thinking_mode'] as String?;
-    final hasThinkingModeKey = event.payload.containsKey('thinking_mode');
-    final requestId = event.payload['request_id'] as String?;
-
-    if (sessionId == null) {
-      return null;
-    }
-    if (model == null && !hasThinkingModeKey && requestedProvider == null) {
-      return null;
-    }
-
-    final session = _sessionManager.getSession(sessionId);
-    if (session == null) {
-      return null;
-    }
-
-    String? effectiveThinkingMode;
-    if (hasThinkingModeKey) {
-      final normalizedThinking = thinkingMode?.trim();
-      final clearThinking =
-          normalizedThinking == null || normalizedThinking.isEmpty;
-      effectiveThinkingMode = clearThinking ? null : normalizedThinking;
-      // The choice applies to the route this request leaves the session on.
-      final routeProvider = (requestedProvider ?? session.providerId)?.trim();
-      final routeModel = (model ?? session.model).trim();
-      final sync = _thinkingRouteSessionSync;
-      final hasRoute =
-          routeProvider != null &&
-          routeProvider.isNotEmpty &&
-          routeModel.isNotEmpty;
-      if (sync != null &&
-          hasRoute &&
-          (clearThinking ||
-              _routeOffersThinkingSelection(
-                providerInstanceId: routeProvider,
-                modelId: routeModel,
-                selectionId: effectiveThinkingMode!,
-              ))) {
-        // Explicit client sets and clears are route-scoped: record them in the
-        // route preference store so neither the next turn nor a later route
-        // round trip restores an older stored choice for this route.
-        effectiveThinkingMode = sync
-            .revalidateAndApplySession(
-              sessionId: sessionId,
-              providerInstanceId: routeProvider,
-              modelId: routeModel,
-              selectionId: effectiveThinkingMode,
-              restorePreserved: false,
-            )
-            .selectionId;
-      } else {
-        // No route-scoped sync, or an option the route does not offer: keep the
-        // row-only write so turn admission validates and corrects it as before.
-        _sessionManager.updateSessionModeling(
-          sessionId,
-          thinkingMode: effectiveThinkingMode,
-          clearThinkingMode: clearThinking,
-        );
-      }
-    }
-
-    final coordinator = _routeCoordinator;
-    final provider = requestedProvider ?? session.providerId;
-    if (model != null &&
-        coordinator != null &&
-        provider != null &&
-        provider.isNotEmpty) {
-      final route = coordinator.mutate(
-        sessionId: sessionId,
-        providerInstanceId: provider,
-        model: model,
-        source: SessionRouteSource.user,
-        reason: 'preferences_updated',
-        requestId: requestId,
-      );
-      if (route.changed && route.eventId != null) {
-        return _bridge.buildAgentEventEnvelope(
-          CanonicalEvent(
-            type: CanonicalEventTypes.sessionPreferencesUpdated,
-            sessionId: sessionId,
-            payload: {
-              ...route.toPayload(),
-              if (hasThinkingModeKey) 'thinking_mode': effectiveThinkingMode,
-            },
-            eventId: route.eventId!,
-            delivery: const DeliveryPolicy.platformFamily(
-              PlatformFamily.sanadClient,
-            ),
-          ),
-        );
-      }
-    } else {
-      if (model != null) {
-        _sessionManager.updateSessionModel(sessionId, model);
-      }
-      if (requestedProvider != null) {
-        _sessionManager.updateSessionProviderId(sessionId, requestedProvider);
-      }
-    }
-
-    return _sessionUpdatedEnvelope(
-      sessionId,
-      requestId: requestId,
-      partial: {
-        'model': ?model,
-        'provider_id': ?requestedProvider,
-        'provider_instance_id': ?requestedProvider,
-        if (hasThinkingModeKey) 'thinking_mode': effectiveThinkingMode,
-      },
+    return session_preferences.buildSessionPreferencesEnvelope(
+      event: event,
+      sessionManager: _sessionManager,
+      bridge: _bridge,
+      buildSessionUpdatedEnvelope: _sessionUpdatedEnvelope,
+      routeCoordinator: _routeCoordinator,
+      thinkingSelectionResolver: _thinkingSelectionResolver,
+      thinkingRouteSessionSync: _thinkingRouteSessionSync,
+      notifications: _notifications,
     );
   }
 
@@ -975,5 +861,4 @@ class SessionQueryHandler {
     }
     return event.runId;
   }
-
 }

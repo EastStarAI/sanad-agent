@@ -38,8 +38,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {}
 
@@ -60,8 +59,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async {}
 
   @override
-  Future<bool> cancel(int notificationId) async => true;
-
+  Future<bool> cancel(int notificationId, {String? tag}) async => true;
 
   @override
   Future<bool> openSystemSettings() async => true;
@@ -128,8 +126,7 @@ void main() {
     expect(find.byKey(const ValueKey('notification_permission_request_btn')), findsNothing);
   });
 
-  testWidgets('explains a refusal and offers the system pane instead of asking again',
-      (tester) async {
+  testWidgets('explains a refusal and offers the system pane instead of asking again', (tester) async {
     final adapter = _FakeAdapter();
     final cubit = await makeCubit(
       tester,
@@ -189,8 +186,7 @@ void main() {
     await tester.pumpWidget(_wrap(cubit, const NotificationsPage()));
     await tester.pumpAndSettle();
 
-    final completedToggle =
-        find.byKey(ValueKey('notification_kind_${NotificationKind.completed.wire}_toggle'));
+    final completedToggle = find.byKey(ValueKey('notification_kind_${NotificationKind.completed.wire}_toggle'));
     await tester.ensureVisible(completedToggle);
     await tester.pumpAndSettle();
     await tester.tap(completedToggle);
@@ -223,8 +219,7 @@ void main() {
     expect(tile.onChanged, isNull, reason: 'a disabled global switch cannot be bypassed');
   });
 
-  testWidgets('states that notifications are unavailable without a platform surface',
-      (tester) async {
+  testWidgets('states that notifications are unavailable without a platform surface', (tester) async {
     final adapter = _FakeAdapter(supported: false);
     final cubit = await makeCubit(tester, adapter);
 
@@ -248,8 +243,11 @@ void main() {
     await tester.pumpAndSettle();
 
     final l10n = lookupAppLocalizations(const Locale('en'));
-    expect(find.text(l10n.notificationsUrgencyAlertHint), findsWidgets,
-        reason: 'every enabled kind states the product default urgency');
+    expect(
+      find.text(l10n.notificationsUrgencyAlertHint),
+      findsWidgets,
+      reason: 'every enabled kind states the product default urgency',
+    );
     expect(find.text(l10n.notificationsPerDeviceScope), findsOneWidget);
 
     final completedUrgency = find.byKey(
@@ -259,14 +257,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(completedUrgency);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(
-      ValueKey('notification_kind_${NotificationKind.completed.wire}_urgency_normal'),
-    ));
+    await tester.tap(
+      find.byKey(
+        ValueKey('notification_kind_${NotificationKind.completed.wire}_urgency_normal'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(cubit.state.ceilingFor(NotificationKind.completed), NotificationUrgency.normal);
-    expect(cubit.state.ceilingFor(NotificationKind.failed), NotificationUrgency.defaultUrgency,
-        reason: 'lowering one kind leaves the others at the default');
+    expect(
+      cubit.state.ceilingFor(NotificationKind.failed),
+      NotificationUrgency.defaultUrgency,
+      reason: 'lowering one kind leaves the others at the default',
+    );
     expect(find.text(l10n.notificationsUrgencyBannerOnlyHint), findsOneWidget);
     expect(published.single.ceilingFor(NotificationKind.completed), NotificationUrgency.normal);
 
@@ -313,9 +316,11 @@ void main() {
 
     await tester.tap(urgency);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(
-      ValueKey('notification_kind_${NotificationKind.completed.wire}_urgency_normal'),
-    ));
+    await tester.tap(
+      find.byKey(
+        ValueKey('notification_kind_${NotificationKind.completed.wire}_urgency_normal'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(
@@ -324,9 +329,11 @@ void main() {
       reason: 'the control shows the state instead of only being able to change it',
     );
     expect(
-      tester.widget<Icon>(
-        find.descendant(of: urgency, matching: find.byIcon(Icons.volume_off_outlined)),
-      ).icon,
+      tester
+          .widget<Icon>(
+            find.descendant(of: urgency, matching: find.byIcon(Icons.volume_off_outlined)),
+          )
+          .icon,
       Icons.volume_off_outlined,
       reason: 'the glyph changes with the ceiling',
     );
@@ -343,17 +350,21 @@ void main() {
     await tester.pumpWidget(_wrap(cubit, const NotificationsPage()));
     await tester.pumpAndSettle();
 
-    final node = tester.getSemantics(find.byKey(
-      ValueKey('notification_kind_${NotificationKind.completed.wire}_urgency'),
-    ));
+    final node = tester.getSemantics(
+      find.byKey(
+        ValueKey('notification_kind_${NotificationKind.completed.wire}_urgency'),
+      ),
+    );
     // The row merges its children, so the role lands on the pill's own node
     // inside the merged tile rather than on the tile's outer node.
     final button = _firstButtonNode(node);
 
-    expect(button, isNotNull,
-        reason: 'a pill a screen reader cannot identify as a control is not a control');
-    expect(button!.getSemanticsData().hasAction(SemanticsAction.tap), isTrue,
-        reason: 'the pill is activated by the same tap the menu opens with');
+    expect(button, isNotNull, reason: 'a pill a screen reader cannot identify as a control is not a control');
+    expect(
+      button!.getSemanticsData().hasAction(SemanticsAction.tap),
+      isTrue,
+      reason: 'the pill is activated by the same tap the menu opens with',
+    );
 
     // The framework verifies handles before tear-downs run, so it is released
     // here rather than from a tear-down.
@@ -401,14 +412,17 @@ void main() {
     );
 
     // Plan 174g (L5): the unselected item starts where the selected one starts.
-    final highOffset = tester.getTopLeft(
-      find.descendant(of: high, matching: find.text(l10n.notificationsUrgencyAlert)),
-    ).dx;
-    final normalOffset = tester.getTopLeft(
-      find.descendant(of: normal, matching: find.text(l10n.notificationsUrgencyBannerOnly)),
-    ).dx;
-    expect(normalOffset, highOffset,
-        reason: 'the check slot is reserved, so nothing shifts when the selection moves');
+    final highOffset = tester
+        .getTopLeft(
+          find.descendant(of: high, matching: find.text(l10n.notificationsUrgencyAlert)),
+        )
+        .dx;
+    final normalOffset = tester
+        .getTopLeft(
+          find.descendant(of: normal, matching: find.text(l10n.notificationsUrgencyBannerOnly)),
+        )
+        .dx;
+    expect(normalOffset, highOffset, reason: 'the check slot is reserved, so nothing shifts when the selection moves');
   });
 
   testWidgets('the test card names the kind the probe follows', (tester) async {
@@ -466,8 +480,11 @@ void main() {
     await tester.pumpAndSettle();
 
     final l10n = lookupAppLocalizations(const Locale('en'));
-    expect(find.text(l10n.notificationsUrgencyBlockedByPermission), findsWidgets,
-        reason: 'a revoked permission means nothing is delivered, so no row may claim a banner');
+    expect(
+      find.text(l10n.notificationsUrgencyBlockedByPermission),
+      findsWidgets,
+      reason: 'a revoked permission means nothing is delivered, so no row may claim a banner',
+    );
     expect(find.text(l10n.notificationsUrgencyAlertHint), findsNothing);
     expect(find.text(l10n.notificationsUrgencyBannerOnlyHint), findsNothing);
   });
@@ -508,8 +525,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(l10n.notificationsTestFailed), findsOneWidget);
-    expect(find.text(l10n.notificationsTestShown), findsNothing,
-        reason: 'a call the platform refused must never be presented as success');
+    expect(
+      find.text(l10n.notificationsTestShown),
+      findsNothing,
+      reason: 'a call the platform refused must never be presented as success',
+    );
   });
 
   testWidgets('the test action stays unavailable without the running pipeline', (tester) async {
@@ -523,8 +543,11 @@ void main() {
     final button = tester.widget<FilledButton>(
       find.byKey(const ValueKey('notification_test_btn')),
     );
-    expect(button.onPressed, isNull,
-        reason: 'Settings cannot raise a notification without the pipeline that owns the action');
+    expect(
+      button.onPressed,
+      isNull,
+      reason: 'Settings cannot raise a notification without the pipeline that owns the action',
+    );
   });
 
   testWidgets('a suppressed test explains the setting that stopped it', (tester) async {

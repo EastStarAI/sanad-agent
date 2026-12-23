@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_suspend
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
@@ -468,12 +469,14 @@ class SocketConversationRepository
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) {
     return _clientFor(agent).updateSessionPreferences(
       sessionId: sessionId,
       providerId: providerId,
       model: model,
       thinkingMode: thinkingMode,
+      notificationsEnabled: notificationsEnabled,
     );
   }
 
@@ -528,6 +531,26 @@ class SocketConversationRepository
     String? path,
   }) {
     return _clientFor(agent).browseWorkspaceTree(workspaceId: workspaceId, path: path);
+  }
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    DeviceConfig agent,
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) {
+    return _clientFor(agent).readWorkspaceFile(
+      sessionId,
+      workspaceId: workspaceId,
+      path: path,
+      offset: offset,
+      limit: limit,
+      expectedRevision: expectedRevision,
+    );
   }
 
   @override

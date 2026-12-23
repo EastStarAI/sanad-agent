@@ -23,7 +23,7 @@
 // Nothing here knows a command name, so every other script may import it.
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
@@ -67,6 +67,30 @@ export function readJson(path, label = path) {
   }
 }
 
+// The run journal is one JSON event per line; a partially flushed trailing line
+// is not an event yet. Null means the journal exists but could not be read, so
+// a caller reporting counts can say "unknown" instead of zero.
+export function readJournalEvents(journalPath) {
+  if (!existsSync(journalPath)) return [];
+  let content;
+  try {
+    content = readFileSync(journalPath, 'utf8');
+  } catch {
+    return null;
+  }
+  const events = [];
+  for (const line of content.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const event = JSON.parse(line);
+      if (event && Number.isInteger(event.seq)) events.push(event);
+    } catch {
+      // A partially flushed trailing line is re-read on the next scan.
+    }
+  }
+  return events;
+}
+
 // A request acknowledgement, a run completion, and a follow view are waited
 // for event-first (a watcher) with this bounded rescan as the contract: a
 // missed filesystem event must not strand the caller until its deadline.
@@ -96,6 +120,49 @@ export function writeTextAtomic(path, text) {
 
 export function writeJsonAtomic(path, value) {
   writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+// A short-lived `wx` lockfile for machine-local JSON state shared by several
+// supervisor processes. A dead holder or an old file is stale and cleared.
+const FILE_LOCK_TIMEOUT_MS = 5_000;
+const FILE_LOCK_RETRY_MS = 15;
+const FILE_LOCK_STALE_PID_MIN_AGE_MS = 200;
+const FILE_LOCK_STALE_AGE_MS = 10_000;
+
+function fileLockIsStale(lockPath) {
+  try {
+    const ageMs = Date.now() - statSync(lockPath).mtimeMs;
+    if (ageMs > FILE_LOCK_STALE_AGE_MS) return true;
+    if (ageMs < FILE_LOCK_STALE_PID_MIN_AGE_MS) return false;
+    const pid = Number(readFileSync(lockPath, 'utf8').trim());
+    return Number.isInteger(pid) && pid > 0 && !processIsAlive(pid);
+  } catch {
+    return false;
+  }
+}
+
+export function withFileLock(lockPath, fn, label = 'file lock') {
+  mkdirSync(dirname(lockPath), { recursive: true });
+  const deadline = Date.now() + FILE_LOCK_TIMEOUT_MS;
+  while (true) {
+    try {
+      writeFileSync(lockPath, `${process.pid}\n`, { flag: 'wx', encoding: 'utf8' });
+      break;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      if (fileLockIsStale(lockPath)) {
+        try { unlinkSync(lockPath); } catch {}
+        continue;
+      }
+      if (Date.now() >= deadline) throw new Error(`timed out waiting for ${label} at ${lockPath}`);
+      sleepSync(FILE_LOCK_RETRY_MS);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try { unlinkSync(lockPath); } catch {}
+  }
 }
 
 export function getArgValue(args, taskId, ...flags) {

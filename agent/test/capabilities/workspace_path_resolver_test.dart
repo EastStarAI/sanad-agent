@@ -113,4 +113,96 @@ void main() {
       },
     );
   });
+
+  group('WorkspacePathResolver workspace identity', () {
+    late Directory tempDir;
+    late Directory realWorkspace;
+    late Link alias;
+    late File file;
+    const resolver = WorkspacePathResolver();
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('workspace-identity-test-');
+      realWorkspace = Directory(p.join(tempDir.path, 'real-workspace'))
+        ..createSync();
+      Directory(p.join(realWorkspace.path, 'lib')).createSync();
+      file = File(p.join(realWorkspace.path, 'lib', 'a.dart'))
+        ..writeAsStringSync('a');
+      alias = Link(p.join(tempDir.path, 'alias-workspace'))
+        ..createSync(realWorkspace.path);
+    });
+
+    tearDown(() async {
+      if (tempDir.existsSync()) await tempDir.delete(recursive: true);
+    });
+
+    test('the registered alias and the canonical path name one file', () {
+      final canonical = file.resolveSymbolicLinksSync();
+      final fromAlias = resolver.workspaceRelativeToolPath(
+        workspaceRoot: alias.path,
+        inputPath: p.join(alias.path, 'lib', 'a.dart'),
+      );
+      final fromCanonical = resolver.workspaceRelativeToolPath(
+        workspaceRoot: alias.path,
+        inputPath: canonical,
+      );
+
+      expect(fromAlias, p.join('lib', 'a.dart'));
+      expect(fromCanonical, fromAlias);
+    });
+
+    test('a path outside the workspace has no workspace identity', () {
+      final outside = File(p.join(tempDir.path, 'outside.txt'))
+        ..writeAsStringSync('x');
+
+      expect(
+        resolver.workspaceRelativeToolPath(
+          workspaceRoot: alias.path,
+          inputPath: outside.path,
+        ),
+        isNull,
+      );
+    });
+
+    test('a case variant resolves on a case-insensitive volume', () {
+      final variant = p.join(alias.path, 'LIB', 'A.DART');
+      if (!File(variant).existsSync()) return;
+
+      expect(
+        resolver.workspaceRelativeToolPath(
+          workspaceRoot: alias.path,
+          inputPath: variant,
+        ),
+        p.join('lib', 'a.dart'),
+      );
+    });
+
+    test('separators follow the path context, never a global fold', () {
+      final windows = p.Context(style: p.Style.windows);
+
+      expect(
+        WorkspacePathResolver.relativeIdentity(
+          root: r'C:\repo',
+          target: 'C:/repo/lib/a.dart',
+          context: windows,
+        ),
+        r'lib\a.dart',
+      );
+      // POSIX keeps a backslash in the file name and stays case-sensitive.
+      expect(
+        WorkspacePathResolver.relativeIdentity(
+          root: '/repo',
+          target: '/repo/lib\\a.dart',
+        ),
+        'lib\\a.dart',
+      );
+      expect(
+        WorkspacePathResolver.relativeIdentity(
+          root: '/repo',
+          target: '/REPO/a.dart',
+        ),
+        isNull,
+      );
+    });
+  });
 }

@@ -565,10 +565,7 @@ class ToolGroupsCommandHandler {
             ownerEnabled: server.enabled,
             config: server,
             // A cache read: this projection never opens a connection.
-            cachedTools: manager.cachedToolSpecsFor(
-              server,
-              workspacePath: workspacePath,
-            ),
+            cachedTools: manager.cachedToolSpecsFor(server),
           ),
       ];
     } catch (_) {

@@ -61,6 +61,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_daemon_server_platform.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
@@ -78,6 +79,7 @@ import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
+import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_catalog_service.dart';
@@ -583,6 +585,11 @@ void setupDI() {
       profiles: getIt<ClientInstanceProfiles>(),
       sessionTitle: (sessionId) =>
           getIt<SessionManager>().getSessionTitle(sessionId),
+      // The one per-conversation check: absent metadata is on, and an off
+      // conversation is never dispatched to on any transport.
+      notificationsEnabled: (sessionId) => sessionNotificationsEnabled(
+        getIt<SessionManager>().getSessionMetadata(sessionId),
+      ),
       sink: (instruction) {
         if (!getIt.isRegistered<GatewayManager>()) return;
         getIt<GatewayManager>().publishFamilyEvent(
@@ -620,6 +627,20 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WorkspacePolicyStore>(
     () => WorkspacePolicyStore(),
+  );
+  // The Client-addressable read path: the trusted root is the registered
+  // workspace binding (never a path from the request), the session binding is
+  // read from daemon state, and only devices this daemon admits are callers.
+  getIt.registerLazySingleton<WorkspaceFileContentReader>(
+    () => WorkspaceFileContentReader(
+      resolveTrustedRoot: (workspaceId) async =>
+          (await getIt<WorkspacePolicyStore>().resolveBinding(workspaceId))
+              ?.canonicalPath,
+      sessionWorkspaceId: (sessionId) =>
+          getIt<SessionManager>().getSessionRecord(sessionId)?.workspaceId,
+      acceptedDeviceIds: () =>
+          getIt<DeviceCommandAdmission>().acceptedDeviceIds,
+    ),
   );
   getIt.registerLazySingleton<PermissionManager>(
     () => PermissionManager(

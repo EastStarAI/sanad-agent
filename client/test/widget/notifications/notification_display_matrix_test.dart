@@ -23,6 +23,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
 
   final List<NotificationPresentationRequest> shown = <NotificationPresentationRequest>[];
   final List<int> cancelled = <int>[];
+  final List<String?> cancelledTags = <String?>[];
   NotificationPermissionStatus permission = NotificationPermissionStatus.granted;
   bool initialized = false;
   NotificationPlatformResponseCallback? onResponse;
@@ -66,8 +67,9 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   }
 
   @override
-  Future<bool> cancel(int notificationId) async {
+  Future<bool> cancel(int notificationId, {String? tag}) async {
     cancelled.add(notificationId);
+    cancelledTags.add(tag);
     return true;
   }
 
@@ -400,6 +402,11 @@ void main() {
       final decision = await service.handleEvent(_ask(eventId: 'ask-1'));
       expect(decision!.outcome.name, 'display');
       final presentedId = adapter.shown.single.id;
+      expect(
+        adapter.shown.single.tag,
+        's1:permission_request@r1',
+        reason: 'the locally presented ask carries the same identity the relay tags a push with',
+      );
 
       await service.handleEvent(<String, dynamic>{
         'type': 'device_event',
@@ -421,6 +428,7 @@ void main() {
       });
 
       expect(adapter.cancelled, <int>[presentedId]);
+      expect(adapter.cancelledTags, <String?>['s1:permission_request@r1']);
     });
 
     testWidgets('a withdrawal for another ask never cancels the newer ask of the session', (tester) async {
@@ -428,7 +436,7 @@ void main() {
       await service.handleEvent(_permissionRequest());
       final first = await service.handleEvent(_ask(eventId: 'ask-1'));
       expect(first!.outcome.name, 'display');
-      final second = await service.handleEvent(_ask(eventId: 'ask-2'));
+      final second = await service.handleEvent(_ask(eventId: 'ask-2', requestId: 'r2'));
       expect(second!.outcome.name, 'display');
       final newerId = adapter.shown.last.id;
 
@@ -458,13 +466,14 @@ void main() {
           'notification': <String, dynamic>{
             'instruction': 'withdraw',
             'event_id': 'ask-2',
-            'request_id': 'r1',
+            'request_id': 'r2',
             'kind': 'permission_request',
             'reason': 'resolved',
           },
         },
       });
       expect(adapter.cancelled, <int>[newerId]);
+      expect(adapter.cancelledTags, <String?>['s1:permission_request@r2']);
     });
 
     testWidgets('an approval pressed on the notification reaches the ask responder', (tester) async {

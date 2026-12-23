@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
@@ -111,7 +112,11 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   SessionCompactResult compactSessionResult = const SessionCompactResult(outcome: 'accepted');
   Future<SessionCompactResult> Function()? compactSessionHandler;
   int compactSessionCalls = 0;
-  final List<Map<String, String?>> updatedSessionPreferences = [];
+  final List<Map<String, dynamic>> updatedSessionPreferences = [];
+  /// Held before an update answers, so a test can observe the optimistic move.
+  Completer<void>? updateSessionPreferencesGate;
+  /// Refuses the next update instead of recording success.
+  Object? updateSessionPreferencesError;
   final List<Map<String, Object?>> createdSessionRequests = [];
   final List<DeviceWorkspace> workspaces = [];
   Future<SessionSearchPage> Function(
@@ -124,6 +129,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final List<String> removedWorkspaceIds = [];
   final List<Map<String, String?>> slashCommandSearchRequests = [];
   final List<Map<String, String?>> browseWorkspaceTreeRequests = [];
+  final List<Map<String, String?>> workspaceFileReadRequests = [];
+  WorkspaceFileContent? workspaceFileReadResult;
   final List<Map<String, String>> folderMutations = [];
   final List<Map<String, dynamic>> permissionResponses = [];
   final List<Map<String, String>> relocateRequests = [];
@@ -655,6 +662,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) async {
     updatedSessionPreferences.add({
       'device_id': agent.id,
@@ -662,7 +670,11 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'provider_id': providerId,
       'model': model,
       'thinking_mode': thinkingMode,
+      if (notificationsEnabled != null)
+        'notifications_enabled': notificationsEnabled,
     });
+    await updateSessionPreferencesGate?.future;
+    if (updateSessionPreferencesError case final error?) throw error;
   }
 
   @override
@@ -800,6 +812,28 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
           entries: [],
           truncated: false,
         );
+  }
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    DeviceConfig agent,
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) async {
+    workspaceFileReadRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'workspace_id': workspaceId,
+      'path': path,
+      'offset': '$offset',
+      'limit': limit?.toString(),
+      'expected_revision': expectedRevision,
+    });
+    return workspaceFileReadResult ?? WorkspaceFileContent.unsupported(path);
   }
 
   @override

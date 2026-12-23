@@ -1,3 +1,4 @@
+import 'package:sanad_agent/capabilities/runtime/workspace_tool_path_identity.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/view_image_media_metadata.dart';
@@ -60,6 +61,21 @@ class TurnEventPublisher {
       return;
     }
     final sessionManager = getIt<SessionManager>();
+    // The Agent resolves and validates a file tool's workspace identity once;
+    // the Client only reads this additive field and never re-derives it.
+    // Filter first so a non-file tool never reads session metadata.
+    final workspaceRelativePath =
+        isStart && WorkspaceToolPathIdentity.filePathTools.contains(toolName)
+        ? WorkspaceToolPathIdentity.resolve(
+            workspaceRoot: sessionManager
+                .getSessionMetadata(event.sessionId)?['workspace_path']
+                ?.toString(),
+            toolName: toolName,
+            arguments:
+                WorkspaceToolPathIdentity.decodeArguments(input) ??
+                const <String, dynamic>{},
+          )
+        : null;
     if (isStart) {
       onResetFullContent();
       sessionManager.clearInFlightSnapshot(event.sessionId);
@@ -76,6 +92,7 @@ class TurnEventPublisher {
             content: input,
             metadata: {
               if (startedAt != null) 'started_at': startedAt.toIso8601String(),
+              'workspace_relative_path': ?workspaceRelativePath,
             },
           ),
           isComplete: false,

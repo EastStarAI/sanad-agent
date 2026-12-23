@@ -181,12 +181,16 @@ class UiDriverBatchStepBudget {
 /// value-taking driver option, and never after a `--` terminator. A positional
 /// or option value that happens to equal `--home` or `--activate` therefore
 /// reaches the driver unchanged.
+///
+/// A UI action never takes the owner's focus unless the caller passes
+/// `--activate`: raising a window is an explicit opt-in, not a side effect of
+/// driving the UI.
 UiDriverRunPlan planUiDriverRun(
   List<String> args, {
   List<UiDriverBatchStepBudget>? batchSteps,
 }) {
   final driverArgs = <String>[];
-  var activate = true;
+  var activate = false;
   int? wallTimeoutSeconds;
   var index = 0;
   var endOfLauncherFlags = false;
@@ -220,11 +224,6 @@ UiDriverRunPlan planUiDriverRun(
       }
       if (arg == '--activate') {
         activate = true;
-        index++;
-        continue;
-      }
-      if (arg == '--no-activate') {
-        activate = false;
         index++;
         continue;
       }
@@ -303,6 +302,26 @@ UiDriverRunPlan planUiDriverRun(
     driverArguments: List.unmodifiable(driverArgs),
     wallTimeout: wallTimeout,
     activateWindow: activate,
+  );
+}
+
+/// Runs the opt-in window activation for [plan] before an action.
+///
+/// Returns true only when a window was activated. No command runs unless the
+/// caller passed `--activate` and the action can take focus.
+Future<bool> activateUiDriverWindowForPlan(
+  UiDriverRunPlan plan, {
+  required int? pid,
+  required String? clientDirectory,
+  bool? isMacOS,
+  Future<ProcessResult> Function(String, List<String>)? runCommand,
+}) {
+  if (!plan.activatesUi) return Future<bool>.value(false);
+  return activateUiDriverOwnerWindow(
+    pid: pid,
+    clientDirectory: clientDirectory,
+    isMacOS: isMacOS,
+    runCommand: runCommand,
   );
 }
 
@@ -495,16 +514,18 @@ Future<void> handleUiDriverCommand(
       return;
     }
     final selectedClient = managed.client!;
-    if (plan.activatesUi &&
-        !await activateUiDriverOwnerWindow(
-          pid: selectedClient.pid,
-          clientDirectory: clientDir.path,
-        ) &&
-        Platform.isMacOS) {
-      stderr.writeln(
-        'Warning: could not bring the Client window to the front '
-        '(a covered window stops drawing on macOS); continuing.',
+    if (plan.activatesUi) {
+      final activated = await activateUiDriverWindowForPlan(
+        plan,
+        pid: selectedClient.pid,
+        clientDirectory: clientDir.path,
       );
+      if (!activated && Platform.isMacOS) {
+        stderr.writeln(
+          'Warning: could not bring the Client window to the front; '
+          'continuing.',
+        );
+      }
     }
     final tokenPath = selectedClient.token.isEmpty
         ? ''

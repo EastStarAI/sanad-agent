@@ -73,6 +73,12 @@ class Capability {
   /// The declaration is what lets the Client ask for a repair snapshot instead
   /// of guessing that the peer supports the query.
   final bool supportsStreamSequence;
+
+  /// This Agent serves `read_workspace_file` (`workspace_file_read_v1`).
+  ///
+  /// Absent on older daemons: the Client resolves one unsupported state and
+  /// never sends the command or reads a file locally.
+  final bool supportsWorkspaceFileRead;
   final bool supportsStop;
   final bool supportsWorkplace;
   final bool supportsAttachments;
@@ -81,6 +87,7 @@ class Capability {
   final int attachmentMaxTotalBytesPerMessage;
   final bool supportsUpdateSessionName;
   final bool supportsDeleteSession;
+  final bool supportsSessionNotifications;
   final bool supportsSlashCommands;
   final bool supportsWorkspaces;
   final bool workspaceRequired;
@@ -125,6 +132,7 @@ class Capability {
     this.supportsVoiceOrigin = false,
     this.supportsPendingSteerSendNow = false,
     this.supportsStreamSequence = false,
+    this.supportsWorkspaceFileRead = false,
     this.supportsStop = false,
     this.supportsWorkplace = false,
     this.supportsAttachments = false,
@@ -133,6 +141,7 @@ class Capability {
     this.attachmentMaxTotalBytesPerMessage = 0,
     this.supportsUpdateSessionName = false,
     this.supportsDeleteSession = false,
+    this.supportsSessionNotifications = false,
     this.supportsSlashCommands = false,
     this.supportsWorkspaces = false,
     this.workspaceRequired = false,
@@ -205,6 +214,9 @@ class Capability {
       supportsVoiceOrigin: caps['voice_origin_v1'] == true,
       supportsPendingSteerSendNow: caps['pending_steer_send_now_v1'] == true,
       supportsStreamSequence: _parseStreamSequence(caps['stream_sequence_v1']),
+      supportsWorkspaceFileRead: _parseWorkspaceFileRead(
+        caps['workspace_file_read_v1'],
+      ),
       supportsStop: caps['supports_stop'] ?? false,
       supportsWorkplace: caps['supports_workplace'] ?? false,
       supportsAttachments: supportsAttachmentMedia,
@@ -213,6 +225,7 @@ class Capability {
       attachmentMaxTotalBytesPerMessage: maxTotalBytesPerMessage,
       supportsUpdateSessionName: caps['supports_update_session_name'] ?? false,
       supportsDeleteSession: caps['supports_delete_session'] ?? false,
+      supportsSessionNotifications: caps['session_notifications_v1'] == true,
       supportsSlashCommands: caps['supports_slash_commands'] ?? false,
       supportsWorkspaces: caps['supports_workspaces'] ?? false,
       workspaceRequired: caps['workspace_required'] ?? false,
@@ -268,6 +281,7 @@ class Capability {
         other.supportsVoiceOrigin == supportsVoiceOrigin &&
         other.supportsPendingSteerSendNow == supportsPendingSteerSendNow &&
         other.supportsStreamSequence == supportsStreamSequence &&
+        other.supportsWorkspaceFileRead == supportsWorkspaceFileRead &&
         other.supportsStop == supportsStop &&
         other.supportsWorkplace == supportsWorkplace &&
         other.supportsAttachments == supportsAttachments &&
@@ -276,6 +290,7 @@ class Capability {
         other.attachmentMaxTotalBytesPerMessage == attachmentMaxTotalBytesPerMessage &&
         other.supportsUpdateSessionName == supportsUpdateSessionName &&
         other.supportsDeleteSession == supportsDeleteSession &&
+        other.supportsSessionNotifications == supportsSessionNotifications &&
         other.supportsSlashCommands == supportsSlashCommands &&
         other.supportsWorkspaces == supportsWorkspaces &&
         other.workspaceRequired == workspaceRequired &&
@@ -314,6 +329,7 @@ class Capability {
     supportsVoiceOrigin,
     supportsPendingSteerSendNow,
     supportsStreamSequence,
+    supportsWorkspaceFileRead,
     supportsStop,
     supportsWorkplace,
     supportsAttachments,
@@ -322,6 +338,7 @@ class Capability {
     attachmentMaxTotalBytesPerMessage,
     supportsUpdateSessionName,
     supportsDeleteSession,
+    supportsSessionNotifications,
     supportsSlashCommands,
     supportsWorkspaces,
     workspaceRequired,
@@ -498,5 +515,17 @@ class Capability {
     final version = raw['version'];
     if (version is num) return version.toInt() >= 1;
     return true;
+  }
+
+  /// Reads the `workspace_file_read_v1` declaration.
+  ///
+  /// `true` or a map with version at least 1 advertises the command. Anything
+  /// else is unsupported: an old Agent silently ignores it and the Client must
+  /// never assume support from a version number.
+  static bool _parseWorkspaceFileRead(dynamic raw) {
+    if (raw == true) return true;
+    if (raw is! Map) return false;
+    final version = raw['version'];
+    return version is num && version.toInt() >= 1;
   }
 }

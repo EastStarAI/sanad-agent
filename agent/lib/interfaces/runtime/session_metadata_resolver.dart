@@ -2,6 +2,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 
 /// The part of a session's metadata that its own turn targeting contributes.
@@ -118,6 +119,10 @@ class SessionMetadataResolver {
         hasRegisteredWorkspace:
             workspaceIdFromMetadata(workspaceMetadata)?.isNotEmpty == true,
       ),
+      // A run that starts a conversation begins silent. A run that continues
+      // one never reaches creation, so its stored choice stays untouched.
+      if (turnRequest.metadata[runCommandTurnMetadataKey] == true)
+        notificationsEnabledMetadataKey: false,
     };
   }
 

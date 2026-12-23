@@ -1,0 +1,109 @@
+import 'dart:io';
+
+import 'package:get_it/get_it.dart';
+import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_query_handler.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
+import 'package:test/test.dart';
+
+/// 2026-12-23: deleting a conversation left its pending ask's notification on
+/// every device. `buildDeleteSessionEnvelope` deleted the session and
+/// broadcast `session_deleted`, but never told the notification owner, so
+/// nothing withdrew the ask.
+void main() {
+  late Directory tempDir;
+  late AgentStateDatabase state;
+  late SessionManager sessions;
+  late List<NotificationInstructionMessage> instructions;
+  late NotificationDispatcher dispatcher;
+
+  setUp(() {
+    tempDir = Directory.systemTemp.createTempSync('sanad_delete_withdraw_');
+    Directory('${tempDir.path}/memories').createSync(recursive: true);
+    setSanadHomeOverride(tempDir.path);
+    state = AgentStateDatabase.inMemory();
+    GetIt.I.registerSingleton<AgentStateDatabase>(state);
+    sessions = SessionManager();
+    instructions = <NotificationInstructionMessage>[];
+    dispatcher = NotificationDispatcher(
+      sink: instructions.add,
+      presence: _NoPresence(),
+      profiles: ClientInstanceProfiles(),
+      now: () => DateTime.utc(2026, 12, 23),
+    );
+  });
+
+  tearDown(() {
+    GetIt.I.reset();
+    SessionManager.resetForTesting();
+    state.dispose();
+    setSanadHomeOverride(null);
+    try {
+      tempDir.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+
+  test('deleting a conversation withdraws its pending ask', () {
+    final sessionId = sessions.createSession('model').sessionId;
+    const requestId = 'req-1';
+    final askEventId = NotificationAsk.eventIdFor(sessionId, requestId);
+    dispatcher.onAskCreated(
+      ask: NotificationAsk(
+        sessionId: sessionId,
+        requestId: requestId,
+        eventId: askEventId,
+        kind: NotificationKind.permissionRequest,
+        excerpt: 'shell',
+      ),
+    );
+    instructions.clear();
+
+    final envelope =
+        SessionQueryHandler(
+          sessionManager: sessions,
+          bridge: _EnvelopeBridge(),
+          notifications: dispatcher,
+        ).buildDeleteSessionEnvelope(
+          CanonicalEvent(
+            type: CanonicalEventTypes.deleteSession,
+            sessionId: sessionId,
+            payload: const {'request_id': 'delete-1'},
+          ),
+        );
+
+    expect(envelope, isNotNull);
+    expect(sessions.getSession(sessionId), isNull);
+    final withdraw = instructions.single;
+    expect(withdraw.eventType, CanonicalEventTypes.notificationWithdraw);
+    expect(withdraw.sessionId, sessionId);
+    final notification = withdraw.payload['notification'] as Map;
+    expect(notification['event_id'], askEventId);
+    expect(notification['request_id'], requestId);
+  });
+}
+
+final class _NoPresence implements NotificationTargetPresence {
+  @override
+  bool isInstanceAttached(String clientInstanceId) => false;
+}
+
+/// Minimal bridge: returns the event envelope unchanged so the test reads the
+/// same payload the local transport sends.
+class _EnvelopeBridge extends SanadProtocolBridge {
+  @override
+  Map<String, dynamic> buildAgentEventEnvelope(CanonicalEvent canonicalEvent) {
+    return {
+      'event': canonicalEvent.type,
+      'payload': canonicalEvent.payload,
+      'session_id': canonicalEvent.sessionId,
+    };
+  }
+}

@@ -75,6 +75,7 @@ class NotificationDispatcher {
     NotificationTimerFactory timerFactory = SystemNotificationTimer.new,
     DateTime Function() now = DateTime.now,
     String? Function(String sessionId)? sessionTitle,
+    bool Function(String sessionId)? notificationsEnabled,
     this.escalationDelay = defaultEscalationDelay,
     this.retiredAskCapacity = 256,
   }) : _sink = sink,
@@ -83,7 +84,8 @@ class NotificationDispatcher {
        _composer = composer,
        _timerFactory = timerFactory,
        _now = now,
-       _sessionTitle = sessionTitle;
+       _sessionTitle = sessionTitle,
+       _notificationsEnabled = notificationsEnabled ?? _alwaysEnabled;
 
   /// The escalation window. An unresolved ask nobody acted on reaches every
   /// push-capable device of the account after this delay.
@@ -98,6 +100,9 @@ class NotificationDispatcher {
   final NotificationTimerFactory _timerFactory;
   final DateTime Function() _now;
   final String? Function(String sessionId)? _sessionTitle;
+  final bool Function(String sessionId) _notificationsEnabled;
+
+  static bool _alwaysEnabled(String sessionId) => true;
 
   final Duration escalationDelay;
 
@@ -136,6 +141,14 @@ class NotificationDispatcher {
     if (_retired.containsKey(key) || _pending.containsKey(key)) return;
 
     try {
+      // Inside the try: a failing metadata read must never reach the ask flow.
+      if (!_notificationsEnabled(ask.sessionId)) {
+        // Off is silent on every path: no dispatch and no escalation timer.
+        // The key is retired so a late duplicate cannot notify after the
+        // switch is turned back on.
+        _retire(key);
+        return;
+      }
       final titledAsk = ask.sessionTitle == null
           ? ask.withSessionTitle(_sessionTitle?.call(ask.sessionId))
           : ask;
@@ -197,7 +210,18 @@ class NotificationDispatcher {
   }
 
   /// Cancels every tracked ask of a session that reached a terminal state.
-  void onSessionTerminal(String sessionId) {
+  void onSessionTerminal(String sessionId) =>
+      _withdrawSession(sessionId, NotificationWithdrawReason.sessionTerminal);
+
+  /// Withdraws what a conversation already showed when its switch turns off.
+  ///
+  /// Turning it back on never resends: the withdrawn keys stay retired.
+  void onNotificationsDisabled(String sessionId) => _withdrawSession(
+    sessionId,
+    NotificationWithdrawReason.notificationsDisabled,
+  );
+
+  void _withdrawSession(String sessionId, String reason) {
     final keys = [
       for (final entry in _pending.entries)
         if (entry.value.ask.sessionId == sessionId) entry.key,
@@ -207,7 +231,7 @@ class NotificationDispatcher {
       _retire(key);
       pending.timer?.cancel();
       pending.timer = null;
-      _publishWithdraw(pending, NotificationWithdrawReason.sessionTerminal);
+      _publishWithdraw(pending, reason);
     }
   }
 

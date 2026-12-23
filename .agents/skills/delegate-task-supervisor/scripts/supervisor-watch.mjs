@@ -21,6 +21,7 @@ import {
   formatDuration,
   parseIsoMillis,
   processIsAlive,
+  readJournalEvents,
   readResultDigest,
   resultBelongsToTask,
   runPaths,
@@ -34,36 +35,13 @@ import {
   cardHookFailureReason,
   isActionableEvent,
 } from './supervisor-events.mjs';
-import { boundCardLine, writeRunningCards } from './supervisor-cards.mjs';
+import { boundCardLine, parseCardHookLine, writeRunningCards } from './supervisor-cards.mjs';
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
+import { dueReminders as loadDueReminders, markRemindersDelivered, reminderWatchEntry } from './supervisor-reminders.mjs';
+import { coordinatorIdentity, watchPresenceStart } from './supervisor-presence.mjs';
 
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
-// Reading the whole journal is deliberate: run journals are small (one record
-// per state change), and a single read gives the watcher a consistent snapshot
-// instead of a race between separate seeks.
-function readJournalEvents(journalPath) {
-  if (!existsSync(journalPath)) return [];
-  let content;
-  try {
-    content = readFileSync(journalPath, 'utf8');
-  } catch {
-    return [];
-  }
-  const events = [];
-  for (const line of content.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let event;
-    try {
-      event = JSON.parse(line);
-    } catch {
-      // A partially flushed trailing line is re-read on the next scan.
-      continue;
-    }
-    if (event && Number.isInteger(event.seq)) events.push(event);
-  }
-  return events;
-}
 
 function readManifestQuiet(runDir) {
   const path = runPaths(runDir).manifest;
@@ -383,17 +361,31 @@ function enrichWatchEvent(runDir, event) {
   // still names every card it was asked to move, with the short cause.
   if (event.kind === 'card_hook') {
     const failed = Array.isArray(event.failed) ? event.failed : [];
+    const cards = Array.isArray(event.cards) ? event.cards : [];
     const cause = cardHookFailureReason(event);
-    if (cause === null) {
+    const isSucceeded = event.retryOutcome === 'succeeded';
+    const isGivenUp = event.retryOutcome === 'given_up';
+    if (!isSucceeded && cause === null) {
       enriched.line = `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook`
         + `  ${boundCardLine((event.lines ?? []).join('; ') || 'no output')}`;
       return enriched;
     }
-    const reported = failed.length > 0
-      ? failed
-      : (Array.isArray(event.cards) && event.cards.length > 0
-        ? event.cards.map((card) => `card ${card}: ${cause}`)
-        : [cause]);
+    const causeText = cause && cause.startsWith('failed ') ? cause.slice('failed '.length) : cause;
+    const formatLine = (card, reason = causeText) => {
+      const text = isSucceeded
+        ? `succeeded after ${event.tries} tries`
+        : isGivenUp
+          ? `gave up after ${event.tries} tries (${reason})`
+          : cause;
+      return card == null ? text : `card ${card}: ${text}`;
+    };
+    const reported = !isSucceeded && failed.length > 0
+      ? failed.map((line) => {
+        if (!isGivenUp) return line;
+        const parsed = parseCardHookLine(line);
+        return formatLine(parsed?.card ?? null, parsed?.reason || causeText);
+      })
+      : (cards.length > 0 ? cards.map((card) => formatLine(card)) : [formatLine(null)]);
     return reported.map((line) => {
       const bounded = boundCardLine(line);
       return {
@@ -502,6 +494,10 @@ export async function watchCommand(options) {
   }
   if (!options.cursor) fail('watch requires --cursor <file>');
   const cursorPath = resolve(options.cursor);
+  // Presence is keyed by the cursor, so every watch of this coordinator - a
+  // new process every minute in a caller loop - is the same watch to the guard.
+  const presence = watchPresenceStart({ identity: coordinatorIdentity({ cursor: cursorPath }) });
+  if (presence.notice) process.stderr.write(`supervisor: ${presence.notice}\n`);
   const once = options.once === true;
   const includeAll = options.all === true;
   const timeoutMs = secondsOption(options, 'timeout-sec', 0, '--timeout-sec');
@@ -548,10 +544,31 @@ export async function watchCommand(options) {
   }) : null;
 
   const pendingCursor = new Map();
+  const pendingReminderIds = new Set();
+  const lastReminderErrors = new Map();
+  let writeFailed = false;
   let inFlight = 0;
   let drained = null;
   let stopped = false;
   const watchers = [];
+
+  const reportReminderError = (phase, error) => {
+    const message = error?.message ?? String(error);
+    if (lastReminderErrors.get(phase) === message) return;
+    lastReminderErrors.set(phase, message);
+    process.stderr.write(`supervisor: ${message}\n`);
+  };
+
+  const readDueReminders = () => {
+    try {
+      const entries = loadDueReminders().map((reminder) => reminderWatchEntry(reminder));
+      lastReminderErrors.delete('read');
+      return entries;
+    } catch (error) {
+      reportReminderError('read', error);
+      return [];
+    }
+  };
 
   const flushCursor = () => {
     let changed = false;
@@ -564,6 +581,16 @@ export async function watchCommand(options) {
     pendingCursor.clear();
     if (events?.commit(cursor)) changed = true;
     if (changed) saveCursor(cursorPath, cursor);
+    if (pendingReminderIds.size > 0) {
+      const ids = [...pendingReminderIds];
+      pendingReminderIds.clear();
+      try {
+        markRemindersDelivered({ ids });
+        lastReminderErrors.delete('mark');
+      } catch (error) {
+        reportReminderError('mark', error);
+      }
+    }
   };
 
   const whenDrained = () => {
@@ -576,12 +603,17 @@ export async function watchCommand(options) {
       ? `${JSON.stringify(entry)}\n`
       : `${entry.line}\n${entry.summary ? `summary  ${entry.summary}\n` : ''}`;
     inFlight += 1;
-    // The cursor advances only after this line is flushed, so a watcher that
-    // dies mid-print replays the event instead of losing it.
-    process.stdout.write(line, () => {
+    // The cursor and reminder delivery advance only after this line is flushed,
+    // so a watcher that dies or fails mid-print replays instead of losing it.
+    process.stdout.write(line, (err) => {
+      if (err) {
+        writeFailed = true;
+      } else if (entry.kind === 'reminder_due' && entry.reminderId) {
+        pendingReminderIds.add(entry.reminderId);
+      }
       inFlight -= 1;
       if (inFlight === 0) {
-        flushCursor();
+        if (!writeFailed) flushCursor();
         const resolver = drained;
         drained = null;
         resolver?.();
@@ -592,7 +624,7 @@ export async function watchCommand(options) {
   const scan = () => {
     const batch = [];
     for (const run of runs) {
-      const events = readJournalEvents(run.journal);
+      const events = readJournalEvents(run.journal) ?? [];
       let boundary = run.handled;
       for (const event of events) {
         if (event.seq > boundary) boundary = event.seq;
@@ -616,9 +648,10 @@ export async function watchCommand(options) {
   const cycle = async ({ forceExternal = false } = {}) => {
     for (const runDir of runDirs) reconcileRun(runDir);
     const localBatch = scan();
+    const dueReminders = readDueReminders();
     let batch;
     if (!events) {
-      batch = localBatch;
+      batch = [...localBatch, ...dueReminders];
     } else {
       const external = events.poll();
       const actionableLocal = localBatch.filter((entry) => entry.actionable);
@@ -626,12 +659,13 @@ export async function watchCommand(options) {
       const level3 = forceExternal
         ? events.flushAll()
         : events.flushDecision({
-          localActions: actionableLocal.length,
+          localActions: actionableLocal.length + dueReminders.length,
           seatFree: runsHaveFreeSeat(runDirs),
         });
-      // D49 order inside one cycle: source notices, level 1 (local work first,
-      // then external events touching it), level 2, the batched level 3.
-      batch = [...external.notices, ...actionableLocal, ...external.level1, ...otherLocal, ...level3];
+      // D49 order inside one cycle: source notices, level 1 (local work and due
+      // reminders first, then external events touching running cards), level 2,
+      // the batched level 3.
+      batch = [...external.notices, ...actionableLocal, ...dueReminders, ...external.level1, ...otherLocal, ...level3];
     }
     if (batch.length > 0) {
       const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
@@ -654,7 +688,7 @@ export async function watchCommand(options) {
       run.handled = Math.max(run.handled, pendingCursor.get(run.runDir) ?? 0);
     }
     await whenDrained();
-    flushCursor();
+    if (!writeFailed) flushCursor();
     return batch.length;
   };
 
@@ -678,7 +712,10 @@ export async function watchCommand(options) {
   }
   // Filesystem events are the primary wake-up path; this bounded rescan also
   // repairs a run whose supervisor died while no watcher was listening.
-  const liveness = setInterval(announce, 500);
+  const liveness = setInterval(() => {
+    presence.beat();
+    announce();
+  }, 500);
   const stop = () => {
     if (stopped) return;
     stopped = true;

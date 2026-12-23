@@ -178,5 +178,46 @@ void main() {
       );
       expect(canonical.payload['runtime_ms'], 5000);
     });
+
+    test('tool_use carries the Agent-resolved workspace path additively', () {
+      final canonical = AgentToCanonical.translate(
+        GatewayResponse(
+          sessionId: 'session-1',
+          message: Message(
+            role: MessageRole.tool,
+            content: '{"path":"/alias/repo/lib/a.dart"}',
+            metadata: {'workspace_relative_path': 'lib/a.dart'},
+          ),
+          isToolUse: true,
+          toolName: 'file_read',
+          toolCallId: 'call-1',
+          isComplete: false,
+        ),
+      );
+
+      expect(canonical.type, 'tool_use');
+      expect(canonical.payload['workspace_relative_path'], 'lib/a.dart');
+    });
+
+    test('tool_use without an Agent field keeps the old payload', () {
+      final canonical = AgentToCanonical.translate(
+        GatewayResponse(
+          sessionId: 'session-1',
+          message: Message(
+            role: MessageRole.tool,
+            content: '{"path":"lib/a.dart"}',
+          ),
+          isToolUse: true,
+          toolName: 'file_read',
+          toolCallId: 'call-1',
+          isComplete: false,
+        ),
+      );
+
+      expect(
+        canonical.payload.containsKey('workspace_relative_path'),
+        isFalse,
+      );
+    });
   });
 }

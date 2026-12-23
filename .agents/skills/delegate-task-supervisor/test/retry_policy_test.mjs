@@ -262,6 +262,33 @@ test('launch retry defaults lock the 15/30/60 s schedule, cap, and per-spawn win
   assert.equal(late.reason, 'slow_exit');
 });
 
+test('a failed result that never admitted its turn is relaunched, bounded', () => {
+  // 'turn_not_admitted' is the CLI cause for a command the daemon could not
+  // process before any turn owned it: nothing ran, so a relaunch is safe.
+  const first = planLaunchRetry({
+    exitCode: 1,
+    cause: 'turn_not_admitted',
+    startedAtMs: 1_000,
+    endedAtMs: 1_600,
+    attempts: 0,
+    maxAttempts: 1,
+  });
+  assert.equal(first.action, 'retry');
+  assert.equal(first.attempt, 1);
+  const exhausted = planLaunchRetry({
+    exitCode: 1,
+    cause: 'turn_not_admitted',
+    startedAtMs: 1_000,
+    endedAtMs: 1_600,
+    attempts: 1,
+    maxAttempts: 1,
+  });
+  assert.equal(exhausted.action, 'none');
+  assert.equal(exhausted.reason, 'attempts_exhausted');
+  // An admitted failure may already have run: never relaunched automatically.
+  assert.equal(planLaunchRetry({ exitCode: 1, cause: 'turn_failed' }).action, 'none');
+});
+
 test('other exit codes and a late 78 are task failures, not launch races', () => {
   assert.equal(planLaunchRetry({ exitCode: 1, startedAtMs: 1_000, endedAtMs: 4_000 }).reason, 'not_transient_exit');
   assert.equal(planLaunchRetry({ exitCode: 0, startedAtMs: 1_000, endedAtMs: 4_000 }).action, 'none');

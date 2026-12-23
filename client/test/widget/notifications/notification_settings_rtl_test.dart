@@ -34,8 +34,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {}
 
@@ -52,8 +51,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async {}
 
   @override
-  Future<bool> cancel(int notificationId) async => true;
-
+  Future<bool> cancel(int notificationId, {String? tag}) async => true;
 
   @override
   Future<bool> openSystemSettings() async => true;
@@ -109,8 +107,7 @@ void main() {
     final pageDirection = Directionality.of(
       tester.element(find.byKey(const ValueKey('notification_per_device_scope'))),
     );
-    expect(pageDirection, TextDirection.rtl,
-        reason: 'every notification row inherits the Arabic direction');
+    expect(pageDirection, TextDirection.rtl, reason: 'every notification row inherits the Arabic direction');
   });
 
   test('every kind label and urgency label is authored in Arabic', () {
