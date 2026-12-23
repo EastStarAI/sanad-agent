@@ -334,6 +334,8 @@ These files are mandatory execution contracts governing subdirectories. Always r
 - [Follow Rescan Task](docs/plans/tasks/done/700-follow-rescan.md): Card 227 record: `timeline --follow`/`logs --follow` and the worker's timeline observer drained only on a filesystem notification, so one dropped event froze the view; both now rescan beside the watcher on the shared bounded interval and clear the timer at exit, with no-event regression coverage for exactly-once ordered lines and close.
 - [macOS Release Build Task](docs/plans/tasks/done/717-macos-release-build.md): Card 257 record: on the tested Xcode 27 setup, Cargo's implicit release stripping left a Rust host proc-macro dylib unloadable; `client/macos/Podfile` now sets `CARGO_PROFILE_RELEASE_STRIP=none`, and the clean unsigned universal build (arm64 and x86_64) completed in 2m38s.
 
+- [Remote Workspace Tree Task](docs/plans/tasks/done/732-remote-workspace-tree.md): Card 324 record: the owner's cloud Client lists a registered workspace outside the managed root only through the existing read caller binding (owner, admitted device, session bound to that workspace), confined to that workspace with links refused and the state home unlisted; managed-root browsing, mutations, and every other cloud refusal are unchanged.
+
 ## Reference Projects
 
 - [Reference Projects](refrence_projects/): Directory containing reference projects for development inspiration.
