@@ -183,11 +183,10 @@ class PlatformRuntimeBridge {
   Future<Map<String, dynamic>> requestToolPermission({
     required String sessionId,
     required Map<String, dynamic> payload,
-    Duration timeout = const Duration(seconds: 60),
   }) => _requestPermission(
     sessionId: sessionId,
     payload: payload,
-    timeout: timeout,
+    timeout: null,
     requireElicitation: false,
     enforceTimeout: false,
   );

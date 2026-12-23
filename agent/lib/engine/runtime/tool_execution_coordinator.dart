@@ -243,10 +243,7 @@ class ToolExecutionCoordinator {
     if (toolCallsToRun.isNotEmpty) {
       final executedResults = parallel
           ? await _executeParallel(
-              // Reserved background arguments never reach a tool.
-              toolCallsToRun
-                  .map(BackgroundCallArguments.withoutReserved)
-                  .toList(growable: false),
+              toolCallsToRun,
               callbacks: callbacks,
               ctx: ctx,
               typedResults: typedResults,
@@ -589,6 +586,18 @@ class ToolExecutionCoordinator {
     final startedAtByTool = <String, DateTime>{
       for (final tc in toolCallsToRun) tc.id: DateTime.now().toUtc(),
     };
+    // The reserved background arguments are read once per call and never
+    // reach the tool or its start event, exactly as on the sequential path.
+    final prepared = <
+      String,
+      ({ToolCall call, BackgroundCallArguments options})
+    >{
+      for (final tc in toolCallsToRun)
+        tc.id: BackgroundCallArguments.split(
+          tc,
+          execution: registry.getSpec(tc.name)?.execution ?? const {},
+        ),
+    };
 
     if (onToolEvent != null) {
       await Future.wait(
@@ -597,7 +606,7 @@ class ToolExecutionCoordinator {
             cancellationScope,
             emit: () => onToolEvent(
               toolName: toolCall.name,
-              input: _eventInputFor(toolCall),
+              input: _eventInputFor(prepared[toolCall.id]!.call),
               isError: false,
               isStart: true,
               toolRunId: toolCall.id,
@@ -627,8 +636,9 @@ class ToolExecutionCoordinator {
     Future<void> finishCall(
       ToolCall toolCall,
       ToolExecutionResult typedResult,
-      DateTime startedAt,
-    ) async {
+      DateTime startedAt, {
+      BackgroundToolTask? movedTask,
+    }) async {
       final result = typedResult.displayText;
       final timing = _toolTimingFor(startedAt);
       toolTiming?[toolCall.id] = timing;
@@ -671,6 +681,7 @@ class ToolExecutionCoordinator {
             startedAt: startedAt,
             terminalAt: timing.terminalAt,
             runtimeMs: timing.runtimeMs,
+            background: movedTask?.toEventBlock(),
           ),
         );
       }
@@ -690,7 +701,8 @@ class ToolExecutionCoordinator {
         );
         final startedAt =
             startedAtByTool[toolCall.id] ?? DateTime.now().toUtc();
-        final resolution = registry.resolveCall(toolCall);
+        final preparedCall = prepared[toolCall.id]!;
+        final resolution = registry.resolveCall(preparedCall.call);
         if (resolution == null) {
           // A call that resolves to nothing is either unknown or withheld by
           // the workspace's tool group policy; the rejection names which.
@@ -702,18 +714,35 @@ class ToolExecutionCoordinator {
           return;
         }
         ToolExecutionResult typedResult;
+        BackgroundToolTask? movedTask;
         try {
+          // The same wrapper as the sequential path: one owner of the move,
+          // the deadline, the hold and the first entry.
+          final execution = await runOrMoveWhenPossible(
+            registry: resolution.tool.backgroundCapable
+                ? _backgroundRegistry
+                : null,
+            sessionId: sessionId,
+            toolCall: preparedCall.call,
+            runScope: cancellationScope,
+            options: preparedCall.options,
+            run: (scope, onProgress) => resolution.tool.executeResult(
+              resolution.arguments,
+              context: _toolContextFor(
+                toolCall,
+                callbacks: callbacks,
+                cancellationScope: scope,
+                onExecutionProgress: onProgress,
+              ),
+            ),
+            onForegroundProgress: (progress) => checkpointCoordinator
+                .saveExecutingToolProgress(toolCall.id, progress),
+          );
+          movedTask = execution.moved;
           typedResult = ToolOutputGuard.guardTypedResult(
             checkpointCoordinator.isolateLateResult(
               toolCall.id,
-              await resolution.tool.executeResult(
-                resolution.arguments,
-                context: _toolContextFor(
-                  toolCall,
-                  callbacks: callbacks,
-                  cancellationScope: cancellationScope,
-                ),
-              ),
+              execution.result,
             ),
           );
         } catch (e) {
@@ -729,7 +758,12 @@ class ToolExecutionCoordinator {
           toolTiming?[toolCall.id] = _toolTimingFor(startedAt);
           return;
         }
-        await finishCall(toolCall, typedResult, startedAt);
+        await finishCall(
+          toolCall,
+          typedResult,
+          startedAt,
+          movedTask: movedTask,
+        );
       }),
     );
     return executionResults;

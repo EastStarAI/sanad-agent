@@ -82,7 +82,6 @@ class _CardBridge extends PlatformRuntimeBridge {
   Future<Map<String, dynamic>> requestToolPermission({
     required String sessionId,
     required Map<String, dynamic> payload,
-    Duration timeout = const Duration(seconds: 60),
   }) => decision.future;
 
   @override
@@ -896,6 +895,75 @@ void main() {
       'timed_out',
       reason: 'the deadline ended the card; it is not an execution error',
     );
+  });
+
+  test('a parallel background-capable call moves through the shared wrapper',
+      () async {
+    final slow = ToolBackgroundRegistry(
+      repository: persisted.backgroundTasks,
+      moveAfter: const Duration(minutes: 10),
+    );
+    getIt.unregister<ToolBackgroundRegistry>();
+    getIt.registerSingleton<ToolBackgroundRegistry>(slow);
+    final gate = Completer<ToolExecutionResult>();
+    final tool = _BackgroundTestTool('parallel_bg', run: (_) => gate.future);
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final events = <Map<String, dynamic>>[];
+
+    final batch = coordinatorUnderTest.executeToolCalls(
+      [
+        ToolCall(
+          id: 'call-par-bg',
+          name: 'parallel_bg',
+          arguments: const {'background': true, 'own': 1},
+        ),
+      ],
+      parallel: true,
+      callbacks: _RecordingCallbacks(),
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      cancellationScope: runScope(),
+      onToolEvent:
+          ({
+            required String toolName,
+            String? input,
+            String? output,
+            ViewImageMediaMetadata? media,
+            required bool isError,
+            required bool isStart,
+            String? toolRunId,
+            DateTime? startedAt,
+            DateTime? terminalAt,
+            int? runtimeMs,
+            String? errorCode,
+            Map<String, dynamic>? background,
+          }) async {
+            events.add({'is_start': isStart, 'background': background});
+          },
+    );
+    // A foreground parallel path would wait for the gate; the wrapper moves.
+    await batch.timeout(const Duration(seconds: 5));
+    expect(gate.isCompleted, isFalse);
+    expect(tool.lastArguments, {'own': 1});
+
+    final record = persisted.backgroundTasks
+        .findTasksForSession(sessionId)
+        .single;
+    final completion = events.singleWhere((e) => e['is_start'] == false);
+    expect(completion['background'], isA<Map<String, dynamic>>());
+    expect((completion['background'] as Map)['state'], 'running');
+    expect((completion['background'] as Map)['task_id'], record.taskId);
+
+    gate.complete(ToolExecutionResult.text('done later'));
+    await slow.task(record.taskId)!.settled.future;
   });
 
   test('a wrong-typed reserved argument is noted on a foreground result',
