@@ -25,8 +25,8 @@ Say in the owning skill text who sets the Owner Review flag and when, so a card 
 - [x] Confirm 756 is free: nothing names it on `main`, and no local or remote branch carries it (the hosting API was unreachable, so open pull requests were checked through `origin`'s heads); create `docs/plans/tasks/756-owner-review-flag.md` and its line in `docs/llms.txt`.
 
 ### G1 — Orchestrator skill text
-- [x] In §2 "Pick from your own tag", add: set the Owner Review flag when the owner created the card or its result is something the owner can see or try, and such a card is never closed by the coordinator.
-- [x] In §2 "Review, then verify", add: a card entering `Owner Review` ends with one short line telling the owner what to try and where.
+- [x] In §2 "Pick from your own tag", add: set the Owner Review flag when the owner created the card or its result is something the owner can see or try; such a card is not closed before the owner has seen it; the closing rule below governs.
+- [x] In §2 "Review, then verify", add: the description of a card entering `Owner Review` ends with one short line telling the owner what to try and where.
 
 ### G2 — Planner skill text
 - [x] Replace the "Owner Review" flag line with the same rule in one line, pointing to `sanad-orchestrator` §2 instead of repeating it.
@@ -39,8 +39,8 @@ Say in the owning skill text who sets the Owner Review flag and when, so a card 
 
 ## Acceptance Criteria
 
-- [x] The orchestrator text states who sets the flag (an owner-created card, or a result the owner can see or try) and that the coordinator never closes such a card.
-- [x] The orchestrator text requires one short line on an Owner Review card naming what to try and where.
+- [x] The orchestrator text states who sets the flag (an owner-created card, or a result the owner can see or try) and that such a card is not closed before the owner has seen it, deferring to the closing rule below.
+- [x] The orchestrator text requires the description of an Owner Review card to end with one short line naming what to try and where.
 - [x] The planner text carries the same rule in one line and points to the owning section.
 - [x] `generate_bundled_skills.dart --check` passes, the package guards pass, and both CI scripts exit 0.
 
