@@ -72,6 +72,18 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
 
   bool get _isEditing => widget.initialConfig != null;
 
+  /// Whether the draft names an address other than the saved connector's.
+  ///
+  /// A sign-in belongs to one resource address, so after an address edit the
+  /// saved client identity, endpoints and grant no longer apply.
+  bool get _addressChanged =>
+      widget.initialConfig != null &&
+      widget.initialConfig!.serverUrl.trim() != _url.text.trim();
+
+  /// Whether the saved sign-in may be offered to the draft's address.
+  bool get _savedSignInMatchesAddress =>
+      widget.initialConfig?.oauthConfigured == true && !_addressChanged;
+
   @override
   void initState() {
     super.initState();
@@ -147,10 +159,22 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       secretHeadersConfigured: widget.initialConfig?.secretHeadersConfigured ?? const {},
       bearerConfigured: widget.initialConfig?.bearerConfigured ?? false,
       oauthConfigured: widget.initialConfig?.oauthConfigured ?? false,
-      oauthClientId: remote && _authType == McpAuthType.oauth ? _trimOrNull(_oauthClientId.text) : null,
-      oauthAuthUrl: widget.initialConfig?.oauthAuthUrl,
-      oauthTokenUrl: widget.initialConfig?.oauthTokenUrl,
+      oauthClientId: _draftOAuthClientId(),
+      oauthAuthUrl: _savedSignInMatchesAddress ? widget.initialConfig?.oauthAuthUrl : null,
+      oauthTokenUrl: _savedSignInMatchesAddress ? widget.initialConfig?.oauthTokenUrl : null,
     );
+  }
+
+  /// The OAuth client id the draft may carry.
+  ///
+  /// The seeded saved id belongs to the saved address, so it is dropped for
+  /// another one; a value the owner typed for the new address is kept.
+  String? _draftOAuthClientId() {
+    if (_serverType != McpServerFormType.remote || _authType != McpAuthType.oauth) return null;
+    final value = _trimOrNull(_oauthClientId.text);
+    if (value == null) return null;
+    if (_addressChanged && value == widget.initialConfig?.oauthClientId) return null;
+    return value;
   }
 
   Map<String, dynamic> _secretMutations() {
@@ -175,7 +199,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
 
   Future<void> _test() async {
     if (!_validate()) return;
-    if (_authType == McpAuthType.oauth && widget.initialConfig?.oauthConfigured != true) {
+    if (_authType == McpAuthType.oauth && !_savedSignInMatchesAddress) {
       await _authorizeOAuth();
       return;
     }
@@ -622,7 +646,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       transport: _transport,
       isEditing: _isEditing,
       bearerConfigured: widget.initialConfig?.bearerConfigured == true,
-      oauthConfigured: widget.initialConfig?.oauthConfigured == true,
+      oauthConfigured: _savedSignInMatchesAddress,
       removeBearer: _removeBearer,
       obscureBearer: _obscureBearer,
       obscureOAuthSecret: _obscureOAuthSecret,
@@ -679,7 +703,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
               label: Text(
                 _isTesting
                     ? AppLocalizations.of(context)!.mcpWorking
-                    : _authType == McpAuthType.oauth && widget.initialConfig?.oauthConfigured != true
+                    : _authType == McpAuthType.oauth && !_savedSignInMatchesAddress
                     ? AppLocalizations.of(context)!.mcpAuthAndTest
                     : AppLocalizations.of(context)!.mcpTestConnection,
               ),

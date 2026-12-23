@@ -278,12 +278,14 @@ class McpServerCard extends StatelessWidget {
                       runSpacing: 8,
                       children: [
                         OutlinedButton.icon(
+                          key: ValueKey('mcp_server_test_${server.name}'),
                           onPressed: canTestOrEdit ? onTest : null,
                           icon: const Icon(Icons.wifi_find),
                           label: Text(AppLocalizations.of(context)!.mcpTest),
                         ),
                         if (showEdit)
                           OutlinedButton.icon(
+                            key: ValueKey('mcp_server_edit_${server.name}'),
                             onPressed: canTestOrEdit ? onEdit : null,
                             icon: Icon(Icons.edit_outlined),
                             label: Text(AppLocalizations.of(context)!.mcpEdit),

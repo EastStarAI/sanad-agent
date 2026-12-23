@@ -145,6 +145,84 @@ void main() {
     expect(hint, findsOneWidget);
   });
 
+  testWidgets('an address change drops the saved sign-in and starts a new one', (
+    tester,
+  ) async {
+    final launches = <Object?>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/url_launcher'),
+          (call) async {
+            launches.add(call.arguments);
+            return true;
+          },
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/url_launcher'),
+            null,
+          ),
+    );
+    final commandClient = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commandClient,
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'oauth74b',
+        serverUrl: 'http://127.0.0.1:59080/mcp',
+        authType: McpAuthType.oauth,
+        oauthConfigured: true,
+        oauthClientId: 'old-client-74',
+        oauthAuthUrl: 'http://127.0.0.1:59080/authorize',
+        oauthTokenUrl: 'http://127.0.0.1:59080/token',
+      ),
+    );
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    Future<void> tapTest() async {
+      await tester.scrollUntilVisible(
+        testButton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(testButton);
+      await tester.pumpAndSettle();
+    }
+
+    // The saved sign-in still belongs to the unchanged address.
+    await tapTest();
+    expect(commandClient.commands, ['inspect_mcp_server']);
+
+    // Editing the address makes it a different connector: Test Connection must
+    // sign in for the new address instead of offering the old sign-in, and the
+    // draft must carry neither the stored client id nor its endpoints.
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_url_input')),
+      'http://127.0.0.1:59082/mcp',
+    );
+    await tester.pumpAndSettle();
+    await tapTest();
+
+    expect(
+      commandClient.commands.last,
+      'start_mcp_oauth',
+      reason: 'the changed address needs its own sign-in, not an inspection',
+    );
+    final start = commandClient.payloads.last;
+    final config = Map<String, dynamic>.from(start['config'] as Map);
+    expect(config['url'], 'http://127.0.0.1:59082/mcp');
+    expect(
+      config['oauth'],
+      isNull,
+      reason: 'no client id or endpoint of the old address reaches the new one',
+    );
+    expect(launches, hasLength(1));
+  });
+
   testWidgets('a tested connector saves from the add form', (tester) async {
     final commandClient = _RecordingCommandClient(coordinator);
     client = McpRuntimeClient(
@@ -314,6 +392,8 @@ class _RecordingCommandClient extends DeviceCommandClient {
 
   String? savedName;
   String? savedUrl;
+  final commands = <String>[];
+  final payloads = <Map<String, dynamic>>[];
 
   @override
   Future<Map<String, dynamic>> request({
@@ -325,6 +405,8 @@ class _RecordingCommandClient extends DeviceCommandClient {
     Duration timeout = const Duration(seconds: 10),
     bool Function(Map<String, dynamic> payload)? payloadMatches,
   }) async {
+    commands.add(command);
+    payloads.add(payload);
     if (command == 'inspect_mcp_server') {
       return {
         'name': payload['server_name'] ?? '',
@@ -333,6 +415,13 @@ class _RecordingCommandClient extends DeviceCommandClient {
         'transport': 'streamableHttp',
         'auth_state': 'not_required',
         'scope': 'global',
+      };
+    }
+    if (command == 'start_mcp_oauth') {
+      return {
+        'flow_id': 'flow-1',
+        'status': 'cancelled',
+        'authorization_url': 'https://auth.example/authorize',
       };
     }
     final config = Map<String, dynamic>.from(payload['config'] as Map);

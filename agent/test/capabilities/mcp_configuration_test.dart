@@ -449,6 +449,71 @@ void main() {
     expect(manager.headers?['Authorization'], isNull);
   });
 
+  test('Test Connection contacts no other address with the saved sign-in',
+      () async {
+    final requests = <String>[];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      requests.add(
+        '${request.method} ${request.uri.path} '
+        'authorization=${request.headers.value('authorization')}',
+      );
+      request.response.statusCode = HttpStatus.unauthorized;
+      await request.response.close();
+    });
+    final accessRef = await McpSecretStore(
+      homeDirectoryPath: home.path,
+    ).put('stored-access');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'oauth74b': {
+            'url': 'http://127.0.0.1:59080/mcp',
+            'transport': 'streamableHttp',
+            'authType': 'oauth',
+            'oauth': {
+              'clientId': 'old-client-74',
+              'authUrl': 'http://127.0.0.1:59080/authorize',
+              'tokenUrl': 'http://127.0.0.1:59080/token',
+              'resourceUrl': 'http://127.0.0.1:59080/mcp',
+              'accessTokenRef': accessRef,
+            },
+          },
+        },
+      }),
+    );
+    final manager = McpRuntimeManager(settingsStore: settings);
+    addTearDown(manager.dispose);
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+
+    final result = await runtime.inspectMcpDraft(
+      serverName: 'oauth74b',
+      scope: 'global',
+      draftConfig: {
+        'url': 'http://127.0.0.1:${server.port}/mcp',
+        'transport': 'streamableHttp',
+        'authType': 'oauth',
+        'oauth': {
+          'clientId': 'old-client-74',
+          'authUrl': 'http://127.0.0.1:59080/authorize',
+          'tokenUrl': 'http://127.0.0.1:59080/token',
+        },
+      },
+    );
+
+    expect(result['success'], isFalse);
+    expect(result['auth_state'], 'authorization_required');
+    expect(
+      requests,
+      isEmpty,
+      reason: 'a request would carry the old token, client id or endpoints',
+    );
+  });
+
   test('Test Connection refuses a pasted vault reference on an existing and '
       'a new name', () async {
     final manager = _CapturingMcpRuntimeManager();
