@@ -76,6 +76,10 @@ Add machine-local, persistent card reminders to the supervisor so a postponed ca
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 7.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-758-supervisor-reminders] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 4.8 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 7.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-758-supervisor-reminders-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 2.6 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 25m vs 22.6m wall; lines 180 vs 1020; weight 2 vs -; review rounds 2
