@@ -43,31 +43,31 @@ Give the coordinator a second background command, `guard`, that ends with one cl
 - [x] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check`. (Valid: 8 skills, 78 files, `08441afdb8cff8643473f65c52845b3b99aa70c521b4c33d5d03aa386e6e2e72`.)
 
 ### G4 — Verification and delivery
-- [ ] Run the focused `guard_test.mjs` while working and the whole supervisor suite once at the end; record durations.
-- [ ] Merge the latest `main` into the branch.
-- [ ] Run landing checks: `test/guards` of every changed package, `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`, and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Archive the task file to `docs/plans/tasks/done/759-watch-guard.md`, update `docs/llms.txt`, commit, and write `REPORT.md`.
+- [x] Run the focused `guard_test.mjs` while working (`10/10` in `4828.339333ms`) and the whole supervisor suite once at the end (`294` pass, `0` fail, `519200.615083ms`); record durations.
+- [x] Merge the latest `main` into the branch (`git merge origin/main` at `e726c495f`: already up to date, so no merge commit was needed).
+- [x] Run landing checks: `test/guards` of every changed package (`43` passed, `15855ms` run after a `205070ms` admission wait), `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` (exit 0), `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` (exit 0), and the bundled `--check` (`8` skills, `78` files, `08441afd…`).
+- [x] Archive the task file to `docs/plans/tasks/done/759-watch-guard.md`, update `docs/llms.txt`, commit, and write `REPORT.md`.
 
 ## Acceptance Criteria
 
-- [ ] While a watch of the same coordinator runs, the guard stays silent; a gap between two watches shorter than the limit is tolerated, including the once-a-minute restart loop of the real caller.
-- [ ] With no watch for a continuous limit, the guard prints exactly one line with the duration, the instruction to start the watch and the guard again, and the unread-event and due-reminder counts, then exits.
-- [ ] A killed watch, a killed guard, a reused pid, and a restart never leave a live-looking presence record.
-- [ ] A long clock jump (sleep) does not raise an alarm, and absence after it counts only awake time.
-- [ ] Two coordinators (two cursors) or two runs never hide each other, and a second guard for one coordinator refuses while the first is live.
-- [ ] The no-guard notice prints on watch start only when no guard is live, once per absence episode, on stderr, without ending the watch or becoming an event.
-- [ ] No daemon, OS scheduler, network, new dependency, or second polling loop is added.
+- [x] While a watch of the same coordinator runs, the guard stays silent; a gap between two watches shorter than the limit is tolerated, including the once-a-minute restart loop of the real caller.
+- [x] With no watch for a continuous limit, the guard prints exactly one line with the duration, the instruction to start the watch and the guard again, and the unread-event and due-reminder counts, then exits.
+- [x] A killed watch, a killed guard, a reused pid, and a restart never leave a live-looking presence record.
+- [x] A long clock jump (sleep) does not raise an alarm, and absence after it counts only awake time.
+- [x] Two coordinators (two cursors) or two runs never hide each other, and a second guard for one coordinator refuses while the first is live.
+- [x] The no-guard notice prints on watch start only when no guard is live, once per absence episode, on stderr, without ending the watch or becoming an event.
+- [x] No daemon, OS scheduler, network, new dependency, or second polling loop is added.
 
 ## Definition of Done
 
-- [ ] All gates ticked and committed in order.
-- [ ] Focused tests, full supervisor suite, landing checks, and bundled-skill `--check` pass with durations recorded.
-- [ ] Owning skill documentation updated and regenerated bundled output committed.
-- [ ] Task file moved to `docs/plans/tasks/done/759-watch-guard.md`, `docs/llms.txt` updated, clean worktree, no push and no PR, `REPORT.md` written.
+- [x] All gates ticked and committed in order.
+- [x] Focused tests, full supervisor suite, landing checks, and bundled-skill `--check` pass with durations recorded.
+- [x] Owning skill documentation updated and regenerated bundled output committed.
+- [x] Task file moved to `docs/plans/tasks/done/759-watch-guard.md`, `docs/llms.txt` updated, clean worktree, no push and no PR, `REPORT.md` written.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---|---|---|---|
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time -; lines 894 (+194); weight 3; review rounds 0
