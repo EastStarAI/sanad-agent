@@ -8,6 +8,7 @@ import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
 /// Runs [action] inside the session's one decision chain.
 typedef SessionOperationSerializer =
@@ -38,6 +39,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   final Future<void> Function(String sessionId, String wakeId) _startWake;
   final void Function(String sessionId, void Function() retry)
   _retryAfterCompaction;
+  final void Function(CanonicalEvent event)? _publishFamilyEvent;
   final Logger _logger = Logger('BackgroundResultDelivery');
 
   final Map<String, List<_PendingResult>> _pending = {};
@@ -56,6 +58,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     required Future<void> Function(String sessionId, String wakeId) startWake,
     required void Function(String sessionId, void Function() retry)
     retryAfterCompaction,
+    void Function(CanonicalEvent event)? publishFamilyEvent,
   }) : _repository = repository,
        _serialize = serializeOperation,
        _runnerFor = runnerFor,
@@ -65,7 +68,8 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
        _hasQueued = hasQueued,
        _drainQueue = drainQueue,
        _startWake = startWake,
-       _retryAfterCompaction = retryAfterCompaction;
+       _retryAfterCompaction = retryAfterCompaction,
+       _publishFamilyEvent = publishFamilyEvent;
 
   @override
   void onTaskSettled(
@@ -204,6 +208,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
             onAppended: () {
               _markDelivered(item.record.taskId, message);
               _removePending(sessionId, item.pending);
+              _publishEntry(sessionId, message);
             },
           );
           continue;
@@ -211,6 +216,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         await idleRunner!.appendMachineEntry(message);
         _removePending(sessionId, item.pending);
         _markDelivered(item.record.taskId, message);
+        _publishEntry(sessionId, message);
         deliveredAny = true;
       } catch (error) {
         _logger.warning(
@@ -227,6 +233,70 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     if (list == null) return;
     list.remove(pending);
     if (list.isEmpty) _pending.remove(sessionId);
+  }
+
+  /// The durable identity of one task's machine entry: the same id on the live
+  /// event, the persisted message, and the history row.
+  static String messageIdFor(String taskId) => 'background:$taskId';
+
+  /// The live event of one committed machine entry.
+  ///
+  /// It carries the same type, id, and fields the history projection gives the
+  /// persisted row, so a Client folds the live arrival and a reloaded row into
+  /// exactly one entry by `message_id`. A reader that does not know the event
+  /// type ignores it; nothing here is a user bubble.
+  static CanonicalEvent secondEntryEvent({
+    required String sessionId,
+    required String taskId,
+    required String taskStatus,
+    required String content,
+    required String timestamp,
+  }) {
+    final messageId = messageIdFor(taskId);
+    const originKind = MessageHistoryIdentity.backgroundResultOriginKind;
+    return CanonicalEvent(
+      type: CanonicalEventTypes.backgroundResult,
+      sessionId: sessionId,
+      payload: {
+        'content': content,
+        'status': taskStatus,
+        'timestamp': timestamp,
+        'message_id': messageId,
+        'history_status': MessageHistoryIdentity.active,
+        'replay_eligible': false,
+        'origin_kind': originKind,
+        'background_task_id': taskId,
+        'background_task_status': taskStatus,
+        'metadata': {
+          'message_id': messageId,
+          'origin_kind': originKind,
+          'background_task_id': taskId,
+          'background_task_status': taskStatus,
+          'received_at': timestamp,
+        },
+      },
+    );
+  }
+
+  /// The live copy of the row that was just committed.
+  void _publishEntry(String sessionId, Message message) {
+    final publish = _publishFamilyEvent;
+    if (publish == null) return;
+    final metadata = message.metadata;
+    try {
+      publish(
+        secondEntryEvent(
+          sessionId: sessionId,
+          taskId: metadata?['background_task_id'] as String,
+          taskStatus: metadata?['background_task_status'] as String,
+          content: message.content ?? '',
+          timestamp: metadata?['received_at'] as String,
+        ),
+      );
+    } catch (error) {
+      // A transport failure must never fail the durable delivery it follows.
+      _logger.fine('Live event for the second entry failed: $error');
+    }
   }
 
   /// Moves the durable record after its row exists, never before.
@@ -251,7 +321,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
       role: MessageRole.user,
       content: _entryText(record, result, status, item.pending.task),
       metadata: {
-        'message_id': 'background:${record.taskId}',
+        'message_id': messageIdFor(record.taskId),
         MessageHistoryIdentity.originKindKey:
             MessageHistoryIdentity.backgroundResultOriginKind,
         'background_task_id': record.taskId,

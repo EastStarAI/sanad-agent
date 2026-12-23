@@ -234,6 +234,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         onChangeModelProvider: widget.onChangeModelProvider,
       );
     }
+    if (widget.event.isBackgroundResult) {
+      return BackgroundResultEventTile(event: widget.event);
+    }
     switch (widget.event.kind) {
       case EventKind.finalAnswer:
         return _buildPrimaryResponse(context, showFinalFooter: true);
@@ -598,6 +601,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
                       ),
                     ],
                     _buildToolHeaderTimer(context),
+                    BackgroundToolBadge(event: widget.event),
                     BackgroundToolControls(event: widget.event),
                     if (isError) ...[
                       const SizedBox(width: 6),

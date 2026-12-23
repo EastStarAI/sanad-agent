@@ -278,6 +278,12 @@ class CanonicalEventTypes {
   /// background.
   static const String toolCancelRequest = 'tool_cancel_request';
 
+  /// The second appearance of one background call: the machine-origin entry
+  /// that a finished task writes to history, published live with the same
+  /// identity. A reader that does not know it ignores the event, so an older
+  /// Client never renders it as a user bubble.
+  static const String backgroundResult = 'background_result';
+
   // ── Plan 174: Agent-owned notification delivery ────────────────────────
   /// One dispatch step of the notification policy, addressed to one target.
   static const String notificationDispatch = 'notification.dispatch';

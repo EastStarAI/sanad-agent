@@ -10,6 +10,7 @@ import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:test/test.dart';
 
@@ -39,6 +40,7 @@ void main() {
   late List<String> drains;
   late List<String> wakes;
   late Map<String, void Function()> compactionRetries;
+  late List<CanonicalEvent> published;
   late BackgroundResultDeliveryService delivery;
   void Function()? onWake;
 
@@ -56,6 +58,7 @@ void main() {
     drains = [];
     wakes = [];
     compactionRetries = {};
+    published = [];
     onWake = null;
     delivery = BackgroundResultDeliveryService(
       repository: () => persisted.backgroundTasks,
@@ -72,6 +75,7 @@ void main() {
       },
       retryAfterCompaction: (session, retry) =>
           compactionRetries[session] = retry,
+      publishFamilyEvent: published.add,
     );
   });
 
@@ -224,6 +228,7 @@ void main() {
     expect(fresh.rows, isEmpty);
     expect(wakes, isEmpty);
     expect(compactionRetries[sessionId], isNotNull);
+    expect(published, isEmpty);
 
     compacting = false;
     compactionRetries[sessionId]!();
@@ -231,5 +236,29 @@ void main() {
 
     expect(fresh.rows, hasLength(1));
     expect(wakes, hasLength(1));
+    expect(published, hasLength(1));
+  });
+
+  test('the committed second entry is published live with its history identity', () async {
+    insertTask('task-1');
+    delivery.onTaskSettled(
+      task('task-1'),
+      ToolExecutionResult.text('done'),
+      BackgroundToolTaskStatus.done,
+    );
+    await delivery.retry(sessionId);
+
+    final event = published.single;
+    expect(event.type, CanonicalEventTypes.backgroundResult);
+    expect(event.sessionId, sessionId);
+    expect(event.payload['message_id'], 'background:task-1');
+    expect(event.payload['origin_kind'], 'background_result');
+    expect(event.payload['background_task_id'], 'task-1');
+    expect(event.payload['background_task_status'], 'done');
+    expect(event.payload['content'], fresh.rows.single.content);
+    expect(
+      (event.payload['metadata'] as Map)['message_id'],
+      'background:task-1',
+    );
   });
 }

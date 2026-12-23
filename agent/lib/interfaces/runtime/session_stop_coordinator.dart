@@ -258,6 +258,7 @@ class SessionStopCoordinator {
         activeRun != null || activeWorkItems.isNotEmpty || hadSuspendedRecovery;
 
     Future<void>? stopFuture;
+    var keptRequestIds = const <String>{};
     if (activeRun != null) {
       _logger.info('Send now: interrupting active run for session $sessionId');
       activeRun.agentRunner.removeBufferedPendingSteers(
@@ -290,6 +291,7 @@ class SessionStopCoordinator {
         recovery.clear(sessionId, reasonOverride: 'stopped');
       }
       store?.deleteNotice(sessionId);
+      keptRequestIds = await _backgroundKeptRequestIds(sessionId);
       store?.deleteSuspendedCheckpointsForSession(sessionId);
     }
 
@@ -367,6 +369,7 @@ class SessionStopCoordinator {
       toolRunId: toolRunId,
       toolGeneration: toolGeneration,
       preparedToolTerminals: prepared,
+      keptRequestIds: keptRequestIds,
     );
   }
 
@@ -531,7 +534,9 @@ class SessionStopCoordinator {
     // durable checkpoints must not outlive the in-memory ones; otherwise the
     // history projection keeps reporting `pending_permission_request` (and
     // `session show` keeps reporting `needs_permission`) for a stopped session
-    // (Task 134).
+    // (Task 134). A card whose call moved to the background is not one of those
+    // waits: its record still owns it, so it keeps its checkpoint and card.
+    final keptRequestIds = await _backgroundKeptRequestIds(sessionId);
     persistedState?.deleteSuspendedCheckpointsForSession(sessionId);
     // Gate E.1: clear/stop must remove memory and durable state atomically.
     // The recovery service's in-memory notice and cancel token are cleared
@@ -615,6 +620,7 @@ class SessionStopCoordinator {
         runId: stoppedRunId,
         turnId: stoppedTurnId,
         modelStepId: stoppedModelStepId,
+        keptRequestIds: keptRequestIds,
       );
       // Durable cleanup is already committed, but response delivery is
       // asynchronous while execution-snapshot publication is synchronous.
@@ -732,6 +738,32 @@ class SessionStopCoordinator {
     _suspendedEvents.remove(sessionId);
     return true;
   }
+
+  /// The cards the `stopped` payload must name so the Client keeps them.
+  ///
+  /// Only the wire needs this list: the checkpoint deletion is owned by
+  /// `SuspendedCheckpointRepository`'s SQL, which keeps every checkpoint of an
+  /// unfinished background task for any caller. A background record is
+  /// unsettled while its status is `running` or `awaiting_user`; matching is by
+  /// session and tool-call id because a checkpoint is the only durable carrier
+  /// of the waiting request id.
+  Future<Set<String>> _backgroundKeptRequestIds(String sessionId) async {
+    final store = _getPersistedState();
+    if (store == null) return const {};
+    final ownedToolCallIds = {
+      for (final task in store.backgroundTasks.findTasksForSession(sessionId))
+        if (task.status.isUnfinished) task.toolCallId,
+    };
+    if (ownedToolCallIds.isEmpty) return const {};
+    final kept = <String>{};
+    for (final checkpoint in await _listRecoverableSuspensions()) {
+      if (checkpoint.sessionId == sessionId &&
+          ownedToolCallIds.contains(checkpoint.toolCallId)) {
+        kept.add(checkpoint.requestId);
+      }
+    }
+    return kept;
+  }
 }
 
 /// Result of the `interruptActiveTurn` interruption mode.
@@ -754,6 +786,9 @@ class ActiveTurnInterruption {
   final int? toolGeneration;
   final PreparedToolTerminals preparedToolTerminals;
 
+  /// Cards the interruption kept because their call moved to the background.
+  final Set<String> keptRequestIds;
+
   const ActiveTurnInterruption({
     required this.hadActiveTurn,
     bool? hadWork,
@@ -765,5 +800,6 @@ class ActiveTurnInterruption {
     this.toolRunId,
     this.toolGeneration,
     this.preparedToolTerminals = const PreparedToolTerminals(),
+    this.keptRequestIds = const {},
   }) : hadWork = hadWork ?? hadActiveTurn;
 }

@@ -139,7 +139,7 @@ line ceiling and rationale; its final gate archives its own file.
 | [252e](tasks/738-timers-deadline-and-per-call-approvals.md) | Three background keys, companion tool, per-call approvals | 252ab |
 | [252cd](tasks/739-second-entry-delivery.md) | Second entry: running turn, idle wake, queue rule, exactly once | 252ab |
 | [252i](tasks/740-client-two-appearances.md) | Timeline two appearances, machine row not a user bubble | 252gj, 252cd |
-| [252f](tasks/741-restart-reconciliation.md) | Restart reconciliation per tool kind | 252cd |
+| [252f](tasks/done/741-restart-reconciliation.md) | Restart reconciliation per tool kind | 252cd |
 | [252k](tasks/742-right-panel-foundation.md) | Right panel foundation, Background tasks tab, bottom sheet | 252i |
 | [252l](tasks/743-live-acceptance.md) | Live acceptance matrix and full suites | all |
 

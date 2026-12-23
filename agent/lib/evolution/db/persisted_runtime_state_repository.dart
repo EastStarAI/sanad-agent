@@ -320,7 +320,9 @@ class PersistedRuntimeStateRepository {
   /// An explicit Stop terminalizes the session's interactive waits, so a
   /// leftover `awaiting_permission` row must not outlive it: the history
   /// projection would keep reporting `pending_permission_request` for a
-  /// session that is already stopped.
+  /// session that is already stopped. A checkpoint owned by an unfinished
+  /// background task is kept by the repository's own SQL, so every caller -
+  /// including one that knows nothing about background tasks - gets that rule.
   void deleteSuspendedCheckpointsForSession(String sessionId) =>
       _suspendedCheckpoints.deleteSuspendedCheckpointsForSession(sessionId);
 

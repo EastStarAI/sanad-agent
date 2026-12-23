@@ -101,12 +101,12 @@ class SessionQueryHandler {
        ),
        _historyProjector = SessionHistoryProjector(
          toolCallOriginLookup: sessionManager.db.findOriginatingToolCall,
-         backgroundTasksLookup: persistedState == null
+         backgroundBlocksLookup: persistedState == null
              ? null
              : (sessionId) => {
                  for (final task in persistedState.backgroundTasks
                      .findTasksForSession(sessionId))
-                   task.toolCallId: task,
+                   task.toolCallId: task.toEventBlock(),
                },
        );
 

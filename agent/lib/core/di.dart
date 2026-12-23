@@ -70,12 +70,14 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gate
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/compaction_lifecycle_relay.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
+import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
@@ -208,6 +210,13 @@ void setupDI() {
       startWake: getIt<SessionRunOrchestrator>().startBackgroundWake,
       retryAfterCompaction:
           getIt<SessionRunOrchestrator>().retryAfterCompaction,
+      // The same canonical family channel the runtime already uses for a
+      // conversation's events: the live copy of the second entry reaches every
+      // open Client (and a second device) without a plugin hook.
+      publishFamilyEvent: (event) {
+        if (!getIt.isRegistered<GatewayManager>()) return;
+        getIt<GatewayManager>().publishFamilyEvent(event);
+      },
     ),
   );
   // One background task owner per daemon. It holds the session in the
@@ -218,6 +227,31 @@ void setupDI() {
       repository: getIt<PersistedRuntimeStateRepository>().backgroundTasks,
       busySessions: getIt<SessionRunOrchestrator>().busySessions,
       delivery: getIt<BackgroundResultDeliveryService>(),
+    ),
+  );
+  // Settles the durable background records a previous daemon left behind:
+  // before session recovery it decides each record's outcome, after recovery
+  // the one delivery owner writes the second entries.
+  getIt.registerLazySingleton<BackgroundTaskRestartReconciler>(
+    () => BackgroundTaskRestartReconciler(
+      repository: () =>
+          getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      delivery: getIt<BackgroundResultDeliveryService>(),
+      activeWorkItemFor: (sessionId) =>
+          getIt<PersistedRuntimeStateRepository>().findActiveWorkItem(
+            sessionId,
+          ),
+      listSuspendedCheckpoints: () =>
+          getIt.isRegistered<SuspendedCheckpointStore>()
+          ? getIt<SuspendedCheckpointStore>().listRecoverable()
+          : Future<List<SuspendedCheckpoint>>.value(const []),
+      historyFor: (sessionId) => getIt<SessionManager>().getMessages(sessionId),
+      startWake: (sessionId, wakeId) =>
+          getIt<SessionRunOrchestrator>().startBackgroundWake(sessionId, wakeId),
+      isSessionBusy: (sessionId) =>
+          getIt<SessionRunOrchestrator>().isSessionBusy(sessionId),
+      hasQueuedEvents: (sessionId) =>
+          getIt<SessionRunOrchestrator>().hasQueuedEvents(sessionId),
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(

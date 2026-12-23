@@ -80,6 +80,15 @@ class BackgroundToolTaskRecord {
     required this.updatedAt,
   });
 
+  /// The additive `background` wire block for this durable task record.
+  Map<String, dynamic> toEventBlock() => {
+    'state': status.storageName,
+    'task_id': taskId,
+    if (movedAt != null) 'moved_at': movedAt!.toUtc().toIso8601String(),
+    if (deadlineAt != null)
+      'deadline_at': deadlineAt!.toUtc().toIso8601String(),
+  };
+
   factory BackgroundToolTaskRecord.fromRow(Map<String, dynamic> row) {
     final fingerprint = row['process_fingerprint']?.toString();
     return BackgroundToolTaskRecord(
@@ -240,6 +249,21 @@ class BackgroundToolTaskRepository {
     );
   }
 
+  /// Every task that has not reached `delivered`, oldest first, across
+  /// sessions. Startup reconciliation reads exactly this set: a record that
+  /// is still owed an outcome, an entry, or another owner's settlement.
+  List<BackgroundToolTaskRecord> findUnsettledTasks() {
+    final rows = _db.select(
+      'SELECT * FROM $tableName WHERE status != ? '
+      'ORDER BY created_at ASC, task_id ASC',
+      [BackgroundToolTaskStatus.delivered.storageName],
+    );
+    return [
+      for (final row in rows)
+        BackgroundToolTaskRecord.fromRow(Map<String, dynamic>.from(row)),
+    ];
+  }
+
   /// Every task of one session, oldest first.
   List<BackgroundToolTaskRecord> findTasksForSession(String sessionId) {
     final rows = _db.select(
@@ -264,6 +288,7 @@ class BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    DateTime? deadlineAt,
     DateTime? at,
   }) => _state.transaction((tx) {
     final current = findTask(taskId, transaction: tx);
@@ -281,6 +306,7 @@ class BackgroundToolTaskRepository {
         status = ?,
         process_fingerprint = COALESCE(?, process_fingerprint),
         result_message_id = COALESCE(?, result_message_id),
+        deadline_at = COALESCE(?, deadline_at),
         updated_at = ?
       WHERE task_id = ?
       ''',
@@ -288,6 +314,7 @@ class BackgroundToolTaskRepository {
         to.storageName,
         processFingerprint == null ? null : jsonEncode(processFingerprint),
         resultMessageId,
+        deadlineAt?.toUtc().toIso8601String(),
         updatedAt.toIso8601String(),
         taskId,
       ],
@@ -296,6 +323,7 @@ class BackgroundToolTaskRepository {
       status: to,
       processFingerprint: processFingerprint,
       resultMessageId: resultMessageId,
+      deadlineAt: deadlineAt,
       updatedAt: updatedAt,
     );
   });
