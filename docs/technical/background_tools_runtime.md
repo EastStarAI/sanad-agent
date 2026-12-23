@@ -72,6 +72,18 @@ settlement startup reconciliation applies to a record whose outcome is already
 in history (marking it terminal instead would give it a synthetic second entry
 at the next startup). No card and no checkpoint remain.
 
+## Client card lifecycle
+
+The Client keeps a waiting card for as long as the task it belongs to waits. A
+card whose call has a live `background` row (running or awaiting the user)
+survives every implicit clear: a `session_history` reconciliation whose
+complete pending list omits it, a turn-terminal `final_answer`/`error`, and a
+Stop without kept ids. Only an explicit `tool_permission_resolved` for that
+request, or the task's durable settled entry, ends it. The rule lives once in
+`DeviceConversationStore`: it projects the live tool calls from the timeline and
+hands them to `PendingSuspendedRequestRegistry.reconcileSnapshot` as protected
+ids.
+
 ## Stop
 
 Stop ends the session's interactive waits but not a call the background still

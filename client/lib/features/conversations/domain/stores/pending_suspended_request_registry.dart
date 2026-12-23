@@ -73,18 +73,22 @@ class PendingSuspendedRequestRegistry {
   }
 
   /// Reconciles a snapshot read captured at [sinceSeq] against live arrivals
-  /// and live clears newer than that read. Returns true if state changed.
+  /// and live clears newer than that read. [protectedIds] are cards the Client
+  /// knows are still owned by a live background task: a snapshot may omit them
+  /// while the task waits, so they survive the retain like a live arrival.
+  /// Returns true if state changed.
   bool reconcileSnapshot(
     String sessionId, {
     required Set<String>? completeIds,
     required DeviceSuspendedRequest? singleton,
     required bool hasSingletonField,
     int? sinceSeq,
+    Set<String> protectedIds = const {},
   }) {
     var changed = false;
     final preserved = sinceSeq == null ? const <String>{} : idsArrivedSince(sessionId, sinceSeq);
     if (completeIds != null) {
-      if (retainIds(sessionId, <String>{...completeIds, ...preserved})) changed = true;
+      if (retainIds(sessionId, <String>{...completeIds, ...preserved, ...protectedIds})) changed = true;
     }
     if (!hasSingletonField) return changed;
     if (singleton != null) {
@@ -93,10 +97,11 @@ class PendingSuspendedRequestRegistry {
         changed = true;
       }
     } else if (completeIds == null) {
-      if (preserved.isEmpty) {
+      final kept = <String>{...preserved, ...protectedIds};
+      if (kept.isEmpty) {
         if (remove(sessionId, recordClear: false)) changed = true;
       } else {
-        if (retainIds(sessionId, preserved)) changed = true;
+        if (retainIds(sessionId, kept)) changed = true;
       }
     }
     return changed;

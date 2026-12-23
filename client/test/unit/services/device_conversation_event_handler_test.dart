@@ -856,6 +856,70 @@ void main() {
     expect(remaining.single.createdAt?.toUtc().toIso8601String(), '2026-12-23T03:01:00.000Z');
   });
 
+  test('a complete pending ids snapshot keeps a card whose call a live background task owns', () async {
+    // The call moved to the background and its task still waits for the user.
+    socket.eventRouter.routeEvent({
+      ..._envelope('tool_use', {
+        'session_id': 'session-1',
+        'tool': 'shell_execute',
+        'input': {'command': 'sleep 10'},
+        'status': 'running',
+        'tool_call_id': 'call-bg',
+      }),
+      'background': {
+        'state': 'awaiting_user',
+        'task_id': 'task-bg',
+        'moved_at': '2026-12-23T13:15:47Z',
+      },
+    });
+    socket.eventRouter.routeEvent(
+      _envelope('tool_permission_request', {
+        'session_id': 'session-1',
+        'request_id': 'perm-bg',
+        'tool_call_id': 'call-bg',
+        'tool_name': 'shell_execute',
+        'created_at': '2026-12-23T13:15:17Z',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['perm-bg'],
+    );
+
+    // A complete snapshot read while the task waits omits the card.
+    store.hydrateSessionState({
+      'session_id': 'session-1',
+      'pending_permission_request_ids': <String>[],
+      'pending_permission_request': null,
+    }, sessionId: 'session-1');
+
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['perm-bg'],
+      reason: 'the Agent still waits on the task, so its card stays answerable',
+    );
+
+    // The durable second entry ends the task's ownership.
+    socket.eventRouter.routeEvent({
+      ..._envelope('user_message', {
+        'session_id': 'session-1',
+        'content': 'Background task task-bg finished.',
+      }),
+      'origin_kind': 'background_result',
+      'background_task_id': 'task-bg',
+      'background_task_status': 'done',
+    });
+    await Future<void>.delayed(Duration.zero);
+    store.hydrateSessionState({
+      'session_id': 'session-1',
+      'pending_permission_request_ids': <String>[],
+      'pending_permission_request': null,
+    }, sessionId: 'session-1');
+
+    expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
+  });
+
   test('runtime blocked notice does not change authoritative execution', () async {
     socket.eventRouter.routeEvent(
       _executionEnvelope('session-1', state: 'running', revision: 1),

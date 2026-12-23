@@ -730,9 +730,40 @@ class DeviceConversationStore {
     String sessionId, {
     String? requestId,
   }) {
-    if (!_pendingSuspendedRegistry.remove(sessionId, requestId: requestId)) return;
+    final bool changed;
+    if (requestId != null) {
+      changed = _pendingSuspendedRegistry.remove(sessionId, requestId: requestId);
+    } else {
+      // A clear-all never ends a card a live background task still owns: the
+      // Agent keeps waiting on it (its answer, its own cancel, or its deadline
+      // ends it), so a turn-terminal event or Stop cannot evict it.
+      final liveOwned = _liveBackgroundOwnedRequestIds(sessionId);
+      changed = liveOwned.isEmpty
+          ? _pendingSuspendedRegistry.remove(sessionId)
+          : _pendingSuspendedRegistry.retainLive(sessionId, liveOwned);
+    }
+    if (!changed) return;
     _emitPendingSuspended();
     _emitAttention();
+  }
+
+  /// Pending cards of [sessionId] whose call a live background task owns.
+  ///
+  /// The moved row carries the durable task state, so a card stays while that
+  /// task runs or waits for the user, and stops being protected once the
+  /// durable second entry settles it.
+  Set<String> _liveBackgroundOwnedRequestIds(String sessionId) {
+    final liveCallIds = <String>{
+      for (final event in _conversation.events)
+        if (event.background?.isRunning == true &&
+            (event.sessionId == null || event.sessionId == sessionId))
+          if (event.toolCallId case final id? when id.isNotEmpty) id,
+    };
+    if (liveCallIds.isEmpty) return const {};
+    return {
+      for (final request in _pendingSuspendedRegistry.sortedFor(sessionId))
+        if (liveCallIds.contains(request.toolCallId)) request.requestId,
+    };
   }
 
   /// Clears every pending card of [sessionId] except [requestIds].
@@ -829,6 +860,7 @@ class DeviceConversationStore {
       singleton: singleton,
       hasSingletonField: hasSingletonField,
       sinceSeq: pendingStateSeq,
+      protectedIds: _liveBackgroundOwnedRequestIds(sessionId),
     )) {
       _emitPendingSuspended();
       _emitAttention();
