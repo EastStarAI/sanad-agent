@@ -55,6 +55,9 @@ Ensure local `sanad-dev test` and `sanad-dev test-queue` runs never inherit the 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 8.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-337-test-home] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 7.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-337-test-home-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 10.8 | 0.9 | provider limit or slowness, unclassified | cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.5m; unclassified 0.4m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 40m vs 28m wall; lines 120 vs 271; weight 2 vs -; review rounds 2
