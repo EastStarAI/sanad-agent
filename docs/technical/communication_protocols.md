@@ -1566,14 +1566,45 @@ on the same event kind that history renders.
 Compaction history is causally anchored after the durable retained-tail end row
 and before the first later canonical message. Its real lifecycle timestamps are
 display metadata, not the merge key, because ordinary history rows may carry
-synthetic timestamps. A terminal `completed` or `failed` transition is
-immutable for its logical `compaction_id`. A completed transition may be
+synthetic timestamps. A terminal `completed`, `failed` or `cancelled`
+transition is immutable for its logical `compaction_id`. A completed transition may be
 republished with the same deterministic `event_id` exactly once when
 `provider_confirmed_request_tokens_after` first becomes available; repeated
 identical confirmations are daemon no-ops that emit nothing and write nothing.
 Status, causal position, ranges, estimate fields, and summary do not change.
 Payloads expose `before_measurement_kind` and keep the confirmed after-value
 distinct from `estimated_request_tokens_after`.
+
+A cancelled compaction is projected in the legacy wire form: type
+`context_compaction.failed`, `status: failed`, and an additive
+`operation_status: cancelled`, with `event_id`
+`context_compaction:<compaction_id>:cancelled` in both live delivery and history.
+The additive field is what distinguishes it from a failure; the durable row
+keeps `cancelled` and carries no failure reason, summary or metrics. A Client
+that predates the field sees a terminal failed tile, which is why the legacy
+status is never `cancelled` on the wire.
+
+### 6.8. CLI compaction admission and settlement
+
+`session.compact` keeps its legacy reply shape and tokens: `no_op`,
+`session_busy`, `compaction_in_progress`, and the preparation failures
+(`unavailable`, `invalid_request`, or `failed` with `failure_reason`,
+`failure_stage` and `failure_cause`) are final. A new Agent marks only an early
+accepted admission with the additive `phase: admitted` plus the
+`compaction_id`; the summary work continues after the reply, and a terminal is
+guaranteed for that id.
+
+Both CLI callers (`sanad session compact` and the REPL `/compact`) subscribe to
+the event stream before sending and treat a marked reply as an admission, not an
+outcome. They settle on the first `context_compaction.completed` or
+`context_compaction.failed` frame of the same session and `compaction_id`,
+reading the additive `operation_status: cancelled` as a distinct `cancelled`
+result that is never success. A terminal that arrives before the
+acknowledgement is retained by id, and one deadline bounds the whole call.
+A disconnect ends the wait with the outcome unknown. Neither a disconnect nor
+an expired deadline resends. A reply without the marker is final legacy
+output even when it carries a `compaction_id`: `accepted` with an id and
+`completed` both exit 0.
 
 ---
 

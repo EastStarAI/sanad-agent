@@ -89,10 +89,28 @@ Removing `ContextEngine` does **not** alter these independent paths:
   without alternate codecs or transport-counting discrepancies.
 - A baseline recovered from persisted usage requires a compact versioned
   non-content proof (`wire_proof`, format `v1:<sha256>`) that binds the
-  confirmed input to the complete ordered wire items (`inputItemFingerprints`),
-  stable material (`stableMaterialFingerprint`), and safe route signature. The
-  live producer writes `wire_proof` into the frozen per-step `context_usage`
-  snapshot. On restore after restart, the active adapter remeasures the exact
+  confirmed input to the ordered wire items (`inputItemFingerprints`) of the
+  durable request material, the stable material
+  (`stableMaterialFingerprint`), and the safe route signature. The live
+  producer writes `wire_proof` into the frozen per-step `context_usage`
+  snapshot. Durable material excludes only the per-turn volatile tail of the
+  assembled system prompt (date line, session/model/provider identity, memory),
+  which `AgentContextAssembler.withoutVolatileTail` removes before measuring;
+  stable identity, context prompt material, tool schemas, request options,
+  route identity and historical message content remain bound. A memory write
+  or date change therefore no longer discards a same-route confirmed value,
+  while a real prompt, schema, option, route or historical-message change still
+  yields a different proof. The extension delta is computed from that durable
+  material too, and the volatile tail's cost is added back separately: only
+  positive growth is priced when the earlier cost is known from the live
+  baseline, while a restored baseline or a pre-normalization proof reserves the
+  current tail in full because it cannot price the earlier one; a shrinking
+  tail clamps to zero. The estimate may therefore be a little high, never low.
+  Admission's explicit fallback estimate is still taken from the exact,
+  unnormalized wire measurement. A proof persisted before the normalization
+  still verifies against the exact material (the volatile-free proof is tried
+  first), so its confirmed value stays usable with the full tail reserved. On
+  restore after restart, the active adapter remeasures the
   historical request prefix preceding the assistant row; the baseline is
   restored only if the adapter exposes `WireInputUsageMeasurer`, the row
   carries a valid `wire_proof`, the persisted proof matches the remeasured
@@ -211,8 +229,12 @@ enum CompactionTrigger { manual, auto, overflow }
 Terminal states are explicit; no implicit "active" beyond `started`.
 
 ```dart
-enum CompactionStatus { started, completed, failed }
+enum CompactionStatus { started, completed, failed, cancelled }
 ```
+
+`cancelled` (Plan 619a) is a terminal outcome distinct from `failed`: it carries
+no failure reason, candidate, summary or metrics, and it never changes the active
+projection. Its protocol projection is the legacy failed shape (§9.3).
 
 ### 4.3 `CompactionFailureReason`
 
@@ -274,14 +296,13 @@ Plan 106 Gate G9 maps allowlisted stage and cause diagnostics into user-actionab
 4. **History & Live Parity:** `UnifiedDeviceMapper` parses `failure_stage` and `failure_cause` from both live `context_compaction.failed` envelopes and hydrated historical rows (`session.query`), ensuring reopening a conversation reproduces the exact same explanation as the original event.
 5. **Redaction & Safety:** Client feedback never renders raw exception messages, stack traces, file paths, or provider bodies.
 
-### 4.3.3 Manual `/compact` Acknowledgement Timing (Task 119)
+### 4.3.3 Manual `/compact` Acknowledgement (619c)
 
-The daemon's `SessionRunOrchestrator.handleCompactCommand` awaits `CompactionCoordinator.runCompaction` before the handler emits `session.compact_result`, so the result carries the terminal outcome (`accepted` means completed) rather than admission. Busy, in-progress, unavailable and invalid-request rejections still return before any provider call. A provider summary can therefore outlive the Client's request window; the Client owns truthful presentation of that gap:
+For a claimed compaction, `session.compact_result` acknowledges admission (`outcome: accepted`, `phase: admitted`, and `compaction_id`), not completion. The lifecycle terminal for the same session and compaction id carries the outcome (§9.3); no second command reply is sent. Busy, in-progress, unavailable and invalid-request rejections still return before any summary provider call.
 
-1. **One dispatch, unchanged window:** `ConversationCommands.compactSession` sends `session.compact` once with the gateway's 10-second acknowledgement window (`defaultCompactAcknowledgementTimeout`); the global gateway timeout is not raised, and a timeout never resends.
-2. **Pending, not failed:** an unacknowledged dispatch returns `SessionCompactResult.pendingOutcome`. The composer shows the neutral localized `compactionPendingStillRunning` notice (info toast, not an error) and releases the runtime action; a later explicit `/compact` is a new user intent that the daemon admits or rejects (for example `compaction_in_progress`).
-3. **Late correlation:** a listener registered before dispatch matches the late `session.compact_result` by exact `session_id` and `request_id` and settles at most once (duplicates and other requests or sessions are ignored). Without a match inside `defaultCompactSettlementWindow` (10 minutes) or when the event stream closes, it settles as `unconfirmedOutcome`, which is unknown rather than failed and shows nothing further.
-4. **Real outcome:** a late failure or rejection shows the same `CompactionFailureFormatter` toast as an on-time one, exactly once, and only while the composer still shows the requesting session. A late success shows no toast. The `context_compaction.started|completed|failed` lifecycle tiles remain the durable timeline and history surface in every case.
+1. **One dispatch, unchanged window:** `ConversationCommands.compactSession` sends `session.compact` once with the gateway's 10-second default request timeout; a timeout never resends.
+2. **A timeout is silent, not failed:** an unacknowledged dispatch resolves as null and shows nothing — no pending notice and no error toast. `session.compact_result` is command acknowledgement only and the timeline ignores it; the `context_compaction.started|completed|failed` lifecycle tiles are the durable timeline and history surface in every case.
+3. **Only typed rejections surface:** an admission rejection that carries a typed `outcome` with no lifecycle `compaction_id` renders the localized `CompactionFailureFormatter` explanation through the generic command feedback; other transport errors use that feedback too. A completed compaction, the plan's `no_op`, or a failed outcome naming a `compaction_id` stays with its lifecycle tile.
 
 ### 4.4 `CompactionPressure`
 
@@ -492,7 +513,7 @@ The pair is an ordered bound over rows belonging to the session, not a promise
 that every integer between the endpoints exists. `messages.id` is global and
 edit/retry suffix replacement leaves valid AUTOINCREMENT gaps.
 
-### 8.3 Lifecycle (`started → completed | failed`)
+### 8.3 Lifecycle (`started → completed | failed | cancelled`)
 
 ```text
 claim (INSERT started)
@@ -500,6 +521,7 @@ claim (INSERT started)
   -> activation transaction (B1/B3)
       -> completed (summary + metrics persisted)  => authoritative projection
       -> failed (typed failure_reason)           => prior projection unchanged
+      -> cancelled (owner stopped it; no summary) => prior projection unchanged
 ```
 
 Range preparation is synchronous and precedes the claim. The claim and
@@ -515,7 +537,7 @@ Rules:
    `provider_confirmed_request_tokens_after` from null to the first provider
    input-usage value observed on the same route after activation.
 3. Restart with `started` and no terminal row ⇒ classify `failed` with `interrupted`; never activate partial summary.
-4. `started` and `failed` boundaries do **not** change active model projection.
+4. `started`, `failed` and `cancelled` boundaries do **not** change active model projection.
 5. Only the latest **`completed`** boundary whose ranges still resolve against live `messages.id` values is eligible for projection (see §8.7).
 
 Partial unique index (B1): at most one `started` row per `session_id`.
@@ -585,6 +607,8 @@ When `replaceMessages` structurally inserts, removes, or reorders rows at or bef
 
 1. Forked session with deterministic message-id mapping ⇒ remap range columns or copy boundaries with mapped ids.
 2. When mapping is not deterministic ⇒ new session starts with **no** inherited active boundary; canonical history copies without implying projection.
+3. Each copied row gets its own fresh child `message_id`, even if legacy source rows have missing or repeated IDs. The child row is resolved by its persisted identity (`session_id` + `message_id`), never by the connection's last insert id: persisting a message can also insert search-projection rows (Task 748). A cloned boundary therefore keeps the message it anchored on, and history renders it before the answer that followed it in the parent.
+4. Existing children are repaired at database open by `ForkCompactionEndpointRepair` (`agent/lib/evolution/db/migrations/fork_compaction_endpoint_repair.dart`). The old mapping could misplace all four range endpoints, not just the history anchor: a wrong retained start omits unsummarized messages from the model projection, and a wrong source end moves where the next compaction starts. The repair matches the clone to exactly one source lifecycle row, resolves each endpoint through the child's unique `origin_message_id`, and rewrites the four endpoints plus the tail-end anchor only when the mapping is unique and ordered. Otherwise it invalidates only that projection (`superseded_by_turn_id`), so the next turn rebuilds from canonical history; a deleted parent nulls the child's `parent_session_id` and its clone is invalidated rather than left corrupt. It never writes message rows, never touches operations the child ran itself or clones already correct, runs once per open in one transaction, and a second run changes nothing. Cost is one join over terminal operations when nothing is pending, plus one prefix scan per corrected tail end.
 
 Dart helper: `CompactionBoundaryValidity` in `agent/lib/evolution/models/compaction_operation_record.dart`.
 
@@ -923,6 +947,136 @@ ordinary request, and the pre-send fit check (Task 118b), which skips the
 ordinary request when the request plus the output reservation exceeds `W` and
 records `full_pass_skipped: presend_over_window`.
 
+### 8.13 Cancellation scope and the cancelled terminal (Plan 619a)
+
+One `RunCancellationScope` owns each compaction and travels in
+`LLMRequestOptions.cancellationScope`. Manual admission mints it before
+preparation, keyed by the `compaction_id`, and passes that exact instance;
+automatic and overflow compaction reuse the current `ActiveRun` scope. There is
+no separate compaction cancel API: the existing Stop path closes the scope, and
+`CompactionRequestFactory` rejects a closed scope before normalization can drop
+it.
+
+The scope is checked before every provider attempt (full, chunk, reduce and the
+legacy summarizer), after every answer, before the durable claim, before
+activation, and before ordinary dispatch or retry. `CompactionCancelled` is a
+typed cancellation, never a provider failure: it opens no breaker, raises no
+failure notice and does not close the turn as failed.
+
+- Before the claim: no compaction row is written and no lifecycle event is
+  emitted.
+- After the claim: the committed started row is finalized as `cancelled` through
+  the started-row guard, and the cancelled terminal is emitted once, by the
+  writer that committed it.
+- A late provider answer after cancellation is discarded; it cannot activate a
+  boundary.
+- Overflow recovery leaves through the existing typed run-cancellation exit
+  (`RuntimeRecoveryCancelled`) before any retry, notice or failure branch.
+- The correlated command reply keeps its legacy shape: a cancellation answers
+  the existing no-change reply, and the terminal travels only on the lifecycle
+  event.
+
+Stop and activation cannot both commit: the first terminal write wins and the
+loser is a stale no-op that emits nothing (§8.3 rule 1). The cancelled row keeps
+no summary, metrics or failure reason, so the prior boundary stays active.
+
+The manual scope is allocated by the admission owner, which closes it on every
+exit; a borrowed turn scope is never closed by compaction.
+
+Send now during a compaction (619b1s) follows the tool rule for all three
+origins: it interrupts the parent turn (or the exact manual reservation),
+promotes every still-pending steer in receipt order into one fresh batch ahead
+of ordinary FIFO, and continues the conversation. A manual reservation owns
+those pending rows; when it reaches a terminal untouched, the same durable batch
+commit hands them off at their normal FIFO position without a Send now receipt.
+When Send now won the cancellation (the started row is still started after the
+synchronous invalidation), the promoted work payload carries the boolean
+`compaction_cancel_promoted` once so the runner can skip repeating the cancelled
+compaction; a committed boundary is kept and never marked.
+
+The runner consumes that marker for exactly one logical model step (619b1p).
+The queued claim arms the continuation only when the claimed durable work item
+carries the marker together with the Send now promotion that wrote it (the
+anchor pending steer is delivered with a `send_now_request_id`); client-supplied
+metadata alone never arms it. A resumed claimed row re-derives the same
+validated marker in the restorer, so a restart mid-step, or during its retry
+wait, keeps the bypass instead of preflight-compacting the promoted batch. The
+first ordinary step of the batch bypasses preflight and overflow compaction,
+including its retries and reprojection, and the next logical step expires the
+bypass so ordinary later turns compact again. Any settled compaction boundary
+delivers a steer sent while it ran through the same ordinary steer-delivery
+transaction (the plain user-row variant, so a completed answer stays terminal)
+before the next request: after a preflight compaction before the batch's single
+request, and after an overflow compaction before the retry projection is
+rebuilt. It never enters the summary payload, adds no request, and creates no
+tool row. If the provider still rejects
+the un-compacted projection as context overflow, the promoted attempt stops on
+the existing fatal context-overflow notice and its Change provider action: no
+second summary is attempted and no answer is claimed, and the active boundary
+plus the promoted message and attachments stay intact so the user can compact
+explicitly or choose a viable route. A cancelled compaction that leaves the
+promoted attempt unable to continue keeps the pending and recovery state, and a
+late cancelled response never dispatches for the old run.
+
+The manual owner is also part of the Stop decision (619b1). `SessionStopCoordinator`
+reads the orchestrator's one owner map, counts a live owner as work,
+invalidates it synchronously beside the active run, and commits the exact
+cancellation of the claimed row through the started-row guard before it
+acknowledges Stop or drains the queue; only then does it release the identical
+owner. A terminal another writer committed first is kept and never emitted
+again, so a completion-first Stop stops only the containing turn. Nothing
+drains inside that interruption chain: a Send after the invalidation stays
+queued and the single FIFO drain at the end runs it once. Only a claimed
+reservation is projected as the running owner. An admission release recomputes
+the snapshot to queued or idle; Stop clears and publishes that state itself
+after the stopped acknowledgement. The prompt-only
+`CompactionSummarizer.summarize({prompt})` interface carries no request options,
+so the engine's checks between those passes and the coordinator's check before
+activation cover that path.
+
+The manual provider wait reuses the existing `RuntimeNotice` owner (619b1w).
+While the summary request waits for a provider slot, the waiting notice is
+attributed to the reservation: its `request_id` and `run_id` are the
+`compaction_id`, never the `compaction:<id>:<pass>:<attempt>` attempt id or a
+turn's request/run identity, and it offers `stop` and `changeProvider`. It is
+not persisted, because no turn owns it and a restart must not restore a wait
+nothing can cancel. It parks, wakes or promotes no work item: the execution
+snapshot keeps projecting the manual owner as `running`, so the Client's Stop
+action stays available. Stop cancels it like any other compaction, and the
+terminal that settles the reservation clears only that exact notice.
+`continue_with_provider` is accepted only when the arriving `request_id`
+equals both the live owner and its notice: it rewrites the session route and
+invalidates only that reservation, returning before any suspended-turn resume.
+A mismatched or stale id leaves the notice, the reservation and the route
+unchanged. An automatic compaction inside a turn keeps the turn's owner, so its
+wait and banner remain the turn's.
+
+Restart reconciles the reservation instead of replaying it (619b1r). Startup
+first terminates orphaned `started` rows as `failed/interrupted`, then repairs a
+persisted `running`/`stopping` execution snapshot that has no durable active
+owner by recomputing it from durable work: a queued session keeps its queue and
+its ordinary turn restoration, a session with no work items returns to idle, and
+a snapshot still owned by a work item is left to normal recovery. A committed
+cancellation stays cancelled and a completed boundary is never rolled back; an
+unpromoted pending row recovers as a draft and a committed promoted batch
+restores once as queued work, whose claim keeps its single compaction bypass. A controlled restart drain rejects a new
+manual `/compact`, stops a live manual owner through the same Stop decision
+(cancelling its claimed row and settling the exact reservation), and
+`requestStopAll` includes reservations, so a session whose only owner is a
+manual compaction is stopped too; settlement is identity-exact and never clears
+a newer owner.
+
+Downgrade limit: an older Agent binary's status CHECK rejects `cancelled` rows,
+so there is no in-place downgrade. The migration widens the CHECK in place by a
+transactional table rebuild following SQLite's documented order (create the
+replacement from the stored DDL, copy, drop the old table, rename), restoring
+every dependent index and trigger from its stored SQL. Foreign-key enforcement
+is switched off outside the transaction (SQLite ignores the pragma inside one)
+and restored after it; `PRAGMA foreign_key_check` and a copied-row count must
+pass before the commit. The decision is made again under the writer lock, so a
+second starter does not copy the table again. The under-lock recheck is proven
+by a sequential second-starter regression, not by a concurrent race test.
+
 ## 9. Orchestration and Protocol Contract (Task 53d)
 
 ### 9.1 Session lifecycle ownership
@@ -931,11 +1085,12 @@ records `full_pass_skipped: presend_over_window`.
 
 ```text
 idle|running -> compacting (in-memory barrier + durable started row)
-  -> completed|failed terminal disposition
+  -> completed|failed|cancelled terminal disposition
   -> drain FIFO queued work on the active projection
 ```
 
 - Manual `/compact` is admitted only when the session is idle.
+- A waiting manual compaction owns the provider-wait banner (619b1w): its Stop and Change provider act on that compaction only, never on a turn.
 - Busy run returns typed `session_busy`.
 - In-flight compaction returns typed `compaction_in_progress`.
 - Auto preflight and overflow recovery keep the active work item / run authority.
@@ -979,6 +1134,16 @@ deterministic identity `context_compaction:<compaction_id>:<status>`. Live
 delivery and history hydration must reconstruct the same transition
 `event_id`; started, completed, and failed must never collapse onto the bare
 operation id.
+
+A cancelled operation keeps the legacy wire form (B4): event type
+`context_compaction.failed`, `status: failed`, and an additive
+`operation_status: cancelled`, with the transition id
+`context_compaction:<compaction_id>:cancelled` in live and history alike. A new
+Client normalizes `operation_status` before decoding so the cancelled terminal
+is distinct from a real failure, while an old Client still renders a terminal
+failed tile instead of an endless spinner. The correlated
+`session.compact_result` keeps its legacy shape: accepted at admission, with no
+late terminal reply, and no toast is guaranteed on an old Client.
 
 History merge uses `retained_tail_range.end` as the causal anchor: the logical
 lifecycle row is inserted after that durable message row and before the first

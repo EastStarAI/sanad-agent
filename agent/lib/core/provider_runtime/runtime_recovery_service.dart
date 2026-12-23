@@ -13,6 +13,7 @@ import 'recovery_notice_copy.dart';
 import 'recovery_resume_scheduler.dart';
 import 'runtime_failure_reason.dart';
 import 'runtime_notice.dart';
+import 'runtime_notice_publisher.dart';
 
 /// The immutable turn owner a provider admission wait parks and wakes: the
 /// work item, run, and generation the caller already holds for this turn.
@@ -40,9 +41,7 @@ class RuntimeRecoveryService {
   final ProviderRateLimiter _limiter;
   final Random _random;
 
-  /// Sink for emitting notice/cleared events to clients. Called with the
-  /// transport-safe payload. The runtime wires this to the gateway.
-  void Function(Map<String, dynamic> payload)? _noticeSink;
+  late final _publisher = RuntimeNoticePublisher(_logger);
 
   /// Per-session active recovery state.
   final Map<String, RuntimeNotice> _active = {};
@@ -125,10 +124,10 @@ class RuntimeRecoveryService {
     Random? random,
     DateTime Function()? now,
     Timer Function(Duration, void Function())? scheduleTimer,
-  }) : _noticeSink = noticeSink,
-       _random = random ?? Random(),
+  }) : _random = random ?? Random(),
        _now = now ?? DateTime.now,
        _scheduleTimer = scheduleTimer ?? Timer.new {
+    _publisher.attachSink(noticeSink);
     _scheduler = RecoveryResumeScheduler(
       now: _now,
       scheduleTimer: _scheduleTimer,
@@ -148,7 +147,7 @@ class RuntimeRecoveryService {
   final Timer Function(Duration, void Function()) _scheduleTimer;
 
   void attachNoticeSink(void Function(Map<String, dynamic> payload)? sink) {
-    _noticeSink = sink;
+    _publisher.attachSink(sink);
   }
 
   /// Wires the optional persisted state store. When set, the service mirrors
@@ -289,7 +288,7 @@ class RuntimeRecoveryService {
         // banner. The notice row is the source of truth; the client must
         // never have to ask for it via a separate hydration call to
         // discover that a session is in recovery.
-        _emit(restoredNotice);
+        _publisher.publish(restoredNotice, store: _persistedState);
       }
     }
   }
@@ -351,7 +350,11 @@ class RuntimeRecoveryService {
       updatedAt: _now().toUtc(),
     );
     _active[sessionId] = updated;
-    _emit(updated);
+    _publisher.publish(
+      updated,
+      store: _persistedState,
+      persist: existing.runId == _currentRunIds[sessionId],
+    );
     return updated;
   }
 
@@ -395,6 +398,8 @@ class RuntimeRecoveryService {
   /// attached: the caller must then cancel before any provider call. Without an
   /// owner (debug notice fixtures only) it publishes the notice but never
   /// parks or claims a turn.
+  ///
+  /// [compactionId] attributes a standalone compaction's wait to its reservation.
   bool reportRateLimitWait({
     required String sessionId,
     required String providerInstanceId,
@@ -403,9 +408,10 @@ class RuntimeRecoveryService {
     int? limit,
     DateTime? usageHoldUntil,
     String? requestId,
+    String? compactionId,
   }) {
-    final runId = owner?.runId;
-    if (!_acceptsRun(sessionId, runId)) return false;
+    final runId = owner?.runId ?? compactionId;
+    if (!_acceptsRun(sessionId, owner?.runId)) return false;
     if (owner != null) {
       final store = _persistedState;
       if (store == null ||
@@ -419,7 +425,7 @@ class RuntimeRecoveryService {
         return false;
       }
     }
-    if (runId != null) _currentRunIds[sessionId] = runId;
+    if (owner != null) _currentRunIds[sessionId] = owner.runId;
     _lastClearReason.remove(_runKey(sessionId, runId));
     final name = _providerDisplayName(providerInstanceId);
     final now = _now().toUtc();
@@ -429,7 +435,7 @@ class RuntimeRecoveryService {
     final resumeAt = holdUntil ?? now.add(retryAfter);
     final notice = RuntimeNotice(
       sessionId: sessionId,
-      requestId: requestId,
+      requestId: compactionId ?? requestId,
       runId: runId,
       status: RuntimeNoticeStatus.waiting,
       reason: RuntimeFailureReason.rateLimit,
@@ -454,8 +460,8 @@ class RuntimeRecoveryService {
       updatedAt: now,
     );
     _active[sessionId] = notice;
-    _ensureCancelToken(sessionId, runId: runId);
-    _emit(notice);
+    if (owner != null) _ensureCancelToken(sessionId, runId: runId);
+    _publisher.publish(notice, store: _persistedState, persist: owner != null);
     _logger.info(
       'Rate-limit wait for session $sessionId on $name: ${retryAfter.inSeconds}s',
     );
@@ -666,7 +672,7 @@ class RuntimeRecoveryService {
       target: effectiveStatus,
       requestId: requestId,
     );
-    _emit(notice);
+    _publisher.publish(notice, store: _persistedState);
     return effectiveDecision;
   }
 
@@ -707,7 +713,7 @@ class RuntimeRecoveryService {
     );
     _active[sessionId] = notice;
     _ensureCancelToken(sessionId, runId: effectiveRunId);
-    _emit(notice, reasonOverride: reason);
+    _publisher.publish(notice, store: _persistedState, reasonOverride: reason);
   }
 
   /// Selects an auto-failover candidate (Plan 30 §8.1) given the failed
@@ -756,16 +762,19 @@ class RuntimeRecoveryService {
   }
 
   /// Clears the active notice for [sessionId] and emits a `cleared` event.
+  ///
+  /// [exactOwner] clears only the notice owned by exactly [runId].
   void clear(
     String sessionId, {
     bool emit = true,
     String? reasonOverride,
     String? runId,
     bool persist = true,
+    bool exactOwner = false,
   }) {
-    if (!_acceptsRun(sessionId, runId)) return;
-    final current = _active[sessionId];
-    final existing = runId == null || current?.runId == runId
+    if (!exactOwner && !_acceptsRun(sessionId, runId)) return;
+    if (exactOwner && _active[sessionId]?.runId != runId) return;
+    final existing = runId == null || _active[sessionId]?.runId == runId
         ? _active.remove(sessionId)
         : null;
     _scheduler.forgetSession(sessionId);
@@ -787,7 +796,12 @@ class RuntimeRecoveryService {
       updatedAt: DateTime.now(),
     );
     if (emit) {
-      _emit(cleared, reasonOverride: reasonOverride, persist: persist);
+      _publisher.publish(
+        cleared,
+        store: _persistedState,
+        reasonOverride: reasonOverride,
+        persist: persist,
+      );
     }
   }
 
@@ -890,74 +904,6 @@ class RuntimeRecoveryService {
 
   /// The daemon-UTC instant every deadline calculation shares.
   DateTime nowUtc() => _now().toUtc();
-
-  void _emit(
-    RuntimeNotice notice, {
-    String? reasonOverride,
-    bool persist = true,
-  }) {
-    // Always log the lifecycle transition so recovery states are visible in
-    // daemon logs without noisy per-tick output (Plan 30 §3.19).
-    _logger.info(
-      'RuntimeNotice [${notice.status.name}] session=${notice.sessionId} '
-      "reason=${notice.reason.name} provider=${notice.providerDisplayName ?? '-'} "
-      "title='${notice.title}'",
-    );
-    final payload = notice.toPayload();
-    final executionRevision = _persistedState?.executionSnapshots
-        .getSnapshot(notice.sessionId)
-        .revision;
-    if (executionRevision != null) {
-      payload['execution_revision'] = executionRevision;
-    }
-    if (reasonOverride != null && reasonOverride.isNotEmpty) {
-      payload['reason'] = reasonOverride;
-    }
-    if (persist) _persistNotice(notice);
-    final sink = _noticeSink;
-    if (sink == null) return;
-    try {
-      sink(payload);
-    } catch (e, st) {
-      _logger.warning('Failed to emit runtime notice: $e', e, st);
-    }
-  }
-
-  /// Mirrors a non-cleared notice into SQLite (write-through). Cleared
-  /// notices delete the row instead.
-  void _persistNotice(RuntimeNotice notice) {
-    final store = _persistedState;
-    if (store == null) return;
-    try {
-      if (notice.status == RuntimeNoticeStatus.cleared) {
-        store.deleteNotice(notice.sessionId);
-        return;
-      }
-      store.upsertNotice(
-        sessionId: notice.sessionId,
-        requestId: notice.requestId,
-        runId: notice.runId,
-        status: notice.status.name,
-        reason: notice.reason.name,
-        severity: notice.severity.name,
-        title: notice.title,
-        message: notice.message,
-        providerMessage: notice.providerMessage,
-        providerInstanceId: notice.providerInstanceId,
-        providerDisplayName: notice.providerDisplayName,
-        retryAfterMs: notice.retryAfterMs,
-        resumeAt: notice.resumeAt?.toUtc().toIso8601String(),
-        limitRpm: notice.limit,
-        retryAttempt: notice.retryAttempt,
-        retryBudget: notice.retryBudget,
-        waitKind: notice.waitKind,
-        actions: notice.actions.map((a) => a.name).toList(),
-        createdAt: notice.createdAt,
-      );
-    } catch (e, st) {
-      _logger.warning('Failed to persist runtime notice: $e', e, st);
-    }
-  }
 
   String? _providerDisplayName(String? providerInstanceId) {
     if (providerInstanceId == null || providerInstanceId.isEmpty) {

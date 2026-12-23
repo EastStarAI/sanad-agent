@@ -234,7 +234,7 @@ void main() {
         timestamp: DateTime.utc(2026, 10, 13, 0, 1),
         metadata: const {
           'compaction_event': true,
-          'compaction_status': 'completed',
+          'compaction_status': 'done',
         },
       );
       await pumpView(

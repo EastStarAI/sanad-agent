@@ -16,7 +16,6 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/conversat
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
-import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
@@ -213,10 +212,10 @@ abstract class ConversationRepository {
     safety: TurnReplaySafety.unknown,
     requiresConfirmation: false,
   );
-  Future<SessionCompactResult> compactSession(
+  Future<void> compactSession(
     DeviceConfig agent, {
     required String sessionId,
-  }) async => const SessionCompactResult(outcome: 'unsupported');
+  }) async {}
 
   Future<SessionForkResult> forkSession(
     DeviceConfig agent, {

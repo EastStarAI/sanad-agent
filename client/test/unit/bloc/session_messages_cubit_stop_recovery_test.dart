@@ -237,6 +237,7 @@ void main() {
         session.id,
         stopRequestId: stopRequestId,
         texts: ['Previously applied'],
+        requestIds: const [],
       );
 
       conversationRepository.acknowledgeStopRecoveryCalls = 0;
@@ -635,6 +636,7 @@ void main() {
         session.id,
         stopRequestId: stopRequestId,
         texts: const ['U1'],
+        requestIds: const [],
       );
       final snapshot = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
       expect(snapshot.text, 'U1\nE');

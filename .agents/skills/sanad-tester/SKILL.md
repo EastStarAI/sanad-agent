@@ -24,6 +24,7 @@ Use this skill to select and execute the smallest reliable verification surface 
 ## Live evidence reporting
 
 - Take a text snapshot (`sanad-dev ui snapshot`, `find`, `elements`) before any screenshot. Screenshots are only for layout evidence, and the report states how many were taken and why.
+- A screenshot writes its file only after the driver returns the PNG, so a killed or timed-out action leaves nothing behind. On a heavy conversation pass `--timeout` (the launcher wall clock follows it) and an explicit `--out`; without `--out` the file lands in `client/test/interactive/screenshots/` inside the Client package, not in the run directory.
 - Use OS-level mouse and keyboard only with the user's permission; otherwise stop with `needs_input`.
 - Known limits end the step at once, marked "blocked by known limit": the desktop file/image attach dialog, and sign-in on any platform other than macOS desktop. Do not work around them or retry them.
 - Never press "Reset limits".

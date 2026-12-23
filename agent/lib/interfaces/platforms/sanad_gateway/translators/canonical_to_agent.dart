@@ -1,4 +1,5 @@
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/models/message.dart';
 import '../../../models/gateway_event.dart';
@@ -176,6 +177,7 @@ class CanonicalToAgent {
     final sessionMetadata = rawSessionMetadata is Map
         ? Map<String, dynamic>.from(rawSessionMetadata)
         : <String, dynamic>{};
+    // The promoted-batch marker is daemon-owned; a client never sets it.
     return CommandAuthority.stampTurnMetadata(
       {
         ...sessionMetadata,
@@ -183,6 +185,6 @@ class CanonicalToAgent {
           'platform_tools': payload['platform_tools'],
       },
       CommandAuthority.fromStamped(payload[CommandAuthority.payloadKey]),
-    );
+    )..remove(compactionCancelPromotedKey);
   }
 }

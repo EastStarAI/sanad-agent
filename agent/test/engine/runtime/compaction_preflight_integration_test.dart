@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
@@ -117,6 +118,7 @@ class _FakeRuntimeService extends AgentRuntimeService {
     String? runId,
     String? workItemId,
     int? generation,
+    String? compactionId,
   }) =>
       turnAdapter ??
       super.adapterForTurn(
@@ -126,6 +128,7 @@ class _FakeRuntimeService extends AgentRuntimeService {
         runId: runId,
         workItemId: workItemId,
         generation: generation,
+        compactionId: compactionId,
       );
 }
 
@@ -215,7 +218,10 @@ class _SchemaDriftProbeTool extends BaseTool {
   );
 
   @override
-  Future<String> execute(Map<String, dynamic> args, {ToolContext? context}) async {
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
     return 'probe';
   }
 }
@@ -244,6 +250,25 @@ class _FailingSummarizer implements CompactionSummarizer {
   @override
   Future<String> summarize({required String prompt}) {
     throw StateError('synthetic summarizer failure');
+  }
+}
+
+class _GatedSummarizer implements CompactionSummarizer {
+  _GatedSummarizer({required this.entered, required this.release});
+
+  final Completer<void> entered;
+  final Completer<void> release;
+
+  @override
+  Future<String> summarize({required String prompt}) async {
+    entered.complete();
+    await release.future;
+    return '{"schemaVersion":1,"currentGoal":"gated summary",'
+        '"latestUserRequest":"gated summary","successCriteria":"success",'
+        '"constraints":"none","completedWork":"none","activeState":"working",'
+        '"criticalContext":"gated summary","decisions":"none",'
+        '"blockers":"none","filesAndPaths":"none","pendingAsks":"none",'
+        '"remainingWork":"continue"}';
   }
 }
 
@@ -618,14 +643,106 @@ compaction:
         requestId: 'req-parity',
       );
 
-      int? overhead(String id) => boundaries
-          .listLifecycleForSession(id)
-          .single
-          .diagnostics
-          ?.decisionSnapshot?['fixed_overhead_tokens'] as int?;
+      int? overhead(String id) =>
+          boundaries
+                  .listLifecycleForSession(id)
+                  .single
+                  .diagnostics
+                  ?.decisionSnapshot?['fixed_overhead_tokens']
+              as int?;
       expect(manual['outcome'], 'accepted', reason: '$manual');
+      // The accepted reply precedes summary I/O; the boundary terminal follows.
+      bool hasTerminal(String id) => boundaries
+          .listLifecycleForSession(id)
+          .any((row) => row.status != CompactionStatus.started);
+      for (var i = 0; i < 200 && !hasTerminal(manualId); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
       expect(overhead(autoId), isNotNull);
       expect(overhead(manualId), overhead(autoId));
+    },
+  );
+
+  test(
+    'manual compaction replies after the durable claim and a duplicate is busy while the summary is in flight',
+    () async {
+      const sessionId = 'session-gated-summary';
+      final now = DateTime.utc(2026, 10, 21);
+      sessions.saveSession(
+        SessionState(
+          sessionId: sessionId,
+          model: 'gpt-4o',
+          createdAt: now,
+          updatedAt: now,
+          lastUserMessageAt: now,
+        ),
+      );
+      sessions.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'goal: gated summary'),
+        for (var i = 0; i < 160; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+      ]);
+      getIt.registerFactoryParam<AgentRunner, String, void>(
+        (_, _) => AgentRunner(
+          _PreflightAdapter(),
+          ToolsRegistry(),
+          sessionManager,
+          existingSessionId: sessionId,
+        ),
+      );
+      getIt.registerSingleton<LocalRuntimeOrchestrator>(
+        _ParityRuntimeOrchestrator('workspace runtime context'),
+      );
+      getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
+      getIt.registerSingleton<SessionManager>(sessionManager);
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      getIt.registerSingleton<CompactionCoordinator>(
+        CompactionCoordinator(
+          engine: ContextCompactionEngine(
+            summarizer: _GatedSummarizer(entered: entered, release: release),
+          ),
+          boundaries: boundaries,
+          activation: CompactionActivationService(
+            boundaries: boundaries,
+            projectionRevisions: SessionProjectionRevisionRepository(state),
+          ),
+          projectionBuilder: getIt<ModelProjectionBuilder>(),
+        ),
+      );
+
+      final orchestrator = SessionRunOrchestrator();
+      final pending = orchestrator.handleCompactCommand(
+        sessionId: sessionId,
+        requestId: 'req-gated',
+      );
+      await entered.future.timeout(const Duration(seconds: 10));
+      expect(
+        boundaries.listLifecycleForSession(sessionId),
+        hasLength(1),
+        reason: 'the started row is durable before summary I/O',
+      );
+      final duplicate = await orchestrator.handleCompactCommand(
+        sessionId: sessionId,
+        requestId: 'req-gated-duplicate',
+      );
+      expect(
+        duplicate['outcome'],
+        'compaction_in_progress',
+        reason: '$duplicate',
+      );
+
+      release.complete();
+      final reply = await pending.timeout(const Duration(seconds: 10));
+      expect(reply['outcome'], 'accepted', reason: '$reply');
+      expect(reply['compaction_id'], isNotEmpty);
+      bool hasTerminal() => boundaries
+          .listLifecycleForSession(sessionId)
+          .any((row) => row.status != CompactionStatus.started);
+      for (var i = 0; i < 200 && !hasTerminal(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(hasTerminal(), isTrue);
     },
   );
 
@@ -682,6 +799,84 @@ compaction:
       'high',
       reason: 'provider failure must not lower or clear the user choice',
     );
+  });
+
+  test(
+    'a promoted batch skips preflight on its first step and compacts on the next',
+    () async {
+      sessions.replaceMessages('session-preflight', [
+        Message(role: MessageRole.user, content: 'goal: continue the promoted batch'),
+        for (var index = 0; index < 500; index++)
+          Message(
+            role: MessageRole.user,
+            content: 'large request $index ${'x' * 1_000}',
+          ),
+      ]);
+      runner.compactionOrchestrator.armPromotedBatchContinuation();
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isTrue);
+
+      await runner.debugPrepareProviderHistory();
+
+      expect(
+        boundaries.listLifecycleForSession('session-preflight'),
+        isEmpty,
+        reason:
+            'the promoted first step must not summarize the batch it continues',
+      );
+
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isFalse);
+      await runner.debugPrepareProviderHistory();
+
+      final pressure = runner.debugLastPreflightPressure;
+      expect(
+        boundaries.listLifecycleForSession('session-preflight'),
+        isNotEmpty,
+        reason:
+            'the bypass covers exactly one logical step '
+            '(pressure=${pressure?.estimatedRequestTokens}/'
+            '${pressure?.thresholdTokens} exceeds=${pressure?.exceedsThreshold} '
+            'history=${runner.history.length})',
+      );
+    },
+  );
+
+  test('a pending steer is never part of the summary payload', () async {
+    sessions.replaceMessages('session-preflight', [
+      Message(role: MessageRole.user, content: 'goal: summarize only history'),
+      for (var index = 0; index < 500; index++)
+        Message(
+          role: MessageRole.user,
+          content: 'large request $index ${'x' * 1_000}',
+        ),
+    ]);
+    final summarizer = _CapturingProviderSummarizer();
+    getIt.registerSingleton<CompactionCoordinator>(
+      CompactionCoordinator(
+        engine: ContextCompactionEngine(summarizer: summarizer),
+        boundaries: boundaries,
+        activation: CompactionActivationService(
+          boundaries: boundaries,
+          projectionRevisions: getIt<SessionProjectionRevisionRepository>(),
+        ),
+        projectionBuilder: getIt<ModelProjectionBuilder>(),
+      ),
+    );
+    runner.steerEvent(
+      'pending boundary text',
+      requestId: 'req-summary-boundary',
+    );
+
+    await runner.debugPrepareProviderHistory();
+
+    expect(summarizer.request, isNotNull);
+    expect(
+      summarizer.request!.baseProjection.any(
+        (message) => message.content?.contains('pending boundary text') ?? false,
+      ),
+      isFalse,
+      reason: 'the pending steer is committed after the summary, not into it',
+    );
+    expect(runner.steerCoordinator.hasPendingSteers, isTrue);
   });
 
   group('Task 118 item 2: overflow path respects the per-run breaker', () {
@@ -776,11 +971,9 @@ compaction:
 
         await runner.debugPrepareProviderHistory();
 
-        expect(
-          startedTriggers,
-          [CompactionTrigger.overflow],
-          reason: 'a later model step in the same run must not retry',
-        );
+        expect(startedTriggers, [
+          CompactionTrigger.overflow,
+        ], reason: 'a later model step in the same run must not retry');
       },
     );
 
@@ -1036,7 +1229,10 @@ compaction:
       expect(usageRunner.debugConfirmedInputUsageBaseline?.inputTokens, 83_200);
       expect(
         usageRunner.debugLastPreflightPressure?.estimatedRequestTokens,
-        83_700,
+        // 83_200 confirmed + the 500-token wire suffix + the volatile tail
+        // reserved in full, because a restored baseline cannot price its
+        // earlier tail.
+        inInclusiveRange(83_700, 84_000),
       );
       expect(
         usageRunner.debugLastPreflightPressure?.measurementKind,
@@ -1157,7 +1353,8 @@ compaction:
     }) => {
       'provider': routeProvider,
       'model': routeModel,
-      if (genericUsageInput != null) 'usage': {'input_tokens': genericUsageInput},
+      if (genericUsageInput != null)
+        'usage': {'input_tokens': genericUsageInput},
       'context_usage': {
         'input_tokens': contextUsageInput,
         'output_tokens': 282,
@@ -1182,7 +1379,8 @@ compaction:
           displayName: 'OpenAI',
           defaultBaseUrl: 'https://opencode.invalid/v1',
         ),
-        client: client ??
+        client:
+            client ??
             MockClient(
               (_) async => http.Response(
                 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
@@ -1266,6 +1464,82 @@ compaction:
       );
     }
 
+    /// Seeds [sessionId] with one large user message on the generic route.
+    void seedPressureSession(String sessionId) {
+      final now = DateTime.utc(2026, 8, 31);
+      sessions.saveSession(
+        SessionState(
+          sessionId: sessionId,
+          providerId: routeProvider,
+          model: routeModel,
+          thinkingMode: 'max',
+          createdAt: now,
+          updatedAt: now,
+          lastUserMessageAt: now,
+        ),
+      );
+      sessions.replaceMessages(sessionId, [
+        Message(
+          role: MessageRole.user,
+          content: 'Keep the context.\n\n${'context ' * 26017}',
+        ),
+      ]);
+    }
+
+    /// One provider answer that confirms [inputTokens] input tokens.
+    MockClient confirmedUsageClient(int inputTokens) =>
+        MockClient((request) async {
+      final sseData = [
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"OK"},"finish_reason":null}]}',
+        '',
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":$inputTokens,"completion_tokens":3,"total_tokens":${inputTokens + 3}}}',
+        '',
+        'data: [DONE]',
+        '',
+      ].join('\n\n');
+      return http.Response(
+        sseData,
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    });
+
+    Future<void> runConfirmedTurn(AgentRunner runner) async {
+      await runner
+          .streamMessage(
+            'read the context and reply exactly OK',
+            providerId: routeProvider,
+            model: routeModel,
+          )
+          .toList();
+    }
+
+    /// Persists the last usage snapshot on the newest assistant row.
+    Future<void> persistUsage(AgentRunner runner) async {
+      final snapshot = await runner.getContextUsageSnapshot();
+      expect(snapshot?['input_tokens'], 31497);
+      runner.attachMetadataToLastAssistantMessage({
+        'provider': routeProvider,
+        'model': routeModel,
+        'context_usage': snapshot,
+      });
+    }
+
+    void appendUserTurn(String sessionId, String content) {
+      sessions.replaceMessages(sessionId, [
+        ...sessions.getMessages(sessionId),
+        Message(role: MessageRole.user, content: content),
+      ]);
+    }
+
+    /// Fills both memory profiles to their character limits (3575 CJK chars)
+    /// and refreshes the snapshot the assembler reads.
+    void fillMemory(AgentRunner runner) {
+      expect(runner.memoryStore.add('memory', '漢' * 2200)['success'], isTrue);
+      expect(runner.memoryStore.add('user', '漢' * 1375)['success'], isTrue);
+      runner.memoryStore.loadFromDisk();
+    }
+
     /// Binds the newest assistant row to a versioned wire proof in
     /// `context_usage`, mirroring what the live producer persists.
     List<Message> bindNewestAssistantRowWithProof({
@@ -1287,11 +1561,18 @@ compaction:
       return bound;
     }
 
-    /// Prepares history and computes the expected wire proof for the historical
-    /// prefix preceding the newest assistant row.
+    /// Prepares history and computes the wire proof the producer persists for
+    /// the historical prefix preceding the newest assistant row.
+    ///
+    /// The producer binds only material that survives to the next turn, so the
+    /// per-turn volatile system tail is removed before measuring exactly as
+    /// [RunnerCompactionOrchestrator] does. [bindVolatileTail] reproduces a
+    /// proof persisted before that normalization, which still includes the
+    /// tail.
     Future<String> wireProofForAssistantRow(
       AgentRunner runner, {
       String? runtimeSystemPrompt,
+      bool bindVolatileTail = false,
     }) async {
       final material = await runner.debugPrepareProviderHistory(
         runtimeSystemPrompt: runtimeSystemPrompt,
@@ -1306,7 +1587,9 @@ compaction:
       final routing = (getIt<AgentRuntimeService>() as _FakeRuntimeService)
           .resolveSignature(providerId: routeProvider, modelId: routeModel);
       final measurement = await measurer.measureInput(
-        measured,
+        bindVolatileTail
+            ? measured
+            : runner.contextAssembler.withoutVolatileTail(measured),
         tools: runner.registry.allTools.map((t) => t.schema).toList(),
         modelOverride: routeModel,
         options: runner.debugRequestOptionsForTurn(routeProvider),
@@ -1317,139 +1600,156 @@ compaction:
       );
     }
 
-    test('BaseOpenAIAdapter implements WireInputUsageMeasurer and WireInputTokenEstimator', () async {
-      final adapter = BaseOpenAIAdapter(
-        getIt<Config>(),
-        const ProviderProfile(
-          name: 'openai',
-          displayName: 'OpenAI',
-          defaultBaseUrl: 'https://opencode.invalid/v1',
-        ),
-        baseUrlOverride: 'https://opencode.invalid/v1',
-        apiKeyOverride: 'test-key',
-        defaultModelOverride: routeModel,
-        providerInstanceId: routeProvider,
-        modelContextLimitLookup: (_) => 358_000,
-      );
+    test(
+      'BaseOpenAIAdapter implements WireInputUsageMeasurer and WireInputTokenEstimator',
+      () async {
+        final adapter = BaseOpenAIAdapter(
+          getIt<Config>(),
+          const ProviderProfile(
+            name: 'openai',
+            displayName: 'OpenAI',
+            defaultBaseUrl: 'https://opencode.invalid/v1',
+          ),
+          baseUrlOverride: 'https://opencode.invalid/v1',
+          apiKeyOverride: 'test-key',
+          defaultModelOverride: routeModel,
+          providerInstanceId: routeProvider,
+          modelContextLimitLookup: (_) => 358_000,
+        );
 
-      expect(adapter, isA<WireInputUsageMeasurer>());
-      expect(adapter, isA<WireInputTokenEstimator>());
+        expect(adapter, isA<WireInputUsageMeasurer>());
+        expect(adapter, isA<WireInputTokenEstimator>());
 
-      final messages = [
-        Message(role: MessageRole.system, content: 'You are an agent'),
-        Message(role: MessageRole.user, content: 'List files'),
-      ];
-      final tools = [
-        ToolSchema(
-          name: 'list_files',
-          description: 'lists files',
-          parameters: const {'type': 'object'},
-        ),
-      ];
+        final messages = [
+          Message(role: MessageRole.system, content: 'You are an agent'),
+          Message(role: MessageRole.user, content: 'List files'),
+        ];
+        final tools = [
+          ToolSchema(
+            name: 'list_files',
+            description: 'lists files',
+            parameters: const {'type': 'object'},
+          ),
+        ];
 
-      final measurement = await adapter.measureInput(
-        messages,
-        tools: tools,
-        modelOverride: routeModel,
-      );
-      expect(measurement, isNotNull);
-      expect(measurement!.estimatedTokens, greaterThan(0));
-      expect(measurement.inputItemFingerprints.length, messages.length);
-      expect(measurement.stableMaterialFingerprint, isNotEmpty);
+        final measurement = await adapter.measureInput(
+          messages,
+          tools: tools,
+          modelOverride: routeModel,
+        );
+        expect(measurement, isNotNull);
+        expect(measurement!.estimatedTokens, greaterThan(0));
+        expect(measurement.inputItemFingerprints.length, messages.length);
+        expect(measurement.stableMaterialFingerprint, isNotEmpty);
 
-      final tokens = await adapter.estimateInputTokens(
-        messages,
-        tools: tools,
-        modelOverride: routeModel,
-      );
-      expect(tokens, measurement.estimatedTokens);
+        final tokens = await adapter.estimateInputTokens(
+          messages,
+          tools: tools,
+          modelOverride: routeModel,
+        );
+        expect(tokens, measurement.estimatedTokens);
 
-      // Verify opaque state excluded from wire estimation
-      final opaquePayload = {
-        'model': routeModel,
-        'messages': [
-          {'role': 'user', 'content': 'hello'},
-        ],
-        'encrypted_content': 'x' * 100000,
-      };
-      final estimatedWithOpaque = CompactionTokenEstimator.estimateWirePayload(
-        opaquePayload,
-        opaqueKeys: const {'encrypted_content'},
-      );
-      final estimatedWithoutOpaque = CompactionTokenEstimator.estimateWirePayload(
-        {
+        // Verify opaque state excluded from wire estimation
+        final opaquePayload = {
           'model': routeModel,
           'messages': [
             {'role': 'user', 'content': 'hello'},
           ],
-        },
-      );
-      expect(estimatedWithOpaque, estimatedWithoutOpaque);
-    });
+          'encrypted_content': 'x' * 100000,
+        };
+        final estimatedWithOpaque =
+            CompactionTokenEstimator.estimateWirePayload(
+              opaquePayload,
+              opaqueKeys: const {'encrypted_content'},
+            );
+        final estimatedWithoutOpaque =
+            CompactionTokenEstimator.estimateWirePayload({
+              'model': routeModel,
+              'messages': [
+                {'role': 'user', 'content': 'hello'},
+              ],
+            });
+        expect(estimatedWithOpaque, estimatedWithoutOpaque);
+      },
+    );
 
-    test('wire proof binds complete ordered wire items, stable material and route signature', () {
-      final measurementA = WireInputMeasurement(
-        estimatedTokens: 100,
-        stableMaterialFingerprint: 'stable-mat-1',
-        inputItemFingerprints: ['item-1', 'item-2'],
-      );
-      final measurementB = WireInputMeasurement(
-        estimatedTokens: 100,
-        stableMaterialFingerprint: 'stable-mat-1',
-        inputItemFingerprints: ['item-2', 'item-1'], // order changed
-      );
-      final measurementC = WireInputMeasurement(
-        estimatedTokens: 100,
-        stableMaterialFingerprint: 'stable-mat-2', // material changed
-        inputItemFingerprints: ['item-1', 'item-2'],
-      );
-      final routeA = RouteSignature(
-        providerInstanceId: 'provider-1',
-        templateId: 'openai',
-        protocol: 'openai_compatible',
-        normalizedBaseUrl: 'https://api.example.com/v1',
-        modelId: 'gpt-4o',
-        configRevision: 1,
-        credentialRevision: 1,
-      );
-      final routeB = RouteSignature(
-        providerInstanceId: 'provider-1',
-        templateId: 'openai',
-        protocol: 'openai_compatible',
-        normalizedBaseUrl: 'https://api.example.com/v1',
-        modelId: 'gpt-4o-mini', // model changed
-        configRevision: 1,
-        credentialRevision: 1,
-      );
+    test(
+      'wire proof binds complete ordered wire items, stable material and route signature',
+      () {
+        final measurementA = WireInputMeasurement(
+          estimatedTokens: 100,
+          stableMaterialFingerprint: 'stable-mat-1',
+          inputItemFingerprints: ['item-1', 'item-2'],
+        );
+        final measurementB = WireInputMeasurement(
+          estimatedTokens: 100,
+          stableMaterialFingerprint: 'stable-mat-1',
+          inputItemFingerprints: ['item-2', 'item-1'], // order changed
+        );
+        final measurementC = WireInputMeasurement(
+          estimatedTokens: 100,
+          stableMaterialFingerprint: 'stable-mat-2', // material changed
+          inputItemFingerprints: ['item-1', 'item-2'],
+        );
+        final routeA = RouteSignature(
+          providerInstanceId: 'provider-1',
+          templateId: 'openai',
+          protocol: 'openai_compatible',
+          normalizedBaseUrl: 'https://api.example.com/v1',
+          modelId: 'gpt-4o',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+        final routeB = RouteSignature(
+          providerInstanceId: 'provider-1',
+          templateId: 'openai',
+          protocol: 'openai_compatible',
+          normalizedBaseUrl: 'https://api.example.com/v1',
+          modelId: 'gpt-4o-mini', // model changed
+          configRevision: 1,
+          credentialRevision: 1,
+        );
 
-      final proofA = RequestPressureEvaluator.wireProof(
-        wireMeasurement: measurementA,
-        routeSignature: routeA,
-      );
-      expect(proofA, startsWith('v1:'));
-      expect(RequestPressureEvaluator.isValidWireProof(proofA), isTrue);
-      expect(RequestPressureEvaluator.isValidWireProof('invalid'), isFalse);
-      expect(RequestPressureEvaluator.isValidWireProof('v2:${'a' * 64}'), isFalse);
-      expect(RequestPressureEvaluator.isValidWireProof('v1:short'), isFalse);
+        final proofA = RequestPressureEvaluator.wireProof(
+          wireMeasurement: measurementA,
+          routeSignature: routeA,
+        );
+        expect(proofA, startsWith('v1:'));
+        expect(RequestPressureEvaluator.isValidWireProof(proofA), isTrue);
+        expect(RequestPressureEvaluator.isValidWireProof('invalid'), isFalse);
+        expect(
+          RequestPressureEvaluator.isValidWireProof('v2:${'a' * 64}'),
+          isFalse,
+        );
+        expect(RequestPressureEvaluator.isValidWireProof('v1:short'), isFalse);
 
-      final proofB = RequestPressureEvaluator.wireProof(
-        wireMeasurement: measurementB,
-        routeSignature: routeA,
-      );
-      expect(proofB, isNot(proofA), reason: 'item order affects wire proof');
+        final proofB = RequestPressureEvaluator.wireProof(
+          wireMeasurement: measurementB,
+          routeSignature: routeA,
+        );
+        expect(proofB, isNot(proofA), reason: 'item order affects wire proof');
 
-      final proofC = RequestPressureEvaluator.wireProof(
-        wireMeasurement: measurementC,
-        routeSignature: routeA,
-      );
-      expect(proofC, isNot(proofA), reason: 'stable material affects wire proof');
+        final proofC = RequestPressureEvaluator.wireProof(
+          wireMeasurement: measurementC,
+          routeSignature: routeA,
+        );
+        expect(
+          proofC,
+          isNot(proofA),
+          reason: 'stable material affects wire proof',
+        );
 
-      final proofRouteB = RequestPressureEvaluator.wireProof(
-        wireMeasurement: measurementA,
-        routeSignature: routeB,
-      );
-      expect(proofRouteB, isNot(proofA), reason: 'route changes affect wire proof');
-    });
+        final proofRouteB = RequestPressureEvaluator.wireProof(
+          wireMeasurement: measurementA,
+          routeSignature: routeB,
+        );
+        expect(
+          proofRouteB,
+          isNot(proofA),
+          reason: 'route changes affect wire proof',
+        );
+      },
+    );
 
     test(
       'a legacy row without a persisted wire_proof never becomes a floor',
@@ -1466,19 +1766,16 @@ compaction:
             lastUserMessageAt: DateTime.utc(2026, 10, 18),
           ),
         );
-        sessions.replaceMessages(
-          sessionId,
-          [
-            ...receiptHistory(
-              confirmedMetadata: confirmedMetadata(
-                contextUsageInput: 371_839,
-                genericUsageInput: 92_337,
-              ),
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: confirmedMetadata(
+              contextUsageInput: 371_839,
+              genericUsageInput: 92_337,
             ),
-            Message(role: MessageRole.tool, content: 'trailing tool output'),
-            Message(role: MessageRole.user, content: 'continue the review'),
-          ],
-        );
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
         final runner = openAiRunner(sessionId: sessionId);
 
         await runner.debugPrepareProviderHistory();
@@ -1494,10 +1791,7 @@ compaction:
           runner.debugLastPreflightPressure?.measurementKind,
           CompactionMeasurementKind.estimated,
         );
-        expect(
-          runner.debugLastPreflightPressure?.confirmedInputTokens,
-          isNull,
-        );
+        expect(runner.debugLastPreflightPressure?.confirmedInputTokens, isNull);
         expect(
           runner.debugLastPreflightPressure?.exceedsThreshold,
           isFalse,
@@ -1538,10 +1832,7 @@ compaction:
           Message(role: MessageRole.tool, content: 'trailing tool output'),
           Message(role: MessageRole.user, content: 'continue the review'),
         ]);
-        final runner = genericRunner(
-          sessionId: sessionId,
-          responses: const [],
-        );
+        final runner = genericRunner(sessionId: sessionId, responses: const []);
 
         await runner.debugPrepareProviderHistory();
 
@@ -1554,10 +1845,7 @@ compaction:
           runner.debugLastPreflightPressure?.measurementKind,
           CompactionMeasurementKind.estimated,
         );
-        expect(
-          runner.debugLastPreflightPressure?.confirmedInputTokens,
-          isNull,
-        );
+        expect(runner.debugLastPreflightPressure?.confirmedInputTokens, isNull);
       },
     );
 
@@ -1592,10 +1880,7 @@ compaction:
             headers: {'content-type': 'text/event-stream'},
           );
         });
-        final producer = openAiRunner(
-          sessionId: sessionId,
-          client: client,
-        );
+        final producer = openAiRunner(sessionId: sessionId, client: client);
 
         await producer
             .streamMessage(
@@ -1638,10 +1923,7 @@ compaction:
           'context_usage': snapshot,
         });
 
-        final restarted = openAiRunner(
-          sessionId: sessionId,
-          client: client,
-        );
+        final restarted = openAiRunner(sessionId: sessionId, client: client);
 
         await restarted.debugPrepareProviderHistory();
 
@@ -1662,16 +1944,15 @@ compaction:
               'the full confirmed input decides admission, including the '
               '370816 cached tokens',
         );
-        expect(
-          restarted.debugLastPreflightPressure?.exceedsThreshold,
-          isTrue,
-        );
+        expect(restarted.debugLastPreflightPressure?.exceedsThreshold, isTrue);
         expect(
           summarizer.request,
           isNotNull,
           reason: boundaries
               .listLifecycleForSession(sessionId)
-              .map((operation) => '${operation.status}:${operation.failureReason}')
+              .map(
+                (operation) => '${operation.status}:${operation.failureReason}',
+              )
               .join(', '),
         );
         expect(
@@ -1683,6 +1964,218 @@ compaction:
           sessions.getSessionRecord(sessionId)?.thinkingMode,
           'max',
           reason: 'automatic compaction must not change the stored choice',
+        );
+      },
+    );
+
+    test(
+      'card 339: a volatile memory update between turns keeps the confirmed baseline usable',
+      () async {
+        const sessionId = 'session-generic-volatile-memory';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+
+        await runConfirmedTurn(producer);
+
+        final snapshot = await producer.getContextUsageSnapshot();
+        expect(
+          RequestPressureEvaluator.isValidWireProof(
+            snapshot?['wire_proof']?.toString(),
+          ),
+          isTrue,
+          reason: 'the persisted receipt must carry a bound wire proof',
+        );
+        await persistUsage(producer);
+
+        // The memory tool writes during the turn; the next turn assembles the
+        // changed volatile tail into the same system prompt (live row-6 shape).
+        producer.memoryStore.add(
+          'user',
+          'User asked to remember code word ZEBRA42 for later.',
+        );
+
+        sessions.replaceMessages(sessionId, [
+          ...sessions.getMessages(sessionId),
+          Message(
+            role: MessageRole.user,
+            content: 'More context.\n\n${'context ' * 26005}',
+          ),
+        ]);
+
+        final restarted = openAiRunner(sessionId: sessionId, client: client);
+        await restarted.debugPrepareProviderHistory();
+
+        final pressure = restarted.debugLastPreflightPressure;
+        expect(pressure, isNotNull);
+        expect(
+          pressure!.confirmedInputTokens,
+          31497,
+          reason:
+              'a memory write changes only the volatile prompt tail; the '
+              'same-route confirmed input must stay usable',
+        );
+        expect(
+          pressure.measurementKind,
+          CompactionMeasurementKind.mixed,
+          reason:
+              'only the appended suffix is estimated on top of the confirmed '
+              'value (today the whole request falls back to estimated)',
+        );
+        expect(
+          pressure.estimatedRequestTokens,
+          lessThan(89500),
+          reason:
+              'the full wire estimate is far above the 89500 threshold '
+              '(0.25 x 358000) while the confirmed value plus the suffix is '
+              'below it',
+        );
+      },
+    );
+
+    test(
+      'card 339: live memory growth is priced into the confirmed baseline',
+      () async {
+        const sessionId = 'session-generic-volatile-growth-live';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        await runConfirmedTurn(producer);
+        expect((await producer.getContextUsageSnapshot())?['input_tokens'], 31497);
+
+        // Memory reaches the profile limits between steps of the same run.
+        fillMemory(producer);
+
+        appendUserTurn(sessionId, 'ok');
+
+        await producer.debugPrepareProviderHistory();
+
+        final pressure = producer.debugLastPreflightPressure;
+        expect(pressure, isNotNull);
+        expect(
+          pressure!.confirmedInputTokens,
+          31497,
+          reason: 'a tail change must not discard the live confirmed baseline',
+        );
+        expect(pressure.measurementKind, CompactionMeasurementKind.mixed);
+        expect(
+          pressure.estimatedRequestTokens,
+          greaterThanOrEqualTo(31497 + 3000),
+          reason:
+              '2200 + 1375 CJK characters price at 3575 wire tokens; tail '
+              'growth must be added instead of assumed unchanged',
+        );
+      },
+    );
+
+    test(
+      'card 339: a restored baseline reserves the full volatile tail',
+      () async {
+        const sessionId = 'session-generic-volatile-growth-restored';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        await runConfirmedTurn(producer);
+        await persistUsage(producer);
+
+        fillMemory(producer);
+        appendUserTurn(sessionId, 'ok');
+
+        final restarted = openAiRunner(sessionId: sessionId, client: client);
+        await restarted.debugPrepareProviderHistory();
+
+        final pressure = restarted.debugLastPreflightPressure;
+        expect(pressure, isNotNull);
+        expect(pressure!.confirmedInputTokens, 31497);
+        expect(pressure.measurementKind, CompactionMeasurementKind.mixed);
+        expect(
+          pressure.estimatedRequestTokens,
+          greaterThanOrEqualTo(31497 + 3000),
+          reason:
+              'a restored baseline cannot price the earlier tail, so the '
+              'current tail is reserved in full rather than assumed unchanged',
+        );
+      },
+    );
+
+    test(
+      'card 339: a shrinking volatile tail never lowers the confirmed baseline',
+      () async {
+        const sessionId = 'session-generic-volatile-shrink';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        expect(producer.memoryStore.add('memory', '漢' * 2200)['success'], isTrue);
+        producer.memoryStore.loadFromDisk();
+        await runConfirmedTurn(producer);
+
+        // A consolidation removes memory between turns.
+        expect(
+          producer.memoryStore.remove('memory', '漢' * 10)['success'],
+          isTrue,
+        );
+        producer.memoryStore.loadFromDisk();
+        appendUserTurn(sessionId, 'ok');
+
+        await producer.debugPrepareProviderHistory();
+
+        final pressure = producer.debugLastPreflightPressure;
+        expect(pressure, isNotNull);
+        expect(pressure!.confirmedInputTokens, 31497);
+        expect(pressure.measurementKind, CompactionMeasurementKind.mixed);
+        expect(
+          pressure.estimatedRequestTokens,
+          greaterThanOrEqualTo(31497),
+          reason: 'a negative tail difference must clamp to zero, never subtract',
+        );
+      },
+    );
+
+    test(
+      'card 339: a pre-normalization stored proof still restores with the tail reserved',
+      () async {
+        const sessionId = 'session-generic-pre-normalization-proof';
+        final runner = openAiRunner(sessionId: sessionId);
+        fillMemory(runner);
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+        final proof = await wireProofForAssistantRow(
+          runner,
+          bindVolatileTail: true,
+        );
+        sessions.replaceMessages(
+          sessionId,
+          bindNewestAssistantRowWithProof(
+            history: sessions.getMessages(sessionId),
+            wireProof: proof,
+          ),
+        );
+
+        final restarted = openAiRunner(sessionId: sessionId);
+        await restarted.debugPrepareProviderHistory();
+
+        expect(
+          restarted.debugConfirmedInputUsageBaseline?.inputTokens,
+          40_000,
+          reason:
+              'a proof persisted before the normalization still verifies '
+              'against the exact material and stays usable',
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.confirmedInputTokens,
+          40_000,
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.estimatedRequestTokens,
+          greaterThanOrEqualTo(40_000 + 3575),
+          reason:
+              'the earlier tail cost is unknown for an old proof, so the '
+              'current tail is reserved in full',
         );
       },
     );
@@ -1722,8 +2215,14 @@ compaction:
         openAiRunner(sessionId: sessionId, client: client);
         sessions.replaceMessages(sessionId, [
           for (var turn = 0; turn < 6; turn++) ...[
-            Message(role: MessageRole.user, content: 'earlier ask $turn ${'q' * 400}'),
-            Message(role: MessageRole.assistant, content: 'earlier answer $turn ${'a' * 400}'),
+            Message(
+              role: MessageRole.user,
+              content: 'earlier ask $turn ${'q' * 400}',
+            ),
+            Message(
+              role: MessageRole.assistant,
+              content: 'earlier answer $turn ${'a' * 400}',
+            ),
           ],
         ]);
         final producer = openAiRunner(sessionId: sessionId, client: client);
@@ -1871,10 +2370,7 @@ compaction:
           headers: {'content-type': 'text/event-stream'},
         );
       });
-      final runner = openAiRunner(
-        sessionId: sessionId,
-        client: client,
-      );
+      final runner = openAiRunner(sessionId: sessionId, client: client);
 
       await runner
           .streamMessage(
@@ -1898,12 +2394,8 @@ compaction:
         runner.debugLastPreflightPressure?.estimatedRequestTokens,
         greaterThanOrEqualTo(371_839),
       );
-      expect(
-        runner.debugLastPreflightPressure?.exceedsThreshold,
-        isTrue,
-      );
+      expect(runner.debugLastPreflightPressure?.exceedsThreshold, isTrue);
     });
-
 
     test(
       'an unbound legacy receipt is not restored after an active boundary',
@@ -1974,9 +2466,12 @@ compaction:
         );
         expect(boundaries.findLatestCompletedForSession(sessionId), isNotNull);
         expect(
-          getIt<ModelProjectionBuilder>().buildForSession(sessionId).activeBoundary,
+          getIt<ModelProjectionBuilder>()
+              .buildForSession(sessionId)
+              .activeBoundary,
           isNotNull,
-          reason: 'a completed compaction must activate the projection boundary',
+          reason:
+              'a completed compaction must activate the projection boundary',
         );
 
         // A provider-confirmed row recorded before the boundary was activated
@@ -2115,462 +2610,495 @@ compaction:
       },
     );
 
-    test('a matching authoritative context_usage identity wins over a mismatched legacy identity', () async {
-      const sessionId = 'session-generic-authoritative-match';
-      sessions.saveSession(
-        SessionState(
-          sessionId: sessionId,
-          providerId: routeProvider,
-          model: routeModel,
-          thinkingMode: 'max',
-          createdAt: DateTime.utc(2026, 10, 18),
-          updatedAt: DateTime.utc(2026, 10, 18),
-          lastUserMessageAt: DateTime.utc(2026, 10, 18),
-        ),
-      );
-      sessions.replaceMessages(sessionId, [
-        ...receiptHistory(
-          confirmedMetadata: {
-            // The mutable legacy identity is foreign, but the authoritative
-            // snapshot measured this same route, so the usage is restored.
-            'provider': 'ChatGPT',
-            'model': 'gpt-6.1-sol',
-            'context_usage': {
-              'input_tokens': 40_000,
-              'provider_instance_id': routeProvider,
-              'model_id': routeModel,
+    test(
+      'a matching authoritative context_usage identity wins over a mismatched legacy identity',
+      () async {
+        const sessionId = 'session-generic-authoritative-match';
+        sessions.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            providerId: routeProvider,
+            model: routeModel,
+            thinkingMode: 'max',
+            createdAt: DateTime.utc(2026, 10, 18),
+            updatedAt: DateTime.utc(2026, 10, 18),
+            lastUserMessageAt: DateTime.utc(2026, 10, 18),
+          ),
+        );
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: {
+              // The mutable legacy identity is foreign, but the authoritative
+              // snapshot measured this same route, so the usage is restored.
+              'provider': 'ChatGPT',
+              'model': 'gpt-6.1-sol',
+              'context_usage': {
+                'input_tokens': 40_000,
+                'provider_instance_id': routeProvider,
+                'model_id': routeModel,
+              },
             },
-          },
-        ),
-        Message(role: MessageRole.tool, content: 'trailing tool output'),
-        Message(role: MessageRole.user, content: 'continue the review'),
-      ]);
-      final runner = openAiRunner(sessionId: sessionId);
-      final proof = await wireProofForAssistantRow(runner);
-      sessions.replaceMessages(
-        sessionId,
-        bindNewestAssistantRowWithProof(
-          history: sessions.getMessages(sessionId),
-          wireProof: proof,
-        ),
-      );
-
-      await runner.debugPrepareProviderHistory();
-
-      expect(runner.debugConfirmedInputUsageBaseline?.inputTokens, 40_000);
-      expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
-    });
-
-    test('a row without any provider identity fails closed on the generic route', () async {
-      const sessionId = 'session-generic-absent-provider';
-      // No provider is set on the session, so the resolved turn routing has a
-      // null provider id and the candidate alias set must never contain it.
-      sessions.saveSession(
-        SessionState(
-          sessionId: sessionId,
-          model: routeModel,
-          thinkingMode: 'max',
-          createdAt: DateTime.utc(2026, 10, 18),
-          updatedAt: DateTime.utc(2026, 10, 18),
-          lastUserMessageAt: DateTime.utc(2026, 10, 18),
-        ),
-      );
-      sessions.replaceMessages(sessionId, [
-        ...receiptHistory(
-          confirmedMetadata: {
-            'model': routeModel,
-            'context_usage': {'input_tokens': 371_839, 'model_id': routeModel},
-          },
-        ),
-        Message(role: MessageRole.tool, content: 'trailing tool output'),
-        Message(role: MessageRole.user, content: 'continue the review'),
-      ]);
-      final adapter = _GenericOpenAiCompatibleAdapter(contextLimit: 358_000);
-      (getIt<AgentRuntimeService>() as _FakeRuntimeService)
-        ..turnAdapter = adapter
-        ..signature = const RouteSignature(
-          providerInstanceId: routeProvider,
-          templateId: 'openai',
-          protocol: 'openai_compatible',
-          normalizedBaseUrl: 'https://opencode.invalid/v1',
-          modelId: routeModel,
-          configRevision: 1,
-          credentialRevision: 1,
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+        final runner = openAiRunner(sessionId: sessionId);
+        final proof = await wireProofForAssistantRow(runner);
+        sessions.replaceMessages(
+          sessionId,
+          bindNewestAssistantRowWithProof(
+            history: sessions.getMessages(sessionId),
+            wireProof: proof,
+          ),
         );
-      final runner = AgentRunner(
-        adapter,
-        ToolsRegistry(),
-        sessionManager,
-        existingSessionId: sessionId,
-      );
 
-      await runner.debugPrepareProviderHistory();
+        await runner.debugPrepareProviderHistory();
 
-      expect(
-        runner.debugConfirmedInputUsageBaseline,
-        isNull,
-        reason:
-            'a row without any provider identity must not match a null '
-            'candidate alias',
-      );
-      expect(
-        runner.debugLastPreflightPressure?.measurementKind,
-        CompactionMeasurementKind.estimated,
-      );
-    });
+        expect(runner.debugConfirmedInputUsageBaseline?.inputTokens, 40_000);
+        expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
+      },
+    );
 
-    test('changed prompt and prefix material after a restore invalidates the restored baseline', () async {
-      const sessionId = 'session-generic-material-drift';
-      // 40000 keeps the fixture below the auto threshold: these assertions are
-      // about baseline validity, not about triggering compaction.
-      sessions.saveSession(
-        SessionState(
-          sessionId: sessionId,
-          providerId: routeProvider,
-          model: routeModel,
-          thinkingMode: 'max',
-          createdAt: DateTime.utc(2026, 10, 18),
-          updatedAt: DateTime.utc(2026, 10, 18),
-          lastUserMessageAt: DateTime.utc(2026, 10, 18),
-        ),
-      );
-      sessions.replaceMessages(sessionId, [
-        ...receiptHistory(
-          confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
-        ),
-        Message(role: MessageRole.tool, content: 'trailing tool output'),
-        Message(role: MessageRole.user, content: 'continue the review'),
-      ]);
-      final runner = openAiRunner(sessionId: sessionId);
-      final proof = await wireProofForAssistantRow(runner);
-      sessions.replaceMessages(
-        sessionId,
-        bindNewestAssistantRowWithProof(
-          history: sessions.getMessages(sessionId),
-          wireProof: proof,
-        ),
-      );
-
-      await runner.debugPrepareProviderHistory();
-      expect(runner.debugConfirmedInputUsageBaseline?.inputTokens, 40_000);
-      expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
-
-      // The assembled system prompt is the first projected message, so a
-      // changed runtime context after the restore must invalidate the baseline.
-      await runner.debugPrepareProviderHistory(
-        runtimeSystemPrompt: 'changed workspace context',
-      );
-      expect(
-        runner.debugLastPreflightPressure?.confirmedInputTokens,
-        isNull,
-        reason: 'changed prompt material must fail closed',
-      );
-      expect(
-        runner.debugLastPreflightPressure?.measurementKind,
-        CompactionMeasurementKind.estimated,
-      );
-
-      // A changed earlier message must invalidate it as well.
-      final messages = sessions.getMessages(sessionId).toList();
-      messages[1] = messages[1].copyWith(content: 'edited prompt material');
-      sessions.replaceMessages(sessionId, messages);
-      await runner.debugPrepareProviderHistory();
-      expect(runner.debugLastPreflightPressure?.confirmedInputTokens, isNull);
-      expect(
-        runner.debugLastPreflightPressure?.measurementKind,
-        CompactionMeasurementKind.estimated,
-      );
-    });
-
-    test('metadata-only bookkeeping change on an earlier message does not invalidate pressure', () async {
-      const sessionId = 'session-generic-metadata-resilience';
-      sessions.saveSession(
-        SessionState(
-          sessionId: sessionId,
-          providerId: routeProvider,
-          model: routeModel,
-          thinkingMode: 'max',
-          createdAt: DateTime.utc(2026, 10, 18),
-          updatedAt: DateTime.utc(2026, 10, 18),
-          lastUserMessageAt: DateTime.utc(2026, 10, 18),
-        ),
-      );
-      sessions.replaceMessages(sessionId, [
-        ...receiptHistory(
-          confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
-        ),
-        Message(role: MessageRole.tool, content: 'trailing tool output'),
-        Message(role: MessageRole.user, content: 'continue the review'),
-      ]);
-      final runner = openAiRunner(sessionId: sessionId);
-      final proof = await wireProofForAssistantRow(runner);
-      sessions.replaceMessages(
-        sessionId,
-        bindNewestAssistantRowWithProof(
-          history: sessions.getMessages(sessionId),
-          wireProof: proof,
-        ),
-      );
-
-      await runner.debugPrepareProviderHistory();
-      expect(runner.debugConfirmedInputUsageBaseline?.inputTokens, 40_000);
-      expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
-
-      // Mutate only client-side metadata on an earlier message:
-      final history = sessions.getMessages(sessionId).toList();
-      final origMeta = history[1].metadata ?? const {};
-      history[1] = history[1].copyWith(
-        metadata: {
-          ...origMeta,
-          'client_sync_tag': 'v2-42',
-          'pinned': true,
-        },
-      );
-      sessions.replaceMessages(sessionId, history);
-
-      await runner.debugPrepareProviderHistory();
-      expect(
-        runner.debugConfirmedInputUsageBaseline?.inputTokens,
-        40_000,
-        reason: 'metadata-only changes must not invalidate wire-confirmed pressure',
-      );
-      expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
-      expect(
-        runner.debugLastPreflightPressure?.measurementKind,
-        isNot(CompactionMeasurementKind.estimated),
-      );
-    });
-
-    test('changed tool schemas after a restore invalidate the restored baseline', () async {
-      const sessionId = 'session-generic-schema-drift';
-      sessions.saveSession(
-        SessionState(
-          sessionId: sessionId,
-          providerId: routeProvider,
-          model: routeModel,
-          thinkingMode: 'max',
-          createdAt: DateTime.utc(2026, 10, 18),
-          updatedAt: DateTime.utc(2026, 10, 18),
-          lastUserMessageAt: DateTime.utc(2026, 10, 18),
-        ),
-      );
-      sessions.replaceMessages(sessionId, [
-        ...receiptHistory(
-          confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
-        ),
-        Message(role: MessageRole.tool, content: 'trailing tool output'),
-        Message(role: MessageRole.user, content: 'continue the review'),
-      ]);
-      final runner = openAiRunner(sessionId: sessionId);
-      final proof = await wireProofForAssistantRow(runner);
-      sessions.replaceMessages(
-        sessionId,
-        bindNewestAssistantRowWithProof(
-          history: sessions.getMessages(sessionId),
-          wireProof: proof,
-        ),
-      );
-
-      await runner.debugPrepareProviderHistory();
-      expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
-
-      runner.registry.registerTool(_SchemaDriftProbeTool());
-      await runner.debugPrepareProviderHistory();
-      expect(
-        runner.debugLastPreflightPressure?.confirmedInputTokens,
-        isNull,
-        reason: 'changed tool schemas must fail closed',
-      );
-      expect(
-        runner.debugLastPreflightPressure?.measurementKind,
-        CompactionMeasurementKind.estimated,
-      );
-    });
-
-    test('a prompt change before the restore discards the bound floor', () async {
-      const sessionId = 'session-generic-prompt-drift-before-restore';
-      sessions.saveSession(
-        SessionState(
-          sessionId: sessionId,
-          providerId: routeProvider,
-          model: routeModel,
-          thinkingMode: 'max',
-          createdAt: DateTime.utc(2026, 10, 18),
-          updatedAt: DateTime.utc(2026, 10, 18),
-          lastUserMessageAt: DateTime.utc(2026, 10, 18),
-        ),
-      );
-      sessions.replaceMessages(sessionId, [
-        ...receiptHistory(
-          confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
-        ),
-        Message(role: MessageRole.tool, content: 'trailing tool output'),
-        Message(role: MessageRole.user, content: 'continue the review'),
-      ]);
-
-      // Bind the receipt to the material as it exists now, then restart with a
-      // drifted prompt before any restore attempt can succeed.
-      final bounded = openAiRunner(sessionId: sessionId);
-      final proof = await wireProofForAssistantRow(bounded);
-      sessions.replaceMessages(
-        sessionId,
-        bindNewestAssistantRowWithProof(
-          history: sessions.getMessages(sessionId),
-          wireProof: proof,
-        ),
-      );
-      final restarted = openAiRunner(sessionId: sessionId);
-
-      await restarted.debugPrepareProviderHistory(
-        runtimeSystemPrompt: 'changed workspace context',
-      );
-
-      expect(
-        restarted.debugConfirmedInputUsageBaseline,
-        isNull,
-        reason:
-            'a persisted binding that no longer matches the current prompt '
-            'must fail closed',
-      );
-      expect(restarted.debugLastPreflightPressure?.confirmedInputTokens, isNull);
-      expect(
-        restarted.debugLastPreflightPressure?.measurementKind,
-        CompactionMeasurementKind.estimated,
-      );
-    });
-
-    test('a schema change before the restore discards the bound floor', () async {
-      const sessionId = 'session-generic-schema-drift-before-restore';
-      sessions.saveSession(
-        SessionState(
-          sessionId: sessionId,
-          providerId: routeProvider,
-          model: routeModel,
-          thinkingMode: 'max',
-          createdAt: DateTime.utc(2026, 10, 18),
-          updatedAt: DateTime.utc(2026, 10, 18),
-          lastUserMessageAt: DateTime.utc(2026, 10, 18),
-        ),
-      );
-      sessions.replaceMessages(sessionId, [
-        ...receiptHistory(
-          confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
-        ),
-        Message(role: MessageRole.tool, content: 'trailing tool output'),
-        Message(role: MessageRole.user, content: 'continue the review'),
-      ]);
-
-      // The persisted binding was recorded for the empty tool set; the
-      // restarted route exposes a schema the producer never measured.
-      final bounded = openAiRunner(sessionId: sessionId);
-      final proof = await wireProofForAssistantRow(bounded);
-      sessions.replaceMessages(
-        sessionId,
-        bindNewestAssistantRowWithProof(
-          history: sessions.getMessages(sessionId),
-          wireProof: proof,
-        ),
-      );
-      final adapter = BaseOpenAIAdapter(
-        getIt<Config>(),
-        const ProviderProfile(
-          name: 'openai',
-          displayName: 'OpenAI',
-          defaultBaseUrl: 'https://opencode.invalid/v1',
-        ),
-        baseUrlOverride: 'https://opencode.invalid/v1',
-        apiKeyOverride: 'test-key',
-        defaultModelOverride: routeModel,
-        providerInstanceId: routeProvider,
-        modelContextLimitLookup: (_) => 358_000,
-      );
-      final registry = ToolsRegistry()..registerTool(_SchemaDriftProbeTool());
-      (getIt<AgentRuntimeService>() as _FakeRuntimeService)
-        ..turnAdapter = adapter
-        ..signature = const RouteSignature(
-          providerInstanceId: routeProvider,
-          templateId: 'openai',
-          protocol: 'openai_compatible',
-          normalizedBaseUrl: 'https://opencode.invalid/v1',
-          modelId: routeModel,
-          configRevision: 1,
-          credentialRevision: 1,
+    test(
+      'a row without any provider identity fails closed on the generic route',
+      () async {
+        const sessionId = 'session-generic-absent-provider';
+        // No provider is set on the session, so the resolved turn routing has a
+        // null provider id and the candidate alias set must never contain it.
+        sessions.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            model: routeModel,
+            thinkingMode: 'max',
+            createdAt: DateTime.utc(2026, 10, 18),
+            updatedAt: DateTime.utc(2026, 10, 18),
+            lastUserMessageAt: DateTime.utc(2026, 10, 18),
+          ),
         );
-      final restarted = AgentRunner(
-        adapter,
-        registry,
-        sessionManager,
-        existingSessionId: sessionId,
-      );
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: {
+              'model': routeModel,
+              'context_usage': {
+                'input_tokens': 371_839,
+                'model_id': routeModel,
+              },
+            },
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+        final adapter = _GenericOpenAiCompatibleAdapter(contextLimit: 358_000);
+        (getIt<AgentRuntimeService>() as _FakeRuntimeService)
+          ..turnAdapter = adapter
+          ..signature = const RouteSignature(
+            providerInstanceId: routeProvider,
+            templateId: 'openai',
+            protocol: 'openai_compatible',
+            normalizedBaseUrl: 'https://opencode.invalid/v1',
+            modelId: routeModel,
+            configRevision: 1,
+            credentialRevision: 1,
+          );
+        final runner = AgentRunner(
+          adapter,
+          ToolsRegistry(),
+          sessionManager,
+          existingSessionId: sessionId,
+        );
 
-      await restarted.debugPrepareProviderHistory();
+        await runner.debugPrepareProviderHistory();
 
-      expect(
-        restarted.debugConfirmedInputUsageBaseline,
-        isNull,
-        reason:
-            'a persisted binding that no longer matches the current tool '
-            'schemas must fail closed',
-      );
-      expect(restarted.debugLastPreflightPressure?.confirmedInputTokens, isNull);
-      expect(
-        restarted.debugLastPreflightPressure?.measurementKind,
-        CompactionMeasurementKind.estimated,
-      );
-    });
+        expect(
+          runner.debugConfirmedInputUsageBaseline,
+          isNull,
+          reason:
+              'a row without any provider identity must not match a null '
+              'candidate alias',
+        );
+        expect(
+          runner.debugLastPreflightPressure?.measurementKind,
+          CompactionMeasurementKind.estimated,
+        );
+      },
+    );
 
-    test('a route change before the restore discards the bound wire proof', () async {
-      const sessionId = 'session-generic-route-drift-before-restore';
-      sessions.saveSession(
-        SessionState(
+    test(
+      'changed prompt and prefix material after a restore invalidates the restored baseline',
+      () async {
+        const sessionId = 'session-generic-material-drift';
+        // 40000 keeps the fixture below the auto threshold: these assertions are
+        // about baseline validity, not about triggering compaction.
+        sessions.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            providerId: routeProvider,
+            model: routeModel,
+            thinkingMode: 'max',
+            createdAt: DateTime.utc(2026, 10, 18),
+            updatedAt: DateTime.utc(2026, 10, 18),
+            lastUserMessageAt: DateTime.utc(2026, 10, 18),
+          ),
+        );
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+        final runner = openAiRunner(sessionId: sessionId);
+        final proof = await wireProofForAssistantRow(runner);
+        sessions.replaceMessages(
+          sessionId,
+          bindNewestAssistantRowWithProof(
+            history: sessions.getMessages(sessionId),
+            wireProof: proof,
+          ),
+        );
+
+        await runner.debugPrepareProviderHistory();
+        expect(runner.debugConfirmedInputUsageBaseline?.inputTokens, 40_000);
+        expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
+
+        // The assembled system prompt is the first projected message, so a
+        // changed runtime context after the restore must invalidate the baseline.
+        await runner.debugPrepareProviderHistory(
+          runtimeSystemPrompt: 'changed workspace context',
+        );
+        expect(
+          runner.debugLastPreflightPressure?.confirmedInputTokens,
+          isNull,
+          reason: 'changed prompt material must fail closed',
+        );
+        expect(
+          runner.debugLastPreflightPressure?.measurementKind,
+          CompactionMeasurementKind.estimated,
+        );
+
+        // A changed earlier message must invalidate it as well.
+        final messages = sessions.getMessages(sessionId).toList();
+        messages[1] = messages[1].copyWith(content: 'edited prompt material');
+        sessions.replaceMessages(sessionId, messages);
+        await runner.debugPrepareProviderHistory();
+        expect(runner.debugLastPreflightPressure?.confirmedInputTokens, isNull);
+        expect(
+          runner.debugLastPreflightPressure?.measurementKind,
+          CompactionMeasurementKind.estimated,
+        );
+      },
+    );
+
+    test(
+      'metadata-only bookkeeping change on an earlier message does not invalidate pressure',
+      () async {
+        const sessionId = 'session-generic-metadata-resilience';
+        sessions.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            providerId: routeProvider,
+            model: routeModel,
+            thinkingMode: 'max',
+            createdAt: DateTime.utc(2026, 10, 18),
+            updatedAt: DateTime.utc(2026, 10, 18),
+            lastUserMessageAt: DateTime.utc(2026, 10, 18),
+          ),
+        );
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+        final runner = openAiRunner(sessionId: sessionId);
+        final proof = await wireProofForAssistantRow(runner);
+        sessions.replaceMessages(
+          sessionId,
+          bindNewestAssistantRowWithProof(
+            history: sessions.getMessages(sessionId),
+            wireProof: proof,
+          ),
+        );
+
+        await runner.debugPrepareProviderHistory();
+        expect(runner.debugConfirmedInputUsageBaseline?.inputTokens, 40_000);
+        expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
+
+        // Mutate only client-side metadata on an earlier message:
+        final history = sessions.getMessages(sessionId).toList();
+        final origMeta = history[1].metadata ?? const {};
+        history[1] = history[1].copyWith(
+          metadata: {...origMeta, 'client_sync_tag': 'v2-42', 'pinned': true},
+        );
+        sessions.replaceMessages(sessionId, history);
+
+        await runner.debugPrepareProviderHistory();
+        expect(
+          runner.debugConfirmedInputUsageBaseline?.inputTokens,
+          40_000,
+          reason:
+              'metadata-only changes must not invalidate wire-confirmed pressure',
+        );
+        expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
+        expect(
+          runner.debugLastPreflightPressure?.measurementKind,
+          isNot(CompactionMeasurementKind.estimated),
+        );
+      },
+    );
+
+    test(
+      'changed tool schemas after a restore invalidate the restored baseline',
+      () async {
+        const sessionId = 'session-generic-schema-drift';
+        sessions.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            providerId: routeProvider,
+            model: routeModel,
+            thinkingMode: 'max',
+            createdAt: DateTime.utc(2026, 10, 18),
+            updatedAt: DateTime.utc(2026, 10, 18),
+            lastUserMessageAt: DateTime.utc(2026, 10, 18),
+          ),
+        );
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+        final runner = openAiRunner(sessionId: sessionId);
+        final proof = await wireProofForAssistantRow(runner);
+        sessions.replaceMessages(
+          sessionId,
+          bindNewestAssistantRowWithProof(
+            history: sessions.getMessages(sessionId),
+            wireProof: proof,
+          ),
+        );
+
+        await runner.debugPrepareProviderHistory();
+        expect(runner.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
+
+        runner.registry.registerTool(_SchemaDriftProbeTool());
+        await runner.debugPrepareProviderHistory();
+        expect(
+          runner.debugLastPreflightPressure?.confirmedInputTokens,
+          isNull,
+          reason: 'changed tool schemas must fail closed',
+        );
+        expect(
+          runner.debugLastPreflightPressure?.measurementKind,
+          CompactionMeasurementKind.estimated,
+        );
+      },
+    );
+
+    test(
+      'a prompt change before the restore discards the bound floor',
+      () async {
+        const sessionId = 'session-generic-prompt-drift-before-restore';
+        sessions.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            providerId: routeProvider,
+            model: routeModel,
+            thinkingMode: 'max',
+            createdAt: DateTime.utc(2026, 10, 18),
+            updatedAt: DateTime.utc(2026, 10, 18),
+            lastUserMessageAt: DateTime.utc(2026, 10, 18),
+          ),
+        );
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+
+        // Bind the receipt to the material as it exists now, then restart with a
+        // drifted prompt before any restore attempt can succeed.
+        final bounded = openAiRunner(sessionId: sessionId);
+        final proof = await wireProofForAssistantRow(bounded);
+        sessions.replaceMessages(
+          sessionId,
+          bindNewestAssistantRowWithProof(
+            history: sessions.getMessages(sessionId),
+            wireProof: proof,
+          ),
+        );
+        final restarted = openAiRunner(sessionId: sessionId);
+
+        await restarted.debugPrepareProviderHistory(
+          runtimeSystemPrompt: 'changed workspace context',
+        );
+
+        expect(
+          restarted.debugConfirmedInputUsageBaseline,
+          isNull,
+          reason:
+              'a persisted binding that no longer matches the current prompt '
+              'must fail closed',
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.confirmedInputTokens,
+          isNull,
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.measurementKind,
+          CompactionMeasurementKind.estimated,
+        );
+      },
+    );
+
+    test(
+      'a schema change before the restore discards the bound floor',
+      () async {
+        const sessionId = 'session-generic-schema-drift-before-restore';
+        sessions.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            providerId: routeProvider,
+            model: routeModel,
+            thinkingMode: 'max',
+            createdAt: DateTime.utc(2026, 10, 18),
+            updatedAt: DateTime.utc(2026, 10, 18),
+            lastUserMessageAt: DateTime.utc(2026, 10, 18),
+          ),
+        );
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+
+        // The persisted binding was recorded for the empty tool set; the
+        // restarted route exposes a schema the producer never measured.
+        final bounded = openAiRunner(sessionId: sessionId);
+        final proof = await wireProofForAssistantRow(bounded);
+        sessions.replaceMessages(
+          sessionId,
+          bindNewestAssistantRowWithProof(
+            history: sessions.getMessages(sessionId),
+            wireProof: proof,
+          ),
+        );
+        final adapter = BaseOpenAIAdapter(
+          getIt<Config>(),
+          const ProviderProfile(
+            name: 'openai',
+            displayName: 'OpenAI',
+            defaultBaseUrl: 'https://opencode.invalid/v1',
+          ),
+          baseUrlOverride: 'https://opencode.invalid/v1',
+          apiKeyOverride: 'test-key',
+          defaultModelOverride: routeModel,
+          providerInstanceId: routeProvider,
+          modelContextLimitLookup: (_) => 358_000,
+        );
+        final registry = ToolsRegistry()..registerTool(_SchemaDriftProbeTool());
+        (getIt<AgentRuntimeService>() as _FakeRuntimeService)
+          ..turnAdapter = adapter
+          ..signature = const RouteSignature(
+            providerInstanceId: routeProvider,
+            templateId: 'openai',
+            protocol: 'openai_compatible',
+            normalizedBaseUrl: 'https://opencode.invalid/v1',
+            modelId: routeModel,
+            configRevision: 1,
+            credentialRevision: 1,
+          );
+        final restarted = AgentRunner(
+          adapter,
+          registry,
+          sessionManager,
+          existingSessionId: sessionId,
+        );
+
+        await restarted.debugPrepareProviderHistory();
+
+        expect(
+          restarted.debugConfirmedInputUsageBaseline,
+          isNull,
+          reason:
+              'a persisted binding that no longer matches the current tool '
+              'schemas must fail closed',
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.confirmedInputTokens,
+          isNull,
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.measurementKind,
+          CompactionMeasurementKind.estimated,
+        );
+      },
+    );
+
+    test(
+      'a route change before the restore discards the bound wire proof',
+      () async {
+        const sessionId = 'session-generic-route-drift-before-restore';
+        sessions.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            providerId: routeProvider,
+            model: routeModel,
+            thinkingMode: 'max',
+            createdAt: DateTime.utc(2026, 10, 18),
+            updatedAt: DateTime.utc(2026, 10, 18),
+            lastUserMessageAt: DateTime.utc(2026, 10, 18),
+          ),
+        );
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+
+        final bounded = openAiRunner(sessionId: sessionId);
+        final proof = await wireProofForAssistantRow(bounded);
+        sessions.replaceMessages(
+          sessionId,
+          bindNewestAssistantRowWithProof(
+            history: sessions.getMessages(sessionId),
+            wireProof: proof,
+          ),
+        );
+
+        // Route signature changed to a different model:
+        final restarted = openAiRunner(
           sessionId: sessionId,
-          providerId: routeProvider,
-          model: routeModel,
-          thinkingMode: 'max',
-          createdAt: DateTime.utc(2026, 10, 18),
-          updatedAt: DateTime.utc(2026, 10, 18),
-          lastUserMessageAt: DateTime.utc(2026, 10, 18),
-        ),
-      );
-      sessions.replaceMessages(sessionId, [
-        ...receiptHistory(
-          confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
-        ),
-        Message(role: MessageRole.tool, content: 'trailing tool output'),
-        Message(role: MessageRole.user, content: 'continue the review'),
-      ]);
+          model: 'gpt-4o-mini',
+        );
 
-      final bounded = openAiRunner(sessionId: sessionId);
-      final proof = await wireProofForAssistantRow(bounded);
-      sessions.replaceMessages(
-        sessionId,
-        bindNewestAssistantRowWithProof(
-          history: sessions.getMessages(sessionId),
-          wireProof: proof,
-        ),
-      );
+        await restarted.debugPrepareProviderHistory();
 
-      // Route signature changed to a different model:
-      final restarted = openAiRunner(
-        sessionId: sessionId,
-        model: 'gpt-4o-mini',
-      );
-
-      await restarted.debugPrepareProviderHistory();
-
-      expect(
-        restarted.debugConfirmedInputUsageBaseline,
-        isNull,
-        reason:
-            'a persisted binding that was measured for a different route '
-            'must fail closed',
-      );
-      expect(restarted.debugLastPreflightPressure?.confirmedInputTokens, isNull);
-      expect(
-        restarted.debugLastPreflightPressure?.measurementKind,
-        CompactionMeasurementKind.estimated,
-      );
-    });
+        expect(
+          restarted.debugConfirmedInputUsageBaseline,
+          isNull,
+          reason:
+              'a persisted binding that was measured for a different route '
+              'must fail closed',
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.confirmedInputTokens,
+          isNull,
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.measurementKind,
+          CompactionMeasurementKind.estimated,
+        );
+      },
+    );
 
     test(
       'an edited historical message before the restore discards the bound wire proof',
@@ -2607,7 +3135,9 @@ compaction:
           ),
         );
         final messages = sessions.getMessages(sessionId).toList();
-        messages[2] = messages[2].copyWith(content: 'edited before the restore');
+        messages[2] = messages[2].copyWith(
+          content: 'edited before the restore',
+        );
         sessions.replaceMessages(sessionId, messages);
 
         final restarted = openAiRunner(sessionId: sessionId);
@@ -2620,7 +3150,10 @@ compaction:
               'a persisted wire proof that no longer matches the historical '
               'message material must fail closed',
         );
-        expect(restarted.debugLastPreflightPressure?.confirmedInputTokens, isNull);
+        expect(
+          restarted.debugLastPreflightPressure?.confirmedInputTokens,
+          isNull,
+        );
         expect(
           restarted.debugLastPreflightPressure?.measurementKind,
           CompactionMeasurementKind.estimated,
@@ -2697,7 +3230,10 @@ compaction:
         final restored = openAiRunner(sessionId: sessionId);
         await restored.debugPrepareProviderHistory();
         expect(restored.debugConfirmedInputUsageBaseline?.inputTokens, 40_000);
-        expect(restored.debugLastPreflightPressure?.confirmedInputTokens, 40_000);
+        expect(
+          restored.debugLastPreflightPressure?.confirmedInputTokens,
+          40_000,
+        );
 
         // A wire-visible option change after the restore cannot be consumed
         // through the legacy in-memory comparison: without a live wire
@@ -2735,7 +3271,10 @@ compaction:
               'a wire-visible request-option change before the restore must '
               'fail closed',
         );
-        expect(restarted.debugLastPreflightPressure?.confirmedInputTokens, isNull);
+        expect(
+          restarted.debugLastPreflightPressure?.confirmedInputTokens,
+          isNull,
+        );
         expect(
           restarted.debugLastPreflightPressure?.measurementKind,
           CompactionMeasurementKind.estimated,

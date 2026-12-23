@@ -312,7 +312,12 @@ recheck and later-hold recheck on fire) and the restored auto-resume timers
 (bound to the scheduled run, request and deadline, claiming an overdue wait
 once through the durable work-ownership check). `RecoveryNoticeCopy` owns the
 default notice title, message and action policy derived from the failure
-reason.
+reason. `RuntimeNoticePublisher` owns delivery of one notice: the daemon log
+line, the transport-safe payload (execution revision and reason override
+included), the durable mirror, and dispatch to the attached sink. A standalone
+compaction is attributed explicitly by the reservation id (`compactionId`)
+carried by its cancellation scope. A missing work item is not a compaction
+marker, so a run-scoped turn wait keeps the session's stop token.
 
 Temporary provider failures (`overloaded`, `providerUnavailable`, `timeout`,
 `networkError`) retry through one bounded ladder owned by
