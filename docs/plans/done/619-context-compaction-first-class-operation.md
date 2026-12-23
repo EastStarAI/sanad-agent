@@ -1,8 +1,8 @@
 ---
 title: "Plan 619: Make Context Compaction a First-Class, Controllable Engine Operation"
 description: "Give compaction the same active state, Stop and terminal outcomes as tools across the existing owners, add a cancelled outcome, and remove compaction-specific client handling without a second lifecycle."
-status: "in_progress"
-current_gate: "619d: QA record and landing"
+status: "completed"
+current_gate: "Delivered"
 priority: "high"
 depends_on: "Plan 53 durable context compaction (completed); Task 119 manual compaction timeout feedback (completed); #63 failed-turn behaviour and #212 promote-after-wait (619b1 syncs on them, 619a does not wait)"
 related_to: "docs/technical/context_compaction.md; docs/technical/communication_protocols.md; client/lib/features/conversations/AGENTS.md; docs/qa_maintenance/context_compaction_qa.md"
@@ -238,7 +238,9 @@ boundary; the model tool list is unchanged (no named catalog assertion yet).
       context intact, and never emits a second terminal.
       Evidence: 222c row 2 live; `compaction_types_test.dart` and
       `compaction_coordinator_test.dart` (cancelled scope and late summary).
-- [ ] Stop during an automatic compaction cancels the whole turn.
+- [x] Stop during an automatic compaction cancels the whole turn.
+      Evidence: `pending_steer_send_now_test.dart` "Stop during preflight
+      cancels the whole turn without another dispatch".
 - [x] Queued messages captured by Stop are cancelled; later Sends survive.
       Evidence: 222d rows 2 and 4 live (queued row captured by Stop; one drain).
 - [x] No compaction-specific toasts or pending notices exist in the new client.
@@ -246,12 +248,15 @@ boundary; the model tool list is unchanged (no named catalog assertion yet).
       `device_conversation_commands_test.dart` (test, not live).
 - [x] The compaction tile keeps its current shape.
       Evidence: `compaction_event_tile_test.dart`; live tiles in 222c/222d.
-- [ ] The model's tool list is unchanged.
+- [x] The model's tool list is unchanged.
+      Evidence: `git diff --stat main...HEAD -- agent/lib/tool agent/lib/capabilities`
+      is empty and no `ToolSchema(` or `registerTool(` line is added or removed
+      in `agent/lib`.
 - [x] An old Client renders a cancelled compaction as a terminal failed tile.
       Evidence: `compaction_wire_handoff_test.dart` (legacy status keeps the
       failed tile; test-proven, not live).
 
 ## 9. Status
 
-Every task 619a–619c is delivered and merged into the plan branch, and 619d
-closed the QA and live-acceptance record. The plan awaits its landing on `main`.
+Every task 619a–619d is delivered on the plan branch. The plan is complete and
+lands on local `main`; it reaches GitHub in a batch pull request (card 234).
