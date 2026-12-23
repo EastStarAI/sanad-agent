@@ -54,6 +54,7 @@ class TurnEventPublisher {
     DateTime? terminalAt,
     int? runtimeMs,
     String? errorCode,
+    Map<String, dynamic>? background,
     required void Function() onResetFullContent,
   }) async {
     if (!ownsRun(owner) || !owner.cancellationScope.isPublicationOpen) {
@@ -104,6 +105,9 @@ class TurnEventPublisher {
             'terminal_at': ?terminalAt?.toIso8601String(),
             'runtime_ms': ?runtimeMs,
             'error_code': ?errorCode,
+            // Additive: a call that moved out of the turn says so here; an
+            // older consumer ignores the unknown metadata key.
+            'background': ?background,
           },
         ),
         isComplete: false,

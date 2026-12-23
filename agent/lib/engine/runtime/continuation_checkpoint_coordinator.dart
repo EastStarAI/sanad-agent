@@ -644,6 +644,33 @@ class ContinuationCheckpointCoordinator {
     return raw is Map ? Map<String, dynamic>.from(raw) : null;
   }
 
+  /// Keeps a late tool result from overwriting a terminal cancellation the
+  /// checkpoint already recorded for [toolCallId].
+  ///
+  /// A cancelled call may still deliver its result after the turn locked the
+  /// cancellation; the recorded terminal outcome wins.
+  ToolExecutionResult isolateLateResult(
+    String toolCallId,
+    ToolExecutionResult result,
+  ) {
+    final record = lateCancelledRecord(toolCallId);
+    if (record == null) return result;
+    return ToolExecutionResult.text(
+      record.resultContent,
+      isError: true,
+      errorCode: ToolResultErrorCode.executionFailed,
+    );
+  }
+
+  /// The terminal cancelled record already stored for [toolCallId], if any.
+  ToolTerminalRecord? lateCancelledRecord(String toolCallId) {
+    final meta = _repo?.findActiveWorkItem(sessionId)?.continuationMetadata;
+    final raw = meta == null ? null : completedToolOutputFor(meta, toolCallId);
+    if (raw == null) return null;
+    final record = ToolTerminalRecord.fromCheckpointOutput(raw);
+    return record?.isTerminalCancelled == true ? record : null;
+  }
+
   /// True when the persisted completed output for [toolCall.id] belongs to the
   /// same causal model step and matches [toolCall]'s name and arguments.
   ///

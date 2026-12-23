@@ -1,0 +1,479 @@
+/// Plan 252ab: the daemon-wide registry owns each moved call's future, its own
+/// cancellation scope, and the session hold, so Stop (the run scope) and the
+/// task's x (the task scope) stay separate owners.
+library;
+
+import 'dart:async';
+
+import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:test/test.dart';
+
+import '../../support/isolated_sanad_test_home.dart';
+
+void main() {
+  useIsolatedSanadTestHome();
+
+  late AgentStateDatabase state;
+  late BackgroundToolTaskRepository records;
+  late SessionBusyProjection busySessions;
+  late ToolBackgroundRegistry registry;
+  late String sessionId;
+
+  setUp(() {
+    state = AgentStateDatabase();
+    records = PersistedRuntimeStateRepository.fromState(state).backgroundTasks;
+    busySessions = SessionBusyProjection();
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+    );
+    sessionId = SessionManager().createSession('model-252').sessionId;
+  });
+
+  tearDown(() => state.dispose());
+
+  BackgroundToolTask register({String toolCallId = 'call-1'}) =>
+      registry.register(
+        sessionId: sessionId,
+        toolCall: ToolCall(
+          id: toolCallId,
+          name: 'shell_execute',
+          arguments: const {},
+        ),
+        runId: 'run-1',
+        generation: 1,
+      );
+
+  test('a registered task holds the session busy set until released', () {
+    final task = register();
+    expect(busySessions, contains(sessionId));
+    expect(registry.hasRunningTasksFor(sessionId), isTrue);
+
+    registry.release(task);
+    expect(busySessions, isNot(contains(sessionId)));
+    expect(registry.hasRunningTasksFor(sessionId), isFalse);
+  });
+
+  test('a turn release never erases a task hold', () {
+    register();
+    // Stop, turn completion or Send now releases its own turn entry.
+    expect(busySessions.add(sessionId), isTrue);
+    expect(busySessions.remove(sessionId), isTrue);
+    expect(
+      busySessions,
+      contains(sessionId),
+      reason: 'the live background task still holds the session',
+    );
+  });
+
+  test('the last hold re-drives the queue once, an earlier one does not', () {
+    final reDriven = <String>[];
+    busySessions = SessionBusyProjection(onLastRelease: reDriven.add);
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+    );
+    final first = register(toolCallId: 'call-a');
+    final second = register(toolCallId: 'call-b');
+    // A turn holds beside the tasks and releases its own entry.
+    busySessions.add(sessionId);
+    busySessions.remove(sessionId);
+
+    registry.release(first);
+    registry.release(first);
+    expect(reDriven, isEmpty, reason: 'a repeated release cannot end the sibling hold');
+    expect(busySessions, contains(sessionId));
+
+    registry.release(second);
+    expect(reDriven, [sessionId]);
+  });
+
+  test(
+    'the last task of a session releases the hold, an earlier one does not',
+    () {
+      final first = register(toolCallId: 'call-a');
+      final second = register(toolCallId: 'call-b');
+
+      registry.release(first);
+      expect(busySessions, contains(sessionId));
+
+      registry.release(second);
+      expect(busySessions, isNot(contains(sessionId)));
+    },
+  );
+
+  test(
+    'a moved task persists running then records its terminal outcome',
+    () async {
+      final task = register();
+      registry.recordProgress(task.taskId, {
+        'process': {'pid': 11, 'start_identity': 'start-11'},
+      });
+      final result = Completer<ToolExecutionResult>();
+      registry.move(task, future: result.future);
+
+      final running = records.findTask(task.taskId)!;
+      expect(running.status, BackgroundToolTaskStatus.running);
+      expect(running.processFingerprint, {
+        'pid': 11,
+        'start_identity': 'start-11',
+      });
+      expect(running.movedAt, isNotNull);
+      expect(busySessions, contains(sessionId));
+
+      result.complete(ToolExecutionResult.text('done in background'));
+      await task.settled.future;
+
+      expect(
+        records.findTask(task.taskId)!.status,
+        BackgroundToolTaskStatus.done,
+      );
+      expect(busySessions, isNot(contains(sessionId)));
+    },
+  );
+
+  test(
+    'a failed terminal write releases the hold and answers the waiter',
+    () async {
+      state.db.execute('''
+      CREATE TRIGGER reject_background_terminal
+      BEFORE UPDATE ON background_tool_tasks
+      BEGIN SELECT RAISE(ABORT, 'test terminal failure'); END;
+    ''');
+      final task = register();
+      final result = Completer<ToolExecutionResult>();
+      registry.move(task, future: result.future);
+
+      result.complete(ToolExecutionResult.text('done in background'));
+      // A failed UPDATE must never leave the cancel waiter hanging.
+      await task.settled.future.timeout(const Duration(seconds: 2));
+
+      expect(busySessions, isNot(contains(sessionId)));
+      expect(registry.hasRunningTasksFor(sessionId), isFalse);
+      expect(
+        records.findTask(task.taskId)!.status,
+        BackgroundToolTaskStatus.running,
+        reason: 'the durable row is left for startup reconciliation',
+      );
+    },
+  );
+
+  test(
+    'a failed terminal write stays pending and persists when storage recovers',
+    () async {
+      final reDriven = <String>[];
+      busySessions = SessionBusyProjection(onLastRelease: reDriven.add);
+      registry = ToolBackgroundRegistry(
+        repository: records,
+        busySessions: busySessions,
+      );
+      state.db.execute('''
+      CREATE TABLE terminal_fault (id INTEGER PRIMARY KEY);
+      INSERT INTO terminal_fault (id) VALUES (1);
+      CREATE TABLE terminal_writes (n INTEGER);
+      CREATE TRIGGER reject_background_terminal
+      BEFORE UPDATE ON background_tool_tasks
+      WHEN (SELECT COUNT(*) FROM terminal_fault) > 0
+      BEGIN SELECT RAISE(ABORT, 'test terminal failure'); END;
+    ''');
+      final task = register();
+      // Counts only this task's successful terminal write.
+      state.db.execute('''
+      CREATE TRIGGER count_background_terminal
+      AFTER UPDATE ON background_tool_tasks
+      WHEN NEW.task_id = '${task.taskId}'
+      BEGIN INSERT INTO terminal_writes (n) VALUES (1); END;
+    ''');
+      final result = Completer<ToolExecutionResult>();
+      registry.move(task, future: result.future);
+
+      result.complete(ToolExecutionResult.text('done in background'));
+      await task.settled.future.timeout(const Duration(seconds: 2));
+      expect(
+        records.findTask(task.taskId)!.status,
+        BackgroundToolTaskStatus.running,
+      );
+      expect(reDriven, [sessionId], reason: 'the hold ended exactly once');
+
+      // Storage recovers; the next registry write retries the pending record.
+      // The next task lives in another session so its own release cannot
+      // explain a re-drive of the first one.
+      state.db.execute('DELETE FROM terminal_fault');
+      final next = registry.register(
+        sessionId: SessionManager().createSession('model-252').sessionId,
+        toolCall: ToolCall(
+          id: 'call-next',
+          name: 'shell_execute',
+          arguments: const {},
+        ),
+        runId: 'run-next',
+        generation: 1,
+      );
+      final nextResult = Completer<ToolExecutionResult>();
+      registry.move(next, future: nextResult.future);
+      nextResult.complete(ToolExecutionResult.text('next'));
+      await next.settled.future.timeout(const Duration(seconds: 2));
+
+      expect(
+        records.findTask(task.taskId)!.status,
+        BackgroundToolTaskStatus.done,
+        reason: 'the original status is persisted once storage works',
+      );
+      expect(
+        state.db.select('SELECT COUNT(*) AS n FROM terminal_writes').first['n'],
+        1,
+        reason: 'exactly one terminal write',
+      );
+      expect(busySessions, isNot(contains(sessionId)));
+      expect(
+        reDriven.where((id) => id == sessionId),
+        [sessionId],
+        reason: 'the queue is never blocked again',
+      );
+    },
+  );
+
+  test('exit flushes pending records without constructing an unused registry', () async {
+    var created = false;
+    getIt.registerLazySingleton<ToolBackgroundRegistry>(() {
+      created = true;
+      return registry;
+    });
+    addTearDown(() => getIt.unregister<ToolBackgroundRegistry>());
+    flushBackgroundToolTerminalWritesOnExit();
+    expect(created, isFalse);
+
+    final registered = getIt<ToolBackgroundRegistry>();
+    state.db.execute('''
+      CREATE TRIGGER reject_exit_terminal BEFORE UPDATE ON background_tool_tasks
+      BEGIN SELECT RAISE(ABORT, 'test exit failure'); END;
+    ''');
+    final task = register();
+    registered.move(task, future: Future.value(ToolExecutionResult.text('done')));
+    await task.settled.future;
+    expect(records.findTask(task.taskId)!.status, BackgroundToolTaskStatus.running);
+
+    state.db.execute('DROP TRIGGER reject_exit_terminal');
+    flushBackgroundToolTerminalWritesOnExit();
+    expect(records.findTask(task.taskId)!.status, BackgroundToolTaskStatus.done);
+  });
+
+  test('a terminal write failure is retried once before it is contained',
+      () async {
+    final failing = _CountingFailureRepository(state);
+    registry = ToolBackgroundRegistry(
+      repository: failing,
+      busySessions: busySessions,
+    );
+    final task = register();
+    final result = Completer<ToolExecutionResult>();
+    registry.move(task, future: result.future);
+
+    result.complete(ToolExecutionResult.text('done in background'));
+    await task.settled.future.timeout(const Duration(seconds: 2));
+
+    expect(failing.attempts, 2, reason: 'one bounded retry');
+    expect(busySessions, isNot(contains(sessionId)));
+  });
+
+  test(
+    'a rejected move returns the original result without detaching',
+    () async {
+      state.db.execute('''
+      CREATE TRIGGER reject_background_move BEFORE INSERT ON background_tool_tasks
+      BEGIN SELECT RAISE(ABORT, 'test move failure'); END;
+    ''');
+      registry = ToolBackgroundRegistry(
+        repository: records,
+        busySessions: busySessions,
+        moveAfter: Duration.zero,
+      );
+      final scope = RunCancellationScope(
+        sessionId: sessionId,
+        workItemId: null,
+        runId: 'run-1',
+        generation: 1,
+      );
+      final result = Completer<ToolExecutionResult>();
+      final execution = registry.runOrMove(
+        sessionId: sessionId,
+        toolCall: ToolCall(
+          id: 'call-1',
+          name: 'shell_execute',
+          arguments: const {},
+        ),
+        runScope: scope,
+        run: (_, _) => result.future,
+        onForegroundProgress: (_) {},
+      );
+      Timer.run(
+        () => result.complete(ToolExecutionResult.text('original result')),
+      );
+
+      final outcome = await execution;
+      expect(outcome.moved, isNull);
+      expect(outcome.result.displayText, 'original result');
+      expect(records.findTasksForSession(sessionId), isEmpty);
+      expect(registry.hasRunningTasksFor(sessionId), isFalse);
+    },
+  );
+
+  test('Stop before the move timer cannot detach a cancelling call', () async {
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+      moveAfter: Duration.zero,
+    );
+    final scope = RunCancellationScope(
+      sessionId: sessionId,
+      workItemId: null,
+      runId: 'run-1',
+      generation: 1,
+    );
+    final cleanup = Completer<void>();
+    final execution = registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: ToolCall(
+        id: 'call-1',
+        name: 'shell_execute',
+        arguments: const {},
+      ),
+      runScope: scope,
+      run: (taskScope, _) async {
+        taskScope.register('process', () => cleanup.future);
+        await cleanup.future;
+        return ToolExecutionResult.text('cancelled', isError: true);
+      },
+      onForegroundProgress: (_) {},
+    );
+    final stopped = scope.cancel(reason: RunCancellationReason.userStop);
+    Timer.run(cleanup.complete);
+
+    final outcome = await execution;
+    await stopped;
+    expect(outcome.moved, isNull);
+    expect(outcome.result.displayText, 'cancelled');
+    expect(records.findTasksForSession(sessionId), isEmpty);
+  });
+
+  test('a failed moved task is recorded as an error', () async {
+    final task = register();
+    final result = Completer<ToolExecutionResult>();
+    registry.move(task, future: result.future);
+
+    result.complete(ToolExecutionResult.text('boom', isError: true));
+    await task.settled.future;
+
+    expect(
+      records.findTask(task.taskId)!.status,
+      BackgroundToolTaskStatus.error,
+    );
+  });
+
+  test('cancelling a task runs its registered cleanup', () async {
+    final task = register();
+    var cleaned = 0;
+    task.cancellationScope.register('process', () async => cleaned++);
+    final result = Completer<ToolExecutionResult>();
+    registry.move(task, future: result.future);
+
+    final cancelled = registry.cancel(task.taskId);
+    result.complete(
+      ToolExecutionResult.text('Command cancelled by user.', isError: true),
+    );
+    await cancelled;
+
+    expect(cleaned, 1);
+    expect(
+      records.findTask(task.taskId)!.status,
+      BackgroundToolTaskStatus.cancelled,
+    );
+  });
+
+  test('releasing the cleanup handle skips it on cancel', () async {
+    final task = register();
+    var cleaned = 0;
+    final handle = task.cancellationScope.register(
+      'process',
+      () async => cleaned++,
+    );
+    handle.release();
+    final result = Completer<ToolExecutionResult>();
+    registry.move(task, future: result.future);
+
+    final cancelled = registry.cancel(task.taskId);
+    result.complete(
+      ToolExecutionResult.text('Command cancelled by user.', isError: true),
+    );
+    await cancelled;
+
+    expect(cleaned, 0);
+  });
+
+  test(
+    'cancelling before the move runs cleanup and releases the session',
+    () async {
+      final task = register();
+      var cleaned = 0;
+      task.cancellationScope.register('process', () async => cleaned++);
+
+      await registry.cancel(task.taskId);
+
+      expect(cleaned, 1);
+      expect(busySessions, isNot(contains(sessionId)));
+      expect(records.findTask(task.taskId), isNull);
+    },
+  );
+
+  test('the first entry carries the partial output and names the task', () {
+    final task = register();
+    registry.recordProgress(task.taskId, {
+      'stdout': 'line one\n',
+      'stderr': '',
+    });
+
+    final text = task.firstEntryText();
+    expect(text, startsWith('line one\n'));
+    expect(text, contains('Still running in the background as task '));
+    expect(text, contains(task.taskId));
+    expect(text, contains('Do not wait, sleep or check for it.'));
+  });
+
+  test('every tool terminal status keeps its name in the task vocabulary', () {
+    for (final status in ToolTerminalStatus.values) {
+      final stored = BackgroundToolTaskStatus.fromStorage(status.name);
+      expect(stored.storageName, status.name, reason: status.name);
+    }
+  });
+}
+
+/// Counts terminal writes and fails every one, so a test can prove the
+/// registry's bounded retry without a storage side effect that a rolled-back
+/// transaction would discard.
+class _CountingFailureRepository extends BackgroundToolTaskRepository {
+  _CountingFailureRepository(super.state);
+
+  int attempts = 0;
+
+  @override
+  BackgroundToolTaskRecord? transition({
+    required String taskId,
+    required BackgroundToolTaskStatus to,
+    Map<String, dynamic>? processFingerprint,
+    String? resultMessageId,
+    DateTime? at,
+  }) {
+    attempts++;
+    throw StateError('terminal storage failure');
+  }
+}

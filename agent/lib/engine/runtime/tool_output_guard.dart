@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../../core/models/tool_execution_result.dart';
+
 /// Provider-neutral safety boundary for model-visible tool output.
 ///
 /// Producer-side limits should prevent wasteful buffering where possible, but
@@ -84,6 +86,63 @@ class ToolOutputGuard {
       }
     }
     return guarded;
+  }
+
+  /// Keeps a typed result inside [maxChars] while preserving its blocks,
+  /// error flag and error code; text blocks share the budget fairly.
+  static ToolExecutionResult guardTypedResult(
+    ToolExecutionResult result, {
+    int maxChars = maxResultChars,
+  }) {
+    final textBlocks = result.blocks.whereType<ToolTextBlock>().toList();
+    final totalChars = textBlocks.fold<int>(
+      0,
+      (sum, block) => sum + block.text.length,
+    );
+    if (totalChars <= maxChars) return result;
+    var remainingChars = maxChars;
+    var remainingTextBlocks = textBlocks.length;
+    final blocks = <ToolResultBlock>[];
+    for (final block in result.blocks) {
+      if (block is! ToolTextBlock) {
+        blocks.add(block);
+        continue;
+      }
+      final allowance = remainingTextBlocks == 0
+          ? 1
+          : (remainingChars ~/ remainingTextBlocks).clamp(1, maxChars);
+      final text = guardResult(block.text, maxChars: allowance);
+      blocks.add(ToolTextBlock(text: text));
+      remainingChars = (remainingChars - text.length).clamp(0, maxChars);
+      remainingTextBlocks--;
+    }
+    return ToolExecutionResult(
+      blocks: blocks,
+      isError: result.isError,
+      errorCode: result.errorCode,
+    );
+  }
+
+  /// Enforces the aggregate budget over a batch of typed results.
+  static Map<String, ToolExecutionResult> guardTypedBatch(
+    Map<String, ToolExecutionResult> results,
+  ) {
+    final guarded = <String, ToolExecutionResult>{
+      for (final entry in results.entries)
+        entry.key: guardTypedResult(entry.value),
+    };
+    final total = guarded.values.fold<int>(
+      0,
+      (sum, result) => sum + result.displayText.length,
+    );
+    if (total <= maxBatchChars || guarded.isEmpty) {
+      return guarded;
+    }
+    final fairShare = maxBatchChars ~/ guarded.length;
+    return {
+      for (final entry in guarded.entries)
+        entry.key: guardTypedResult(entry.value, maxChars: fairShare),
+    };
   }
 
   static String _marker(int originalChars, int omittedChars) =>

@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.d
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -39,25 +40,13 @@ import 'session_pending_steer_command_coordinator.dart';
 import 'session_send_now_coordinator.dart';
 import 'session_steer_admission_coordinator.dart';
 import 'session_startup_recovery_coordinator.dart';
+import 'suspended_run.dart';
 
 export 'session_restart_checkpoint_manager.dart'
     show ControlledRestartBlocker, ControlledRestartCheckpointResult;
 export 'session_stop_coordinator.dart' show SessionStopCoordinator;
 export 'session_metadata_resolver.dart' show SessionMetadataResolver;
-
-class SuspendedRun {
-  final GatewayEvent event;
-  final AgentTurnRequest request;
-  final AgentRunner agentRunner;
-  final String? workItemId;
-
-  const SuspendedRun({
-    required this.event,
-    required this.request,
-    required this.agentRunner,
-    required this.workItemId,
-  });
-}
+export 'suspended_run.dart' show SuspendedRun;
 
 typedef PersistedSuspendedDecisionResumer =
     Future<bool> Function({
@@ -78,7 +67,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   final _logger = Logger('SessionRunOrchestrator');
 
   final Map<String, SuspendedRun> _suspendedEvents = {};
-  final Set<String> _busySessions = {};
+  // One busy projection: turns own plain entries and background tasks own
+  // counted holds whose last release re-drives the session queue.
+  late final SessionBusyProjection _busySessions = SessionBusyProjection(
+    onLastRelease: _drainNextQueuedEvent,
+  );
   final Set<String> _sendNowInFlight = {};
   final Map<String, ManualCompactionReservation> _compactingSessionOwners = {};
   final Set<String> _resumingSessions = {};
@@ -351,6 +344,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         _suspendedEvents.containsKey(sessionId) ||
         persistedState?.findActiveWorkItem(sessionId) != null;
   }
+
+  /// The one busy projection. Background tasks hold their session here while
+  /// they run, so no second busy flag exists.
+  SessionBusyProjection get busySessions => _busySessions;
 
   /// Whether deferred database maintenance must pause before its next batch.
   /// This projection is checked only after durable startup restoration.
@@ -731,7 +728,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
     if (event.type != 'create_session') {
       final existingSession = existingSessionRecord;
-      final requestedWorkspaceId = _resolveWorkspaceId(
+      final requestedWorkspaceId = _metadataResolver.resolveWorkspaceId(
         event,
         fallback: existingSession?.workspaceId,
       );
@@ -918,7 +915,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
     final existingSession = existingSessionRecord;
     final isNewSession = existingSession == null;
-    final requestedWorkspaceId = _resolveWorkspaceId(
+    final requestedWorkspaceId = _metadataResolver.resolveWorkspaceId(
       event,
       fallback: existingSession?.workspaceId,
     );
@@ -995,9 +992,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         requestedWorkspaceId != null &&
         requestedWorkspaceId.isNotEmpty &&
         existingSession.workspaceId != requestedWorkspaceId) {
-      final resolvedWorkspaceMetadata = await _buildWorkspaceSessionMetadata(
-        requestedWorkspaceId,
-      );
+      final resolvedWorkspaceMetadata = await _metadataResolver.buildWorkspaceSessionMetadata(requestedWorkspaceId);
       sessionManager.db.saveSession(
         SessionState(
           sessionId: existingSession.sessionId,
@@ -1006,7 +1001,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           thinkingMode: existingSession.thinkingMode,
           title: existingSession.title,
           titleStatus: existingSession.titleStatus,
-          workspaceId: _workspaceIdFromMetadata(
+          workspaceId: _metadataResolver.workspaceIdFromMetadata(
             resolvedWorkspaceMetadata,
             fallback: requestedWorkspaceId,
           ),
@@ -1193,18 +1188,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       persist: persist,
     );
   }
-
-  String? _resolveWorkspaceId(GatewayEvent event, {String? fallback}) =>
-      _metadataResolver.resolveWorkspaceId(event, fallback: fallback);
-
-  Future<Map<String, dynamic>> _buildWorkspaceSessionMetadata(
-    String? workspaceId,
-  ) => _metadataResolver.buildWorkspaceSessionMetadata(workspaceId);
-
-  String? _workspaceIdFromMetadata(
-    Map<String, dynamic> metadata, {
-    String? fallback,
-  }) => _metadataResolver.workspaceIdFromMetadata(metadata, fallback: fallback);
 
   /// Rebuilds in-memory suspended runs, queued messages, and runtime notices
   /// from SQLite after a daemon restart. Called once during startup after DI

@@ -48,6 +48,7 @@ import 'package:sanad_agent/evolution/db/session_history_revision_repository.dar
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/request_dump_retention.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
@@ -110,6 +111,14 @@ import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.d
 import 'package:sanad_agent/evolution/title_service.dart';
 
 final GetIt getIt = GetIt.instance;
+
+/// Gives pending background tool records a final write attempt before exit.
+void flushBackgroundToolTerminalWritesOnExit() {
+  if (getIt.isRegistered<ToolBackgroundRegistry>() &&
+      getIt.checkLazySingletonInstanceExists<ToolBackgroundRegistry>()) {
+    getIt<ToolBackgroundRegistry>().flushPendingTerminalWrites();
+  }
+}
 
 void setupDI() {
   final e2eTestMode = isSanadE2eTestMode();
@@ -178,6 +187,15 @@ void setupDI() {
     () => PersistedRuntimeStateRepository.fromState(
       getIt<AgentStateDatabase>(),
       attachmentStore: getIt<AttachmentStore>(),
+    ),
+  );
+  // One background task owner per daemon. It holds the session in the
+  // orchestrator's existing busy projection while a moved tool runs, so a
+  // queued send, the snapshot and Stop all see the same state.
+  getIt.registerLazySingleton<ToolBackgroundRegistry>(
+    () => ToolBackgroundRegistry(
+      repository: getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      busySessions: getIt<SessionRunOrchestrator>().busySessions,
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(
@@ -395,7 +413,10 @@ void setupDI() {
       // from `dispose()`: without this hook the Home kept an endpoint record
       // naming a pid that was gone, and the next Home-selected call reported a
       // Home that stopped cleanly as stale.
-      beforeDaemonExit: LocalGatewayEndpointRecord.removeOwnedOnExit,
+      beforeDaemonExit: () async {
+        await LocalGatewayEndpointRecord.removeOwnedOnExit();
+        flushBackgroundToolTerminalWritesOnExit();
+      },
     ),
   );
   getIt.registerLazySingleton<DeviceSettingsService>(

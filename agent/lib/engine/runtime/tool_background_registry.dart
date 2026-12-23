@@ -1,0 +1,418 @@
+import 'dart:async';
+
+import 'package:logging/logging.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/models/tool_call.dart';
+import '../../core/models/tool_execution_result.dart';
+import '../../evolution/db/runtime/background_tool_task_repository.dart';
+import 'run_cancellation_scope.dart';
+import 'session_busy_projection.dart';
+
+/// One live background tool task.
+///
+/// It owns the still-running call's future, the task's own
+/// [RunCancellationScope] (the execution backend registers its process cleanup
+/// there), the move/deadline times, and the last execution progress, which
+/// carries the process fingerprint. The durable row is written when the task
+/// moves, so a call that stays in the foreground leaves no record.
+class BackgroundToolTask {
+  final String taskId;
+  final String sessionId;
+  final String toolCallId;
+  final String toolName;
+  final String runId;
+  final int generation;
+  final RunCancellationScope cancellationScope;
+  final DateTime startedAt;
+  final Completer<void> settled = Completer<void>();
+  DateTime? movedAt;
+  DateTime? deadlineAt;
+  Future<ToolExecutionResult>? future;
+  Map<String, dynamic> lastProgress = const {};
+  BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running;
+
+  BackgroundToolTask({
+    required this.taskId,
+    required this.sessionId,
+    required this.toolCallId,
+    required this.toolName,
+    required this.runId,
+    required this.generation,
+    required this.cancellationScope,
+    required this.startedAt,
+  });
+
+  bool get isMoved => movedAt != null;
+
+  /// The process fingerprint the last progress report carried, in the exact
+  /// shape `ProcessFingerprint.toJson` writes.
+  Map<String, dynamic>? get processFingerprint {
+    final process = lastProgress['process'];
+    if (process is! Map) return null;
+    return Map<String, dynamic>.from(process);
+  }
+
+  /// The bounded partial output the command produced before the move.
+  String get partialOutput {
+    final stdout = lastProgress['stdout']?.toString() ?? '';
+    final stderr = lastProgress['stderr']?.toString() ?? '';
+    if (stderr.isEmpty) return stdout;
+    if (stdout.isEmpty) return 'STDERR:\n$stderr';
+    return '$stdout\nSTDERR:\n$stderr';
+  }
+
+  /// The first entry the model reads: the partial output, then the move notice
+  /// naming this task. Exact copy is pinned by the plan appendix and a spec
+  /// test.
+  String firstEntryText() {
+    final notice =
+        'Still running in the background as task $taskId. The result will '
+        'arrive in this conversation by itself. Do not wait, sleep or check '
+        'for it. Go on with work that does not depend on it, or end your '
+        'reply; you will continue when it arrives.';
+    final output = partialOutput.trimRight();
+    return output.isEmpty ? notice : '$output\n$notice';
+  }
+
+  /// The additive `background` block the live tool event carries.
+  Map<String, dynamic> toEventBlock() => {
+    'state': status.storageName,
+    'task_id': taskId,
+    'moved_at': ?movedAt?.toIso8601String(),
+    'deadline_at': ?deadlineAt?.toIso8601String(),
+  };
+}
+
+/// Daemon-wide owner of the live background tool tasks, per session.
+///
+/// A call that passes its move time becomes a task: the registry takes its
+/// future, keeps its own cancellation scope and holds the session in the one
+/// busy projection. Stop cancels the turn's run scope and therefore leaves the
+/// task running; only the task's own scope (the tool-row x or the panel's stop
+/// icon) cancels it.
+class ToolBackgroundRegistry {
+  /// The fixed time a call may stay in the foreground before it moves. The
+  /// per-call value is chosen by the agent in a later task (252e).
+  static const Duration defaultMoveAfter = Duration(seconds: 30);
+
+  final BackgroundToolTaskRepository _repository;
+  final SessionBusyProjection _busySessions;
+  final Duration moveAfter;
+  final Uuid _uuid;
+  final Map<String, BackgroundToolTask> _tasks = {};
+  final Map<String, _PendingTerminalWrite> _pendingTerminalWrites = {};
+
+  ToolBackgroundRegistry({
+    required BackgroundToolTaskRepository repository,
+    SessionBusyProjection? busySessions,
+    this.moveAfter = defaultMoveAfter,
+    Uuid uuid = const Uuid(),
+  }) : _repository = repository,
+       _busySessions = busySessions ?? SessionBusyProjection(),
+       _uuid = uuid;
+
+  /// Creates the live task of one call: its own cancellation scope and its
+  /// hold on the session. The record is not durable until it moves.
+  BackgroundToolTask register({
+    required String sessionId,
+    required ToolCall toolCall,
+    required String runId,
+    required int generation,
+    String? workItemId,
+    DateTime? startedAt,
+  }) {
+    final task = BackgroundToolTask(
+      taskId: _uuid.v4(),
+      sessionId: sessionId,
+      toolCallId: toolCall.id,
+      toolName: toolCall.name,
+      runId: runId,
+      generation: generation,
+      cancellationScope: RunCancellationScope(
+        sessionId: sessionId,
+        runId: runId,
+        workItemId: workItemId,
+        generation: generation,
+      ),
+      startedAt: startedAt ?? DateTime.now().toUtc(),
+    );
+    _tasks[task.taskId] = task;
+    _busySessions.holdTask(task.sessionId);
+    return task;
+  }
+
+  BackgroundToolTask? task(String taskId) => _tasks[taskId];
+
+  bool hasRunningTasksFor(String sessionId) =>
+      _busySessions.hasTaskHold(sessionId);
+
+  /// Runs one call and moves it when it is still running after [moveAfter].
+  ///
+  /// The call gets its own task scope from the start, so the execution backend
+  /// registers its process cleanup there. A registration on the run scope
+  /// cancels the task while it is still foreground and is released at the
+  /// move: Stop then cancels the turn without touching the process. Returns
+  /// the foreground result, or on a move the synthetic first entry and the
+  /// live task, whose still-running future now belongs to this registry.
+  Future<({ToolExecutionResult result, BackgroundToolTask? moved})> runOrMove({
+    required String sessionId,
+    required ToolCall toolCall,
+    required RunCancellationScope runScope,
+    required Future<ToolExecutionResult> Function(
+      RunCancellationScope taskScope,
+      void Function(Map<String, dynamic> progress) onProgress,
+    )
+    run,
+    required void Function(Map<String, dynamic> progress) onForegroundProgress,
+  }) async {
+    final task = register(
+      sessionId: sessionId,
+      toolCall: toolCall,
+      runId: runScope.runId,
+      generation: runScope.generation,
+      workItemId: runScope.workItemId,
+    );
+    final runHandle = runScope.register(
+      'background_task:${task.taskId}',
+      () => task.cancellationScope.cancel(
+        reason: runScope.reason ?? RunCancellationReason.userStop,
+      ),
+    );
+    final toolFuture = run(task.cancellationScope, (progress) {
+      task.lastProgress = progress;
+      // After the move the call is no longer executing in this turn, so its
+      // progress must never rewrite the turn's checkpoint.
+      if (task.isMoved) return;
+      onForegroundProgress(progress);
+    });
+
+    final moveGate = Completer<void>();
+    final timer = Timer(moveAfter, () {
+      if (!moveGate.isCompleted) moveGate.complete();
+    });
+    try {
+      final winner = await Future.any<Object?>([
+        toolFuture,
+        moveGate.future.then((_) => const _MovedByTimer()),
+      ]);
+      if (winner is! _MovedByTimer) {
+        return (result: winner as ToolExecutionResult, moved: null);
+      }
+      if (!runScope.isPublicationOpen) {
+        return (result: await toolFuture, moved: null);
+      }
+      try {
+        move(task, future: toolFuture);
+      } on SqliteException {
+        Logger('ToolBackgroundRegistry').warning(
+          'Could not persist background handoff; keeping the tool in the foreground.',
+        );
+        return (result: await toolFuture, moved: null);
+      }
+      return (
+        result: ToolExecutionResult.text(task.firstEntryText()),
+        moved: task,
+      );
+    } finally {
+      timer.cancel();
+      runHandle.release();
+      release(task);
+    }
+  }
+
+  /// Keeps the latest progress (and so the fingerprint) of a running call.
+  void recordProgress(String taskId, Map<String, dynamic> progress) {
+    _tasks[taskId]?.lastProgress = progress;
+  }
+
+  /// Writes the durable record and takes ownership of the running [future].
+  ///
+  /// From here the call's outcome belongs to the task: the registry records
+  /// its terminal status and releases the session, and the turn that moved it
+  /// never sees the real result.
+  void move(
+    BackgroundToolTask task, {
+    required Future<ToolExecutionResult> future,
+    DateTime? deadlineAt,
+  }) {
+    if (task.isMoved) return;
+    final movedAt = DateTime.now().toUtc();
+    _repository.insertTask(
+      BackgroundToolTaskRecord(
+        taskId: task.taskId,
+        sessionId: task.sessionId,
+        toolCallId: task.toolCallId,
+        toolName: task.toolName,
+        runId: task.runId,
+        generation: task.generation,
+        status: BackgroundToolTaskStatus.running,
+        movedAt: movedAt,
+        deadlineAt: deadlineAt,
+        processFingerprint: task.processFingerprint,
+        createdAt: movedAt,
+        updatedAt: movedAt,
+      ),
+    );
+    flushPendingTerminalWrites();
+    task
+      ..movedAt = movedAt
+      ..deadlineAt = deadlineAt
+      ..future = future;
+    unawaited(
+      future.then(
+        (result) => _settle(task, result),
+        onError: (Object error, StackTrace _) => _settle(
+          task,
+          ToolExecutionResult.text(
+            'Error executing tool: $error',
+            isError: true,
+            errorCode: ToolResultErrorCode.executionFailed,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The call finished in the foreground: nothing is durable, the scope is
+  /// marked complete, and the session hold is released.
+  void release(BackgroundToolTask task) {
+    if (task.isMoved || !identical(_tasks[task.taskId], task)) return;
+    _tasks.remove(task.taskId);
+    task.cancellationScope.markCompleted();
+    _busySessions.releaseTask(task.sessionId);
+    if (!task.settled.isCompleted) task.settled.complete();
+  }
+
+  /// Cancels exactly one task and waits for its process cleanup and terminal
+  /// record. Idempotent: an unknown or already settled task is a no-op.
+  Future<void> cancel(String taskId) async {
+    final task = _tasks[taskId];
+    if (task == null) return;
+    await task.cancellationScope.cancel(reason: RunCancellationReason.userStop);
+    if (!task.isMoved) {
+      release(task);
+      return;
+    }
+    await task.future;
+    await task.settled.future;
+  }
+
+  /// Stops every task of one session (session cleanup only; Stop never calls
+  /// this).
+  Future<void> cancelSession(String sessionId) async {
+    final ids = _tasks.values
+        .where((task) => task.sessionId == sessionId)
+        .map((task) => task.taskId)
+        .toList(growable: false);
+    for (final taskId in ids) {
+      await cancel(taskId);
+    }
+  }
+
+  Future<void> _settle(
+    BackgroundToolTask task,
+    ToolExecutionResult result,
+  ) async {
+    flushPendingTerminalWrites();
+    if (task.status.isTerminal) return;
+    final status = _terminalStatus(task, result);
+    task.status = status;
+    final persisted = _persistTerminal(task, status);
+    _tasks.remove(task.taskId);
+    _busySessions.releaseTask(task.sessionId);
+    if (!task.settled.isCompleted) task.settled.complete();
+    if (!persisted) {
+      Logger('ToolBackgroundRegistry').warning(
+        'Terminal record for task ${task.taskId} is pending; it is retried on '
+        'the next registry write or settle and at shutdown, and startup '
+        'reconciliation covers a daemon exit before that.',
+      );
+    }
+  }
+
+  /// Writes the terminal record with one retry and never throws, so a storage
+  /// failure cannot escape the unawaited listener, skip the hold release or
+  /// strand the task's waiter. A second failure keeps the original status
+  /// pending instead of dropping it.
+  bool _persistTerminal(
+    BackgroundToolTask task,
+    BackgroundToolTaskStatus status,
+  ) {
+    final write = _PendingTerminalWrite(
+      status: status,
+      processFingerprint: task.processFingerprint,
+    );
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (_writeTerminal(task.taskId, write)) return true;
+    }
+    _pendingTerminalWrites[task.taskId] = write;
+    return false;
+  }
+
+  /// Retries every pending terminal record once: on the next registry write or
+  /// settle, and from the daemon shutdown hook.
+  ///
+  /// Never throws and never touches busy ownership: the hold was already
+  /// released when the task settled, so a retry can never block the queue
+  /// again. An entry still pending when the daemon exits is left to startup
+  /// reconciliation (252f).
+  void flushPendingTerminalWrites() {
+    for (final taskId in _pendingTerminalWrites.keys.toList(growable: false)) {
+      if (_writeTerminal(taskId, _pendingTerminalWrites[taskId]!)) {
+        _pendingTerminalWrites.remove(taskId);
+      }
+    }
+  }
+
+  bool _writeTerminal(String taskId, _PendingTerminalWrite write) {
+    try {
+      _repository.transition(
+        taskId: taskId,
+        to: write.status,
+        processFingerprint: write.processFingerprint,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static BackgroundToolTaskStatus _terminalStatus(
+    BackgroundToolTask task,
+    ToolExecutionResult result,
+  ) {
+    if (result.errorCode == ToolResultErrorCode.timedOut ||
+        task.cancellationScope.reason == RunCancellationReason.timeout) {
+      return BackgroundToolTaskStatus.timedOut;
+    }
+    if (task.cancellationScope.reason != null) {
+      return BackgroundToolTaskStatus.cancelled;
+    }
+    return result.isError
+        ? BackgroundToolTaskStatus.error
+        : BackgroundToolTaskStatus.done;
+  }
+
+}
+
+/// One terminal record still owed to storage after both write attempts failed.
+///
+/// It keeps the original status and fingerprint independently of the live task
+/// and of busy ownership, so the next registry write, settle or shutdown can
+/// persist it; at most one entry exists per task id.
+class _PendingTerminalWrite {
+  const _PendingTerminalWrite({
+    required this.status,
+    required this.processFingerprint,
+  });
+
+  final BackgroundToolTaskStatus status;
+  final Map<String, dynamic>? processFingerprint;
+}
+
+/// Marker that the move timer, not the tool, won the race.
+class _MovedByTimer {
+  const _MovedByTimer();
+}

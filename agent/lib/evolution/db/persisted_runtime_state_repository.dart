@@ -9,6 +9,7 @@ import 'message_history_identity.dart';
 import '../models/session_execution_snapshot.dart';
 import '../models/suspended_checkpoint.dart';
 import 'agent_state_database.dart';
+import 'runtime/background_tool_task_repository.dart';
 import 'runtime/legacy_runtime_state_migrator.dart';
 import 'runtime/pending_input_repository.dart';
 import 'runtime/runtime_notice_repository.dart';
@@ -45,6 +46,7 @@ class PersistedRuntimeStateRepository {
   late final RuntimeNoticeRepository _notices;
   late final PendingInputRepository _pendingInputs;
   late final SuspendedCheckpointRepository _suspendedCheckpoints;
+  late final BackgroundToolTaskRepository _backgroundTasks;
   late final LegacyRuntimeStateMigrator _legacy;
   late final RuntimeStateCleanup _cleanup;
 
@@ -71,6 +73,7 @@ class PersistedRuntimeStateRepository {
     );
     _notices = RuntimeNoticeRepository(_db);
     _suspendedCheckpoints = SuspendedCheckpointRepository(state);
+    _backgroundTasks = BackgroundToolTaskRepository(state);
     _legacy = LegacyRuntimeStateMigrator(_db);
     _cleanup = RuntimeStateCleanup(
       noticeRepository: _notices,
@@ -103,6 +106,9 @@ class PersistedRuntimeStateRepository {
   RuntimeNoticeRepository get notices => _notices;
 
   PendingInputRepository get pendingInputs => _pendingInputs;
+
+  /// The session-scoped record of tool calls that moved to the background.
+  BackgroundToolTaskRepository get backgroundTasks => _backgroundTasks;
 
   /// Direct access to the legacy runtime-state migrator (Gate E composition).
   /// Use only for reading or purging pre-Gate-C rows.
