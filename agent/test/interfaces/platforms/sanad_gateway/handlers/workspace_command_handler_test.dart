@@ -864,6 +864,63 @@ void main() {
               as Map<String, dynamic>;
       expect(capabilities['workspace_file_read_v1'], isTrue);
     });
+
+    test('keeps the Client contract fixture current', () async {
+      // The Client decodes these exact replies; a protocol change that the
+      // Client cannot read must fail here first.
+      final contractTime = DateTime.utc(2026, 1, 2, 3, 4, 5);
+      await File('$workspacePath/image.bin').writeAsBytes([0, 1, 2, 3]);
+      final huge = await File('$workspacePath/huge.bin').open(
+        mode: FileMode.write,
+      );
+      // The reader's admission ceiling plus one byte; the file stays sparse.
+      await huge.truncate(10 * 1024 * 1024 + 1);
+      await huge.close();
+      for (final name in ['notes.txt', 'image.bin', 'huge.bin']) {
+        File('$workspacePath/$name').setLastModifiedSync(contractTime);
+      }
+
+      final replies = {
+        'text_page': await read({'limit': 1}),
+        'binary': await read({'path': 'image.bin'}),
+        'outside_workspace': await read({'path': '../outside.txt'}),
+        'missing': await read({'path': 'nope.txt'}),
+        'too_large': await read({'path': 'huge.bin'}),
+        'stale_revision': await read({'expected_revision': 'stale'}),
+      };
+      Map<String, dynamic> normalized(Map<String, dynamic> envelope) {
+        final payload = Map<String, dynamic>.from(envelope['payload'] as Map);
+        payload['request_id'] = '<request_id>';
+        if (payload['revision'] is String &&
+            (payload['revision'] as String).isNotEmpty) {
+          payload['revision'] = '<revision>';
+        }
+        return {'event': envelope['event'], 'payload': payload};
+      }
+
+      final document =
+          '${const JsonEncoder.withIndent('  ').convert({
+            'generated_by':
+                'cd agent && UPDATE_CONTRACT=1 fvm dart test '
+                'test/interfaces/platforms/sanad_gateway/handlers/'
+                'workspace_command_handler_test.dart',
+            'cases': replies.map(
+              (name, envelope) => MapEntry(name, normalized(envelope)),
+            ),
+          })}\n';
+      final fixture = File('test/fixtures/workspace_file_read_contract.json');
+      if (Platform.environment['UPDATE_CONTRACT'] == '1') {
+        fixture.writeAsStringSync(document);
+        return;
+      }
+      expect(
+        fixture.existsSync() ? fixture.readAsStringSync() : null,
+        document,
+        reason:
+            'regenerate with UPDATE_CONTRACT=1: the Client reads this file '
+            'as the Agent-to-Client read contract.',
+      );
+    });
   });
 }
 

@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
@@ -504,6 +505,26 @@ class ConversationCacheRepository {
       device,
       workspaceId: workspaceId,
       path: path,
+    );
+  }
+
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    DeviceConfig device,
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) {
+    return _transport.readWorkspaceFile(
+      device,
+      sessionId,
+      workspaceId: workspaceId,
+      path: path,
+      offset: offset,
+      limit: limit,
+      expectedRevision: expectedRevision,
     );
   }
 

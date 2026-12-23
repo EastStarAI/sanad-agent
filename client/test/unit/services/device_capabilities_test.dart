@@ -102,6 +102,24 @@ void main() {
     localSocket.dispose();
   });
 
+  test('workspace file read capability parses strictly and participates in equality', () {
+    final supported = Capability.fromJson({'workspace_file_read_v1': true});
+    final versioned = Capability.fromJson({
+      'workspace_file_read_v1': {'version': 1},
+    });
+    final absent = Capability.fromJson(const {});
+    final malformed = Capability.fromJson({
+      'workspace_file_read_v1': {'version': 0},
+    });
+
+    expect(supported.supportsWorkspaceFileRead, isTrue);
+    expect(versioned.supportsWorkspaceFileRead, isTrue);
+    expect(absent.supportsWorkspaceFileRead, isFalse);
+    expect(malformed.supportsWorkspaceFileRead, isFalse);
+    expect(supported, isNot(absent));
+    expect(absent, malformed);
+  });
+
   test('pending steer send-now capability parses strictly and participates in equality', () {
     final supported = Capability.fromJson({'pending_steer_send_now_v1': true});
     final absent = Capability.fromJson({'pending_steer_send_now_v1': false});

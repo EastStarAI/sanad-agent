@@ -24,6 +24,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_suspend
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
@@ -608,6 +609,30 @@ class SocketConversationClient
     String? path,
   }) {
     return _commands!.browseWorkspaceTree(workspaceId: workspaceId, path: path);
+  }
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) {
+    // Negotiated support only: an old Agent silently ignores the command, so
+    // the Client resolves one unsupported state without sending anything.
+    if (!_capabilitiesStore.getForAgent(_config.id).supportsWorkspaceFileRead) {
+      return Future.value(WorkspaceFileContent.unsupported(path));
+    }
+    return _commands!.readWorkspaceFile(
+      sessionId: sessionId,
+      workspaceId: workspaceId,
+      path: path,
+      offset: offset,
+      limit: limit,
+      expectedRevision: expectedRevision,
+    );
   }
 
   @override

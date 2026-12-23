@@ -3,6 +3,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
@@ -106,6 +107,44 @@ class WorkspaceCommands {
     }
 
     throw StateError('Failed to browse workspace tree');
+  }
+
+  /// Reads one bounded page of a workspace file.
+  ///
+  /// The reply is decoded into exactly one state: a refusal keeps the Agent's
+  /// typed code and never carries content or file metadata.
+  Future<WorkspaceFileContent> readWorkspaceFile({
+    required String sessionId,
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) async {
+    final trimmedSessionId = sessionId.trim();
+    final trimmedWorkspaceId = workspaceId.trim();
+    final trimmedPath = path.trim();
+    if (trimmedSessionId.isEmpty || trimmedWorkspaceId.isEmpty || trimmedPath.isEmpty) {
+      throw StateError('Session id, workspace id and path are required');
+    }
+
+    final requestId = generateConversationRequestId();
+    final result = await _gateway.request(
+      command: 'read_workspace_file',
+      payload: {
+        'request_id': requestId,
+        'session_id': trimmedSessionId,
+        'workspace_id': trimmedWorkspaceId,
+        'path': trimmedPath,
+        'offset': offset,
+        if (limit != null) 'limit': limit,
+        if (expectedRevision != null && expectedRevision.trim().isNotEmpty)
+          'expected_revision': expectedRevision.trim(),
+      },
+      requestId: requestId,
+    );
+
+    return WorkspaceFileContent.fromReply(trimmedPath, result);
   }
 
   Future<DeviceWorkspace> createWorkspace({
