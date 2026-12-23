@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "cloudinary",
+  "name": "Cloudinary",
+  "description": "Upload, search, and transform media assets in Cloudinary.",
+  "category": "data",
+  "rank": 37,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://asset-management.mcp.cloudinary.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad to upload, search, or transform a Cloudinary asset to see which tools this connection exposes.",
+  "source": "https://cloudinary.com/documentation/cloudinary_llm_mcp"
+}

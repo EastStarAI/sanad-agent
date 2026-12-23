@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Renders the daemon inspection result of an MCP server draft.
@@ -22,6 +23,7 @@ class McpInspectionReview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final success = result.success;
+    final l10n = AppLocalizations.of(context)!;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -38,27 +40,23 @@ class McpInspectionReview extends StatelessWidget {
                 Expanded(
                   child: Text(
                     success
-                        ? AppLocalizations.of(
-                            context,
-                          )!.mcpConnectionSucceeded
-                        : result.error ??
-                              AppLocalizations.of(
-                                context,
-                              )!.mcpConnectionFailed,
+                        ? l10n.mcpConnectionSucceeded
+                        : _isSignInFailure(result)
+                        ? l10n.mcpSignInUnusable
+                        : l10n.inspectionFailureMessage(result.errorCode),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              AppLocalizations.of(context)!.mcpInspectionTransport(
-                result.transport?.displayName ??
-                    AppLocalizations.of(context)!.mcpUnknown,
+              l10n.mcpInspectionTransport(
+                l10n.mcpTransportLabel(result.transport),
               ),
             ),
             Text(
-              AppLocalizations.of(context)!.mcpInspectionAuthentication(
-                result.authState,
+              l10n.mcpInspectionAuthentication(
+                l10n.mcpAuthStateLabel(result.authState),
               ),
             ),
             if (result.tools.isNotEmpty) ...[
@@ -80,6 +78,16 @@ class McpInspectionReview extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// Whether the failure is the server's sign-in, which has one bounded line
+  /// of its own: the raw transport chain names hosts and status codes the user
+  /// cannot act on.
+  static bool _isSignInFailure(McpServerInspection result) {
+    if (result.success) return false;
+    if (result.authState == 'authorization_required') return true;
+    final error = result.error?.toLowerCase() ?? '';
+    return error.contains('401') || error.contains('403') || error.contains('unauthorized');
   }
 }
 

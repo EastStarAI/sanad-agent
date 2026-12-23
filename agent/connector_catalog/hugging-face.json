@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "hugging-face",
+  "name": "Hugging Face",
+  "description": "Models, datasets, Spaces, and papers from the Hugging Face Hub.",
+  "category": "data",
+  "rank": 49,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://huggingface.co/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about a model, dataset, Space, or paper on the Hugging Face Hub to see which tools this connection exposes.",
+  "source": "https://huggingface.co/docs/hub/agents-mcp"
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "twilio-docs",
+  "name": "Twilio Docs",
+  "description": "Twilio developer docs search (public beta, read-only).",
+  "category": "documentation",
+  "rank": 58,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.twilio.com/docs"
+  },
+  "authorization": {
+    "kind": "none"
+  },
+  "post_connect": "No account is needed (public beta, read-only). Ask about Twilio APIs and developer docs to see the tools.",
+  "source": "https://www.twilio.com/docs/ai/mcp"
+}

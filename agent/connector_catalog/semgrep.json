@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "semgrep",
+  "name": "Semgrep",
+  "description": "Scan code for security vulnerabilities with Semgrep.",
+  "category": "developer_tools",
+  "rank": 32,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.semgrep.ai/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "security_check",
+      "supported_languages",
+      "semgrep_rule_schema"
+    ]
+  },
+  "post_connect": "Ask Sanad to scan code for security vulnerabilities to see the tools; security-check and schema helpers are excluded by default.",
+  "source": "https://semgrep.dev/docs/mcp"
+}

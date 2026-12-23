@@ -45,6 +45,11 @@ class McpCommand extends SanadCommand {
   }
 }
 
+/// `sanad mcp list`: the user-scope MCP servers the selected Home configures.
+///
+/// The listing reads the same document the daemon reads
+/// (`<SANAD_HOME>/mcp_config.json`) and names its path, so the answer always
+/// describes the Home that was actually selected.
 class McpListCommand extends SanadCommand {
   McpListCommand({super.customAction}) {
     addCommonOptions(argParser);

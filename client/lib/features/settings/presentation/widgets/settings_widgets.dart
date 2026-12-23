@@ -5,6 +5,18 @@ import 'package:sanad_client/core/presentation/bloc/appearance/appearance_cubit.
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
+/// Layout thresholds owned by Settings.
+class SettingsLayout {
+  SettingsLayout._();
+
+  /// Below this window width Settings hosts its navigation in a drawer and a
+  /// detail surface is pushed instead of rendered beside a list.
+  static const double compactWidth = 820;
+
+  /// True when [width] requires the compact Settings layout.
+  static bool isCompact(double width) => width < compactWidth;
+}
+
 class PageFrame extends StatelessWidget {
   const PageFrame({
     super.key,

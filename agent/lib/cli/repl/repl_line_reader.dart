@@ -37,10 +37,16 @@ class KeyStroke {
 
 /// Abstract contract for reading interactive lines.
 abstract class ReplLineReader {
+  /// Whether this reader is attached to an interactive terminal that can
+  /// safely prompt for user input.
+  bool get supportsInteractivePrompts;
+
   /// Reads a single line with the given [prompt].
   ///
   /// Returns `null` on EOF or when Ctrl+D is pressed on an empty buffer.
-  Future<String?> readLine({String prompt = ''});
+  /// When [secret] is true the typed characters are never echoed and the
+  /// value is never written to output or history.
+  Future<String?> readLine({String prompt = '', bool secret = false});
 
   /// Interactively selects an option from [options] with Up/Down arrow keys.
   ///
@@ -82,6 +88,9 @@ class TerminalReplLineReader implements ReplLineReader {
   bool _originalEchoMode = true;
   bool _lastWasCr = false;
   bool _isInBracketedPaste = false;
+
+  @override
+  bool get supportsInteractivePrompts => isTerminal;
 
   @override
   String? get lastCustomInput => null;
@@ -385,10 +394,13 @@ class TerminalReplLineReader implements ReplLineReader {
   }
 
   @override
-  Future<String?> readLine({String prompt = ''}) async {
+  Future<String?> readLine({String prompt = '', bool secret = false}) async {
     if (_isDisposed) return null;
 
     _configureTerminalRawMode();
+    if (secret) {
+      return _readSingleBufferLine(prompt, secret: true);
+    }
     final multiLineSegments = <String>[];
     String currentPrompt = prompt;
 
@@ -415,14 +427,17 @@ class TerminalReplLineReader implements ReplLineReader {
     return multiLineSegments.join('\n');
   }
 
-  Future<String?> _readSingleBufferLine(String prompt) async {
+  Future<String?> _readSingleBufferLine(
+    String prompt, {
+    bool secret = false,
+  }) async {
     final buffer = <String>[];
     int cursor = 0;
 
     _output.write(prompt);
 
     void redraw() {
-      if (!enableAnsi) return;
+      if (secret || !enableAnsi) return;
       final text = buffer.join();
       if (text.contains('\n')) {
         final beforeCursor = buffer.sublist(0, cursor).join();
@@ -479,10 +494,12 @@ class TerminalReplLineReader implements ReplLineReader {
             final wasAtEnd = (cursor == buffer.length);
             cursor--;
             buffer.removeAt(cursor);
-            if (wasAtEnd) {
-              _output.write('\b \b');
-            } else {
-              redraw();
+            if (!secret) {
+              if (wasAtEnd) {
+                _output.write('\b \b');
+              } else {
+                redraw();
+              }
             }
           }
           break;
@@ -497,10 +514,12 @@ class TerminalReplLineReader implements ReplLineReader {
         case KeyType.left:
           if (cursor > 0) {
             cursor--;
-            if (enableAnsi) {
-              _output.write('\x1b[1D');
-            } else {
-              _output.write('\b');
+            if (!secret) {
+              if (enableAnsi) {
+                _output.write('\x1b[1D');
+              } else {
+                _output.write('\b');
+              }
             }
           }
           break;
@@ -508,7 +527,7 @@ class TerminalReplLineReader implements ReplLineReader {
         case KeyType.right:
           if (cursor < buffer.length) {
             cursor++;
-            if (enableAnsi) {
+            if (!secret && enableAnsi) {
               _output.write('\x1b[1C');
             }
           }
@@ -525,22 +544,26 @@ class TerminalReplLineReader implements ReplLineReader {
           break;
 
         case KeyType.up:
-          final previousEntry = history.previous(buffer.join());
-          if (previousEntry != null) {
-            buffer.clear();
-            buffer.addAll(previousEntry.split(''));
-            cursor = buffer.length;
-            redraw();
+          if (!secret) {
+            final previousEntry = history.previous(buffer.join());
+            if (previousEntry != null) {
+              buffer.clear();
+              buffer.addAll(previousEntry.split(''));
+              cursor = buffer.length;
+              redraw();
+            }
           }
           break;
 
         case KeyType.down:
-          final nextEntry = history.next();
-          if (nextEntry != null) {
-            buffer.clear();
-            buffer.addAll(nextEntry.split(''));
-            cursor = buffer.length;
-            redraw();
+          if (!secret) {
+            final nextEntry = history.next();
+            if (nextEntry != null) {
+              buffer.clear();
+              buffer.addAll(nextEntry.split(''));
+              cursor = buffer.length;
+              redraw();
+            }
           }
           break;
 
@@ -563,14 +586,17 @@ class TerminalReplLineReader implements ReplLineReader {
 
         case KeyType.ctrlL:
           // Clear screen and redraw
-          if (enableAnsi) {
+          if (!secret && enableAnsi) {
             _output.write('\x1b[2J\x1b[H');
           }
           redraw();
           break;
 
         case KeyType.char:
-          if (key.char == '\n') {
+          if (secret) {
+            buffer.insert(cursor, key.char);
+            cursor++;
+          } else if (key.char == '\n') {
             buffer.insert(cursor, '\n');
             cursor++;
             if (enableAnsi) {
@@ -712,11 +738,20 @@ class MockReplLineReader implements ReplLineReader {
   final List<String?> responses;
   final List<String> promptsShown = [];
   final ReplHistory history;
+  final bool interactive;
   int _index = 0;
   String? _lastCustomInput;
 
-  MockReplLineReader(this.responses, {ReplHistory? history})
-    : history = history ?? ReplHistory();
+  MockReplLineReader(
+    this.responses, {
+    ReplHistory? history,
+    this.interactive = true,
+  }) : history = history ?? ReplHistory();
+
+  final List<bool> secretReads = [];
+
+  @override
+  bool get supportsInteractivePrompts => interactive;
 
   @override
   String? get lastCustomInput => _lastCustomInput;
@@ -725,8 +760,9 @@ class MockReplLineReader implements ReplLineReader {
   void flush() {}
 
   @override
-  Future<String?> readLine({String prompt = ''}) async {
+  Future<String?> readLine({String prompt = '', bool secret = false}) async {
     promptsShown.add(prompt);
+    secretReads.add(secret);
     if (_index < responses.length) {
       return responses[_index++];
     }

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "plaid",
+  "name": "Plaid",
+  "description": "Plaid dashboard: integrations, Items, and usage debugging.",
+  "category": "data",
+  "rank": 44,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://api.dashboard.plaid.com/mcp/"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "plaid_get_tools_introduction"
+    ]
+  },
+  "post_connect": "Ask Sanad about Plaid integrations, Items, or usage debugging to see the tools; the tools-introduction helper is excluded by default.",
+  "source": "https://plaid.com/docs/resources/mcp/"
+}

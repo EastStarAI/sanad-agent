@@ -3,19 +3,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
+import 'package:sanad_client/core/presentation/widgets/workspace_navigation_shortcuts.dart';
 
 /// Intent definitions for desktop workspace navigation and actions.
 /// Designed for extensible foundation as more workspace keyboard shortcuts are added.
-class NavigateBackIntent extends Intent {
-  const NavigateBackIntent();
-}
-
-class NavigateForwardIntent extends Intent {
-  const NavigateForwardIntent();
-}
-
 class ToggleSidebarIntent extends Intent {
   const ToggleSidebarIntent();
+}
+
+class SearchIntent extends Intent {
+  const SearchIntent();
 }
 
 /// Extensible handler for desktop shortcuts and hardware mouse navigation events.
@@ -23,6 +20,7 @@ class WorkspaceShortcutHandler extends StatelessWidget {
   final Widget child;
   final ConversationHistoryController? historyController;
   final VoidCallback? onToggleSidebar;
+  final VoidCallback? onSearch;
   final ValueChanged<ConversationDestination?>? onNavigate;
 
   const WorkspaceShortcutHandler({
@@ -30,6 +28,7 @@ class WorkspaceShortcutHandler extends StatelessWidget {
     required this.child,
     this.historyController,
     this.onToggleSidebar,
+    this.onSearch,
     this.onNavigate,
   });
 
@@ -51,13 +50,13 @@ class WorkspaceShortcutHandler extends StatelessWidget {
   Widget build(BuildContext context) {
     return Shortcuts(
       shortcuts: <ShortcutActivator, Intent>{
-        // Navigation: Cmd+[ (macOS) / Alt+Left (Windows/Linux) for Back
-        const SingleActivator(LogicalKeyboardKey.bracketLeft, meta: true): const NavigateBackIntent(),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): const NavigateBackIntent(),
+        ...workspaceNavigationShortcuts,
 
-        // Navigation: Cmd+] (macOS) / Alt+Right (Windows/Linux) for Forward
-        const SingleActivator(LogicalKeyboardKey.bracketRight, meta: true): const NavigateForwardIntent(),
-        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): const NavigateForwardIntent(),
+        // Search: Cmd+F (macOS) / Ctrl+F (Windows/Linux)
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+            const SearchIntent(),
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            const SearchIntent(),
 
         // Sidebar toggle: Cmd+B (macOS) / Ctrl+B (Windows/Linux)
         const SingleActivator(LogicalKeyboardKey.keyB, meta: true): const ToggleSidebarIntent(),
@@ -73,6 +72,9 @@ class WorkspaceShortcutHandler extends StatelessWidget {
           ),
           ToggleSidebarIntent: CallbackAction<ToggleSidebarIntent>(
             onInvoke: (_) => onToggleSidebar?.call(),
+          ),
+          SearchIntent: CallbackAction<SearchIntent>(
+            onInvoke: (_) => onSearch?.call(),
           ),
         },
         child: Listener(

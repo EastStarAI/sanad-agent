@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "attio",
+  "name": "Attio",
+  "description": "CRM records, lists, and notes in Attio.",
+  "category": "data",
+  "rank": 43,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.attio.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "whoami",
+      "query-particle-sql"
+    ]
+  },
+  "post_connect": "Ask Sanad about CRM records, lists, or notes to see the tools; whoami and raw SQL query are excluded by default.",
+  "source": "https://attio.com/help/apps/other-apps/using-the-attio-mcp-server"
+}

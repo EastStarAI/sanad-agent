@@ -15,6 +15,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/sidebar
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
+import 'package:sanad_client/core/navigation/device_product_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -134,6 +135,7 @@ void main() {
     WidgetTester tester, {
     GoRouter? router,
     bool isDrawerMode = false,
+    DeviceProductSurface productSurface = DeviceProductSurface.conversation,
   }) {
     return pumpTestApp(
       tester,
@@ -144,10 +146,13 @@ void main() {
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
       conversationRepository: conversationRepository,
-      child: DeviceWorkspaceSidebar(
-        showChrome: false,
-        key: const Key('sidebar'),
-        isDrawerMode: isDrawerMode,
+      child: DeviceProductSurfaceScope(
+        surface: productSurface,
+        child: DeviceWorkspaceSidebar(
+          showChrome: false,
+          key: const Key('sidebar'),
+          isDrawerMode: isDrawerMode,
+        ),
       ),
     );
   }
@@ -157,6 +162,62 @@ void main() {
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
   }
+
+  testWidgets('a product surface owns the sidebar selection and hides the conversation highlight', (tester) async {
+    final opened = Session(
+      id: 's-unscoped',
+      title: 'Free chat',
+      deviceId: device.id,
+      createdAt: DateTime(2026, 1, 2),
+      updatedAt: DateTime(2026, 1, 2),
+      lastMessageAt: DateTime(2026, 1, 2),
+    );
+    await sessionCubit.selectSession(opened);
+    expect(sessionCubit.state.selectedSession?.id, 's-unscoped');
+
+    Color rowColor(WidgetTester tester, Key key) =>
+        tester.widget<Material>(find.byKey(key)).color!;
+    bool conversationSelected(WidgetTester tester) => tester
+        .widget<Semantics>(
+          find.descendant(
+            of: find.byKey(const ValueKey('unscoped:s-unscoped')),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics &&
+                  widget.properties.label == 'Conversation Free chat',
+            ),
+          ),
+        )
+        .properties
+        .selected ??
+        false;
+
+    await pumpSidebar(tester);
+    await tester.pump();
+    final scheme = Theme.of(
+      tester.element(find.byKey(const Key('schedules_sidebar_row'))),
+    ).colorScheme;
+    expect(rowColor(tester, const Key('schedules_sidebar_row')), Colors.transparent);
+    expect(sessionCubit.state.selectedSession?.id, 's-unscoped');
+    expect(conversationSelected(tester), isTrue);
+
+    await pumpSidebar(tester, productSurface: DeviceProductSurface.schedules);
+    await tester.pump();
+    expect(rowColor(tester, const Key('schedules_sidebar_row')), scheme.surfaceContainer);
+    expect(rowColor(tester, const Key('capabilities_sidebar_row')), Colors.transparent);
+    expect(conversationSelected(tester), isFalse);
+
+    await pumpSidebar(tester, productSurface: DeviceProductSurface.capabilities);
+    await tester.pump();
+    expect(rowColor(tester, const Key('schedules_sidebar_row')), Colors.transparent);
+    expect(rowColor(tester, const Key('capabilities_sidebar_row')), scheme.surfaceContainer);
+    expect(conversationSelected(tester), isFalse);
+
+    await pumpSidebar(tester);
+    await tester.pump();
+    expect(rowColor(tester, const Key('schedules_sidebar_row')), Colors.transparent);
+    expect(conversationSelected(tester), isTrue);
+  });
 
   testWidgets('session titles follow their first strong character', (tester) async {
     final arabicFirst = Session(
@@ -462,24 +523,30 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
-  testWidgets('search action matches New Session and appears above it', (tester) async {
+  testWidgets('search action sits beside New Session as a compact icon', (
+    tester,
+  ) async {
     await pumpSidebar(tester);
 
     final search = find.byKey(const Key('conversation_search_button'));
     final newSession = find.byKey(const Key('sidebar_new_session_btn'));
     expect(search, findsOneWidget);
     expect(newSession, findsOneWidget);
-    expect(tester.getTopLeft(search).dy, lessThan(tester.getTopLeft(newSession).dy));
-    expect(tester.getSize(search), tester.getSize(newSession));
-
-    final searchMaterial = tester.widget<Material>(search);
-    final newSessionMaterial = tester.widget<Material>(newSession);
-    expect(searchMaterial.color, newSessionMaterial.color);
-    expect(searchMaterial.borderRadius, newSessionMaterial.borderRadius);
+    // Same row, with Search trailing the primary action.
     expect(
-      tester.widget<Text>(find.text('Search conversations')).style,
-      tester.widget<Text>(find.text('New Session')).style,
+      tester.getCenter(search).dy,
+      tester.getCenter(newSession).dy,
     );
+    expect(
+      tester.getTopLeft(search).dx,
+      greaterThan(tester.getTopLeft(newSession).dx),
+    );
+    // A compact icon button, not a second full-width primary action.
+    expect(
+      tester.getSize(search).width,
+      lessThan(tester.getSize(newSession).width),
+    );
+    expect(find.byTooltip('Search conversations'), findsOneWidget);
   });
 
   testWidgets('top New Session routes intent without creating a daemon session', (tester) async {

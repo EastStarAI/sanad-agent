@@ -512,6 +512,8 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) {
     throw UnimplementedError();
   }

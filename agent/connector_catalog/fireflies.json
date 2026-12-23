@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "fireflies",
+  "name": "Fireflies",
+  "description": "Meeting transcripts, summaries, and action items.",
+  "category": "mail_calendar",
+  "rank": 17,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://api.fireflies.ai/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "fireflies_search",
+      "fireflies_fetch"
+    ]
+  },
+  "post_connect": "Ask Sanad about recent meeting transcripts, summaries, or action items to see the tools; the generic search and fetch tools are excluded by default.",
+  "source": "https://docs.fireflies.ai/getting-started/mcp-configuration"
+}

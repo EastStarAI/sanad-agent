@@ -344,6 +344,35 @@ void main() {
       await inputController.close();
     });
 
+    test('secret readLine does not echo input, ignore history, or expose values', () async {
+      final inputController = StreamController<List<int>>();
+      final outBuffer = StringBuffer();
+      final history = ReplHistory(initialEntries: ['previous-command']);
+      final reader = TerminalReplLineReader(
+        inputByteStream: inputController.stream,
+        output: outBuffer,
+        history: history,
+        enableAnsi: true,
+        isTerminal: false,
+      );
+
+      final future = reader.readLine(prompt: 'Secret: ', secret: true);
+      // Up arrow must not recall history in secret mode, and editing keys must
+      // not repaint typed characters to the terminal.
+      inputController.add(utf8.encode('\x1b[Asecr\x7fret-value\n'));
+
+      final result = await future;
+      expect(result, 'secret-value');
+      final rendered = outBuffer.toString();
+      expect(rendered, contains('Secret: '));
+      expect(rendered, isNot(contains('secret-value')));
+      expect(rendered, isNot(contains('secr')));
+      expect(rendered, isNot(contains('previous-command')));
+      expect(history.entries, ['previous-command']);
+      await reader.dispose();
+      await inputController.close();
+    });
+
     test(
       'handles CRLF (\\r\\n) cleanly without leaving ghost Enter for next prompt',
       () async {
@@ -930,6 +959,344 @@ void main() {
         expect(stdoutBuf.toString(), contains('Decision: allow (session)'));
       },
     );
+
+    test('interactively renders zero-field elicitation and submits accept', () async {
+      final mockReader = MockReplLineReader(['Do thing', '1', 'exit']);
+      final session = InteractiveReplSession(
+        clientOverride: client,
+        lineReaderOverride: mockReader,
+        stdoutSink: stdoutBuf,
+        stderrSink: stderrBuf,
+        workspace: 'test-ws',
+        enableAnsi: false,
+      );
+
+      final thinkMessage = mockSocket.nextSentMessageWhere(
+        (message) => message.contains('"think"'),
+      );
+      final runFuture = session.run();
+      await thinkMessage;
+
+      final permissionResponse = mockSocket.nextSentMessageWhere(
+        (message) => message.contains('tool_permission_response'),
+      );
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'tool_permission_request',
+            'payload': {
+              'request_id': 'elicit-req-1',
+              'tool_name': 'mcp_elicitation',
+              'permission_class': 'mcp_elicitation',
+              'elicitation': {
+                'server_name': 'custom_server',
+                'message': 'Proceed with the prepared action?',
+                'fields': <Map<String, dynamic>>[],
+              },
+            },
+          },
+        }),
+      );
+
+      final permMsg = await permissionResponse;
+      final payload =
+          (jsonDecode(permMsg) as Map<String, dynamic>)['payload']
+              as Map<String, dynamic>;
+      expect(payload['request_id'], 'elicit-req-1');
+      expect(payload['allowed'], isTrue);
+      expect(payload['elicitation_action'], 'accept');
+      expect(payload['elicitation_content'], <String, dynamic>{});
+      expect(mockReader.promptsShown, contains('Accept this confirmation?'));
+      expect(stdoutBuf.toString(), contains('Elicitation accepted.'));
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'turn_complete',
+            'payload': {'content': 'Done.'},
+          },
+        }),
+      );
+      expect(await runFuture, 0);
+    });
+
+    test('interactively prompts typed fields and hides secret input', () async {
+      const secretValue = 'top-secret-value';
+      final mockReader = MockReplLineReader([
+        'Do thing',
+        'person@example.com',
+        secretValue,
+        'exit',
+      ]);
+      final session = InteractiveReplSession(
+        clientOverride: client,
+        lineReaderOverride: mockReader,
+        stdoutSink: stdoutBuf,
+        stderrSink: stderrBuf,
+        workspace: 'test-ws',
+        enableAnsi: false,
+      );
+
+      final thinkMessage = mockSocket.nextSentMessageWhere(
+        (message) => message.contains('"think"'),
+      );
+      final runFuture = session.run();
+      await thinkMessage;
+
+      final permissionResponse = mockSocket.nextSentMessageWhere(
+        (message) => message.contains('tool_permission_response'),
+      );
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'tool_permission_request',
+            'payload': {
+              'request_id': 'elicit-req-2',
+              'tool_name': 'mcp_elicitation',
+              'permission_class': 'mcp_elicitation',
+              'elicitation': {
+                'server_name': 'custom_server',
+                'message': 'Provide the requested details?',
+                'fields': [
+                  {
+                    'name': 'recipient',
+                    'type': 'string',
+                    'title': 'Recipient',
+                    'description': '',
+                    'required': true,
+                    'masked': false,
+                    'format': 'email',
+                  },
+                  {
+                    'name': 'api_key',
+                    'type': 'string',
+                    'title': 'API Key',
+                    'description': '',
+                    'required': true,
+                    'masked': true,
+                    'format': 'password',
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      );
+
+      final permMsg = await permissionResponse;
+      final payload =
+          (jsonDecode(permMsg) as Map<String, dynamic>)['payload']
+              as Map<String, dynamic>;
+      expect(payload['allowed'], isTrue);
+      expect(payload['elicitation_action'], 'accept');
+      expect(payload['elicitation_content'], {
+        'recipient': 'person@example.com',
+        'api_key': secretValue,
+      });
+      expect(mockReader.secretReads, contains(true));
+      final out = stdoutBuf.toString();
+      expect(out, contains('Input is hidden and will not be echoed.'));
+      expect(out, isNot(contains(secretValue)));
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'turn_complete',
+            'payload': {'content': 'Done.'},
+          },
+        }),
+      );
+      expect(await runFuture, 0);
+    });
+
+    test('standalone interactive session prompts for elicitation', () async {
+      final mockReader = MockReplLineReader(['Do thing', '1', 'exit']);
+      final session = InteractiveReplSession(
+        clientOverride: client,
+        lineReaderOverride: mockReader,
+        stdoutSink: stdoutBuf,
+        stderrSink: stderrBuf,
+        workspace: 'test-ws',
+        standalone: true,
+        enableAnsi: false,
+      );
+
+      final thinkMessage = mockSocket.nextSentMessageWhere(
+        (message) => message.contains('"think"'),
+      );
+      final runFuture = session.run();
+      await thinkMessage;
+
+      final permissionResponse = mockSocket.nextSentMessageWhere(
+        (message) => message.contains('tool_permission_response'),
+      );
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'tool_permission_request',
+            'payload': {
+              'request_id': 'elicit-standalone-1',
+              'tool_name': 'mcp_elicitation',
+              'permission_class': 'mcp_elicitation',
+              'elicitation': {
+                'server_name': 'custom_server',
+                'message': 'Proceed with the prepared action?',
+                'fields': <Map<String, dynamic>>[],
+              },
+            },
+          },
+        }),
+      );
+
+      final permMsg = await permissionResponse;
+      final payload =
+          (jsonDecode(permMsg) as Map<String, dynamic>)['payload']
+              as Map<String, dynamic>;
+      expect(payload['elicitation_action'], 'accept');
+      expect(payload['elicitation_content'], <String, dynamic>{});
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'turn_complete',
+            'payload': {'content': 'Done.'},
+          },
+        }),
+      );
+      expect(await runFuture, 0);
+    });
+
+    test('non-interactive REPL leaves valid elicitation pending with notice', () async {
+      final mockReader = MockReplLineReader(
+        ['Do thing', 'exit'],
+        interactive: false,
+      );
+      final session = InteractiveReplSession(
+        clientOverride: client,
+        lineReaderOverride: mockReader,
+        stdoutSink: stdoutBuf,
+        stderrSink: stderrBuf,
+        workspace: 'test-ws',
+        enableAnsi: false,
+      );
+
+      final thinkMessage = mockSocket.nextSentMessageWhere(
+        (message) => message.contains('"think"'),
+      );
+      final runFuture = session.run();
+      await thinkMessage;
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'tool_permission_request',
+            'payload': {
+              'request_id': 'elicit-req-3',
+              'tool_name': 'mcp_elicitation',
+              'permission_class': 'mcp_elicitation',
+              'elicitation': {
+                'server_name': 'custom_server',
+                'message': 'Proceed with the prepared action?',
+                'fields': <Map<String, dynamic>>[],
+              },
+            },
+          },
+        }),
+      );
+      await pumpEventQueue();
+      expect(
+        mockSocket.sentMessages.where(
+          (message) => message.contains('tool_permission_response'),
+        ),
+        isEmpty,
+      );
+      final out = stdoutBuf.toString();
+      expect(out, contains('Elicitation request elicit-req-3'));
+      expect(out, contains('custom_server'));
+      expect(out, contains('sanad session permission'));
+      expect(out, contains('--elicitation-action accept|decline|cancel'));
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'turn_complete',
+            'payload': {'content': 'Done.'},
+          },
+        }),
+      );
+      expect(await runFuture, 0);
+    });
+
+    test('malformed elicitation declines fail-closed without prompting', () async {
+      final mockReader = MockReplLineReader(['Do thing', 'exit']);
+      final session = InteractiveReplSession(
+        clientOverride: client,
+        lineReaderOverride: mockReader,
+        stdoutSink: stdoutBuf,
+        stderrSink: stderrBuf,
+        workspace: 'test-ws',
+        enableAnsi: false,
+      );
+
+      final thinkMessage = mockSocket.nextSentMessageWhere(
+        (message) => message.contains('"think"'),
+      );
+      final runFuture = session.run();
+      await thinkMessage;
+
+      final permissionResponse = mockSocket.nextSentMessageWhere(
+        (message) => message.contains('tool_permission_response'),
+      );
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'tool_permission_request',
+            'payload': {
+              'request_id': 'elicit-bad-1',
+              'tool_name': 'mcp_elicitation',
+              'permission_class': 'mcp_elicitation',
+              'elicitation': {
+                'server_name': 'custom_server',
+                'message': '',
+                'fields': <Map<String, dynamic>>[],
+              },
+            },
+          },
+        }),
+      );
+
+      final permMsg = await permissionResponse;
+      final payload =
+          (jsonDecode(permMsg) as Map<String, dynamic>)['payload']
+              as Map<String, dynamic>;
+      expect(payload['allowed'], isFalse);
+      expect(payload['elicitation_action'], 'decline');
+      expect(stdoutBuf.toString(), contains('malformed; declining.'));
+      expect(
+        mockReader.promptsShown.where((p) => p.contains('confirmation')),
+        isEmpty,
+      );
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'event': {
+            'type': 'turn_complete',
+            'payload': {'content': 'Done.'},
+          },
+        }),
+      );
+      expect(await runFuture, 0);
+    });
 
     test('handles /help and /history built-in commands', () async {
       final mockReader = MockReplLineReader(['/help', '/history', 'exit']);

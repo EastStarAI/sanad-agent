@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "vercel",
+  "name": "Vercel",
+  "description": "Deployments, logs, and projects via Vercel's hosted MCP.",
+  "category": "developer_tools",
+  "rank": 20,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.vercel.com"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about Vercel deployments, logs, or projects to see which tools this connection exposes.",
+  "source": "https://vercel.com/docs/mcp"
+}

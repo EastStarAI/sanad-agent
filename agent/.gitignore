@@ -34,6 +34,7 @@ doc/api/
 generated_*
 !lib/capabilities/skills/generated_bundled_skills.dart
 !lib/core/provider_thinking/generated_model_capability_defaults.dart
+!lib/capabilities/mcp/catalog/generated_connector_catalog.dart
 
 .DS_Store
 .vscode

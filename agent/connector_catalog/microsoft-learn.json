@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "microsoft-learn",
+  "name": "Microsoft Learn",
+  "description": "Official Microsoft, Azure, and .NET docs and code samples.",
+  "category": "documentation",
+  "rank": 56,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://learn.microsoft.com/api/mcp"
+  },
+  "authorization": {
+    "kind": "none"
+  },
+  "post_connect": "No account is needed. Ask about Microsoft, Azure, or .NET documentation and code samples to see the tools.",
+  "source": "https://learn.microsoft.com/en-us/training/support/mcp-get-started"
+}

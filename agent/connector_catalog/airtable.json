@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "airtable",
+  "name": "Airtable",
+  "description": "Bases, tables, and records from your Airtable workspace.",
+  "category": "data",
+  "rank": 11,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.airtable.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad to list or update records in an Airtable base to see which tools this connection exposes.",
+  "source": "https://support.airtable.com/articles/9897799762-using-the-airtable-mcp-server"
+}

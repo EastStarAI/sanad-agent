@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "robinhood",
+  "name": "Robinhood",
+  "description": "Robinhood agentic trading: portfolio, balances, and orders.",
+  "category": "data",
+  "rank": 64,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://agent.robinhood.com/mcp/trading"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "get_option_level_upgrade_info",
+      "get_popular_watchlists",
+      "follow_watchlist",
+      "unfollow_watchlist"
+    ]
+  },
+  "post_connect": "Sign in with Robinhood. Caution: this connector can place real trades (equities, options, crypto) in a dedicated agentic account; every tool asks for approval, so review each order carefully.",
+  "source": "https://robinhood.com/us/en/support/articles/agentic-trading-overview/"
+}

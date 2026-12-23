@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_management_screen.dart';
+import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/workspace_security_card.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../settings_widgets.dart';
-import 'skills_page.dart';
+import 'capabilities_page.dart';
 
 class WorkspacePage extends StatelessWidget {
   const WorkspacePage({
@@ -27,7 +27,7 @@ class WorkspacePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
-    length: 3,
+    length: 2,
     child: Column(
       children: [
         Material(
@@ -74,12 +74,8 @@ class WorkspacePage extends StatelessWidget {
                     text: AppLocalizations.of(context)!.workspaceTabOverview,
                   ),
                   Tab(
-                    key: const Key('workspace_tab_mcp_servers'),
-                    text: AppLocalizations.of(context)!.workspaceTabMcpServers,
-                  ),
-                  Tab(
-                    key: const Key('workspace_tab_skills'),
-                    text: AppLocalizations.of(context)!.workspaceTabSkills,
+                    key: const Key('workspace_tab_capabilities'),
+                    text: AppLocalizations.of(context)!.capabilities,
                   ),
                 ],
               ),
@@ -160,13 +156,14 @@ class WorkspacePage extends StatelessWidget {
                   ],
                 ),
               ),
-              McpServerManagementScreen(
+              CapabilitiesPage(
+                key: ValueKey('workspace-capabilities-${workspace.id}'),
                 device: device,
                 workspaceId: workspace.id,
                 workspaceName: workspace.name,
-                embedded: true,
+                scope: ToolControlScope.workspace,
+                initialTab: CapabilityTab.tools,
               ),
-              SkillsPage(device: device, workspace: workspace),
             ],
           ),
         ),
