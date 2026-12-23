@@ -62,6 +62,8 @@ Report undecided notification permission honestly on iOS and Android 13+, and as
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 22.1 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-750-ios-permission] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 16.4 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 38.9m wall; lines 180 vs 605; weight 3 vs -; review rounds 1
