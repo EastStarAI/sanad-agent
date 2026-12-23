@@ -8,10 +8,12 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_tab.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 /// The live conversation data one details rebuild reads.
 typedef _LiveDetails = ({
@@ -73,6 +75,20 @@ class ConversationDetailsConnector extends StatelessWidget {
             device?.canonicalDeviceKey ?? cubit.localDeviceId,
           ),
         );
+    // The switch is only offered when the connected Agent can persist it; an
+    // old Agent omits the capability and the row stays hidden.
+    final sessionDeviceId = session?.deviceId;
+    final supportsSessionNotifications = context
+        .select<DeviceCapabilitiesCubit, bool>(
+          (cubit) =>
+              sessionDeviceId != null &&
+              (cubit
+                      .state
+                      .capabilitiesByAgentId[sessionDeviceId]
+                      ?.supportsSessionNotifications ??
+                  false),
+        );
+    final messagesCubit = context.read<SessionMessagesCubit>();
 
     return ConversationDetailsTab(
       session: session,
@@ -80,6 +96,17 @@ class ConversationDetailsConnector extends StatelessWidget {
       execution: isSameConversation ? live.execution : null,
       usage: isSameConversation ? live.usage : null,
       providerDisplayNames: providerDisplayNames,
+      notificationsEnabled: supportsSessionNotifications
+          ? session?.notificationsEnabled
+          : null,
+      onNotificationsChanged: supportsSessionNotifications
+          ? (enabled) async {
+              final error = await messagesCubit.setNotificationsEnabled(enabled);
+              if (error != null && context.mounted) {
+                ToastUtils.showError(context, error);
+              }
+            }
+          : null,
     );
   }
 }

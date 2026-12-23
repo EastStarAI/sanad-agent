@@ -433,7 +433,6 @@ class SessionCubit extends Cubit<SessionState> {
     String? model,
     String? thinkingMode,
   }) {
-    final selected = state.selectedSession;
     final normalizedProvider = providerId?.trim();
     final effectiveProvider = (normalizedProvider == null || normalizedProvider.isEmpty) ? null : normalizedProvider;
     final normalizedModel = model?.trim();
@@ -441,6 +440,42 @@ class SessionCubit extends Cubit<SessionState> {
     final normalizedThinking = thinkingMode?.trim();
     final effectiveThinking = (normalizedThinking == null || normalizedThinking.isEmpty) ? null : normalizedThinking;
     final hasThinkingKey = thinkingMode != null;
+
+    _projectSession(
+      sessionId,
+      (s) => s.copyWith(
+        modelProvider: effectiveProvider ?? s.modelProvider,
+        model: effectiveModel ?? s.model,
+        thinkingMode: hasThinkingKey ? effectiveThinking : s.thinkingMode,
+        clearThinkingMode: hasThinkingKey && effectiveThinking == null,
+      ),
+    );
+  }
+
+  /// Applies a raw `notifications_enabled` metadata value to [sessionId].
+  ///
+  /// A null [rawValue] removes the key, restoring the unset default. Returns
+  /// the replaced raw value so a refused request restores it exactly.
+  Object? applySessionNotificationsEnabled(String sessionId, Object? rawValue) {
+    final previous = _projectSession(sessionId, (s) {
+      final metadata = <String, dynamic>{...?s.metadata};
+      if (rawValue == null) {
+        metadata.remove('notifications_enabled');
+      } else {
+        metadata['notifications_enabled'] = rawValue;
+      }
+      return s.copyWith(metadata: metadata);
+    });
+    return previous?.metadata?['notifications_enabled'];
+  }
+
+  /// Replaces every copy of [sessionId] with the result of [update].
+  ///
+  /// The cache is authoritative when it holds the session; otherwise the
+  /// per-device lists and the selected session are updated together. Returns
+  /// the session as it was before the update, or null when nothing matched.
+  Session? _projectSession(String sessionId, Session Function(Session) update) {
+    final selected = state.selectedSession;
 
     String? foundDeviceId = selected?.id == sessionId ? selected?.deviceId : null;
     if (foundDeviceId == null) {
@@ -452,25 +487,17 @@ class SessionCubit extends Cubit<SessionState> {
       }
     }
 
-    Session updateSession(Session s) {
-      return s.copyWith(
-        modelProvider: effectiveProvider ?? s.modelProvider,
-        model: effectiveModel ?? s.model,
-        thinkingMode: hasThinkingKey ? effectiveThinking : s.thinkingMode,
-        clearThinkingMode: hasThinkingKey && effectiveThinking == null,
-      );
-    }
-
     if (conversationCacheRepository != null && foundDeviceId != null) {
       final list = conversationCacheRepository!.sessionsForDevice(foundDeviceId);
       final index = list.indexWhere((s) => s.id == sessionId);
       if (index != -1) {
-        final updated = updateSession(list[index]);
+        final previous = list[index];
+        final updated = update(previous);
         conversationCacheRepository!.applySessionUpdated(foundDeviceId, updated);
         if (selected?.id == sessionId) {
           emit(state.copyWith(selectedSession: updated));
         }
-        return;
+        return previous;
       }
     }
 
@@ -478,11 +505,12 @@ class SessionCubit extends Cubit<SessionState> {
       for (final entry in state.agentSessions.entries)
         entry.key: [
           for (final session in entry.value)
-            if (session.id == sessionId) updateSession(session) else session,
+            if (session.id == sessionId) update(session) else session,
         ],
     };
-    final updatedSelected = selected?.id == sessionId ? updateSession(selected!) : selected;
+    final updatedSelected = selected?.id == sessionId ? update(selected!) : selected;
     emit(state.copyWith(selectedSession: updatedSelected, agentSessions: sessionsByAgent));
+    return selected?.id == sessionId ? selected : null;
   }
 
   void applyThinkingMode(String sessionId, String? thinkingMode) {

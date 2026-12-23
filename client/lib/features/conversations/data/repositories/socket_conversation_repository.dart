@@ -469,12 +469,14 @@ class SocketConversationRepository
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) {
     return _clientFor(agent).updateSessionPreferences(
       sessionId: sessionId,
       providerId: providerId,
       model: model,
       thinkingMode: thinkingMode,
+      notificationsEnabled: notificationsEnabled,
     );
   }
 
