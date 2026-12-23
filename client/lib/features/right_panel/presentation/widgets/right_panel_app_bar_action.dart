@@ -27,7 +27,13 @@ class RightPanelAppBarAction extends StatelessWidget {
             if (isOpen) {
               controller.dismiss();
             } else {
-              controller.open(const RightPanelTab.conversationDetails());
+              if (controller.tabs.isEmpty) {
+                controller.open(const RightPanelTab.conversationDetails());
+                controller.open(const RightPanelTab.files());
+                controller.activate(const RightPanelTab.conversationDetails());
+              } else {
+                controller.open(const RightPanelTab.conversationDetails());
+              }
             }
           },
           icon: Transform.flip(

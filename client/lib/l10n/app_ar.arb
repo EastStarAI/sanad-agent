@@ -1513,5 +1513,13 @@
   "rightPanelStateWaiting": "بانتظار الرد",
   "rightPanelStateBlocked": "متوقف",
   "rightPanelStateResuming": "يستأنف",
-  "rightPanelStateStopping": "يتوقف"
+  "rightPanelStateStopping": "يتوقف",
+  "rightPanelFilesTabTitle": "الملفات",
+  "rightPanelFilesRefreshTooltip": "تحديث الملفات",
+  "rightPanelFilesEmpty": "هذا المجلد فارغ.",
+  "rightPanelFilesUnavailable": "لم يُحدد نطاق عمل مسجّل لهذه المحادثة.",
+  "rightPanelFilesError": "تعذر تحميل الملفات.",
+  "rightPanelFilesSizeBytes": "{size} بايت",
+  "rightPanelFilesSizeKb": "{size} ك.ب",
+  "rightPanelFilesSizeMb": "{size} م.ب"
 }
