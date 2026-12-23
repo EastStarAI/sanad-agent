@@ -86,6 +86,7 @@ import {
   remindCommand,
   remindersCommand,
 } from './supervisor-reminders.mjs';
+import { guardCommand } from './supervisor-presence.mjs';
 // The worker's owners. `workerCommand` creates the one shared context and wires
 // these onto it; the loop itself belongs to the scheduler.
 import { createWorkerContext } from './supervisor-worker/context.mjs';
@@ -113,6 +114,7 @@ Usage:
   supervisor.mjs close --run <dir> [--abort-queued] [--wait] [--json]
   supervisor.mjs status (--run <dir> [--run <dir> ...]) [--brief] [--json] [--task <id>]
   supervisor.mjs watch [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...] [--external <command|file:path>] [--running-cards <file>]
+  supervisor.mjs guard --cursor <file> [--absent-sec <n>] [--interval-sec <n>]
   supervisor.mjs inspect --run <dir> --task <id>
   supervisor.mjs timeline --run <dir> --task <id> [--follow]
   supervisor.mjs logs --run <dir> --task <id> [--stream stdout|stderr|both] [--tail <n>] [--follow]
@@ -503,6 +505,7 @@ async function main() {
     case 'steer': await steerCommand(options); break;
     case 'retry': await retryCommand(options); break;
     case 'watch': await watchCommand(options); break;
+    case 'guard': guardCommand(options); break;
     case 'set-concurrency': await setConcurrencyCommand(options); break;
     case 'close': await closeCommand(options); break;
     case 'handover': await handoverCommand(options); break;

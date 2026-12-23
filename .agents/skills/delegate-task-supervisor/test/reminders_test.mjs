@@ -476,7 +476,7 @@ test('damaged reminders.json reports one clean line per watch without stopping o
     assert.equal(result.status, 0, result.stderr);
     const entries = parseJsonLines(result.stdout);
     assert.ok(entries.some((e) => e.taskId === 'task-a' && e.to === 'completed'), 'local event still arrives');
-    const errorLines = result.stderr.split(/\r?\n/).filter((line) => line.trim());
+    const errorLines = result.stderr.split(/\r?\n/).filter((line) => line.trim() && !line.includes('no guard is running'));
     assert.equal(errorLines.length, 1, `expected one error line, got: ${result.stderr}`);
     assert.match(errorLines[0], /^supervisor: cannot read reminders store /);
     assert.equal(readFileSync(store, 'utf8'), raw);

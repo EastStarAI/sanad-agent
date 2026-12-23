@@ -109,7 +109,7 @@ When creating a new checklist or onboarding a machine with the user, read the ma
 Load only what the current step needs. The lists below name the owning skill for each need; the brief is the source of a role's skill list, never this section:
 
 - **For the tracker roles:** `sanad-planner` for the Decision-card template, linkage and numbering, and the Planner's card and rank conventions; reference only — the Coordinator applies them when it creates a Decision card for a wait it encounters.
-- **For delegation mechanics and command detail:** `delegate-task-supervisor` for supervisor runs, watchers, and recovery; `sanad-delegate` for `sanad run` / `sanad session` flags, route semantics, context measurement, and compaction.
+- **For delegation mechanics and command detail:** `delegate-task-supervisor` for supervisor runs, watchers, and recovery; keep a watcher supervised by starting the guard beside it and starting both again after either ends; `sanad-delegate` for `sanad run` / `sanad session` flags, route semantics, context measurement, and compaction.
 - **For live or isolated development runtime control:** `sanad-agentic-developer` (in another project, use that project's developer skill instead) and `sanad-pull-request-lifecycle` for delivery.
 - **For review evidence:** `sanad-pull-request-review` and `sanad-repository-maintainer`.
 - **For testing and verification:** `sanad-tester` (in another project, use that project's tester skill instead) for live UI, Agent/CLI, and mobile verification.
