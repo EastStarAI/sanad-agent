@@ -1,0 +1,76 @@
+---
+base_branch: main
+merge_into: main
+size: M
+weight: 5
+estimate_lines: 900
+estimate_time: 90m
+estimate_rationale: "M across four supervisor modules, one config module, a grouped-output test file, SKILL.md plus one reference, and bundled skill regeneration; weight 5 by the timeout race, the post-print acknowledgement, and command hooks whose failure must not turn into a repeated event."
+---
+
+## Goal
+
+Replace the coordinator's private wrapper scripts with one command, `supervisor.mjs watch`, that reads one machine-local config file, blocks until something happens, and prints a complete, grouped report; `guard` reads its cursor from the same file.
+
+## Locked Decisions and Scope
+
+1. **Config location and shape.** `<configRoot>/delegate-task-supervisor/watch.json` (`configRoot` is the existing `XDG_CONFIG_HOME` / `~/.config` on POSIX, `APPDATA` on Windows). Version `delegate-watch-config.v1`. Keys: `run` (string or array of absolute run directories; default the live run of `supervisor-seat.json`), `cursor` (absolute file; default `<first run>/coordinator.cursor`), `external` (string or array of `command` / `file:<path>` sources), `runningCards` (absolute file; default `<first run>/running-cards.txt`), `idleMin` (number, default 30), and the optional command hooks `health`, `after`, `work`. No tracker product, path, or card system is named in repository text.
+2. **Explicit options win.** `--run`, `--cursor`, `--external` (now repeatable), `--running-cards`, and `--idle-min` override the matching config value; the config only fills what the caller omitted. Without a config or an option, the existing errors stay.
+3. **One blocking watch.** With no options, `watch` runs continuously (no `--once`, no `--timeout-sec`): there is no caller loop and no caller timeout. An event that arrives in the same cycle as an internal timeout is printed and the run does not report a timeout (exit 0 when something printed, 4 only when nothing did). Events are acknowledged (cursor and external file offset) only after their line is flushed, as today.
+4. **Grouped output (text mode, when a config is loaded).** One header per batch, `EVENTS <n>  <task ids and external item ids>`, then every event complete (external comments are never cut), then for a terminal task its verdict line, every merge-blocking line, and the report path (`review.md`, `REPORT.md`, `REVIEW.md` or `finalMessage`, read from the task's own output directory: `--out-dir`, then `--execution-root`, then the brief directory), then a failed card hook prefixed `!!! `, then exactly one `now:` line (seats, queued, running tasks with elapsed time, and `behind` only when a code path is actually behind). `--json` keeps its entry stream unchanged and adds the new fields.
+5. **Hooks are generic commands.** `health` runs once per quiet minute (no event and no health run in the last 60 s, measured with the test-clock seam); three consecutive non-zero exits become one `HEALTH` event carrying the hook's full output, and the failure is not repeated until the hook succeeds and fails three times again. `after` runs once after each printed event batch; identical consecutive failures print once. A hook is bounded by a timeout and output cap.
+6. **Idle alert (card 438).** When no task event has arrived for `idleMin` (default 30), the optional `work` hook runs on the quiet-minute tick; its non-empty output is printed as one `WORK` event only when it differs from the last answer, and never repeats an unchanged answer.
+7. **Guard.** `guard` with no options takes its cursor from the same config (`cursor`, or the seat run's `coordinator.cursor`); `--cursor` still wins and remains required when neither exists.
+8. **One watch path.** Extend `supervisor-watch.mjs`, `supervisor-external.mjs`, and `supervisor-summary.mjs`; `supervisor-watch-config.mjs` only resolves and validates the config (no watching). The external source list feeds the existing D49 merge, and the new watch reads the run directory written by the running older supervisor (no new required manifest field).
+9. **Out of scope.** Push, PR, tracker access, attribution lines, any start of a runtime/environment/app, and any write to `~/.sanad-delegate`, the live run, its cursor, or the owner's processes. Tests set a temporary `XDG_CONFIG_HOME`/`APPDATA` and never touch the live machine state.
+
+## Gates
+
+### G0 - Task plan
+- [ ] Confirm plan number 778 is free; write and commit `docs/plans/tasks/778-one-watch-command.md`.
+
+### G1 - Red tests first
+- [ ] `test/watch_grouped_test.mjs`: eight external comments in one batch are all printed in full and counted (`EVENTS 8`); a held external event plus a timeout prints the event and exits 0; a finished review prints its verdict, its blocking lines, and its report path; the idle alert prints once and again only when the work answer changes; health failure prints once after three failures; explicit options beat the config; `guard` starts from the config cursor.
+- [ ] Watch each test fail for the missing behavior (red), then implement.
+
+### G2 - Implementation
+- [ ] `supervisor-watch-config.mjs`: config load/validate, seat default, CLI precedence, guard cursor.
+- [ ] `supervisor-external.mjs`: multiple sources, per-source cursor slots, stable item ids.
+- [ ] `supervisor-watch.mjs`: continuous grouped mode, headers and details, hook scheduling, idle alert, post-print acknowledgement unchanged.
+- [ ] `supervisor-summary.mjs`: the one `now:` line with version noise only when behind.
+- [ ] `supervisor.mjs`: repeatable `--external`, `--idle-min`, help text.
+
+### G3 - Skill documentation and bundled output
+- [ ] Replace the watch and watch/guard pair sections in `SKILL.md` (no append) and update `references/watch-and-events.md` and `references/scripts.md`.
+- [ ] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check`.
+
+### G4 - Verification and delivery
+- [ ] Run the whole skill test directory in bounded parts and record each duration.
+- [ ] Landing checks from the root: `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
+- [ ] Archive the task file under `docs/plans/tasks/done/`, add its `docs/llms.txt` line, commit locally (no push, no PR, no attribution lines), and write the 10-line `REPORT.md` with this machine's exact config example.
+
+## Acceptance Criteria
+
+- [ ] `supervisor.mjs watch` with no arguments loads the config, blocks, and prints one grouped batch per event with a complete external comment.
+- [ ] `EVENTS <n>` counts exactly the printed events and names their task and external item ids.
+- [ ] A terminal task's batch shows the verdict line, every merge-blocking line, and the full report path from its own output directory.
+- [ ] An event in the timeout cycle is never dropped, and the process does not claim a timeout when it printed one.
+- [ ] Cursor and external offset advance only after the line is flushed.
+- [ ] `health` fails three times -> one event; unchanged failures never repeat. `after` runs once per batch. The idle `work` answer prints once per distinct answer.
+- [ ] `guard` with no options works from the config cursor; explicit options still win.
+- [ ] No tracker name, no live-state write from tests, no second watch implementation.
+
+## Definition of Done
+
+- [ ] All gates ticked and committed in order.
+- [ ] Whole test directory passes with per-file durations recorded.
+- [ ] Both landing checks pass with `LC_ALL=en_US.UTF-8`.
+- [ ] Skill docs updated, bundled skills regenerated and checked.
+- [ ] Task archived in `done/`, `docs/llms.txt` updated, clean worktree, no push and no PR, `REPORT.md` written.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
