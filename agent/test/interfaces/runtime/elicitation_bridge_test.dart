@@ -511,6 +511,10 @@ void main() {
         bridge.pendingPermissionRequestForSession('session-mixed')?['request_id'],
         'perm-mixed',
       );
+      expect(
+        bridge.pendingPermissionRequestIdsForSession('session-mixed'),
+        ['perm-mixed', 'elicit-mixed'],
+      );
       await bridge.cancelPendingElicitationPermissions(
         sessionId: 'session-mixed',
       );
@@ -518,6 +522,10 @@ void main() {
       expect(
         bridge.pendingPermissionRequestForSession('session-mixed')?['request_id'],
         'perm-mixed',
+      );
+      expect(
+        bridge.pendingPermissionRequestIdsForSession('session-mixed'),
+        ['perm-mixed'],
       );
 
       await bridge.cancelPendingPermissionRequests(sessionId: 'session-mixed');
@@ -530,6 +538,7 @@ void main() {
         'cancelled': true,
       });
       expect(bridge.pendingPermissionRequestForSession('session-mixed'), isNull);
+      expect(bridge.pendingPermissionRequestIdsForSession('session-mixed'), isEmpty);
       final cancelledResolutions = responses
           .where(
             (response) =>

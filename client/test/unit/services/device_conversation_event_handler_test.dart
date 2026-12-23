@@ -659,13 +659,13 @@ void main() {
         'tool': {'name': 'read_file'},
       },
     });
-    // Cloud copy (9 fields) of another Agent's event.
+    // Cloud copy (9 fields) of another Agent's event using the same session id.
     socket.eventRouter.routeEvent({
       'message_type': 'event',
       'type': 'device_event',
       'device_id': 'other-agent',
       'event': 'tool_result',
-      'session_id': 'other-session',
+      'session_id': 'session-1',
       'event_id': 'evt-cloud-other-1',
       'delivery': {'scope': 'platform_family', 'target': 'sanad_client'},
       'created_at': '2026-12-23T03:09:09Z',
@@ -673,10 +673,15 @@ void main() {
         'tool': 'read_file',
         'output': 'ok',
         'status': 'done',
-        'session_id': 'other-session',
+        'session_id': 'session-1',
         'tool_call_id': 'call-other',
       },
     });
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      store.currentMessages.any((event) => event.tool?['tool_call_id'] == 'call-other'),
+      isFalse,
+    );
     // Sibling tool_result emitted by AgentToCanonical.translate (no request_id).
     socket.eventRouter.routeEvent(
       _envelope('tool_result', {
@@ -726,6 +731,47 @@ void main() {
     }));
 
     expect(store.currentPendingSuspendedRequest, isNull);
+  });
+
+  test('reconnect history reconciles against complete pending_permission_request_ids and ignores legacy singleton', () {
+    handler.handleIncomingEvent(_envelope('tool_permission_request', {
+      'session_id': 'session-1',
+      'request_id': 'req-a',
+      'tool_name': 'read_file',
+      'created_at': '2026-12-23T03:00:00Z',
+    }));
+    handler.handleIncomingEvent(_envelope('tool_permission_request', {
+      'session_id': 'session-1',
+      'request_id': 'req-b',
+      'tool_name': 'shell_execute',
+      'created_at': '2026-12-23T03:01:00Z',
+    }));
+
+    // Old single-request snapshot without pending_permission_request_ids must not evict req-a.
+    store.hydrateSessionState({
+      'pending_permission_request': {
+        'session_id': 'session-1',
+        'request_id': 'req-b',
+        'tool_name': 'shell_execute',
+      },
+    }, sessionId: 'session-1');
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['req-a', 'req-b'],
+    );
+
+    // Complete list removes req-a (answered offline) while preserving req-b and its createdAt.
+    store.hydrateSessionState({
+      'pending_permission_request_ids': ['req-b'],
+      'pending_permission_request': {
+        'session_id': 'session-1',
+        'request_id': 'req-b',
+        'tool_name': 'shell_execute',
+      },
+    }, sessionId: 'session-1');
+    final remaining = store.attentionStateFor('session-1').pendingSuspendedRequests;
+    expect(remaining.map((r) => r.requestId).toList(), ['req-b']);
+    expect(remaining.single.createdAt?.toUtc().toIso8601String(), '2026-12-23T03:01:00.000Z');
   });
 
   test('runtime blocked notice does not change authoritative execution', () async {

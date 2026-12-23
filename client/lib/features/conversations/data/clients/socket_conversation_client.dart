@@ -19,6 +19,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/clients/conversation_resync_coordinator.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
@@ -705,6 +706,7 @@ class SocketConversationClient
 
   /// Re-syncs the session list and the open conversation concurrently.
   Future<void> synchronizeAfterReconnect() {
+    _eventHandler?.resetPermissionResolutionObservation();
     _invalidateSessionsSnapshot();
     return _resyncCoordinator.synchronize();
   }
@@ -819,6 +821,12 @@ class SocketConversationClient
       onReplayTailHydrationRequired: (sessionId) async {
         await _commands?.loadSessionHistory(sessionId);
       },
+      onPendingPermissionsRefreshRequired: (sessionId) async {
+        await _commands?.loadSessionHistory(
+          sessionId,
+          intent: HistoryHydrationIntent.reconcileTail,
+        );
+      },
     );
     // The store owns ordering; the transport only supplies the one narrow
     // repair query and the peer's declared support for it.
@@ -830,6 +838,7 @@ class SocketConversationClient
     _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((state) {
       if (state != SocketLifecycleState.ready) {
         _sessionsHydrationPending = true;
+        _eventHandler?.resetPermissionResolutionObservation();
       }
     });
   }

@@ -88,6 +88,21 @@ class SessionRuntimeProjection {
             .firstOrNull;
   }
 
+  /// Complete deduplicated list of open request ids for [sessionId], combining
+  /// live in-memory bridge waiters and durable `awaiting_permission` checkpoints.
+  List<String> pendingPermissionRequestIds(String sessionId) {
+    final ids = <String>{
+      ...?runtimeBridge?.pendingPermissionRequestIdsForSession(sessionId),
+      for (final checkpoint in sessionManager.listSuspendedCheckpoints(
+        status: 'awaiting_permission',
+      ))
+        if (checkpoint.sessionId == sessionId &&
+            checkpoint.requestId.isNotEmpty)
+          checkpoint.requestId,
+    };
+    return ids.toList(growable: false);
+  }
+
   SessionExecutionSnapshot executionSnapshot(String sessionId) {
     return persistedState?.executionSnapshots.getSnapshot(sessionId) ??
         SessionExecutionSnapshot.virtualIdle(sessionId);

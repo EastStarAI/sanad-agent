@@ -375,6 +375,10 @@ class BatchStep {
   final int? hoverMs;
   final int? sleepMs;
 
+  /// Modifier names held during a `press_key` step (`shift`, `control`, `alt`,
+  /// `meta`). The `key` field names the pressed key for that action.
+  final List<String> modifiers;
+
   /// Post-condition keys for a `tap` step.
   final String? expect;
   final String? expectAbsent;
@@ -413,6 +417,7 @@ class BatchStep {
     this.holdMs,
     this.hoverMs,
     this.sleepMs,
+    this.modifiers = const [],
     this.expect,
     this.expectAbsent,
     this.noVerify = false,
@@ -452,6 +457,7 @@ class BatchStep {
       holdMs: read<int>('hold_ms'),
       hoverMs: read<int>('hover_ms'),
       sleepMs: read<int>('sleep_ms') ?? read<int>('sleep') ?? read<int>('ms'),
+      modifiers: _readModifiers(json),
       expect: read<String>('expect'),
       expectAbsent: read<String>('expect_absent') ?? read<String>('expect_gone'),
       noVerify: read<bool>('no_verify') ?? false,
@@ -483,6 +489,7 @@ class BatchStep {
     if (holdMs != null) 'hold_ms': holdMs,
     if (hoverMs != null) 'hover_ms': hoverMs,
     if (sleepMs != null) 'sleep_ms': sleepMs,
+        if (modifiers.isNotEmpty) 'modifiers': modifiers,
     if (expect != null) 'expect': expect,
     if (expectAbsent != null) 'expect_absent': expectAbsent,
     if (noVerify) 'no_verify': noVerify,
@@ -490,4 +497,20 @@ class BatchStep {
     if (fresh) 'fresh': fresh,
     if (noWait) 'no_wait': noWait,
   };
+}
+
+/// Reads the `modifiers` field of a batch step.
+///
+/// Accepts a list of strings, or a comma-separated string so a one-line recipe
+/// stays readable. An unknown shape fails before anything is dispatched.
+List<String> _readModifiers(Map<String, dynamic> json) {
+  final value = json['modifiers'];
+  if (value == null) return const [];
+  if (value is List && value.every((entry) => entry is String)) {
+    return List<String>.unmodifiable(value.cast<String>());
+  }
+  if (value is String) {
+    return List<String>.unmodifiable(value.split(',').map((entry) => entry.trim()).where((entry) => entry.isNotEmpty));
+  }
+  throw const FormatException('Invalid "modifiers": expected a list of strings.');
 }

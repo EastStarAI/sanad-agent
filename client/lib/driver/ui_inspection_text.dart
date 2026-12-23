@@ -144,16 +144,44 @@ String? allInspectableDescendantText(
   return parts.isEmpty ? null : parts.join('\n');
 }
 
-/// Extracts hint and non-obscured controller text from a `TextField` or `TextFormField`.
+/// Keys of form fields whose text is a credential.
+///
+/// The reveal toggle changes what the user sees, not what the field holds, so
+/// a credential value never enters a snapshot whether the field is obscured or
+/// revealed. The key stays on the field's ancestors too: `TextFormField` builds
+/// an inner `TextField` that would otherwise project the same value again.
+const Set<String> credentialFieldKeys = {
+  'mcp_form_bearer_token_input',
+  'mcp_form_oauth_client_secret_input',
+};
+
+bool _isCredentialField(Element element) {
+  bool matches(Widget widget) {
+    final key = widget.key;
+    return key is ValueKey && credentialFieldKeys.contains(key.value);
+  }
+
+  if (matches(element.widget)) return true;
+  var credential = false;
+  element.visitAncestorElements((ancestor) {
+    credential = matches(ancestor.widget);
+    return !credential;
+  });
+  return credential;
+}
+
+/// Extracts hint and non-obscured, non-credential controller text from a
+/// `TextField` or `TextFormField`.
 ({String? text, String? hint}) inspectableTextFieldDetails(Element element) {
   final widget = element.widget;
+  final credential = _isCredentialField(element);
   String? hint;
   String? text;
   bool obscured = false;
   if (widget is TextField) {
     hint = widget.decoration?.hintText;
     obscured = widget.obscureText;
-    if (!obscured) text = widget.controller?.text;
+    if (!obscured && !credential) text = widget.controller?.text;
   }
   void visit(Element child) {
     final childWidget = child.widget;
@@ -164,21 +192,21 @@ String? allInspectableDescendantText(
         text = null;
         return;
       }
-      text ??= childWidget.controller?.text;
+      if (!credential) text ??= childWidget.controller?.text;
     } else if (childWidget is EditableText) {
       if (childWidget.obscureText) {
         obscured = true;
         text = null;
         return;
       }
-      text ??= childWidget.controller.text;
+      if (!credential) text ??= childWidget.controller.text;
       return;
     }
     child.visitChildren(visit);
   }
 
-  if (!obscured && (text == null || hint == null)) {
+  if (hint == null || (!obscured && !credential && text == null)) {
     element.visitChildren(visit);
   }
-  return (text: obscured ? null : text, hint: hint);
+  return (text: obscured || credential ? null : text, hint: hint);
 }
