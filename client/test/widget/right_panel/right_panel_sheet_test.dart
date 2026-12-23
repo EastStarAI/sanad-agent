@@ -66,6 +66,7 @@ void main() {
     expect(find.byKey(const Key('home_marker')), findsOneWidget, reason: 'no separate conversation screen');
     expect(Directionality.of(tester.element(sheet)), TextDirection.rtl);
     expect(find.text('اللوحة'), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_resize_handle')), findsNothing, reason: 'the sheet has no handle');
 
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
     expect(navigator.canPop(), isTrue, reason: 'the sheet is a route');

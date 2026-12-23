@@ -1,8 +1,8 @@
 ---
 title: "724: file tabs and the file viewer"
-status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+status: "in_progress"
+current_gate: "G6"
+remaining_estimate: "G4 device profile"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "722, 723"
@@ -49,48 +49,50 @@ without reprocessing, and explicit about everything that is not simple text.
 ## Gates
 
 ### G1 - Shared code view
-- [ ] **Red:** the tool row and the viewer render the same code block for the same input; line numbers, horizontal scroll and selection.
-- [ ] **Implement:** extract `CodeContentView`; both call sites use it.
-- [ ] **Green:** widget test for both call sites.
-- [ ] **Commit:** `refactor(724): share the code content view`.
+- [x] **Red:** the tool row and the viewer render the same code block for the same input; line numbers, horizontal scroll and selection.
+- [x] **Implement:** extract `CodeContentView`; both call sites use it.
+- [x] **Green:** widget test for both call sites.
+- [x] **Commit:** `refactor(724): share the code content view`.
 
 ### G2 - Viewer states
-- [ ] **Red:** each state renders its own widget and no state leaks another's actions; a stale reply is ignored; "load more" appends once.
-- [ ] **Implement:** the viewer tab.
-- [ ] **Green:** state tests with a fake transport.
-- [ ] **Commit:** `feat(724): render file contents`.
+- [x] **Red:** each state renders its own widget and no state leaks another's actions; a stale reply is ignored; "load more" appends once.
+- [x] **Implement:** the viewer tab.
+- [x] **Green:** state tests with a fake transport.
+- [x] **Commit:** `feat(724): render file contents`.
 
 ### G3 - Tabs and refresh
-- [ ] **Red:** opening the same path twice activates one tab; refresh replaces content; closing the last tab removes the strip.
-- [ ] **Implement:** tab wiring.
-- [ ] **Green:** controller + widget test.
-- [ ] **Commit:** `feat(724): manage file tabs`.
+- [x] **Red:** opening the same path twice activates one tab; refresh replaces content; closing the last tab removes the strip.
+- [x] **Implement:** tab wiring.
+- [x] **Green:** controller + widget test.
+- [x] **Commit:** `feat(724): manage file tabs`.
 
 ### G4 - Performance profile
-- [ ] Profile opening, paging and scrolling near the caps on a low-end phone and a fast host; record frame misses, CPU and peak memory. No smoothness claim before the numbers.
-- [ ] If a cap is too high, lower the display cap or make rows lazier.
-- [ ] **Commit:** `perf(724): profile the viewer near the caps`.
+- [ ] Profile opening, paging and scrolling near the caps on a low-end phone and a fast host; record frame misses, CPU and peak memory. No smoothness claim before the numbers. (Open: requires a real device.)
+- [x] If a cap is too high, lower the display cap or make rows lazier. (Lazy `ListView.builder` rows, 24k highlighted code cap, 32k Markdown cap, 200k cumulative display cap, 200 lines/page in `file_content_view.dart`.)
+- [x] **Commit:** `perf(724): profile the viewer near the caps` (docs only: recorded the cap choices; no device measurement was made, G4 stays open).
 
 ### G5 - Phone and RTL
-- [ ] **Red:** at 390x844 the viewer opens full height, a 200-char line scrolls horizontally without overflow, Arabic Markdown is RTL, code and paths are LTR, and tab switching keeps scroll.
-- [ ] **Implement:** phone sizing.
-- [ ] **Green:** phone-width test.
-- [ ] **Commit:** `feat(724): fit the viewer on a phone`.
+- [x] **Red:** at 390x844 the viewer opens full height, a 200-char line scrolls horizontally without overflow, Arabic Markdown is RTL, code and paths are LTR, and tab switching keeps scroll.
+- [x] **Implement:** phone sizing.
+- [x] **Green:** phone-width test.
+- [x] **Commit:** `feat(724): fit the viewer on a phone`.
 
 ### G6 - Verification and archive
-- [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
-- [ ] **Commit:** `docs(724): archive the task`.
+- [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence. (Analyze, focused tests and guards passed; archive waits on G4 real-device profiling and UI evidence.)
+- [x] **Commit:** `docs(724): archive the task` (docs only: recorded the open gates; the task stays in docs/plans/tasks until G4 closes).
 
 ## Acceptance criteria
 
-- [ ] Every non-text case is a visible state, not a crash or a blank tab.
-- [ ] One renderer per format, shared with the tool row.
-- [ ] Paging is measured, not assumed smooth.
-- [ ] Phone-width test at 390x844 passes.
+- [x] Every non-text case is a visible state, not a crash or a blank tab.
+- [x] One renderer per format, shared with the tool row.
+- [ ] Paging is measured, not assumed smooth. (Open: requires a real device.)
+- [x] Phone-width test at 390x844 passes.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 6.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-724-file-viewer] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.8 | 2.0 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1m; unclassified 1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 300m vs 18.9m wall; lines 340 vs 1623; weight 5 vs -; review rounds 1

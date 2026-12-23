@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_widths.dart';
 
 void main() {
   group('RightPanelController', () {
@@ -71,6 +72,35 @@ void main() {
       expect(controller.tabs, isEmpty);
       expect(controller.isOpen, isFalse);
       expect(controller.activeTab, isNull);
+    });
+
+    test('the docked width survives a conversation switch and resets on restart', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      expect(controller.width, RightPanelWidths.preferred);
+
+      controller.setWidth(340);
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      controller.bind(deviceId: 'd1', sessionId: 's2');
+      expect(controller.width, 340, reason: 'the width is the session\'s, not the conversation\'s');
+
+      final restarted = RightPanelController();
+      addTearDown(restarted.dispose);
+      expect(restarted.width, RightPanelWidths.preferred, reason: 'nothing is persisted across a restart');
+    });
+
+    test('the width stays inside 320-380 and notifies only on change', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      var notifications = 0;
+      controller.addListener(() => notifications++);
+
+      controller.setWidth(200);
+      expect(controller.width, RightPanelWidths.minimum);
+      controller.setWidth(500);
+      expect(controller.width, RightPanelWidths.preferred);
+      controller.setWidth(RightPanelWidths.preferred);
+      expect(notifications, 2);
     });
 
     test('a file whose path equals the details id never collides with it', () {

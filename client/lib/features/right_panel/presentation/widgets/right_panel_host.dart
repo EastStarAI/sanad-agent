@@ -13,11 +13,15 @@ class RightPanelHost extends StatelessWidget {
   final RightPanelTabRegistry registry;
   final double width;
 
+  /// The leading divider affordance, absent when the dock is not resizable.
+  final Widget? resizeHandle;
+
   const RightPanelHost({
     super.key,
     required this.controller,
     required this.registry,
     required this.width,
+    this.resizeHandle,
   });
 
   @override
@@ -40,49 +44,57 @@ class RightPanelHost extends StatelessWidget {
               ),
             ),
           ),
-          child: Column(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                height: 36,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          l10n.rightPanelTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        key: const Key('right_panel_close_btn'),
-                        tooltip: l10n.rightPanelCloseTooltip,
-                        onPressed: controller.dismiss,
-                        icon: const Icon(Symbols.close, size: 16),
-                        color: theme.colorScheme.onSurfaceVariant,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 32,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              RightPanelTabStrip(controller: controller, registry: registry),
+              if (resizeHandle != null) resizeHandle!,
               Expanded(
-                child: active == null
-                    ? const SizedBox.shrink()
-                    : KeyedSubtree(
-                        key: ValueKey('right_panel_body_${active.id}'),
-                        child: registry.build(context, active),
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: 36,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                l10n.rightPanelTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              key: const Key('right_panel_close_btn'),
+                              tooltip: l10n.rightPanelCloseTooltip,
+                              onPressed: controller.dismiss,
+                              icon: const Icon(Symbols.close, size: 16),
+                              color: theme.colorScheme.onSurfaceVariant,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 32,
+                                minHeight: 32,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
+                        ),
                       ),
+                    ),
+                    RightPanelTabStrip(controller: controller, registry: registry),
+                    Expanded(
+                      child: active == null
+                          ? const SizedBox.shrink()
+                          : KeyedSubtree(
+                              key: ValueKey('right_panel_body_${active.id}'),
+                              child: registry.build(context, active),
+                            ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
