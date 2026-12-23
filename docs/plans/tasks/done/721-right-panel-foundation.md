@@ -71,21 +71,21 @@ This task lands alone on `main`.
 - [x] **Commit:** `feat(721): add the right panel tab controller`.
 
 ### G2 - Host, width budget and boundary
-- [x] **Red:** with a 300 px pinned sidebar at 1350 px the panel is 380 and the conversation >= 360; at the boundary it is 380, then 320, then the sheet; at 900 the composition owner decides (no host inside a Row that is not built); a closed panel yields exactly today's Row children; RTL puts the dock on the physical left.
+- [x] **Red (round 2):** with a 300 px pinned sidebar at 1350 px the panel is 380 and the conversation >= 360; at the boundary it is 380, then 320, then the sheet; 899/900/901 keep one right panel host and never remount the conversation (the layout is always mounted); a closed panel yields exactly today's Row children; RTL puts the dock on the physical left.
 - [x] **Implement:** host, width guard, strip, app bar action.
-- [x] **Green:** widget tests at the boundary widths and both directions.
+- [x] **Green (round 2):** widget tests at the boundary widths and both directions.
 - [x] **Commit:** `feat(721): host the right panel with a width budget`.
 
 ### G3 - Phone presentation and navigation
-- [x] **Red:** at 390x844 Arabic RTL the sheet opens with no separate conversation screen or URL change (only the modal sheet route); Android Back closes a file tab if another remains, else the sheet, never the conversation; iOS swipe-down preserves tabs and the chevron closes one; a 300 px keyboard inset is respected; the active strip item is visible; targets >= 48 px; native landscape stays a sheet; a non-native resize crossing the guard swaps presentation without losing tabs; Escape closes one level only.
+- [x] **Red (round 2):** at 390x844 Arabic RTL the sheet opens with no separate conversation screen or URL change (only the modal sheet route); Android Back closes a file tab if another remains, else the sheet, never the conversation; iOS swipe-down preserves tabs and the chevron closes one; a 300 px keyboard inset is respected; the active strip item is visible; targets >= 48 px; native landscape stays a sheet; a non-native resize crossing the guard keeps one presentation owner and its tabs; Escape dismisses the sheet and closes only an active docked file tab, never global navigation.
 - [x] **Implement:** sheet, back handling, gestures, insets, re-parenting.
-- [x] **Green:** phone and boundary widget tests.
+- [x] **Green (round 2):** phone and boundary widget tests.
 - [x] **Commit:** `feat(721): make the right panel work on a phone`.
 
 ### G4 - Conversation details
-- [x] **Red:** title, state, workspace, device, model and context use each render once from a fake session; missing values are omitted; the usage fraction is clamped; long paths ellipsize.
+- [x] **Red (round 2):** title, state, workspace, device, model and context use each render once from a fake session; missing values are omitted; the usage fraction is clamped; long paths ellipsize; execution and context use come from the same device+conversation identity and stay hidden while a cold switch hydrates or the same id belongs to another device.
 - [x] **Implement:** the details tab.
-- [x] **Green:** tab widget test, Arabic RTL at 390.
+- [x] **Green (round 2):** tab widget test, Arabic RTL at 390.
 - [x] **Commit:** `feat(721): show conversation details`.
 
 ### G5 - Richer details only if it fits
@@ -101,6 +101,7 @@ This task lands alone on `main`.
 - `fvm flutter analyze` in client/: no issues.
 - Right panel + home wiring suites: 47 tests passed in 25.6 s; client guards: 27 tests passed in 11.0 s.
 - UI evidence (widget tests): 390x844 Arabic RTL sheet; 1350/900/899 boundary widths; RTL dock on the physical left; a closed panel keeps the exact previous Row children.
+- Round 2 (review fixes): right panel suite 33 tests in 18.5 s; real-Home suite 12 tests in 11.0 s; `fvm flutter analyze` clean; right panel production lines 1,026 vs 1,033 at the review commit.
 - Landing checks: `ruby scripts/ci/check_plan_numbers.rb` and `ruby scripts/ci/check_done_gates.rb main` pass with `LC_ALL=en_US.UTF-8`.
 
 ## Acceptance criteria

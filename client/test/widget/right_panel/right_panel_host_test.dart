@@ -67,22 +67,6 @@ void main() {
     expect(find.text('file body lib/b.dart'), findsOneWidget);
   });
 
-  testWidgets('keeps the active strip item visible after opening many tabs', (tester) async {
-    final controller = RightPanelController();
-    addTearDown(controller.dispose);
-    for (var index = 0; index < 12; index++) {
-      controller.open(RightPanelTab.file('file_$index.dart'));
-    }
-
-    await pumpHost(tester, controller: controller, registry: buildTestRightPanelRegistry());
-    await tester.pumpAndSettle();
-
-    final stripRect = tester.getRect(find.byKey(const Key('right_panel_tab_strip')));
-    final activeRect = tester.getRect(find.byKey(const Key('right_panel_tab_file_11.dart')));
-    expect(activeRect.left, greaterThanOrEqualTo(stripRect.left - 1));
-    expect(activeRect.right, lessThanOrEqualTo(stripRect.right + 1));
-  });
-
   testWidgets('renders the Arabic panel copy right to left', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);

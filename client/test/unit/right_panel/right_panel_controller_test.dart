@@ -13,19 +13,19 @@ void main() {
       controller.open(first);
       controller.open(second);
       expect(controller.tabs, [first, second]);
-      expect(controller.activeTabId, second.id);
+      expect(controller.activeTab, second);
       expect(controller.isOpen, isTrue);
 
-      controller.activate(first.id);
+      controller.activate(first);
       expect(controller.activeTab, first);
 
-      controller.close(first.id);
+      controller.close(first);
       expect(controller.tabs, [second]);
-      expect(controller.activeTabId, second.id, reason: 'the neighbour takes over');
+      expect(controller.activeTab, second, reason: 'the neighbour takes over');
 
-      controller.close(second.id);
+      controller.close(second);
       expect(controller.tabs, isEmpty);
-      expect(controller.activeTabId, isNull);
+      expect(controller.activeTab, isNull);
       expect(controller.isOpen, isFalse);
     });
 
@@ -39,7 +39,7 @@ void main() {
       controller.open(RightPanelTab.file('lib/a.dart'));
 
       expect(controller.tabs, [tab, RightPanelTab.file('lib/b.dart')]);
-      expect(controller.activeTabId, 'lib/a.dart');
+      expect(controller.activeTab, tab);
       expect(controller.tabs.first.id, 'lib/a.dart');
     });
 
@@ -70,7 +70,26 @@ void main() {
       expect(controller.bind(deviceId: 'd1', sessionId: 's2'), isTrue);
       expect(controller.tabs, isEmpty);
       expect(controller.isOpen, isFalse);
-      expect(controller.activeTabId, isNull);
+      expect(controller.activeTab, isNull);
+    });
+
+    test('a file whose path equals the details id never collides with it', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      final details = RightPanelTab.conversationDetails();
+      final file = RightPanelTab.file(RightPanelTab.conversationDetailsId);
+
+      controller.open(details);
+      controller.open(file);
+      expect(controller.tabs, [details, file]);
+      expect(controller.activeTab, file);
+
+      controller.activate(details);
+      expect(controller.activeTab, details, reason: 'activation matches (kind, id), not the id alone');
+
+      controller.close(file);
+      expect(controller.tabs, [details], reason: 'closing the file must not close the details tab');
+      expect(controller.activeTab, details);
     });
 
     test('a dismiss intent closes a file tab only while another remains', () {

@@ -48,7 +48,6 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_contr
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
-import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
@@ -266,8 +265,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       ..register(
         RightPanelTabKind.conversationDetails,
         builder: (context, tab) => const ConversationDetailsConnector(),
-        label: (context, tab) =>
-            AppLocalizations.of(context)!.rightPanelDetailsTabTitle,
+        label: (context, tab) => AppLocalizations.of(context)!.rightPanelDetailsTabTitle,
       );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -540,20 +538,17 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
 
   @override
   Widget build(BuildContext context) {
-    // The panel's state is per device and conversation: binding during build
-    // silently resets it when either changes, before the subtree rebuilds.
-    final activeDeviceId = context.select<DeviceCubit, String?>(
-      (cubit) => switch (cubit.state) {
-        DeviceActive(:final activeAgent) => activeAgent.id,
-        _ => null,
-      },
+    // The panel binds to the selected conversation's own device and id - the
+    // same identity the details tab renders - never to the active device or to
+    // a still-hydrating history, so a cold switch cannot mix new metadata with
+    // the previous conversation's execution or usage.
+    final selectedSession = context.select<SessionCubit, Session?>(
+      (cubit) => cubit.state.selectedSession,
     );
-    final conversationId =
-        context.select<SessionMessagesCubit, String?>(
-          (cubit) => cubit.state.activeSessionId ?? cubit.state.requestedSessionId,
-        ) ??
-        context.select<SessionCubit, String?>((cubit) => cubit.state.selectedSession?.id);
-    _rightPanelController.bind(deviceId: activeDeviceId, sessionId: conversationId);
+    _rightPanelController.bind(
+      deviceId: selectedSession?.deviceId,
+      sessionId: selectedSession?.id,
+    );
 
     return BlocListener<SessionCubit, SessionState>(
       listenWhen: (previous, current) {
@@ -617,30 +612,21 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
               valueListenable: WindowManagerService.compactModeListenable,
               builder: (context, isCompactWindow, _) {
                 final deviceContent = widget.deviceContent;
-                final Widget workspace = isDesktop
-                    ? ConversationWorkspaceLayout(
+                // One layout, always mounted: it owns the single right panel
+                // presentation (dock or sheet), so crossing the 900 boundary
+                // never remounts the conversation or hands the panel off
+                // between two owners. At narrow widths the pinned sidebar is
+                // suppressed because the drawer is Home's.
+                final workspace = ConversationWorkspaceLayout(
+                  showSidebar: isDesktop,
+                  rightPanelController: _rightPanelController,
+                  rightPanelTabRegistry: _rightPanelTabRegistry,
+                  child:
+                      deviceContent ??
+                      _MainContent(
+                        isMobile: !isDesktop,
                         rightPanelController: _rightPanelController,
-                        rightPanelTabRegistry: _rightPanelTabRegistry,
-                        child:
-                            deviceContent ??
-                            _MainContent(
-                              isMobile: false,
-                              rightPanelController: _rightPanelController,
-                            ),
-                      )
-                    : (deviceContent ??
-                          _MainContent(
-                            isMobile: true,
-                            rightPanelController: _rightPanelController,
-                          ));
-                // One sheet owner above the workspace: at desktop widths the
-                // workspace Row docks the panel itself and this host stays
-                // disabled, so crossing the 900 boundary never remounts it.
-                final content = RightPanelSheetHost(
-                  controller: _rightPanelController,
-                  registry: _rightPanelTabRegistry,
-                  enabled: !isDesktop,
-                  child: workspace,
+                      ),
                 );
                 return SchedulesChromeScope(
                   child: HomeKeyboardDismissHost(
@@ -650,7 +636,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                       drawer: isDesktop ? null : const SidebarDrawer(),
                       body: Stack(
                         children: [
-                          Positioned.fill(child: content),
+                          Positioned.fill(child: workspace),
                           if (_providerSetupDevice != null && deviceContent == null)
                             ProviderSetupGate(
                               device: _providerSetupDevice!,
@@ -672,7 +658,6 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     );
   }
 }
-
 
 // ─── Main content ─────────────────────────────────────────────────────────────
 
@@ -826,9 +811,7 @@ class _MainContent extends StatelessWidget {
       if (auth == null) return 'anonymous';
       final ownership = auth.ownershipGeneration;
       final state = auth.state;
-      return state is AuthAuthenticated
-          ? 'user:${state.userId}:$ownership'
-          : 'anonymous:$ownership';
+      return state is AuthAuthenticated ? 'user:${state.userId}:$ownership' : 'anonymous:$ownership';
     });
     final markdownScopeKey =
         '${presentedDeviceId ?? ''}|${sessionId ?? ''}|'
@@ -885,4 +868,3 @@ class _MainContent extends StatelessWidget {
     );
   }
 }
-

@@ -28,23 +28,16 @@ class RightPanelTabStrip extends StatefulWidget {
 }
 
 class _RightPanelTabStripState extends State<RightPanelTabStrip> {
-  final ScrollController _scrollController = ScrollController();
-  final Map<String, GlobalKey> _tabKeys = <String, GlobalKey>{};
-  String? _lastActiveId;
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
+  final Map<RightPanelTab, GlobalKey> _tabKeys = <RightPanelTab, GlobalKey>{};
+  RightPanelTab? _lastActiveTab;
 
   /// Brings the active tab into the strip's viewport after the frame that
   /// activated it, so a tab opened past the visible edge is never hidden.
-  void _scheduleActiveVisibility(String? activeId) {
-    if (activeId == null || activeId == _lastActiveId) return;
-    _lastActiveId = activeId;
+  void _scheduleActiveVisibility(RightPanelTab? activeTab) {
+    if (activeTab == null || activeTab == _lastActiveTab) return;
+    _lastActiveTab = activeTab;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final tabContext = _tabKeys[activeId]?.currentContext;
+      final tabContext = _tabKeys[activeTab]?.currentContext;
       if (!mounted || tabContext == null) return;
       Scrollable.ensureVisible(tabContext, alignment: 0.5);
     });
@@ -55,12 +48,11 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final tabs = widget.controller.tabs;
-    final activeId = widget.controller.activeTabId;
-    _scheduleActiveVisibility(activeId);
+    final activeTab = widget.controller.activeTab;
+    _scheduleActiveVisibility(activeTab);
 
     return SingleChildScrollView(
       key: const Key('right_panel_tab_strip'),
-      controller: _scrollController,
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsetsDirectional.symmetric(horizontal: 6, vertical: 2),
       child: Row(
@@ -69,7 +61,7 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
             _buildTab(
               context,
               tab,
-              isActive: tab.id == activeId,
+              isActive: tab == activeTab,
               theme: theme,
               l10n: l10n,
             ),
@@ -85,7 +77,7 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
     required ThemeData theme,
     required AppLocalizations l10n,
   }) {
-    final key = _tabKeys.putIfAbsent(tab.id, GlobalKey.new);
+    final key = _tabKeys.putIfAbsent(tab, GlobalKey.new);
     return Padding(
       key: key,
       padding: const EdgeInsetsDirectional.only(end: 2),
@@ -95,7 +87,7 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
         child: InkWell(
           key: Key('right_panel_tab_${tab.id}'),
           borderRadius: BorderRadius.circular(6),
-          onTap: () => widget.controller.activate(tab.id),
+          onTap: () => widget.controller.activate(tab),
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: widget.minTargetSize),
             child: Row(
@@ -118,7 +110,7 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
                 IconButton(
                   key: Key('right_panel_tab_close_${tab.id}'),
                   tooltip: l10n.rightPanelCloseTabTooltip,
-                  onPressed: () => widget.controller.close(tab.id),
+                  onPressed: () => widget.controller.close(tab),
                   icon: const Icon(Symbols.close, size: 14),
                   color: theme.colorScheme.onSurfaceVariant,
                   padding: EdgeInsets.zero,

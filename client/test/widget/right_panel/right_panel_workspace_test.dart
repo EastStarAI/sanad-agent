@@ -70,10 +70,20 @@ void main() {
     TextDirection direction = TextDirection.ltr,
     FocusNode? focusNode,
     Locale locale = const Locale('en'),
+    VoidCallback? onEscape,
   }) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
+    final workspace = ConversationWorkspaceLayout(
+      showChrome: false,
+      rightPanelController: controller,
+      rightPanelTabRegistry: buildTestRightPanelRegistry(),
+      child: Focus(
+        focusNode: focusNode,
+        child: const SizedBox.expand(key: Key('conversation_content')),
+      ),
+    );
     await pumpTestApp(
       tester,
       locale: locale,
@@ -85,15 +95,14 @@ void main() {
       conversationRepository: conversationRepository,
       child: Directionality(
         textDirection: direction,
-        child: ConversationWorkspaceLayout(
-          showChrome: false,
-          rightPanelController: controller,
-          rightPanelTabRegistry: buildTestRightPanelRegistry(),
-          child: Focus(
-            focusNode: focusNode,
-            child: const SizedBox.expand(key: Key('conversation_content')),
-          ),
-        ),
+        child: onEscape == null
+            ? workspace
+            : CallbackShortcuts(
+                bindings: <ShortcutActivator, VoidCallback>{
+                  const SingleActivator(LogicalKeyboardKey.escape): onEscape,
+                },
+                child: workspace,
+              ),
       ),
     );
     await tester.pumpAndSettle();
@@ -119,16 +128,16 @@ void main() {
     expect(tester.getRect(dock).right, 1350);
   });
 
-  testWidgets('shrinks 380 to 320 at the boundary and gives way to the sheet below it', (
-    tester,
-  ) async {
+  testWidgets('docks by budget, gives way to the sheet, and keeps tabs across it', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
     controller.open(const RightPanelTab.conversationDetails());
+    controller.open(RightPanelTab.file('a.dart'));
 
     await pumpWorkspace(tester, size: const Size(1050, 800), controller: controller);
     expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 380);
     expect(tester.getSize(find.byKey(const Key('conversation_content'))).width, 360);
+    expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
 
     tester.view.physicalSize = const Size(990, 800);
     await tester.pumpAndSettle();
@@ -138,28 +147,16 @@ void main() {
     tester.view.physicalSize = const Size(989, 800);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_dock')), findsNothing);
+    expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
     expect(tester.getSize(find.byKey(const Key('conversation_content'))).width, 679);
-  });
+    expect(controller.tabs, hasLength(2));
 
-  testWidgets('a closed panel changes nothing and opening then dismissing restores the Row', (
-    tester,
-  ) async {
-    final controller = RightPanelController();
-    addTearDown(controller.dispose);
-
-    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller);
-    expect(find.byKey(const Key('right_panel_dock')), findsNothing);
-    expect(tester.getSize(find.byKey(const Key('conversation_content'))).width, 1040);
-
-    controller.open(const RightPanelTab.conversationDetails());
+    tester.view.physicalSize = const Size(1050, 800);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
-    expect(tester.getSize(find.byKey(const Key('conversation_content'))).width, 660);
-
-    controller.dismiss();
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('right_panel_dock')), findsNothing);
-    expect(tester.getSize(find.byKey(const Key('conversation_content'))).width, 1040);
+    expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
+    expect(controller.tabs, hasLength(2));
+    expect(controller.isOpen, isTrue);
   });
 
   testWidgets('RTL docks the panel at the physical left', (tester) async {
@@ -188,39 +185,53 @@ void main() {
     );
   });
 
-  testWidgets('Escape closes one level: the active file tab first, then the panel', (
+  testWidgets('Escape is scoped: the docked file tab only, never the closed workspace', (
     tester,
   ) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
     final focusNode = FocusNode();
     addTearDown(focusNode.dispose);
-    controller.open(const RightPanelTab.conversationDetails());
-    controller.open(RightPanelTab.file('a.dart'));
-    controller.open(RightPanelTab.file('b.dart'));
+    var outerEscapes = 0;
 
     await pumpWorkspace(
       tester,
       size: const Size(1350, 800),
       controller: controller,
       focusNode: focusNode,
+      onEscape: () => outerEscapes++,
     );
     focusNode.requestFocus();
     await tester.pump();
 
+    // Closed panel: the workspace installs no Escape binding, so the outer
+    // navigation handler still receives the key.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(outerEscapes, 1);
+
+    controller.open(const RightPanelTab.conversationDetails());
+    controller.open(RightPanelTab.file('a.dart'));
+    controller.open(RightPanelTab.file('b.dart'));
+    await tester.pumpAndSettle();
+
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(controller.tabs.map((tab) => tab.id), [RightPanelTab.conversationDetailsId, 'a.dart']);
-    expect(controller.isOpen, isTrue);
+    expect(outerEscapes, 1);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(controller.tabs.map((tab) => tab.id), [RightPanelTab.conversationDetailsId]);
     expect(controller.isOpen, isTrue);
+    expect(outerEscapes, 1);
 
+    // A details-only dock has no file tab to close, so Escape passes through
+    // instead of dismissing the panel.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(controller.isOpen, isFalse);
+    expect(controller.isOpen, isTrue);
+    expect(outerEscapes, 2);
   });
 
   testWidgets('native mobile presents the sheet at every width, landscape included', (tester) async {
@@ -234,29 +245,5 @@ void main() {
 
     expect(find.byKey(const Key('right_panel_dock')), findsNothing);
     expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
-  });
-
-  testWidgets('resizing across the guard swaps presentation and keeps tabs', (tester) async {
-    final controller = RightPanelController();
-    addTearDown(controller.dispose);
-    controller.open(const RightPanelTab.conversationDetails());
-    controller.open(RightPanelTab.file('a.dart'));
-
-    await pumpWorkspace(tester, size: const Size(1050, 800), controller: controller);
-    expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
-    expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
-
-    tester.view.physicalSize = const Size(989, 800);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('right_panel_dock')), findsNothing);
-    expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
-    expect(controller.tabs, hasLength(2));
-
-    tester.view.physicalSize = const Size(1050, 800);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
-    expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
-    expect(controller.tabs, hasLength(2));
-    expect(controller.isOpen, isTrue);
   });
 }

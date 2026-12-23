@@ -9,30 +9,23 @@ typedef RightPanelTabBuilder = Widget Function(BuildContext context, RightPanelT
 /// because the tab model itself holds no display text.
 typedef RightPanelTabLabel = String Function(BuildContext context, RightPanelTab tab);
 
-class _RightPanelTabRegistration {
-  final RightPanelTabBuilder builder;
-  final RightPanelTabLabel label;
-
-  const _RightPanelTabRegistration({required this.builder, required this.label});
-}
+/// The body and label one tab kind renders with.
+typedef RightPanelTabRegistration = ({RightPanelTabBuilder builder, RightPanelTabLabel label});
 
 /// Maps a tab kind to its body and label.
 ///
 /// The host and the sheet render whatever is registered, so a later plan adds
 /// a tab kind without touching either presentation.
 class RightPanelTabRegistry {
-  final Map<RightPanelTabKind, _RightPanelTabRegistration> _registrations =
-      <RightPanelTabKind, _RightPanelTabRegistration>{};
+  final Map<RightPanelTabKind, RightPanelTabRegistration> _registrations = <RightPanelTabKind, RightPanelTabRegistration>{};
 
   void register(
     RightPanelTabKind kind, {
     required RightPanelTabBuilder builder,
     required RightPanelTabLabel label,
   }) {
-    _registrations[kind] = _RightPanelTabRegistration(builder: builder, label: label);
+    _registrations[kind] = (builder: builder, label: label);
   }
-
-  bool isRegistered(RightPanelTabKind kind) => _registrations.containsKey(kind);
 
   String labelFor(BuildContext context, RightPanelTab tab) => _registrations[tab.kind]?.label(context, tab) ?? tab.id;
 

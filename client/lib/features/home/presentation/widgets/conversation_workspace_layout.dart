@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:provider/provider.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -9,6 +11,8 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/session_sidebar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/home/data/sidebar_preferences.dart';
@@ -18,6 +22,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_regis
 import 'package:sanad_client/features/right_panel/presentation/right_panel_widths.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -27,6 +32,11 @@ import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 class ConversationWorkspaceLayout extends StatefulWidget {
   final Widget child;
   final bool showChrome;
+
+  /// Whether this layout owns the pinned sidebar and its chrome. At narrow
+  /// widths Home keeps the drawer instead, so the layout only provides the
+  /// conversation and the right panel.
+  final bool showSidebar;
   final SidebarPreferences? sidebarPreferences;
 
   /// Right panel state shared with the app bar action and the sheet. When
@@ -38,6 +48,7 @@ class ConversationWorkspaceLayout extends StatefulWidget {
     super.key,
     required this.child,
     this.showChrome = true,
+    this.showSidebar = true,
     this.sidebarPreferences,
     this.rightPanelController,
     this.rightPanelTabRegistry,
@@ -107,17 +118,25 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
   double? _dockWidthFor(double maxWidth) {
     final controller = widget.rightPanelController;
     if (controller == null || !controller.isOpen) return null;
-    if (AppPlatform.isMobile) return null;
+    if (AppPlatform.isMobile || !widget.showSidebar) return null;
     final pinnedWidth = _isPinned ? _sidebarWidth + _resizeHandleWidth : 0.0;
     return RightPanelWidths.dockWidth(maxWidth - pinnedWidth);
   }
 
-  /// Escape closes one level of the panel and never touches global
-  /// navigation: the active file tab first, otherwise the panel itself.
-  void _handleEscape() {
-    final controller = widget.rightPanelController;
-    if (controller == null || !controller.isOpen) return;
-    if (!controller.closeActiveFileTab()) controller.dismiss();
+  /// Re-provides the conversation scope inside the sheet route, which is a
+  /// sibling of this subtree rather than a descendant of it.
+  Widget _scopeSheetContent(BuildContext context, Widget child) {
+    final sessionCubit = context.read<SessionCubit?>();
+    final deviceCubit = context.read<DeviceCubit?>();
+    final messagesCubit = context.read<SessionMessagesCubit?>();
+    return MultiProvider(
+      providers: [
+        if (sessionCubit != null) BlocProvider<SessionCubit>.value(value: sessionCubit),
+        if (deviceCubit != null) BlocProvider<DeviceCubit>.value(value: deviceCubit),
+        if (messagesCubit != null) BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+      ],
+      child: child,
+    );
   }
 
   void togglePin() {
@@ -345,20 +364,17 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
       historyController: historyController,
       onToggleSidebar: togglePin,
       onNavigate: (destination) => navigate(destination, 'shortcut'),
-      child: CallbackShortcuts(
-        bindings: <ShortcutActivator, VoidCallback>{
-          const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
-        },
-        child: Stack(
-          children: [
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final dockWidth = _dockWidthFor(constraints.maxWidth);
-                final row = Row(
-                  // A Row inside an RTL Directionality lays out its children from
-                  // the right edge automatically, so the same child order works
-                  // for both directions and keeps the conversation space reserved.
-                  children: [
+      child: Stack(
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final dockWidth = _dockWidthFor(constraints.maxWidth);
+              final row = Row(
+                // A Row inside an RTL Directionality lays out its children from
+                // the right edge automatically, so the same child order works
+                // for both directions and keeps the conversation space reserved.
+                children: [
+                  if (widget.showSidebar) ...[
                     permanentSidebar,
                     Transform.translate(
                       offset: Offset(
@@ -367,29 +383,45 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                       ),
                       child: resizeHandle,
                     ),
-                    Expanded(child: widget.child),
-                    if (dockWidth != null)
-                      RightPanelHost(
-                        width: dockWidth,
-                        controller: widget.rightPanelController!,
-                        registry: widget.rightPanelTabRegistry!,
-                      ),
                   ],
-                );
-                final controller = widget.rightPanelController;
-                if (controller == null) return row;
-                // The sheet presentation lives over the same Row, so crossing
-                // the guard swaps only the presentation and never remounts the
-                // conversation subtree.
-                return RightPanelSheetHost(
-                  controller: controller,
-                  registry: widget.rightPanelTabRegistry!,
-                  enabled: dockWidth == null,
-                  child: row,
-                );
-              },
-            ),
-          if (!_isPinned)
+                  Expanded(child: widget.child),
+                  if (dockWidth != null)
+                    RightPanelHost(
+                      width: dockWidth,
+                      controller: widget.rightPanelController!,
+                      registry: widget.rightPanelTabRegistry!,
+                    ),
+                ],
+              );
+              final controller = widget.rightPanelController;
+              if (controller == null) return row;
+              // Escape is scoped to the presentation that is actually open:
+              // a docked file tab closes, and everything else (a details-only
+              // dock, the closed panel) leaves the key to navigation. The
+              // sheet owns its own Escape and dismisses itself.
+              final closeDockedFileTab = dockWidth != null && controller.canCloseActiveFileTab
+                  ? controller.closeActiveFileTab
+                  : null;
+              // The sheet presentation lives over the same Row, so crossing
+              // the guard swaps only the presentation and never remounts the
+              // conversation subtree.
+              return RightPanelSheetHost(
+                controller: controller,
+                registry: widget.rightPanelTabRegistry!,
+                enabled: dockWidth == null,
+                sheetScope: _scopeSheetContent,
+                child: closeDockedFileTab == null
+                    ? row
+                    : CallbackShortcuts(
+                        bindings: <ShortcutActivator, VoidCallback>{
+                          const SingleActivator(LogicalKeyboardKey.escape): closeDockedFileTab,
+                        },
+                        child: row,
+                      ),
+              );
+            },
+          ),
+          if (widget.showSidebar && !_isPinned)
             // Hover trigger area on the edge (16 pixels)
             Positioned(
               left: isRtl ? null : 0,
@@ -402,54 +434,55 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                 onEnter: (_) => setHovered(true),
               ),
             ),
-          // Animated unified sidebar (always present in the Stack, slides/blurs based on state)
-          AnimatedPositioned(
-            duration: duration,
-            curve: Curves.easeInOut,
-            left: isRtl ? null : (_isPinned ? 0 : (_isHovered ? 0 : -_sidebarWidth - 10)),
-            right: isRtl ? (_isPinned ? 0 : (_isHovered ? 0 : -_sidebarWidth - 10)) : null,
-            top: 0,
-            bottom: 0,
-            width: _sidebarWidth,
-            child: MouseRegion(
-              onExit: (_) => setHovered(false),
-              child: Container(
-                margin: isMacOS ? const EdgeInsets.all(8) : EdgeInsets.zero,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: GlassBackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface.withValues(alpha: 0.25),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.25)),
-                      ),
-                      child: SessionSidebar(
-                        width: _sidebarWidth - (isMacOS ? 16 : 0),
-                        showChrome: widget.showChrome,
+          // Animated unified sidebar (slides/blurs based on state)
+          if (widget.showSidebar)
+            AnimatedPositioned(
+              duration: duration,
+              curve: Curves.easeInOut,
+              left: isRtl ? null : (_isPinned ? 0 : (_isHovered ? 0 : -_sidebarWidth - 10)),
+              right: isRtl ? (_isPinned ? 0 : (_isHovered ? 0 : -_sidebarWidth - 10)) : null,
+              top: 0,
+              bottom: 0,
+              width: _sidebarWidth,
+              child: MouseRegion(
+                onExit: (_) => setHovered(false),
+                child: Container(
+                  margin: isMacOS ? const EdgeInsets.all(8) : EdgeInsets.zero,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: GlassBackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface.withValues(alpha: 0.25),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.25)),
+                        ),
+                        child: SessionSidebar(
+                          width: _sidebarWidth - (isMacOS ? 16 : 0),
+                          showChrome: widget.showChrome,
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          Positioned(
-            left: isRtl ? null : 0,
-            right: isRtl ? 0 : null,
-            top: 0,
-            width: isMacOS ? 300 : 240,
-            child: MouseRegion(
-              onEnter: (_) => setHovered(true),
-              child: Directionality(
-                textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
-                child: buildButtonRow(),
+          if (widget.showSidebar)
+            Positioned(
+              left: isRtl ? null : 0,
+              right: isRtl ? 0 : null,
+              top: 0,
+              width: isMacOS ? 300 : 240,
+              child: MouseRegion(
+                onEnter: (_) => setHovered(true),
+                child: Directionality(
+                  textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+                  child: buildButtonRow(),
+                ),
               ),
             ),
-          ),
-          ],
-        ),
+        ],
       ),
     );
   }

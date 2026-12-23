@@ -11,19 +11,12 @@ class RightPanelController extends ChangeNotifier {
   final List<RightPanelTab> _tabs = <RightPanelTab>[];
   String _deviceId = '';
   String _sessionId = '';
-  String? _activeTabId;
+  RightPanelTab? _activeTab;
   bool _isOpen = false;
 
   List<RightPanelTab> get tabs => List<RightPanelTab>.unmodifiable(_tabs);
 
-  String? get activeTabId => _activeTabId;
-
-  RightPanelTab? get activeTab {
-    for (final tab in _tabs) {
-      if (tab.id == _activeTabId) return tab;
-    }
-    return null;
-  }
+  RightPanelTab? get activeTab => _activeTab;
 
   /// Whether the panel is presented; a dismissed panel keeps its tabs.
   bool get isOpen => _isOpen;
@@ -41,43 +34,38 @@ class RightPanelController extends ChangeNotifier {
     _deviceId = device;
     _sessionId = session;
     _tabs.clear();
-    _activeTabId = null;
+    _activeTab = null;
     _isOpen = false;
     return true;
   }
 
   /// Opens [tab] and activates it; an already open tab is only activated.
   void open(RightPanelTab tab) {
-    final index = _tabs.indexOf(tab);
-    if (index >= 0) {
-      _activeTabId = _tabs[index].id;
-    } else {
-      _tabs.add(tab);
-      _activeTabId = tab.id;
-    }
+    if (!_tabs.contains(tab)) _tabs.add(tab);
+    _activeTab = tab;
     _isOpen = true;
     notifyListeners();
   }
 
-  void activate(String id) {
-    if (_activeTabId == id || !_tabs.any((tab) => tab.id == id)) return;
-    _activeTabId = id;
+  void activate(RightPanelTab tab) {
+    if (_activeTab == tab || !_tabs.contains(tab)) return;
+    _activeTab = tab;
     notifyListeners();
   }
 
   /// Closes one tab. Closing the last tab closes the panel; closing the active
   /// tab activates its neighbour so the panel is never left without a body.
-  void close(String id) {
-    final index = _tabs.indexWhere((tab) => tab.id == id);
+  void close(RightPanelTab tab) {
+    final index = _tabs.indexOf(tab);
     if (index < 0) return;
-    final wasActive = _activeTabId == id;
+    final wasActive = _activeTab == tab;
     _tabs.removeAt(index);
     if (wasActive) {
       if (_tabs.isEmpty) {
-        _activeTabId = null;
+        _activeTab = null;
         _isOpen = false;
       } else {
-        _activeTabId = _tabs[index < _tabs.length ? index : _tabs.length - 1].id;
+        _activeTab = _tabs[index < _tabs.length ? index : _tabs.length - 1];
       }
     }
     notifyListeners();
@@ -100,7 +88,7 @@ class RightPanelController extends ChangeNotifier {
   bool closeActiveFileTab() {
     final active = activeTab;
     if (active == null || active.kind != RightPanelTabKind.file) return false;
-    close(active.id);
+    close(active);
     return true;
   }
 }

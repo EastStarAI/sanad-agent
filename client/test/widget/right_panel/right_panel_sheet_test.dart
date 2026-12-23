@@ -19,9 +19,10 @@ void main() {
     required RightPanelController controller,
     bool enabled = true,
     Locale locale = const Locale('en'),
+    Size size = const Size(390, 844),
   }) async {
     tester.view.devicePixelRatio = 1.0;
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
@@ -147,6 +148,29 @@ void main() {
     expect(sheetRect.bottom, 844 - 300);
   });
 
+  testWidgets('scrolls instead of overflowing when the keyboard leaves little height', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    controller.open(RightPanelTab.file('a.dart'));
+
+    // Landscape phone: 390 high with a 300 px keyboard inset leaves 90 px,
+    // less than the fixed handle, header and strip together.
+    await pumpSheetHost(tester, controller: controller, size: const Size(844, 390));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final closeSize = tester.getSize(find.byKey(const Key('right_panel_sheet_close_btn')));
+    expect(closeSize.width, greaterThanOrEqualTo(48));
+    expect(closeSize.height, greaterThanOrEqualTo(48));
+
+    // The content stays reachable by scrolling, so the body is never lost.
+    await tester.drag(find.byKey(const Key('right_panel_sheet')), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(find.text('file body a.dart'), findsOneWidget);
+  });
+
   testWidgets('keeps 48 px touch targets', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
@@ -182,7 +206,7 @@ void main() {
     expect(activeRect.right, lessThanOrEqualTo(stripRect.right + 1));
   });
 
-  testWidgets('Escape closes one level only: the file tab, then the sheet', (tester) async {
+  testWidgets('Escape dismisses the sheet and never closes a file tab', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
     controller.open(const RightPanelTab.conversationDetails());
@@ -192,11 +216,12 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
-    expect(controller.tabs.map((tab) => tab.id), [RightPanelTab.conversationDetailsId]);
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
+    expect(controller.isOpen, isFalse);
+    expect(
+      controller.tabs.map((tab) => tab.id),
+      [RightPanelTab.conversationDetailsId, 'a.dart'],
+      reason: 'Escape dismisses the sheet, it never closes a tab',
+    );
   });
 }

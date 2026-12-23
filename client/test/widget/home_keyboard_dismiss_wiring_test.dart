@@ -8,11 +8,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:interactive_keyboard_dismiss/interactive_keyboard_dismiss.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
+import 'package:sanad_client/features/auth/domain/auth_repository.dart';
+import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_media_loader_resolver.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
@@ -62,6 +70,7 @@ void main() {
   late ProviderUsageCubit providerUsage;
   late _FakeProviderClient providerClient;
   late List<MethodCall> channelCalls;
+  late AuthCubit authCubit;
 
   setUp(() async {
     await getIt.reset(dispose: false);
@@ -128,6 +137,7 @@ void main() {
       ..registerSingleton<ConversationMediaLoaderResolver>(
         ConversationMediaLoaderResolver(cloudSocketService: socket, hardwareId: _device.id),
       );
+    authCubit = AuthCubit(authRepository: _FakeAuthRepository());
     providerUsage = ProviderUsageCubit(localDeviceId: _device.id, client: providerClient);
     getIt.registerSingleton<ProviderUsageCubit>(providerUsage);
   });
@@ -142,6 +152,7 @@ void main() {
     AppPlatform.overrideIsMobile = null;
     await getIt.reset(dispose: false);
     await providerUsage.close();
+    await authCubit.close();
     await capabilitiesCubit.close();
     await voiceCubit.close();
     await gatewayCubit.close();
@@ -159,6 +170,7 @@ void main() {
       providers: [RepositoryProvider<SanadSocketService>.value(value: socket)],
       child: MultiBlocProvider(
         providers: [
+          BlocProvider<AuthCubit>.value(value: authCubit),
           BlocProvider<DeviceCubit>.value(value: deviceCubit),
           BlocProvider<DeviceCapabilitiesCubit>.value(value: capabilitiesCubit),
           BlocProvider<VoiceStreamCubit>.value(value: voiceCubit),
@@ -182,8 +194,9 @@ void main() {
     WidgetTester tester, {
     Widget? deviceContent,
     bool keyboardVisible = false,
+    Size size = const Size(390, 844),
   }) async {
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     tester.view.viewInsets = keyboardVisible ? const FakeViewPadding(bottom: 300) : FakeViewPadding.zero;
     addTearDown(tester.view.reset);
@@ -317,7 +330,9 @@ void main() {
           home: HomeShellScaffold(
             showMenuButton: true,
             drawer: const Drawer(child: SizedBox()),
-            body: Center(child: TextField(key: const Key('composer_field'), focusNode: focusNode)),
+            body: Center(
+              child: TextField(key: const Key('composer_field'), focusNode: focusNode),
+            ),
           ),
         ),
       );
@@ -356,6 +371,122 @@ void main() {
     });
   });
 
+  group('right panel presentation ownership', () {
+    void seedSession() {
+      conversationRepository.seedSessions(_device, [
+        Session(
+          id: 'session-a',
+          deviceId: _device.id,
+          title: 'Session A',
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 2),
+        ),
+      ]);
+    }
+
+    testWidgets('one owner survives 899/900/901 and a dismissed sheet', (tester) async {
+      AppPlatform.overrideIsDesktop = true;
+      AppPlatform.overrideIsMobile = false;
+      HomeKeyboardDismissWiring.debugIsIOSOverride = false;
+      seedSession();
+      await pumpHome(tester, size: const Size(899, 800));
+      await tester.pumpAndSettle();
+
+      final conversation = tester.element(find.byType(MarkdownRenderScope));
+      expect(find.byType(RightPanelSheetHost), findsOneWidget);
+
+      // Open the sheet at narrow width and dismiss it: crossing the boundary
+      // afterwards must not reopen it or hand it to a second owner.
+      await tester.tap(find.byKey(const Key('right_panel_open_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('right_panel_sheet_close_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
+
+      for (final width in <double>[900, 901, 899]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpAndSettle();
+        expect(
+          identical(tester.element(find.byType(MarkdownRenderScope)), conversation),
+          isTrue,
+          reason: 'width $width remounted the conversation',
+        );
+        expect(find.byType(RightPanelSheetHost), findsOneWidget, reason: 'one presentation owner at $width');
+        expect(
+          find.byKey(const Key('right_panel_sheet')),
+          findsNothing,
+          reason: 'a dismissed sheet stays dismissed at $width',
+        );
+      }
+    });
+
+    testWidgets('native sheet-to-sheet rotation keeps one owner and one conversation', (tester) async {
+      seedSession();
+      await pumpHome(tester, size: const Size(899, 800));
+      await tester.pumpAndSettle();
+      final conversation = tester.element(find.byType(MarkdownRenderScope));
+
+      await tester.tap(find.byKey(const Key('right_panel_open_btn')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
+
+      for (final width in <double>[900, 901, 899]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpAndSettle();
+        expect(
+          identical(tester.element(find.byType(MarkdownRenderScope)), conversation),
+          isTrue,
+          reason: 'width $width remounted the conversation',
+        );
+        expect(find.byType(RightPanelSheetHost), findsOneWidget, reason: 'one owner at $width');
+        expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget, reason: 'the sheet stays at $width');
+        expect(find.byKey(const Key('right_panel_dock')), findsNothing, reason: 'native mobile never docks at $width');
+      }
+    });
+
+    testWidgets('a text-only emission does not rebuild the open details panel', (tester) async {
+      AppPlatform.overrideIsDesktop = true;
+      AppPlatform.overrideIsMobile = false;
+      HomeKeyboardDismissWiring.debugIsIOSOverride = false;
+      seedSession();
+      await pumpHome(tester, size: const Size(1350, 800));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('right_panel_open_btn')));
+      // The app bar sits in a DragToMoveArea whose double-tap recognizer holds
+      // a single tap until its timeout, exactly as in the running app.
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
+
+      final panel = find.byType(ConversationDetailsConnector);
+      expect(panel, findsOneWidget);
+      final messagesCubit = BlocProvider.of<SessionMessagesCubit>(tester.element(panel));
+      expect(tester.element(panel).dirty, isFalse);
+
+      // A streamed text delta arrives from the repository like a socket event.
+      conversationRepository.setMessages(_device, [
+        CanonicalEvent(id: 'text-1', kind: EventKind.finalAnswer, timestamp: DateTime(2026, 1, 1), text: 'streamed'),
+      ]);
+      await tester.idle();
+
+      expect(messagesCubit.state.messages, hasLength(1), reason: 'the emission reached the messages cubit');
+      expect(
+        tester.element(panel).dirty,
+        isFalse,
+        reason: 'text-only emissions must not rebuild the details panel',
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
+
+class _FakeAuthRepository implements IAuthRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _InertDeviceClient implements DeviceClient {
