@@ -142,6 +142,29 @@ void main() {
     expect(offlineCloud.capturedCommands, isEmpty);
     expect(offlineLocal.capturedCommands, isEmpty);
   });
+
+  test('throws a typed timeout DeviceCommandException on command timeout', () async {
+    final future = client.request(
+      device: DeviceConfig(
+        id: 'local-device',
+        name: 'This device',
+        hardwareId: 'this-hardware',
+        isOnline: true,
+      ),
+      command: 'inspect_mcp_server',
+      expectedEvent: 'mcp_server_inspected',
+      timeout: const Duration(milliseconds: 5),
+    );
+
+    await expectLater(
+      future,
+      throwsA(
+        isA<DeviceCommandException>()
+            .having((error) => error.code, 'code', 'timeout')
+            .having((error) => error.command, 'command', 'inspect_mcp_server'),
+      ),
+    );
+  });
 }
 
 class _OfflineSocket extends FakeSanadSocketService {

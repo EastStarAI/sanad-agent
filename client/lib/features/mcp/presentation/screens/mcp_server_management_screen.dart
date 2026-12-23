@@ -9,9 +9,11 @@ import 'package:provider/provider.dart';
 
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/mcp_advanced_json_dialog.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/mcp_server_card.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -128,7 +130,14 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       _clearConnections();
       _inspectExpandedServers();
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -236,7 +245,8 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
           } else {
             _activeConnections.remove(config.id);
             _serverTools.remove(config.id);
-            _connectionErrors[config.id] = result.error ?? 'Unknown connection error';
+            _connectionErrors[config.id] = AppLocalizations.of(context)!
+                .inspectionFailureMessage(result.errorCode);
           }
           _isConnecting[config.id] = false;
         });
@@ -244,7 +254,10 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     } catch (e) {
       if (mounted && cycle == _connectionRefreshCycle) {
         setState(() {
-          _connectionErrors[config.id] = e.toString();
+          _connectionErrors[config.id] = AppLocalizations.of(context)!
+              .inspectionFailureMessage(
+                e is DeviceCommandException ? e.code : null,
+              );
           _isConnecting[config.id] = false;
         });
       }
@@ -368,7 +381,12 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     } catch (error) {
       await _loadData();
       if (mounted) {
-        ToastUtils.showError(context, error.toString());
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _mutating = false);
@@ -405,7 +423,14 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         );
       }
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     }
   }
 
@@ -436,7 +461,14 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         await _loadData();
       }
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     }
   }
 
@@ -511,18 +543,15 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     return switch (source) {
       _McpConfigSource.global => {
         'device': _targetDevice,
-        'scopeLabel': 'Device',
         'scope': McpConfigScope.global,
       },
       _McpConfigSource.workspace => {
         'device': _targetDevice,
-        'scopeLabel': _workspaceName ?? 'Workspace',
         'workspaceId': _workspaceId,
         'scope': McpConfigScope.workspace,
       },
       _McpConfigSource.effective => {
         'device': _targetDevice,
-        'scopeLabel': 'Device',
         'scope': McpConfigScope.global,
       },
     };
@@ -757,7 +786,9 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
           _connectionErrors.containsKey(server.id),
       tools: _serverTools[server.id] ?? const <McpRuntimeTool>[],
       isExpanded: isExpanded,
-      originLabel: _source == _McpConfigSource.effective ? _originLabel(server) : null,
+      originLabel: _source == _McpConfigSource.effective
+          ? _originLabel(context, server)
+          : null,
       showEdit: _source != _McpConfigSource.effective || _effectiveOrigins.containsKey(server.name),
       canEditCurrentSource: _canEditCurrentSource,
       canTestOrEdit: _deviceOnline && !_mutating,
@@ -785,11 +816,12 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     );
   }
 
-  String _originLabel(McpServerConfig server) {
+  String _originLabel(BuildContext context, McpServerConfig server) {
+    final l10n = AppLocalizations.of(context)!;
     return switch (_effectiveOrigins[server.name]) {
-      _McpConfigSource.workspace => 'Workspace',
-      _McpConfigSource.global => 'Device',
-      _ => 'Unknown',
+      _McpConfigSource.workspace => l10n.workspaceLabel,
+      _McpConfigSource.global => l10n.mcpScopeDevice,
+      _ => l10n.mcpUnknown,
     };
   }
 

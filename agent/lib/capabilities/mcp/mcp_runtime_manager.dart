@@ -19,6 +19,7 @@ import '../registry/tool_group_store.dart';
 import '../tools/base_tool.dart';
 import 'mcp_call_timeout.dart';
 import 'mcp_elicitation.dart';
+import 'mcp_oauth_refresh_owner.dart';
 import 'mcp_oauth_service.dart';
 import 'mcp_runtime_support.dart';
 import 'mcp_tool_specs_listing.dart';
@@ -109,7 +110,10 @@ class McpRuntimeManager {
   final ToolGroupStore _toolGroupStore;
   final Duration _eraProbeTimeout;
   final Duration _toolCallTimeout;
-  final Map<String, DateTime> _refreshedOAuthExpiry = {};
+  late final McpOAuthRefreshOwner _oauthRefresh = McpOAuthRefreshOwner(
+    settingsStore: _settingsStore,
+    oauthService: _oauthService,
+  );
   static final Logger _logger = Logger('McpRuntimeManager');
 
   // Only one tool call per server runs at a time, so a server-initiated
@@ -457,7 +461,8 @@ class McpRuntimeManager {
     String? workspacePath,
   }) async {
     // Inspection always uses a fresh connection and may receive ephemeral
-    // credentials that must never be persisted merely to test a draft.
+    // credentials that must never be persisted merely to test a draft; a
+    // stored sign-in it carries still renews through the one refresh owner.
     try {
       final result = await connectToClient(
         serverConfig,
@@ -577,7 +582,7 @@ class McpRuntimeManager {
       await _closeConnection(serverName);
     }
     _toolSpecsListing.clear();
-    _refreshedOAuthExpiry.clear();
+    _oauthRefresh.clear();
     if (_ownsOAuthService) {
       await _oauthService.dispose();
     }
@@ -678,7 +683,10 @@ class McpRuntimeManager {
       );
     }
 
-    final headers = resolvedHeaders ?? await _resolvedHeaders(config);
+    final headers = await _oauthRefresh.resolveHeaders(
+      config,
+      suppliedHeaders: resolvedHeaders,
+    );
     final candidates = config.transport == McpTransportType.auto
         ? const [McpTransportType.streamableHttp, McpTransportType.sse]
         : [config.transport];
@@ -922,39 +930,6 @@ class McpRuntimeManager {
         await result;
       }
     } catch (_) {}
-  }
-
-  Future<Map<String, String>> _resolvedHeaders(McpServerConfig config) async {
-    final headers = _settingsStore.resolveHeaders(config);
-    if (config.authType != McpAuthType.oauth) return headers;
-    // A sign-in saved for another address is not renewed for this one.
-    if (!config.oauthSignInMatchesServer) return headers;
-    final persistedExpiry = config.tokenExpiry;
-    final refreshedExpiry = _refreshedOAuthExpiry[config.name];
-    final expiresAt = refreshedExpiry ?? persistedExpiry;
-    if (expiresAt == null || expiresAt.isAfter(DateTime.now())) return headers;
-
-    final refreshToken = _settingsStore.resolveOAuthRefreshToken(config);
-    if (refreshToken == null) return headers;
-    final grant = await _oauthService.refresh(
-      config: config,
-      refreshToken: refreshToken,
-      clientSecret: _settingsStore.resolveOAuthClientSecret(config),
-    );
-    await _settingsStore.applySecretMutations(
-      config,
-      {
-        'oauth': {
-          'access_token': grant.accessToken,
-          if (grant.refreshToken != null) 'refresh_token': grant.refreshToken!,
-        },
-      },
-      reuseRefs: true,
-    );
-    _refreshedOAuthExpiry[config.name] = DateTime.now().add(
-      Duration(seconds: grant.expiresIn ?? 3600),
-    );
-    return {...headers, 'Authorization': 'Bearer ${grant.accessToken}'};
   }
 
   String _authStateForFailure(McpServerConfig config, Object? error) {

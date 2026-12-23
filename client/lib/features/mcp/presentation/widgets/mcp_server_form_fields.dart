@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
@@ -119,6 +120,7 @@ class McpServerFormFields extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         _field(
+          context,
           name,
           AppLocalizations.of(context)!.mcpServerName,
           key: const Key('mcp_form_name_input'),
@@ -129,6 +131,7 @@ class McpServerFormFields extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         _field(
+          context,
           description,
           AppLocalizations.of(context)!.mcpServerDescription,
           key: const Key('mcp_form_description_input'),
@@ -155,6 +158,7 @@ class McpServerFormFields extends StatelessWidget {
     ),
     const SizedBox(height: 12),
     _field(
+      context,
       url,
       AppLocalizations.of(context)!.mcpServerUrl,
       key: const Key('mcp_form_url_input'),
@@ -180,7 +184,14 @@ class McpServerFormFields extends StatelessWidget {
         McpTransportType.auto,
         McpTransportType.streamableHttp,
         McpTransportType.sse,
-      ].map((value) => DropdownMenuItem(value: value, child: Text(value.displayName))).toList(growable: false),
+      ]
+          .map(
+            (value) => DropdownMenuItem(
+              value: value,
+              child: Text(AppLocalizations.of(context)!.mcpTransportLabel(value)),
+            ),
+          )
+          .toList(growable: false),
       onChanged: (value) => onTransportChanged(value ?? McpTransportType.auto),
     ),
     const SizedBox(height: 24),
@@ -201,7 +212,14 @@ class McpServerFormFields extends StatelessWidget {
         border: const OutlineInputBorder(),
         prefixIcon: const Icon(Icons.security_outlined),
       ),
-      items: McpAuthType.values.map((value) => DropdownMenuItem(value: value, child: Text(value.displayName))).toList(),
+      items: McpAuthType.values
+          .map(
+            (value) => DropdownMenuItem(
+              value: value,
+              child: Text(AppLocalizations.of(context)!.mcpAuthTypeLabel(value)),
+            ),
+          )
+          .toList(),
       onChanged: (value) => onAuthTypeChanged(value ?? McpAuthType.none),
     ),
     if (authType == McpAuthType.bearer) ...[
@@ -213,6 +231,7 @@ class McpServerFormFields extends StatelessWidget {
           onRemove: onRemoveBearer,
         ),
       _field(
+        context,
         bearer,
         bearerConfigured
             ? AppLocalizations.of(context)!.mcpReplaceBearerToken
@@ -227,6 +246,7 @@ class McpServerFormFields extends StatelessWidget {
     if (authType == McpAuthType.oauth) ...[
       const SizedBox(height: 12),
       _field(
+        context,
         oauthClientId,
         AppLocalizations.of(context)!.mcpOAuthClientId,
         hint: AppLocalizations.of(context)!.mcpClientIdHint,
@@ -240,6 +260,7 @@ class McpServerFormFields extends StatelessWidget {
           onRemove: () {},
         ),
       _field(
+        context,
         oauthClientSecret,
         AppLocalizations.of(context)!.mcpReplaceClientSecret,
         hint: AppLocalizations.of(context)!.mcpEnterClientSecret,
@@ -280,6 +301,7 @@ class McpServerFormFields extends StatelessWidget {
     ),
     const SizedBox(height: 12),
     _field(
+      context,
       command,
       AppLocalizations.of(context)!.mcpCommand,
       key: const Key('mcp_form_command_input'),
@@ -321,8 +343,9 @@ class McpServerFormFields extends StatelessWidget {
           children: [
             Expanded(
               child: _field(
+                context,
                 entry.value,
-                'Argument ${entry.key + 1}',
+                AppLocalizations.of(context)!.mcpArgumentNumber(entry.key + 1),
                 hint: AppLocalizations.of(context)!.mcpArgsHint,
                 prefixIcon: const Icon(Icons.code_outlined),
                 isDense: true,
@@ -378,6 +401,7 @@ class McpServerFormFields extends StatelessWidget {
               final fields = [
                 Expanded(
                   child: _field(
+                    context,
                     row.key,
                     AppLocalizations.of(context)!.mcpKeyLabel,
                     hint: 'KEY_NAME',
@@ -389,6 +413,7 @@ class McpServerFormFields extends StatelessWidget {
                 const SizedBox(width: 8, height: 8),
                 Expanded(
                   child: _field(
+                    context,
                     row.value,
                     row.configured
                         ? AppLocalizations.of(context)!.mcpConfiguredEnterReplacement
@@ -450,6 +475,7 @@ class McpServerFormFields extends StatelessWidget {
   );
 
   Widget _field(
+    BuildContext context,
     TextEditingController controller,
     String label, {
     Key? key,
@@ -487,7 +513,13 @@ class McpServerFormFields extends StatelessWidget {
             )
           : suffixIcon,
     ),
-    validator: validator ?? (required ? (value) => value?.trim().isEmpty == true ? '$label is required' : null : null),
+    validator:
+        validator ??
+        (required
+            ? (value) => value?.trim().isEmpty == true
+                  ? AppLocalizations.of(context)!.mcpFieldRequired(label)
+                  : null
+            : null),
     onChanged: (_) => onFieldChanged(),
   );
 }

@@ -329,6 +329,24 @@
   "mcpCommandHint": "Specify the executable command to run locally.",
   "mcpArguments": "Arguments",
   "mcpAddArgument": "Add argument",
+  "mcpArgumentNumber": "Argument {number}",
+  "@mcpArgumentNumber": {
+    "description": "Label of one command-line argument row; number starts at 1",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpFieldRequired": "{field} is required",
+  "@mcpFieldRequired": {
+    "description": "Inline validation message when a required connector form field is empty; field is that field's own label",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
   "mcpRemove": "Remove",
   "mcpRemoveRow": "Remove row",
   "mcpEnvVariables": "Environment variables",
@@ -343,7 +361,22 @@
   "mcpConnection": "Connection",
   "mcpConnectionSucceeded": "Connection succeeded",
   "mcpConnectionFailed": "Connection failed",
+  "mcpServerTimedOut": "The server did not respond in time. Try again.",
   "mcpSignInUnusable": "This server's sign-in information can't be used. Sign in again or check the server address.",
+  "mcpAuthStateNotRequired": "Not required",
+  "mcpAuthStateApproved": "Approved",
+  "mcpAuthStateAuthorizationRequired": "Sign-in required",
+  "mcpAuthStateError": "Error",
+  "mcpAuthTypeNone": "None",
+  "mcpAuthTypeBearer": "Bearer token",
+  "mcpAuthTypeOAuth": "OAuth",
+  "mcpAuthTypeCustomHeaders": "Custom headers",
+  "mcpTransportStreamableHttp": "Streamable HTTP",
+  "mcpTransportSse": "SSE",
+  "mcpTransportStdio": "STDIO",
+  "mcpOAuthStatusPending": "Pending",
+  "mcpOAuthStatusCancelled": "Cancelled",
+  "mcpOAuthStatusExpired": "Expired",
   "mcpTestSuccessNote": "Test the server successfully before saving.",
   "mcpRiskNote": "Only enable tools and servers you trust.",
   "mcpRiskAck": "I understand this server can access data and perform actions.",
