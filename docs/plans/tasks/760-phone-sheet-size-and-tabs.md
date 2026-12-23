@@ -1,8 +1,8 @@
 ---
 title: "760: phone sheet size, compact tab row, and plus menu"
 status: "in_progress"
-current_gate: "G3"
-remaining_estimate: "live verification + pre-existing ratchet"
+current_gate: "G2 (r2)"
+remaining_estimate: "review round 1 repair + live verification"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 base_branch: "plan/308-right-panel"
@@ -139,7 +139,7 @@ shared with the dock, while repairing the four phone-test defects from
 - [x] `right_panel_controller.dart`: kept unchanged (already minimal; handles open/activate/close/dismiss/file-tab Back order).
 - [x] `right_panel_tab_strip.dart`: shared compact header row (`+`, scrollable strip, fixed close), visual chip height vs 48 px touch target, sibling select and close targets.
 - [x] `right_panel_host.dart`: 36 px single row via shared strip, no title.
-- [x] `right_panel_sheet.dart`: `DraggableScrollableSheet` with two fixed stops, compact handle, no title, no back chevron, keyboard inset and short-height clamp, `PopScope` Back order. Note: `OverscrollNotification` forwarding (zero custom `GestureDetector`s) handles downward drags at offset 0 inside controller-backed nested lists (`FilesTab`, `FileViewerTab`) because Flutter does not chain a separate `ScrollController` inside `SliverFillRemaining` to `DraggableScrollableSheet`'s controller.
+- [ ] `right_panel_sheet.dart`: `DraggableScrollableSheet` with two fixed stops, compact handle, no title, no back chevron, keyboard inset, `PopScope` Back order. **Reopened by review round 1:** `_handleBodyScroll` only forwarded `OverscrollNotification` (`overscroll < 0`), which iOS `BouncingScrollPhysics` never emits, and dragging up at 2/3 scrolled the inner list instead of expanding the sheet to full. Repair: pass `DraggableScrollableSheet`'s `scrollController` to the active tab's own main vertical scrollable via `PrimaryScrollController` and delete `_handleBodyScroll`.
 - [x] `home_screen.dart`: register `menu` metadata on `conversationDetails` and `files` (not `file`).
 - [x] Defect 6a fix: `client/lib/driver/interaction_extensions.dart` (`resolveScrollableForTarget` checks descendants before `Scrollable.maybeOf`).
 - [x] Defect 6b fix: `session_cubit.dart` (`_onSessionUpdated` updates selected session even when absent from list) and `conversation_details_connector.dart` (prefer matching non-placeholder session).
