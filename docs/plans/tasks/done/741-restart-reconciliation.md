@@ -1,8 +1,8 @@
 ---
 title: "252f: restart reconciliation per tool kind"
-status: "todo"
+status: "done"
 current_gate: "G4"
-remaining_estimate: "25%"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252cd"
@@ -62,12 +62,12 @@ After a daemon restart every background record settles honestly: process tasks a
 - [x] **Commit:** `fix(252f): deliver undelivered results once`.
 
 ### G4 - Verification and archive
-- [ ] Analyzer and focused files through `sanad-dev test`; archive.
-- [ ] **Commit:** `docs(252f): archive the task`.
+- [x] Analyzer and focused files through `sanad-dev test`; archive.
+- [x] **Commit:** `docs(252f): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] After a restart no background process survives.
-- [ ] A card pending before the restart is still answerable after it.
-- [ ] No result is delivered twice.
-- [ ] No process is adopted.
+- [x] After a restart no background process survives.
+- [x] A card pending before the restart is still answerable after it.
+- [x] No result is delivered twice.
+- [x] No process is adopted.
