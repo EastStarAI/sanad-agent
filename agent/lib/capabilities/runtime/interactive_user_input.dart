@@ -9,9 +9,13 @@ import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 /// The card ended without an answer: the call was stopped, or the
 /// `timeout_ms` the model gave elapsed.
 class InteractiveInputCancelled implements Exception {
-  const InteractiveInputCancelled(this.message);
+  const InteractiveInputCancelled(this.message, {this.timedOut = false});
 
   final String message;
+
+  /// Whether the call's task deadline ended the card. A stop or a close is a
+  /// plain cancellation instead.
+  final bool timedOut;
 
   @override
   String toString() => message;
@@ -118,7 +122,10 @@ class InteractiveUserInput {
         payload: payload,
       );
       if (decision['cancelled'] == true) {
-        throw const InteractiveInputCancelled(cancelledMessage);
+        throw InteractiveInputCancelled(
+          cancelledMessage,
+          timedOut: scope?.reason == RunCancellationReason.timeout,
+        );
       }
       return decision;
     } finally {
