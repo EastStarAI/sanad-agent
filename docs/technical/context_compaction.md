@@ -589,8 +589,8 @@ When `replaceMessages` structurally inserts, removes, or reorders rows at or bef
 
 1. Forked session with deterministic message-id mapping ⇒ remap range columns or copy boundaries with mapped ids.
 2. When mapping is not deterministic ⇒ new session starts with **no** inherited active boundary; canonical history copies without implying projection.
-3. The child row of each copied message is resolved by its persisted identity (`session_id` + `message_id`), never by the connection's last insert id: persisting a message also writes search-projection rows, so the last insert id belongs to a surface row (Task 748). A cloned boundary therefore keeps the message it anchored on, and history renders it before the answer that followed it in the parent.
-4. Children forked before that mapping was corrected may keep a cloned tail end one row late. History placement is display-only and the stored range is not rewritten, so no migration is applied.
+3. Each copied row gets its own fresh child `message_id`, even if legacy source rows have missing or repeated IDs. The child row is resolved by its persisted identity (`session_id` + `message_id`), never by the connection's last insert id: persisting a message can also insert search-projection rows (Task 748). A cloned boundary therefore keeps the message it anchored on, and history renders it before the answer that followed it in the parent.
+4. This fix does not rewrite existing children. The old mapping could misplace all four range endpoints, not just the history anchor. A wrong retained start can omit unsummarized messages or invalidate the projection; a wrong source end can change where the next compaction starts.
 
 Dart helper: `CompactionBoundaryValidity` in `agent/lib/evolution/models/compaction_operation_record.dart`.
 

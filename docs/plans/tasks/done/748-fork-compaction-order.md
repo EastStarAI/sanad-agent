@@ -32,10 +32,9 @@ the parent already shows.
   target is that next message, the boundary resolves to the last copied row,
   no post-boundary row is left, and history placement appends the compaction
   row at the end.
-- Already-forked children keep the stored `tail_end_message_id` they were given.
-  History placement is display-only and the model projection follows the stored
-  ranges, so this task adds no migration; those children can still show the
-  compaction row after the answer.
+- This patch does not migrate already-forked children. Their stored ranges can
+  affect model context and the input to a later compaction, not just history
+  placement. Repairing those stored ranges needs a separate recovery decision.
 - Scope: the fork row-id map and its regression coverage. History placement and
   the compaction schema are unchanged.
 

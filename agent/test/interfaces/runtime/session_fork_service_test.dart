@@ -137,6 +137,48 @@ void main() {
   });
 
   test(
+    'copies legacy rows with missing or repeated message IDs separately',
+    () {
+      final parentId = seedThreeTurns();
+      state.db.execute(
+        "UPDATE messages SET message_id = NULL, "
+        "data = json_set(data, '\$.metadata.message_id', 'legacy-shared') "
+        "WHERE session_id = ? AND message_id IN ('m-u1', 'm-a1')",
+        [parentId],
+      );
+      state.db.execute(
+        "UPDATE messages SET message_id = NULL, "
+        "data = json_remove(data, '\$.metadata.message_id') "
+        "WHERE session_id = ? AND message_id = 'm-tool-res'",
+        [parentId],
+      );
+
+      final result = fork.fork(
+        sourceSessionId: parentId,
+        requestId: 'fork-with-legacy-ids',
+        targetMessageId: 'm-a2',
+        targetTurnId: 'turn-2',
+      );
+
+      expect(result.outcome, SessionForkOutcome.accepted);
+      final copied = result.child!.messages;
+      expect(copied.map((message) => message.content), [
+        'one',
+        'first',
+        'two',
+        '',
+        'file contents',
+        'second final',
+      ]);
+      final ids = copied.map(
+        (message) => MessageHistoryIdentity.read(message).messageId,
+      );
+      expect(ids, everyElement(isNotEmpty));
+      expect(ids.toSet(), hasLength(copied.length));
+    },
+  );
+
+  test(
     'copies all terminal compaction events through the fork point and projects the latest summary',
     () {
       final parentId = seedThreeTurns();
