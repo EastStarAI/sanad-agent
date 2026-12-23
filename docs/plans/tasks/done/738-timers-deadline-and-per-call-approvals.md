@@ -65,8 +65,8 @@ call, not per session, with an approved call running exactly once.
 - [x] **Commit:** `feat(252e): let the agent choose background timers`.
 
 ### G2 - Move and end
-- [x] **Red:** T1 moves the call, a given `timeout_ms` ends it with `timedOut`, without it nothing ends the call, a completed call before T1 is unchanged, and a tool-side timeout and the task deadline never both fire.
-- [x] **Implement:** the timers on the task record.
+- [x] **Red:** T1 moves the call, a given `timeout_ms` ends it with `timedOut`, without it nothing ends the call, a completed call before T1 is unchanged, and a tool-side timeout and the task deadline never both fire. Evidence (round 2): a wall-clock step forward, a step back, and a step during an approval pause never move the deadline or the move; four injected-clock tests in `background_tool_timers_test.dart`.
+- [x] **Implement:** the timers on the task record. Each task keeps a monotonic budget (`Stopwatch`, stopped while it waits for an approval) and every timer is armed from it; `deadline_at` stays recorded information for the Client and the durable row.
 - [x] **Green:** the timer test file.
 - [x] **Commit:** `feat(252e): apply background deadlines`.
 
