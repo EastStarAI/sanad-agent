@@ -1,6 +1,5 @@
 import '../models/canonical_event.dart';
 import '../models/device_suspended_request.dart';
-import 'conversation_state.dart';
 import 'pending_suspended_request_registry.dart';
 
 /// Decides which waiting cards end, over one session's registry and timeline.
@@ -138,26 +137,21 @@ class PendingCardLifecycle {
   /// A clear-all never ends a card a live background task still owns: the
   /// Agent keeps waiting on it (its answer, its own cancel, or its deadline
   /// ends it), so a turn-terminal event or Stop cannot evict it. When
-  /// [resumeAwaitingTask] is true and [requestId] resolves an open card, its
-  /// `awaiting_user` background row on [conversation] moves back to `running`.
+  /// [resumeAwaitingRow] is given and [requestId] resolves an open card, that
+  /// callback moves the call's `awaiting_user` background row back to
+  /// `running`; without it no row transition is attempted.
   ({bool cleared, bool messagesChanged}) clearForSession(
     String sessionId, {
     String? requestId,
     required Iterable<CanonicalEvent> events,
-    ConversationState? conversation,
-    bool resumeAwaitingTask = false,
+    bool Function(String sessionId, String toolCallId)? resumeAwaitingRow,
   }) {
     if (requestId != null) {
-      final resolvedCallId = resumeAwaitingTask ? toolCallIdFor(sessionId, requestId) : null;
+      final resumeRow = resumeAwaitingRow;
+      final callId = resumeRow == null ? null : toolCallIdFor(sessionId, requestId);
       final cleared = _registry.remove(sessionId, requestId: requestId);
       final messagesChanged =
-          cleared &&
-          resolvedCallId != null &&
-          (conversation?.resumeAwaitingBackgroundRow(
-                sessionId: sessionId,
-                toolCallId: resolvedCallId,
-              ) ??
-              false);
+          cleared && callId != null && resumeRow != null && resumeRow(sessionId, callId);
       return (cleared: cleared, messagesChanged: messagesChanged);
     }
     final liveOwned = protectedIds(sessionId, events);

@@ -416,10 +416,7 @@ class ConversationState {
   /// Mirrors the Agent's `ToolBackgroundRegistry._resumeAfterApproval` so the
   /// Background tasks tab leaves "Waiting for you" live at the answer instead
   /// of staying stuck until reload or the terminal `background_result`.
-  bool resumeAwaitingBackgroundRow({
-    required String sessionId,
-    required String toolCallId,
-  }) {
+  bool resumeAwaitingBackgroundRow(String sessionId, String toolCallId) {
     final index = _events.indexWhere(
       (existing) =>
           existing.kind == EventKind.toolCall &&

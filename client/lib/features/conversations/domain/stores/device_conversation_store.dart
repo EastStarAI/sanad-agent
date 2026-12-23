@@ -749,8 +749,7 @@ class DeviceConversationStore {
       sessionId,
       requestId: requestId,
       events: _conversation.events,
-      conversation: _conversation,
-      resumeAwaitingTask: resumeAwaitingTask,
+      resumeAwaitingRow: resumeAwaitingTask ? _conversation.resumeAwaitingBackgroundRow : null,
     );
     if (!result.cleared) return;
     if (result.messagesChanged) _emitMessages();
