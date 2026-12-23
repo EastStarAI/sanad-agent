@@ -35,10 +35,18 @@ The registry is empty after a restart; the durable records are the only truth.
    - every other unfinished record is marked `interrupted`; a still-running
      command is first terminated from its stored fingerprint through
      `ProcessTreeController.terminatePersisted`, which refuses a reused PID.
-2. After recovery it hands the settled records to the delivery owner. A
-   record that is already terminal but undelivered is retried under the same
-   deterministic message id, so a crash between the append and the `delivered`
-   update produces one entry, not two.
+   - a record whose second entry is already in history is never delivered
+     again: the real row is kept as it is and the record is marked `delivered`
+     with that message id. The delivery owner would rewrite the row from a
+     synthetic text, so the entry that reached history before the crash is the
+     one the model keeps.
+2. After the gateway starts it hands the settled records to the delivery
+   owner. A record that is already terminal but undelivered is retried under
+   the same deterministic message id, so a crash between the append and the
+   `delivered` update produces one entry, not two. The delivery round and the
+   wake are started without being awaited: startup never waits for a provider.
+   A session whose existing entry was never processed (no later assistant
+   message) is woken once, and only while it is idle with no queued events.
 
 Nothing is adopted or reattached: no PID is revived, no command is re-run from
 a record, and no process is signalled without the fingerprint's start

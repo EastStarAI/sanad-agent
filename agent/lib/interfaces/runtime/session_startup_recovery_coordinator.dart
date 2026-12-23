@@ -129,7 +129,6 @@ class SessionStartupRecoveryCoordinator {
         });
       }
     }
-    await backgroundReconciler?.deliverSettled();
   }
 
   /// Gate F.1 fallback: when startup restore fails partway, do not leave

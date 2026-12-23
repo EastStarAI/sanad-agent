@@ -2,6 +2,8 @@
 /// honestly, and a second start never repeats a termination or an entry.
 library;
 
+import 'dart:async';
+
 import 'package:sanad_agent/capabilities/tools/system/process_tree_controller.dart';
 import 'package:sanad_agent/capabilities/tools/tool_execution_outcome.dart';
 import 'package:sanad_agent/core/models/message.dart';
@@ -15,7 +17,8 @@ import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:test/test.dart';
 
-/// The history writer, with the runner's `message_id` idempotency.
+/// The history writer, with the runner's `message_id` idempotency: an append
+/// for an id that already exists REPLACES that row.
 class _RecordingAppender implements MachineEntryAppender {
   final List<Message> rows = [];
 
@@ -33,8 +36,6 @@ class _RecordingAppender implements MachineEntryAppender {
   }
 }
 
-Future<T> _direct<T>(String sessionId, Future<T> Function() action) => action();
-
 void main() {
   const sessionId = 'session-252f';
   late AgentStateDatabase state;
@@ -44,7 +45,11 @@ void main() {
   late List<SuspendedCheckpoint> checkpoints;
   late Map<String, List<Message>> histories;
   late Set<int> failingPids;
+  late List<String> wakes;
   late bool wakeError;
+  late bool sessionBusy;
+  late bool queuedEvents;
+  late bool hangingDelivery;
   late BackgroundTaskRestartReconciler reconciler;
 
   setUp(() {
@@ -57,12 +62,19 @@ void main() {
     appender = _RecordingAppender();
     terminated = [];
     checkpoints = [];
-    histories = {};
+    // History is the same store the appender writes, as in the real runtime.
+    histories = {sessionId: appender.rows};
     failingPids = {};
+    wakes = [];
     wakeError = false;
+    sessionBusy = false;
+    queuedEvents = false;
+    hangingDelivery = false;
+    Future<T> serialize<T>(String session, Future<T> Function() action) =>
+        hangingDelivery ? Completer<T>().future : action();
     final delivery = BackgroundResultDeliveryService(
       repository: () => persisted.backgroundTasks,
-      serializeOperation: _direct,
+      serializeOperation: serialize,
       runnerFor: (_) => appender,
       activeRunnerFor: (_) => null,
       isSessionBusy: (_) => false,
@@ -80,6 +92,12 @@ void main() {
       activeWorkItemFor: (session) => persisted.findActiveWorkItem(session),
       listSuspendedCheckpoints: () async => checkpoints,
       historyFor: (session) => histories[session] ?? const [],
+      startWake: (session, wakeId) async {
+        if (wakeError) throw StateError('wake failed');
+        wakes.add('$session:$wakeId');
+      },
+      isSessionBusy: (_) => sessionBusy,
+      hasQueuedEvents: (_) => queuedEvents,
       terminate: (fingerprint) async {
         if (failingPids.contains(fingerprint.pid)) {
           throw StateError('termination failed');
@@ -131,6 +149,9 @@ void main() {
   Future<void> reconcile() async {
     await reconciler.settleAfterRestart();
     await reconciler.deliverSettled();
+    // The delivery round and the wake are deliberately not awaited by the
+    // reconciler; drain them here so the assertions observe their outcome.
+    await pumpEventQueue();
   }
 
   test('a running record with a fingerprint is terminated and gets one '
@@ -149,9 +170,29 @@ void main() {
     expect(entry.metadata?['message_id'], 'background:task-1');
     expect(entry.content, contains('Background task task-1 interrupted'));
     expect(entry.content, contains('interrupted by a restart'));
+    expect(entry.content, contains('Its process tree was terminated.'));
     final record = persisted.backgroundTasks.findTask('task-1')!;
     expect(record.status, BackgroundToolTaskStatus.delivered);
     expect(record.resultMessageId, 'background:task-1');
+  });
+
+  test('an unconfirmed cleanup is not reported as a termination', () async {
+    failingPids.add(4242);
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      processFingerprint: fingerprint(4242),
+    );
+
+    await reconcile();
+
+    final entry = appender.rows.single;
+    expect(entry.content, contains('could not be confirmed terminated'));
+    expect(entry.content, isNot(contains('was terminated')));
+    expect(
+      persisted.backgroundTasks.findTask('task-1')!.status,
+      BackgroundToolTaskStatus.delivered,
+    );
   });
 
   test('a second start is a no-op', () async {
@@ -279,18 +320,22 @@ void main() {
     expect(terminated, isEmpty);
   });
 
-  test('a crash after the append but before the delivered update delivers '
-      'once', () async {
+  test('a crash after the append but before the delivered update keeps the '
+      'real entry', () async {
     insertTask(
       'task-1',
       toolCallId: 'call-1',
       status: BackgroundToolTaskStatus.interrupted,
     );
-    // The entry of the crashed round is already in history.
+    const realEntry =
+        'Background task task-1 finished.\n'
+        'Tool: shell_execute\n'
+        'Output:\n'
+        'real output: 42 files changed';
     appender.rows.add(
       Message(
         role: MessageRole.user,
-        content: 'Background task task-1 interrupted by a restart.',
+        content: realEntry,
         metadata: const {'message_id': 'background:task-1'},
       ),
     );
@@ -298,9 +343,85 @@ void main() {
     await reconcile();
 
     expect(appender.rows, hasLength(1));
+    expect(
+      appender.rows.single.content,
+      realEntry,
+      reason: 'the delivered row is never rewritten with a synthetic text',
+    );
     final record = persisted.backgroundTasks.findTask('task-1')!;
     expect(record.status, BackgroundToolTaskStatus.delivered);
     expect(record.resultMessageId, 'background:task-1');
+  });
+
+  test('an existing entry that was never processed wakes the session once',
+      () async {
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      status: BackgroundToolTaskStatus.interrupted,
+    );
+    appender.rows.add(
+      Message(
+        role: MessageRole.user,
+        content: 'real output',
+        metadata: const {'message_id': 'background:task-1'},
+      ),
+    );
+
+    await reconcile();
+
+    expect(wakes, ['$sessionId:background-wake:task-1']);
+  });
+
+  test('an existing entry the model already saw does not wake', () async {
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      status: BackgroundToolTaskStatus.interrupted,
+    );
+    appender.rows
+      ..add(
+        Message(
+          role: MessageRole.user,
+          content: 'real output',
+          metadata: const {'message_id': 'background:task-1'},
+        ),
+      )
+      ..add(Message(role: MessageRole.assistant, content: 'Seen.'));
+
+    await reconcile();
+
+    expect(wakes, isEmpty);
+  });
+
+  test('a moved record whose entry already exists owes nothing', () async {
+    insertTask('task-1', toolCallId: 'call-1');
+    appender.rows.add(
+      Message(
+        role: MessageRole.user,
+        content: 'entry',
+        metadata: const {'message_id': 'background:task-1'},
+      ),
+    );
+
+    await reconcile();
+
+    expect(persisted.backgroundTasks.findTask('task-1'), isNull);
+    expect(appender.rows, hasLength(1));
+    expect(terminated, isEmpty);
+  });
+
+  test('a delivery round that never completes does not block startup',
+      () async {
+    hangingDelivery = true;
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      status: BackgroundToolTaskStatus.done,
+    );
+
+    await reconciler.settleAfterRestart();
+    await reconciler.deliverSettled().timeout(const Duration(seconds: 5));
   });
 
   test('a failing process cleanup still settles every record', () async {

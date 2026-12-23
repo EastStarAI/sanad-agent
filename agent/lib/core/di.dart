@@ -238,6 +238,12 @@ void setupDI() {
           ? getIt<SuspendedCheckpointStore>().listRecoverable()
           : Future<List<SuspendedCheckpoint>>.value(const []),
       historyFor: (sessionId) => getIt<SessionManager>().getMessages(sessionId),
+      startWake: (sessionId, wakeId) =>
+          getIt<SessionRunOrchestrator>().startBackgroundWake(sessionId, wakeId),
+      isSessionBusy: (sessionId) =>
+          getIt<SessionRunOrchestrator>().isSessionBusy(sessionId),
+      hasQueuedEvents: (sessionId) =>
+          getIt<SessionRunOrchestrator>().hasQueuedEvents(sessionId),
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(

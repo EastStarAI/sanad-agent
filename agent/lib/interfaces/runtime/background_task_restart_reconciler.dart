@@ -17,6 +17,10 @@ import 'background_result_delivery.dart';
 typedef ProcessTreeTerminator =
     Future<ToolProcessCleanupReport> Function(ProcessFingerprint fingerprint);
 
+/// Starts the machine continuation turn of an already delivered entry.
+typedef BackgroundWakeStarter =
+    Future<void> Function(String sessionId, String wakeId);
+
 /// Settles the durable background records left by a daemon that exited.
 ///
 /// The registry is empty on start, so the `background_tool_tasks` rows are the
@@ -30,7 +34,8 @@ typedef ProcessTreeTerminator =
 ///   before startup recovery inspects the work items.
 /// - [deliverSettled] hands the recovered outcomes to
 ///   [BackgroundResultDeliveryService] after recovery, so an entry never races
-///   the turn being restored.
+///   the turn being restored. It never waits for a delivery round or a model
+///   turn: startup must not depend on a provider.
 class BackgroundTaskRestartReconciler {
   static final Logger _logger = Logger('BackgroundTaskRestartReconciler');
 
@@ -40,8 +45,12 @@ class BackgroundTaskRestartReconciler {
   final SessionWorkItem? Function(String sessionId) _activeWorkItemFor;
   final Future<List<SuspendedCheckpoint>> Function() _listSuspendedCheckpoints;
   final List<Message> Function(String sessionId) _historyFor;
+  final BackgroundWakeStarter _startWake;
+  final bool Function(String sessionId) _isSessionBusy;
+  final bool Function(String sessionId) _hasQueuedEvents;
 
-  final List<BackgroundToolTaskRecord> _settled = [];
+  final List<_SettledRecord> _settled = [];
+  final List<BackgroundToolTaskRecord> _wakeNeeded = [];
   final Map<String, List<Message>> _history = {};
   Future<List<SuspendedCheckpoint>>? _checkpoints;
 
@@ -52,29 +61,54 @@ class BackgroundTaskRestartReconciler {
     required Future<List<SuspendedCheckpoint>> Function()
     listSuspendedCheckpoints,
     required List<Message> Function(String sessionId) historyFor,
+    required BackgroundWakeStarter startWake,
+    required bool Function(String sessionId) isSessionBusy,
+    required bool Function(String sessionId) hasQueuedEvents,
     ProcessTreeTerminator terminate = ProcessTreeController.terminatePersisted,
   }) : _repository = repository,
        _delivery = delivery,
        _activeWorkItemFor = activeWorkItemFor,
        _listSuspendedCheckpoints = listSuspendedCheckpoints,
        _historyFor = historyFor,
+       _startWake = startWake,
+       _isSessionBusy = isSessionBusy,
+       _hasQueuedEvents = hasQueuedEvents,
        _terminate = terminate;
 
   /// Settles every unsettled durable record.
   ///
-  /// Idempotent: a record that is already terminal is skipped, and a settled
-  /// entry is only ever delivered under its deterministic message id.
+  /// Idempotent: a record that is already terminal is skipped, an entry that is
+  /// already in history is only marked delivered (never rewritten), and a
+  /// second start terminates nothing and appends nothing.
   Future<void> settleAfterRestart() async {
     final repository = _repository();
     for (final record in repository.findUnsettledTasks()) {
       try {
+        // The second entry already reached history before the crash: the real
+        // row is the outcome, so keep it and close the record. The delivery
+        // owner would rewrite it with a synthetic text because it rewrites an
+        // existing message id whose payload differs.
+        final existingEntryId = _existingMachineEntryId(record);
+        if (existingEntryId != null && record.status.isTerminal) {
+          if (record.resultMessageId == null) {
+            repository.transition(
+              taskId: record.taskId,
+              to: BackgroundToolTaskStatus.delivered,
+              resultMessageId: existingEntryId,
+            );
+            if (!_wasProcessed(record)) _wakeNeeded.add(record);
+          }
+          continue;
+        }
         if (record.status.isTerminal) {
           // A crash between the terminal write and the delivered update leaves
           // exactly one entry owed. `resultMessageId` is the durable proof that
           // it was written, so a record that has one is never queued again; the
           // rest are retried under their deterministic message id, which makes
           // an append that did happen idempotent instead of duplicated.
-          if (record.resultMessageId == null) _settled.add(record);
+          if (record.resultMessageId == null) {
+            _settled.add(_SettledRecord(record: record));
+          }
           continue;
         }
         // A card that survived the restart keeps its record: the suspended
@@ -138,7 +172,11 @@ class BackgroundTaskRestartReconciler {
           taskId: record.taskId,
           to: BackgroundToolTaskStatus.interrupted,
         );
-        if (settled != null) _settled.add(settled);
+        if (settled != null) {
+          _settled.add(
+            _SettledRecord(record: settled, cleanupOutcome: cleanupOutcome),
+          );
+        }
       } catch (error) {
         // A failing record must never block startup or the other records.
         _logger.warning(
@@ -147,6 +185,93 @@ class BackgroundTaskRestartReconciler {
         );
       }
     }
+  }
+
+  /// Hands settled records to the one second-entry owner and wakes a session
+  /// whose existing entry was never processed.
+  ///
+  /// Neither the delivery round nor the wake is awaited: a wake is a model
+  /// turn, and startup must finish while a provider is slow or unavailable.
+  /// Errors are caught and logged here; a record's terminal state is what makes
+  /// a later retry safe.
+  Future<void> deliverSettled() async {
+    final sessions = <String>{};
+    for (final settled in _settled) {
+      try {
+        _delivery.onTaskSettled(
+          _carrier(settled.record),
+          _recoveredResult(settled),
+          settled.record.status,
+        );
+        sessions.add(settled.record.sessionId);
+      } catch (error) {
+        _logger.warning(
+          'Could not hand background task ${settled.record.taskId} to '
+          'delivery: $error',
+        );
+      }
+    }
+    _settled.clear();
+    for (final sessionId in sessions) {
+      unawaited(_triggerDelivery(sessionId));
+    }
+    final wake = _wakeNeeded.toList(growable: false);
+    _wakeNeeded.clear();
+    for (final record in wake) {
+      unawaited(_wakeIfIdle(record));
+    }
+  }
+
+  Future<void> _triggerDelivery(String sessionId) async {
+    try {
+      await _delivery.retry(sessionId);
+    } catch (error) {
+      _logger.warning(
+        'Background result delivery for session $sessionId did not finish: '
+        '$error',
+      );
+    }
+  }
+
+  Future<void> _wakeIfIdle(BackgroundToolTaskRecord record) async {
+    try {
+      if (_isSessionBusy(record.sessionId)) return;
+      if (_hasQueuedEvents(record.sessionId)) return;
+      await _startWake(
+        record.sessionId,
+        'background-wake:${record.taskId}',
+      );
+    } catch (error) {
+      _logger.warning(
+        'Could not wake session ${record.sessionId} for background task '
+        '${record.taskId}: $error',
+      );
+    }
+  }
+
+  /// The message id of this task's second entry when history already has it.
+  String? _existingMachineEntryId(BackgroundToolTaskRecord record) {
+    final id = 'background:${record.taskId}';
+    final history = _history[record.sessionId] ??= _historyFor(
+      record.sessionId,
+    );
+    return history.any((message) => message.metadata?['message_id'] == id)
+        ? id
+        : null;
+  }
+
+  /// Whether the model already saw the existing entry: a later assistant
+  /// message means a request was built after the append.
+  bool _wasProcessed(BackgroundToolTaskRecord record) {
+    final id = 'background:${record.taskId}';
+    final history = _history[record.sessionId] ?? const <Message>[];
+    final index = history.indexWhere(
+      (message) => message.metadata?['message_id'] == id,
+    );
+    if (index == -1) return false;
+    return history
+        .skip(index + 1)
+        .any((message) => message.role == MessageRole.assistant);
   }
 
   /// Mirrors the startup preservation rule: every executing tool of the work
@@ -164,9 +289,11 @@ class BackgroundTaskRestartReconciler {
     );
   }
 
-  /// Whether history holds a tool result for the call that is not the first
-  /// entry (the move notice always names its own task id).
+  /// Whether history holds this call's outcome: either its own second entry
+  /// (the machine row) or a tool result that is not the first entry (the move
+  /// notice always names its own task id).
   bool _outcomeAlreadyInHistory(BackgroundToolTaskRecord record) {
+    if (_existingMachineEntryId(record) != null) return true;
     final history = _history[record.sessionId] ??= _historyFor(
       record.sessionId,
     );
@@ -188,42 +315,6 @@ class BackgroundTaskRestartReconciler {
           const [],
     );
     return executing.contains(record.toolCallId);
-  }
-
-  /// Delivers every settled record through the one second-entry owner.
-  ///
-  /// It hands the owner the same settle a live task would produce: the durable
-  /// record's identity, its tool arguments and the recovered outcome. The
-  /// append and the wake stay the owner's; a delivery that waits for a safe
-  /// point is not waited on here, because the record's terminal state is what
-  /// makes a later retry safe.
-  Future<void> deliverSettled() async {
-    final sessions = <String>{};
-    for (final record in _settled) {
-      try {
-        _delivery.onTaskSettled(
-          _carrier(record),
-          _recoveredResult(record),
-          record.status,
-        );
-        sessions.add(record.sessionId);
-      } catch (error) {
-        _logger.warning(
-          'Could not hand background task ${record.taskId} to delivery: $error',
-        );
-      }
-    }
-    _settled.clear();
-    for (final sessionId in sessions) {
-      try {
-        await _delivery.retry(sessionId);
-      } catch (error) {
-        _logger.warning(
-          'Background result delivery for session $sessionId did not finish: '
-          '$error',
-        );
-      }
-    }
   }
 
   /// The live-task shape the delivery owner reads: identity and arguments.
@@ -263,17 +354,34 @@ class BackgroundTaskRestartReconciler {
   }
 
   /// The entry's output line: the real output died with the process, so the
-  /// entry states only what the durable record proves.
-  ToolExecutionResult _recoveredResult(BackgroundToolTaskRecord record) {
-    if (record.status == BackgroundToolTaskStatus.interrupted) {
+  /// entry states only what the durable record and the cleanup prove.
+  ToolExecutionResult _recoveredResult(_SettledRecord settled) {
+    final record = settled.record;
+    if (record.status != BackgroundToolTaskStatus.interrupted) {
       return ToolExecutionResult.text(
-        'The daemon restarted while this task ran. Its process tree was '
-        'terminated and its output was not preserved.',
-        isError: true,
+        'The daemon restarted before this result was delivered.',
       );
     }
+    final cleanup = settled.cleanupOutcome;
+    final outcome = switch (cleanup) {
+      'exited' || 'escalated' => 'Its process tree was terminated.',
+      null => 'It had no process fingerprint to terminate.',
+      _ =>
+        'Its process tree could not be confirmed terminated (cleanup: '
+            '$cleanup).',
+    };
     return ToolExecutionResult.text(
-      'The daemon restarted before this result was delivered.',
+      'The daemon restarted while this task ran. $outcome Its output was not '
+      'preserved.',
+      isError: true,
     );
   }
+}
+
+/// One settled record with the cleanup outcome that settled it.
+class _SettledRecord {
+  const _SettledRecord({required this.record, this.cleanupOutcome});
+
+  final BackgroundToolTaskRecord record;
+  final String? cleanupOutcome;
 }
