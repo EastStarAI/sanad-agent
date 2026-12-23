@@ -30,7 +30,16 @@ class ConversationDetailsConnector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
+    final sessionState = context.select<SessionCubit, ({Session? selected, Map<String, List<Session>> all})>(
+      (cubit) => (selected: cubit.state.selectedSession, all: cubit.state.agentSessions),
+    );
+    final selected = sessionState.selected;
+    Session? session = selected;
+    if (selected != null && selected.isIdentityPlaceholder) {
+      final list = selected.deviceId == null ? null : sessionState.all[selected.deviceId];
+      final match = list?.where((candidate) => candidate.id == selected.id && !candidate.isIdentityPlaceholder).firstOrNull;
+      if (match != null) session = match;
+    }
     final deviceState = context.select<DeviceCubit, ({String? activeId, List<DeviceConfig> agents})>(
       (cubit) => switch (cubit.state) {
         DeviceActive(:final activeAgent, :final agents) => (activeId: activeAgent.id, agents: agents),

@@ -60,10 +60,8 @@ void main() {
     expect(panel.activeTab, RightPanelTab.file('/repo/lib/a.dart'));
     expect(find.text('viewer /repo/lib/a.dart'), findsOneWidget);
     expect(find.byType(FileToolTile), findsOneWidget, reason: 'the conversation stays behind the sheet');
-    final sheetBox = tester.widget<ConstrainedBox>(
-      find.ancestor(of: find.byKey(const Key('right_panel_sheet')), matching: find.byType(ConstrainedBox)).first,
-    );
-    expect(sheetBox.constraints.maxHeight, 844, reason: 'a file tab opens the sheet at full height');
+    expect(tester.getRect(find.byKey(const Key('right_panel_sheet'))).height, closeTo(844 * 2 / 3, 2),
+        reason: 'a file tab opens the sheet at the fixed 2/3 stop');
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();

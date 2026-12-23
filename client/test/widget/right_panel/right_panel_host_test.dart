@@ -67,22 +67,6 @@ void main() {
     expect(find.text('file body lib/b.dart'), findsOneWidget);
   });
 
-  testWidgets('renders the Arabic panel copy right to left', (tester) async {
-    final controller = RightPanelController();
-    addTearDown(controller.dispose);
-    controller.open(const RightPanelTab.conversationDetails());
-
-    await pumpHost(
-      tester,
-      controller: controller,
-      registry: buildTestRightPanelRegistry(),
-      locale: const Locale('ar'),
-    );
-
-    expect(find.text('اللوحة'), findsOneWidget);
-    expect(Directionality.of(tester.element(find.byKey(const Key('right_panel_dock')))), TextDirection.rtl);
-  });
-
   testWidgets('dock uses a 36 px single header row without title and selects short tab center', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
@@ -102,6 +86,33 @@ void main() {
     expect(controller.activeTab?.id, 'a');
   });
 
+  testWidgets('dock plus menu opens closed Files tab and activates open one without file tabs', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+
+    await pumpHost(tester, controller: controller, registry: buildTestRightPanelRegistry());
+
+    await tester.tap(find.byKey(const Key('right_panel_add_tab_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_add_files')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_add_file')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('right_panel_add_files')));
+    await tester.pumpAndSettle();
+    expect(controller.tabs, [const RightPanelTab.conversationDetails(), const RightPanelTab.files()]);
+    expect(controller.activeTab, const RightPanelTab.files());
+
+    controller.activate(const RightPanelTab.conversationDetails());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('right_panel_add_tab_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('right_panel_add_files')));
+    await tester.pumpAndSettle();
+    expect(controller.tabs.where((t) => t.kind == RightPanelTabKind.files), hasLength(1));
+    expect(controller.activeTab, const RightPanelTab.files());
+  });
+
   testWidgets('dock plus menu sits at the start edge in RTL and mirrors close at end', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
@@ -115,6 +126,7 @@ void main() {
     );
 
     expect(find.text('اللوحة'), findsNothing);
+    expect(Directionality.of(tester.element(find.byKey(const Key('right_panel_dock')))), TextDirection.rtl);
     final addRect = tester.getRect(find.byKey(const Key('right_panel_add_tab_btn')));
     final stripRect = tester.getRect(find.byKey(const Key('right_panel_tab_strip')));
     final closeRect = tester.getRect(find.byKey(const Key('right_panel_close_btn')));

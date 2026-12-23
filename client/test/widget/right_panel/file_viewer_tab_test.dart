@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/driver/interaction_extensions.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
@@ -460,7 +461,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     final sheetRect = tester.getRect(find.byKey(const Key('right_panel_sheet')));
-    expect(sheetRect.height, greaterThan(844 * 0.76 + 1));
+    expect(sheetRect.height, closeTo(844 * 2 / 3, 2));
     expect(Directionality.of(tester.element(find.byType(AppMarkdownRenderer))), TextDirection.rtl);
     expect(
       tester.widget<Text>(find.byKey(const Key('right_panel_file_header_path'))).textDirection,
@@ -554,27 +555,17 @@ void main() {
     await tester.pumpAndSettle();
 
     final listElement = tester.element(find.byKey(const Key('right_panel_file_plain_list')));
-    final verticalBefore = tester.state<ScrollableState>(
-      find.descendant(
-        of: find.byKey(const Key('right_panel_file_plain_list')),
-        matching: find.byType(Scrollable),
-      ),
-    ).position.maxScrollExtent;
+    final resolvedBefore = resolveScrollableForTarget(listElement)!;
+    expect(resolvedBefore.position.axis, Axis.vertical);
+    final verticalBefore = resolvedBefore.position.maxScrollExtent;
     expect(verticalBefore, greaterThan(0));
-    expect(Scrollable.maybeOf(listElement)?.position.axis, Axis.horizontal,
-        reason: 'enclosing horizontal scroller shadows ListView for ancestor-first lookup');
 
     await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
     await tester.pumpAndSettle();
 
     expect(store.entryFor('long.txt').lines, hasLength(250));
     expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
-    final verticalAfter = tester.state<ScrollableState>(
-      find.descendant(
-        of: find.byKey(const Key('right_panel_file_plain_list')),
-        matching: find.byType(Scrollable),
-      ),
-    ).position.maxScrollExtent;
+    final verticalAfter = resolveScrollableForTarget(listElement)!.position.maxScrollExtent;
     expect(verticalAfter, greaterThan(verticalBefore));
   });
 }
