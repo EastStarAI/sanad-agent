@@ -102,5 +102,9 @@ device, and starts off for a conversation `sanad run` created.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 70.0 | 8.5 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-767-session-notifications-client] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 7.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-767-session-notifications-client-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 2.9 | 0.0 | - | route terminal-only |
+| live | unknown | 0.0 | 0.0 | - | route unknown |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 150m vs 81.8m wall; lines 340 vs 956; weight 5 vs -; review rounds 2
