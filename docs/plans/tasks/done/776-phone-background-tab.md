@@ -57,6 +57,10 @@ Out of scope: changing `stream_reveal_timeline_controller.dart`, `pending_card_l
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 12.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-776-phone-background-tab] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.7 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 4.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-776-phone-background-tab-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.4 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 30m vs 27.4m wall; lines 50 vs -; weight 2 vs -; review rounds 2
