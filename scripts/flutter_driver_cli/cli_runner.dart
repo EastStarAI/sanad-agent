@@ -805,17 +805,51 @@ class CliRunner {
     }
 
     if (content.trim().isEmpty) {
-      print('❌ No batch steps provided.');
+      if (isJson) {
+        _printJson({'status': 'error', 'error': 'No batch steps provided.'});
+      } else {
+        print('❌ No batch steps provided.');
+      }
       return 1;
     }
+
+    final parsedVars = _parseBatchVars(cmdArgs);
+    if (parsedVars.error != null) {
+      if (isJson) {
+        _printJson({'status': 'error', 'error': parsedVars.error});
+      } else {
+        print('❌ ${parsedVars.error}');
+      }
+      return 1;
+    }
+    final substituted = _substituteRecipeVars(content, parsedVars.vars);
+    if (substituted.error != null) {
+      if (isJson) {
+        _printJson({'status': 'error', 'error': substituted.error});
+      } else {
+        print('❌ ${substituted.error}');
+      }
+      return 1;
+    }
+    content = substituted.content;
 
     final decoded = json.decode(content);
     final List list = decoded is List
         ? decoded
         : (decoded['steps'] as List? ?? []);
-    final steps = list
-        .map((s) => BatchStep.fromJson(Map<String, dynamic>.from(s as Map)))
-        .toList();
+    final steps = <BatchStep>[];
+    for (final (index, rawStep) in list.indexed) {
+      if (rawStep is! Map<String, dynamic>) {
+        throw FormatException('Step ${index + 1} must be a JSON object.');
+      }
+      try {
+        steps.add(BatchStep.fromJson(rawStep));
+      } on FormatException catch (error) {
+        final action = rawStep['action'];
+        final name = action is String ? action : 'snapshot';
+        throw FormatException('Step ${index + 1} ($name): ${error.message}');
+      }
+    }
 
     if (!isJson) {
       print('🚀 Running batch with ${steps.length} steps...');
@@ -865,21 +899,26 @@ class CliRunner {
       );
       persist(results);
       final allSuccess = results.every((r) => r.success);
+      final skippedCount = results.where((r) => r.skipped).length;
+      final passedCount = results.where((r) => r.success && !r.skipped).length;
 
       if (isJson) {
         _printJson({
           'status': allSuccess ? 'ok' : 'failed',
           'total': results.length,
           'steps_total': steps.length,
-          'passed': results.where((r) => r.success).length,
+          'passed': passedCount,
+          if (skippedCount > 0) 'skipped': skippedCount,
           'generation': controller.generationStore?.peek(),
           'results': results.map((r) => r.toJson()).toList(),
         });
       } else {
         print('\n--- Batch Execution Summary ---');
         print(
-          '${results.where((r) => r.success).length}/${results.length} '
-          'completed steps succeeded out of ${steps.length} requested.',
+          '$passedCount/${results.length} '
+          'completed steps succeeded'
+          '${skippedCount > 0 ? ', $skippedCount skipped' : ''}'
+          ' out of ${steps.length} requested.',
         );
         print(
           allSuccess && results.length == steps.length
@@ -1047,12 +1086,20 @@ Commands:
                  Options: --out <path>, --json
 
   batch          Execute a sequence of actions from a JSON recipe file
-                 Options: --file <path>, --json-steps '<json>', --report-file <path>, --json, --timeout <sec> (default per-step deadline)
+                 Options: --file <path>, --json-steps '<json>', --var <name=value> (repeatable),
+                          --report-file <path>, --json, --timeout <sec> (default per-step deadline)
                  Steps: tap, hover, enter_text, scroll, wait_for, snapshot, screenshot, message_bodies, sleep.
                  A step's own timeout_seconds replaces the batch --timeout for that step.
+                 A step may set "optional": true to skip (instead of failing) when its target is absent.
                  A tap step accepts `hold_ms` for a long press; a hover step accepts
-                 `hover_ms` for its dwell.
+                 `hover_ms` for its dwell. A step that changes the page settles the tree before the next step.
+                 --var replaces {{name}} placeholders before parsing; unknown names, missing values, and malformed flags fail first.
                  --report-file receives each completed step before the next starts.
+                 Example:
+                   sanad-dev ui batch --file client/test/interactive/recipes/conversation-send.json \
+                     --var workspace_id=ws1 --var model_option_key=model_option_foo --var message=hello
+                   Recipe JSON:
+                     {"steps":[{"action":"snapshot","fresh":true},{"action":"tap","key":"settings_back_to_conversations_btn","optional":true},{"action":"enter_text","key":"chat_input","text":"{{message}}"},{"action":"tap","key":"send_message_btn"},{"action":"wait_for","key":"stop_message_btn","absent":true,"timeout_seconds":60}]}
 
   ext            Call one allowlisted Sanad Client extension and print its JSON
                  Options: --name $sanadClientExtensionPrefix<name>, --args '<json object>', --timeout <sec>
@@ -1170,5 +1217,63 @@ JSON Contract:
   String? _getLeadingPositional(List<String> args) {
     if (args.isEmpty || args.first.startsWith('-')) return null;
     return args.first;
+  }
+
+  /// Parses repeatable `--var name=value` (or `--var=name=value`) flags.
+  ({Map<String, String> vars, String? error}) _parseBatchVars(List<String> args) {
+    final vars = <String, String>{};
+    for (var i = 0; i < args.length; i++) {
+      final arg = args[i];
+      String? raw;
+      if (arg == '--var') {
+        if (i + 1 >= args.length) {
+          return (
+            vars: const {},
+            error: 'Missing value for --var (expected name=value).',
+          );
+        }
+        raw = args[++i];
+      } else if (arg.startsWith('--var=')) {
+        raw = arg.substring('--var='.length);
+      }
+      if (raw == null) continue;
+      final sep = raw.indexOf('=');
+      if (sep <= 0) {
+        return (
+          vars: const {},
+          error: 'Invalid --var "$raw" (expected name=value).',
+        );
+      }
+      final name = raw.substring(0, sep).trim();
+      if (!RegExp(r'^\w+$').hasMatch(name)) {
+        return (vars: const {}, error: 'Invalid --var name "$name".');
+      }
+      vars[name] = raw.substring(sep + 1);
+    }
+    return (vars: vars, error: null);
+  }
+
+  /// Replaces `{{name}}` placeholders with JSON-string-escaped values.
+  ({String content, String? error}) _substituteRecipeVars(
+    String raw,
+    Map<String, String> vars,
+  ) {
+    final pattern = RegExp(r'\{\{(\w+)\}\}');
+    final names = pattern.allMatches(raw).map((match) => match.group(1)!).toSet();
+    final supplied = vars.keys.toSet();
+    final unknown = supplied.difference(names).toList()..sort();
+    if (unknown.isNotEmpty) {
+      return (content: '', error: 'Unknown --var: ${unknown.join(', ')}');
+    }
+    final missing = names.difference(supplied).toList()..sort();
+    if (missing.isNotEmpty) {
+      return (content: '', error: 'Missing values for: ${missing.join(', ')}');
+    }
+    final replaced = raw.replaceAllMapped(pattern, (match) {
+      final value = vars[match.group(1)!]!;
+      final encoded = json.encode(value);
+      return encoded.substring(1, encoded.length - 1);
+    });
+    return (content: replaced, error: null);
   }
 }

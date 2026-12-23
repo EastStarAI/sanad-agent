@@ -1,0 +1,23 @@
+{
+  "steps": [
+    {"action": "snapshot", "fresh": true},
+    {"action": "tap", "key": "settings_back_to_conversations_btn", "optional": true, "expect_absent": "settings_back_to_conversations_btn"},
+    {"action": "tap", "key": "sidebar_general_settings_destination", "optional": true},
+    {"action": "tap", "key": "nav_tile_profile"},
+    {"action": "sleep", "sleep_ms": 400},
+    {"action": "tap", "key": "nav_tile_general"},
+    {"action": "sleep", "sleep_ms": 400},
+    {"action": "tap", "key": "nav_tile_notifications"},
+    {"action": "sleep", "sleep_ms": 400},
+    {"action": "tap", "key": "nav_tile_sessions_devices"},
+    {"action": "sleep", "sleep_ms": 400},
+    {"action": "tap", "key": "nav_tile_overview"},
+    {"action": "sleep", "sleep_ms": 400},
+    {"action": "tap", "key": "nav_tile_providers"},
+    {"action": "sleep", "sleep_ms": 400},
+    {"action": "tap", "key": "nav_tile_privacy_security"},
+    {"action": "sleep", "sleep_ms": 400},
+    {"action": "tap", "key": "nav_tile_general"},
+    {"action": "wait_for", "key": "language_selector", "timeout_seconds": 10}
+  ]
+}

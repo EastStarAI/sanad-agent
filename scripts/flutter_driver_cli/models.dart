@@ -299,6 +299,9 @@ class DriverActionResult {
   /// so `verification` is never absent from an action result.
   final UiVerification verification;
 
+  /// Whether an optional batch step was skipped because its target was absent.
+  final bool skipped;
+
   /// Whether [verification] proves the post-condition. Always a boolean on the
   /// wire.
   bool get verified => verification.verified;
@@ -313,6 +316,7 @@ class DriverActionResult {
     this.x,
     this.y,
     this.generation,
+    this.skipped = false,
     required this.verification,
   });
 
@@ -326,6 +330,7 @@ class DriverActionResult {
       if (targetKey != null) 'key': targetKey,
       if (x != null) 'x': x,
       if (y != null) 'y': y,
+      if (skipped) 'skipped': true,
     };
     if (generation != null) payload['generation'] = generation;
     payload['verified'] = verified;
@@ -335,7 +340,7 @@ class DriverActionResult {
 
   @override
   String toString() =>
-      '${success ? "✅" : "❌"} [$action] $message (${duration.inMilliseconds}ms)';
+      '${skipped ? "⏭️" : (success ? "✅" : "❌")} [$action] $message (${duration.inMilliseconds}ms)';
 }
 
 /// Represents a single step in a declarative batch test/interaction sequence.
@@ -354,6 +359,9 @@ class BatchStep {
   final String? untilVisibleKey;
   final bool absent;
   final bool continueOnError;
+
+  /// Skips the step (without failing) when its target is absent.
+  final bool optional;
   final String? out;
   final int? timeoutSeconds;
   final int? delayMs;
@@ -398,6 +406,7 @@ class BatchStep {
     this.untilVisibleKey,
     this.absent = false,
     this.continueOnError = false,
+    this.optional = false,
     this.out,
     this.timeoutSeconds,
     this.delayMs,
@@ -413,40 +422,42 @@ class BatchStep {
   });
 
   factory BatchStep.fromJson(Map<String, dynamic> json) {
+    T? read<T>(String field) {
+      final value = json[field];
+      if (value == null) return null;
+      if (value is T) return value;
+      throw FormatException('Invalid "$field": expected $T.');
+    }
+
     return BatchStep(
-      action: json['action'] as String? ?? 'snapshot',
-      key: json['key'] as String?,
-      text: json['text'] as String?,
-      type: json['type'] as String?,
-      within: json['within'] as String?,
-      index: (json['index'] as num?)?.toInt(),
-      x: (json['x'] as num?)?.toDouble(),
-      y: (json['y'] as num?)?.toDouble(),
-      dx: (json['dx'] as num?)?.toDouble(),
-      dy: (json['dy'] as num?)?.toDouble(),
-      to: json['to'] as String?,
+      action: read<String>('action') ?? 'snapshot',
+      key: read<String>('key'),
+      text: read<String>('text'),
+      type: read<String>('type'),
+      within: read<String>('within'),
+      index: read<num>('index')?.toInt(),
+      x: read<num>('x')?.toDouble(),
+      y: read<num>('y')?.toDouble(),
+      dx: read<num>('dx')?.toDouble(),
+      dy: read<num>('dy')?.toDouble(),
+      to: read<String>('to'),
       untilVisibleKey:
-          json['until_visible_key'] as String? ??
-          json['until_visible'] as String?,
-      absent: json['absent'] as bool? ?? false,
-      continueOnError: json['continue_on_error'] as bool? ?? false,
-      out: json['out'] as String? ?? json['output'] as String?,
-      timeoutSeconds:
-          json['timeout_seconds'] as int? ?? json['timeout'] as int?,
-      delayMs: json['delay_ms'] as int? ?? json['delay'] as int?,
-      holdMs: json['hold_ms'] as int?,
-      hoverMs: json['hover_ms'] as int?,
-      sleepMs:
-          json['sleep_ms'] as int? ??
-          json['sleep'] as int? ??
-          json['ms'] as int?,
-      expect: json['expect'] as String?,
-      expectAbsent:
-          json['expect_absent'] as String? ?? json['expect_gone'] as String?,
-      noVerify: json['no_verify'] as bool? ?? false,
-      strictVerify: json['verify'] as bool? ?? false,
-      fresh: json['fresh'] as bool? ?? false,
-      noWait: json['no_wait'] as bool? ?? false,
+          read<String>('until_visible_key') ?? read<String>('until_visible'),
+      absent: read<bool>('absent') ?? false,
+      continueOnError: read<bool>('continue_on_error') ?? false,
+      optional: read<bool>('optional') ?? false,
+      out: read<String>('out') ?? read<String>('output'),
+      timeoutSeconds: read<int>('timeout_seconds') ?? read<int>('timeout'),
+      delayMs: read<int>('delay_ms') ?? read<int>('delay'),
+      holdMs: read<int>('hold_ms'),
+      hoverMs: read<int>('hover_ms'),
+      sleepMs: read<int>('sleep_ms') ?? read<int>('sleep') ?? read<int>('ms'),
+      expect: read<String>('expect'),
+      expectAbsent: read<String>('expect_absent') ?? read<String>('expect_gone'),
+      noVerify: read<bool>('no_verify') ?? false,
+      strictVerify: read<bool>('verify') ?? false,
+      fresh: read<bool>('fresh') ?? false,
+      noWait: read<bool>('no_wait') ?? false,
     );
   }
 
@@ -465,6 +476,7 @@ class BatchStep {
     if (untilVisibleKey != null) 'until_visible_key': untilVisibleKey,
     if (absent) 'absent': absent,
     if (continueOnError) 'continue_on_error': continueOnError,
+    if (optional) 'optional': optional,
     if (out != null) 'out': out,
     if (timeoutSeconds != null) 'timeout_seconds': timeoutSeconds,
     if (delayMs != null) 'delay_ms': delayMs,

@@ -368,6 +368,27 @@ void main() {
       );
     });
 
+    test('batch --var keeps a flag-shaped value and forwards it', () {
+      final plan = sanad_dev.planUiDriverRun([
+        'batch',
+        '--file',
+        'recipe.json',
+        '--var',
+        '--home',
+        '--home',
+        '/tmp/home',
+      ]);
+
+      expect(plan.driverArguments, [
+        'batch',
+        '--file',
+        'recipe.json',
+        '--var',
+        '--home',
+      ]);
+      expect(plan.isBatch, isTrue);
+    });
+
     test('supports an explicit end of launcher flags', () {
       final plan = sanad_dev.planUiDriverRun([
         '--no-activate',
