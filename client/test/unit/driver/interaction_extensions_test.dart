@@ -76,7 +76,9 @@ void main() {
       await tester.pumpWidget(scene(covered: true));
 
       final target = tester.element(find.byKey(const ValueKey('target_btn')));
-      final position = tester.getCenter(find.byKey(const ValueKey('target_btn')));
+      final position = tester.getCenter(
+        find.byKey(const ValueKey('target_btn')),
+      );
 
       expect(describeObstruction(target, position), isNotNull);
     });
@@ -87,7 +89,9 @@ void main() {
       await tester.pumpWidget(scene(covered: false));
 
       final target = tester.element(find.byKey(const ValueKey('target_btn')));
-      final position = tester.getCenter(find.byKey(const ValueKey('target_btn')));
+      final position = tester.getCenter(
+        find.byKey(const ValueKey('target_btn')),
+      );
 
       expect(describeObstruction(target, position), isNull);
     });
@@ -109,7 +113,9 @@ void main() {
       await tester.pumpWidget(scene(covered: true));
 
       final target = tester.element(find.byKey(const ValueKey('target_btn')));
-      final position = tester.getCenter(find.byKey(const ValueKey('target_btn')));
+      final position = tester.getCenter(
+        find.byKey(const ValueKey('target_btn')),
+      );
       final blockage = describeObstruction(target, position);
 
       expect(blockage, isNotNull);
@@ -128,7 +134,9 @@ void main() {
       await tester.pumpWidget(scene(covered: false));
 
       final target = tester.element(find.byKey(const ValueKey('target_btn')));
-      final position = tester.getCenter(find.byKey(const ValueKey('target_btn')));
+      final position = tester.getCenter(
+        find.byKey(const ValueKey('target_btn')),
+      );
 
       expect(describeObstruction(target, position), isNull);
     });
@@ -155,7 +163,9 @@ void main() {
       );
 
       final target = tester.element(find.byKey(const ValueKey('toolbar_icon')));
-      final position = tester.getCenter(find.byKey(const ValueKey('toolbar_icon')));
+      final position = tester.getCenter(
+        find.byKey(const ValueKey('toolbar_icon')),
+      );
 
       expect(describeObstruction(target, position), isNull);
     });
@@ -181,16 +191,18 @@ void main() {
       );
 
       final target = tester.element(find.byKey(const ValueKey('absorbed_btn')));
-      final position = tester.getCenter(find.byKey(const ValueKey('absorbed_btn')));
+      final position = tester.getCenter(
+        find.byKey(const ValueKey('absorbed_btn')),
+      );
       final blockage = describeObstruction(target, position);
 
       expect(blockage, isNotNull);
       expect(blockage!['obscured'], isTrue);
     });
 
-    testWidgets('a sibling RawGestureDetector overlay still obscures the target', (
-      tester,
-    ) async {
+    testWidgets(
+      'a sibling RawGestureDetector overlay still obscures the target',
+      (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -217,12 +229,15 @@ void main() {
       );
 
       final target = tester.element(find.byKey(const ValueKey('under_btn')));
-      final position = tester.getCenter(find.byKey(const ValueKey('under_btn')));
+        final position = tester.getCenter(
+          find.byKey(const ValueKey('under_btn')),
+        );
       final blockage = describeObstruction(target, position);
 
       expect(blockage, isNotNull);
       expect(blockage!['obscured'], isTrue);
-    });
+      },
+    );
 
     testWidgets('a covering unkeyed dialog names the covering page', (
       tester,
@@ -248,8 +263,12 @@ void main() {
         ),
       );
 
-      final target = tester.element(find.byKey(const ValueKey('behind_dialog_btn')));
-      final position = tester.getCenter(find.byKey(const ValueKey('behind_dialog_btn')));
+      final target = tester.element(
+        find.byKey(const ValueKey('behind_dialog_btn')),
+      );
+      final position = tester.getCenter(
+        find.byKey(const ValueKey('behind_dialog_btn')),
+      );
       final blockage = describeObstruction(target, position);
 
       expect(blockage, isNotNull);
@@ -273,7 +292,9 @@ void main() {
       );
 
       final target = tester.element(find.byKey(const ValueKey('disabled_btn')));
-      final position = tester.getCenter(find.byKey(const ValueKey('disabled_btn')));
+      final position = tester.getCenter(
+        find.byKey(const ValueKey('disabled_btn')),
+      );
       final blockage = describeObstruction(target, position);
 
       expect(blockage, isNotNull);
@@ -281,9 +302,9 @@ void main() {
       expect(blockage['reason'], 'disabled');
     });
 
-    testWidgets('an enclosing IgnorePointer inside a gesture wrapper obscures target', (
-      tester,
-    ) async {
+    testWidgets(
+      'an enclosing IgnorePointer inside a gesture wrapper obscures target',
+      (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -305,17 +326,22 @@ void main() {
         ),
       );
 
-      final target = tester.element(find.byKey(const ValueKey('ignored_btn')));
-      final position = tester.getCenter(find.byKey(const ValueKey('ignored_btn')));
+        final target = tester.element(
+          find.byKey(const ValueKey('ignored_btn')),
+        );
+        final position = tester.getCenter(
+          find.byKey(const ValueKey('ignored_btn')),
+        );
       final blockage = describeObstruction(target, position);
 
       expect(blockage, isNotNull);
       expect(blockage!['obscured'], isTrue);
-    });
+      },
+    );
 
-    testWidgets('a point outside the actual rounded clip inside a gesture wrapper is refused', (
-      tester,
-    ) async {
+    testWidgets(
+      'a point outside the actual rounded clip inside a gesture wrapper is refused',
+      (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -345,7 +371,8 @@ void main() {
       expect(describeObstruction(target, topLeftCorner), isNotNull);
       // Inside the rounded clip.
       expect(describeObstruction(target, tester.getCenter(finder)), isNull);
-    });
+      },
+    );
 
     testWidgets('a translucent listener above the target obscures it', (
       tester,
@@ -386,9 +413,9 @@ void main() {
       expect(blockage['blocker_key'], 'translucent_layer');
     });
 
-    testWidgets('a dialog ModalBarrier obscures targets behind it and names the barrier', (
-      tester,
-    ) async {
+    testWidgets(
+      'a dialog ModalBarrier obscures targets behind it and names the barrier',
+      (tester) async {
       late BuildContext homeContext;
       await tester.pumpWidget(
         MaterialApp(
@@ -425,11 +452,12 @@ void main() {
       expect(blockage, isNotNull);
       expect(blockage!['obscured'], isTrue);
       expect(blockage['blocker_page'], 'ModalBarrier');
-    });
+      },
+    );
 
-    testWidgets('a covering SettingsScreen above a large background tree is named', (
-      tester,
-    ) async {
+    testWidgets(
+      'a covering SettingsScreen above a large background tree is named',
+      (tester) async {
       late BuildContext homeContext;
       await tester.pumpWidget(
         MaterialApp(
@@ -461,7 +489,9 @@ void main() {
 
       unawaited(
         Navigator.of(homeContext).push(
-          MaterialPageRoute<void>(builder: (_) => const _FakeSettingsScreen()),
+            MaterialPageRoute<void>(
+              builder: (_) => const _FakeSettingsScreen(),
+            ),
         ),
       );
       await tester.pumpAndSettle();
@@ -477,7 +507,8 @@ void main() {
       expect(blockage!['obscured'], isTrue);
       expect(blockage['blocker_page'], '_FakeSettingsScreen');
       expect(blockage['blocker_probe_truncated'], isNull);
-    });
+      },
+    );
 
     testWidgets(
       'a visible IconButton in ConnectorDirectory inside CapabilitiesPage TabBarView is not obscured',
@@ -513,7 +544,11 @@ void main() {
         expect(scrolled, isFalse);
         expect(globalBoundsOf(target.renderObject), beforeBounds);
         final blockage = describeObstruction(target, tester.getCenter(finder));
-        expect(blockage, isNull, reason: 'after ensureTapTargetVisible: $blockage');
+        expect(
+          blockage,
+          isNull,
+          reason: 'after ensureTapTargetVisible: $blockage',
+        );
       },
     );
 
@@ -581,6 +616,122 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'settleTapTargetFrame yields the laid-out position after an auto-scroll',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final listController = ScrollController();
+        addTearDown(listController.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListView.builder(
+                controller: listController,
+                itemCount: 40,
+                itemBuilder: (_, index) => SizedBox(
+                  height: 80,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      key: ValueKey('settle_btn_$index'),
+                      onPressed: () {},
+                      icon: const Icon(Icons.add),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        listController.jumpTo(35 * 80.0 - 1000);
+        await tester.pump();
+
+        final offscreen = find.byKey(
+          const ValueKey('settle_btn_35'),
+          skipOffstage: false,
+        );
+        final target = tester.element(offscreen);
+        expect(await ensureTapTargetVisible(target), isTrue);
+        // The scroll only moves the viewport offset; the render tree still
+        // holds the pre-scroll transform until the next frame.
+        final stale = globalBoundsOf(target.renderObject);
+
+        final settled = settleTapTargetFrame();
+        await tester.pump();
+        await settled;
+
+        expect(globalBoundsOf(target.renderObject), isNot(stale));
+      },
+    );
+
+    testWidgets('dispatchSyntheticTap delivers one complete tap', (
+      tester,
+    ) async {
+      var taps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: FilledButton(
+                key: const ValueKey('tap_target'),
+                onPressed: () => taps++,
+                child: const Text('Tap'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final target = find.byKey(const ValueKey('tap_target'));
+      final dispatched = dispatchSyntheticTap(tester.getCenter(target));
+      await tester.pump(const Duration(milliseconds: tapPressDelayMs));
+      await dispatched;
+      await tester.pump();
+
+      expect(taps, 1);
+    });
+  });
+
+  group('synthetic key press', () {
+    testWidgets(
+      'meta+enter reaches a queue shortcut and plain enter does not',
+      (tester) async {
+        var queued = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(
+                  LogicalKeyboardKey.enter,
+                  meta: true,
+                ): () => queued++,
+              },
+              child: const Focus(autofocus: true, child: SizedBox()),
+            ),
+          ),
+        );
+
+        dispatchSyntheticKeyPress('enter', {'meta'});
+        expect(queued, 1);
+
+        dispatchSyntheticKeyPress('enter', {});
+        expect(queued, 1);
+      },
+    );
+
+    test('an unknown key or modifier dispatches nothing', () {
+      expect(() => dispatchSyntheticKeyPress('nope', {}), throwsArgumentError);
+      expect(
+        () => dispatchSyntheticKeyPress('enter', {'hyper'}),
+        throwsArgumentError,
+      );
+    });
   });
 
   group('blocker probing', () {
@@ -599,7 +750,9 @@ void main() {
         ),
       );
 
-      final element = tester.element(find.byKey(const ValueKey('probe_target')));
+      final element = tester.element(
+        find.byKey(const ValueKey('probe_target')),
+      );
       final probe = probeElementForRenderObject(
         tester.element(find.byType(Scaffold)),
         element.renderObject!,
@@ -646,7 +799,11 @@ void main() {
                 height: 40,
                 child: const Padding(
                   padding: EdgeInsets.all(2),
-                  child: SizedBox(key: ValueKey('inner_key'), width: 10, height: 10),
+                  child: SizedBox(
+                    key: ValueKey('inner_key'),
+                    width: 10,
+                    height: 10,
+                  ),
                 ),
               ),
             ),
@@ -732,7 +889,9 @@ void main() {
     testWidgets('entering and exiting fire onEnter and onExit', (tester) async {
       final events = <String>[];
       await tester.pumpWidget(probe(events));
-      final center = tester.getCenter(find.byKey(const ValueKey('hover_probe')));
+      final center = tester.getCenter(
+        find.byKey(const ValueKey('hover_probe')),
+      );
 
       dispatchSyntheticHoverEnter(41, center);
       await tester.pump();
@@ -748,7 +907,9 @@ void main() {
     ) async {
       final events = <String>[];
       await tester.pumpWidget(probe(events));
-      final center = tester.getCenter(find.byKey(const ValueKey('hover_probe')));
+      final center = tester.getCenter(
+        find.byKey(const ValueKey('hover_probe')),
+      );
 
       dispatchSyntheticHoverEnter(42, center);
       await tester.pump();
@@ -768,7 +929,9 @@ void main() {
     testWidgets('an explicit exit cancels the automatic one', (tester) async {
       final events = <String>[];
       await tester.pumpWidget(probe(events));
-      final center = tester.getCenter(find.byKey(const ValueKey('hover_probe')));
+      final center = tester.getCenter(
+        find.byKey(const ValueKey('hover_probe')),
+      );
 
       dispatchSyntheticHoverEnter(43, center);
       await tester.pump();
@@ -906,7 +1069,9 @@ void main() {
         ),
       );
 
-      final element = tester.element(find.byKey(const ValueKey('secret_field')));
+      final element = tester.element(
+        find.byKey(const ValueKey('secret_field')),
+      );
       final details = inspectableTextFieldDetails(element);
       expect(details.text, isNull);
     });

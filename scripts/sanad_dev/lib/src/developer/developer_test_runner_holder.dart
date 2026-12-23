@@ -240,10 +240,18 @@ Future<int> runSharedTestRunnerHolderCommand(
     );
 
     final marker = '${request.runId}-$pid';
+    Directory? homeParent;
     var exit = sharedTestRunnerStateErrorExit;
     String? failure;
     try {
-      exit = await _runSharedTestRunnerWorkload(request, root, marker);
+      final home = await createUnpreparedTestSanadHome(Platform.environment);
+      homeParent = home?.parent;
+      exit = await _runSharedTestRunnerWorkload(
+        request,
+        root,
+        marker,
+        unpreparedHomePath: home?.path,
+      );
     } on SharedTestRunnerException catch (error) {
       failure = error.message;
       exit = error.exitStatus;
@@ -256,6 +264,7 @@ Future<int> runSharedTestRunnerHolderCommand(
     // proves no marked descendant remains; a failed or unprovable probe never
     // completes.
     await _waitForSharedTestRunnerTreeGone(marker);
+    await removeUnpreparedTestSanadHome(homeParent);
     if (lease != null) {
       await lease.release();
       lease = null;
@@ -384,8 +393,9 @@ Future<void> _tryWriteSharedTestRunnerStatus(
 Future<int> _runSharedTestRunnerWorkload(
   SharedTestRunnerRequest request,
   SharedTestRunnerRoot root,
-  String marker,
-) async {
+  String marker, {
+  String? unpreparedHomePath,
+}) async {
   try {
     await secureRuntimeAppendFile(root.directory, request.logPath);
   } on SecureRuntimeFileException catch (error) {
@@ -406,6 +416,7 @@ Future<int> _runSharedTestRunnerWorkload(
       workingDirectory: request.packageDirectory,
       environment: {
         ...Platform.environment,
+        if (unpreparedHomePath != null) 'SANAD_HOME': unpreparedHomePath,
         sharedTestRunnerRunMarkerVariable: marker,
       },
     );

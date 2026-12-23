@@ -4,9 +4,7 @@ import 'dart:developer' as developer;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart'
-    show RenderAbstractViewport, ScrollDirection;
-import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport, ScrollDirection;
 import 'package:sanad_client/driver/driver_widget_filters.dart';
 import 'package:sanad_client/driver/key_press_extension.dart';
 import 'package:sanad_client/driver/ui_bounds.dart';
@@ -219,6 +217,53 @@ Future<bool> ensureTapTargetVisible(Element target) async {
     scrollable = Scrollable.maybeOf(scrollable.context);
   }
   return scrolled;
+}
+
+/// Waits for the frame that applies an auto-scroll before its target's position
+/// is read.
+///
+/// A fixed delay raced the frame on a loaded device: the tap could be
+/// dispatched to the coordinates the target had before the scroll.
+Future<void> settleTapTargetFrame() => WidgetsBinding.instance.endOfFrame;
+
+/// Dispatches one complete tap at [position]: pointer add, down, up, remove.
+///
+/// The sequence is a named function so a widget test protects the tap path
+/// itself, not only the target lookup that precedes it.
+Future<void> dispatchSyntheticTap(
+  Offset position, {
+  int holdMs = tapPressDelayMs,
+}) async {
+  final pointer = DateTime.now().millisecondsSinceEpoch;
+  GestureBinding.instance.handlePointerEvent(
+    PointerAddedEvent(
+      pointer: pointer,
+      position: position,
+      kind: PointerDeviceKind.touch,
+    ),
+  );
+  GestureBinding.instance.handlePointerEvent(
+    PointerDownEvent(
+      pointer: pointer,
+      position: position,
+      kind: PointerDeviceKind.touch,
+    ),
+  );
+  await Future<void>.delayed(Duration(milliseconds: holdMs));
+  GestureBinding.instance.handlePointerEvent(
+    PointerUpEvent(
+      pointer: pointer,
+      position: position,
+      kind: PointerDeviceKind.touch,
+    ),
+  );
+  GestureBinding.instance.handlePointerEvent(
+    PointerRemovedEvent(
+      pointer: pointer,
+      position: position,
+      kind: PointerDeviceKind.touch,
+    ),
+  );
 }
 
 /// Collects tap targets for a selector in render order.
@@ -547,7 +592,7 @@ void registerTapExtension() {
 
         // Auto-scroll only viewports where the target is not already visible.
         if (await ensureTapTargetVisible(targetElement)) {
-          await Future<void>.delayed(const Duration(milliseconds: 16));
+          await settleTapTargetFrame();
         }
 
         final renderBox = targetElement.renderObject as RenderBox;
@@ -573,41 +618,7 @@ void registerTapExtension() {
         }
       }
 
-      final pointer = DateTime.now().millisecondsSinceEpoch;
-
-      GestureBinding.instance.handlePointerEvent(
-        PointerAddedEvent(
-          pointer: pointer,
-          position: position,
-          kind: PointerDeviceKind.touch,
-        ),
-      );
-
-      GestureBinding.instance.handlePointerEvent(
-        PointerDownEvent(
-          pointer: pointer,
-          position: position,
-          kind: PointerDeviceKind.touch,
-        ),
-      );
-
-      await Future<void>.delayed(Duration(milliseconds: holdMs));
-
-      GestureBinding.instance.handlePointerEvent(
-        PointerUpEvent(
-          pointer: pointer,
-          position: position,
-          kind: PointerDeviceKind.touch,
-        ),
-      );
-
-      GestureBinding.instance.handlePointerEvent(
-        PointerRemovedEvent(
-          pointer: pointer,
-          position: position,
-          kind: PointerDeviceKind.touch,
-        ),
-      );
+      await dispatchSyntheticTap(position, holdMs: holdMs);
 
       return developer.ServiceExtensionResponse.result(
         json.encode({
