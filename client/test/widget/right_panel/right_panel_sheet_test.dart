@@ -166,9 +166,12 @@ void main() {
     expect(closeSize.height, greaterThanOrEqualTo(48));
 
     // The content stays reachable by scrolling, so the body is never lost.
+    final sheetRect = tester.getRect(find.byKey(const Key('right_panel_sheet')));
     await tester.drag(find.byKey(const Key('right_panel_sheet')), const Offset(0, -200));
     await tester.pumpAndSettle();
-    expect(find.text('file body a.dart'), findsOneWidget);
+    final scrolledBodyRect = tester.getRect(find.text('file body a.dart'));
+    expect(scrolledBodyRect.top, lessThan(sheetRect.bottom));
+    expect(scrolledBodyRect.bottom, greaterThan(sheetRect.top));
   });
 
   testWidgets('keeps 48 px touch targets', (tester) async {
@@ -206,11 +209,12 @@ void main() {
     expect(activeRect.right, lessThanOrEqualTo(stripRect.right + 1));
   });
 
-  testWidgets('Escape dismisses the sheet and never closes a file tab', (tester) async {
+  testWidgets('Escape dismisses the sheet even when another file tab remains', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
     controller.open(const RightPanelTab.conversationDetails());
     controller.open(RightPanelTab.file('a.dart'));
+    controller.open(RightPanelTab.file('b.dart'));
 
     await pumpSheetHost(tester, controller: controller);
 
@@ -220,7 +224,7 @@ void main() {
     expect(controller.isOpen, isFalse);
     expect(
       controller.tabs.map((tab) => tab.id),
-      [RightPanelTab.conversationDetailsId, 'a.dart'],
+      [RightPanelTab.conversationDetailsId, 'a.dart', 'b.dart'],
       reason: 'Escape dismisses the sheet, it never closes a tab',
     );
   });

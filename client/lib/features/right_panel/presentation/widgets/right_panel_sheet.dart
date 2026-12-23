@@ -179,7 +179,9 @@ class RightPanelSheet extends StatelessWidget {
           },
           child: CallbackShortcuts(
             bindings: <ShortcutActivator, VoidCallback>{
-              const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).maybePop(),
+              // maybePop would be intercepted by Back's PopScope and close a
+              // file tab; Escape always dismisses the sheet.
+              const SingleActivator(LogicalKeyboardKey.escape): controller.dismiss,
             },
             child: Focus(
               autofocus: true,
