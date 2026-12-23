@@ -1170,9 +1170,9 @@ Launcher Options (sanad-dev ui only; stripped before the driver runs):
                         slow (or to prove one hangs) without changing the
                         driver's own deadline.
   --home <path>         Sanad Home whose runtime is being driven.
-  --activate            Bring the owning Client window to the front (default
-                        for tap, enter-text, scroll, and batch).
-  --no-activate         Never take focus from the user.
+  --activate            Explicitly bring the owning Client window to the
+                        front for a UI-changing action. Off by default: a UI
+                        action never takes the owner's focus unless asked.
 
 JSON Contract:
   Action results (tap, enter-text, scroll, wait-for, and every batch step)

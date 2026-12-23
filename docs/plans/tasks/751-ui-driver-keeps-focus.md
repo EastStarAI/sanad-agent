@@ -74,12 +74,12 @@ background driver run gives the front back to the application that had it.
 - [x] Test the decision function.
 
 ### G5 — Documentation
-- [ ] Update `.agents/skills/sanad-tester/references/interactive-ui-testing.md`,
+- [x] Update `.agents/skills/sanad-tester/references/interactive-ui-testing.md`,
   `docs/technical/flutter_vm_driver_cli.md`, and
   `docs/qa_maintenance/flutter_vm_driver_cli_qa.md`; add this plan to
   `docs/llms.txt`.
-- [ ] Regenerate bundled skills only if `agent/bundled_skills.json` lists a
-  changed skill.
+- [x] Regenerate bundled skills only if `agent/bundled_skills.json` lists a
+  changed skill (it does not list `sanad-tester`).
 
 ### G6 — Verification
 - [ ] `sanad-dev test` focused suites for `scripts/sanad_dev` and `client`;
