@@ -1074,10 +1074,22 @@ Agent/Client logs).
 `restart client`, `reload client`, `restart agent`, and the restart actions of
 `apply` first check for a foreign build or test in the same worktree: one `ps`
 (POSIX) or `Get-CimInstance Win32_Process` (Windows) query, filtered for a
-command line that references the worktree root and invokes `flutter test`,
-`dart test`, `flutter build`, `dart build`, `dart compile`, `flutter assemble`,
-`xcodebuild`, `cargokit`, `flutter pub get`, or `dart pub get`. A path match must
-be a real path boundary, and a quoted occurrence (a search pattern) is ignored.
+command line that invokes `flutter test`, `dart test`, `flutter build`,
+`dart build`, `dart compile`, `flutter assemble`, `xcodebuild`, `cargokit`,
+`flutter pub get`, or `dart pub get`. A path match must fall on a real path
+boundary, and a quoted occurrence (a search pattern) is ignored.
+
+To prevent a nested worktree under `.agent/worktrees/` from blocking its parent
+checkout, each matching process's owner is resolved to the most specific known
+worktree root from `git worktree list --porcelain` rather than a raw path
+prefix. When the command line does not settle a single known worktree root (for
+example, an omitted path or references to more than one worktree), the guard
+reads the process working directory (`/proc/<pid>/cwd` on Linux, `lsof` on
+macOS/other POSIX) and resolves the most specific known root containing it.
+When `git worktree list` is unavailable or an ambiguous/caller-referencing
+process's working directory cannot assign it to another worktree, the guard
+fails closed, refuses the restart, and marks that PID line with
+`(worktree owner unknown)`.
 
 When something is running, the command prints `Refusing to restart <worktree>`
 with every matching PID and command line and returns nonzero instead of waiting

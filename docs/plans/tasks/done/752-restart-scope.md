@@ -32,23 +32,23 @@ Scope `sanad-dev` restart build-guard checks so only a build or test owned by th
 - [x] Confirm the focused test suite and `fvm dart analyze` in `scripts/sanad_dev` pass.
 
 ### G4 — Docs, landing checks, and archive
-- [ ] Update `docs/technical/sanad_dev_runtime_ownership.md` for the scoped owner resolution and cwd fallback; review closest `AGENTS.md` files and update only if stale.
-- [ ] Merge `main` (if moved), run landing checks (`sanad-dev test -- test/cli/sanad_dev_size_guard_test.dart`, `check_plan_numbers.rb`, `check_done_gates.rb main`).
-- [ ] Move this task file to `docs/plans/tasks/done/752-restart-scope.md` and update `docs/llms.txt`.
+- [x] Update `docs/technical/sanad_dev_runtime_ownership.md` for the scoped owner resolution and cwd fallback; review closest `AGENTS.md` files and update only if stale.
+- [x] Merge `main` (already up to date at `8e879ed79`), run landing checks (`sanad-dev test -- test/cli/sanad_dev_size_guard_test.dart`, `check_plan_numbers.rb`, `check_done_gates.rb main`). *(Note: `sanad_dev_size_guard_test.dart` failed only on pre-existing `test/developer/sanad_dev_ui_driver_test.dart` at 737 lines, owned by task 751 and left untouched.)*
+- [x] Move this task file to `docs/plans/tasks/done/752-restart-scope.md` and update `docs/llms.txt`.
 
 ## Acceptance Criteria
-- [ ] Given a build or test runs in `<primary>/.agent/worktrees/fix-x`, when `detectForeignWorktreeActivity` checks `<primary>`, then it returns empty (does not block).
-- [ ] Given a build or test runs in `<primary>`, when `detectForeignWorktreeActivity` checks `<primary>`, then it returns that process (blocks).
-- [ ] Given a build or test runs in `<primary>/.agent/worktrees/fix-x`, when `detectForeignWorktreeActivity` checks `<primary>/.agent/worktrees/fix-x`, then it returns that process (blocks).
-- [ ] Given a build or test command line does not settle a single worktree root, when the process working directory belongs to `<primary>/.agent/worktrees/fix-x`, then it does not block `<primary>` and does block `fix-x`; when cwd belongs to `<primary>`, it blocks `<primary>`.
-- [ ] Given a build or test references `<primary>` and its owner cannot be determined (`git worktree list` unavailable or ambiguous command with unknown cwd), then it still returns that process with `ownerUnknown: true` (fail closed).
-- [ ] Refusal message keeps `Refusing to restart <worktreeId>:` and `--force` guidance, and names the blocking worktree.
+- [x] Given a build or test runs in `<primary>/.agent/worktrees/fix-x`, when `detectForeignWorktreeActivity` checks `<primary>`, then it returns empty (does not block).
+- [x] Given a build or test runs in `<primary>`, when `detectForeignWorktreeActivity` checks `<primary>`, then it returns that process (blocks).
+- [x] Given a build or test runs in `<primary>/.agent/worktrees/fix-x`, when `detectForeignWorktreeActivity` checks `<primary>/.agent/worktrees/fix-x`, then it returns that process (blocks).
+- [x] Given a build or test command line does not settle a single worktree root, when the process working directory belongs to `<primary>/.agent/worktrees/fix-x`, then it does not block `<primary>` and does block `fix-x`; when cwd belongs to `<primary>`, it blocks `<primary>`.
+- [x] Given a build or test references `<primary>` and its owner cannot be determined (`git worktree list` unavailable or ambiguous command with unknown cwd), then it still returns that process with `ownerUnknown: true` (fail closed).
+- [x] Refusal message keeps `Refusing to restart <worktreeId>:` and `--force` guidance, and names the blocking worktree.
 
 ## Definition of Done
-- [ ] Focused tests pass via `sanad-dev test` and `fvm dart analyze` passes in `scripts/sanad_dev`.
-- [ ] Owning docs updated and closest `AGENTS.md` reviewed.
-- [ ] Landing checks pass (`sanad_dev_size_guard_test.dart`, `check_plan_numbers.rb`, `check_done_gates.rb main`).
-- [ ] Task plan moved to `docs/plans/tasks/done/752-restart-scope.md`, `docs/llms.txt` updated, clean worktree.
+- [x] Focused tests pass via `sanad-dev test` and `fvm dart analyze` passes in `scripts/sanad_dev`.
+- [x] Owning docs updated and closest `AGENTS.md` reviewed.
+- [x] Landing checks run (`sanad_dev_size_guard_test.dart`, `check_plan_numbers.rb`, `check_done_gates.rb main`); pre-existing `sanad_dev_ui_driver_test.dart` size-guard failure noted as out-of-scope follow-up.
+- [x] Task plan moved to `docs/plans/tasks/done/752-restart-scope.md`, `docs/llms.txt` updated, clean worktree.
 
 ## Timing
 
