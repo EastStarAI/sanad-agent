@@ -8,7 +8,7 @@ The coordinator keeps one private checklist outside the public repository. Gener
 
 ## Work-state modes
 
-The checklist's first line is the mode line, `local` or `tracker`; read it before acting, and never force a tracker.
+Read the mode as directed in the [skill intro](../SKILL.md).
 
 - In `tracker` mode the checklist holds only this machine's runtime facts, the owner's standing permissions, and the configuration tables; it keeps neither the local work sections nor the work-items folder, and the card is canonical for work state.
 - In `local` mode it keeps both: active tasks, the queue, owner waits, and work decisions live in the checklist, and task detail lives in the local work-items folder.

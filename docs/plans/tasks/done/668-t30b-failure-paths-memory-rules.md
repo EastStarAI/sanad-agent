@@ -65,7 +65,7 @@ branch family and touches lines 667 changes.
 - [x] F-24: add the owner-choices sentence to §7 (historical; now `references/setup-modes-machines.md`) (changeable operating choices live in Decisions in force; permanent generic rules in the skill) and cap the Decisions table cell at one line plus a pointer.
 
 ### G6 — Reading load, measurability, portability (25 min)
-- [x] F-26: define the minimum re-read set after compaction (`sanad-orchestrator` §1–§7 (historical; now `SKILL.md` §1–§4) + the checklist + the task file) and record the recomputed Coordinator load. Do not split a skill (D55 assigns trimming to T35). Coordinator SKILL.md load: 160,827 chars after this task (158,291 at the task base); the minimum re-read set is about 45k (brief + `sanad-orchestrator` §1–§7 + checklist 8,689 + task file).
+- [x] F-26: define the minimum re-read set after compaction (`sanad-orchestrator` §1–§7 (historical; now the full short `sanad-orchestrator/SKILL.md`) + the checklist + the task file) and record the recomputed Coordinator load. Do not split a skill (D55 assigns trimming to T35). Coordinator SKILL.md load: 160,827 chars after this task (158,291 at the task base); the minimum re-read set is about 45k (brief + `sanad-orchestrator` §1–§7 + checklist 8,689 + task file).
 - [x] F-27: add the missing Timing rows for every role that takes a seat and state the others out of scope (O-10), and add one role → output → done table.
 - [x] F-18: replace hardcoded Sanad paths in generic skills with artifact names plus the Sanad path as an example.
 
