@@ -320,6 +320,8 @@ inflated automatic estimate (card 339) and the F.53.3 fork order (also on
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 40.7 | 4.4 | provider limit or slowness, rework round, unclassified | 2 attempts; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 2m; rework round 0.3m; unclassified 2.1m |
+| merge | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 46.4 | 2.8 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1.8m; unclassified 1.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 99.5m wall; lines 300 vs 658; weight 3 vs 5; review rounds 0
