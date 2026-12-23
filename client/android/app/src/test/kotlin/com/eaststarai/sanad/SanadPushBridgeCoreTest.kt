@@ -166,6 +166,24 @@ class SanadPushBridgeCoreTest {
     }
 
     @Test
+    fun withdrawCancelsTheTagTheDispatchUsed() {
+        val dispatchTag = SanadPushBridgeCore.notificationTag("sess-1", "permission_request")
+        val withdrawTag = SanadPushBridgeCore.notificationTag("sess-1", "permission_request")
+
+        assertEquals("sess-1:permission_request", dispatchTag)
+        assertEquals(dispatchTag, withdrawTag)
+        // Another session or kind is a different notification.
+        assertEquals("sess-2:permission_request", SanadPushBridgeCore.notificationTag("sess-2", "permission_request"))
+        assertEquals("sess-1:user_question", SanadPushBridgeCore.notificationTag("sess-1", "user_question"))
+        assertNull(SanadPushBridgeCore.notificationTag(null, "permission_request"))
+        assertNull(SanadPushBridgeCore.notificationTag("sess-1", " "))
+
+        assertTrue(SanadPushBridgeCore.isWithdraw(mapOf("sanad_instruction" to "withdraw")))
+        assertFalse(SanadPushBridgeCore.isWithdraw(mapOf("sanad_instruction" to "dispatch")))
+        assertFalse(SanadPushBridgeCore.isWithdraw(emptyMap()))
+    }
+
+    @Test
     fun mixedPushAndPluginActionIngressMatrix() {
         // Mixed push + plugin notification action (cold & warm): action cleared and plugin extras removed.
         for (action in listOf("SELECT_NOTIFICATION", "SELECT_FOREGROUND_NOTIFICATION")) {

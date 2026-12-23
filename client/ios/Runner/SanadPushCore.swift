@@ -148,6 +148,118 @@ final class SanadPushCore<Engine: AnyObject, Sink> {
     }
 }
 
+/// The ask identity a notification carries, whichever transport delivered it.
+///
+/// A delivered dispatch is stored on the phone either as the relay's payload
+/// (`sanad_envelope` plus a top-level `session_id`) or as the Client's own
+/// presentation payload (`payload`, written by `flutter_local_notifications`).
+/// A withdrawal arrives as the flat identity keys the relay sends. One parser
+/// serves both so matching can never disagree with what was shown.
+struct SanadPushAskIdentity: Equatable {
+    let sessionId: String
+    let kind: String
+    let eventId: String
+    let requestId: String
+}
+
+enum SanadPushIdentity {
+    static let envelopeKey = "sanad_envelope"
+    static let presentationKey = "payload"
+    static let instructionKey = "sanad_instruction"
+    static let withdrawInstruction = "withdraw"
+
+    /// Identity of one delivered notification, or `nil` when it carries none.
+    static func ask(fromUserInfo userInfo: [String: String]) -> SanadPushAskIdentity? {
+        if let raw = userInfo[envelopeKey], let envelope = object(raw) {
+            let payload = envelope["payload"] as? [String: Any] ?? [:]
+            let block = payload["notification"] as? [String: Any] ?? [:]
+            let session = string(block, "session_id")
+            return identity(
+                sessionId: session.isEmpty ? string(payload, "session_id") : session,
+                kind: string(block, "kind"),
+                eventId: string(block, "event_id"),
+                requestId: string(block, "request_id")
+            )
+        }
+        if let raw = userInfo[presentationKey], let presented = object(raw) {
+            return identity(
+                sessionId: string(presented, "session_id"),
+                kind: string(presented, "kind"),
+                eventId: string(presented, "event_id"),
+                requestId: string(presented, "request_id")
+            )
+        }
+        return nil
+    }
+
+    /// Identity named by one silent withdrawal push, or `nil` when this push is
+    /// not one. Only the relay's flat identity keys are read.
+    static func withdraw(fromUserInfo userInfo: [String: String]) -> SanadPushAskIdentity? {
+        guard userInfo[instructionKey] == withdrawInstruction else { return nil }
+        return identity(
+            sessionId: userInfo["session_id"] ?? "",
+            kind: userInfo["kind"] ?? "",
+            eventId: userInfo["event_id"] ?? "",
+            requestId: userInfo["request_id"] ?? ""
+        )
+    }
+
+    /// Whether a withdrawal names exactly the ask a delivered notification shows.
+    ///
+    /// A newer ask of the same session and kind has a different event id and is
+    /// never removed. When both sides carry no event id, a request id decides;
+    /// with neither, an unidentified delivered copy is kept, because nothing
+    /// proves it is the ask being withdrawn.
+    static func matches(
+        withdraw: SanadPushAskIdentity,
+        delivered: SanadPushAskIdentity
+    ) -> Bool {
+        guard withdraw.sessionId == delivered.sessionId,
+              withdraw.kind == delivered.kind
+        else { return false }
+        if !withdraw.eventId.isEmpty && !delivered.eventId.isEmpty {
+            return withdraw.eventId == delivered.eventId
+        }
+        if !withdraw.requestId.isEmpty && !delivered.requestId.isEmpty {
+            return withdraw.requestId == delivered.requestId
+        }
+        return withdraw.eventId.isEmpty && delivered.eventId.isEmpty
+    }
+
+    private static func identity(
+        sessionId: String,
+        kind: String,
+        eventId: String,
+        requestId: String
+    ) -> SanadPushAskIdentity? {
+        let session = trimmed(sessionId)
+        let kind = trimmed(kind)
+        guard !session.isEmpty, !kind.isEmpty else { return nil }
+        return SanadPushAskIdentity(
+            sessionId: session,
+            kind: kind,
+            eventId: trimmed(eventId),
+            requestId: trimmed(requestId)
+        )
+    }
+
+    private static func trimmed(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func string(_ object: [String: Any], _ key: String) -> String {
+        (object[key] as? String) ?? ""
+    }
+
+    private static func object(_ json: String) -> [String: Any]? {
+        guard let data = json.data(using: .utf8),
+              let value = try? JSONSerialization.jsonObject(with: data),
+              let object = value as? [String: Any]
+        else { return nil }
+        return object
+    }
+}
+
 /// Exactly-once ownership of one system completion handler.
 ///
 /// The first call wins and later calls are ignored, so forwarding a handler to

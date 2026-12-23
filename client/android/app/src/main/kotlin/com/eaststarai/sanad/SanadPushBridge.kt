@@ -1,5 +1,6 @@
 package com.eaststarai.sanad
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
@@ -141,7 +142,31 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any>(
 
     companion object {
         const val tapIdKey = "tap_id"
+
+        /** Marks the silent provider message that removes a delivered notification. */
+        const val instructionKey = "sanad_instruction"
+        const val withdrawInstruction = "withdraw"
+
         private const val defaultMaxPendingTaps = 16
+
+        fun isWithdraw(data: Map<String, String>): Boolean =
+            data[instructionKey] == withdrawInstruction
+
+        /**
+         * The tray tag one ask's notification was posted with, or `null` when
+         * the identity is incomplete.
+         *
+         * A dispatch is posted with `android.notification.tag` equal to its
+         * collapse key, which is exactly `session_id:kind`; a withdrawal
+         * cancels by that same tag. Deriving it instead of trusting a
+         * payload-supplied tag means both sides can never disagree.
+         */
+        fun notificationTag(sessionId: String?, kind: String?): String? {
+            val session = sessionId?.trim().orEmpty()
+            val kindValue = kind?.trim().orEmpty()
+            if (session.isEmpty() || kindValue.isEmpty()) return null
+            return "$session:$kindValue"
+        }
 
         val pluginNotificationActions = setOf(
             "SELECT_NOTIFICATION",
@@ -262,6 +287,26 @@ class SanadPushBridge private constructor(private val appContext: Context) {
         fun onToken(token: String, provider: String = "fcm") {
             val bridge = instance ?: return
             bridge.emitMessage(bridge.locked { core.recordToken(token, provider) })
+        }
+
+        /**
+         * Cancels the delivered notification one silent withdrawal names.
+         *
+         * Runs without an engine: a data message can start the process in the
+         * background. FCM posts a system notification with its tag and id 0,
+         * so cancelling that pair removes it; a withdrawal that arrives first
+         * or twice simply finds nothing. A newer ask of the same session and
+         * kind shares the tag, so only an identical ask identity may be
+         * cancelled - the caller has already checked that.
+         */
+        fun handleWithdraw(context: Context, data: Map<String, String>) {
+            val tag = SanadPushBridgeCore.notificationTag(
+                data["session_id"],
+                data["kind"],
+            ) ?: return
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            manager.cancel(tag, 0)
         }
 
         /** Publishes a notification that arrived while the process was alive. */

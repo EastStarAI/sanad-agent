@@ -239,6 +239,27 @@ the replayed authoritative state, then routes the interaction through the
 existing action path. If the replay does not arrive, the interaction is dropped
 rather than answered from the payload alone.
 
+### Silent withdrawal
+
+An ask answered elsewhere is withdrawn with a `notification.withdraw` that the
+relay sends as a silent provider message: APNs uses `apns-push-type: background`,
+`apns-priority: 5`, and an `aps` object with `content-available` only; FCM uses a
+data-only message. It carries only matching identity (`sanad_instruction`,
+`session_id`, `kind`, `event_id`), never copy.
+
+- iOS handles it in
+  `AppDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)`
+  through `SanadPushBridge.handleBackgroundArrival`, which removes the matching
+  delivered notification from `UNUserNotificationCenter`. `UIBackgroundModes`
+  declares `remote-notification`, and the handler needs no Flutter engine because
+  a background push can start the process without one.
+- Android handles it in `SanadFirebaseMessagingService.onMessageReceived`,
+  cancelling the tray entry by the tag the dispatch was posted with
+  (`session_id:kind`) and forwarding nothing to the display pipeline.
+- Matching is by ask identity: a delivered copy with another `event_id` for the
+  same session and kind is a newer ask and survives, and a withdrawal that
+  arrives first or twice removes nothing.
+
 ## Actions
 
 Every action resolves the ask through the existing `tool_permission_response`
@@ -401,8 +422,10 @@ reason it was not executed, and the platform owner.
 - **Withdraw on iOS:** the Client cancels the entries it presented itself
   (collapse id), so a foreground arrival or a socket delivery disappears when
   its ask resolves. A remote notification the system painted while the app was
-  not running keeps the system's identity and is not withdrawn: it stays until
-  the user clears it or opens it, the iOS counterpart of the Android tray limit.
+  not running is removed by the silent withdrawal push above, and a delivered ask
+  that is already answered is removed on the next open or resume. Apple does not
+  guarantee silent-push delivery (throttling, Low Power Mode, or a force-quit
+  app), so the resume pass is the backstop, not the push alone.
 - The App ID Push capability is an owner gate: until the profile is renewed, a
   device, TestFlight, or App Store build cannot be signed with
   `aps-environment`, and the simulator build never applies app entitlements at

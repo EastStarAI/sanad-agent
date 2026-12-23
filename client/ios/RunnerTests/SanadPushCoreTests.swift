@@ -152,6 +152,129 @@ final class SanadPushCoreTests: XCTestCase {
         XCTAssertEqual(completions, ["first"])
     }
 
+    func testWithdrawIdentityComesFromTheFlatRelayPayload() {
+        let withdraw = SanadPushIdentity.withdraw(fromUserInfo: [
+            "sanad_instruction": "withdraw",
+            "session_id": "s1",
+            "kind": "permission_request",
+            "event_id": "ask-1",
+            "request_id": "req-1",
+        ])
+
+        XCTAssertEqual(
+            withdraw,
+            SanadPushAskIdentity(
+                sessionId: "s1",
+                kind: "permission_request",
+                eventId: "ask-1",
+                requestId: "req-1"
+            )
+        )
+        // An ordinary dispatch or an incomplete identity is not a withdrawal.
+        XCTAssertNil(SanadPushIdentity.withdraw(fromUserInfo: ["session_id": "s1"]))
+        XCTAssertNil(
+            SanadPushIdentity.withdraw(fromUserInfo: [
+                "sanad_instruction": "withdraw",
+                "session_id": "s1",
+            ])
+        )
+    }
+
+    func testDeliveredIdentityIsReadFromEitherStoredShape() {
+        let envelope = #"""
+        {"payload":{"session_id":"s1","notification":{"event_id":"ask-1","request_id":"req-1","kind":"user_question"}}}
+        """#
+        let presented = #"""
+        {"event_id":"ask-1","kind":"user_question","session_id":"s1","request_id":"req-1"}
+        """#
+        let expected = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "user_question",
+            eventId: "ask-1",
+            requestId: "req-1"
+        )
+
+        XCTAssertEqual(SanadPushIdentity.ask(fromUserInfo: ["sanad_envelope": envelope]), expected)
+        XCTAssertEqual(SanadPushIdentity.ask(fromUserInfo: ["payload": presented]), expected)
+        XCTAssertNil(SanadPushIdentity.ask(fromUserInfo: ["sanad_envelope": "not json"]))
+    }
+
+    func testWithdrawalRemovesOnlyItsOwnAsk() {
+        let withdraw = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "ask-1",
+            requestId: "req-1"
+        )
+
+        XCTAssertTrue(SanadPushIdentity.matches(withdraw: withdraw, delivered: withdraw))
+        // A newer ask of the same session and kind survives.
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: withdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "ask-2",
+                    requestId: "req-2"
+                )
+            )
+        )
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: withdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s2",
+                    kind: "permission_request",
+                    eventId: "ask-1",
+                    requestId: "req-1"
+                )
+            )
+        )
+        // A delivered copy with no event id is kept when the withdrawal has one:
+        // nothing proves they are the same ask.
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: withdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "",
+                    requestId: ""
+                )
+            )
+        )
+        // With no event id on either side, the request id decides.
+        let anonymousWithdraw = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "",
+            requestId: "req-1"
+        )
+        XCTAssertTrue(
+            SanadPushIdentity.matches(
+                withdraw: anonymousWithdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "",
+                    requestId: "req-1"
+                )
+            )
+        )
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: anonymousWithdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "",
+                    requestId: "req-2"
+                )
+            )
+        )
+    }
+
     func testForwardedPresentationOptionsAreDeliveredUnchanged() {
         var delivered: [String]?
         SanadCallback.forward(

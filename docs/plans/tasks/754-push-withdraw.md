@@ -57,12 +57,12 @@ answered.
       owning backend documentation.
 
 ### G3 — Phone-native withdrawal
-- [ ] iOS: add `remote-notification` to `client/ios/Runner/Info.plist`, handle the silent
+- [x] iOS: add `remote-notification` to `client/ios/Runner/Info.plist`, handle the silent
       push in `AppDelegate.swift`/`SanadPushBridge`, and remove matching delivered
       notifications through `UNUserNotificationCenter`.
-- [ ] Android: cancel the delivered notification by the tag the dispatch used in
+- [x] Android: cancel the delivered notification by the tag the dispatch used in
       `SanadFirebaseMessagingService`/`SanadPushBridge`.
-- [ ] Extend the existing Swift and Kotlin parse/matching tests.
+- [x] Extend the existing Swift and Kotlin parse/matching tests.
 
 ### G4 — Resume cleanup
 - [ ] Add delivered-ask listing/removal to `MobilePushTransport` and both native bridges.

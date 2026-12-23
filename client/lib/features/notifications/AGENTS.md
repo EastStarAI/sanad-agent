@@ -85,7 +85,13 @@ This contract applies to `client/lib/features/notifications/`.
   one serial lane so acknowledgement order equals tap order; the pending
   snapshot reserves that lane first, so a live tap arriving while it is read is
   handled after the drained taps, and each tap keeps the account generation,
-  origin device, and request id it arrived with. Android launcher
+  origin device, and request id it arrived with.
+- A withdrawal is silent and native-first: the relay sends identity only
+  (`sanad_instruction`, `session_id`, `kind`, `event_id`), and the bridge removes
+  the delivered notification by ask identity without an engine (iOS
+  `UNUserNotificationCenter` under the `remote-notification` background mode,
+  Android cancelling the `session_id:kind` tag). A newer ask of the same session
+  is never removed, and a withdrawal that arrives first or twice is harmless. Android launcher
   intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
   is present (keeping local-only intents unchanged), pass only `sanad_envelope`
   with `action_id = "open"` (ignored when Firebase is unconfigured), and hold

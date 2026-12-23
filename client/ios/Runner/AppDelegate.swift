@@ -76,6 +76,23 @@ import UserNotifications
         SanadPushBridge.handleRegistrationFailure(error)
         super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
     }
+
+    /// A silent (`content-available`) push may arrive with no engine at all, so
+    /// the bridge answers a withdrawal natively: it removes the delivered
+    /// notification the identity names. The plugin chain still receives the
+    /// callback through the super call, which owns the completion handler.
+    override func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        SanadPushBridge.handleBackgroundArrival(userInfo)
+        super.application(
+            application,
+            didReceiveRemoteNotification: userInfo,
+            fetchCompletionHandler: completionHandler
+        )
+    }
 }
 
 /// The iOS half of the mobile push boundary.
@@ -210,6 +227,37 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
         // Diagnostic only: there is no token to register, and the Dart side
         // keeps reporting that no token exists.
         NSLog("Sanad push registration failed: %@", error.localizedDescription)
+    }
+
+    /// Removes the delivered notification one silent withdrawal names.
+    ///
+    /// Runs with no Flutter engine: a background push can start the process.
+    /// Matching is by ask identity, so a withdrawal that arrives first or twice
+    /// removes nothing and a newer ask of the same session survives. Returns
+    /// whether the push was a withdrawal this build understood.
+    @discardableResult
+    static func handleBackgroundArrival(_ userInfo: [AnyHashable: Any]) -> Bool {
+        let flat = flatten(userInfo)
+        guard let withdraw = SanadPushIdentity.withdraw(fromUserInfo: flat) else {
+            return false
+        }
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let identifiers = delivered.compactMap { entry -> String? in
+                guard
+                    let ask = SanadPushIdentity.ask(
+                        fromUserInfo: flatten(entry.request.content.userInfo)
+                    )
+                else { return nil }
+                return SanadPushIdentity.matches(withdraw: withdraw, delivered: ask)
+                    ? entry.request.identifier
+                    : nil
+            }
+            if !identifiers.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: identifiers)
+            }
+        }
+        return true
     }
 
     /// Hands one foreground arrival to Dart, the only presentation owner.
