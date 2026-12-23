@@ -38,6 +38,7 @@ void main() {
     DeviceConfig? device,
     SessionExecutionSnapshot? execution,
     LlmUsageSnapshot? usage,
+    Map<String, String> providerDisplayNames = const {},
     Locale locale = const Locale('en'),
   }) async {
     tester.view.devicePixelRatio = 1.0;
@@ -54,6 +55,7 @@ void main() {
             device: device,
             execution: execution,
             usage: usage,
+            providerDisplayNames: providerDisplayNames,
           ),
         ),
       ),
@@ -87,6 +89,28 @@ void main() {
     expect(progress.value, closeTo(0.225, 0.0001));
   });
 
+  testWidgets('names the model route as the composer does', (tester) async {
+    final routed = Session(
+      id: 's1',
+      title: 'Quarterly planning',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      metadata: const {'provider': 'opencode-go'},
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 2),
+    );
+
+    await pumpDetails(
+      tester,
+      session: routed,
+      providerDisplayNames: const {'opencode-go': 'OpenCode Go'},
+    );
+
+    final model = tester.widget<Text>(
+      find.byKey(const ValueKey('right-panel-detail-value-model')),
+    );
+    expect(model.data, 'OpenCode Go | deepseek-v4.1-flash');
+  });
+
   testWidgets('omits every field without a source', (tester) async {
     await pumpDetails(
       tester,
@@ -116,16 +140,49 @@ void main() {
     expect(progress.value, 1.0);
   });
 
-  testWidgets('keeps a long workspace path on one ellipsized LTR line', (
+  testWidgets('keeps a long workspace path readable and LTR', (
     tester,
   ) async {
     await pumpDetails(tester, session: session);
 
     final pathText = tester.widget<Text>(
-      find.text(session.workspacePath!),
+      find.byKey(const ValueKey('right-panel-detail-value-workspace')),
     );
     expect(pathText.textDirection, TextDirection.ltr);
     expect(pathText.overflow, TextOverflow.ellipsis);
+    expect(pathText.data, session.workspacePath);
+    expect(find.byTooltip(session.workspacePath!), findsOneWidget);
+  });
+
+  testWidgets('keys each value so the driver can read it', (tester) async {
+    for (final language in ['en', 'ar']) {
+      await pumpDetails(
+        tester,
+        session: session,
+        device: device,
+        execution: execution,
+        usage: const LlmUsageSnapshot(
+          inputTokens: 45000,
+          contextWindowTokens: 200000,
+        ),
+        locale: Locale(language),
+      );
+
+      for (final id in [
+        'conversation',
+        'state',
+        'workspace',
+        'device',
+        'context-percent',
+        'context-tokens',
+      ]) {
+        expect(
+          find.byKey(ValueKey('right-panel-detail-value-$id')),
+          findsOneWidget,
+          reason: '$id must have a stable key in $language',
+        );
+      }
+    }
   });
 
   testWidgets('renders Arabic RTL on a phone surface', (tester) async {

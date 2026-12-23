@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_tab.dart';
 
 /// The live conversation data one details rebuild reads.
@@ -52,12 +53,24 @@ class ConversationDetailsConnector extends StatelessWidget {
         deviceState.activeId == session.deviceId &&
         live.requestedId == null &&
         live.activeId == session.id;
+    final device = deviceState.agents
+        .where((agent) => agent.id == session?.deviceId)
+        .firstOrNull;
+    // The model row names a route exactly as the composer does, from the one
+    // provider display-name projection of this logical device.
+    final providerDisplayNames = context
+        .select<ProviderUsageCubit, Map<String, String>>(
+          (cubit) => cubit.state.displayNamesFor(
+            device?.canonicalDeviceKey ?? cubit.localDeviceId,
+          ),
+        );
 
     return ConversationDetailsTab(
       session: session,
-      device: deviceState.agents.where((agent) => agent.id == session?.deviceId).firstOrNull,
+      device: device,
       execution: isSameConversation ? live.execution : null,
       usage: isSameConversation ? live.usage : null,
+      providerDisplayNames: providerDisplayNames,
     );
   }
 }

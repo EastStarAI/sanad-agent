@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/shared/widgets/code_content_view.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:path/path.dart' as p;
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/code_highlighting.dart';
@@ -130,6 +131,15 @@ class _FileToolTileState extends State<FileToolTile> {
   }
 
   String _toRelativePath(BuildContext context, String filePath) {
+    // The Agent resolved the file's workspace identity; prefer it over any
+    // text heuristic. An older Agent sends no field and keeps the fallback.
+    final fromAgent = event.tool?['workspace_relative_path']?.toString().trim();
+    if (fromAgent != null &&
+        fromAgent.isNotEmpty &&
+        !p.isAbsolute(fromAgent) &&
+        !p.split(fromAgent).contains('..')) {
+      return fromAgent;
+    }
     try {
       final messagesCubit = context.read<SessionMessagesCubit>();
       return workspaceRelativePath(filePath, messagesCubit.state.selectedWorkspace?.path);

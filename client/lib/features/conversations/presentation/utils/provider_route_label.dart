@@ -41,6 +41,54 @@ String? resolveProviderDisplayName({
       .join(' ');
 }
 
+String? sessionModelProviderId(Session? session) {
+  for (final value in [
+    session?.modelProvider,
+    session?.metadata?['provider'],
+    session?.metadata?['model_provider'],
+  ]) {
+    final id = value?.toString().trim();
+    if (id != null && id.isNotEmpty) return id;
+  }
+  return null;
+}
+
+/// The composer-style label of one model route.
+///
+/// The provider display name is resolved exactly as the composer resolves it,
+/// and the provider prefix or any route segment is stripped from [modelId], so
+/// the composer and every other surface name a route the same way. Returns
+/// null when [modelId] is empty.
+String? modelRouteLabel({
+  required Session? session,
+  required String? providerId,
+  required String? modelId,
+  required Map<String, String> providerDisplayNames,
+}) {
+  final activeModelId = modelId?.trim();
+  if (activeModelId == null || activeModelId.isEmpty) return null;
+  final activeProviderId = providerId?.trim();
+  var cleanModelName = activeModelId;
+  if (activeProviderId != null && activeProviderId.isNotEmpty) {
+    final prefix = '${activeProviderId.toLowerCase()}/';
+    if (cleanModelName.toLowerCase().startsWith(prefix)) {
+      cleanModelName = cleanModelName.substring(prefix.length);
+    }
+  }
+  if (cleanModelName.contains('/')) {
+    cleanModelName = cleanModelName.split('/').last;
+  }
+  final providerDisplayName = resolveProviderDisplayName(
+    session: session,
+    providerId: activeProviderId,
+    providerDisplayNames: providerDisplayNames,
+  );
+  if (providerDisplayName != null && providerDisplayName.isNotEmpty) {
+    return '$providerDisplayName | $cleanModelName';
+  }
+  return cleanModelName;
+}
+
 bool _sessionMetadataMatchesProvider(Session? session, String providerId) {
   final sessionProviderId = session?.modelProvider?.trim();
   if (sessionProviderId != null && sessionProviderId.isNotEmpty) {

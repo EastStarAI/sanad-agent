@@ -13,6 +13,8 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_st
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -70,6 +72,7 @@ void main() {
             BlocProvider<SessionCubit>.value(value: sessionCubit),
             BlocProvider<DeviceCubit>.value(value: deviceCubit),
             BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+            BlocProvider<ProviderUsageCubit>.value(value: _FakeProviderUsageCubit()),
           ],
           child: const Scaffold(body: ConversationDetailsConnector()),
         ),
@@ -178,4 +181,15 @@ class _StubMessagesCubit extends Cubit<SessionMessagesState> implements SessionM
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeProviderUsageCubit extends Fake implements ProviderUsageCubit {
+  @override
+  ProviderUsageState get state => const ProviderUsageState();
+
+  @override
+  Stream<ProviderUsageState> get stream => const Stream.empty();
+
+  @override
+  String get localDeviceId => 'local-device';
 }

@@ -14,6 +14,11 @@ content path for that command: it never goes through the model's `file_read`
 tool, its permission mode, its approval flow or its external-root grant. The
 gateway command that carries it is owned by task 727.
 
+The Files tree names entries relative to the same canonical workspace root
+(a registered symbolic link is resolved), so a file opened from the tree, from
+a conversation tool row, or requested by this reader carries one
+workspace-relative name, and a `..` name is never produced or accepted.
+
 ## Caller authority
 
 A read is authorized from the transport identity only - the stamped

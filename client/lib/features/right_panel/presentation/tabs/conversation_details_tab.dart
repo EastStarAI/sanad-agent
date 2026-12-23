@@ -5,6 +5,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../features/conversations/domain/models/llm_usage_snapshot.dart';
 import '../../../../features/conversations/domain/models/session.dart';
 import '../../../../features/conversations/domain/models/session_execution_snapshot.dart';
+import '../../../../features/conversations/presentation/utils/provider_route_label.dart';
 import '../../../../features/devices/domain/models/device_config.dart';
 import '../../../../features/devices/presentation/utils/device_ui_mapper.dart';
 import '../../../../l10n/app_localizations.dart';
@@ -21,12 +22,17 @@ class ConversationDetailsTab extends StatelessWidget {
     this.device,
     this.execution,
     this.usage,
+    this.providerDisplayNames = const {},
   });
 
   final Session? session;
   final DeviceConfig? device;
   final SessionExecutionSnapshot? execution;
   final LlmUsageSnapshot? usage;
+
+  /// Provider display names of the conversation's logical device, the same
+  /// projection the composer names a model route with.
+  final Map<String, String> providerDisplayNames;
 
   static String _number(int value) => intl.NumberFormat.decimalPattern().format(value);
 
@@ -61,9 +67,16 @@ class ConversationDetailsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final title = _text(session?.title);
-    final model = _text(session?.modelDisplay) ?? _text(session?.model);
-    final workspace =
-        _text(session?.workspacePath) ?? _text(session?.workspaceName);
+    final model =
+        modelRouteLabel(
+          session: session,
+          providerId: sessionModelProviderId(session),
+          modelId: _text(session?.model),
+          providerDisplayNames: providerDisplayNames,
+        ) ??
+        _text(session?.modelDisplay) ??
+        _text(session?.model);
+    final workspace = _text(session?.workspacePath) ?? _text(session?.workspaceName);
     final deviceName = device == null ? null : _text(device!.displayName(l10n));
     final state = execution?.state;
     final fraction = usage?.usageFraction;
@@ -76,27 +89,33 @@ class ConversationDetailsTab extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (title != null)
-            _DetailRow(label: l10n.rightPanelDetailsConversation, value: title),
+            _DetailRow(
+              id: 'conversation',
+              label: l10n.rightPanelDetailsConversation,
+              value: title,
+            ),
           if (state != null)
             _DetailRow(
+              id: 'state',
               label: l10n.rightPanelDetailsState,
               value: _stateLabel(state, l10n),
             ),
           if (workspace != null)
             _DetailRow(
+              id: 'workspace',
               label: l10n.workspaceLabel,
               value: workspace,
               monospace: true,
               latin: true,
+              tooltip: true,
             ),
           if (deviceName != null)
             _DetailRow(
+              id: 'device',
               label: l10n.rightPanelDetailsDevice,
-              value: device!.isOnline
-                  ? '$deviceName · ${l10n.connected}'
-                  : '$deviceName · ${l10n.disconnected}',
+              value: device!.isOnline ? '$deviceName · ${l10n.connected}' : '$deviceName · ${l10n.disconnected}',
             ),
-          if (model != null) _DetailRow(label: l10n.model, value: model),
+          if (model != null) _DetailRow(id: 'model', label: l10n.model, value: model),
           if (fraction != null && inputTokens != null && contextWindow != null)
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -114,22 +133,36 @@ class ConversationDetailsTab extends StatelessWidget {
 
 class _DetailRow extends StatelessWidget {
   const _DetailRow({
+    required this.id,
     required this.label,
     required this.value,
     this.monospace = false,
     this.latin = false,
+    this.tooltip = false,
   });
 
+  final String id;
   final String label;
   final String value;
   final bool monospace;
   final bool latin;
 
+  /// Whether the full value stays reachable when the two-line row ellipsizes.
+  final bool tooltip;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final valueText = Text(
+      value,
+      key: ValueKey('right-panel-detail-value-$id'),
+      style: monospace ? AppTypography.mono(textStyle: theme.textTheme.bodyMedium) : theme.textTheme.bodyMedium,
+      textDirection: latin ? TextDirection.ltr : null,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
     return Padding(
-      key: ValueKey('right-panel-detail-$label'),
+      key: ValueKey('right-panel-detail-$id'),
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -141,15 +174,7 @@ class _DetailRow extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            value,
-            style: monospace
-                ? AppTypography.mono(textStyle: theme.textTheme.bodyMedium)
-                : theme.textTheme.bodyMedium,
-            textDirection: latin ? TextDirection.ltr : null,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
+          if (tooltip) Tooltip(message: value, child: valueText) else valueText,
         ],
       ),
     );
@@ -195,6 +220,7 @@ class _ContextUsageCard extends StatelessWidget {
                 l10n.rightPanelDetailsContextPercent(
                   (fraction * 100).round(),
                 ),
+                key: const ValueKey('right-panel-detail-value-context-percent'),
                 style: theme.textTheme.labelSmall,
               ),
             ],
@@ -210,6 +236,7 @@ class _ContextUsageCard extends StatelessWidget {
               ConversationDetailsTab._number(inputTokens),
               ConversationDetailsTab._number(contextWindow),
             ),
+            key: const ValueKey('right-panel-detail-value-context-tokens'),
             textDirection: TextDirection.ltr,
             style: AppTypography.mono(
               textStyle: theme.textTheme.labelSmall,

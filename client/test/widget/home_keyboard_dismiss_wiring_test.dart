@@ -175,6 +175,7 @@ void main() {
           BlocProvider<DeviceCapabilitiesCubit>.value(value: capabilitiesCubit),
           BlocProvider<VoiceStreamCubit>.value(value: voiceCubit),
           BlocProvider<GatewayConnectionCubit>.value(value: gatewayCubit),
+          BlocProvider<ProviderUsageCubit>.value(value: providerUsage),
         ],
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,

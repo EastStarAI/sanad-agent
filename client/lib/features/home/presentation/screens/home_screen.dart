@@ -269,6 +269,13 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     );
   }
 
+  /// One stable callback for the conversation's open-file intent: a tear-off of
+  /// this State's method keeps its identity across builds, so the inherited
+  /// intent never notifies for an unchanged controller.
+  void _openFileInRightPanel(String path) {
+    _rightPanelController.open(RightPanelTab.file(path));
+  }
+
   @override
   void initState() {
     super.initState();
@@ -693,6 +700,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                       _MainContent(
                         isMobile: !isDesktop,
                         rightPanelController: _rightPanelController,
+                        onOpenFile: _openFileInRightPanel,
                       ),
                 );
                 return SchedulesChromeScope(
@@ -732,8 +740,13 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
 class _MainContent extends StatelessWidget {
   final bool isMobile;
   final RightPanelController? rightPanelController;
+  final ValueChanged<String>? onOpenFile;
 
-  const _MainContent({required this.isMobile, this.rightPanelController});
+  const _MainContent({
+    required this.isMobile,
+    this.rightPanelController,
+    this.onOpenFile,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -935,9 +948,7 @@ class _MainContent extends StatelessWidget {
       ),
     );
     return RightPanelOpenIntent(
-      openFile: rightPanelController == null
-          ? null
-          : (path) => rightPanelController!.open(RightPanelTab.file(path)),
+      openFile: rightPanelController == null ? null : onOpenFile,
       child: conversation,
     );
   }
