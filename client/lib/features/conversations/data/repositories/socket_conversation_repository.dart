@@ -157,6 +157,10 @@ class SocketConversationRepository
   ) => _clientFor(agent).currentAttentionStates;
 
   @override
+  void invalidatePendingSnapshots(DeviceConfig agent) =>
+      _clientFor(agent).invalidatePendingSnapshots();
+
+  @override
   Map<String, SessionRouteSnapshot> currentRouteSnapshots(DeviceConfig agent) =>
       _clientFor(agent).currentRouteSnapshots;
 

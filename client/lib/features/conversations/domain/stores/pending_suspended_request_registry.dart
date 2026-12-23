@@ -22,6 +22,13 @@ class PendingSuspendedRequestRegistry {
   /// snapshot; a session merely present in the session list is not.
   bool hasAuthoritativeSnapshot(String sessionId) => _snapshotSessions.contains(sessionId);
 
+  /// Forgets every complete pending snapshot.
+  ///
+  /// Called after a resume or a disconnect: a list read before that boundary
+  /// may predate an ask raised meanwhile, so it is no proof of what is pending
+  /// now. The next reconciled snapshot restores authority.
+  void invalidateSnapshots() => _snapshotSessions.clear();
+
   /// Request ids recorded live in [sessionId] after [seq] that are still open.
   Set<String> idsArrivedSince(String sessionId, int seq) {
     final recorded = _arrivalSeqBySession[sessionId];

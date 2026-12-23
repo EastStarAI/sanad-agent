@@ -411,6 +411,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   }
 
   Future<void> _onAppResumed(NotificationSettingsCubit settings) async {
+    // A pending list read before this resume may predate an ask raised while
+    // the app was suspended; only a list sent after it may remove a notification.
+    final device = _activeAgent();
+    if (device != null) _conversations.invalidatePendingSnapshots(device);
     await settings.refreshPermission();
     if (!mounted) return;
     await _promptMobilePermissionIfEligible(settings, isForeground: true);
@@ -419,14 +423,16 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     await _mobilePushService?.withdrawAnsweredDelivered();
   }
 
+  DeviceConfig? _activeAgent() => switch (context.read<DeviceCubit>().state) {
+    DeviceActive(:final activeAgent) => activeAgent,
+    _ => null,
+  };
+
   /// Projects what the loaded conversation state knows about one delivered
   /// notification: an ask is answered once its request is no longer pending.
   DeliveredAskState _resolveDeliveredAsk(DeliveredPushAsk delivered) {
     if (!mounted) return DeliveredAskState.unknown;
-    final device = switch (context.read<DeviceCubit>().state) {
-      DeviceActive(:final activeAgent) => activeAgent,
-      _ => null,
-    };
+    final device = _activeAgent();
     if (device == null) return DeliveredAskState.unknown;
     final attention = _conversations.currentAttentionStates(device)[delivered.sessionId];
     final executionState = attention?.executionSnapshot.state;

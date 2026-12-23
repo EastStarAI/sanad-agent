@@ -5,6 +5,8 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
+import 'package:sanad_client/features/notifications/application/mobile_push_service.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 
 void main() {
   late DeviceConversationStore store;
@@ -186,6 +188,47 @@ void main() {
     expect(store.attentionStateFor('session-a').pendingStateKnown, isTrue);
   });
 
+  test('a warm resume never removes against the pending list known before it', () {
+    store.hydrateSessionState({
+      'session_id': 'session-a',
+      'execution_snapshot': _executionPayload('session-a', 'idle', 1),
+      'pending_permission_request_ids': <String>[],
+    }, sessionId: 'session-a');
+    expect(store.attentionStateFor('session-a').pendingStateKnown, isTrue);
+
+    // The app is suspended; a new ask of the same kind is delivered meanwhile.
+    SessionAttentionState current() => store.attentionStateFor('session-a');
+
+    store.invalidatePendingSnapshots();
+    expect(
+      current().pendingStateKnown,
+      isFalse,
+      reason: 'the pre-resume list cannot prove the new ask answered',
+    );
+    expect(
+      _askState(current(), 'ask-new'),
+      DeliveredAskState.unknown,
+      reason: 'a new ask of the same kind stays without a fresh list',
+    );
+
+    // No connection after resume: the notification still stays.
+    expect(_askState(current(), 'ask-new'), DeliveredAskState.unknown);
+
+    // The fresh list arrives with the new ask: it stays, the older one goes.
+    store.hydrateSessionState({
+      'session_id': 'session-a',
+      'pending_permission_request_ids': <String>['ask-new'],
+      'pending_permission_request': {
+        'request_id': 'ask-new',
+        'session_id': 'session-a',
+        'tool_name': 'shell_execute',
+      },
+    }, sessionId: 'session-a');
+    expect(current().pendingStateKnown, isTrue);
+    expect(_askState(current(), 'ask-new'), DeliveredAskState.pending);
+    expect(_askState(current(), 'ask-old'), DeliveredAskState.answered);
+  });
+
   test('hydrates list/history shapes through the same execution reducer', () {
     store.hydrateSessionState({
       'session_id': 'session-a',
@@ -222,3 +265,18 @@ DeviceSuspendedRequest _permission(String sessionId, String requestId) => Device
   'session_id': sessionId,
   'tool_name': 'shell_execute',
 });
+
+DeliveredAskState _askState(SessionAttentionState attention, String requestId) =>
+    MobilePushService.askState(
+      delivered: DeliveredPushAsk(
+        handle: requestId,
+        sessionId: attention.sessionId,
+        kind: 'permission_request',
+        requestId: requestId,
+      ),
+      sessionKnown: true,
+      pendingStateKnown: attention.pendingStateKnown,
+      pendingRequestIds: <String>[
+        for (final request in attention.pendingSuspendedRequests) request.requestId,
+      ],
+    );

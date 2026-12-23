@@ -278,9 +278,12 @@ data-only message. It carries only matching identity (`sanad_instruction`,
   session's pending state is authoritatively loaded (`removeDeliveredAsks`). A
   session known only from the session list keeps its notification, a snapshot
   that says waiting or blocked keeps it, and the pass reruns when the pending
-  state arrives. A copy naming a different request than the pending one is
-  treated as answered, and nothing is removed without authoritative bootstrap
-  state. Result kinds are never withdrawn.
+  state arrives. A pending list counts only when the Agent sent it after the
+  latest resume or reconnect: resume and disconnect forget the loaded
+  snapshots, so a list from before them removes nothing until it arrives again.
+  A copy naming a different request than the pending one is treated as
+  answered, and nothing is removed without authoritative bootstrap state.
+  Result kinds are never withdrawn.
 
 ## Actions
 

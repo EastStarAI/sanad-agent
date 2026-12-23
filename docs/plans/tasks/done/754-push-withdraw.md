@@ -81,6 +81,12 @@ answered.
       Round 2: only when that session's pending state is authoritative. A listed-only
       session and a waiting/blocked snapshot keep the notification, and the pass reruns
       when pending state arrives (`roster-only`, `waiting snapshot`, and `rerun` tests).
+      Round 3: unticked after review round 2 finding 1 (a warm resume trusted the pending
+      list from before it). Resume and disconnect now invalidate every loaded pending
+      snapshot (`PendingSuspendedRequestRegistry.invalidateSnapshots`), so a list from
+      before them removes nothing and the existing attention rerun applies the fresh one.
+      Red first: `a warm resume never removes against the pending list known before it`
+      failed with `pendingStateKnown` still true, then passed.
 - [x] Withdraw a deleted conversation's pending asks through
       `NotificationDispatcher.onSessionTerminal` (round-2 review finding).
       `session_delete_notification_withdraw_test` failed first without the call.
@@ -116,6 +122,8 @@ answered.
       pending or unknown session is kept.
       Round 2: a listed-only session and a waiting/blocked snapshot are kept, and the
       pass reruns when pending state arrives.
+      Round 3: only a pending list the Agent sent after the resume is used; with no
+      connection the ask is kept, and a fresh list removes only the answered ask.
 - [x] Analyzer, focused tests, guards, backend unit tests, and the unsigned iOS profile
       build succeed.
 

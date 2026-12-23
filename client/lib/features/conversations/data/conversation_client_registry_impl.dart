@@ -41,6 +41,8 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
 
       if (!_connectionCoordinator.isTransportReadyForAgent(config)) {
         _lastConnectedState[config.id] = false;
+        // A pending list from before the drop cannot prove an ask is answered.
+        client.invalidatePendingSnapshots();
         continue;
       }
 

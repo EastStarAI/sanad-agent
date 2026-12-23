@@ -245,6 +245,17 @@ class DeviceConversationStore {
     );
   }
 
+  /// Marks every loaded pending list as no longer current.
+  ///
+  /// Resume and disconnect call this: a list the Agent sent before that
+  /// boundary cannot prove an ask was answered, so it must not remove a
+  /// notification. The next snapshot re-marks its session and the existing
+  /// attention listener reruns the delivered-ask pass.
+  void invalidatePendingSnapshots() {
+    _pendingSuspendedRegistry.invalidateSnapshots();
+    _emitAttention();
+  }
+
   bool isSessionProcessing(String? sessionId) => processingSnapshot.isSessionProcessing(sessionId);
   bool canStopSession(String? sessionId) => sessionId != null && attentionStateFor(sessionId).executionSnapshot.canStop;
 
