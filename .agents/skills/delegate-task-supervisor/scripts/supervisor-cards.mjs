@@ -13,7 +13,8 @@
 import { spawn } from 'node:child_process';
 
 import { writeTextAtomic } from './supervisor-core.mjs';
-import { TERMINAL_STATUSES } from './supervisor-events.mjs';
+import { TERMINAL_STATUSES, cardHookFailureReason } from './supervisor-events.mjs';
+import { backoffDelay } from './supervisor-retry.mjs';
 
 // The roles a task may declare (joint contract, cards 170/171). The hook, not
 // the supervisor, decides which card status a role means.
@@ -33,6 +34,10 @@ const CARD_ROLE_SET = new Set(CARD_ROLES);
 // The hook finishes within twenty seconds by contract; the bound below is the
 // supervisor's own protection against a hook that does not keep it.
 export const CARD_HOOK_TIMEOUT_MS = 20_000;
+// 5/10/20 s: three background retries after the initial failure, then give up.
+export const CARD_HOOK_RETRY_MAX_ATTEMPTS = 3;
+export const CARD_HOOK_RETRY_BACKOFF_MS = 5_000;
+export const CARD_HOOK_RETRY_CAP_MS = 60_000;
 export const CARD_HOOK_MAX_OUTPUT_BYTES = 8_192;
 export const CARD_HOOK_MAX_LINES = 64;
 // One reported line is a card plus a short reason or status pair, never a
@@ -317,6 +322,155 @@ export function startCardHook({
   }, Math.max(1, Number(timeoutMs) || CARD_HOOK_TIMEOUT_MS));
   if (typeof timer.unref === 'function') timer.unref();
   return { started: true, pid: child.pid ?? null };
+}
+
+// Cards that need another try after a failed report: a hook-level failure
+// retries the whole batch, while per-card failures retry only the failed cards.
+function cardsToRetry(cards, report) {
+  if (report.error || report.timedOut) return [...cards];
+  const failed = Array.isArray(report.failed) ? report.failed : [];
+  if (failed.length > 0) {
+    const ids = new Set();
+    for (const line of failed) {
+      const parsed = parseCardHookLine(line);
+      if (parsed && Number.isInteger(parsed.card)) ids.add(parsed.card);
+    }
+    return cards.filter((card) => ids.has(card));
+  }
+  if (Number.isInteger(report.exitCode) && report.exitCode !== 0) return [...cards];
+  return [];
+}
+
+/**
+ * Runs card hooks with bounded exponential-backoff retries in the background.
+ *
+ * A newer move for the same card bumps its generation and cancels any pending
+ * retry for that card without disturbing sibling cards. One event is emitted on
+ * the first failure (unchanged wording) and one on the final outcome
+ * (`succeeded` or `given_up`), with nothing in between. Every retry timer is
+ * unref'd so supervisor exit never waits for a pending retry.
+ */
+export function createCardHookRunner({
+  startHook = startCardHook,
+  timeoutMs = CARD_HOOK_TIMEOUT_MS,
+  maxRetries = CARD_HOOK_RETRY_MAX_ATTEMPTS,
+  backoffMs = CARD_HOOK_RETRY_BACKOFF_MS,
+  capMs = CARD_HOOK_RETRY_CAP_MS,
+} = {}) {
+  let nextGeneration = 0;
+  const latestGenByCard = new Map();
+  const pendingByCard = new Map();
+
+  const cancelCardRetries = (card) => {
+    const entries = pendingByCard.get(card);
+    if (!entries) return;
+    pendingByCard.delete(card);
+    for (const entry of entries) {
+      entry.cards.delete(card);
+      if (entry.cards.size === 0 && entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+      }
+    }
+  };
+
+  function run({ hook, taskId, role, cards, onEvent }) {
+    const initialCards = [...(cards ?? [])];
+    if (initialCards.length === 0) return;
+    const gen = ++nextGeneration;
+    for (const card of initialCards) {
+      latestGenByCard.set(card, gen);
+      cancelCardRetries(card);
+    }
+    const liveCards = (list) => list.filter((card) => latestGenByCard.get(card) === gen);
+    const emit = (report) => {
+      try {
+        onEvent(report);
+      } catch {
+        // The caller's journal writer must never re-enter the launch path.
+      }
+    };
+
+    const scheduleRetry = (retryCards, nextAttempt) => {
+      const delayMs = backoffDelay(nextAttempt - 2, backoffMs, capMs);
+      const entry = { cards: new Set(retryCards), timer: null };
+      entry.timer = setTimeout(() => {
+        entry.timer = null;
+        for (const card of entry.cards) {
+          const entries = pendingByCard.get(card);
+          if (!entries) continue;
+          entries.delete(entry);
+          if (entries.size === 0) pendingByCard.delete(card);
+        }
+        const active = liveCards([...entry.cards]);
+        if (active.length === 0) return;
+        dispatch(active, nextAttempt);
+      }, delayMs);
+      if (typeof entry.timer.unref === 'function') entry.timer.unref();
+      for (const card of retryCards) {
+        let entries = pendingByCard.get(card);
+        if (!entries) {
+          entries = new Set();
+          pendingByCard.set(card, entries);
+        }
+        entries.add(entry);
+      }
+    };
+
+    const dispatch = (attemptCards, attemptNumber) => {
+      startHook({
+        hook,
+        taskId,
+        role,
+        cards: attemptCards,
+        timeoutMs,
+        onDone: (report) => {
+          const currentCards = liveCards(attemptCards);
+          if (currentCards.length === 0) return;
+          const failureReason = cardHookFailureReason({ kind: 'card_hook', ...report });
+          const scopedReport = currentCards.length === attemptCards.length
+            ? report
+            : { ...report, cards: currentCards };
+          if (failureReason === null) {
+            emit(attemptNumber === 1
+              ? scopedReport
+              : { ...scopedReport, retryOutcome: 'succeeded', tries: attemptNumber });
+            return;
+          }
+          const retryCards = liveCards(cardsToRetry(currentCards, report));
+          if (attemptNumber === 1) {
+            emit(scopedReport);
+            if (retryCards.length > 0 && maxRetries > 0) scheduleRetry(retryCards, 2);
+            return;
+          }
+          // Sibling cards that recovered on this retry get their final outcome now.
+          const retrySet = new Set(retryCards);
+          const succeededCards = currentCards.filter((card) => !retrySet.has(card));
+          if (succeededCards.length > 0) {
+            emit({
+              ...report,
+              cards: succeededCards,
+              exitCode: 0,
+              timedOut: false,
+              failed: [],
+              retryOutcome: 'succeeded',
+              tries: attemptNumber,
+            });
+          }
+          if (retryCards.length === 0) return;
+          if (attemptNumber <= maxRetries) {
+            scheduleRetry(retryCards, attemptNumber + 1);
+            return;
+          }
+          emit({ ...report, cards: retryCards, retryOutcome: 'given_up', tries: attemptNumber });
+        },
+      });
+    };
+
+    dispatch(initialCards, 1);
+  }
+
+  return { run };
 }
 
 /**

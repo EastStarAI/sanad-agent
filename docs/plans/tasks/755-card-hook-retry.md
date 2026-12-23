@@ -27,16 +27,16 @@ Retry failed or timed-out card hook calls in the background a bounded number of 
 - [x] Confirm plan number 755 is free on `main` and open PRs, write `docs/plans/tasks/755-card-hook-retry.md`, and commit.
 
 ### G1 — Tests first
-- [ ] Add focused tests in `.agents/skills/delegate-task-supervisor/test/card_hook_test.mjs` with a fake hook command covering: fails twice then succeeds; always fails; newer move for the same card overtakes (including partial multi-card overtake); task starts without waiting; event wording for first failure and final outcomes.
+- [x] Add focused tests in `.agents/skills/delegate-task-supervisor/test/card_hook_test.mjs` with a fake hook command covering: fails twice then succeeds; always fails; newer move for the same card overtakes (including partial multi-card overtake); task starts without waiting; event wording for first failure and final outcomes.
 
 ### G2 — Implementation
-- [ ] Add bounded background retry helper (`createCardHookRunner`) in `.agents/skills/delegate-task-supervisor/scripts/supervisor-cards.mjs` reusing `backoffDelay` and `cardHookFailureReason` with per-card generation cancellation and `unref()`'d timers.
-- [ ] Wire `createCardHookRunner` in `.agents/skills/delegate-task-supervisor/scripts/supervisor-worker/launcher.mjs` (`fireCardHook`).
-- [ ] Update `isActionableEvent` in `.agents/skills/delegate-task-supervisor/scripts/supervisor-events.mjs` and `card_hook` formatting in `.agents/skills/delegate-task-supervisor/scripts/supervisor-watch.mjs` for final outcomes while preserving exact first-failure wording.
+- [x] Add bounded background retry helper (`createCardHookRunner`) in `.agents/skills/delegate-task-supervisor/scripts/supervisor-cards.mjs` reusing `backoffDelay` and `cardHookFailureReason` with per-card generation cancellation and `unref()`'d timers.
+- [x] Wire `createCardHookRunner` in `.agents/skills/delegate-task-supervisor/scripts/supervisor-worker/launcher.mjs` (`fireCardHook`).
+- [x] Update `isActionableEvent` in `.agents/skills/delegate-task-supervisor/scripts/supervisor-events.mjs` and `card_hook` formatting in `.agents/skills/delegate-task-supervisor/scripts/supervisor-watch.mjs` for final outcomes while preserving exact first-failure wording.
 
 ### G3 — Docs and bundled skills
-- [ ] Update `.agents/skills/delegate-task-supervisor/references/task-specs.md` and `references/watch-and-events.md`.
-- [ ] Regenerate bundled skills with `cd agent && fvm dart run tool/generate_bundled_skills.dart` and verify with `--check`.
+- [x] Update `.agents/skills/delegate-task-supervisor/references/task-specs.md` and `references/watch-and-events.md`.
+- [x] Regenerate bundled skills with `cd agent && fvm dart run tool/generate_bundled_skills.dart` and verify with `--check`.
 
 ### G4 — Verification and delivery
 - [ ] Run supervisor tests (`node --test test/*_test.mjs`) reporting each run's duration.

@@ -34,7 +34,7 @@ import {
   cardHookFailureReason,
   isActionableEvent,
 } from './supervisor-events.mjs';
-import { boundCardLine, writeRunningCards } from './supervisor-cards.mjs';
+import { boundCardLine, parseCardHookLine, writeRunningCards } from './supervisor-cards.mjs';
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
 
@@ -384,17 +384,7 @@ function enrichWatchEvent(runDir, event) {
   if (event.kind === 'card_hook') {
     const failed = Array.isArray(event.failed) ? event.failed : [];
     const cause = cardHookFailureReason(event);
-    if (cause === null) {
-      enriched.line = `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook`
-        + `  ${boundCardLine((event.lines ?? []).join('; ') || 'no output')}`;
-      return enriched;
-    }
-    const reported = failed.length > 0
-      ? failed
-      : (Array.isArray(event.cards) && event.cards.length > 0
-        ? event.cards.map((card) => `card ${card}: ${cause}`)
-        : [cause]);
-    return reported.map((line) => {
+    const formatCardEntries = (lines) => lines.map((line) => {
       const bounded = boundCardLine(line);
       return {
         ...enriched,
@@ -403,6 +393,39 @@ function enrichWatchEvent(runDir, event) {
         line: `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook  ${bounded}`,
       };
     });
+    if (event.retryOutcome === 'succeeded') {
+      const cards = Array.isArray(event.cards) && event.cards.length > 0 ? event.cards : [null];
+      return formatCardEntries(cards.map((card) => (
+        card == null
+          ? `succeeded after ${event.tries} tries`
+          : `card ${card}: succeeded after ${event.tries} tries`
+      )));
+    }
+    if (cause === null) {
+      enriched.line = `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook`
+        + `  ${boundCardLine((event.lines ?? []).join('; ') || 'no output')}`;
+      return enriched;
+    }
+    if (event.retryOutcome === 'given_up') {
+      const causeText = cause.startsWith('failed ') ? cause.slice('failed '.length) : cause;
+      const reported = failed.length > 0
+        ? failed.map((line) => {
+          const parsed = parseCardHookLine(line);
+          return parsed
+            ? `card ${parsed.card}: gave up after ${event.tries} tries (${parsed.reason || causeText})`
+            : `gave up after ${event.tries} tries (${causeText})`;
+        })
+        : (Array.isArray(event.cards) && event.cards.length > 0
+          ? event.cards.map((card) => `card ${card}: gave up after ${event.tries} tries (${causeText})`)
+          : [`gave up after ${event.tries} tries (${causeText})`]);
+      return formatCardEntries(reported);
+    }
+    const reported = failed.length > 0
+      ? failed
+      : (Array.isArray(event.cards) && event.cards.length > 0
+        ? event.cards.map((card) => `card ${card}: ${cause}`)
+        : [cause]);
+    return formatCardEntries(reported);
   }
   if (!event.taskId) {
     // A dead supervisor is a run-level fact, so the line names the lost pid and
