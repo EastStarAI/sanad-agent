@@ -1,8 +1,8 @@
 ---
 title: "252f: restart reconciliation per tool kind"
 status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+current_gate: "G2"
+remaining_estimate: "75%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252cd"
@@ -44,10 +44,10 @@ After a daemon restart every background record settles honestly: process tasks a
 ## Gates
 
 ### G1 - Startup sweep
-- [ ] **Red:** a running record with a fingerprint is terminated and gets one interrupted entry; a second start is a no-op.
-- [ ] **Implement:** the sweep.
-- [ ] **Green:** the recovery test.
-- [ ] **Commit:** `feat(252f): reconcile background records at startup`.
+- [x] **Red:** a running record with a fingerprint is terminated and gets one interrupted entry; a second start is a no-op.
+- [x] **Implement:** the sweep.
+- [x] **Green:** the recovery test.
+- [x] **Commit:** `feat(252f): reconcile background records at startup`.
 
 ### G2 - Per-kind matrix
 - [ ] **Red:** command, waiting card, replay-safe call each land in exactly their expected outcome; no adoption is attempted.

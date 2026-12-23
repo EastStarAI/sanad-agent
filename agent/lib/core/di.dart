@@ -76,6 +76,7 @@ import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/compaction_lifecycle_relay.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
+import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
@@ -216,6 +217,16 @@ void setupDI() {
     () => ToolBackgroundRegistry(
       repository: getIt<PersistedRuntimeStateRepository>().backgroundTasks,
       busySessions: getIt<SessionRunOrchestrator>().busySessions,
+      delivery: getIt<BackgroundResultDeliveryService>(),
+    ),
+  );
+  // Settles the durable background records a previous daemon left behind:
+  // before session recovery it decides each record's outcome, after recovery
+  // the one delivery owner writes the second entries.
+  getIt.registerLazySingleton<BackgroundTaskRestartReconciler>(
+    () => BackgroundTaskRestartReconciler(
+      repository: () =>
+          getIt<PersistedRuntimeStateRepository>().backgroundTasks,
       delivery: getIt<BackgroundResultDeliveryService>(),
     ),
   );
