@@ -293,10 +293,15 @@ Map<String, String> testQueueJobTempEnvironment(
   int jobId, [
   Map<String, String>? environment,
 ]) {
-  return {
-    ...?environment,
-    'TMPDIR': testQueueJobTempDir(tmpRoot, jobId),
-  };
+  final jobTmp = testQueueJobTempDir(tmpRoot, jobId);
+  return withUnpreparedTestSanadHome(
+    {
+      ...?environment,
+      'TMPDIR': jobTmp,
+    },
+    unpreparedHomePath: p.join(jobTmp, 'sanad-test-home'),
+    inheritedEnvironment: Platform.environment,
+  );
 }
 
 Future<int> runTestQueueJobProcess({

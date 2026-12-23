@@ -267,5 +267,35 @@ void main() {
       expect(stale.existsSync(), isFalse);
       expect(keep.existsSync(), isTrue);
     });
+
+    test(
+      'job temp environment gives unset SANAD_HOME an unprepared path and keeps caller override',
+      () async {
+        final tmpRoot = await _externalTempRoot();
+        addTearDown(() => Directory(tmpRoot).delete(recursive: true));
+        final jobTmp = testQueueJobTempDir(tmpRoot, 7);
+        final env = testQueueJobTempEnvironment(tmpRoot, 7, const {});
+        expect(env['TMPDIR'], jobTmp);
+        expect(env['SANAD_STATE_HOME'], isNull);
+        final expectedHome = p.join(jobTmp, 'sanad-test-home');
+        if ((Platform.environment['SANAD_HOME']?.trim() ?? '').isEmpty) {
+          expect(env['SANAD_HOME'], expectedHome);
+          expect(Directory(expectedHome).existsSync(), isFalse);
+        }
+        final cleared = testQueueJobTempEnvironment(
+          tmpRoot,
+          7,
+          const {'SANAD_HOME': ''},
+        );
+        expect(cleared['SANAD_HOME'], expectedHome);
+        expect(Directory(expectedHome).existsSync(), isFalse);
+        final explicit = testQueueJobTempEnvironment(
+          tmpRoot,
+          7,
+          const {'SANAD_HOME': '/custom/sanad-home'},
+        );
+        expect(explicit['SANAD_HOME'], '/custom/sanad-home');
+      },
+    );
   });
 }

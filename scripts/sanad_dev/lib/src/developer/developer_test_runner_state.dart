@@ -552,3 +552,62 @@ Map<String, Object?> sharedTestRunnerCapacityRecord(
         : double.parse(ratio.toStringAsFixed(3)),
   };
 }
+
+/// Resolves a unique unprepared `SANAD_HOME` path under `TMPDIR` (or temp).
+String resolveSharedTestUnpreparedHomePath(
+  Map<String, String> environment,
+  String marker,
+) {
+  final raw = environment['TMPDIR']?.trim();
+  final base = raw != null && raw.isNotEmpty ? raw : Directory.systemTemp.path;
+  return p.join(p.normalize(p.absolute(base)), 'sanad-test-home-$marker');
+}
+
+/// Returns the unprepared `SANAD_HOME` to inject, or null when the caller set one.
+String? selectUnpreparedTestSanadHome(
+  Map<String, String> environment, {
+  required String unpreparedHomePath,
+  Map<String, String>? inheritedEnvironment,
+}) {
+  final callerHome =
+      (environment.containsKey('SANAD_HOME')
+              ? environment['SANAD_HOME']
+              : inheritedEnvironment?['SANAD_HOME'])
+          ?.trim();
+  if (callerHome != null && callerHome.isNotEmpty) return null;
+  return unpreparedHomePath;
+}
+
+/// Injects an unprepared `SANAD_HOME` when the caller did not set one.
+///
+/// `SANAD_STATE_HOME` is intentionally not injected: Agent tests treat a
+/// non-empty `SANAD_STATE_HOME` as explicit isolation, so leaving it unset
+/// lets both `home_unprepared` and unisolated-state guards fail as on CI.
+Map<String, String> withUnpreparedTestSanadHome(
+  Map<String, String> environment, {
+  required String unpreparedHomePath,
+  Map<String, String>? inheritedEnvironment,
+}) {
+  final injected = selectUnpreparedTestSanadHome(
+    environment,
+    unpreparedHomePath: unpreparedHomePath,
+    inheritedEnvironment: inheritedEnvironment,
+  );
+  if (injected == null) return environment;
+  return {...environment, 'SANAD_HOME': injected};
+}
+
+/// Best-effort cleanup of anything a test run left under its unprepared Home.
+Future<void> removeUnpreparedTestSanadHome(String path) async {
+  try {
+    final type = await FileSystemEntity.type(path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return;
+    if (type == FileSystemEntityType.directory) {
+      await Directory(path).delete(recursive: true);
+    } else {
+      await File(path).delete();
+    }
+  } on FileSystemException {
+    // Cleanup must never mask the test's exit status.
+  }
+}
