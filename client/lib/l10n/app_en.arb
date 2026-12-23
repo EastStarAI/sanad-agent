@@ -2707,6 +2707,8 @@
   "rightPanelCloseTooltip": "Close panel",
   "rightPanelCloseTabTooltip": "Close tab",
   "rightPanelBackTooltip": "Back",
+  "rightPanelResizeLabel": "Resize panel",
+  "rightPanelResizeValue": "{width} px",
   "rightPanelDetailsTabTitle": "Details",
   "rightPanelDetailsConversation": "Conversation",
   "rightPanelDetailsState": "State",

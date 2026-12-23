@@ -1,8 +1,8 @@
 ---
 title: "726: panel resize handle"
 status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+current_gate: "G2"
+remaining_estimate: "66%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "724"
@@ -43,10 +43,10 @@ preference.
 ## Gates
 
 ### G1 - Drag and clamp
-- [ ] **Red:** dragging grows/shrinks within 320-380; the clamp stops at a 360 conversation; RTL mirrors the delta; the sheet has no handle.
-- [ ] **Implement:** the handle and the width owner.
-- [ ] **Green:** widget test at both directions and at the clamp.
-- [ ] **Commit:** `feat(726): resize the right panel`.
+- [x] **Red:** dragging grows/shrinks within 320-380; the clamp stops at a 360 conversation; RTL mirrors the delta; the sheet has no handle.
+- [x] **Implement:** the handle and the width owner.
+- [x] **Green:** widget test at both directions and at the clamp.
+- [x] **Commit:** `feat(726): resize the right panel`.
 
 ### G2 - Keyboard and semantics
 - [ ] **Red:** arrow keys change the width; the semantics node reports the value and min/max; focus is visible.

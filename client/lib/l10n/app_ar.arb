@@ -1500,6 +1500,8 @@
   "rightPanelCloseTooltip": "إغلاق اللوحة",
   "rightPanelCloseTabTooltip": "إغلاق التبويب",
   "rightPanelBackTooltip": "رجوع",
+  "rightPanelResizeLabel": "تغيير حجم اللوحة",
+  "rightPanelResizeValue": "{width} بكسل",
   "rightPanelDetailsTabTitle": "التفاصيل",
   "rightPanelDetailsConversation": "المحادثة",
   "rightPanelDetailsState": "الحالة",

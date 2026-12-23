@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 
 import '../domain/right_panel_tab.dart';
+import 'right_panel_widths.dart';
 
-/// In-memory tab state of the right panel for one device and conversation.
+/// In-memory state of the right panel: the tab state of one device and
+/// conversation plus the docked width, which belongs to the session and
+/// survives conversation switches.
 ///
 /// One instance sits above both presentations (docked host and phone sheet) so
 /// swapping the presentation on resize keeps the open intent, the tabs and the
@@ -13,6 +16,20 @@ class RightPanelController extends ChangeNotifier {
   String _sessionId = '';
   RightPanelTab? _activeTab;
   bool _isOpen = false;
+  double _width = RightPanelWidths.preferred;
+
+  /// The owner's docked width, kept for the session but never persisted: a
+  /// restart starts from [RightPanelWidths.preferred] again.
+  double get width => _width;
+
+  /// Records a new docked width inside the panel's own 320-380 range. The
+  /// conversation budget is applied by the workspace, which knows its width.
+  void setWidth(double width) {
+    final next = width.clamp(RightPanelWidths.minimum, RightPanelWidths.preferred).toDouble();
+    if (next == _width) return;
+    _width = next;
+    notifyListeners();
+  }
 
   List<RightPanelTab> get tabs => List<RightPanelTab>.unmodifiable(_tabs);
 
