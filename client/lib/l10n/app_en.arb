@@ -2720,5 +2720,13 @@
   "rightPanelStateWaiting": "Waiting",
   "rightPanelStateBlocked": "Blocked",
   "rightPanelStateResuming": "Resuming",
-  "rightPanelStateStopping": "Stopping"
+  "rightPanelStateStopping": "Stopping",
+  "rightPanelFilesTabTitle": "Files",
+  "rightPanelFilesRefreshTooltip": "Refresh files",
+  "rightPanelFilesEmpty": "This folder is empty.",
+  "rightPanelFilesUnavailable": "No registered workspace is selected for this conversation.",
+  "rightPanelFilesError": "Could not load files.",
+  "rightPanelFilesSizeBytes": "{size} B",
+  "rightPanelFilesSizeKb": "{size} KB",
+  "rightPanelFilesSizeMb": "{size} MB"
 }

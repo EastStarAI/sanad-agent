@@ -1,7 +1,7 @@
 ---
 title: "722: Files tab - the workspace tree"
 status: "todo"
-current_gate: "G1"
+current_gate: "G2"
 remaining_estimate: "100%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
@@ -53,10 +53,10 @@ existing workspace-tree command, and opens a file tab when a file is tapped.
 ## Gates
 
 ### G1 - Tree data and rows
-- [ ] **Red:** a snapshot with nested directories renders expanded/collapsed rows, icons by type and size/mtime for files; expanding a second folder requests only that path and never an unscoped one.
-- [ ] **Implement:** tree widget and lazy loader.
-- [ ] **Green:** widget test with a fake repository.
-- [ ] **Commit:** `feat(722): show the workspace tree`.
+- [x] **Red:** a snapshot with nested directories renders expanded/collapsed rows, icons by type and size/mtime for files; expanding a second folder requests only that path and never an unscoped one.
+- [x] **Implement:** tree widget and lazy loader.
+- [x] **Green:** widget test with a fake repository.
+- [x] **Commit:** `feat(722): show the workspace tree`.
 
 ### G2 - States and workspace identity
 - [ ] **Red:** empty, error+retry and truncated snapshots each render once; a missing workspace shows unavailable with zero requests; retry re-requests.

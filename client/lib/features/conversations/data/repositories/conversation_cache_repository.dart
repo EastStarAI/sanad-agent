@@ -36,6 +36,7 @@ class ConversationCacheRepository {
   final Map<String, Future<void>> _deviceSidebarRefreshInFlight = {};
   final Map<String, Future<void>> _sectionRefreshInFlight = {};
   final Map<String, Future<void>> _loadMoreInFlight = {};
+  final Map<(String, String, String), Future<WorkspaceTreeSnapshot>> _workspaceTreeInFlight = {};
   final Map<String, DateTime> _lastSectionRefreshStartedAt = {};
   final Map<String, DateTime> _lastDeviceSidebarRefreshStartedAt = {};
   final Map<String, StreamSubscription<List<Session>>> _sessionPublications = {};
@@ -500,11 +501,23 @@ class ConversationCacheRepository {
     String? workspaceId,
     String? path,
   }) {
-    return _transport.browseWorkspaceTree(
+    final normalizedWorkspaceId = workspaceId?.trim() ?? '';
+    final normalizedPath = path?.trim() ?? '';
+    final key = (device.id, normalizedWorkspaceId, normalizedPath);
+    final existing = _workspaceTreeInFlight[key];
+    if (existing != null) return existing;
+
+    final future = _transport.browseWorkspaceTree(
       device,
-      workspaceId: workspaceId,
-      path: path,
+      workspaceId: normalizedWorkspaceId.isEmpty ? null : normalizedWorkspaceId,
+      path: normalizedPath.isEmpty ? null : normalizedPath,
     );
+    _workspaceTreeInFlight[key] = future;
+    return future.whenComplete(() {
+      if (identical(_workspaceTreeInFlight[key], future)) {
+        unawaited(_workspaceTreeInFlight.remove(key));
+      }
+    });
   }
 
   Future<void> createFolder(
