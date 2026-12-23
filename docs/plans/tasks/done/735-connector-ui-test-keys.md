@@ -140,7 +140,10 @@ with cards 316 and 74 are dropped rather than reimplemented.
 
 - [x] Recipe: dropped the catalog-only `connectors_connect_<id>` /
       `connectors_authorizing_<id>` leg and stated in its description that every
-      secret is a dummy value of a local scripted server.
+      secret is a dummy value of a local scripted server. The recipe scrolls the
+      keyed inspection list to Test in compact layouts and leaves the edit
+      form's existing risk acknowledgement checked; a widget test replays the
+      edit steps and checks the saved description.
 - [x] Tool panel: restored the lazy `ListView.builder` as on `main`, kept the row
       keys, and made the long-list test scroll to the offscreen toggle through
       `connectors_tools_list_<id>`.

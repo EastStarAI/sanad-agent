@@ -13,6 +13,7 @@
     {"action": "tap", "key": "mcp_form_auth_type_{{auth_type}}"},
     {"action": "enter_text", "key": "mcp_form_oauth_client_id_input", "text": "{{oauth_client_id}}", "optional": true},
     {"action": "enter_text", "key": "mcp_form_oauth_client_secret_input", "text": "{{oauth_client_secret}}", "optional": true},
+    {"action": "scroll", "key": "mcp_form_inspection_list", "until_visible": "mcp_form_test_btn"},
     {"action": "tap", "key": "mcp_form_test_btn"},
     {"action": "tap", "key": "mcp_form_accept_risks_checkbox"},
     {"action": "wait_for", "key": "mcp_form_save_hint", "absent": true, "timeout_seconds": 180},
@@ -21,8 +22,8 @@
     {"action": "tap", "key": "connectors_entry_{{connector_id}}"},
     {"action": "tap", "key": "connectors_detail_edit_{{connector_id}}"},
     {"action": "enter_text", "key": "mcp_form_description_input", "text": "{{edited_description}}"},
+    {"action": "scroll", "key": "mcp_form_inspection_list", "until_visible": "mcp_form_test_btn"},
     {"action": "tap", "key": "mcp_form_test_btn"},
-    {"action": "tap", "key": "mcp_form_accept_risks_checkbox"},
     {"action": "wait_for", "key": "mcp_form_save_hint", "absent": true, "timeout_seconds": 180},
     {"action": "tap", "key": "mcp_form_save_btn"},
     {"action": "tap", "key": "connectors_detail_close"}

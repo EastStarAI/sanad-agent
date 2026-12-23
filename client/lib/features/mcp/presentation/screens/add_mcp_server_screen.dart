@@ -702,6 +702,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
         Expanded(
           flex: 5,
           child: ListView(
+            key: const Key('mcp_form_inspection_list'),
             padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
             children: [
               SettingsCard(child: _buildInspectionSection()),
@@ -717,6 +718,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
         child: ListView(
+          key: const Key('mcp_form_inspection_list'),
           padding: const EdgeInsets.all(24),
           children: [
             SettingsCard(child: _buildFormFields()),

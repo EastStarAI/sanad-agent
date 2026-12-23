@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -257,6 +259,64 @@ void main() {
       reason: 'no client id or endpoint of the old address reaches the new one',
     );
     expect(launches, hasLength(1));
+  });
+
+  testWidgets('the connector recipe can save a description-only OAuth edit', (
+    tester,
+  ) async {
+    final commands = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commands,
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'signed-in',
+        serverUrl: 'https://example.test/mcp',
+        authType: McpAuthType.oauth,
+        oauthConfigured: true,
+      ),
+    );
+    final recipe = jsonDecode(
+      File('test/interactive/recipes/connector-add-sign-in-edit.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final editSteps = (recipe['steps'] as List<dynamic>)
+        .cast<Map<String, dynamic>>()
+        .skipWhile((step) => step['key'] != 'connectors_detail_edit_{{connector_id}}')
+        .skip(1)
+        .takeWhile((step) => step['key'] != 'connectors_detail_close');
+    const description = 'Edited in the recorded recipe';
+    for (final step in editSteps) {
+      final target = find.byKey(Key(step['key'] as String));
+      switch (step['action']) {
+        case 'enter_text':
+          await tester.enterText(target, description);
+        case 'scroll':
+          await tester.scrollUntilVisible(
+            find.byKey(Key(step['until_visible'] as String)),
+            200,
+            scrollable: find
+                .descendant(of: target, matching: find.byType(Scrollable))
+                .first,
+          );
+        case 'tap':
+          expect(target, findsOneWidget, reason: 'the driver needs a mounted target');
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+        case 'wait_for':
+          expect(step['absent'], isTrue);
+          expect(target, findsNothing, reason: 'the recipe must reach Save');
+        default:
+          fail('Unsupported edit-form recipe step: ${step['action']}');
+      }
+      await tester.pumpAndSettle();
+    }
+    expect(commands.savedName, 'signed-in');
+    expect(commands.payloads.last['config']['description'], description);
   });
 
   testWidgets('a tested connector saves from the add form', (tester) async {
