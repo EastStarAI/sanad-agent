@@ -1,11 +1,4 @@
 ---
-title: "252ab: durable background task record, registry, detach and the first entry"
-status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
-priority: "normal"
-parent_plan: "../252-background-tools.md"
-depends_on: "none"
 base_branch: "plan/252-background-tools"
 merge_into: "plan/252-background-tools"
 size: M
@@ -90,15 +83,15 @@ the expected reason before implementing.
 - [x] **Commit:** `feat(252ab): project the background state on the tool event`.
 
 ### G5 - Verification and archive
-- [ ] `dart analyze` on the touched libraries passes.
-- [ ] Every focused file above runs through `sanad-dev test`.
-- [ ] Archive this file and add its entry to the plan index.
-- [ ] **Commit:** `docs(252ab): archive the task`.
+- [x] `dart analyze` on the touched libraries passes.
+- [x] Every focused file above runs through `sanad-dev test`.
+- [x] Archive this file and add its entry to the plan index.
+- [x] **Commit:** `docs(252ab): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] A call moved at T1 returns its first entry and the turn continues.
-- [ ] The process is alive after the move and dies when the task is cancelled.
-- [ ] Stop leaves the task running; the x cancels it.
-- [ ] The tool never runs twice.
-- [ ] A foreground call is unchanged.
+- [x] A call moved at T1 returns its first entry and the turn continues.
+- [x] The process is alive after the move and dies when the task is cancelled.
+- [x] Stop leaves the task running; the x cancels it.
+- [x] The tool never runs twice.
+- [x] A foreground call is unchanged.
