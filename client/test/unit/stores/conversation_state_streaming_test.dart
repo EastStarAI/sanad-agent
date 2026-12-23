@@ -222,5 +222,49 @@ void main() {
         expect(state.events.single.background?.taskId, 'task-1');
       },
     );
+
+    test(
+      'a foreign task terminal state never replaces a live moved task',
+      () {
+        final state = ConversationState();
+        final movedAt = DateTime(2026, 1, 1, 10, 0, 0);
+        state.apply(
+          CanonicalEvent(
+            id: 'call-1-first-entry',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            tool: const {
+              'name': 'shell_execute',
+              'isError': false,
+              'output': 'Still running in the background as task task-1.',
+            },
+            timestamp: movedAt,
+            metadata: const {
+              'background': {'state': 'running', 'task_id': 'task-1'},
+            },
+          ),
+        );
+        // Ordinary precedence accepts a terminal error over the versionless
+        // row, but the block belongs to task-1, which is still live.
+        state.apply(
+          CanonicalEvent(
+            id: 'foreign-result',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.error,
+            tool: const {'isError': true, 'output': 'foreign task failed'},
+            timestamp: movedAt.add(const Duration(seconds: 2)),
+            metadata: const {
+              'background': {'state': 'error', 'task_id': 'task-2'},
+            },
+          ),
+        );
+
+        final row = state.events.single;
+        expect(row.background?.taskId, 'task-1');
+        expect(row.background?.state, 'running');
+      },
+    );
   });
 }
