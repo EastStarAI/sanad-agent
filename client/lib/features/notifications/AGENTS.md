@@ -91,7 +91,14 @@ This contract applies to `client/lib/features/notifications/`.
   the delivered notification by ask identity without an engine (iOS
   `UNUserNotificationCenter` under the `remote-notification` background mode,
   Android cancelling the `session_id:kind` tag). A newer ask of the same session
-  is never removed, and a withdrawal that arrives first or twice is harmless. Android launcher
+  is never removed, and a withdrawal that arrives first or twice is harmless.
+- On open and resume, `MobilePushService.withdrawAnsweredDelivered` lists the
+  delivered notifications through the same channel and removes the ask ones
+  whose request is no longer pending in the state the app already loads
+  (`ConversationRepository.currentAttentionStates` through `DeviceCubit`'s
+  active device). A session that is not loaded is kept, a copy naming another
+  request than the pending one is answered, and the pass removes nothing
+  without authoritative bootstrap state. Result kinds are never withdrawn. Android launcher
   intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
   is present (keeping local-only intents unchanged), pass only `sanad_envelope`
   with `action_id = "open"` (ignored when Firebase is unconfigured), and hold

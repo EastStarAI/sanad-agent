@@ -3,6 +3,7 @@ package com.eaststarai.sanad
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -166,6 +167,59 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any>(
             val kindValue = kind?.trim().orEmpty()
             if (session.isEmpty() || kindValue.isEmpty()) return null
             return "$session:$kindValue"
+        }
+
+        private const val handleSeparator = "\u0000"
+
+        /** Opaque platform handle for one delivered tray entry. */
+        fun deliveredHandle(tag: String, id: Int): String = "$tag$handleSeparator$id"
+
+        fun parseDeliveredHandle(handle: String): Pair<String, Int>? {
+            val index = handle.lastIndexOf(handleSeparator)
+            if (index <= 0 || index == handle.length - 1) return null
+            val id = handle.substring(index + 1).toIntOrNull() ?: return null
+            return handle.substring(0, index) to id
+        }
+
+        /**
+         * Delivered tray entries that carry a Sanad ask identity.
+         *
+         * Only tagged entries are listed: a dispatch from the relay is posted
+         * with its collapse-key tag, while a locally presented notification
+         * owns a numeric id and is withdrawn by the Dart socket path instead.
+         */
+        fun deliveredAsks(context: Context): List<Map<String, String>> {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return emptyList()
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return emptyList()
+            return manager.activeNotifications.mapNotNull { entry ->
+                val tag = entry.tag ?: return@mapNotNull null
+                val identity = splitNotificationTag(tag) ?: return@mapNotNull null
+                mapOf(
+                    "handle" to deliveredHandle(tag, entry.id),
+                    "session_id" to identity.first,
+                    "kind" to identity.second,
+                )
+            }
+        }
+
+        fun removeDeliveredAsks(context: Context, handles: List<String>) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            for (handle in handles) {
+                val target = parseDeliveredHandle(handle) ?: continue
+                manager.cancel(target.first, target.second)
+            }
+        }
+
+        /** Splits the `session_id:kind` tag a dispatch was posted with. */
+        fun splitNotificationTag(tag: String): Pair<String, String>? {
+            val index = tag.lastIndexOf(':')
+            if (index <= 0 || index == tag.length - 1) return null
+            val session = tag.substring(0, index).trim()
+            val kind = tag.substring(index + 1).trim()
+            if (session.isEmpty() || kind.isEmpty()) return null
+            return session to kind
         }
 
         val pluginNotificationActions = setOf(
@@ -413,6 +467,16 @@ class SanadPushBridge private constructor(private val appContext: Context) {
             "setVisibleSession" -> {
                 // Android decides foreground presentation in Dart; the mirror is
                 // accepted so both platforms answer the same channel contract.
+                result.success(null)
+            }
+
+            "deliveredAsks" -> result.success(
+                SanadPushBridgeCore.deliveredAsks(appContext)
+            )
+
+            "removeDeliveredAsks" -> {
+                val handles = call.argument<List<String>>("handles") ?: emptyList()
+                SanadPushBridgeCore.removeDeliveredAsks(appContext, handles)
                 result.success(null)
             }
 

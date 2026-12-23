@@ -6,9 +6,11 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_kind.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_payload.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
 import 'package:sanad_client/features/notifications/domain/services/mobile_foreground_policy.dart';
@@ -19,6 +21,23 @@ import 'package:sanad_client/features/notifications/domain/services/mobile_foreg
 /// cannot win over the account's current one. `null` means no fresh inventory
 /// could be established, and an interaction then opens nothing.
 typedef PushInventoryReader = Future<List<DeviceConfig>?> Function();
+
+/// What the app already knows about a delivered notification's ask.
+enum DeliveredAskState {
+  /// The same request is still waiting for an answer.
+  pending,
+
+  /// The ask is over; the delivered notification is stale.
+  answered,
+
+  /// The session or its state is not loaded, so nothing is removed.
+  unknown,
+}
+
+/// Decides [DeliveredAskState] for one delivered notification.
+typedef DeliveredAskStateResolver = DeliveredAskState Function(
+  DeliveredPushAsk delivered,
+);
 
 /// Opens the session a push interaction names.
 ///
@@ -52,6 +71,7 @@ class MobilePushService {
     String? Function()? readSessionKey,
     PushSessionOpener? openPushSession,
     PushInventoryReader? awaitReady,
+    DeliveredAskStateResolver? resolveDeliveredAsk,
     Duration? readinessTimeout,
     DateTime Function()? clock,
   })  : _transport = transport,
@@ -64,6 +84,7 @@ class MobilePushService {
         _readSessionKey = readSessionKey,
         _openPushSession = openPushSession,
         _awaitReady = awaitReady,
+        _resolveDeliveredAsk = resolveDeliveredAsk,
         _readinessTimeout = readinessTimeout,
         _clock = clock ?? DateTime.now;
 
@@ -142,8 +163,14 @@ class MobilePushService {
   /// this service does not own a competing poller or timeout.
   final PushInventoryReader? _awaitReady;
 
+  /// Answers what the loaded app state knows about one delivered notification.
+  final DeliveredAskStateResolver? _resolveDeliveredAsk;
+
   final Duration? _readinessTimeout;
   final DateTime Function() _clock;
+
+  /// One resume pass at a time: a second resume joins nothing and starts nothing.
+  Future<void>? _deliveredWithdraw;
 
   static final Logger _logger = Logger('notifications.push.service');
   static const int _maxCompletedTapIds = 64;
@@ -224,6 +251,12 @@ class MobilePushService {
   /// build understands or it outlived its own expiry.
   Future<MobileForegroundDecision?> handleDisplay(MobilePushMessage message) async {
     if (_disposed) return null;
+    if (message.isWithdraw) {
+      // The native bridge already removed the delivered notification; a
+      // withdrawal must never be raised as a banner here.
+      _logger.fine('ignored a withdrawal push in the display pipeline');
+      return null;
+    }
     final payload = message.payload;
     if (payload == null) {
       _logger.fine('dropped an unreadable push message');
@@ -362,6 +395,67 @@ class MobilePushService {
     } finally {
       if (tapId != null) _inFlightTapIds.remove(tapId);
     }
+  }
+
+  /// What a delivered notification's ask state is, from the pending requests
+  /// the app already holds for that session.
+  ///
+  /// A session the app does not know is [DeliveredAskState.unknown] and is
+  /// never removed. When the copy names a request, only that request keeps it:
+  /// a different pending ask in the same session is a newer ask. When it names
+  /// none, any pending request keeps it, because the copy cannot be told apart.
+  static DeliveredAskState askState({
+    required DeliveredPushAsk delivered,
+    required bool sessionKnown,
+    required Iterable<String> pendingRequestIds,
+  }) {
+    if (!sessionKnown) return DeliveredAskState.unknown;
+    final pending = <String>{
+      for (final id in pendingRequestIds)
+        if (id.trim().isNotEmpty) id.trim(),
+    };
+    if (pending.isEmpty) return DeliveredAskState.answered;
+    if (delivered.requestId.isEmpty) return DeliveredAskState.pending;
+    return pending.contains(delivered.requestId)
+        ? DeliveredAskState.pending
+        : DeliveredAskState.answered;
+  }
+
+  /// Removes delivered ask notifications the app already knows are answered.
+  ///
+  /// Runs on open and on resume because Apple does not guarantee a silent push.
+  /// It waits for the same authoritative bootstrap an interaction uses and
+  /// removes nothing when that state is unavailable: an unknown ask is kept.
+  Future<void> withdrawAnsweredDelivered() {
+    if (_disposed || !_transport.isSupported) return Future<void>.value();
+    if (!_isAuthenticated() && !_isAuthPending()) return Future<void>.value();
+    final resolve = _resolveDeliveredAsk;
+    if (resolve == null) return Future<void>.value();
+    final inFlight = _deliveredWithdraw;
+    if (inFlight != null) return inFlight;
+    final pass = _withdrawAnsweredDelivered(resolve);
+    _deliveredWithdraw = pass;
+    return pass.whenComplete(() {
+      if (identical(_deliveredWithdraw, pass)) _deliveredWithdraw = null;
+    });
+  }
+
+  Future<void> _withdrawAnsweredDelivered(DeliveredAskStateResolver resolve) async {
+    final inventory = await _awaitAuthoritativeState();
+    if (_disposed || inventory == null) return;
+    if (!_isAuthenticated()) return;
+    final delivered = await _transport.deliveredAsks();
+    if (_disposed) return;
+    final removable = <DeliveredPushAsk>[];
+    for (final ask in delivered) {
+      final kind = NotificationKind.fromWire(ask.kind);
+      // Only asks are withdrawn: a result notification is not waiting for anyone.
+      if (kind == null || !kind.isAsk) continue;
+      if (resolve(ask) == DeliveredAskState.answered) removable.add(ask);
+    }
+    if (removable.isEmpty) return;
+    await _transport.removeDeliveredAsks(removable);
+    _logger.info('withdrew ${removable.length} answered delivered notification(s)');
   }
 
   Future<void> _ackIfActive(String? tapId) async {

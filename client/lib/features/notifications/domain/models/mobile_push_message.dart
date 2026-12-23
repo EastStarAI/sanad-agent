@@ -104,6 +104,16 @@ class MobilePushMessage extends Equatable {
     return NotificationPayload.fromEvent(event);
   }
 
+  /// Whether this message withdraws a notification instead of raising one.
+  ///
+  /// A withdrawal is answered natively (the delivered notification is removed);
+  /// it must never become a banner if a platform forwards it anyway.
+  bool get isWithdraw {
+    final event = _envelope?['event'];
+    return event is String &&
+        event.trim() == NotificationPayload.withdrawEventName;
+  }
+
   /// Whether this message is past its own expiry.
   bool isExpiredAt(DateTime now) => payload?.isExpiredAt(now) ?? true;
 

@@ -184,6 +184,19 @@ class SanadPushBridgeCoreTest {
     }
 
     @Test
+    fun deliveredHandlesRoundTripTheTrayTagAndId() {
+        val tag = SanadPushBridgeCore.notificationTag("sess-1", "permission_request")!!
+        val handle = SanadPushBridgeCore.deliveredHandle(tag, 7)
+
+        assertEquals(tag to 7, SanadPushBridgeCore.parseDeliveredHandle(handle))
+        assertEquals("sess-1" to "permission_request", SanadPushBridgeCore.splitNotificationTag(tag))
+        assertNull(SanadPushBridgeCore.parseDeliveredHandle("no-separator"))
+        assertNull(SanadPushBridgeCore.parseDeliveredHandle("tag\u0000not-a-number"))
+        assertNull(SanadPushBridgeCore.splitNotificationTag("no-kind"))
+        assertNull(SanadPushBridgeCore.splitNotificationTag(":permission_request"))
+    }
+
+    @Test
     fun mixedPushAndPluginActionIngressMatrix() {
         // Mixed push + plugin notification action (cold & warm): action cleared and plugin extras removed.
         for (action in listOf("SELECT_NOTIFICATION", "SELECT_FOREGROUND_NOTIFICATION")) {

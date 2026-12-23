@@ -65,10 +65,10 @@ answered.
 - [x] Extend the existing Swift and Kotlin parse/matching tests.
 
 ### G4 — Resume cleanup
-- [ ] Add delivered-ask listing/removal to `MobilePushTransport` and both native bridges.
-- [ ] Remove answered delivered asks from `MobilePushService` on open/resume, using the
+- [x] Add delivered-ask listing/removal to `MobilePushTransport` and both native bridges.
+- [x] Remove answered delivered asks from `MobilePushService` on open/resume, using the
       pending suspended requests the Client already loads.
-- [ ] Extend the Dart unit tests for answered, pending, unknown, first/twice withdrawal,
+- [x] Extend the Dart unit tests for answered, pending, unknown, first/twice withdrawal,
       and newer ask of the same session.
 
 ### G5 — Verification and landing

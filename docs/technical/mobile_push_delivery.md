@@ -259,6 +259,12 @@ data-only message. It carries only matching identity (`sanad_instruction`,
 - Matching is by ask identity: a delivered copy with another `event_id` for the
   same session and kind is a newer ask and survives, and a withdrawal that
   arrives first or twice removes nothing.
+- On open and resume, the Client lists delivered notifications through the same
+  channel (`deliveredAsks`) and removes ask notifications whose request is no
+  longer pending in the loaded conversation state (`removeDeliveredAsks`). A
+  session that is not loaded is kept, a copy naming a different request than
+  the pending one is treated as answered, and nothing is removed without
+  authoritative bootstrap state. Result kinds are never withdrawn.
 
 ## Actions
 

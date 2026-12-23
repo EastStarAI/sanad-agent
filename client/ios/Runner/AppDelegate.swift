@@ -181,6 +181,33 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
             // Dart decides foreground presentation; the mirror is accepted so
             // both platforms answer the same channel contract.
             result(nil)
+        case "deliveredAsks":
+            // Identity only: the Dart side decides which of these asks are
+            // answered from the state it already loads.
+            UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
+                let records: [[String: String]] = delivered.compactMap { entry in
+                    guard
+                        let ask = SanadPushIdentity.ask(
+                            fromUserInfo: SanadPushBridge.flatten(
+                                entry.request.content.userInfo
+                            )
+                        )
+                    else { return nil }
+                    return [
+                        "handle": entry.request.identifier,
+                        "session_id": ask.sessionId,
+                        "kind": ask.kind,
+                        "event_id": ask.eventId,
+                        "request_id": ask.requestId,
+                    ]
+                }
+                DispatchQueue.main.async { result(records) }
+            }
+        case "removeDeliveredAsks":
+            let handles = (call.arguments as? [String: Any])?["handles"] as? [String] ?? []
+            UNUserNotificationCenter.current()
+                .removeDeliveredNotifications(withIdentifiers: handles)
+            result(nil)
         default:
             result(FlutterMethodNotImplemented)
         }

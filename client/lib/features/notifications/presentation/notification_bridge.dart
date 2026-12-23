@@ -27,6 +27,7 @@ import 'package:sanad_client/features/notifications/application/mobile_push_serv
 import 'package:sanad_client/features/notifications/application/mobile_push_token_registrar.dart';
 import 'package:sanad_client/features/notifications/application/web_push_subscription_service.dart';
 import 'package:sanad_client/features/notifications/data/mobile_push_pending_revocation_store.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_copy.dart';
@@ -242,8 +243,12 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       readSessionKey: _readSessionKey,
       openPushSession: _openPushSession,
       awaitReady: _awaitAuthoritativeState,
+      resolveDeliveredAsk: _resolveDeliveredAsk,
     );
     unawaited(_mobilePushService!.start());
+    // A delivered ask may have been answered while the app was closed; the
+    // pass waits for the authoritative bootstrap itself.
+    unawaited(_mobilePushService!.withdrawAnsweredDelivered());
     _listenToAccountSession();
     _publishVisibleSession(_presence.presence);
   }
@@ -362,6 +367,30 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     await settings.refreshPermission();
     if (!mounted) return;
     await _promptMobilePermissionIfEligible(settings, isForeground: true);
+    // Apple does not guarantee a silent push, so resume is the backstop that
+    // removes delivered asks already answered elsewhere.
+    await _mobilePushService?.withdrawAnsweredDelivered();
+  }
+
+  /// Projects what the loaded conversation state knows about one delivered
+  /// notification: an ask is answered once its request is no longer pending.
+  DeliveredAskState _resolveDeliveredAsk(DeliveredPushAsk delivered) {
+    if (!mounted) return DeliveredAskState.unknown;
+    final device = switch (context.read<DeviceCubit>().state) {
+      DeviceActive(:final activeAgent) => activeAgent,
+      _ => null,
+    };
+    if (device == null) return DeliveredAskState.unknown;
+    final attention = _conversations.currentAttentionStates(device)[delivered.sessionId];
+    return MobilePushService.askState(
+      delivered: delivered,
+      sessionKnown: attention != null,
+      pendingRequestIds: <String>[
+        for (final request
+            in attention?.pendingSuspendedRequests ?? const <DeviceSuspendedRequest>[])
+          request.requestId,
+      ],
+    );
   }
 
   Future<void> _promptMobilePermissionIfEligible(

@@ -46,6 +46,15 @@ enum NotificationKind {
       this == NotificationKind.connectionLost ||
       this == NotificationKind.authRequired;
 
+  /// Whether the run is blocked on the user, so the notification represents an
+  /// ask that a resolution or an answer ends.
+  ///
+  /// Only these are withdrawn on resume: a result notification is not waiting
+  /// for anyone.
+  bool get isAsk =>
+      this == NotificationKind.permissionRequest ||
+      this == NotificationKind.userQuestion;
+
   /// Whether the notification carries an execution decision that can be
   /// answered straight from the notification surface.
   ///
