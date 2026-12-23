@@ -1,15 +1,16 @@
 ---
 title: "748: Fork keeps the compaction row before the answer it enabled"
+description: "Card 340 record: the fork copy mapped each source row with the connection's last insert id, which the search projection had advanced, so a cloned compaction boundary anchored on the next message and history rendered it after the answer; the map now resolves by persisted identity, and a startup repair rewrites or invalidates stored clone endpoints from the source operation, with deterministic regression coverage."
 status: done
 current_gate: complete
 remaining_estimate: 0%
 base_branch: plan/619-compaction-first-class-operation
 merge_into: plan/619-compaction-first-class-operation
-size: S
-weight: 3
-estimate_time: 45m
-estimate_lines: 60
-estimate_rationale: "S by one owner and one mapping line; weight 3 because the repair pairs with a regression assertion and the owning documentation page."
+size: M
+weight: 5
+estimate_time: 2h
+estimate_lines: 320
+estimate_rationale: "M by one migration owner plus a shared anchor helper; weight 5 because the repair must prove each mapped endpoint, guard child-owned rows, and pair with projection, ordering, idempotency, and invalidation coverage."
 ---
 
 # Task 748 — Fork keeps the compaction row before the answer it enabled
@@ -32,11 +33,20 @@ the parent already shows.
   target is that next message, the boundary resolves to the last copied row,
   no post-boundary row is left, and history placement appends the compaction
   row at the end.
-- This patch does not migrate already-forked children. Their stored ranges can
-  affect model context and the input to a later compaction, not just history
-  placement. Repairing those stored ranges needs a separate recovery decision.
-- Scope: the fork row-id map and its regression coverage. History placement and
-  the compaction schema are unchanged.
+- Already-forked children are repaired, not left alone. The old mapping could
+  misplace all four endpoints, not just the history anchor: a wrong retained
+  start drops the first retained message from the model projection, and a wrong
+  source end makes the next compaction skip it. `ForkCompactionEndpointRepair`
+  runs at database open, matches each clone to exactly one source operation,
+  maps every endpoint through the child's unique `origin_message_id`, and
+  rewrites the four endpoints plus the tail-end anchor only when that mapping is
+  unique and ordered. Anything unprovable is invalidated with
+  `superseded_by_turn_id`, so only that projection leaves active reads and the
+  next turn rebuilds from canonical history. It never guesses, never rewrites
+  message rows, never touches an operation the child ran itself or a clone that
+  is already correct, and a second run changes nothing.
+- Scope: the fork row-id map, the stored-endpoint repair, and their regression
+  coverage. History placement and the compaction schema are unchanged.
 
 ## Gates
 
@@ -62,6 +72,25 @@ the parent already shows.
       updated: seven test files in one run (99 tests), `fvm dart analyze`, `test/guards`.
 - [x] Task file moved to `docs/plans/tasks/done/`.
 
+### G4 — Repair stored endpoints of old children
+
+- [x] Reproduce the old stored shape from a real fork: every cloned endpoint
+      one row late, with the anchor of that shifted tail end.
+- [x] Red first: the child projection misses the first retained message and
+      the next compaction's source start skips it; both are present after the
+      repair.
+- [x] `ForkCompactionEndpointRepair` resolves each endpoint from the source
+      operation and the child's unique `origin_message_id`, and writes the four
+      endpoints plus the recomputed tail-end anchor when the mapping is unique
+      and ordered.
+- [x] An already-correct clone and an operation the child ran itself stay
+      byte-identical, and a second run changes nothing.
+- [x] A clone whose source operation was deleted is invalidated, and its child
+      projects canonical history again.
+- [x] Affected tests in one command (7 files, 118 tests), `F.53.3` with a
+      non-existent `SANAD_HOME`, `fvm dart analyze`, `agent/test/guards`, and
+      the plan/done landing checks all pass.
+
 ## Acceptance Criteria
 
 - [x] Given a completed compaction whose retained tail ends before the fork
@@ -71,6 +100,13 @@ the parent already shows.
       the `messages` row holding that copy, not a search-surface row.
 - [x] Automated coverage proves both without depending on the two row-id
       counters happening to agree.
+- [x] Given a child forked before the mapping fix, when the database opens,
+      then its cloned endpoints name the same messages the source operation
+      named, and the model projection and next compaction keep the first
+      retained message.
+- [x] Given a clone that cannot be proven against its source, when the repair
+      runs, then only that projection is invalidated and canonical history
+      stays untouched.
 
 ## Definition of Done
 
@@ -78,7 +114,7 @@ the parent already shows.
 - [x] Focused fork tests pass in one command.
 - [x] `agent/test/guards` passes.
 - [x] `docs/technical/context_compaction.md` records the fork row-id mapping
-      rule.
+      rule and the stored-endpoint repair.
 - [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing

@@ -94,7 +94,9 @@ The latest eligible copied `completed` boundary remains the child's active model
 projection, including rolling summaries produced by earlier compactions; older
 completed and failed events remain visible for fidelity. If any eligible
 compaction row cannot be inserted, the session, message rows, and compaction
-rows roll back together.
+rows roll back together. Children forked before the row-id map fix are repaired
+at database open, as recorded in [context_compaction.md](context_compaction.md)
+§8.7.
 
 ## History-only fork event
 
