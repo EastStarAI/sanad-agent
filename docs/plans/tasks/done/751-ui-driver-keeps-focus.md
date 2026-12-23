@@ -89,27 +89,43 @@ background driver run gives the front back to the application that had it.
   `ruby scripts/ci/check_done_gates.rb main`.
 
 ### G7 — Delivery
-- [ ] Merge the latest local `main`, rerun the focused tests, leave a clean
+- [x] Merge the latest local `main`, rerun the focused tests, leave a clean
   worktree.
-- [ ] Archive this plan under `docs/plans/tasks/done/`, update `docs/llms.txt`,
+- [x] Archive this plan under `docs/plans/tasks/done/`, update `docs/llms.txt`,
   and write the delivery report.
 
 ## Acceptance Criteria
 
-- [ ] A `sanad-dev ui tap` without `--activate` runs no activation command.
-- [ ] The driver build keeps scheduling frames after macOS reports `hidden`,
+- [x] A `sanad-dev ui tap` without `--activate` runs no activation command.
+- [x] The driver build keeps scheduling frames after macOS reports `hidden`,
   while `WidgetsBinding.instance.lifecycleState` still reports `hidden`, so
   presence and notification behavior see the real state.
-- [ ] `sanad-dev run --background --driver` activates the previous frontmost
+- [x] `sanad-dev run --background --driver` activates the previous frontmost
   app at most once, and only when the Client is frontmost.
-- [ ] A hot restart of a driver Client issues no window show/focus on macOS.
-- [ ] No new package; `main.dart` unchanged; focused tests and analyzers pass.
+- [x] A hot restart of a driver Client issues no window show/focus on macOS.
+- [x] No new package; `main.dart` unchanged; focused tests and analyzers pass.
+
+## Evidence
+
+- `sanad-dev test -- test/developer/sanad_dev_ui_driver_test.dart
+  test/developer/sanad_dev_ui_driver_lifecycle_test.dart`: 55 passed
+  (duration 4635 ms, wait 86 ms).
+- `sanad-dev test -- test/unit/scripts/flutter_driver_cli_test.dart
+  test/tool/desktop_window_contract_test.dart
+  test/guards/driver_only_absent_from_release_guard_test.dart`: 153 passed
+  (duration 40158 ms, wait 303592 ms).
+- `sanad-dev test -- test/guards` in `client/`: 32 passed (duration
+  13458 ms, wait 110114 ms).
+- `fvm dart analyze` in `scripts/sanad_dev/`: no issues (2.7 s);
+  `fvm flutter analyze` in `client/`: no issues (13.1 s).
+- `ruby scripts/ci/check_plan_numbers.rb`: exit 0;
+  `ruby scripts/ci/check_done_gates.rb main`: exit 0.
 
 ## Definition of Done
 
-- [ ] Focused tests and analyzers pass with recorded durations.
-- [ ] The plan is archived and `docs/llms.txt` points to its final path.
-- [ ] The delivery report ends with the exact live-proof steps for a Test Home.
+- [x] Focused tests and analyzers pass with recorded durations.
+- [x] The plan is archived and `docs/llms.txt` points to its final path.
+- [x] The delivery report ends with the exact live-proof steps for a Test Home.
 
 ## Timing
 
