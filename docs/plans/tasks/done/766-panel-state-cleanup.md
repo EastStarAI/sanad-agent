@@ -109,5 +109,8 @@ Close the two "After the merge" findings of the 765 review (card 409, parent
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 42.1 | 9.0 | rework round, unclassified | 2 attempts; route terminal-only; rework round 8.7m; unclassified 0.3m |
+| reviewer r1 [review-766-panel-state-cleanup] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 7.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-766-panel-state-cleanup-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 1.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 90m vs 53.1m wall; lines 140 vs 329; weight 3 vs -; review rounds 2
