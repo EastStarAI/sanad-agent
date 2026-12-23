@@ -635,6 +635,15 @@ void main() {
           reason: 'must test real $platformName physics',
         );
 
+        // Flinging the body at its top chains in both directions as well.
+        await tester.fling(spec.$3(), const Offset(0, -220), 1400);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(sheet).height, closeTo(844, 2), reason: '${spec.$1} fling up at 2/3 -> full');
+        await tester.fling(spec.$3(), const Offset(0, 220), 1400);
+        await tester.pumpAndSettle();
+        expect(sheet, findsOneWidget);
+        expect(tester.getRect(sheet).height, closeTo(844 * 2 / 3, 2), reason: '${spec.$1} fling down at full -> 2/3');
+
         // At 2/3, drag up on the body list at its top expands sheet to full.
         await tester.drag(spec.$3(), const Offset(0, -320));
         await tester.pumpAndSettle();
