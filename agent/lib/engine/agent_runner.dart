@@ -1821,6 +1821,7 @@ class _RunnerToolCallbacks
     DateTime? startedAt,
     DateTime? terminalAt,
     int? runtimeMs,
+    Map<String, dynamic>? background,
   }) async {
     final toolMessage = buildToolResultMessage(
       sessionManager: _runner.sessionManager,
@@ -1832,6 +1833,7 @@ class _RunnerToolCallbacks
       startedAt: startedAt,
       terminalAt: terminalAt,
       runtimeMs: runtimeMs,
+      background: background,
     );
     _runner.history.add(toolMessage);
     await _runner.pluginManager.notifyMessage(

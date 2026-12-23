@@ -9,6 +9,7 @@ abstract interface class TypedToolExecutionCallbacks {
     DateTime? startedAt,
     DateTime? terminalAt,
     int? runtimeMs,
+    Map<String, dynamic>? background,
   });
 }
 

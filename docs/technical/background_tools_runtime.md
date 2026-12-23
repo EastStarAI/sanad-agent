@@ -23,6 +23,10 @@ contract as it is now, with the restart rules in one place.
   exists the column stays `NULL`. A restored background approval reattaches to
   its claimed durable task id (`attachClaimed` / `detachClaimed`) before
   execution starts so spawn identity and cancellation belong to that task.
+  When the claimed call actually runs, the timeout reserved by the original
+  call is re-armed as its budget (`armClaimedDeadline`); the pre-restart running
+  time is not durable, so the whole reserved timeout is armed again - never
+  shorter than what really remained - and the approval wait is not counted.
 - `BackgroundResultDeliveryService` is the one owner of the second entry. It
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
@@ -88,7 +92,21 @@ when a non-terminal `background_tool_tasks` record owns the checkpoint's call
 `SuspendedResumeService.resumeBackgroundDecision`; every foreground card keeps
 the work-item route. The claim is atomic, so two devices answering produce one
 resume and the other gets `already_resolved`. The resumed call executes the
-tool once, appends its real tool row, and continues the turn; after that the
+tool once, appends its real tool row, and continues the turn; that same result
+event carries the task's terminal `background` block (state and task id) for
+every answer kind - question answer, secret skip, allow and deny - so the
+Client ends the row from the event that carries the result. No second history
+entry and no second model message is produced, and an allowed command reports
+the state of its own end (`done`, `error`, `timedOut` or `cancelled`), never a
+terminal state written at the answer. One path derives that block for every
+background-owned resume: the service claims the task for every answer kind, and
+the coordinator states the call's real end once - a scope that closed while it
+ran (Stop or its re-armed deadline) reports its own cancellation for a late
+return and a late throw alike, never their payload. The row is committed with
+the block before the event is published, so a crash between the two leaves the
+outcome in history instead of a Client-shown state no row holds. The row carries
+the block in its own metadata, so a reopened conversation keeps the terminal
+task identity after the record is gone. After that the
 record is superseded by `BackgroundCardAnswerCoordinator`, which is the same
 settlement startup reconciliation applies to a record whose outcome is already
 in history (marking it terminal instead would give it a synthetic second entry
@@ -136,7 +154,11 @@ does not hold still expands its details instead. When an explicit
 `ConversationState.resumeAwaitingBackgroundRow` to move that call's
 `awaiting_user` row back to `running` immediately (mirroring
 `ToolBackgroundRegistry._resumeAfterApproval`) so the row stops saying "Waiting
-for you" live before the terminal `background_result` arrives. The tab projects
+for you" live before the terminal `background_result` arrives. A moved call's
+placeholder row accepts a later terminal `background` state only for its own
+task id - never another task's, even when ordinary precedence accepts the event
+- so the row that first said running or waiting ends from its real result, while
+ordinary tool-call precedence is unchanged. The tab projects
 through `BackgroundTasksProjection`, which gates the per-task work on a cheap
 change signal: the background-relevant events compared by identity plus the
 awaiting calls of the pending cards, so a streamed text delta re-projects

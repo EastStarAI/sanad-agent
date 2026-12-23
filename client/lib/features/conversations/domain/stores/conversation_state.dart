@@ -591,7 +591,7 @@ class ConversationState {
           toolCallId: incoming.toolCallId ?? existing.toolCallId,
           eventId: incoming.eventId ?? existing.eventId,
           runtimeMs: derivedRuntimeMs,
-          metadata: incoming.metadata != null ? {...?existing.metadata, ...incoming.metadata!} : existing.metadata,
+          metadata: _mergedToolMetadata(existing, incoming),
         );
 
       case EventKind.finalAnswer:
@@ -759,6 +759,33 @@ class ConversationState {
       return incoming.status;
     }
     return _advanceStatus(existing.status, incoming.status);
+  }
+
+  /// Merges a tool event's metadata without letting a foreign task block
+  /// replace the task this row already shows.
+  ///
+  /// A `background` block names its task, so only that task may update it.
+  /// Ordinary precedence still decides everything else about the event.
+  Map<String, dynamic>? _mergedToolMetadata(
+    CanonicalEvent existing,
+    CanonicalEvent incoming,
+  ) {
+    final incomingMetadata = incoming.metadata;
+    if (incomingMetadata == null) return existing.metadata;
+    final merged = <String, dynamic>{...?existing.metadata, ...incomingMetadata};
+    final existingTaskId = existing.background?.taskId;
+    final incomingTaskId = incoming.background?.taskId;
+    if (existingTaskId != null &&
+        incomingTaskId != null &&
+        existingTaskId != incomingTaskId) {
+      final existingBackground = existing.metadata?['background'];
+      if (existingBackground == null) {
+        merged.remove('background');
+      } else {
+        merged['background'] = existingBackground;
+      }
+    }
+    return merged;
   }
 
   bool _shouldApplyToolEvent(
