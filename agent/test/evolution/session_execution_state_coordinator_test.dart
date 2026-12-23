@@ -10,7 +10,9 @@ import 'package:sanad_agent/evolution/db/runtime/session_execution_snapshot_repo
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_work_item_repository.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/session_queue_coordinator.dart';
 import 'package:test/test.dart';
 
@@ -424,4 +426,128 @@ void main() {
       ]);
     },
   );
+
+  group('a live background task owns its waiting card', () {
+    late SuspendedCheckpointRepository checkpoints;
+
+    setUp(() {
+      checkpoints = SuspendedCheckpointRepository(state);
+    });
+
+    void stageResult(String callId, ToolExecutionResult result) {
+      final active = workItems.findActiveWorkItem(sessionId)!;
+      final metadata = Map<String, dynamic>.from(active.continuationMetadata);
+      final richResults = Map<String, dynamic>.from(
+        metadata['completed_tool_results_v2'] as Map? ?? const {},
+      );
+      richResults[callId] = {
+        'schema_version': 2,
+        'session_id': sessionId,
+        'work_item_id': workItemId,
+        'run_id': runId,
+        'generation': generation,
+        'tool_call_id': callId,
+        'result': result.toJson(),
+      };
+      metadata['completed_tool_results_v2'] = richResults;
+      workItems.transitionWorkItemState(
+        workItemId: workItemId,
+        fromState: active.state,
+        toState: active.state,
+        continuationMetadata: metadata,
+      );
+    }
+
+    /// The durable pair a waiting card leaves: its checkpoint and the moved
+    /// call's live background record.
+    void saveCard(String requestId, String callId, String toolName) {
+      final now = DateTime.utc(2026, 12, 23);
+      checkpoints.saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'cp-$requestId',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: callId,
+          toolName: toolName,
+          status: 'awaiting_permission',
+          toolArguments: const {},
+          permissionPayload: const {},
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      state.db.execute(
+        '''
+        INSERT INTO background_tool_tasks (
+          task_id, session_id, tool_call_id, tool_name, run_id, generation,
+          status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'awaiting_user', ?, ?)
+        ''',
+        [
+          'task-$callId',
+          sessionId,
+          callId,
+          toolName,
+          runId,
+          generation,
+          '2026-12-23',
+          '2026-12-23',
+        ],
+      );
+    }
+
+    bool promote(String callId, ToolExecutionResult result) =>
+        coordinator.promoteCompletedToolResult(
+          sessionId: sessionId,
+          workItemId: workItemId,
+          runId: runId,
+          generation: generation,
+          toolCallId: callId,
+          historyMessage: Message(
+            role: MessageRole.tool,
+            toolCallId: callId,
+            toolResult: result,
+            metadata: {'tool_call_id': callId, 'is_error': false},
+          ),
+        );
+
+    test('a permission card survives the first-entry promotion', () {
+      final result = ToolExecutionResult.text(
+        'Still running in the background as task task-tool-1.',
+      );
+      stageResult(toolCallId, result);
+      saveCard('permission-1', toolCallId, 'shell_execute');
+
+      expect(promote(toolCallId, result), isTrue);
+
+      expect(
+        checkpoints.getSuspendedCheckpointByRequestId('permission-1'),
+        isNotNull,
+        reason: 'the card is the answer path of its still-live task',
+      );
+    });
+
+    test('a permission card and a question card of one turn both survive', () {
+      const permissionCall = 'tool-permission';
+      const questionCall = 'tool-question';
+      final permissionResult = ToolExecutionResult.text('moved permission');
+      final questionResult = ToolExecutionResult.text('moved question');
+      stageResult(permissionCall, permissionResult);
+      stageResult(questionCall, questionResult);
+      saveCard('permission-2', permissionCall, 'shell_execute');
+      saveCard('question-2', questionCall, 'system_ask_user');
+
+      expect(promote(permissionCall, permissionResult), isTrue);
+      expect(promote(questionCall, questionResult), isTrue);
+
+      expect(
+        checkpoints.getSuspendedCheckpointByRequestId('permission-2'),
+        isNotNull,
+      );
+      expect(
+        checkpoints.getSuspendedCheckpointByRequestId('question-2'),
+        isNotNull,
+      );
+    });
+  });
 }

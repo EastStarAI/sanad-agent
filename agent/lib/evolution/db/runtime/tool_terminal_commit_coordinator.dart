@@ -5,6 +5,7 @@ import '../agent_state_database.dart';
 import '../message_history_identity.dart';
 import '../persisted_runtime_state_repository.dart';
 import '../session_history_revision_repository.dart';
+import '../suspended_checkpoint_repository.dart';
 import 'session_work_item_repository.dart';
 
 /// Terminal outcome of one checked tool-terminal commit.
@@ -70,7 +71,7 @@ class ToolTerminalCommitCoordinator {
     required String runId,
     required int generation,
     required Map<String, Map<String, dynamic>> checkpointOutputs,
-    required     Map<String, Message> historyMessages,
+    required Map<String, Message> historyMessages,
     Set<String> additionalToolCallIds = const {},
     bool allowParkedOwner = false,
   }) {
@@ -172,10 +173,7 @@ class ToolTerminalCommitCoordinator {
       executingProgress.remove(toolCallId);
       MessageHistoryIdentity.persist(tx.db, sessionId, historyMessage);
       SessionHistoryRevisionRepository.bumpDatabase(tx.db, sessionId);
-      tx.db.execute(
-        'DELETE FROM suspended_checkpoints WHERE tool_call_id = ?',
-        [toolCallId],
-      );
+      SuspendedCheckpointRepository.deleteByToolCallId(tx.db, toolCallId);
       committedIds.add(toolCallId);
     }
 

@@ -127,25 +127,31 @@ class SuspendedCheckpointRepository {
     });
   }
 
+  /// Deletes the suspended checkpoints of [toolCallId] that no live background
+  /// task owns.
+  ///
+  /// A checkpoint owned by a live background task is that task's durable
+  /// answer path: a tool message, a rich-result promotion or a Stop must not
+  /// delete the card it is still waiting for. The task's own cleanup, its
+  /// final delivery, or an explicit delete removes it later. Every by-call
+  /// delete uses this one rule.
+  static void deleteByToolCallId(Database db, String toolCallId) {
+    db.execute(
+      '''
+      DELETE FROM suspended_checkpoints
+      WHERE tool_call_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM background_tool_tasks
+          WHERE tool_call_id = ?
+            AND status IN ('running', 'awaiting_user')
+        )
+      ''',
+      [toolCallId, toolCallId],
+    );
+  }
+
   void deleteSuspendedCheckpointByToolCallId(String toolCallId) {
-    SqliteTransaction.joinOrRun(_db, () {
-      // A checkpoint owned by a live background task is that task's durable
-      // answer path: the first-entry tool message of a moved call must not
-      // delete the card it is still waiting for. The task's own cleanup, its
-      // final delivery, or an explicit delete removes it later.
-      _db.execute('''
-        DELETE FROM suspended_checkpoints
-        WHERE tool_call_id = ?
-          AND NOT EXISTS (
-            SELECT 1 FROM background_tool_tasks
-            WHERE tool_call_id = ?
-              AND status IN ('running', 'awaiting_user')
-          )
-        ''', [
-        toolCallId,
-        toolCallId,
-      ]);
-    });
+    SqliteTransaction.joinOrRun(_db, () => deleteByToolCallId(_db, toolCallId));
   }
 
   /// Deletes the checkpoints of [sessionId] that no live background task owns.
@@ -162,7 +168,8 @@ class SuspendedCheckpointRepository {
       // A checkpoint owned by a live background task belongs to that task, not
       // to the stopped turn: Stop leaves background tasks and their pending
       // cards running.
-      _db.execute('''
+      _db.execute(
+        '''
         DELETE FROM suspended_checkpoints
         WHERE session_id = ?
           AND NOT EXISTS (
@@ -171,7 +178,9 @@ class SuspendedCheckpointRepository {
               AND tool_call_id = suspended_checkpoints.tool_call_id
               AND status IN ('running', 'awaiting_user')
           )
-        ''', [sessionId]);
+        ''',
+        [sessionId],
+      );
     });
   }
 }
