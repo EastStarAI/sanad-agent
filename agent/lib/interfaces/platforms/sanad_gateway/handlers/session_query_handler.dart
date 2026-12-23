@@ -434,6 +434,8 @@ class SessionQueryHandler {
                 ? null
                 : {'runtime_notice': runtimeNotice},
             'pending_permission_request': pendingPermissionRequest,
+            'pending_permission_request_ids': _runtimeProjection
+                .pendingPermissionRequestIds(sessionId),
             'in_flight': inFlight,
           },
         },
