@@ -1,8 +1,8 @@
 ---
 title: "252i: Client timeline - the two appearances of one background call"
-status: "in_progress"
-current_gate: "G3"
-remaining_estimate: "20%"
+status: "done"
+current_gate: "done"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252gj, 252cd"
@@ -60,11 +60,11 @@ frozen; the second is a machine row, never a user bubble.
 - [x] **Commit:** `feat(252i): render the background and result rows`.
 
 ### G3 - Verification and archive
-- [ ] `fvm flutter analyze` and the focused widget tests; archive.
-- [ ] **Commit:** `docs(252i): archive the task`.
+- [x] `fvm flutter analyze` and the focused widget tests; archive.
+- [x] **Commit:** `docs(252i): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] Two distinct rows for one background call, first never rewritten.
-- [ ] The machine entry never looks like the user's message.
-- [ ] A normal call still appears once.
+- [x] Two distinct rows for one background call, first never rewritten.
+- [x] The machine entry never looks like the user's message.
+- [x] A normal call still appears once.
