@@ -68,20 +68,25 @@ its existing launch-retry owner, instead of recording the task completed.
 - [ ] Commit it.
 
 ### G2 - Failing tests first
-- [ ] Agent: extend `agent/test/interfaces/gateway_manager_error_containment_test.dart`
+- [x] Agent: extend `agent/test/interfaces/gateway_manager_error_containment_test.dart`
       - an event failure answers one terminal response with a non-null
         `error_code` (`turn_not_admitted` when the session owns nothing,
         `turn_failed` when it is busy);
       - the answer is a normal final answer (`isComplete`, not a
         `failed_turn` display row), so old Clients still end the turn.
-- [ ] CLI: extend `agent/test/cli/run_command_test.dart` - a `final_answer`
+- [x] CLI: extend `agent/test/cli/run_command_test.dart` - a `final_answer`
       with `error_code: turn_not_admitted` exits 1 and writes a result file
       with `status: failed`, `exit_code: 1`, `cause: turn_not_admitted`.
-- [ ] Supervisor: extend `.agents/skills/delegate-task-supervisor/test/retry_policy_test.mjs`
+- [x] Supervisor: extend `.agents/skills/delegate-task-supervisor/test/retry_policy_test.mjs`
       - a failed result whose cause is `turn_not_admitted` plans one relaunch,
       then reports `attempts_exhausted`; `turn_failed` never relaunches.
-- [ ] Run each focused test through `sanad-dev test` and record the expected
-      red output in this file.
+- [x] Red evidence: agent test fails to load with
+      `Member not found: 'turnNotAdmittedErrorCode'`; supervisor test fails
+      `'none' !== 'retry'`. The CLI test is green from the start by design: the
+      CLI already turns any non-empty `final_answer.error_code` into exit 1,
+      `status: failed` and `cause: <code>`, so no CLI production change is
+      needed; the test locks that contract for the supervisor.
+- [ ] Commit the tests.
 
 ### G3 - Implementation
 - [ ] `agent/lib/interfaces/runtime/session_turn_executor.dart`: add the
