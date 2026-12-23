@@ -47,6 +47,7 @@ import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
@@ -256,16 +257,41 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late final RightPanelController _rightPanelController;
   late final RightPanelTabRegistry _rightPanelTabRegistry;
+  late final FilesTreeController _filesTreeController;
 
   @override
   void initState() {
     super.initState();
     _rightPanelController = RightPanelController();
+    _filesTreeController = FilesTreeController(
+      repository: context.read<ConversationCacheRepository>(),
+    );
     _rightPanelTabRegistry = RightPanelTabRegistry()
       ..register(
         RightPanelTabKind.conversationDetails,
         builder: (context, tab) => const ConversationDetailsConnector(),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelDetailsTabTitle,
+      )
+      ..register(
+        RightPanelTabKind.files,
+        builder: (context, tab) => Builder(
+          builder: (context) {
+            final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
+            final device = context.select<DeviceCubit, DeviceConfig?>(
+              (cubit) => switch (cubit.state) {
+                DeviceActive(:final agents) => agents.where((agent) => agent.id == session?.deviceId).firstOrNull,
+                _ => null,
+              },
+            );
+            return FilesTab(
+              controller: _filesTreeController,
+              device: device,
+              workspaceId: session?.groupWorkspaceId,
+              onOpenFile: (path) => _rightPanelController.open(RightPanelTab.file(path)),
+            );
+          },
+        ),
+        label: (context, tab) => AppLocalizations.of(context)!.rightPanelFilesTabTitle,
       );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -288,6 +314,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   void dispose() {
     unawaited(_deletedSessionSubscription?.cancel());
     _rightPanelController.dispose();
+    _filesTreeController.dispose();
     super.dispose();
   }
 
