@@ -1,8 +1,8 @@
 ---
 title: "252gj: additive background contract, capability, two requests and the Client controls"
 status: "todo"
-current_gate: "G2"
-remaining_estimate: "80%"
+current_gate: "G3"
+remaining_estimate: "60%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -62,10 +62,10 @@ requests `tool_background_request` and `tool_cancel_request`, with the tool-row
 - [x] **Commit:** `feat(252gj): define the background tool contract`.
 
 ### G2 - Agent dispatch
-- [ ] **Red:** each request reaches the bridge for a supported Agent; an unknown command is ignored without an error event; a request for an unknown or terminal call id changes nothing.
-- [ ] **Implement:** dispatch in the gateway behaviour and the bridge handler.
-- [ ] **Green:** the gateway command test and the bridge test.
-- [ ] **Commit:** `feat(252gj): dispatch background and cancel requests`.
+- [x] **Red:** each request reaches the bridge for a supported Agent; an unknown command is ignored without an error event; a request for an unknown or terminal call id changes nothing.
+- [x] **Implement:** dispatch in the gateway behaviour and the bridge handler.
+- [x] **Green:** the gateway command test and the bridge test.
+- [x] **Commit:** `feat(252gj): dispatch background and cancel requests`.
 
 ### G3 - Client senders and controls
 - [ ] **Red:** the controls appear only for a supported Agent on a running call; the button sends one background request; the x sends one cancel request; the row shows no terminal state before the Agent's event.

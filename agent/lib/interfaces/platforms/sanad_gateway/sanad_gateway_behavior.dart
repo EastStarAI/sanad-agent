@@ -147,6 +147,18 @@ mixin SanadGatewayBehavior {
         ),
       );
     }
+    // Plan 252: the two background tool requests are session commands the
+    // runtime bridge owns, so they never reach the general protocol bridge.
+    if (commandName == CanonicalEventTypes.toolBackgroundRequest ||
+        commandName == CanonicalEventTypes.toolCancelRequest) {
+      return runtimeBridge.handleProtocolEvent(
+        CanonicalEvent(
+          type: commandName,
+          sessionId: payload['session_id']?.toString(),
+          payload: payload,
+        ),
+      );
+    }
     return protocolBridge.handleCommand(envelope, onResponse);
   }
 
