@@ -260,6 +260,51 @@ enum SanadPushIdentity {
     }
 }
 
+/// The delivered notifications a withdrawal reads and removes.
+///
+/// A protocol instead of `UNUserNotificationCenter` so the ordering is testable
+/// without a phone: removal has no callback of its own, and only the read
+/// issued after it proves the system received it.
+protocol SanadDeliveredNotifications {
+    /// Delivered entries, each with its system handle and flattened payload.
+    func delivered(_ body: @escaping ([(handle: String, userInfo: [String: String])]) -> Void)
+
+    /// Hands the removal to the system, ordered before the next [delivered].
+    func remove(handles: [String])
+}
+
+/// Native removal of one withdrawn ask.
+enum SanadPushWithdrawal {
+    /// Removes every delivered copy of [withdraw] and answers exactly once.
+    ///
+    /// The answer is `true` only after the removal reached the system: the
+    /// delivered read after [remove] is the ordering point, because removal
+    /// itself has no callback. Nothing to remove answers `false`.
+    static func remove(
+        _ withdraw: SanadPushAskIdentity,
+        from notifications: SanadDeliveredNotifications,
+        answer: @escaping (Bool) -> Void
+    ) {
+        let once = CompletionOnce(answer)
+        notifications.delivered { delivered in
+            let handles = delivered.compactMap { entry -> String? in
+                guard let ask = SanadPushIdentity.ask(fromUserInfo: entry.userInfo) else {
+                    return nil
+                }
+                return SanadPushIdentity.matches(withdraw: withdraw, delivered: ask)
+                    ? entry.handle
+                    : nil
+            }
+            guard !handles.isEmpty else {
+                once.call(false)
+                return
+            }
+            notifications.remove(handles: handles)
+            notifications.delivered { _ in once.call(true) }
+        }
+    }
+}
+
 /// Exactly-once ownership of one system completion handler.
 ///
 /// The first call wins and later calls are ignored, so forwarding a handler to

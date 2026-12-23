@@ -287,4 +287,69 @@ final class SanadPushCoreTests: XCTestCase {
 
         XCTAssertEqual(delivered, ["banner", "sound"])
     }
+
+    func testWithdrawalRemovesItsAskBeforeAnswering() {
+        let notifications = FakeDeliveredNotifications()
+        let own = #"{"session_id":"s1","kind":"permission_request","event_id":"ask-1","request_id":"req-1"}"#
+        let newer = #"{"session_id":"s1","kind":"permission_request","event_id":"ask-2","request_id":"req-2"}"#
+        notifications.reads = [
+            [
+                (handle: "newer", userInfo: ["payload": newer]),
+                (handle: "own", userInfo: ["payload": own]),
+            ],
+            [],
+        ]
+        let withdraw = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "ask-1",
+            requestId: "req-1"
+        )
+        var answers: [Bool] = []
+        var removedWhenAnswered: [[String]] = []
+
+        SanadPushWithdrawal.remove(withdraw, from: notifications) { removed in
+            removedWhenAnswered = notifications.removed
+            answers.append(removed)
+        }
+
+        XCTAssertEqual(answers, [true])
+        XCTAssertEqual(notifications.removed, [["own"]])
+        // The answer comes from the read after the removal, never from remove.
+        XCTAssertEqual(removedWhenAnswered, [["own"]])
+        XCTAssertEqual(notifications.readCount, 2)
+    }
+
+    func testWithdrawalWithNothingDeliveredAnswersWithoutRemoving() {
+        let notifications = FakeDeliveredNotifications()
+        let withdraw = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "ask-1",
+            requestId: "req-1"
+        )
+        var answers: [Bool] = []
+
+        SanadPushWithdrawal.remove(withdraw, from: notifications) { answers.append($0) }
+
+        XCTAssertEqual(answers, [false])
+        XCTAssertTrue(notifications.removed.isEmpty)
+        XCTAssertEqual(notifications.readCount, 1)
+    }
+}
+
+/// Delivered notifications with a recorded order of reads and removals.
+private final class FakeDeliveredNotifications: SanadDeliveredNotifications {
+    var reads: [[(handle: String, userInfo: [String: String])]] = []
+    private(set) var removed: [[String]] = []
+    private(set) var readCount = 0
+
+    func delivered(_ body: @escaping ([(handle: String, userInfo: [String: String])]) -> Void) {
+        readCount += 1
+        body(reads.isEmpty ? [] : reads.removeFirst())
+    }
+
+    func remove(handles: [String]) {
+        removed.append(handles)
+    }
 }
