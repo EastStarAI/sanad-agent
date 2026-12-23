@@ -681,7 +681,13 @@ void main() {
         expect(tester.getRect(sheet).height, closeTo(844 * 2 / 3, 2), reason: '${spec.$1} drag down at full -> 2/3');
 
         // At 2/3 and list at top, drag down again closes sheet keeping tabs.
-        await tester.drag(spec.$3(), const Offset(0, 420));
+        // Small steps lay the body out at every height on the way down.
+        final closing = await tester.startGesture(tester.getCenter(spec.$3()));
+        for (var i = 0; i < 28; i++) {
+          await closing.moveBy(const Offset(0, 20));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await closing.up();
         await tester.pumpAndSettle();
         expect(sheet, findsNothing, reason: '${spec.$1} drag down at 2/3 -> closed');
         expect(ctx.panel.isOpen, isFalse);
@@ -689,6 +695,15 @@ void main() {
       });
     }
   }
+
+  testWidgets('a real file stays readable when the keyboard leaves little height', (tester) async {
+    final ctx = await buildRealTabs();
+    ctx.panel.open(RightPanelTab.file('long.txt'));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 700);
+    await pumpSheetHost(tester, controller: ctx.panel, registry: ctx.registry);
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('right_panel_file_plain_list')), findsOneWidget);
+  });
 
   // Verifies switching tabs in the sheet preserves each tab's own scroll offset
   // without sharing one ScrollPosition across two lists.

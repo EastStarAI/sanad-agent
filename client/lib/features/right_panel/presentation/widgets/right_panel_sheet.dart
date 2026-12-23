@@ -266,7 +266,8 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
     }
     return LayoutBuilder(
       builder: (context, sheetConstraints) {
-        final h = math.max(sheetConstraints.maxHeight, RightPanelSheet._chromeHeight);
+        // Below this height the sheet is closing: clip the body, never squeeze it.
+        final h = math.max(sheetConstraints.maxHeight, RightPanelSheet._chromeHeight + RightPanelSheet._minBodyHeight);
         return OverflowBox(
           alignment: Alignment.topCenter,
           minHeight: h,

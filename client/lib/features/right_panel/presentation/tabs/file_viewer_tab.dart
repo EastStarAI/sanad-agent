@@ -533,7 +533,8 @@ class _FileViewerTabState extends State<FileViewerTab> {
         lines: entry.lines,
         contentLength: entry.contentLength,
         maxLineLength: entry.maxLineLength,
-        scrollController: sheetController ?? _scrollController!,
+        scrollController: sheetController ??
+            (_scrollController ??= ScrollController(initialScrollOffset: entry.scrollOffset)..addListener(_saveScroll)),
         highlightCache: _highlightCache,
         smallContent: entry.smallContent,
       );
