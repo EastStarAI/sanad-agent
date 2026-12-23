@@ -40,24 +40,24 @@ One rule decides review rounds by the weight left: the reviewer repairs a weight
 - [x] Skill tests pass with their durations recorded.
 
 ### G3 — Landing checks and archive
-- [ ] `test/guards` of `agent/`.
-- [ ] `ruby scripts/community/validate_governance.rb`.
-- [ ] `ruby scripts/ci/check_plan_numbers.rb`.
-- [ ] `ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
-- [ ] Report written.
+- [x] `test/guards` of `agent/`.
+- [x] `ruby scripts/community/validate_governance.rb`.
+- [x] `ruby scripts/ci/check_plan_numbers.rb`.
+- [x] `ruby scripts/ci/check_done_gates.rb main`.
+- [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Report written.
 
 ## Acceptance Criteria
 
-- [ ] The reviewer part appears once, in `sanad-pull-request-review`, and the coordinator part once, in `sanad-orchestrator` §4 plus its reference.
-- [ ] No old two-round-cap or optional-repair wording remains in the edited skills.
-- [ ] `sanad-orchestrator/SKILL.md` stays at most 9000 characters and the bundle `--check` is clean.
-- [ ] The governance, plan-number and done-gate checks pass.
+- [x] The reviewer part appears once, in `sanad-pull-request-review`, and the coordinator part once, in `sanad-orchestrator` §4 plus its reference.
+- [x] No old two-round-cap or optional-repair wording remains in the edited skills.
+- [x] `sanad-orchestrator/SKILL.md` stays at most 9000 characters (8,943) and the bundle `--check` is clean.
+- [x] The governance, plan-number and done-gate checks pass.
 
 ## Definition of Done
 
-- [ ] Focused skill tests and `agent/test/guards` pass with `TMPDIR=/Volumes/Storage/development/.tmp-tests`.
-- [ ] Local commits only: no push, no pull request, no attribution lines, no runtime started.
+- [x] Focused skill tests (14 passed, 3,171 ms; 15 passed, 962 ms) and `agent/test/guards` (43 passed, 13,014 ms, queue wait 46,134 ms) pass with `TMPDIR=/Volumes/Storage/development/.tmp-tests`.
+- [x] Local commits only: no push, no pull request, no attribution lines, no runtime started.
 
 ## Timing
 
