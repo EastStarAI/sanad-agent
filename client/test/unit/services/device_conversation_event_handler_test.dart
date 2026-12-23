@@ -710,6 +710,24 @@ void main() {
     expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
   });
 
+  test('final answer with only a message id clears requests on an older Agent', () {
+    handler.handleIncomingEvent(_envelope('tool_permission_request', {
+      'session_id': 'session-1',
+      'request_id': 'permission-1',
+      'tool_name': 'read_file',
+    }));
+    expect(store.currentPendingSuspendedRequest?.requestId, 'permission-1');
+
+    handler.handleIncomingEvent(_envelope('final_answer', {
+      'session_id': 'session-1',
+      'id': 'msg_123',
+      'content': 'Finished',
+      'status': 'done',
+    }));
+
+    expect(store.currentPendingSuspendedRequest, isNull);
+  });
+
   test('runtime blocked notice does not change authoritative execution', () async {
     socket.eventRouter.routeEvent(
       _executionEnvelope('session-1', state: 'running', revision: 1),

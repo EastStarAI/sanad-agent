@@ -67,7 +67,8 @@ class ConversationEventHandler {
 
   void handleIncomingEvent(Map<String, dynamic> event) {
     final payload = event['payload'] as Map<String, dynamic>? ?? {};
-    final requestId = event['request_id'] as String? ?? payload['request_id'] as String? ?? payload['id'] as String?;
+    final explicitRequestId = event['request_id'] as String? ?? payload['request_id'] as String?;
+    final requestId = explicitRequestId ?? payload['id'] as String?;
     final runId = payload['run_id'] as String?;
 
     final deviceId = event['device_id'];
@@ -368,7 +369,8 @@ class ConversationEventHandler {
         if (eventSessionId != null) {
           _conversationStore.clearPendingSuspendedRequestForSession(
             eventSessionId,
-            requestId: requestId,
+            // A final answer's payload id identifies the message, not a request.
+            requestId: eventType == 'final_answer' ? explicitRequestId : requestId,
           );
         }
       }
