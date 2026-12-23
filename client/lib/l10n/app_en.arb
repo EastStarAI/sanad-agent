@@ -329,6 +329,24 @@
   "mcpCommandHint": "Specify the executable command to run locally.",
   "mcpArguments": "Arguments",
   "mcpAddArgument": "Add argument",
+  "mcpArgumentNumber": "Argument {number}",
+  "@mcpArgumentNumber": {
+    "description": "Label of one command-line argument row; number starts at 1",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpFieldRequired": "{field} is required",
+  "@mcpFieldRequired": {
+    "description": "Inline validation message when a required connector form field is empty; field is that field's own label",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
   "mcpRemove": "Remove",
   "mcpRemoveRow": "Remove row",
   "mcpEnvVariables": "Environment variables",

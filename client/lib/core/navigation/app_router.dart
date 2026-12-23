@@ -219,7 +219,6 @@ class AppRouter {
                 return AddMcpServerScreen(
                   device: payload['device'] as DeviceConfig?,
                   workspaceId: payload['workspaceId']?.toString(),
-                  scopeLabel: payload['scopeLabel']?.toString(),
                   scope: payload['scope'] is McpConfigScope
                       ? payload['scope'] as McpConfigScope
                       : McpConfigScope.global,

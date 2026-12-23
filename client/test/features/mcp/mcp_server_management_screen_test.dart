@@ -71,6 +71,7 @@ void main() {
     bool workspace = false,
     bool embedded = false,
     DeviceConfig? target,
+    Locale locale = const Locale('en'),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -81,6 +82,7 @@ void main() {
       Provider<McpRuntimeClient>.value(
         value: client,
         child: MaterialApp(
+            locale: locale,
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en'), Locale('ar')],
           home: embedded
@@ -250,6 +252,27 @@ void main() {
     );
     expect(find.textContaining('demo-server.'), findsOneWidget);
     expect(tester.widget<Switch>(find.byType(Switch).first).onChanged, isNull);
+  });
+
+  testWidgets('effective origin chips localize in both languages', (tester) async {
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      final l10n = await AppLocalizations.delegate.load(locale);
+      await pumpManagement(tester, workspace: true, locale: locale);
+      await tester.tap(find.text(l10n.mcpEffective));
+      await _pumpFrames(tester);
+
+      expect(
+        find.text(l10n.workspaceLabel),
+        findsOneWidget,
+        reason: 'the workspace origin chip comes from the ARB files for $locale',
+      );
+      expect(
+        find.text('Workspace'),
+        locale.languageCode == 'en' ? findsOneWidget : findsNothing,
+        reason: 'no fixed English origin label remains for $locale',
+      );
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('compact card wraps actions without overflow', (tester) async {

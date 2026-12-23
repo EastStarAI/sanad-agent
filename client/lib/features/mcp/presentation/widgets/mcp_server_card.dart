@@ -81,9 +81,9 @@ class McpServerCard extends StatelessWidget {
         ? AppLocalizations.of(context)!.mcpConnecting
         : error ??
             (isConnected
-                ? '${tools.length} tools'
+                ? AppLocalizations.of(context)!.mcpToolsCount(tools.length)
                 : inspected
-                ? 'Disconnected'
+                ? AppLocalizations.of(context)!.disconnected
                 : AppLocalizations.of(context)!.mcpNoInspectionResults);
 
     final appearance = context.watch<AppearanceCubit?>()?.state;
@@ -145,7 +145,11 @@ class McpServerCard extends StatelessWidget {
                               runSpacing: 8,
                               children: [
                                 McpMetaChip(label: server.enabled ? AppLocalizations.of(context)!.mcpEnabled : AppLocalizations.of(context)!.mcpDisabled),
-                                McpMetaChip(label: _transportLabel(server)),
+                                McpMetaChip(
+                                  label: AppLocalizations.of(
+                                    context,
+                                  )!.mcpTransportLabel(server.transport),
+                                ),
                                 McpMetaChip(label: AppLocalizations.of(context)!.mcpAuthTypeLabel(server.authType)),
                                 McpMetaChip(
                                   label: AppLocalizations.of(
@@ -388,11 +392,3 @@ class McpMetaChip extends StatelessWidget {
   }
 }
 
-String _transportLabel(McpServerConfig server) {
-  return switch (server.transport) {
-    McpTransportType.auto => 'Auto',
-    McpTransportType.stdio => 'STDIO',
-    McpTransportType.sse => 'SSE',
-    McpTransportType.streamableHttp => 'HTTP',
-  };
-}

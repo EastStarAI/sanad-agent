@@ -30,14 +30,12 @@ class AddMcpServerScreen extends StatefulWidget {
   const AddMcpServerScreen({
     super.key,
     this.workspaceId,
-    this.scopeLabel,
     this.scope = McpConfigScope.global,
     this.device,
     this.initialConfig,
   });
 
   final String? workspaceId;
-  final String? scopeLabel;
   final McpConfigScope scope;
   final DeviceConfig? device;
   final McpServerConfig? initialConfig;

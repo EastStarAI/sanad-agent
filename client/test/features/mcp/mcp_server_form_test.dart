@@ -443,6 +443,34 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }
   });
+
+  testWidgets('argument rows and required fields show ARB copy in both languages', (
+    tester,
+  ) async {
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      final l10n = await AppLocalizations.delegate.load(locale);
+      await pumpForm(tester, locale: locale);
+
+      await tester.tap(find.byKey(const Key('mcp_form_save_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.mcpFieldRequired(l10n.mcpServerName)),
+        findsOneWidget,
+        reason: 'an empty required field names itself in $locale',
+      );
+
+      await tester.tap(find.text(l10n.mcpLocalCommand));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.mcpArgumentNumber(1)),
+        findsOneWidget,
+        reason: 'the first argument row is labelled from the ARB files for $locale',
+      );
+      expect(find.text('Argument 1'), locale.languageCode == 'en' ? findsOneWidget : findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
 }
 
 /// Answers a successful test and records the save the form sends.

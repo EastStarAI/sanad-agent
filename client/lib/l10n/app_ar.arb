@@ -273,6 +273,8 @@
   "mcpCommandHint": "حدّد الأمر القابل للتنفيذ للتشغيل محليًا.",
   "mcpArguments": "الوسائط",
   "mcpAddArgument": "إضافة وسيط",
+  "mcpArgumentNumber": "الوسيط {number}",
+  "mcpFieldRequired": "{field} مطلوب",
   "mcpRemove": "إزالة",
   "mcpRemoveRow": "إزالة الصف",
   "mcpEnvVariables": "متغيرات البيئة",

@@ -543,18 +543,15 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     return switch (source) {
       _McpConfigSource.global => {
         'device': _targetDevice,
-        'scopeLabel': 'Device',
         'scope': McpConfigScope.global,
       },
       _McpConfigSource.workspace => {
         'device': _targetDevice,
-        'scopeLabel': _workspaceName ?? 'Workspace',
         'workspaceId': _workspaceId,
         'scope': McpConfigScope.workspace,
       },
       _McpConfigSource.effective => {
         'device': _targetDevice,
-        'scopeLabel': 'Device',
         'scope': McpConfigScope.global,
       },
     };
@@ -789,7 +786,9 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
           _connectionErrors.containsKey(server.id),
       tools: _serverTools[server.id] ?? const <McpRuntimeTool>[],
       isExpanded: isExpanded,
-      originLabel: _source == _McpConfigSource.effective ? _originLabel(server) : null,
+      originLabel: _source == _McpConfigSource.effective
+          ? _originLabel(context, server)
+          : null,
       showEdit: _source != _McpConfigSource.effective || _effectiveOrigins.containsKey(server.name),
       canEditCurrentSource: _canEditCurrentSource,
       canTestOrEdit: _deviceOnline && !_mutating,
@@ -817,11 +816,12 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     );
   }
 
-  String _originLabel(McpServerConfig server) {
+  String _originLabel(BuildContext context, McpServerConfig server) {
+    final l10n = AppLocalizations.of(context)!;
     return switch (_effectiveOrigins[server.name]) {
-      _McpConfigSource.workspace => 'Workspace',
-      _McpConfigSource.global => 'Device',
-      _ => 'Unknown',
+      _McpConfigSource.workspace => l10n.workspaceLabel,
+      _McpConfigSource.global => l10n.mcpScopeDevice,
+      _ => l10n.mcpUnknown,
     };
   }
 

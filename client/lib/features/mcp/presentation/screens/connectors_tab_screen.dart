@@ -52,7 +52,7 @@ class ConnectorsTabScreen extends StatefulWidget {
   /// while a server already owned by the device keeps its device scope.
   final String? workspaceId;
 
-  /// Display name of [workspaceId], used as the scope label of new servers.
+  /// Display name of [workspaceId], shown as the workspace scope label.
   final String? workspaceName;
 
   /// How this surface opens an authorization address.
@@ -100,10 +100,8 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   bool get wantKeepAlive => true;
 
   /// Where this surface reads and writes connector configuration.
-  ConnectorWriteScope get _writeScope => ConnectorWriteScope(
-    workspaceId: widget.workspaceId,
-    workspaceName: widget.workspaceName,
-  );
+  ConnectorWriteScope get _writeScope =>
+      ConnectorWriteScope(workspaceId: widget.workspaceId);
 
   @override
   void initState() {
@@ -825,7 +823,6 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       MaterialPageRoute<dynamic>(
         builder: (_) => AddMcpServerScreen(
           device: widget.device,
-          scopeLabel: _writeScope.label(context),
           scope: _writeScope.defaultWriteScope,
           workspaceId: _writeScope.workspaceId,
         ),
@@ -884,7 +881,6 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       MaterialPageRoute<dynamic>(
         builder: (_) => AddMcpServerScreen(
           device: widget.device,
-          scopeLabel: _writeScope.label(context),
           scope: target.scope,
           workspaceId: target.workspaceId,
           initialConfig: config,
