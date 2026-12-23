@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
@@ -23,6 +24,10 @@ import '../helpers/pump_app.dart';
 /// send it shows an acceptance indicator and refuses a second send. A refused
 /// turn never produces that acceptance, so the waiting state must end when the
 /// daemon answers with a typed refusal, and the user's text must stay editable.
+///
+/// A queued send (Cmd+Enter during another operation) is the other answer the
+/// wait can receive: its canonical acknowledgement ends the wait too, so the
+/// composer cannot stay blocked after the daemon accepted the message.
 void main() {
   late FakeSanadSocketService socket;
   late FakeDeviceRepository agentRepository;
@@ -146,6 +151,152 @@ void main() {
       find.text(text),
       findsOneWidget,
       reason: 'the user’s refused text stays in the composer for a retry',
+    );
+  });
+
+  testWidgets('a queued acknowledgement ends the acceptance wait', (
+    tester,
+  ) async {
+    // The composer sent this text with Cmd+Enter and waits for acceptance of
+    // [requestId] while another operation (a compaction) owns the session.
+    cacheRepository.setSessionDraft(
+      agent.id,
+      sessionId,
+      ConversationDraft(
+        text: text,
+        workspaceId: null,
+        providerId: null,
+        model: null,
+        thinkingMode: null,
+        permissionMode: null,
+        pendingRequestId: requestId,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: messagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      child: ConversationInputPanel(
+        sessionId: sessionId,
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.byKey(const Key('send_message_acceptance_indicator')),
+      findsOneWidget,
+    );
+
+    // The daemon accepted the message into its FIFO and acknowledged it with
+    // the canonical queued user row (the shape the Agent emits).
+    socket.debugEmitEvent({
+      'device_id': agent.id,
+      'event': 'user_message',
+      'session_id': sessionId,
+      'payload': {
+        'session_id': sessionId,
+        'request_id': requestId,
+        'content': text,
+        'metadata': {'queued': true, 'request_id': requestId},
+      },
+    });
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+
+    expect(
+      find.byKey(const Key('send_message_acceptance_indicator')),
+      findsNothing,
+      reason: 'the queued acknowledgement is an acceptance, not a refusal',
+    );
+    expect(
+      cacheRepository.sessionDraft(agent.id, sessionId),
+      isNull,
+      reason: 'the accepted draft releases its pending request',
+    );
+  });
+
+  testWidgets('Stop recovery of the waiting text lets the next Enter send it', (
+    tester,
+  ) async {
+    // The composer sent this text (Cmd+Enter during a compaction) and waits for
+    // acceptance of [requestId]; the draft was cleared on dispatch.
+    cacheRepository.setSessionDraft(
+      agent.id,
+      sessionId,
+      ConversationDraft(
+        text: '',
+        workspaceId: null,
+        providerId: null,
+        model: null,
+        thinkingMode: null,
+        permissionMode: null,
+        pendingRequestId: requestId,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+
+    final sent = <String>[];
+    messagesCubit.setNextMessagePreferences(
+      providerId: 'provider-1',
+      model: 'model-1',
+    );
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: messagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      child: ConversationInputPanel(
+        sessionId: sessionId,
+        onSendMessage: (value, {intent = MessageDeliveryIntent.auto, sendStamp}) {
+          sent.add(value);
+        },
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.byKey(const Key('send_message_acceptance_indicator')),
+      findsOneWidget,
+    );
+
+    // Stop cancelled the queued send and returned its text to the composer.
+    cacheRepository.prependStopRecovery(
+      agent.id,
+      sessionId,
+      stopRequestId: 'stop-1',
+      texts: [text],
+      requestIds: [requestId],
+    );
+    await tester.pump();
+
+    expect(
+      find.byKey(const Key('send_message_acceptance_indicator')),
+      findsNothing,
+      reason: 'Stop cancelled the send it was waiting for, so the wait ends',
+    );
+    expect(
+      find.text(text),
+      findsOneWidget,
+      reason: 'the cancelled message text is back in the composer',
+    );
+
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+
+    expect(
+      sent,
+      [text],
+      reason: 'the next Enter sends the recovered text instead of nothing',
     );
   });
 }

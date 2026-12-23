@@ -17,6 +17,61 @@ void main() {
     },
   );
 
+  CanonicalEvent runningCompaction() => CanonicalEvent(
+    id: 'compaction_cmp-running',
+    kind: EventKind.informational,
+    status: EventStatus.running,
+    text: 'Context compacting',
+    timestamp: DateTime.utc(2026, 7, 15),
+    metadata: const {
+      'compaction_event': true,
+      'compaction_id': 'cmp-running',
+      'compaction_status': 'running',
+      'compaction_trigger': 'manual',
+    },
+  );
+
+  testWidgets('Send now stays on the daemon pending row beside a running compaction tile', (tester) async {
+    final sent = <String>[];
+    final cancelled = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Column(
+            children: [
+              EventTile(event: runningCompaction()),
+              EventTile(
+                event: event('pending'),
+                supportsPendingSteerSendNow: true,
+                onSendPendingSteerNow: (messageId) async => sent.add(messageId),
+                onCancelPendingSteer: (requestId) async => cancelled.add(requestId),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final sendNow = find.byKey(const Key('send_pending_steer_now_button'));
+    expect(sendNow, findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(EventTile).first, matching: sendNow),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: find.byType(EventTile).last, matching: sendNow),
+      findsOneWidget,
+    );
+
+    await tester.tap(sendNow);
+    await tester.pump();
+
+    expect(sent, ['message-1']);
+    expect(cancelled, isEmpty);
+  });
+
   testWidgets('pending user bubble exposes authoritative cancel action', (tester) async {
     String? cancelled;
     await tester.pumpWidget(

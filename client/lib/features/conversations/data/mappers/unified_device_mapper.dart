@@ -133,6 +133,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
         'compaction_id': row['compaction_id'] ?? metadata['compaction_id'],
         'trigger': row['trigger'] ?? metadata['trigger'],
         'status': row['status'] ?? metadata['status'],
+        'operation_status': row['operation_status'] ?? metadata['operation_status'],
         'started_at': row['started_at'] ?? metadata['started_at'],
         'completed_at': row['completed_at'] ?? metadata['completed_at'],
         'failure_reason':
@@ -629,14 +630,9 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     DateTime timestamp,
   ) {
     final snapshot = CompactionEventSnapshot.fromJson(event);
-    final status = switch (snapshot.status) {
-      CompactionLifecycleStatus.started => EventStatus.running,
-      CompactionLifecycleStatus.completed => EventStatus.done,
-      CompactionLifecycleStatus.failed => EventStatus.error,
-    };
     final tokensAfterCompaction = snapshot.providerConfirmedRequestTokensAfter ?? snapshot.estimatedRequestTokensAfter;
     final contextUsage =
-        snapshot.status == CompactionLifecycleStatus.completed &&
+        snapshot.status == EventStatus.done &&
             tokensAfterCompaction != null &&
             snapshot.contextWindowTokens != null
         ? LlmUsageSnapshot(
@@ -650,7 +646,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     return CanonicalEvent(
       id: snapshot.logicalEventId,
       kind: EventKind.informational,
-      status: status,
+      status: snapshot.status,
       text: snapshot.timelineLabel,
       timestamp: snapshot.completedAt ?? snapshot.startedAt ?? timestamp,
       sessionId: snapshot.sessionId,

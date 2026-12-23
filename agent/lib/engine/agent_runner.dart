@@ -72,15 +72,8 @@ export 'runtime/steer_coordinator.dart'
 export 'runtime/runner_compaction_orchestrator.dart'
     show CompactionProviderSeed;
 
-class PendingSteerDeliveryCommit {
-  final List<Message> history;
-  final List<PendingSteerRecord> records;
-
-  const PendingSteerDeliveryCommit({
-    required this.history,
-    required this.records,
-  });
-}
+export 'runtime/runner_pending_steer_bridge.dart'
+    show PendingSteerDeliveryCommit;
 
 class AgentRunner with ModelStepImagePreparationHost
     implements
@@ -1683,6 +1676,9 @@ class AgentRunner with ModelStepImagePreparationHost
       _compactionOrchestrator.markCompactionFailure();
 
   @override
+  bool get promotedBatchStep => _compactionOrchestrator.promotedBatchStep;
+
+  @override
   List<Message> buildEffectiveHistory({String? runtimeSystemPrompt}) =>
       _buildEffectiveHistory(runtimeSystemPrompt: runtimeSystemPrompt);
 
@@ -1740,6 +1736,10 @@ class AgentRunner with ModelStepImagePreparationHost
 
   @override
   steer_lib.SteerCallbacks get steerCallbacks => RunnerSteerCallbacks(this);
+
+  @override
+  int deliverPendingSteersAtCompactionBoundary() =>
+      _steerCoordinator.appendPendingSteersAsUserRows(steerCallbacks);
 
   @override
   FutureOr<void> Function(Message)? get onRootMessageCommitted =>

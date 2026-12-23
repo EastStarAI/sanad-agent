@@ -20,7 +20,6 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/conversat
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
-import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
@@ -109,8 +108,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final List<String?> stoppedSessionIds = [];
   final List<Map<String, String?>> retriedRuntimeNotices = [];
   final List<Map<String, String?>> continuedRuntimeNotices = [];
-  SessionCompactResult compactSessionResult = const SessionCompactResult(outcome: 'accepted');
-  Future<SessionCompactResult> Function()? compactSessionHandler;
+  Future<void> Function()? compactSessionHandler;
   int compactSessionCalls = 0;
   final List<Map<String, dynamic>> updatedSessionPreferences = [];
   /// Held before an update answers, so a test can observe the optimistic move.
@@ -611,14 +609,13 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   }
 
   @override
-  Future<SessionCompactResult> compactSession(
+  Future<void> compactSession(
     DeviceConfig agent, {
     required String sessionId,
   }) async {
     compactSessionCalls += 1;
     final handler = compactSessionHandler;
     if (handler != null) return handler();
-    return compactSessionResult;
   }
 
   @override

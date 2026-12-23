@@ -59,6 +59,7 @@ void main() {
         'sess-1',
         stopRequestId: 'stop-1',
         texts: ['recovered text'],
+        requestIds: const [],
       );
       expect(success1, isTrue);
       expect(notifyCount, 1);
@@ -70,9 +71,40 @@ void main() {
         'sess-1',
         stopRequestId: 'stop-1',
         texts: ['different text'],
+        requestIds: const [],
       );
       expect(success2, isFalse);
       expect(notifyCount, 1); // No extra notify on rejected recovery
+    });
+
+    test('prependStopRecovery releases only the pending request it recovered', () {
+      draftCache.setSessionDraft(
+        'dev-1',
+        'sess-1',
+        ConversationDraft.empty().copyWith(pendingRequestId: 'req-old'),
+      );
+
+      // A newer send owns the wait: an older recovery must not release it.
+      draftCache.prependStopRecovery(
+        'dev-1',
+        'sess-1',
+        stopRequestId: 'stop-1',
+        texts: ['older text'],
+        requestIds: const ['req-older'],
+      );
+      expect(draftCache.sessionDraft('dev-1', 'sess-1')?.pendingRequestId, 'req-old');
+
+      // Stop cancelled the send this wait belongs to: the wait ends with it.
+      draftCache.prependStopRecovery(
+        'dev-1',
+        'sess-1',
+        stopRequestId: 'stop-2',
+        texts: ['queued text'],
+        requestIds: const ['req-old'],
+      );
+      final draft = draftCache.sessionDraft('dev-1', 'sess-1');
+      expect(draft?.pendingRequestId, isNull);
+      expect(draft?.text, 'queued text\nolder text');
     });
 
     test('new conversation draft lifecycle and transfer', () {

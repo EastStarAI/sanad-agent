@@ -110,7 +110,25 @@ class DaemonRestartCoordinator {
     _restartInProgress = true;
     final restartEpoch = ++_restartEpoch;
     final orchestrator = _sessionOrchestrator;
-    orchestrator?.beginControlledRestartDrain();
+    try {
+      await orchestrator?.beginControlledRestartDrain();
+    } on Object catch (error, stackTrace) {
+      _logger.severe('Restart drain failed.', error, stackTrace);
+      if (restartEpoch == _restartEpoch) {
+        orchestrator?.cancelControlledRestartDrain();
+        _restartInProgress = false;
+      }
+      return DaemonRestartPreparation(
+        accepted: false,
+        force: force,
+        timeout: timeout,
+        requesterSessionId: requesterSessionId,
+        requesterToolCallId: requesterToolCallId,
+        outcome: restartEpoch == _restartEpoch
+            ? 'internal_error'
+            : 'cancelled',
+      );
+    }
     late ControlledRestartCheckpointResult checkpoint;
     while (true) {
       try {

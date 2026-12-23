@@ -49,6 +49,29 @@ class CompactionActivationService {
     return result;
   }
 
+  /// Terminates a claimed operation as cancelled and publishes only after the
+  /// terminal write committed. A lost race emits nothing: the winner already
+  /// owns the one terminal event.
+  CompactionTerminalResult cancelOperation({
+    required String compactionId,
+    required DateTime cancelledAt,
+  }) {
+    final result = _boundaries.cancelStarted(
+      compactionId: compactionId,
+      cancelledAt: cancelledAt,
+    );
+    if (result.outcome == CompactionTerminalOutcome.cancelled &&
+        result.record != null) {
+      _changes.publishCancelled(
+        CompactionBoundaryCancelled(
+          sessionId: result.record!.sessionId,
+          boundary: result.record!,
+        ),
+      );
+    }
+    return result;
+  }
+
   CompactionTerminalResult failOperation({
     required String compactionId,
     required CompactionFailureReason failureReason,

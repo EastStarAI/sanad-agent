@@ -1871,6 +1871,116 @@ OPENROUTER_API_KEY=sk-or-test
     );
 
     test(
+      'a compaction-owned wait is cancelled exactly and never resumes a turn',
+      () async {
+        final sessionManager = getIt<SessionManager>();
+        final recovery = getIt<RuntimeRecoveryService>();
+        final orchestrator = getIt<SessionRunOrchestrator>();
+        final repo = getIt<ProviderInstanceRepository>();
+        final now = DateTime.now();
+        for (final route in const [
+          ('compaction-wait-provider', 'gpt-4o', 'Compaction Wait'),
+          ('compaction-next-provider', 'gpt-4o-mini', 'Compaction Next'),
+        ]) {
+          repo.createInstance(
+            ProviderInstance(
+              id: route.$1,
+              templateId: 'openai',
+              displayName: route.$3,
+              protocol: ProviderProtocol.openaiCompatible,
+              authMethod: ProviderAuthMethod.apiKey,
+              defaultModel: route.$2,
+              status: InstanceStatus.ready,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+        }
+
+        // A turn-owned waiting notice keeps the existing resume path.
+        final turnSession = sessionManager.createSession('gpt-4o');
+        recovery.reportRateLimitWait(
+          sessionId: turnSession.sessionId,
+          providerInstanceId: 'compaction-wait-provider',
+          retryAfter: const Duration(seconds: 30),
+          requestId: 'turn-request',
+        );
+        await sendCommand(
+          'session.runtime_continue_with_provider',
+          payload: {
+            'request_id': 'turn-request',
+            'session_id': turnSession.sessionId,
+            'provider_instance_id': 'compaction-next-provider',
+          },
+        );
+        expect(
+          recovery.activeNotice(turnSession.sessionId)?.status,
+          RuntimeNoticeStatus.resuming,
+          reason: 'a turn-owned notice still resumes the turn',
+        );
+
+        // A manual compaction owns its wait notice exactly.
+        final session = sessionManager.createSession('gpt-4o');
+        sessionManager.updateSessionModeling(
+          session.sessionId,
+          providerId: 'compaction-wait-provider',
+          model: 'gpt-4o',
+        );
+        orchestrator.debugEnterCompactionBarrier(session.sessionId);
+        final owner = orchestrator.manualCompactionOwner(session.sessionId)!;
+        recovery.reportRateLimitWait(
+          sessionId: session.sessionId,
+          providerInstanceId: 'compaction-wait-provider',
+          retryAfter: const Duration(seconds: 30),
+          compactionId: owner.compactionId,
+        );
+        expect(
+          recovery.activeNotice(session.sessionId)?.status,
+          RuntimeNoticeStatus.waiting,
+        );
+
+        // A stale id changes no route, notice, or owner.
+        await sendCommand(
+          'session.runtime_continue_with_provider',
+          payload: {
+            'request_id': 'stale-compaction-request',
+            'session_id': session.sessionId,
+            'provider_instance_id': 'compaction-next-provider',
+          },
+        );
+        expect(
+          sessionManager.getSession(session.sessionId)?.providerId,
+          'compaction-wait-provider',
+        );
+        expect(
+          recovery.activeNotice(session.sessionId)?.status,
+          RuntimeNoticeStatus.waiting,
+        );
+        expect(owner.cancellationScope.isPublicationOpen, isTrue);
+
+        // The exact id rewrites the route and cancels only that owner.
+        await sendCommand(
+          'session.runtime_continue_with_provider',
+          payload: {
+            'request_id': owner.compactionId,
+            'session_id': session.sessionId,
+            'provider_instance_id': 'compaction-next-provider',
+          },
+        );
+        expect(
+          sessionManager.getSession(session.sessionId)?.providerId,
+          'compaction-next-provider',
+        );
+        expect(owner.cancellationScope.isPublicationOpen, isFalse);
+        expect(
+          recovery.activeNotice(session.sessionId)?.status,
+          isNot(RuntimeNoticeStatus.resuming),
+          reason: 'a compaction-owned action never resumes a turn',
+        );
+      },
+    );
+
+    test(
       'continue_with_provider reroutes a waiting retry after manual retry',
       () async {
         final repo = getIt<ProviderInstanceRepository>();

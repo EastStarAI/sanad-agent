@@ -14,6 +14,8 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/rate_limited_llm_adapter.dart';
+import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:test/test.dart';
@@ -133,6 +135,59 @@ void main() {
         isA<RateLimitedLLMAdapter>(),
       );
     });
+
+    test(
+      'a turn-owned summary without a work item is not a manual wait',
+      () async {
+        final instance = seed('inst-a');
+        final limiter = buildLimiter();
+        final recovery = RuntimeRecoveryService(
+          repo,
+          limiter,
+          now: () => clock,
+        );
+        final runtime = buildRuntime(limiter, recovery);
+        final scope = RunCancellationScope(
+          sessionId: 's-a',
+          runId: 'run-a',
+          workItemId: null,
+          generation: 1,
+        );
+        recovery.beginRun(scope.sessionId, scope.runId);
+        limiter.recordUsageHoldUntil(
+          instance.id,
+          clock.add(const Duration(hours: 1)),
+        );
+        final summary = ProviderBackedCompactionSummarizer(runtime)
+            .summarizeProvider(
+              CompactionProviderRequest(
+                baseProjection: const [],
+                tools: const [],
+                routeSignature: runtime.resolveSignature(
+                  providerId: instance.id,
+                ),
+                options: LLMRequestOptions(
+                  sessionId: scope.sessionId,
+                  cancellationScope: scope,
+                ),
+                instruction: 'Summarize',
+              ),
+            );
+        final notice = recovery.activeNotice(scope.sessionId);
+        final cancelled = expectLater(
+          summary,
+          throwsA(isA<CompactionCancelled>()),
+        );
+        scope.invalidate();
+        await cancelled;
+        expect(upstream.calls, 0);
+        expect(
+          notice,
+          isNull,
+          reason: 'only a manual reservation can own this banner',
+        );
+      },
+    );
 
     test(
       'a session behind a stop-and-restart hold at RPM 0 never reaches upstream',

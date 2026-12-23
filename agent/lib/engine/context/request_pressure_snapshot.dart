@@ -22,6 +22,14 @@ class ConfirmedInputUsageBaseline {
   final List<Map<String, dynamic>> toolSchemas;
   final WireInputMeasurement? wireMeasurement;
 
+  /// Wire-estimate cost of the volatile system tail when this baseline was
+  /// measured, or null when it was restored from a persisted receipt (or a
+  /// pre-normalization proof) and that earlier cost is unknown.
+  ///
+  /// The tail is excluded from the wire proof, so a consumer prices its growth
+  /// separately; an unknown earlier cost reserves the current tail in full.
+  final int? volatileTokens;
+
   ConfirmedInputUsageBaseline({
     required this.routeSignature,
     required this.inputTokens,
@@ -30,6 +38,7 @@ class ConfirmedInputUsageBaseline {
     required this.runtimeContext,
     required List<Map<String, dynamic>> toolSchemas,
     this.wireMeasurement,
+    this.volatileTokens,
   }) : assert(inputTokens >= 0),
        conversationMessages = List.unmodifiable(conversationMessages),
        toolSchemas = List.unmodifiable(toolSchemas);
@@ -43,6 +52,7 @@ class ConfirmedInputUsageBaseline {
       runtimeContext: runtimeContext,
       toolSchemas: toolSchemas,
       wireMeasurement: wireMeasurement,
+      volatileTokens: volatileTokens,
     );
   }
 }

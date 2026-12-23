@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:test/test.dart';
 
+import '../../tool/scripted_provider.dart' as fixture;
+
 /// The continuity labels the extractor can produce, plus the section keys a
 /// continuity result can carry.
 const _repairableNames = <String>[
@@ -127,6 +129,32 @@ void main() {
       expect(instruction, contains('the value of filesAndPaths must be'));
       expect(instruction, isNot(contains('Ensure these fields')));
     });
+  });
+
+  group('Scripted provider summary', () {
+    // A chunk pass summarizes one span, a final pass the whole history, and
+    // both reuse the strict schema: the fixture body must satisfy the real
+    // parser on either. A missing key was the live invalid_response.
+    for (final (pass, partial) in [('chunk', true), ('final', false)]) {
+      test('passes the real parser on a $pass pass', () {
+        final instruction = CompactionSummaryPrompt.buildJsonInstruction(
+          partial: partial,
+        );
+        final example =
+            jsonDecode(
+                  const LineSplitter()
+                      .convert(instruction)
+                      .firstWhere((line) => line.startsWith('{"schemaVersion"')),
+                )
+                as Map<String, dynamic>;
+
+        expect(fixture.summaryBody.keys.toSet(), example.keys.toSet());
+        final summary = CompactionSummaryParser.parse(
+          jsonEncode(fixture.summaryBody),
+        );
+        expect(summary.missingRequiredSections(), isEmpty);
+      });
+    }
   });
 
   group('CompactionSummaryParser tolerates a duplicated object', () {

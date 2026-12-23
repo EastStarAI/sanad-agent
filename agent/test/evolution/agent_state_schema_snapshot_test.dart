@@ -396,6 +396,34 @@ void main() {
     });
   });
 
+  group('compaction status CHECK', () {
+    test('fresh and migrated databases accept the raw cancelled status', () {
+      final databases = <String, Database>{
+        _freshLabel: _openFreshInMemory().db,
+        for (final fixture in _legacyFixtures)
+          fixture: _openMigratedFixture(fixture).db,
+      };
+
+      for (final entry in databases.entries) {
+        final sql =
+            entry.value
+                    .select(
+                      "SELECT sql FROM sqlite_master WHERE type = 'table' "
+                      "AND name = 'session_compaction_operations'",
+                    )
+                    .single['sql']
+                as String;
+        expect(
+          sql,
+          contains("'cancelled'"),
+          reason:
+              '${entry.key} must accept a cancelled compaction terminal; '
+              'otherwise the engine cannot persist one',
+        );
+      }
+    });
+  });
+
   group('migration baseline', () {
     test('no user_version baseline is introduced by schema creation or migration', () {
       final databases = <String, Database>{

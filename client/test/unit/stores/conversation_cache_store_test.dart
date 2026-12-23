@@ -658,6 +658,7 @@ void main() {
         'session-1',
         stopRequestId: 'stop-1',
         texts: const ['A', 'B', 'C', 'D'],
+        requestIds: const [],
       ),
       isTrue,
     );
@@ -669,6 +670,7 @@ void main() {
         'session-1',
         stopRequestId: 'stop-1',
         texts: const ['A', 'B', 'C', 'D'],
+        requestIds: const [],
       ),
       isFalse,
     );

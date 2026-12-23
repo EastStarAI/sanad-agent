@@ -30,15 +30,15 @@ class CompactionOutcome {
        assert(status.isTerminal, 'outcome requires terminal status'),
        assert(
          status == CompactionStatus.failed
-             ? failureReason != null && candidate == null
+             ? failureReason != null
              : failureReason == null,
-         'failed outcomes require failureReason; completed outcomes forbid it',
+         'only a failed outcome carries a failureReason',
        ),
        assert(
          status == CompactionStatus.completed
              ? candidate != null
              : candidate == null,
-         'completed outcomes require candidate; failed outcomes forbid it',
+         'only a completed outcome carries a candidate',
        ),
        assert(
          queuedMessagesAccepted >= 0,
@@ -75,6 +75,20 @@ class CompactionOutcome {
       failureStage: failureStage,
       failureCause: failureCause,
       failureDetail: failureDetail,
+      queuedMessagesAccepted: queuedMessagesAccepted,
+    );
+  }
+
+  /// A stopped operation: no boundary, summary, metrics or failure reason.
+  factory CompactionOutcome.cancelled({
+    required String compactionId,
+    required CompactionTrigger trigger,
+    int queuedMessagesAccepted = 0,
+  }) {
+    return CompactionOutcome(
+      compactionId: compactionId,
+      status: CompactionStatus.cancelled,
+      trigger: trigger,
       queuedMessagesAccepted: queuedMessagesAccepted,
     );
   }
