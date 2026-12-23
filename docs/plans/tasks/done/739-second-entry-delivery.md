@@ -1,8 +1,8 @@
 ---
 title: "252cd: second-entry delivery - running turn, idle wake, queue rule, exactly once"
-status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+status: "done"
+current_gate: "G6"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -105,12 +105,12 @@ draft's separate 252d is merged here).
 - [x] **Commit:** `fix(252cd): fence delivery against compaction`.
 
 ### G6 - Verification and archive
-- [ ] Analyzer and every focused file through `sanad-dev test`; archive.
-- [ ] **Commit:** `docs(252cd): archive the task`.
+- [x] Analyzer and every focused file through `sanad-dev test`; archive.
+- [x] **Commit:** `docs(252cd): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] One result, one entry, one request, in both delivery paths.
-- [ ] The queued message never reaches the model before the result it was waiting for.
-- [ ] A task started with `background: true` never traps the queue.
-- [ ] Stop does not lose a delivered result.
+- [x] One result, one entry, one request, in both delivery paths.
+- [x] The queued message never reaches the model before the result it was waiting for.
+- [x] A task started with `background: true` never traps the queue.
+- [x] Stop does not lose a delivered result.
