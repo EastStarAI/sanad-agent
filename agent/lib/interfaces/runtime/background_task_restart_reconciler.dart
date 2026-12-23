@@ -67,76 +67,94 @@ class BackgroundTaskRestartReconciler {
   Future<void> settleAfterRestart() async {
     final repository = _repository();
     for (final record in repository.findUnsettledTasks()) {
-      if (record.status.isTerminal) {
-        // A crash between the terminal write and the delivered update leaves
-        // exactly one entry owed. `resultMessageId` is the durable proof that
-        // it was written, so a record that has one is never queued again; the
-        // rest are retried under their deterministic message id, which makes
-        // an append that did happen idempotent instead of duplicated.
-        if (record.resultMessageId == null) _settled.add(record);
-        continue;
-      }
-      // A card that survived the restart keeps its record: the suspended
-      // checkpoint owns the wait (and the record still carries its deadline).
-      if (await _preservesInteractiveWait(record)) {
-        if (record.status == BackgroundToolTaskStatus.running) {
-          repository.transition(
-            taskId: record.taskId,
-            to: BackgroundToolTaskStatus.awaitingUser,
+      try {
+        if (record.status.isTerminal) {
+          // A crash between the terminal write and the delivered update leaves
+          // exactly one entry owed. `resultMessageId` is the durable proof that
+          // it was written, so a record that has one is never queued again; the
+          // rest are retried under their deterministic message id, which makes
+          // an append that did happen idempotent instead of duplicated.
+          if (record.resultMessageId == null) _settled.add(record);
+          continue;
+        }
+        // A card that survived the restart keeps its record: the suspended
+        // checkpoint owns the wait (and the record still carries its deadline).
+        if (await _preservesInteractiveWait(record)) {
+          if (record.status == BackgroundToolTaskStatus.running) {
+            repository.transition(
+              taskId: record.taskId,
+              to: BackgroundToolTaskStatus.awaitingUser,
+            );
+          }
+          _logger.info(
+            'Kept background task ${record.taskId} awaiting the user: its card '
+            'is preserved across the restart.',
+          );
+          continue;
+        }
+        // An outcome already in history (an answered card, a completed replay,
+        // an earlier interruption) is the call's one result. A record left over
+        // from it owes nothing and must never add a second entry.
+        if (_outcomeAlreadyInHistory(record)) {
+          repository.deleteTask(record.taskId);
+          _logger.info(
+            'Removed background task ${record.taskId}: tool call '
+            '${record.toolCallId} already has its outcome in history.',
+          );
+          continue;
+        }
+        // Work still executing in a restored work item is owned by that
+        // recovery path: it replays a replay-safe call or terminalizes an
+        // interrupted one. Delivering here would give one call two outcomes.
+        if (_isOwnedBySessionRecovery(record)) {
+          repository.deleteTask(record.taskId);
+          _logger.info(
+            'Removed background task ${record.taskId}: session recovery owns '
+            'tool call ${record.toolCallId}, so no second entry is delivered.',
+          );
+          continue;
+        }
+        final fingerprint = ProcessFingerprint.tryParse(
+          record.processFingerprint,
+        );
+        String? cleanupOutcome;
+        if (fingerprint != null) {
+          try {
+            final report = await _terminate(fingerprint);
+            cleanupOutcome = report.outcome.name;
+          } catch (error) {
+            cleanupOutcome = 'terminationFailed';
+            _logger.warning(
+              'Could not terminate the persisted process tree of background '
+              'task ${record.taskId} (pid ${fingerprint.pid}): $error',
+            );
+          }
+          _logger.info(
+            'Terminated the persisted process tree of background task '
+            '${record.taskId} (pid ${fingerprint.pid}): $cleanupOutcome.',
           );
         }
-        _logger.info(
-          'Kept background task ${record.taskId} awaiting the user: its card '
-          'is preserved across the restart.',
+        final settled = repository.transition(
+          taskId: record.taskId,
+          to: BackgroundToolTaskStatus.interrupted,
         );
-        continue;
-      }
-      // An outcome already in history (an answered card, a completed replay,
-      // an earlier interruption) is the call's one result. A record left over
-      // from it owes nothing and must never add a second entry.
-      if (_outcomeAlreadyInHistory(record)) {
-        repository.deleteTask(record.taskId);
-        _logger.info(
-          'Removed background task ${record.taskId}: tool call '
-          '${record.toolCallId} already has its outcome in history.',
-        );
-        continue;
-      }
-      // Work still executing in a restored work item is owned by that
-      // recovery path: it replays a replay-safe call or terminalizes an
-      // interrupted one. Delivering here would give one call two outcomes.
-      if (_isOwnedBySessionRecovery(record)) {
-        repository.deleteTask(record.taskId);
-        _logger.info(
-          'Removed background task ${record.taskId}: session recovery owns '
-          'tool call ${record.toolCallId}, so no second entry is delivered.',
-        );
-        continue;
-      }
-      final fingerprint = ProcessFingerprint.tryParse(
-        record.processFingerprint,
-      );
-      String? cleanupOutcome;
-      if (fingerprint != null) {
-        final report = await _terminate(fingerprint);
-        cleanupOutcome = report.outcome.name;
-        _logger.info(
-          'Terminated the persisted process tree of background task '
-          '${record.taskId} (pid ${fingerprint.pid}): $cleanupOutcome.',
+        if (settled != null) _settled.add(settled);
+      } catch (error) {
+        // A failing record must never block startup or the other records.
+        _logger.warning(
+          'Skipped background task ${record.taskId} during restart '
+          'reconciliation: $error',
         );
       }
-      final settled = repository.transition(
-        taskId: record.taskId,
-        to: BackgroundToolTaskStatus.interrupted,
-      );
-      if (settled != null) _settled.add(settled);
     }
   }
 
   /// Mirrors the startup preservation rule: every executing tool of the work
   /// item is owned by a suspended user-input checkpoint that never started its
   /// side effect.
-  Future<bool> _preservesInteractiveWait(BackgroundToolTaskRecord record) async {
+  Future<bool> _preservesInteractiveWait(
+    BackgroundToolTaskRecord record,
+  ) async {
     final checkpoints = await (_checkpoints ??= _listSuspendedCheckpoints());
     return checkpoints.any(
       (checkpoint) =>
@@ -182,16 +200,29 @@ class BackgroundTaskRestartReconciler {
   Future<void> deliverSettled() async {
     final sessions = <String>{};
     for (final record in _settled) {
-      _delivery.onTaskSettled(
-        _carrier(record),
-        _recoveredResult(record),
-        record.status,
-      );
-      sessions.add(record.sessionId);
+      try {
+        _delivery.onTaskSettled(
+          _carrier(record),
+          _recoveredResult(record),
+          record.status,
+        );
+        sessions.add(record.sessionId);
+      } catch (error) {
+        _logger.warning(
+          'Could not hand background task ${record.taskId} to delivery: $error',
+        );
+      }
     }
     _settled.clear();
     for (final sessionId in sessions) {
-      await _delivery.retry(sessionId);
+      try {
+        await _delivery.retry(sessionId);
+      } catch (error) {
+        _logger.warning(
+          'Background result delivery for session $sessionId did not finish: '
+          '$error',
+        );
+      }
     }
   }
 

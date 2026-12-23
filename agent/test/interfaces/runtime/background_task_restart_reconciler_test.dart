@@ -43,6 +43,8 @@ void main() {
   late List<ProcessFingerprint> terminated;
   late List<SuspendedCheckpoint> checkpoints;
   late Map<String, List<Message>> histories;
+  late Set<int> failingPids;
+  late bool wakeError;
   late BackgroundTaskRestartReconciler reconciler;
 
   setUp(() {
@@ -56,6 +58,8 @@ void main() {
     terminated = [];
     checkpoints = [];
     histories = {};
+    failingPids = {};
+    wakeError = false;
     final delivery = BackgroundResultDeliveryService(
       repository: () => persisted.backgroundTasks,
       serializeOperation: _direct,
@@ -65,7 +69,9 @@ void main() {
       isCompacting: (_) => false,
       hasQueued: (_) => false,
       drainQueue: (_) {},
-      startWake: (_, _) async {},
+      startWake: (_, _) async {
+        if (wakeError) throw StateError('wake failed');
+      },
       retryAfterCompaction: (_, _) {},
     );
     reconciler = BackgroundTaskRestartReconciler(
@@ -75,6 +81,9 @@ void main() {
       listSuspendedCheckpoints: () async => checkpoints,
       historyFor: (session) => histories[session] ?? const [],
       terminate: (fingerprint) async {
+        if (failingPids.contains(fingerprint.pid)) {
+          throw StateError('termination failed');
+        }
         terminated.add(fingerprint);
         return ToolProcessCleanupReport(
           outcome: ToolProcessCleanupOutcome.exited,
@@ -292,6 +301,49 @@ void main() {
     final record = persisted.backgroundTasks.findTask('task-1')!;
     expect(record.status, BackgroundToolTaskStatus.delivered);
     expect(record.resultMessageId, 'background:task-1');
+  });
+
+  test('a failing process cleanup still settles every record', () async {
+    failingPids.add(4242);
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      processFingerprint: fingerprint(4242),
+    );
+    insertTask(
+      'task-2',
+      toolCallId: 'call-2',
+      processFingerprint: fingerprint(5252),
+    );
+
+    await reconcile();
+
+    expect(terminated.map((f) => f.pid), [5252]);
+    expect(
+      persisted.backgroundTasks.findTask('task-1')!.status,
+      BackgroundToolTaskStatus.delivered,
+    );
+    expect(
+      persisted.backgroundTasks.findTask('task-2')!.status,
+      BackgroundToolTaskStatus.delivered,
+    );
+    expect(appender.rows, hasLength(2));
+  });
+
+  test('a failing delivery wake does not abort startup', () async {
+    wakeError = true;
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      status: BackgroundToolTaskStatus.done,
+    );
+
+    await reconcile();
+
+    expect(
+      persisted.backgroundTasks.findTask('task-1')!.status,
+      BackgroundToolTaskStatus.delivered,
+    );
   });
 
   test('a delivered record is skipped', () async {
