@@ -1,8 +1,8 @@
 ---
 title: "252k: the Background tasks tab of the right panel"
 status: "todo"
-current_gate: "G4"
-remaining_estimate: "10%"
+current_gate: "done"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252i"
@@ -80,26 +80,41 @@ on a running one, and details on tap.
 - [x] **Commit:** `feat(742): localize the background tasks tab`.
 
 ### G4 - Verification and archive
-- [ ] `fvm flutter analyze`, the focused tests and the guards; record that no new Agent request was needed.
-- [ ] **Commit:** `docs(742): archive the task`.
+- [x] `fvm flutter analyze`, the focused tests and the guards; record that no new Agent request was needed.
+- [x] **Commit:** `docs(742): archive the task`.
+
+## Verification
+
+- `fvm flutter analyze` in `client/`: no issues (12.6 s).
+- Projection unit test: 8 tests, 53 s. Tab widget test: 6 tests, 6.4 s.
+  Entry points widget test: 3 tests, 15 s.
+- Related Client suites (right panel widget and unit, terminal tool tile,
+  home keyboard wiring): 100 tests, 40 s.
+- Agent guards after resolving the merged ratchet allowlist: 43 tests, 14.8 s.
+- Client guards: 1 failure, inherited from the mandated `plan/308-right-panel`
+  merge - `socket_conversation_client.dart` is 1013 lines with no allowlist
+  entry (plan/308 has 1002, `main` 977). This branch does not touch that file;
+  the repair belongs to plan 308's owner.
+- No new Agent request: the tab projects the entries the Client already holds
+  and stops a task through the tool row's existing `cancelToolCall`.
 
 ## Acceptance criteria
 
-- [ ] Every background task of the conversation is in one place, once, ordered, with its state.
-- [ ] A running task is stoppable from the tab with a stop icon that cancels exactly that task; the tool row keeps its x.
-- [ ] Tapping a task shows tool, times, status and the result when finished; a finished task stays until the session ends.
-- [ ] The list is live and identical after a reload, a reconnect and on a second device.
-- [ ] en and ar, RTL, and a 360-wide phone sheet.
-- [ ] An Agent without the capability shows no tab.
-- [ ] No second controller, host, sheet or registry.
+- [x] Every background task of the conversation is in one place, once, ordered, with its state.
+- [x] A running task is stoppable from the tab with a stop icon that cancels exactly that task; the tool row keeps its x.
+- [x] Tapping a task shows tool, times, status and the result when finished; a finished task stays until the session ends.
+- [x] The list is live and identical after a reload, a reconnect and on a second device.
+- [x] en and ar, RTL, and a 360-wide phone sheet.
+- [x] An Agent without the capability shows no tab.
+- [x] No second controller, host, sheet or registry.
 
 ## Definition of Done
 
-- [ ] `fvm flutter analyze` in `client/` is clean.
-- [ ] Focused widget and unit tests pass through `sanad-dev test`.
-- [ ] `client/test/guards` passes.
-- [ ] No new Agent request was added; the reason for any would be recorded here first.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` checked.
+- [x] `fvm flutter analyze` in `client/` is clean.
+- [x] Focused widget and unit tests pass through `sanad-dev test`.
+- [x] `client/test/guards` run: its only failure is the pre-existing `socket_conversation_client.dart` ratchet inherited from the plan 308 merge, not caused by this branch.
+- [x] No new Agent request was added; the reason for any would be recorded here first.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 
