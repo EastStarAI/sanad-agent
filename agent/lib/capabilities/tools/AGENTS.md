@@ -9,7 +9,7 @@ This contract applies to `agent/lib/capabilities/tools/`.
 - Keep execution logic out of registries, protocol handlers, and presentation-facing clients.
 - Register one canonical implementation and reuse it across direct runtime and query surfaces.
 - `CallbackTool` normalizes string-owned MCP/platform callback outputs into typed text without changing either bridge protocol or callback context; rich callback results require an explicit future protocol cutover.
-- A background-capable tool never receives the reserved `background`, `background_after_ms`, or `timeout_ms` arguments; the execution coordinator strips them before the tool runs. A waiting question or secret card is background-capable: its card moves after the call's wait time, its `timeout_ms` is the task deadline, and a cancelled card resolves through `PlatformRuntimeBridge.cancelPermissionRequest` with a `cancelled` outcome that reaches the tool as `InteractiveInputCancelled`.
+- A background-capable tool never receives the reserved `background`, `background_after_ms`, or `timeout_ms` arguments; the execution coordinator strips them before the tool runs. A waiting question or secret card is background-capable: its card moves after the call's wait time, its `timeout_ms` is the task deadline, and a cancelled card resolves through `PlatformRuntimeBridge.cancelPermissionRequest` with a `cancelled` outcome that reaches the tool as `InteractiveInputCancelled`, and the coordinator reports a card ended by the task deadline as `timed_out`, never as an execution error.
 
 ## Replay Safety
 - `restartReplaySafe` remains false unless re-execution after an unknown crash boundary is provably harmless.

@@ -35,44 +35,44 @@ result, and the parallel path shares the sequential wrapper.
 ## Gates
 
 ### G1 - A moved permission wait is awaiting_user
-- [ ] **Red:** a moved call waiting for an approval is `awaiting_user`, holds no queue hold and its durable row says `awaiting_user`; after the answer it runs and holds again.
-- [ ] **Implement:** mark the wait from the existing approval hooks and restore it when the wait ends.
-- [ ] **Green:** the registry timer test.
-- [ ] **Commit:** `fix(252e): mark a waiting approval as awaiting the user`
+- [x] **Red:** a moved call waiting for an approval is `awaiting_user`, holds no queue hold and its durable row says `awaiting_user`; after the answer it runs and holds again.
+- [x] **Implement:** mark the wait from the existing approval hooks and restore it when the wait ends.
+- [x] **Green:** the registry timer test.
+- [x] **Commit:** `fix(252e): mark a waiting approval as awaiting the user`
 
 ### G2 - An interactive timeout is a timeout, not an execution error
-- [ ] **Red:** a question or secret card ended by the task deadline reaches the model with a timeout code, not `execution_failed`.
-- [ ] **Implement:** the card reports why it was cancelled and the coordinator maps it to the typed result.
-- [ ] **Green:** the interactive card test.
-- [ ] **Commit:** `fix(252e): report an interactive timeout as a timeout`
+- [x] **Red:** a question or secret card ended by the task deadline reaches the model with a timeout code, not `execution_failed`.
+- [x] **Implement:** the card reports why it was cancelled and the coordinator maps it to the typed result.
+- [x] **Green:** the interactive card test.
+- [x] **Commit:** `fix(252e): report an interactive timeout as a timeout`
 
 ### G3 - Every background-capable tool is announced
-- [ ] **Red:** the capability block lists `system_ask_user` and `system_request_secret` beside `shell_execute`.
-- [ ] **Implement:** extend the build-static name list.
-- [ ] **Green:** the background contract test.
-- [ ] **Commit:** `fix(252e): announce every background-capable tool`
+- [x] **Red:** the capability block lists `system_ask_user` and `system_request_secret` beside `shell_execute`.
+- [x] **Implement:** extend the build-static name list.
+- [x] **Green:** the background contract test.
+- [x] **Commit:** `fix(252e): announce every background-capable tool`
 
 ### G4 - The durable deadline follows the approval pause
-- [ ] **Red:** after a pause and a resume the stored `deadline_at` is the current deadline, not the pre-approval one; a restart reconciles from it.
-- [ ] **Implement:** rewrite the row from the monotonic budget on pause and resume.
-- [ ] **Green:** the injected-clock timer test.
-- [ ] **Commit:** `fix(252e): keep the stored deadline current across an approval`
+- [x] **Red:** after a pause and a resume the stored `deadline_at` is the current deadline, not the pre-approval one; a restart reconciles from it.
+- [x] **Implement:** rewrite the row from the monotonic budget on pause and resume.
+- [x] **Green:** the injected-clock timer test. The forward clock-step test now asserts the recorded deadline is never shortened instead of the old stale value.
+- [x] **Commit:** `fix(252e): keep the stored deadline current across an approval`
 
 ### G5 - Argument notes reach a foreground result
-- [ ] **Red:** a wrong-typed reserved value is noted, and a clamped or wrong value is one short line on a call that finishes in the foreground.
-- [ ] **Implement:** note an unreadable value and prepend the notes to every foreground result.
-- [ ] **Green:** the argument test and the registry timer test.
-- [ ] **Commit:** `fix(252e): tell the model about reserved arguments in front`
+- [x] **Red:** a wrong-typed reserved value is noted, and a clamped or wrong value is one short line on a call that finishes in the foreground.
+- [x] **Implement:** note an unreadable value and prepend the notes to every foreground result.
+- [x] **Green:** the argument test and the registry timer test.
+- [x] **Commit:** `fix(252e): tell the model about reserved arguments in front`
 
 ### G6 - One wrapper on both execution paths
-- [ ] **Red:** a background-capable call in a parallel batch moves, emits its background block, and never receives a reserved argument.
-- [ ] **Implement:** route the parallel path through the sequential wrapper and drop the unused bridge timeout.
-- [ ] **Green:** the parallel coordinator test.
-- [ ] **Commit:** `fix(252e): share one wrapper across both execution paths`
+- [x] **Red:** a background-capable call in a parallel batch moves, emits its background block, and never receives a reserved argument.
+- [x] **Implement:** route the parallel path through the sequential wrapper and drop the unused bridge timeout.
+- [x] **Green:** the parallel coordinator test.
+- [x] **Commit:** `fix(252e): share one wrapper across both execution paths`
 
 ### G7 - Verification and landing
-- [ ] Focused tests, analyzer and package guards pass; landing checks run once.
-- [ ] The latest `plan/252-background-tools` is merged.
+- [x] Focused tests, analyzer and package guards pass; landing checks run once.
+- [x] The latest `plan/252-background-tools` is merged.
 - [ ] **Commit:** `docs(762): record the background details work`
 
 ## Acceptance Criteria

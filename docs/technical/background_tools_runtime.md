@@ -30,8 +30,10 @@ The registry is empty after a restart; the durable records are the only truth.
    - a card owned by a preserved suspended checkpoint keeps its record so
      the wait stays answerable. Its stored deadline is neither re-armed nor
      extended: a waiting card has no automatic end, and waiting for approval
-     is never counted in `timeout_ms`, so the pre-pause deadline in the record
-     is not a live timer a restart may adopt;
+     is never counted in `timeout_ms`, so the stored deadline is not a live
+     timer a restart may adopt; the registry rewrites `deadline_at` from the
+     monotonic budget on every approval pause and resume, so it never reads a
+     pre-approval instant;
    - a call still executing in a restored work item is left to that recovery
      path - replay for a replay-safe tool, interrupted terminalization for a
      shell - and its record is removed rather than delivered twice;
