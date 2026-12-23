@@ -1,7 +1,7 @@
 ---
 title: "775: A card answered after a restart ends its task row"
 status: "completed"
-current_gate: "G5"
+current_gate: "G6"
 remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
@@ -154,6 +154,29 @@ committed locally on its own.
   second entry, delivery or wake (reconciler test 17 passed, 2052ms); a crash
   before it recovers exactly one interrupted entry (existing test). File-size
   ratchet kept by moving the outcome to the registry owner. Commit `815ee4cc5`.
+
+### G6 - Review repair (round 3, card 425 / decision 444)
+The second review found three blocking items. Each was reopened, fixed at its
+owner with a red-first test, and committed locally on its own.
+- [x] **Client task identity.** `ConversationState._mergedToolMetadata` keeps the
+  row's own `background` task id when ordinary precedence accepts an event that
+  carries a foreign task's block. Test "a foreign task terminal state never
+  replaces a live moved task" failed `Expected 'task-1' Actual 'task-2'`; green
+  6 passed (4131ms). Commit `b3589b50`.
+- [x] **Late throw.** The closed claimed-task check runs after the run for a late
+  return and a late throw alike: one authoritative terminal result, no late
+  payload. Test "a late throw after the deadline ends the claimed call once with
+  the authoritative result" failed `['event', 'append']`; green (8416ms). Commit
+  `dfecfb18`.
+- [x] **One block path for every ending.** The coordinator derives the block once
+  for every background-owned resume and commits it on the real result row before
+  the event; the service claims the task for every answer kind, not only an
+  allowed one. The ten-ending table (question answer, secret skip, secret save,
+  denied permission, command success, command failure, stop, deadline, late
+  return, late throw) failed for all ten with `['event', 'append']`; green 10
+  passed (1974ms). A non-cancelled result committed before the crash settles
+  from history with no second entry, delivery or wake (17 passed, 7151ms).
+  Commit `94fe1935`.
 
 ## Acceptance Criteria
 

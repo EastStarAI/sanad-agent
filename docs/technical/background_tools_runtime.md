@@ -98,11 +98,12 @@ every answer kind - question answer, secret skip, allow and deny - so the
 Client ends the row from the event that carries the result. No second history
 entry and no second model message is produced, and an allowed command reports
 the state of its own end (`done`, `error`, `timedOut` or `cancelled`), never a
-terminal state written at the answer. When that call's own scope closes while it
-runs (Stop of the task or its re-armed deadline), its late output is not
-published: the coordinator ends it once with the authoritative cancellation
-(`cancelled` or `timedOut`) and commits that terminal block on the same real
-result row before publishing the event, so a crash between the two leaves the
+terminal state written at the answer. One path derives that block for every
+background-owned resume: the service claims the task for every answer kind, and
+the coordinator states the call's real end once - a scope that closed while it
+ran (Stop or its re-armed deadline) reports its own cancellation for a late
+return and a late throw alike, never their payload. The row is committed with
+the block before the event is published, so a crash between the two leaves the
 outcome in history instead of a Client-shown state no row holds. The row carries
 the block in its own metadata, so a reopened conversation keeps the terminal
 task identity after the record is gone. After that the
@@ -155,8 +156,9 @@ does not hold still expands its details instead. When an explicit
 `ToolBackgroundRegistry._resumeAfterApproval`) so the row stops saying "Waiting
 for you" live before the terminal `background_result` arrives. A moved call's
 placeholder row accepts a later terminal `background` state only for its own
-task id - never another task's - so the row that first said running or waiting
-ends from its real result, while ordinary tool-call precedence is unchanged. The tab projects
+task id - never another task's, even when ordinary precedence accepts the event
+- so the row that first said running or waiting ends from its real result, while
+ordinary tool-call precedence is unchanged. The tab projects
 through `BackgroundTasksProjection`, which gates the per-task work on a cheap
 change signal: the background-relevant events compared by identity plus the
 awaiting calls of the pending cards, so a streamed text delta re-projects
