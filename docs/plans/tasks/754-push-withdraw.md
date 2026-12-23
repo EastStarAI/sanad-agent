@@ -48,12 +48,12 @@ answered.
 - [x] Write `docs/plans/tasks/754-push-withdraw.md`, add its line to `docs/llms.txt`, and commit.
 
 ### G2 — Backend relay withdrawal
-- [ ] Accept `notification.withdraw` in `backend/app/services/push_delivery.py` and
+- [x] Accept `notification.withdraw` in `backend/app/services/push_delivery.py` and
       `backend/app/sanad_gateway/handlers/push_handler.py` with the same ingress,
       ownership, allowlist, kill switch, and bounded envelope validation.
-- [ ] Build the silent APNs payload/headers and the FCM data message in
+- [x] Build the silent APNs payload/headers and the FCM data message in
       `backend/app/services/push_providers.py`, with no payload logging.
-- [ ] Add backend unit tests (payload, headers, allowlist, kill switch) and update the
+- [x] Add backend unit tests (payload, headers, allowlist, kill switch) and update the
       owning backend documentation.
 
 ### G3 — Phone-native withdrawal

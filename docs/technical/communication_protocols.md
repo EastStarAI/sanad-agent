@@ -1730,6 +1730,14 @@ bypass the gate; every other event keeps it.
 - A withdrawal is account-scoped because the Agent names targets, not tokens:
   it cannot know which devices the relay reached. A device that never saw the
   notification identity drops the withdrawal.
+- A withdrawal reaches a phone as a **silent** provider message, never as a
+  second alert: APNs uses `apns-push-type: background`, `apns-priority: 5`, and
+  an `aps` object with `content-available` only (no alert or sound); FCM uses a
+  data-only message (no `notification` block). It carries only matching
+  identity (`session_id`, `kind`, and the ask's `event_id`), never copy. The
+  relay keeps no record of what it dispatched, so it forwards a withdrawal even
+  when it cannot know that a dispatch left for that phone; receivers that never
+  showed the identity drop it.
 
 ### 7.7 Redaction, bounds, and expiry
 
@@ -1812,6 +1820,13 @@ transport for a device it cannot reach.
 - Ignore an instruction whose `protocol` or `version` is unknown.
 - Drop a `notification.withdraw` whose identity is not currently shown, and never
   re-raise a notification after it.
+- Match a withdrawal by the ask's `event_id` (falling back to `request_id` only
+  when both sides carry no event id): a newer ask of the same session and kind
+  has a different identity and must survive. A withdrawal that arrives first or
+  twice is harmless.
+- On open and on resume, also remove delivered ask notifications whose ask is
+  already answered in the state the Client has loaded; an ask whose session is
+  unknown is left in place.
 - Raise the OS notification locally on desktop. Desktop never uses a push
   provider: both the local and the cloud route deliver the event to a running
   Client, which raises the notification itself.
