@@ -93,12 +93,9 @@ import UserNotifications
 
     /// A silent (`content-available`) push may arrive with no engine at all, so
     /// the bridge answers a withdrawal natively: it removes the delivered
-    /// notification the identity names. Any other push reaches the plugin
-    /// chain.
+    /// notification the identity names.
     ///
-    /// The completion is answered exactly once either way. The engine forwards
-    /// it only to a plugin that implements the selector and never answers for
-    /// a push nobody takes, which makes iOS throttle later silent pushes.
+    /// The completion is answered exactly once either way.
     override func application(
         _ application: UIApplication,
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
@@ -108,17 +105,9 @@ import UserNotifications
         if SanadPushBridge.handleBackgroundArrival(userInfo, completion: { once.call($0) }) {
             return
         }
-        let selector = #selector(
-            UIApplicationDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)
-        )
-        if super.responds(to: selector) {
-            super.application(
-                application,
-                didReceiveRemoteNotification: userInfo,
-                fetchCompletionHandler: { once.call($0) }
-            )
-            return
-        }
+        // Nothing is forwarded: no plugin implements this callback, and the
+        // engine never reports that none took it. A plugin that starts using
+        // silent pushes needs its own forwarding here.
         once.call(.noData)
     }
 }

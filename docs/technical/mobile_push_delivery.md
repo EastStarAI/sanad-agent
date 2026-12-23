@@ -258,8 +258,9 @@ data-only message. It carries only matching identity (`sanad_instruction`,
   selector itself and keeps the engine's answer for every other. The completion
   is answered exactly once: a withdrawal answers `.newData` only after a
   delivered read follows the removal (removal itself has no callback), nothing
-  to remove answers `.noData`, and an ordinary push that no plugin takes also
-  answers `.noData` because the engine never does. The simulator never delivers
+  to remove answers `.noData`, and any other silent push answers `.noData` at
+  once because no plugin implements the callback and nothing is forwarded. The
+  simulator never delivers
   `content-available` pushes ("only supported on-device"), so it cannot prove
   this path.
 - Android handles it in `SanadFirebaseMessagingService.onMessageReceived`,

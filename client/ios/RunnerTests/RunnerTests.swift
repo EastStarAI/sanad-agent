@@ -1,25 +1,9 @@
-import Flutter
 import UIKit
 import XCTest
 
 #if canImport(Runner)
 @testable import Runner
 #endif
-
-/// A plugin that claims the silent-push callback, as a real one would.
-private final class BackgroundPushPlugin: NSObject, FlutterApplicationLifeCycleDelegate {
-    var answer: UIBackgroundFetchResult = .newData
-    private(set) var arrivals = 0
-
-    @objc func application(
-        _ application: UIApplication,
-        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
-        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
-    ) {
-        arrivals += 1
-        completionHandler(answer)
-    }
-}
 
 /// The application delegate's silent-push entry point.
 final class RunnerAppDelegateTests: XCTestCase {
@@ -81,17 +65,7 @@ final class RunnerAppDelegateTests: XCTestCase {
         XCTAssertEqual(answers(of: AppDelegate(), to: withdrawalPayload()), [.noData])
     }
 
-    func testAnOrdinaryPushAnswersExactlyOnceWhenNoPluginTakesIt() {
+    func testAnOrdinaryPushAnswersExactlyOnce() {
         XCTAssertEqual(answers(of: AppDelegate(), to: ordinaryPayload()), [.noData])
-    }
-
-    func testAPluginTakingThePushOwnsTheSingleAnswer() {
-        let delegate = AppDelegate()
-        let plugin = BackgroundPushPlugin()
-        plugin.answer = .newData
-        (delegate as FlutterAppLifeCycleProvider).add(plugin)
-
-        XCTAssertEqual(answers(of: delegate, to: ordinaryPayload()), [.newData])
-        XCTAssertEqual(plugin.arrivals, 1)
     }
 }

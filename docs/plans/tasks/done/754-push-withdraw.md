@@ -153,7 +153,7 @@ Official documentation for the native behavior (checked while planning):
 
 ## Follow-up
 
-- Card 371: `FlutterAppDelegate.respondsToSelector:` answered NO for `application:didReceiveRemoteNotification:fetchCompletionHandler:` because no plugin implements it, so the iOS withdrawal never ran; `AppDelegate` now answers that selector and completes exactly once. The iOS simulator never delivers `content-available` pushes ("only supported on-device"), so a simulator run cannot prove this path.
+- Card 371: `FlutterAppDelegate.respondsToSelector:` answered NO for `application:didReceiveRemoteNotification:fetchCompletionHandler:` because no plugin implements it, so the iOS withdrawal never ran; `AppDelegate` now answers that selector, completes a withdrawal once after the removal is ordered, and answers any other silent push `.noData` without forwarding it to the plugin chain. The iOS simulator never delivers `content-available` pushes ("only supported on-device"), so a simulator run cannot prove this path.
 
 ## Timing
 
