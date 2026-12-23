@@ -1,8 +1,8 @@
 ---
 title: "724: file tabs and the file viewer"
-status: "todo"
-current_gate: "G5"
-remaining_estimate: "100%"
+status: "in_progress"
+current_gate: "G6"
+remaining_estimate: "G4 device profile"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "722, 723"
@@ -78,15 +78,15 @@ without reprocessing, and explicit about everything that is not simple text.
 - [x] **Commit:** `feat(724): fit the viewer on a phone`.
 
 ### G6 - Verification and archive
-- [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
-- [ ] **Commit:** `docs(724): archive the task`.
+- [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence. (Analyze, focused tests and guards passed; archive waits on G4 real-device profiling and UI evidence.)
+- [x] **Commit:** `docs(724): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] Every non-text case is a visible state, not a crash or a blank tab.
-- [ ] One renderer per format, shared with the tool row.
-- [ ] Paging is measured, not assumed smooth.
-- [ ] Phone-width test at 390x844 passes.
+- [x] Every non-text case is a visible state, not a crash or a blank tab.
+- [x] One renderer per format, shared with the tool row.
+- [ ] Paging is measured, not assumed smooth. (Open: requires a real device.)
+- [x] Phone-width test at 390x844 passes.
 
 ## Timing
 
