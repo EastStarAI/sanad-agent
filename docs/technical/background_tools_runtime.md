@@ -18,7 +18,11 @@ contract as it is now, with the restart rules in one place.
   writes no record. When a moved task's process starts later (for example after
   a late permission answer or `background: true`), the registry persists the
   fingerprint to `background_tool_tasks` as soon as it arrives and skips
-  unchanged repeats; before a process exists the column stays `NULL`.
+  unchanged repeats (consecutive failed writes for the same fingerprint stop
+  retrying after 3 attempts without abandoning the live task); before a process
+  exists the column stays `NULL`. A restored background approval reattaches to
+  its claimed durable task id (`attachClaimed` / `detachClaimed`) before
+  execution starts so spawn identity and cancellation belong to that task.
 - `BackgroundResultDeliveryService` is the one owner of the second entry. It
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
@@ -30,6 +34,11 @@ The registry is empty after a restart; the durable records are the only truth.
 `BackgroundTaskRestartReconciler` runs in two phases around session recovery:
 
 1. Before recovery it settles every unsettled record:
+   - a record whose outcome (or second entry) is already in history is settled
+     from history first: the real row is kept as it is and the record is either
+     removed (when the real tool row already committed, even if a stale
+     `decision_ready` checkpoint remains) or marked `delivered` with that
+     message id;
    - a card owned by a preserved suspended checkpoint keeps its record so
      the wait stays answerable. Its stored deadline is neither re-armed nor
      extended: a waiting card has no automatic end, and waiting for approval
@@ -42,15 +51,13 @@ The registry is empty after a restart; the durable records are the only truth.
      shell - and its record is removed rather than delivered twice;
    - every other unfinished record is marked `interrupted`; a still-running
      command is first terminated from its stored fingerprint through
-     `ProcessTreeController.terminatePersisted`, which refuses a reused PID.
+     `ProcessTreeController.terminatePersisted`, which verifies the recorded
+     identity before TERM and again right before KILL, treats failed probes as
+     `unknown` (never `absent`), and claims termination only after a
+     successful signal and confirmed `absent` exit.
      The entry reports an already-exited tree (`already_exited_after_restart`),
      an unconfirmed cleanup, or a missing fingerprint honestly rather than
      claiming a termination that did not happen.
-   - a record whose second entry is already in history is never delivered
-     again: the real row is kept as it is and the record is marked `delivered`
-     with that message id. The delivery owner would rewrite the row from a
-     synthetic text, so the entry that reached history before the crash is the
-     one the model keeps.
 2. After the gateway starts it hands the settled records to the delivery
    owner. A record that is already terminal but undelivered is retried under
    the same deterministic message id, so a crash between the append and the
@@ -76,7 +83,12 @@ tool once, appends its real tool row, and continues the turn; after that the
 record is superseded by `BackgroundCardAnswerCoordinator`, which is the same
 settlement startup reconciliation applies to a record whose outcome is already
 in history (marking it terminal instead would give it a synthetic second entry
-at the next startup). No card and no checkpoint remain.
+at the next startup). No card and no checkpoint remain. If the daemon crashes
+after the durable `decision_ready` claim and before execution,
+`SessionStartupRecoveryCoordinator` reclaims the saved decision once through
+`resumePersistedBackgroundDecision` (unless the reconciler already settled the
+task from history). An approved command enters `executing_tool` under its
+claimed task id and is never replayed on a subsequent restart.
 
 ## Stop
 

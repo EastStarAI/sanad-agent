@@ -19,7 +19,6 @@ import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
-import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
@@ -48,15 +47,11 @@ export 'session_restart_checkpoint_manager.dart'
     show ControlledRestartBlocker, ControlledRestartCheckpointResult;
 export 'session_stop_coordinator.dart' show SessionStopCoordinator;
 export 'session_metadata_resolver.dart' show SessionMetadataResolver;
+export 'session_startup_recovery_coordinator.dart'
+    show PersistedSuspendedDecisionResumer;
 export 'suspended_run.dart' show SuspendedRun;
 
 part 'session_background_wake.dart';
-
-typedef PersistedSuspendedDecisionResumer =
-    Future<bool> Function({
-      required SuspendedCheckpoint checkpoint,
-      required Future<void> Function(GatewayResponse response) emitResponse,
-    });
 
 class SessionRunOrchestrator implements SessionQueueProviderOverride {
   // Restart timeouts are owned by the restart checkpoint manager; the stop

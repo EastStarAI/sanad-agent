@@ -1,7 +1,7 @@
 ---
 title: "772: background process fingerprint and honest restart"
 status: "completed"
-current_gate: "G4"
+current_gate: "G9"
 remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
@@ -127,15 +127,68 @@ answers once with one true outcome.
 
 ## Acceptance Criteria
 
-- [x] A command whose process starts after `move()` writes its fingerprint to
-  `background_tool_tasks` immediately; before that the column is `NULL`.
-- [x] A restart terminates a live fingerprinted tree and never claims
-  termination for an already-exited, unconfirmed, or fingerprint-less task.
+- [x] A command whose process starts after `move()` (or after a restored
+  background approval) writes its fingerprint to `background_tool_tasks`
+  immediately; before that the column is `NULL`.
+- [x] A restart terminates a live fingerprinted tree (re-checking identity
+  right before KILL, treating failed probes as unknown, and claiming
+  termination only after a successful signal and confirmed exit) and never
+  claims termination for an already-exited, unconfirmed, or fingerprint-less
+  task.
 - [x] A waiting permission, question or secret card stays preserved across
   restart and answers once with its true outcome (including no
-  `permission_denied` on a skipped secret).
+  `permission_denied` on a skipped secret), and a crash after `decision_ready`
+  reclaims the saved decision once via the background owner or settles from
+  history when a real result is already committed.
 - [x] The Client-side card closure cause is documented with `file:line` and
   left untouched for `write-771-background-card-answer`.
+
+## Round 2 Gates (review CHANGES REQUIRED)
+
+### G5 - Restored background approval ownership (Finding 1)
+- [x] **Red:** approving a moved `shell_execute` after restart 1 routes spawn
+  identity and cancellation to the claimed background task id; restarting again
+  mid-command kills the process tree, emits one interrupted entry, and never
+  replays `executing_tool`.
+- [x] **Implement:** attach/detach claimed task in `ToolBackgroundRegistry`,
+  adopt it via `runOrMoveWhenPossible` from `ToolExecutionCoordinator` and
+  `RunnerStreamCoordinator`, and attach before `executing_tool` / tool
+  execution in `SuspendedResumeService`.
+- [x] **Green:** focused test passed; committed (`e263a320`).
+
+### G6 - Safe process-tree termination (Finding 2)
+- [x] **Red:** identity change between TERM and KILL refuses KILL, failed
+  probe is `unknown` (not `absent`), failed kill result or unconfirmed exit is
+  not claimed as terminated.
+- [x] **Implement:** tri-state probe, re-check identity right before KILL, and
+  checked signal results in `ProcessTreeController` / `ProcessTreeHandle`.
+- [x] **Green:** focused tests passed; committed (`6a901576`).
+
+### G7 - Crash after `decision_ready` before execution (Finding 3)
+- [x] **Red:** crash after `decision_ready` claim reclaims the saved decision
+  once via the background owner; when a real result is already in history, the
+  task settles from history without reclaim.
+- [x] **Implement:** check `_outcomeAlreadyInHistory` before
+  `_preservesInteractiveWait` in `BackgroundTaskRestartReconciler`, and reclaim
+  background `decision_ready` checkpoints in `SessionStartupRecoveryCoordinator`
+  via `resumePersistedBackgroundDecision` (wired in `di.dart`, guarded in
+  `SuspendedResumeService`).
+- [x] **Green:** focused tests passed; committed (`7d924a49`).
+
+### G8 - Bound failed fingerprint write retries
+- [x] **Red:** repeated failures for the same fingerprint stop retrying after
+  the bound while keeping the live task active.
+- [x] **Implement:** bound consecutive failed fingerprint writes per task (3
+  attempts) in `ToolBackgroundRegistry` (reset on change, success, release,
+  detach, settle).
+- [x] **Green:** focused test passed; committed (`317034f0`).
+
+### G9 - Docs, archive, and landing verification
+- [x] Update `docs/technical/background_tools_runtime.md` (and keep `docs/llms.txt` pointing to `done/772-background-process-record.md`).
+- [x] Move task file back to `docs/plans/tasks/done/772-background-process-record.md`.
+- [x] Analyzer (0 issues), `agent/test/guards` (43 passed, 11998ms), focused
+  tests (51 + 10 passed, 3 Linux-only skipped, 7711ms + 1958ms), and root
+  landing scripts pass.
 
 ## Definition of Done
 

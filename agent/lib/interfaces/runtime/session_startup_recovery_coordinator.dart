@@ -10,9 +10,14 @@ import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconcile
 
 import 'session_queue_coordinator.dart';
 import 'session_recovery_restorer.dart';
-import 'session_run_orchestrator.dart'
-    show PersistedSuspendedDecisionResumer, SuspendedRun;
+import 'session_run_orchestrator.dart' show SuspendedRun;
 import 'suspended_checkpoint_store.dart';
+
+typedef PersistedSuspendedDecisionResumer =
+    Future<bool> Function({
+      required SuspendedCheckpoint checkpoint,
+      required Future<void> Function(GatewayResponse response) emitResponse,
+    });
 
 /// Owns the startup orchestration around persisted-state restoration: pending
 /// stop-draft reconciliation, restorer construction, decision reclaim

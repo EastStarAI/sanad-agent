@@ -908,6 +908,7 @@ runOrMoveWhenPossible({
   required ToolCall toolCall,
   required RunCancellationScope? runScope,
   BackgroundCallArguments? options,
+  bool adoptClaimedTask = false,
   required Future<ToolExecutionResult> Function(
     RunCancellationScope? scope,
     void Function(Map<String, dynamic> progress) onProgress,
@@ -915,6 +916,18 @@ runOrMoveWhenPossible({
   run,
   required void Function(Map<String, dynamic> progress) onForegroundProgress,
 }) async {
+  if (adoptClaimedTask && registry != null) {
+    final claimed = registry.taskForToolCall(sessionId, toolCall.id);
+    if (claimed != null && claimed.isMoved) {
+      return (
+        result: await run(
+          claimed.cancellationScope,
+          (progress) => registry.recordProgress(claimed.taskId, progress),
+        ),
+        moved: null,
+      );
+    }
+  }
   if (registry == null || runScope == null) {
     return (result: await run(runScope, onForegroundProgress), moved: null);
   }
