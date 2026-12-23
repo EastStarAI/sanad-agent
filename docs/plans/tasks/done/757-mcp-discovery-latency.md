@@ -83,91 +83,99 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
 ## Gates
 
 ### G0 - Discovery and decisions
-- [ ] Confirm 757 is free on `main` and in open PRs.
-- [ ] Read `agent/AGENTS.md`, `agent/lib/capabilities/mcp/AGENTS.md`, the MCP
+- [x] Confirm 757 is free on `main` and in open PRs. (`git ls-tree main | grep 757` empty; no open PR named 757 or MCP; the merged `main` later brought 755/756, so 757 is still the next number.)
+- [x] Read `agent/AGENTS.md`, `agent/lib/capabilities/mcp/AGENTS.md`, the MCP
       listing and runtime manager source, and the docs that state the old
       behavior.
-- [ ] Record D1-D5 above, including the connection-teardown decision.
+- [x] Record D1-D5 above, including the connection-teardown decision.
 
 ### G1 - Tests first (red)
-- [ ] New `agent/test/capabilities/mcp_tool_specs_listing_test.dart`: three fake
+- [x] New `agent/test/capabilities/mcp_tool_specs_listing_test.dart`: three fake
       connectors with delays prove the parallel time and the configured order.
-- [ ] A second workspace with the same effective configuration makes no
+- [x] A second workspace with the same effective configuration makes no
       request; a different configuration makes one.
-- [ ] Concurrent misses for one connector make one request.
-- [ ] Failure isolation: a failing connector never withdraws another's answer,
+- [x] Concurrent misses for one connector make one request.
+- [x] Failure isolation: a failing connector never withdraws another's answer,
       and its failure stays under its own configuration.
-- [ ] Warm-up joins the first turn instead of starting a second request.
-- [ ] Revocation empties every workspace and configuration of one connector.
-- [ ] Update the two existing `mcp_runtime_manager_test.dart` cases that
-      encode the old per-workspace cache and the listing teardown.
-- [ ] Run the new tests and record the red output.
+- [x] Warm-up joins the first turn instead of starting a second request.
+- [x] Revocation empties every workspace and configuration of one connector.
+- [x] Update the existing tests that encode the old per-workspace cache, the
+      listing teardown, and the concurrent-connect path
+      (`mcp_runtime_manager_test.dart`, `mcp_elicitation_runtime_test.dart`,
+      `connector_tool_prune_test.dart`).
+- [x] Run the new tests and record the red output. (Red: `warmUp` undefined and the constructor seam not yet changed.)
 
 ### G2 - Implementation
-- [ ] `McpToolSpecsListing`: shared configuration-keyed cache, in-flight
+- [x] `McpToolSpecsListing`: shared configuration-keyed cache, in-flight
       coalescing, concurrent listing with ordered assembly, no connection
       teardown, per-connector trace durations.
-- [ ] `McpToolSpecsListing.warmUp`: enabled connectors only, successes only,
+- [x] `McpToolSpecsListing.warmUp`: enabled connectors only, successes only,
       never throws.
-- [ ] `McpRuntimeManager`: expose `warmUpToolSpecs`, drop the unused
+- [x] `McpRuntimeManager`: expose `warmUpToolSpecs`, drop the unused
       `activeServerNames` seam, keep `record`/`forgetServer`/`cachedFor`.
-- [ ] `agent/bin/daemon.dart`: start warm-up once after readiness, unawaited,
+- [x] `agent/bin/daemon.dart`: start warm-up once after readiness, unawaited,
       with registered workspace paths, failure swallowed.
 
 ### G3 - Documentation
-- [ ] `agent/lib/capabilities/mcp/AGENTS.md`: cache identity and sharing,
+- [x] `agent/lib/capabilities/mcp/AGENTS.md`: cache identity and sharing,
       parallel listing, single-flight, warm-up, teardown ownership, trace
       fields.
-- [ ] `docs/technical/mcp_server_configuration.md`: the same durable facts.
-- [ ] `docs/qa_maintenance/agent_turn_startup_performance_qa.md`: stage order
+- [x] `docs/technical/mcp_server_configuration.md`: the same durable facts.
+- [x] `docs/qa_maintenance/agent_turn_startup_performance_qa.md`: stage order
       and the warm-up.
-- [ ] Any other doc stating the old per-workspace cache or sequential listing.
+- [x] Any other doc stating the old per-workspace cache or sequential listing.
+      (None other found: the runtime contracts already described the pool by
+      name and the per-connector invalidation.)
 
 ### G4 - Verification and delivery
-- [ ] `fvm dart analyze` in `agent/` is clean.
-- [ ] Focused tests pass and report durations.
-- [ ] `sanad-dev test -- test/guards` for the changed packages.
-- [ ] `ruby scripts/ci/check_plan_numbers.rb` and
+- [x] `fvm dart analyze` in `agent/` is clean.
+- [x] Focused tests pass and report durations: listing suite 9/9 (parallel
+      case bounded by its 300 ms slowest connector inside the asserted
+      [280, 470) ms window versus a 500 ms sequential sum; delay-based sharing
+      cases add 50-54 ms each); 102 tests across the six touched files; 43
+      guard tests; MCP suites re-run green after merging `main`.
+- [x] `sanad-dev test -- test/guards` for the changed packages.
+- [x] `ruby scripts/ci/check_plan_numbers.rb` and
       `ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Merge the latest `main`, review the full diff, commit (no push, no PR).
-- [ ] Archive this file under `docs/plans/tasks/done/` and update
+- [x] Merge the latest `main`, review the full diff, commit (no push, no PR).
+- [x] Archive this file under `docs/plans/tasks/done/` and update
       `docs/llms.txt`.
 
 ## Acceptance Criteria
 
-- [ ] Given three connectors with different delays, when one turn lists them,
+- [x] Given three connectors with different delays, when one turn lists them,
       then every connector starts before the first finishes and the returned
       specs follow the configured order.
-- [ ] Given a second workspace whose effective configuration equals the first,
+- [x] Given a second workspace whose effective configuration equals the first,
       when it lists, then no connector request is made.
-- [ ] Given a workspace with a different effective configuration, when it
+- [x] Given a workspace with a different effective configuration, when it
       lists, then it asks once and the first workspace's cached answer is
       unchanged.
-- [ ] Given two concurrent misses for one connector configuration, then exactly
+- [x] Given two concurrent misses for one connector configuration, then exactly
       one request runs and both callers receive its answer.
-- [ ] Given one failing connector, then the other connectors' specs are still
+- [x] Given one failing connector, then the other connectors' specs are still
       returned, the failure is answered from cache only for that
       configuration, and another configuration retries.
-- [ ] Given a warm-up already running, when the first turn lists the same
+- [x] Given a warm-up already running, when the first turn lists the same
       configuration, then it joins that request instead of opening a second.
-- [ ] Given a warm-up that fails, then no failure is cached, nothing is logged
+- [x] Given a warm-up that fails, then no failure is cached, nothing is logged
       to the user, and the first turn still tries.
-- [ ] Given revocation or deletion, then every workspace and configuration of
+- [x] Given revocation or deletion, then every workspace and configuration of
       that connector loses its cached answer and its session.
-- [ ] Given a connector enabled in one workspace and not in another, then
+- [x] Given a connector enabled in one workspace and not in another, then
       listing the other workspace closes no live session.
-- [ ] Existing behavior kept: fingerprint invalidation, `forgetServer` on
+- [x] Existing behavior kept: fingerprint invalidation, `forgetServer` on
       revocation and deletion, `record()` from an inspection, `cachedFor` never
       connecting, and the existing trace stage names.
 
 ## Definition of Done
 
-- [ ] Analyzer clean and focused tests green with durations reported.
-- [ ] Guards and CI plan checks pass.
-- [ ] Owning docs updated in the same commit series.
-- [ ] Committed on `fix/757-mcp-discovery` with `main` merged; no push, no PR,
+- [x] Analyzer clean and focused tests green with durations reported.
+- [x] Guards and CI plan checks pass.
+- [x] Owning docs updated in the same commit series.
+- [x] Committed on `fix/757-mcp-discovery` with `main` merged; no push, no PR,
       no tracker update, no runtime started.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Follow-ups
 
