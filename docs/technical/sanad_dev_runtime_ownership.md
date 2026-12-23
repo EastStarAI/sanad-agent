@@ -1082,14 +1082,17 @@ boundary, and a quoted occurrence (a search pattern) is ignored.
 To prevent a nested worktree under `.agent/worktrees/` from blocking its parent
 checkout, each matching process's owner is resolved to the most specific known
 worktree root from `git worktree list --porcelain` rather than a raw path
-prefix. When the command line does not settle a single known worktree root (for
-example, an omitted path or references to more than one worktree), the guard
-reads the process working directory (`/proc/<pid>/cwd` on Linux, `lsof` on
-macOS/other POSIX) and resolves the most specific known root containing it.
-When `git worktree list` is unavailable or an ambiguous/caller-referencing
-process's working directory cannot assign it to another worktree, the guard
-fails closed, refuses the restart, and marks that PID line with
-`(worktree owner unknown)`.
+prefix, resolving symlinked spellings of caller, command, and working-directory
+paths in both directions. A readable process working directory
+(`/proc/<pid>/cwd` on Linux, `lsof` on macOS/other POSIX) is also an owner:
+when a command names one worktree and runs from another, both worktrees are
+blocked. An ambiguous command naming multiple worktrees is settled by the
+working directory when readable; if the working directory cannot settle it, the
+guard fails closed only when the caller's worktree is among the matched owners
+(a command naming only other worktrees does not block the caller). When
+`git worktree list` is unavailable, any process whose command or working
+directory lies under the caller's root fails closed, refuses the restart, and
+marks that PID line with `(worktree owner unknown)`.
 
 When something is running, the command prints `Refusing to restart <worktree>`
 with every matching PID and command line and returns nonzero instead of waiting

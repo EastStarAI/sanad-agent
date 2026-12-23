@@ -147,14 +147,15 @@ typedef WorktreeRootLister =
 typedef ProcessCwdReader = Future<String?> Function(int pid);
 
 /// Detects build/test processes owned by [workspaceRoot] (or whose owner
-/// cannot be ruled out when [workspaceRoot] is referenced).
+/// cannot be ruled out when [workspaceRoot] is involved).
 ///
-/// Uses one `ps` (POSIX) or one `Get-CimInstance` (Windows) call and filters in
-/// process. When a build/test process is found, its owner is resolved to the
-/// most specific known root from `git worktree list --porcelain` (falling back
-/// to process cwd when the command line does not settle a single root), so a
-/// nested worktree under `.agent/worktrees/` never blocks its parent checkout.
-/// Unknown ownership for a process referencing [workspaceRoot] fails closed.
+/// Uses one `ps` (POSIX) or `Get-CimInstance` (Windows) call and filters in
+/// process. Each build/test owner is resolved to the most specific known root
+/// from `git worktree list --porcelain`, resolving symlinked path spellings in
+/// both directions. A readable working directory is also an owner, so a command
+/// naming one worktree while running in another blocks both; an ambiguous
+/// command naming multiple worktrees is settled by cwd when readable. Unknown
+/// ownership for a process touching [workspaceRoot] fails closed.
 Future<List<ForeignWorktreeActivity>> detectForeignWorktreeActivity({
   required String workspaceRoot,
   ProcessLister? listProcessCommandLines,
@@ -180,73 +181,56 @@ Future<List<ForeignWorktreeActivity>> detectForeignWorktreeActivity({
   final rootLister = listWorktreeRoots ?? _defaultWorktreeRootLister;
   final cwdReader = readProcessCwd ?? _defaultProcessCwd;
   final knownRoots = await rootLister(workspaceRoot);
-  final normalizedTarget = _normalizeRoot(workspaceRoot);
-  final targetId = _canonicalRootId(workspaceRoot);
+  final pathCache = <String, String>{};
+  final targetId = _canonicalRootId(workspaceRoot, pathCache);
+  final targetRoots = <String>{_normalizeRoot(workspaceRoot), targetId};
   final aliases = (knownRoots == null || knownRoots.isEmpty)
       ? null
-      : _buildWorktreeAliases(
-          knownRoots: knownRoots,
-          workspaceRoot: workspaceRoot,
-          targetId: targetId,
-        );
+      : _buildWorktreeAliases(knownRoots, pathCache);
 
   final activities = <ForeignWorktreeActivity>[];
+  final fallbackAliases = [
+    for (final root in targetRoots) (prefix: root, ownerId: targetId),
+  ]..sort((a, b) => b.prefix.length.compareTo(a.prefix.length));
   for (final candidate in candidates) {
-    final refsTarget =
-        _referencesWorktree(candidate.command, normalizedTarget) ||
-        _referencesWorktree(candidate.command, targetId);
+    final texts = _commandSearchTexts(candidate.command, pathCache);
+    final commandOwners = _matchedWorktreeOwners(
+      texts,
+      aliases ?? fallbackAliases,
+    );
+    bool blocks;
+    var ownerUnknown = false;
+
     if (aliases == null) {
       // Without `git worktree list`, a nested worktree cannot be separated from
-      // the caller checkout: fail closed for anything referencing this root.
-      if (refsTarget) {
-        activities.add(
-          ForeignWorktreeActivity(
-            pid: candidate.pid,
-            command: candidate.command,
-            ownerUnknown: true,
-          ),
-        );
+      // the caller checkout: fail closed if command or cwd lies under caller.
+      blocks = commandOwners.isNotEmpty;
+      if (!blocks) {
+        final cwd = await cwdReader(candidate.pid);
+        blocks =
+            cwd != null &&
+            _mostSpecificWorktreeOwner(cwd, fallbackAliases, pathCache) != null;
       }
-      continue;
+      ownerUnknown = blocks;
+    } else if (commandOwners.length == 1 && commandOwners.single == targetId) {
+      blocks = true;
+    } else {
+      final cwd = await cwdReader(candidate.pid);
+      final cwdOwner = cwd == null
+          ? null
+          : _mostSpecificWorktreeOwner(cwd, aliases, pathCache);
+      blocks =
+          cwdOwner == targetId ||
+          (cwdOwner == null && commandOwners.contains(targetId));
+      ownerUnknown = cwdOwner == null && blocks;
     }
 
-    final commandOwners = _matchedWorktreeOwners(candidate.command, aliases);
-    if (commandOwners.length == 1) {
-      if (commandOwners.single == targetId) {
-        activities.add(
-          ForeignWorktreeActivity(
-            pid: candidate.pid,
-            command: candidate.command,
-          ),
-        );
-      }
-      continue;
-    }
-
-    final cwd = await cwdReader(candidate.pid);
-    final cwdOwner = cwd == null
-        ? null
-        : _mostSpecificWorktreeOwner(cwd, aliases);
-    if (cwdOwner != null) {
-      if (cwdOwner == targetId) {
-        activities.add(
-          ForeignWorktreeActivity(
-            pid: candidate.pid,
-            command: candidate.command,
-          ),
-        );
-      }
-      continue;
-    }
-
-    // Fail closed when the command mentions multiple known worktrees or this
-    // root and cwd cannot assign it to another worktree.
-    if (commandOwners.length > 1 || refsTarget) {
+    if (blocks) {
       activities.add(
         ForeignWorktreeActivity(
           pid: candidate.pid,
           command: candidate.command,
-          ownerUnknown: true,
+          ownerUnknown: ownerUnknown,
         ),
       );
     }
@@ -257,90 +241,100 @@ Future<List<ForeignWorktreeActivity>> detectForeignWorktreeActivity({
 
 const _leadingBoundaryChars = {' ', '\t', '\'', '"', ':', '=', ','};
 const _trailingBoundaryChars = {'/', ' ', '\t', '\'', '"', ':', '=', ','};
+final _quotedPathPattern = RegExp(
+  r'''["']((?:file://)?(?:[A-Za-z]:[/\\]|/)[^"']+)["']''',
+);
+final _absolutePathPattern = RegExp(
+  r'''(?:^|[\s'":=,]|file://)((?:[A-Za-z]:[/\\]|/)[^\s'"=,:]+)''',
+);
 
 typedef _WorktreeAlias = ({String prefix, String ownerId});
 
-List<_WorktreeAlias> _buildWorktreeAliases({
-  required List<String> knownRoots,
-  required String workspaceRoot,
-  required String targetId,
-}) {
-  final rawTarget = _normalizeRoot(workspaceRoot);
+List<_WorktreeAlias> _buildWorktreeAliases(
+  List<String> knownRoots,
+  Map<String, String> pathCache,
+) {
   final seen = <String>{};
   final aliases = <_WorktreeAlias>[];
-
-  void addAlias(String prefix, String ownerId) {
+  void add(String prefix, String ownerId) {
     final normalized = _normalizeRoot(prefix);
-    if (normalized.isEmpty || !seen.add('$normalized\u0000$ownerId')) return;
-    aliases.add((prefix: normalized, ownerId: ownerId));
+    if (normalized.isNotEmpty && seen.add('$normalized\u0000$ownerId')) {
+      aliases.add((prefix: normalized, ownerId: ownerId));
+    }
   }
 
   for (final root in knownRoots) {
     final trimmed = root.trim();
     if (trimmed.isEmpty) continue;
-    final ownerId = _canonicalRootId(trimmed);
-    addAlias(trimmed, ownerId);
-    addAlias(ownerId, ownerId);
-    // When the caller path is a symlink (e.g. macOS /var vs /private/var),
-    // mirror nested worktrees under the caller's spelling so command lines
-    // written with either spelling still match the most specific root.
-    if (rawTarget != targetId) {
-      if (ownerId == targetId) {
-        addAlias(rawTarget, ownerId);
-      } else if (_isPathWithin(ownerId, targetId)) {
-        addAlias(rawTarget + ownerId.substring(targetId.length), ownerId);
-      } else if (_isPathWithin(targetId, ownerId)) {
-        final suffix = targetId.substring(ownerId.length);
-        if (rawTarget.endsWith(suffix)) {
-          addAlias(
-            rawTarget.substring(0, rawTarget.length - suffix.length),
-            ownerId,
-          );
-        }
-      }
-    }
+    final ownerId = _canonicalRootId(trimmed, pathCache);
+    add(trimmed, ownerId);
+    add(ownerId, ownerId);
   }
-
   aliases.sort((a, b) => b.prefix.length.compareTo(a.prefix.length));
   return aliases;
 }
 
-/// Returns the distinct owning worktree IDs referenced by [command], attributing
-/// each path occurrence to the longest (most specific) matching worktree root.
-Set<String> _matchedWorktreeOwners(
+/// Returns normalized command text plus symlink-resolved variants of any
+/// absolute path occurring in [command], preserving original case during lookup.
+List<String> _commandSearchTexts(
   String command,
+  Map<String, String> pathCache,
+) {
+  final texts = <String>[_normalize(command)];
+  final seen = <String>{texts.first};
+  void addPath(String raw) {
+    final path = raw.startsWith('file://') ? raw.substring(7) : raw;
+    final resolved = _normalizeRoot(_resolvePathPrefix(path, pathCache));
+    if (resolved != _normalizeRoot(path) && seen.add(resolved)) {
+      texts.add(resolved);
+    }
+  }
+
+  for (final pattern in [_quotedPathPattern, _absolutePathPattern]) {
+    for (final match in pattern.allMatches(command)) {
+      addPath(match.group(1)!);
+    }
+  }
+  return texts;
+}
+
+/// Returns distinct owning worktree IDs referenced in [searchTexts], claiming
+/// each path span for its longest (most specific) matching root.
+Set<String> _matchedWorktreeOwners(
+  List<String> searchTexts,
   List<_WorktreeAlias> aliases,
 ) {
-  final haystack = _normalize(command);
-  final claimed = <({int start, int end})>[];
   final owners = <String>{};
-
-  for (final alias in aliases) {
-    var index = haystack.indexOf(alias.prefix);
-    while (index >= 0) {
-      final end = index + alias.prefix.length;
-      final insideClaimed = claimed.any(
-        (span) => index >= span.start && index < span.end,
-      );
-      if (!insideClaimed &&
-          _hasLeadingBoundary(haystack, index) &&
-          _hasTrailingBoundary(haystack, end)) {
-        claimed.add((start: index, end: end));
-        owners.add(alias.ownerId);
+  for (final haystack in searchTexts) {
+    final claimed = <({int start, int end})>[];
+    for (final alias in aliases) {
+      var index = haystack.indexOf(alias.prefix);
+      while (index >= 0) {
+        final end = index + alias.prefix.length;
+        final insideClaimed = claimed.any(
+          (span) => index >= span.start && index < span.end,
+        );
+        if (!insideClaimed &&
+            _hasLeadingBoundary(haystack, index) &&
+            _hasTrailingBoundary(haystack, end)) {
+          claimed.add((start: index, end: end));
+          owners.add(alias.ownerId);
+        }
+        index = haystack.indexOf(alias.prefix, end);
       }
-      index = haystack.indexOf(alias.prefix, end);
     }
   }
   return owners;
 }
 
-/// Returns the most specific known worktree ID containing [cwd], or null.
-String? _mostSpecificWorktreeOwner(String cwd, List<_WorktreeAlias> aliases) {
-  final rawCwd = _normalizeRoot(cwd);
-  final canonicalCwd = _canonicalRootId(cwd);
+String? _mostSpecificWorktreeOwner(
+  String cwd,
+  List<_WorktreeAlias> aliases,
+  Map<String, String> pathCache,
+) {
+  final roots = {_normalizeRoot(cwd), _canonicalRootId(cwd, pathCache)};
   for (final alias in aliases) {
-    if (_isPathWithin(rawCwd, alias.prefix) ||
-        _isPathWithin(canonicalCwd, alias.prefix)) {
+    if (roots.any((root) => _isPathWithin(root, alias.prefix))) {
       return alias.ownerId;
     }
   }
@@ -361,20 +355,49 @@ bool _hasLeadingBoundary(String haystack, int start) =>
 bool _hasTrailingBoundary(String haystack, int end) =>
     end >= haystack.length || _trailingBoundaryChars.contains(haystack[end]);
 
-/// True when [command] references [normalizedRoot] as a path, not as a prefix
-/// of a longer sibling path such as `<worktree>-extra`.
-bool _referencesWorktree(String command, String normalizedRoot) {
-  final haystack = _normalize(command);
-  var index = haystack.indexOf(normalizedRoot);
-  while (index >= 0) {
-    final next = index + normalizedRoot.length;
-    if (_hasLeadingBoundary(haystack, index) &&
-        _hasTrailingBoundary(haystack, next)) {
-      return true;
+String _resolvePathPrefix(String path, Map<String, String> cache) {
+  if (!Platform.isWindows && !path.startsWith('/')) return path;
+  final cached = cache[path];
+  if (cached != null) return cached;
+  var current = path;
+  final tail = <String>[];
+  while (true) {
+    final trimmed = _stripTrailingSeparators(current);
+    if (trimmed.length <= 1 || _isWindowsDriveRoot(trimmed)) return path;
+    final type = FileSystemEntity.typeSync(trimmed, followLinks: false);
+    if (type != FileSystemEntityType.notFound) {
+      try {
+        final resolved = (type == FileSystemEntityType.directory
+                ? Directory(trimmed)
+                : File(trimmed))
+            .resolveSymbolicLinksSync();
+        final full = tail.isEmpty
+            ? resolved
+            : '$resolved/${tail.reversed.join('/')}';
+        return cache[path] = full;
+      } on FileSystemException {
+        // Unreadable or dangling target: keep walking upward.
+      }
     }
-    index = haystack.indexOf(normalizedRoot, next);
+    final sep = trimmed.lastIndexOf(RegExp(r'[/\\]'));
+    if (sep < 0) return path;
+    tail.add(trimmed.substring(sep + 1));
+    current = sep == 0 ? '/' : trimmed.substring(0, sep);
+    if (current == trimmed) return path;
   }
-  return false;
+}
+
+bool _isWindowsDriveRoot(String value) =>
+    RegExp(r'^[A-Za-z]:[/\\]?$').hasMatch(value);
+
+String _stripTrailingSeparators(String value) {
+  var end = value.length;
+  while (end > 1 &&
+      (value[end - 1] == '/' || value[end - 1] == '\\') &&
+      !(end == 3 && value[1] == ':')) {
+    end--;
+  }
+  return value.substring(0, end);
 }
 
 /// True when the command line actually invokes a build or test workload.
@@ -412,18 +435,13 @@ String foreignWorktreeActivityMessage({
 
 String _normalize(String value) => value.replaceAll('\\', '/').toLowerCase();
 
-String _normalizeRoot(String value) {
-  var normalized = _normalize(value.trim());
-  while (normalized.length > 1 &&
-      normalized.endsWith('/') &&
-      !(normalized.length == 3 && normalized[1] == ':')) {
-    normalized = normalized.substring(0, normalized.length - 1);
-  }
-  return normalized;
-}
+String _normalizeRoot(String value) =>
+    _stripTrailingSeparators(_normalize(value.trim()));
 
-String _canonicalRootId(String value) =>
-    _normalizeRoot(canonicalComparablePath(value));
+String _canonicalRootId(String value, Map<String, String> pathCache) =>
+    _normalizeRoot(
+      _resolvePathPrefix(canonicalComparablePath(value), pathCache),
+    );
 
 Future<List<String>?> _defaultWorktreeRootLister(String workspaceRoot) async {
   try {

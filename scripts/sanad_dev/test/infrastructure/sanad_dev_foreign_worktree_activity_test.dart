@@ -342,5 +342,157 @@ void main() {
 
       expect(activities, isEmpty);
     });
+
+    test('command and cwd disagreement blocks both worktrees', () async {
+      const primary = '/Volumes/Storage/project';
+      const nested = '/Volumes/Storage/project/.agent/worktrees/fix-x';
+      const nestedCmd = '107\u0000flutter test $nested/client/test';
+      const primaryCmd = '108\u0000flutter test $primary/client/test';
+
+      // Command names nested, cwd is primary -> both blocked.
+      for (final root in [primary, nested]) {
+        final result = await detectForeignWorktreeActivity(
+          workspaceRoot: root,
+          currentPid: 999,
+          listProcessCommandLines: () async => [nestedCmd],
+          listWorktreeRoots: (_) async => [primary, nested],
+          readProcessCwd: (_) async => '$primary/client',
+        );
+        expect(result.map((a) => a.pid), [107], reason: 'caller=$root');
+        expect(result.single.ownerUnknown, isFalse);
+      }
+
+      // Command names primary, cwd is nested -> both blocked.
+      for (final root in [primary, nested]) {
+        final result = await detectForeignWorktreeActivity(
+          workspaceRoot: root,
+          currentPid: 999,
+          listProcessCommandLines: () async => [primaryCmd],
+          listWorktreeRoots: (_) async => [primary, nested],
+          readProcessCwd: (_) async => '$nested/client',
+        );
+        expect(result.map((a) => a.pid), [108], reason: 'caller=$root');
+        expect(result.single.ownerUnknown, isFalse);
+      }
+    });
+
+    test('worktree list failure still blocks cwd in caller root', () async {
+      const primary = '/Volumes/Storage/project';
+
+      final inCaller = await detectForeignWorktreeActivity(
+        workspaceRoot: primary,
+        currentPid: 999,
+        listProcessCommandLines: () async => ['109\u0000flutter test'],
+        listWorktreeRoots: (_) async => null,
+        readProcessCwd: (_) async => '$primary/client',
+      );
+      final elsewhere = await detectForeignWorktreeActivity(
+        workspaceRoot: primary,
+        currentPid: 999,
+        listProcessCommandLines: () async => ['110\u0000flutter test'],
+        listWorktreeRoots: (_) async => null,
+        readProcessCwd: (_) async => '/Volumes/Storage/other-repo/client',
+      );
+
+      expect(inCaller.map((a) => a.pid), [109]);
+      expect(inCaller.single.ownerUnknown, isTrue);
+      expect(elsewhere, isEmpty);
+    });
+
+    test(
+      'command naming only other worktrees with unknown cwd allows caller',
+      () async {
+        const primary = '/Volumes/Storage/project';
+        const fixX = '/Volumes/Storage/project/.agent/worktrees/fix-x';
+        const fixY = '/Volumes/Storage/project/.agent/worktrees/fix-y';
+
+        final activities = await detectForeignWorktreeActivity(
+          workspaceRoot: primary,
+          currentPid: 999,
+          listProcessCommandLines: () async => [
+            '111\u0000flutter test $fixX/client $fixY/client',
+          ],
+          listWorktreeRoots: (_) async => [primary, fixX, fixY],
+          readProcessCwd: (_) async => null,
+        );
+
+        expect(activities, isEmpty);
+      },
+    );
+
+    test('symlinked root spellings match in both directions', () async {
+      final canonicalRepo = await repoRoot.resolveSymbolicLinks();
+      final canonicalNested = await Directory(
+        nestedWorktree,
+      ).resolveSymbolicLinks();
+      final linkParent = await Directory.systemTemp.createTemp('sanad-sym-');
+      addTearDown(() => linkParent.delete(recursive: true));
+      final linkRoot = '${linkParent.path}/repo-link';
+      await Link(linkRoot).create(canonicalRepo);
+      final linkNested = '$linkRoot/.agent/worktrees/fix-x';
+
+      Future<List<ForeignWorktreeActivity>> probe({
+        required String caller,
+        required String command,
+        String? cwd,
+        List<String>? Function(String)? roots,
+      }) => detectForeignWorktreeActivity(
+        workspaceRoot: caller,
+        currentPid: 999,
+        listProcessCommandLines: () async => ['112\u0000$command'],
+        listWorktreeRoots: roots == null ? null : (r) async => roots(r),
+        readProcessCwd: (_) async => cwd,
+      );
+
+      // Canonical caller + symlink-spelled command.
+      expect(
+        (await probe(
+          caller: canonicalRepo,
+          command: 'flutter test $linkRoot/client/test',
+        )).map((a) => a.pid),
+        [112],
+      );
+      expect(
+        await probe(
+          caller: canonicalRepo,
+          command: 'flutter test $linkNested/client/test',
+        ),
+        isEmpty,
+      );
+
+      // Symlink caller + canonical-spelled command.
+      expect(
+        (await probe(
+          caller: linkRoot,
+          command: 'flutter test $canonicalRepo/client/test',
+        )).map((a) => a.pid),
+        [112],
+      );
+      expect(
+        await probe(
+          caller: linkRoot,
+          command: 'flutter test $canonicalNested/client/test',
+        ),
+        isEmpty,
+      );
+
+      // Worktree list failure + symlinked command or symlinked cwd.
+      final failedCmd = await probe(
+        caller: canonicalRepo,
+        command: 'flutter test $linkRoot/client/test',
+        roots: (_) => null,
+      );
+      expect(failedCmd.map((a) => a.pid), [112]);
+      expect(failedCmd.single.ownerUnknown, isTrue);
+
+      final failedCwd = await probe(
+        caller: canonicalRepo,
+        command: 'flutter test',
+        cwd: '$linkRoot/client',
+        roots: (_) => null,
+      );
+      expect(failedCwd.map((a) => a.pid), [112]);
+      expect(failedCwd.single.ownerUnknown, isTrue);
+    }, skip: Platform.isWindows);
   });
 }

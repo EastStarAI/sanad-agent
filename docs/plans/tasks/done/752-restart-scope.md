@@ -12,9 +12,9 @@ estimate_rationale: "Single infrastructure module, focused unit tests, and ownin
 Scope `sanad-dev` restart build-guard checks so only a build or test owned by the caller's worktree blocks a restart; a process in a nested or sibling worktree does not block, and an unresolvable owner keeps refusing (fail closed).
 
 ## Locked Decisions and Scope
-- Resolve a build or test process owner by the most specific known worktree root from `git worktree list --porcelain`, never by a raw path prefix.
-- Use the process working directory (`lsof` on macOS/POSIX, `/proc/<pid>/cwd` on Linux) when the command line does not settle a single known worktree root.
-- Fail closed (keep refusing) when `git worktree list` fails for a process referencing the caller's worktree, or when an ambiguous command's working directory cannot be determined.
+- Resolve a build or test process owner by the most specific known worktree root from `git worktree list --porcelain`, never by a raw path prefix, resolving symlinked path spellings in both directions.
+- Treat a readable process working directory (`lsof` on macOS/POSIX, `/proc/<pid>/cwd` on Linux) as an owner too: if the command names one worktree and the working directory is in another, both worktrees are blocked; settle ambiguous multi-worktree commands by cwd when readable.
+- Fail closed (keep refusing) when `git worktree list` fails for a process whose command or working directory lies under the caller's root, or when an ambiguous command naming the caller has an unreadable working directory. A command naming only other worktrees with unknown cwd does not block the caller.
 - Keep the guard (`refuseRestartDuringForeignActivity`), the refusal message (`Refusing to restart <worktreeId>: ...`), and `--force` unchanged; mark fail-closed unknown-owner entries honestly on their summary line.
 - Do not touch `developer_ui_driver*.dart` (task 751), never push, never start/stop/restart a runtime, and never touch the primary checkout.
 
@@ -36,12 +36,20 @@ Scope `sanad-dev` restart build-guard checks so only a build or test owned by th
 - [x] Merge `main` (already up to date at `8e879ed79`), run landing checks (`sanad-dev test -- test/cli/sanad_dev_size_guard_test.dart`, `check_plan_numbers.rb`, `check_done_gates.rb main`). *(Note: `sanad_dev_size_guard_test.dart` failed only on pre-existing `test/developer/sanad_dev_ui_driver_test.dart` at 737 lines, owned by task 751 and left untouched.)*
 - [x] Move this task file to `docs/plans/tasks/done/752-restart-scope.md` and update `docs/llms.txt`.
 
+### G5 — Review round 1 repair
+- [x] Treat readable cwd as an owner so command/cwd disagreement blocks both worktrees (both directions).
+- [x] Fail closed when `git worktree list` fails and cwd (or command) lies under the caller's root.
+- [x] Resolve symlinked path spellings in both directions (including a symlinked-root fixture test).
+- [x] Allow caller when command names only other worktrees and cwd is unknown.
+- [x] Simplify duplicate boundary matching onto one shared alias matcher.
+
 ## Acceptance Criteria
 - [x] Given a build or test runs in `<primary>/.agent/worktrees/fix-x`, when `detectForeignWorktreeActivity` checks `<primary>`, then it returns empty (does not block).
 - [x] Given a build or test runs in `<primary>`, when `detectForeignWorktreeActivity` checks `<primary>`, then it returns that process (blocks).
 - [x] Given a build or test runs in `<primary>/.agent/worktrees/fix-x`, when `detectForeignWorktreeActivity` checks `<primary>/.agent/worktrees/fix-x`, then it returns that process (blocks).
-- [x] Given a build or test command line does not settle a single worktree root, when the process working directory belongs to `<primary>/.agent/worktrees/fix-x`, then it does not block `<primary>` and does block `fix-x`; when cwd belongs to `<primary>`, it blocks `<primary>`.
-- [x] Given a build or test references `<primary>` and its owner cannot be determined (`git worktree list` unavailable or ambiguous command with unknown cwd), then it still returns that process with `ownerUnknown: true` (fail closed).
+- [x] Given a command names one worktree and its readable cwd is in another, when `detectForeignWorktreeActivity` checks either worktree, then both are blocked (`ownerUnknown: false`).
+- [x] Given a build or test command line names multiple worktrees, when the process working directory belongs to `<primary>/.agent/worktrees/fix-x`, then it does not block `<primary>` and does block `fix-x`; when cwd belongs to `<primary>`, it blocks `<primary>`; when cwd is unknown, it blocks only if the caller is among the matched owners.
+- [x] Given a build or test lies under `<primary>` (command or cwd, canonical or symlinked spelling) and `git worktree list` is unavailable, or an ambiguous command naming `<primary>` has unknown cwd, then it returns that process with `ownerUnknown: true` (fail closed).
 - [x] Refusal message keeps `Refusing to restart <worktreeId>:` and `--force` guidance, and names the blocking worktree.
 
 ## Definition of Done
