@@ -201,11 +201,19 @@ void main() {
       controller.retainDevices(['d2']);
       expect(controller.tabs, [tabB], reason: 'the live device is untouched');
       controller.bind(deviceId: 'd1', sessionId: 's1');
-      expect(controller.tabs, isEmpty);
+      expect(controller.tabs, isEmpty, reason: 'the removed device state is gone');
 
+      // Store d2 again, then leave it while the inventory becomes empty: the
+      // stored state must be removed, not merely the current one cleared.
+      controller.bind(deviceId: 'd2', sessionId: 's2');
+      expect(controller.tabs, [tabB]);
+      controller.bind(deviceId: 'd3', sessionId: 's3');
+      controller.open(RightPanelTab.file('c.dart'));
       controller.retainDevices(const <String>[]);
       expect(controller.tabs, isEmpty);
       expect(controller.isOpen, isFalse, reason: 'the current device is gone');
+      controller.bind(deviceId: 'd2', sessionId: 's2');
+      expect(controller.tabs, isEmpty, reason: 'the authoritative empty inventory removed the stored state');
     });
 
     test('signing out drops every conversation and the docked width', () {
