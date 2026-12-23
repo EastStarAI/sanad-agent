@@ -1,8 +1,8 @@
 ---
 title: "252e: agent-chosen timers, card deadlines and per-call approvals"
 status: "todo"
-current_gate: "G2"
-remaining_estimate: "80%"
+current_gate: "G3"
+remaining_estimate: "60%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -65,10 +65,10 @@ call, not per session, with an approved call running exactly once.
 - [x] **Commit:** `feat(252e): let the agent choose background timers`.
 
 ### G2 - Move and end
-- [ ] **Red:** T1 moves the call, a given `timeout_ms` ends it with `timedOut`, without it nothing ends the call, a completed call before T1 is unchanged, and a tool-side timeout and the task deadline never both fire.
-- [ ] **Implement:** the timers on the task record.
-- [ ] **Green:** the timer test file.
-- [ ] **Commit:** `feat(252e): apply background deadlines`.
+- [x] **Red:** T1 moves the call, a given `timeout_ms` ends it with `timedOut`, without it nothing ends the call, a completed call before T1 is unchanged, and a tool-side timeout and the task deadline never both fire.
+- [x] **Implement:** the timers on the task record.
+- [x] **Green:** the timer test file.
+- [x] **Commit:** `feat(252e): apply background deadlines`.
 
 ### G3 - Waiting cards and companion tool
 - [ ] **Red:** a question or secret card with a given `timeout_ms` is cancelled at that time, without it the card stays; `background_task` lists, reads and stops only tasks of its own conversation, and a repeated unchanged read says that the result arrives by itself.
