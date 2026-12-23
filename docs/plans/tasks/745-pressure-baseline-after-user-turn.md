@@ -1,0 +1,104 @@
+---
+base_branch: plan/619-compaction-first-class-operation
+merge_into: plan/619-compaction-first-class-operation
+size: M
+weight: 4
+estimate_lines: 110
+estimate_time: 3h
+estimate_rationale: "M by surface (context assembler seam, compaction orchestrator, one adapter-agnostic normalization helper, the preflight integration file and its owning docs page); weight 4 by the one invariant the repair must keep (fail closed for real drift) and the live evidence it must match. No stored format changes and no adapter edits."
+---
+
+# 745 - Pressure baseline after a user turn (card 339)
+
+## Goal
+
+A fresh provider-confirmed input value of the same route stays usable when the
+next user turn is appended, so admission is `mixed` (confirmed value + only the
+new suffix) instead of the full wire estimate. A real change of route, stable or
+context prompt material, tool schema, wire-visible request option, or historical
+message content still fails closed to the full estimate.
+
+## Diagnosis (Gate 1)
+
+Live evidence from the row-6 session (`9e25a6e6-...`) request dumps in the QA
+Home, not a guess:
+
+- The last confirmed request (04:35:47) carried system prompt 7533 chars and
+  returned `prompt_tokens: 31497`; its assistant row persisted
+  `context_usage.input_tokens: 31497` with `wire_proof: v1:4007...`.
+- The step before it ran the `memory` tool, which wrote
+  `User asked to remember code word ZEBRA42 for later.` into the user profile.
+- The next auto preflight (04:35:50) assembled system prompt 7588 chars: the
+  same prompt plus that memory line and a changed profile percentage. It
+  estimated 108336 tokens (`estimated`), crossed the 89500 threshold
+  (0.25 x 358000) and compacted.
+- The ordinary request after the compaction measured 31866, and the later
+  manual `/compact` restored a receipt as 40906 `mixed` from 40882.
+
+Cause: `RunnerCompactionOrchestrator.restoreConfirmedInputUsageBaseline` accepts
+a persisted receipt only when `ConfirmedUsageReceipt.provenBy` matches the
+active adapter's remeasurement, and `RequestPressureEvaluator.wireProof` binds
+the stable material and every ordered wire item - the system message is item 0.
+The volatile tier of the system prompt (date line, session/model/provider
+identity, memory) is rebuilt every turn by design
+(`AgentContextAssembler`), so one memory write changes item 0, the proof fails,
+no baseline is restored, `_baselineDeltaTokens` returns null, and admission uses
+the full wire estimate. Appending a user turn alone is not the trigger: a pure
+append extends the measurement, but every turn can change the volatile tail.
+
+## Locked Decisions
+
+- The volatile tier is per-turn metadata and is excluded from the baseline wire
+  proof. Stable identity, context (workspace, AGENTS.md, skills, runtime
+  context), tool schemas, request options, route identity and historical
+  messages stay inside it.
+- No new stored format: the proof payload shape is unchanged; the material is
+  normalized before it is measured and hashed.
+- The explicit fallback estimate stays exact: the unnormalized measurement is
+  still taken for admission when no baseline applies.
+- The baseline delta comes from normalized material, so a volatile difference
+  between the confirmed and current turn is not modeled. It is bounded by the
+  memory limits (2200 + 1375 chars) plus the date and identity lines and is
+  covered by the safety buffer; documented on the owning page.
+- A system message that does not end with the current volatile tail is measured
+  unchanged, so an unexpected prompt shape keeps failing closed.
+
+## Gates
+
+### G1 - Diagnosis and task file
+
+- [x] Cause checked in code and against live request dumps, not assumed.
+- [x] `745` free on `main` and every local branch; task file written with gates
+      and an empty Timing section; committed.
+
+### G2 - Red preflight integration test
+
+- [ ] One integration test in
+      `agent/test/engine/runtime/compaction_preflight_integration_test.dart`
+      reproduces the live shape: a real `BaseOpenAIAdapter` answer confirms
+      about 31k input, memory changes, a new user turn is appended, and the next
+      preflight must report `mixed` with the confirmed value and an estimate
+      below 89500.
+- [ ] The test fails on the current code (`estimated`, full wire estimate) and
+      its failure is recorded before the repair.
+
+### G3 - Smallest repair
+
+- [ ] The baseline material is normalized (volatile system tail removed) at
+      stage, preflight and restore, so a same-route confirmed value survives a
+      volatile change and only the appended suffix is estimated.
+- [ ] A drift case still falls back: the existing table keeps route, context
+      prompt, tool schema, request option, foreign identity and historical
+      message drift red, and the new case proves the volatile change is the only
+      tolerated difference.
+
+### G4 - Docs, verification and close
+
+- [ ] Owning docs page updated (`docs/technical/context_compaction.md`).
+- [ ] Analyzer and the affected test files run in one command.
+- [ ] Task file moved to `docs/plans/tasks/done/`.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
