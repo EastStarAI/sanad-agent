@@ -34,6 +34,8 @@ class FilesTreeController extends ChangeNotifier {
   bool isLoading(String path) => _loadingPaths.contains(path);
   Object? errorFor(String path) => _errors[path];
   WorkspaceTreeSnapshot? snapshotFor(String path) => _snapshots[path];
+  bool get anyTruncated =>
+      _snapshots['']?.truncated == true || _expandedPaths.any((path) => _snapshots[path]?.truncated == true);
 
   /// Binds this controller to a device and registered workspace id.
   /// Returns true when identity changed (silent reset for build-safety).
@@ -73,6 +75,11 @@ class FilesTreeController extends ChangeNotifier {
     if (!_snapshots.containsKey(path) && !_loadingPaths.contains(path)) {
       unawaited(_load(path));
     }
+  }
+
+  void retry(String path) {
+    if (!hasWorkspace || _loadingPaths.contains(path)) return;
+    unawaited(_load(path));
   }
 
   void refresh() {
@@ -224,31 +231,79 @@ class _FilesTabState extends State<FilesTab> {
                   ],
                 ),
               ),
-            Expanded(
-              child: controller.isLoading('') && root == null
-                  ? const Center(child: AppProgressIndicator())
-                  : ListView.builder(
-                      controller: _scrollController,
-                      itemCount: nodes.length,
-                      itemBuilder: (context, index) {
-                        final node = nodes[index];
-                        final entry = node.entry;
-                        return FileTreeRow(
-                          entry: entry,
-                          depth: node.depth,
-                          isExpanded: controller.isExpanded(entry.path),
-                          onTap: () {
-                            if (entry.isDirectory) {
-                              controller.toggleDirectory(entry.path);
-                            } else {
-                              widget.onOpenFile(entry.relativePath.isEmpty ? entry.name : entry.relativePath);
-                            }
-                          },
-                        );
-                      },
-                    ),
-            ),
+            Expanded(child: _buildBody(context, root, nodes, l10n, theme)),
+            if (controller.anyTruncated)
+              Padding(
+                key: const Key('right_panel_files_truncated'),
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                child: Text(
+                  l10n.workspaceBrowserTruncated,
+                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    WorkspaceTreeSnapshot? root,
+    List<_TreeNode> nodes,
+    AppLocalizations l10n,
+    ThemeData theme,
+  ) {
+    final controller = widget.controller;
+    if (!controller.hasWorkspace) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            l10n.rightPanelFilesUnavailable,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ),
+      );
+    }
+    if (controller.isLoading('') && root == null) return const Center(child: AppProgressIndicator());
+    if (controller.errorFor('') != null && root == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(l10n.rightPanelFilesError, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+            TextButton(onPressed: () => controller.retry(''), child: Text(l10n.retry)),
+          ],
+        ),
+      );
+    }
+    if (nodes.isEmpty) {
+      return Center(
+        child: Text(
+          l10n.rightPanelFilesEmpty,
+          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+      );
+    }
+    return ListView.builder(
+      controller: _scrollController,
+      itemCount: nodes.length,
+      itemBuilder: (context, index) {
+        final node = nodes[index];
+        final entry = node.entry;
+        return FileTreeRow(
+          entry: entry,
+          depth: node.depth,
+          isExpanded: controller.isExpanded(entry.path),
+          onTap: () {
+            if (entry.isDirectory) {
+              controller.toggleDirectory(entry.path);
+            } else {
+              widget.onOpenFile(entry.relativePath.isEmpty ? entry.name : entry.relativePath);
+            }
+          },
         );
       },
     );

@@ -156,4 +156,33 @@ void main() {
     completer.complete(snapshot('/repo/lib', const []));
     expect(await first, same(await second));
   });
+
+  testWidgets('handles empty, truncated+refresh, error+retry, and missing/exec_root workspace', (tester) async {
+    for (final badId in <String?>[null, '   ', 'exec_root:/tmp/x']) {
+      await pumpTab(tester, workspaceId: badId);
+      expect(find.text('No registered workspace is selected for this conversation.'), findsOneWidget);
+    }
+    expect(transport.browseWorkspaceTreeRequests, isEmpty);
+
+    var fail = true;
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async {
+      if (fail) throw StateError('boom');
+      return snapshot('/repo', const [], truncated: true);
+    };
+
+    await pumpTab(tester);
+    expect(find.text('Could not load files.'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+
+    fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('This folder is empty.'), findsOneWidget);
+    expect(find.text('Showing the first set of entries for this folder.'), findsOneWidget);
+    expect(transport.browseWorkspaceTreeRequests, hasLength(2));
+
+    await tester.tap(find.byKey(const Key('right_panel_files_refresh_btn')));
+    await tester.pumpAndSettle();
+    expect(transport.browseWorkspaceTreeRequests, hasLength(3));
+  });
 }

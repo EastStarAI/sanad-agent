@@ -1,7 +1,7 @@
 ---
 title: "722: Files tab - the workspace tree"
 status: "todo"
-current_gate: "G2"
+current_gate: "G3"
 remaining_estimate: "100%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
@@ -59,10 +59,10 @@ existing workspace-tree command, and opens a file tab when a file is tapped.
 - [x] **Commit:** `feat(722): show the workspace tree`.
 
 ### G2 - States and workspace identity
-- [ ] **Red:** empty, error+retry and truncated snapshots each render once; a missing workspace shows unavailable with zero requests; retry re-requests.
-- [ ] **Implement:** states.
-- [ ] **Green:** state tests.
-- [ ] **Commit:** `feat(722): handle tree states`.
+- [x] **Red:** empty, error+retry and truncated snapshots each render once; a missing workspace shows unavailable with zero requests; retry re-requests.
+- [x] **Implement:** states.
+- [x] **Green:** state tests.
+- [x] **Commit:** `feat(722): handle tree states`.
 
 ### G3 - File tap and retention
 - [ ] **Red:** a file tap calls `onOpenFile(path)` once; a directory tap never does; a second tap activates the existing tab; dismiss and rotation keep expansion and scroll.
