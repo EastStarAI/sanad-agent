@@ -9,7 +9,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_command_translator.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart';
@@ -46,6 +50,77 @@ Map<String, dynamic> _commandShape(String command) {
   };
 }
 
+BackgroundToolTaskRecord _task(
+  String taskId,
+  String toolCallId,
+  BackgroundToolTaskStatus status,
+) => BackgroundToolTaskRecord(
+  taskId: taskId,
+  sessionId: 'joint-session',
+  toolCallId: toolCallId,
+  toolName: 'shell_execute',
+  runId: 'run-joint',
+  generation: 1,
+  status: status,
+  movedAt: DateTime.utc(2026, 12, 23, 10, 0, 30),
+  deadlineAt: DateTime.utc(2026, 12, 23, 11),
+  createdAt: DateTime.utc(2026, 12, 23, 10, 0, 30),
+  updatedAt: DateTime.utc(2026, 12, 23, 10, 0, 30),
+);
+
+/// A real history answer: the real projector reads durable task rows and
+/// persisted tool messages, exactly as the gateway's history handler does.
+List<Map<String, dynamic>> _historyRows() {
+  final tasks = [
+    _task('task-joint', 'call-joint', BackgroundToolTaskStatus.running),
+    _task('task-wait', 'call-wait', BackgroundToolTaskStatus.awaitingUser),
+    _task('task-done', 'call-done', BackgroundToolTaskStatus.delivered),
+  ];
+  final projector = SessionHistoryProjector(
+    toolCallOriginLookup: (sessionId, {required toolCallId, String? turnId}) =>
+        null,
+    backgroundTasksLookup: (sessionId) => {
+      for (final task in tasks) task.toolCallId: task,
+    },
+  );
+  PersistedMessage assistant(String callId) => PersistedMessage(
+    rowId: 0,
+    message: Message(
+      role: MessageRole.assistant,
+      content: 'Calling',
+      toolCalls: [ToolCall(id: callId, name: 'shell_execute', arguments: {})],
+    ),
+  );
+  PersistedMessage tool(String callId) => PersistedMessage(
+    rowId: 0,
+    message: Message(
+      role: MessageRole.tool,
+      content: 'partial output',
+      toolCallId: callId,
+      metadata: {
+        'started_at': '2026-12-23T10:00:00.000Z',
+        'status': 'running',
+      },
+    ),
+  );
+  final projection = projector.project(
+    sessionId: 'joint-session',
+    persistedMessages: [
+      assistant('call-joint'),
+      tool('call-joint'),
+      assistant('call-wait'),
+      tool('call-wait'),
+      assistant('call-done'),
+      tool('call-done'),
+    ],
+    followingMessage: null,
+    baseTime: DateTime.utc(2026, 12, 23, 10),
+    sessionMetadata: null,
+    activeContinuation: const {},
+  );
+  return projection.messages;
+}
+
 void main() {
   final block = {
     'state': 'running',
@@ -59,6 +134,7 @@ void main() {
         _toolResult(metadata: {'background': block}),
       ).toJson(),
       'plain': AgentToCanonical.translate(_toolResult()).toJson(),
+      'history': _historyRows(),
       'commands': {
         'background': _commandShape(
           CanonicalEventTypes.toolBackgroundRequest,

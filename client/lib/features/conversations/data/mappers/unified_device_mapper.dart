@@ -86,6 +86,10 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       'started_at': row['started_at'] ?? metadata['started_at'],
       'terminal_at': row['terminal_at'] ?? metadata['terminal_at'],
       'cleanup_outcome': row['cleanup_outcome'] ?? metadata['cleanup_outcome'],
+      // The durable background task block of a moved call (Plan 252): the
+      // Agent attaches it to the first history row, and it must survive the
+      // history decode exactly like it does the live one.
+      'background': row['background'] ?? metadata['background'],
       'previous_provider_display_name':
           row['previous_provider_display_name'] ?? metadata['previous_provider_display_name'],
       'provider_display_name': row['provider_display_name'] ?? metadata['provider_display_name'],

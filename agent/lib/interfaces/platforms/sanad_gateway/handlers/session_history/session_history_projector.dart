@@ -6,6 +6,7 @@ import 'package:sanad_agent/core/models/persisted_tool_media.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/session_message_repository.dart';
 import 'package:sanad_agent/evolution/db/terminal_assistant_classifier.dart';
 import 'package:sanad_agent/evolution/models/session_history_page.dart';
@@ -21,6 +22,14 @@ typedef ToolCallOriginLookup =
       required String toolCallId,
       String? turnId,
     });
+
+/// Resolves a session's durable background tasks by `tool_call_id`.
+///
+/// The `background_tool_tasks` row is the one source of truth for a moved
+/// call's state after a reload; the projection reads it instead of a second
+/// copy in message metadata.
+typedef BackgroundTasksLookup =
+    Map<String, BackgroundToolTaskRecord> Function(String sessionId);
 
 /// Canonical history rows for one page plus the placements its synthetic rows
 /// need.
@@ -44,8 +53,24 @@ class SessionHistoryProjection {
 /// context-usage projection.
 class SessionHistoryProjector {
   final ToolCallOriginLookup toolCallOriginLookup;
+  final BackgroundTasksLookup? backgroundTasksLookup;
 
-  const SessionHistoryProjector({required this.toolCallOriginLookup});
+  const SessionHistoryProjector({
+    required this.toolCallOriginLookup,
+    this.backgroundTasksLookup,
+  });
+
+  /// The additive `background` wire block of one durable task, in the shape
+  /// the Client's background state parser reads.
+  static Map<String, dynamic> _backgroundBlock(
+    BackgroundToolTaskRecord task,
+  ) => {
+    'state': task.status.storageName,
+    'task_id': task.taskId,
+    if (task.movedAt != null) 'moved_at': task.movedAt!.toUtc().toIso8601String(),
+    if (task.deadlineAt != null)
+      'deadline_at': task.deadlineAt!.toUtc().toIso8601String(),
+  };
 
   SessionHistoryProjection project({
     required String sessionId,
@@ -64,6 +89,8 @@ class SessionHistoryProjector {
     final historyMessages = <Map<String, dynamic>>[];
     final historyStartByMessageRowId = <int, int>{};
     final toolResultByCallId = <String, Message>{};
+    final backgroundTasks = backgroundTasksLookup?.call(sessionId) ?? const {};
+    final backgroundProjectedCalls = <String>{};
     for (final pm in persistedMessages) {
       final m = pm.message;
       if (m.role == MessageRole.tool &&
@@ -276,6 +303,20 @@ class SessionHistoryProjector {
         )?.toString();
         final runtimeMs = message.metadata?['runtime_ms'];
         final resultCreatedAt = terminalAt ?? msgTime;
+        // Only the first row of a moved call carries the durable task state;
+        // a later row of the same call is the second appearance.
+        final toolCallId = resolvedToolContext.toolCallId;
+        final isFirstRowOfCall =
+            toolCallId == null || backgroundProjectedCalls.add(toolCallId);
+        final durableTask = isFirstRowOfCall && toolCallId != null
+            ? backgroundTasks[toolCallId]
+            : null;
+        final metadataBackground = message.metadata?['background'];
+        final background = metadataBackground is Map
+            ? metadataBackground
+            : durableTask == null
+            ? null
+            : _backgroundBlock(durableTask);
 
         historyMessages.add({
           'id': msgId,
@@ -308,6 +349,7 @@ class SessionHistoryProjector {
           'runtime_ms': ?runtimeMs,
           if (message.metadata?['cleanup_outcome'] != null)
             'cleanup_outcome': message.metadata!['cleanup_outcome'],
+          'background': ?background,
           'created_at': resultCreatedAt,
           'session_id': sessionId,
         });
