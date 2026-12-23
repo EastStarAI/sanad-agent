@@ -38,6 +38,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/client_cli/presentation/bloc/client_cli_cubit.dart';
 import 'package:sanad_client/features/client_cli/domain/client_cli_platform.dart';
 import 'package:sanad_client/features/client_cli/data/client_cli_approval_coordinator.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
@@ -202,6 +203,11 @@ class AppProviders extends StatelessWidget {
           ),
           Provider<ClientCliApprovalCoordinator>.value(
             value: getIt<ClientCliApprovalCoordinator>(),
+          ),
+          // App-scoped so route changes, locale rebuilds, and conversation
+          // switches keep each conversation's in-memory tabs until restart.
+          ChangeNotifierProvider<RightPanelController>(
+            create: (_) => RightPanelController(),
           ),
         ],
         child: ToastificationWrapper(child: child),

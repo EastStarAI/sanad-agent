@@ -1,7 +1,7 @@
 ---
 title: "765: right panel keeps scroll position and tabs"
 status: "in_progress"
-current_gate: "G1"
+current_gate: "G2"
 remaining_estimate: "1h"
 priority: "normal"
 parent_plan: "../done/308-right-panel.md"
@@ -54,9 +54,9 @@ parent 308):
   keeps each conversation's own tabs (and open state).
 
 ### G2 - Implementation
-- [ ] Preserve horizontal scroll position with Flutter's `PageStorageKey` while
+- [x] Preserve horizontal scroll position with Flutter's `PageStorageKey` while
   keeping `Key('right_panel_file_code_horizontal')` intact.
-- [ ] Repair panel controller/store ownership and per-conversation retention so
+- [x] Repair panel controller/store ownership and per-conversation retention so
   rebuilds, route changes, and conversation switches keep each conversation's
   panel state and tabs in memory.
 

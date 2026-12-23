@@ -37,6 +37,8 @@ import 'package:sanad_client/features/devices/presentation/bloc/gateway_connecti
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:provider/provider.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/devices/models/device_client.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
@@ -208,6 +210,7 @@ void main() {
         providers: [RepositoryProvider<SanadSocketService>.value(value: socket)],
         child: MultiBlocProvider(
           providers: [
+            ChangeNotifierProvider<RightPanelController>(create: (_) => RightPanelController()),
             BlocProvider<LocaleCubit>.value(value: localeCubit),
             BlocProvider<DeviceCubit>.value(value: deviceCubit),
             BlocProvider<AuthCubit>.value(value: authCubit),
@@ -412,11 +415,6 @@ class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
 }
 
 class _TestConversationRepository extends FakeConversationRepository {
-  final List<DeviceWorkspace> workspaces = [];
-
-  @override
-  Future<List<DeviceWorkspace>> listWorkspaces(DeviceConfig device) async => workspaces;
-
   @override
   Future<WorkspaceFileContent> readWorkspaceFile(
     DeviceConfig device,
