@@ -952,7 +952,8 @@ class RunnerStreamCoordinator {
         emitStartEvent: false,
         forcedOutput: forcedOutput,
         forcedIsError: forcedIsError,
-      forcedErrorCode: forcedErrorCode,
+        forcedErrorCode: forcedErrorCode,
+        adoptClaimedBackgroundTask: true,
       );
     } catch (e) {
       host.checkpointCoordinator.blockWorkItemOnResumeFailure(e);

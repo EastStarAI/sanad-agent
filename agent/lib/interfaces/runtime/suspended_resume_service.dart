@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -39,11 +40,13 @@ class SuspendedResumeService {
     PermissionManager? permissionManager,
     PersistedRuntimeStateRepository? persistedState,
     RuntimeRecoveryService? runtimeRecovery,
+    ToolBackgroundRegistry? backgroundTasks,
     SuspendedTerminalCommitted? onTerminalCommitted,
   }) : _checkpointStore = checkpointStore ?? SuspendedCheckpointStore(),
        _sessionManagerProvided = sessionManager,
        _persistedStateProvided = persistedState,
        _runtimeRecoveryProvided = runtimeRecovery,
+       _backgroundTasksProvided = backgroundTasks,
        _onTerminalCommitted = onTerminalCommitted,
        _runtimeCatalog = runtimeCatalog ?? getIt<LocalRuntimeCatalog>(),
        _runtimeContextBuilder =
@@ -56,6 +59,7 @@ class SuspendedResumeService {
   SessionManager? _sessionManagerProvided;
   final PersistedRuntimeStateRepository? _persistedStateProvided;
   final RuntimeRecoveryService? _runtimeRecoveryProvided;
+  final ToolBackgroundRegistry? _backgroundTasksProvided;
   final SuspendedTerminalCommitted? _onTerminalCommitted;
   SessionManager get _sessionManager =>
       _sessionManagerProvided ??= SessionManager();
@@ -68,6 +72,11 @@ class SuspendedResumeService {
       _runtimeRecoveryProvided ??
       (getIt.isRegistered<RuntimeRecoveryService>()
           ? getIt<RuntimeRecoveryService>()
+          : null);
+  ToolBackgroundRegistry? get _backgroundTasks =>
+      _backgroundTasksProvided ??
+      (getIt.isRegistered<ToolBackgroundRegistry>()
+          ? getIt<ToolBackgroundRegistry>()
           : null);
   final LocalRuntimeCatalog _runtimeCatalog;
   final RuntimeContextBuilder _runtimeContextBuilder;
@@ -191,6 +200,7 @@ class SuspendedResumeService {
         ? null
         : (
             workItemId: durableClaim.workItem?.workItemId,
+            backgroundTaskId: durableClaim.backgroundTaskId,
             runId: durableClaim.runId,
             generation: durableClaim.generation,
           );
@@ -287,17 +297,29 @@ class SuspendedResumeService {
         StreamDeltaSequencer(runId: ownerRunId ?? checkpoint.sessionId);
     var terminalCommitted = false;
 
-    if (!isAskUser && !isSecretRequest && decision['allowed'] == true) {
-      // Crossing this marker means startup must never replay the approved
-      // side effect. If the process exits afterward, normal interrupted-tool
-      // recovery records an unknown outcome instead.
-      await _checkpointStore.updateStatus(
-        requestId: requestId,
-        status: 'executing_tool',
-      );
-    }
-
+    BackgroundToolTask? claimedBackgroundTask;
     try {
+      if (!isAskUser && !isSecretRequest && decision['allowed'] == true) {
+        final backgroundTaskId = resumeOwner?.backgroundTaskId;
+        final backgroundTasks = _backgroundTasks;
+        if (backgroundTaskId != null && backgroundTasks != null) {
+          final record = _persistedState?.backgroundTasks.findTask(
+            backgroundTaskId,
+          );
+          if (record == null || record.status.isTerminal) return false;
+          claimedBackgroundTask = backgroundTasks.attachClaimed(
+            record: record,
+            arguments: checkpoint.toolArguments,
+          );
+        }
+        // Crossing this marker means startup must never replay the approved
+        // side effect. If the process exits afterward, normal interrupted-tool
+        // recovery records an unknown outcome instead.
+        await _checkpointStore.updateStatus(
+          requestId: requestId,
+          status: 'executing_tool',
+        );
+      }
       String fullContent = '';
       await for (final chunk in agentRunner.resumeAfterToolCall(
         toolCallId: checkpoint.toolCallId,
@@ -469,6 +491,9 @@ class SuspendedResumeService {
       await _checkpointStore.deleteByRequestId(requestId);
       return true;
     } finally {
+      if (claimedBackgroundTask != null) {
+        _backgroundTasks?.detachClaimed(claimedBackgroundTask.taskId);
+      }
       if (activeRun != null) {
         orchestrator!.releasePersistedSuspendedRun(activeRun);
       } else if (resumeOwner != null) {

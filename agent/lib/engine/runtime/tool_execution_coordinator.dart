@@ -732,6 +732,7 @@ class ToolExecutionCoordinator {
     String? forcedOutput,
     bool forcedIsError = false,
     ToolResultErrorCode? forcedErrorCode,
+    bool adoptClaimedBackgroundTask = false,
   }) async {
     final execution = await _executeSingleToolCall(
       toolCall,
@@ -744,6 +745,7 @@ class ToolExecutionCoordinator {
       forcedErrorCode: forcedErrorCode,
       appendToHistory: true,
       allowBackgroundMove: true,
+      adoptClaimedBackgroundTask: adoptClaimedBackgroundTask,
     );
     return execution.result.displayText;
   }
@@ -761,6 +763,7 @@ class ToolExecutionCoordinator {
     required bool appendToHistory,
     DateTime? startedAtOverride,
     bool allowBackgroundMove = false,
+    bool adoptClaimedBackgroundTask = false,
   }) async {
     // The reserved background arguments are read once and never reach the
     // tool: the shared wrapper owns their defaults and clamping.
@@ -813,13 +816,23 @@ class ToolExecutionCoordinator {
         typedResult = ToolRejection.forCall(registry, toolCall.name);
       } else {
         try {
+          final claimedTask =
+              adoptClaimedBackgroundTask && resolution.tool.backgroundCapable
+              ? _backgroundRegistry?.taskForToolCall(sessionId, toolCall.id)
+              : null;
+          final useClaimedTask = claimedTask != null && claimedTask.isMoved;
           final execution = await runOrMoveWhenPossible(
-            registry: allowBackgroundMove && resolution.tool.backgroundCapable
+            registry:
+                !useClaimedTask &&
+                    allowBackgroundMove &&
+                    resolution.tool.backgroundCapable
                 ? _backgroundRegistry
                 : null,
             sessionId: sessionId,
             toolCall: effectiveToolCall,
-            runScope: cancellationScope,
+            runScope: useClaimedTask
+                ? claimedTask.cancellationScope
+                : cancellationScope,
             options: backgroundOptions,
             run: (scope, onProgress) => resolution.tool.executeResult(
               resolution.arguments,
@@ -830,9 +843,21 @@ class ToolExecutionCoordinator {
                 onExecutionProgress: onProgress,
               ),
             ),
-            onForegroundProgress: (progress) => checkpointCoordinator
-                .saveExecutingToolProgress(toolCall.id, progress),
+            onForegroundProgress: useClaimedTask
+                ? (progress) => _backgroundRegistry!.recordProgress(
+                    claimedTask.taskId,
+                    progress,
+                  )
+                : (progress) => checkpointCoordinator
+                      .saveExecutingToolProgress(toolCall.id, progress),
           );
+          if (useClaimedTask &&
+              !_canPublishToolEvents(claimedTask.cancellationScope)) {
+            return (
+              result: ToolOutputGuard.guardTypedResult(execution.result),
+              moved: null,
+            );
+          }
           typedResult = checkpointCoordinator.isolateLateResult(
             toolCall.id,
             execution.result,

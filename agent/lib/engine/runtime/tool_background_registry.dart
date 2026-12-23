@@ -208,6 +208,67 @@ class ToolBackgroundRegistry {
 
   BackgroundToolTask? task(String taskId) => _tasks[taskId];
 
+  /// Reattaches a durable moved task whose process has not spawned yet (for
+  /// example, an approval answered after restart) so its spawn fingerprint and
+  /// cancellation belong to the claimed task id instead of a fresh row.
+  BackgroundToolTask attachClaimed({
+    required BackgroundToolTaskRecord record,
+    Map<String, dynamic> arguments = const {},
+  }) {
+    final existing = _tasks[record.taskId];
+    if (existing != null) return existing;
+    var status = record.status;
+    if (status == BackgroundToolTaskStatus.awaitingUser) {
+      final updated = _repository.transition(
+        taskId: record.taskId,
+        to: BackgroundToolTaskStatus.running,
+      );
+      status = updated?.status ?? BackgroundToolTaskStatus.running;
+    }
+    final task = BackgroundToolTask(
+      taskId: record.taskId,
+      sessionId: record.sessionId,
+      toolCallId: record.toolCallId,
+      toolName: record.toolName,
+      runId: record.runId,
+      generation: record.generation,
+      cancellationScope: RunCancellationScope(
+        sessionId: record.sessionId,
+        runId: record.runId,
+        workItemId: null,
+        generation: record.generation,
+      ),
+      startedAt: record.createdAt,
+      arguments: arguments,
+      // Restored background approvals run detached from any turn work item.
+      startedInBackground: true,
+    )
+      ..movedAt = record.movedAt ?? record.createdAt
+      ..deadlineAt = record.deadlineAt
+      ..status = status;
+    if (record.processFingerprint != null) {
+      task.lastProgress = {'process': record.processFingerprint};
+      _persistedFingerprints[record.taskId] = record.processFingerprint!;
+    }
+    _tasks[task.taskId] = task;
+    return task;
+  }
+
+  /// Detaches a live task attached by [attachClaimed] once its resumed call
+  /// returns, unblocking any concurrent [cancel] waiter.
+  void detachClaimed(String taskId) {
+    final task = _tasks.remove(taskId);
+    if (task == null) return;
+    _persistedFingerprints.remove(taskId);
+    task.deadlineTimer?.cancel();
+    task.deadlineTimer = null;
+    task.activeTime.stop();
+    _approvalPauses.remove(taskId);
+    task.cancellationScope.markCompleted();
+    _releaseHold(task);
+    if (!task.settled.isCompleted) task.settled.complete();
+  }
+
   /// Every live task of one session, oldest first.
   List<BackgroundToolTask> tasksFor(String sessionId) => [
     for (final task in _tasks.values)

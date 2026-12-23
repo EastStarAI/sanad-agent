@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:logging/logging.dart';
 import 'package:mockito/mockito.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
@@ -9,6 +13,16 @@ import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/capabilities/skills/skill_load_service.dart';
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/capabilities/tools/system/process_tree_controller.dart';
+import 'package:sanad_agent/capabilities/models/tool_schema.dart';
+import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
@@ -18,10 +32,15 @@ import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
+import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/session_queue_coordinator.dart';
+import 'package:sanad_agent/interfaces/runtime/session_startup_recovery_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
+import 'package:sanad_agent/plugins/plugin_manager.dart';
 import 'package:test/test.dart';
 
 import 'interfaces_test.mocks.dart';
@@ -982,6 +1001,274 @@ void main() {
         );
       },
     );
+
+    test(
+      'approved background command after restart owns spawn identity and '
+      'cancellation, kills tree on second restart, delivers one interrupted '
+      'entry, and does not replay executing_tool',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-approve-r2';
+        const toolCallId = 'call-bg-approve-r2';
+        const requestId = 'req-bg-approve-r2';
+        const taskId = 'task-bg-approve-r2';
+
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final checkpoint = SuspendedCheckpoint(
+          checkpointId: 'cp-bg-approve-r2',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'sleep 60'},
+          permissionPayload: const {'command': 'sleep 60'},
+          createdAt: now,
+          updatedAt: now,
+        );
+        final sessionDb = SessionDB.fromState(stateDb);
+        sessionDb.saveSuspendedCheckpoint(checkpoint);
+        repo.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            runId: 'run-bg-approve-r2',
+            generation: 3,
+            status: BackgroundToolTaskStatus.awaitingUser,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        final bgRegistry = ToolBackgroundRegistry(
+          repository: repo.backgroundTasks,
+        );
+        getIt.registerSingleton<ToolBackgroundRegistry>(bgRegistry);
+
+        final spawned = Completer<Process>();
+        final releaseTool = Completer<void>();
+        var executions = 0;
+        final liveRegistry = ToolsRegistry()
+          ..registerTool(
+            _BgShellTestTool(
+              onRun: (context) async {
+                executions++;
+                final proc = await Process.start('sh', ['-c', 'sleep 60']);
+                final tree = ProcessTreeController.attach(
+                  proc,
+                  usesProcessGroup: false,
+                );
+                context!.onExecutionProgress?.call({
+                  'process': tree.fingerprint.toJson(),
+                });
+                context.cancellationScope?.register(
+                  'shell_execute:$toolCallId',
+                  () async {
+                    await tree.terminate(
+                      gracePeriod: const Duration(milliseconds: 100),
+                    );
+                  },
+                );
+                if (!spawned.isCompleted) spawned.complete(proc);
+                await releaseTool.future;
+                await proc.exitCode;
+                return ToolExecutionResult.text('unexpected completion');
+              },
+            ),
+          );
+        final toolCoordinator = ToolExecutionCoordinator(
+          sessionId: sessionId,
+          registry: liveRegistry,
+          sessionManager: mockSessionManager,
+          pluginManager: PluginManager(),
+          checkpointCoordinator: ContinuationCheckpointCoordinator(
+            sessionId: sessionId,
+          ),
+        );
+
+        when(mockSessionManager.getSuspendedCheckpointByRequestId(requestId))
+            .thenAnswer((_) => sessionDb.getSuspendedCheckpointByRequestId(requestId));
+        when(
+          mockSessionManager.updateSuspendedCheckpointStatus(
+            requestId: requestId,
+            status: anyNamed('status'),
+          ),
+        ).thenAnswer((invocation) {
+          sessionDb.updateSuspendedCheckpointStatus(
+            requestId: requestId,
+            status: invocation.namedArguments[#status] as String,
+          );
+        });
+        when(mockSessionManager.listSuspendedCheckpoints()).thenAnswer(
+          (_) => sessionDb.listSuspendedCheckpoints(),
+        );
+        when(mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId))
+            .thenAnswer((_) {
+              sessionDb.deleteSuspendedCheckpointByRequestId(requestId);
+            });
+        when(mockAgentRunner.registry).thenReturn(liveRegistry);
+        when(
+          mockAgentRunner.beginAuthoritativeRun(
+            'run-bg-approve-r2',
+            generation: 3,
+          ),
+        ).thenReturn(null);
+        when(
+          mockAgentRunner.endAuthoritativeRun('run-bg-approve-r2'),
+        ).thenReturn(null);
+        when(
+          mockAgentRunner.resumeAfterToolCall(
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            arguments: checkpoint.toolArguments,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            forcedOutput: null,
+            forcedIsError: false,
+            forcedErrorCode: null,
+            onToolEvent: anyNamed('onToolEvent'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((_) async* {
+          await toolCoordinator.executeSingleToolCall(
+            ToolCall(
+              id: toolCallId,
+              name: 'shell_execute',
+              arguments: checkpoint.toolArguments,
+            ),
+            callbacks: _NoopToolCallbacks(),
+            adoptClaimedBackgroundTask: true,
+          );
+          yield 'done';
+        });
+
+        final checkpointStore = SuspendedCheckpointStore(
+          sessionManager: mockSessionManager,
+        );
+        getIt.registerSingleton<SuspendedCheckpointStore>(checkpointStore);
+        final service = SuspendedResumeService(
+          checkpointStore: checkpointStore,
+          sessionManager: mockSessionManager,
+          runtimeCatalog: runtimeCatalog,
+          runtimeContextBuilder: const RuntimeContextBuilder(
+            skillRegistry: SkillRegistry(),
+          ),
+          workspaceRuntimeService: workspaceRuntimeService,
+          permissionManager: getIt<PermissionManager>(),
+          persistedState: repo,
+        );
+
+        final resumeFuture = service.resumeBackgroundDecision(
+          requestId: requestId,
+          decision: const {'allowed': true},
+          emitResponse: (_) async {},
+        );
+
+        Process? child;
+        try {
+          child = await spawned.future.timeout(const Duration(seconds: 5));
+          final liveRecord = repo.backgroundTasks.findTask(taskId)!;
+          expect(executions, 1);
+          expect(liveRecord.status, BackgroundToolTaskStatus.running);
+          expect(liveRecord.processFingerprint, isNotNull);
+          expect(liveRecord.processFingerprint!['pid'], child.pid);
+          expect(bgRegistry.task(taskId), isNotNull);
+          expect(
+            sessionDb.getSuspendedCheckpointByRequestId(requestId)?.status,
+            'executing_tool',
+          );
+          expect(repo.backgroundTasks.findTasksForSession(sessionId), hasLength(1));
+
+          // Simulate a second daemon restart while the command is still running:
+          // a fresh empty registry + reconciler + startup recovery.
+          final appender = _RecordingHistoryAppender();
+          final delivery = BackgroundResultDeliveryService(
+            repository: () => repo.backgroundTasks,
+            serializeOperation: _runNow,
+            runnerFor: (_) => appender,
+            activeRunnerFor: (_) => null,
+            isSessionBusy: (_) => false,
+            isCompacting: (_) => false,
+            hasQueued: (_) => false,
+            drainQueue: (_) {},
+            startWake: (_, _) async {},
+            retryAfterCompaction: (_, _) {},
+          );
+          final reconciler = BackgroundTaskRestartReconciler(
+            repository: () => repo.backgroundTasks,
+            delivery: delivery,
+            activeWorkItemFor: repo.findActiveWorkItem,
+            listSuspendedCheckpoints: checkpointStore.listRecoverable,
+            historyFor: (_) => appender.rows,
+            startWake: (_, _) async {},
+            isSessionBusy: (_) => false,
+            hasQueuedEvents: (_) => false,
+          );
+          getIt.registerSingleton<BackgroundTaskRestartReconciler>(reconciler);
+
+          var replayed = 0;
+          final recovery = SessionStartupRecoveryCoordinator(
+            getPersistedState: () => repo,
+            queueCoordinator: SessionQueueCoordinator(
+              getPersistedState: () => repo,
+              defaultModelForProvider: (_) => 'gpt-4o',
+            ),
+            suspendedEvents: {},
+            busySessions: {},
+            resumePersistedSuspendedDecision: ({
+              required checkpoint,
+              required emitResponse,
+            }) async {
+              replayed++;
+              return false;
+            },
+            emitResponse: (_) {},
+            canDrainQueue: (_) => true,
+            logger: Logger('test'),
+            runRestoredTurnCallback: ({
+              required event,
+              required turnRequest,
+              required agentRunner,
+              required isResume,
+            }) async {},
+            resumeRestoredSuspendedCallback: (_) async {},
+          );
+          await recovery.restorePersistedState();
+          await reconciler.deliverSettled();
+          await pumpEventQueue();
+
+          // Real process tree must be gone.
+          final probe = await Process.run('kill', ['-0', '${child.pid}']);
+          expect(probe.exitCode, isNot(0));
+          expect(appender.rows, hasLength(1));
+          expect(
+            appender.rows.single.metadata?['message_id'],
+            'background:$taskId',
+          );
+          expect(appender.rows.single.content, contains('interrupted'));
+          expect(
+            appender.rows.single.content,
+            contains('Its process tree was terminated.'),
+          );
+          expect(replayed, 0);
+          expect(executions, 1);
+        } finally {
+          if (child != null) {
+            child.kill(ProcessSignal.sigkill);
+          }
+          if (!releaseTool.isCompleted) releaseTool.complete();
+          await resumeFuture.timeout(const Duration(seconds: 5));
+        }
+      },
+      skip: Platform.isWindows,
+    );
   });
 }
 
@@ -992,3 +1279,72 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async =>
       const [];
 }
+
+class _BgShellTestTool extends BaseTool {
+  _BgShellTestTool({required this.onRun});
+
+  final Future<ToolExecutionResult> Function(ToolContext? context) onRun;
+
+  @override
+  bool get backgroundCapable => true;
+
+  @override
+  bool get isCooperativelyCancellable => true;
+
+  @override
+  ToolSchema get schema => ToolSchema(
+    name: 'shell_execute',
+    description: 'test shell',
+    parameters: const {
+      'type': 'object',
+      'properties': {'command': {'type': 'string'}},
+    },
+  );
+
+  @override
+  Future<ToolExecutionResult> executeResult(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) => onRun(context);
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async => (await executeResult(args, context: context)).displayText;
+}
+
+class _NoopToolCallbacks extends ToolExecutionCallbacks {
+  @override
+  Future<void> addToolMessage(
+    ToolCall toolCall,
+    String result, {
+    required bool isError,
+    DateTime? startedAt,
+    DateTime? terminalAt,
+    int? runtimeMs,
+  }) async {}
+
+  @override
+  void applyPendingSteerToToolResults(int numToolCalls) {}
+
+  @override
+  int currentHistoryLength() => 0;
+
+  @override
+  bool isToolMessagePresent(String toolCallId) => false;
+
+  @override
+  void saveHistory() {}
+}
+
+class _RecordingHistoryAppender implements MachineEntryAppender {
+  final List<Message> rows = [];
+
+  @override
+  Future<void> appendMachineEntry(Message message) async {
+    rows.add(message);
+  }
+}
+
+Future<T> _runNow<T>(String _, Future<T> Function() action) => action();
