@@ -563,10 +563,11 @@ String resolveSharedTestUnpreparedHomePath(
   return p.join(p.normalize(p.absolute(base)), 'sanad-test-home-$marker');
 }
 
-/// Returns the unprepared `SANAD_HOME` to inject, or null when the caller set one.
+/// Returns the unprepared `SANAD_HOME` under `TMPDIR`, or null when the caller set one.
 String? selectUnpreparedTestSanadHome(
   Map<String, String> environment, {
-  required String unpreparedHomePath,
+  required String marker,
+  String? unpreparedHomePath,
   Map<String, String>? inheritedEnvironment,
 }) {
   final callerHome =
@@ -575,7 +576,8 @@ String? selectUnpreparedTestSanadHome(
               : inheritedEnvironment?['SANAD_HOME'])
           ?.trim();
   if (callerHome != null && callerHome.isNotEmpty) return null;
-  return unpreparedHomePath;
+  return unpreparedHomePath ??
+      resolveSharedTestUnpreparedHomePath(environment, marker);
 }
 
 /// Injects an unprepared `SANAD_HOME` when the caller did not set one.
@@ -590,6 +592,7 @@ Map<String, String> withUnpreparedTestSanadHome(
 }) {
   final injected = selectUnpreparedTestSanadHome(
     environment,
+    marker: '',
     unpreparedHomePath: unpreparedHomePath,
     inheritedEnvironment: inheritedEnvironment,
   );

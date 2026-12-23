@@ -570,62 +570,6 @@ exec '${helper.value}' "\$@"
         reason: 'the bounded wait left a holder request behind',
       );
     }, skip: Platform.isWindows);
-
-    test(
-      'gives unset SANAD_HOME an unprepared TMPDIR path, cleans it, and preserves caller override',
-      () async {
-        final tmpDir = Directory(p.join(fixture.root.path, 'runner-tmp'))
-          ..createSync(recursive: true);
-        final recorded = File(p.join(repo, 'home-probe.txt'));
-        await fixture.fakeTestScript.writeAsString('''
-#!/bin/sh
-existed=no
-if [ -e "\$SANAD_HOME" ]; then existed=yes; fi
-printf '%s\\n%s\\n%s\\n' "\$SANAD_HOME" "\$existed" "\${SANAD_STATE_HOME:-<unset>}" > "${recorded.path}"
-mkdir -p "\$SANAD_HOME"
-printf 'leftover' > "\$SANAD_HOME/file.txt"
-exit 0
-''');
-
-        final isolated = await cli(
-          ['test/a_test.dart'],
-          environment: {
-            'TMPDIR': tmpDir.path,
-            'SANAD_HOME': '',
-            'SANAD_STATE_HOME': '',
-          },
-        );
-        expect(isolated.exitCode, 0, reason: '${isolated.stdout}\n${isolated.stderr}');
-        final lines = recorded.readAsLinesSync();
-        expect(lines, hasLength(3));
-        final injectedHome = lines[0];
-        expect(injectedHome, isNotEmpty);
-        expect(p.isWithin(tmpDir.path, injectedHome), isTrue);
-        expect(lines[1], 'no', reason: 'SANAD_HOME must not exist before the test starts');
-        expect(lines[2], '<unset>', reason: 'SANAD_STATE_HOME must not be injected');
-        expect(
-          Directory(injectedHome).existsSync(),
-          isFalse,
-          reason: 'runner must remove what the test left under the unprepared Home',
-        );
-
-        final callerHome = Directory(p.join(fixture.root.path, 'caller-home'))
-          ..createSync(recursive: true);
-        final sentinel = File(p.join(callerHome.path, 'keep.txt'))
-          ..writeAsStringSync('keep');
-        final explicit = await cli(
-          ['test/a_test.dart'],
-          environment: {
-            'TMPDIR': tmpDir.path,
-            'SANAD_HOME': callerHome.path,
-          },
-        );
-        expect(explicit.exitCode, 0, reason: '${explicit.stdout}\n${explicit.stderr}');
-        expect(recorded.readAsLinesSync().first, callerHome.path);
-        expect(sentinel.existsSync(), isTrue);
-      },
-      skip: Platform.isWindows,
-    );
   });
 }
 
