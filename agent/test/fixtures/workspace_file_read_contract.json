@@ -1,0 +1,65 @@
+{
+  "generated_by": "cd agent && UPDATE_CONTRACT=1 fvm dart test test/interfaces/platforms/sanad_gateway/handlers/workspace_command_handler_test.dart",
+  "cases": {
+    "text_page": {
+      "event": "workspace_file_content",
+      "payload": {
+        "request_id": "<request_id>",
+        "content": "hello",
+        "size": 12,
+        "modified_at": "2026-01-02T03:04:05.000Z",
+        "binary": false,
+        "redacted": false,
+        "truncated": true,
+        "next_offset": 1,
+        "revision": "<revision>"
+      }
+    },
+    "binary": {
+      "event": "workspace_file_content",
+      "payload": {
+        "request_id": "<request_id>",
+        "content": "",
+        "size": 4,
+        "modified_at": "2026-01-02T03:04:05.000Z",
+        "binary": true,
+        "redacted": false,
+        "truncated": false,
+        "next_offset": null,
+        "revision": "<revision>"
+      }
+    },
+    "outside_workspace": {
+      "event": "error",
+      "payload": {
+        "request_id": "<request_id>",
+        "code": "outside_workspace",
+        "message": "Workspace file could not be read."
+      }
+    },
+    "missing": {
+      "event": "error",
+      "payload": {
+        "request_id": "<request_id>",
+        "code": "not_found",
+        "message": "Workspace file could not be read."
+      }
+    },
+    "too_large": {
+      "event": "error",
+      "payload": {
+        "request_id": "<request_id>",
+        "code": "too_large",
+        "message": "Workspace file could not be read."
+      }
+    },
+    "stale_revision": {
+      "event": "error",
+      "payload": {
+        "request_id": "<request_id>",
+        "code": "stale_revision",
+        "message": "Workspace file could not be read."
+      }
+    }
+  }
+}
