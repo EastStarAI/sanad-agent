@@ -1449,6 +1449,25 @@ void main() {
       }
     });
 
+    test('a batch rejects an unknown modifier before dispatching a key', () async {
+      final fake = await _FakeDriverVm.start();
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          '[{"action":"press_key","key":"enter","modifiers":["hyper"]}]',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 1);
+        expect(result.lines.join('\n'), contains('Unknown modifier: hyper'));
+        expect(fake.pressKeyCalls, isEmpty);
+      } finally {
+        await fake.close();
+      }
+    });
+
     test('an obscured tap names the blocker and dispatches nothing', () async {
       final fake = await _FakeDriverVm.start(
         tapResult: const {
@@ -2485,6 +2504,28 @@ void main() {
       },
     );
 
+    test('batch refuses a key press when the agent restarts during snapshot', () async {
+      final record = File('${tempDir.path}/endpoint-during-snapshot.json')
+        ..writeAsStringSync('{"schema":1,"pid":111}');
+      final fake = await _FakeDriverVm.start();
+      fake.onInspect = () => record.writeAsStringSync('{"schema":1,"pid":222}');
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          '[{"action":"snapshot"},{"action":"press_key","key":"enter"}]',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore, agentEndpointRecordPath: record.path);
+
+        expect(result.code, 1);
+        expect(result.lines.join('\n'), contains('111 -> 222'));
+        expect(fake.pressKeyCalls, isEmpty);
+      } finally {
+        await fake.close();
+      }
+    });
+
     test('batch keeps running on the same agent pid', () async {
       final fake = await _FakeDriverVm.start();
       final record = File('${tempDir.path}/endpoint-stable.json')
@@ -3483,6 +3524,7 @@ class _FakeDriverVm {
   int? appearAfterInspectCalls;
   Map<String, dynamic>? appearElement;
   bool mutateOnInspect = false;
+  void Function()? onInspect;
 
   /// When set, a reveal step moves the element at this index to this y value,
   /// simulating the auto-scroll that must not count as the tap's effect.
@@ -3622,6 +3664,7 @@ class _FakeDriverVm {
         case 'ext.sanad_client.inspect_ui':
           rpcOrder.add('inspect');
           inspectCalls++;
+          onInspect?.call();
           if (params['typeCensus'] == 'true') {
             typeCensusCalls++;
             final sequence = typeCensusSequence;

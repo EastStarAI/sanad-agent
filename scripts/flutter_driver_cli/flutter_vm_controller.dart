@@ -1180,12 +1180,16 @@ class FlutterVmController {
 
   /// Presses one key with [modifiers] held through the debug-only key seam.
   ///
-  /// The Client validates the key and modifier names before dispatching any
-  /// event, and the seam reports only what it dispatched; the caller verifies
-  /// the resulting UI state.
+  /// The seam reports only what it dispatched; the caller verifies the
+  /// resulting UI state.
   Future<DriverActionResult> pressKey(String key, {List<String> modifiers = const []}) async {
     final stopwatch = Stopwatch()..start();
     try {
+      for (final modifier in modifiers) {
+        if (!const {'shift', 'control', 'alt', 'meta'}.contains(modifier)) {
+          throw _DriverException('Unknown modifier: $modifier');
+        }
+      }
       final isolateId = await _discoverIsolateId('ext.sanad_client.press_key');
       final response = await _callRpc('ext.sanad_client.press_key', {
         'isolateId': isolateId,
@@ -2059,10 +2063,10 @@ class FlutterVmController {
           break;
 
         case 'snapshot':
-          final capture = step.fresh ? await captureSettledTree(timeout: stepTimeout) : await captureTree();
-          // A readable endpoint record makes this a checkpoint; an unreadable
-          // one leaves the guard inert instead of guessing.
+          // Checkpoint before the asynchronous capture so a restart during
+          // inspection cannot relabel the captured screen with the new pid.
           screenReadAgentPid = readEndpointAgentPid(agentEndpointRecordPath);
+          final capture = step.fresh ? await captureSettledTree(timeout: stepTimeout) : await captureTree();
           results.add(
             DriverActionResult(
               success: true,
