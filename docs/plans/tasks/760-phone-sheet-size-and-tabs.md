@@ -1,8 +1,8 @@
 ---
 title: "760: phone sheet size, compact tab row, and plus menu"
 status: "in_progress"
-current_gate: "G2 (r2)"
-remaining_estimate: "review round 1 repair + live verification"
+current_gate: "G3 (r2)"
+remaining_estimate: "live verification"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 base_branch: "plan/308-right-panel"
@@ -116,9 +116,6 @@ shared with the dock, while repairing the four phone-test defects from
   `live-308-panel-phone/REPORT.md`).
 - Driver `scroll --dy` reporting on the Files tree (obstacle noted in
   `live-308-panel-phone/REPORT.md`).
-- Dragging directly inside an inner controller-backed list (`FilesTab` /
-  `FileViewerTab`) to drive the sheet when already at offset 0 if live testing
-  shows Flutter's default nested-scroll handoff is insufficient.
 
 ## Gates
 
@@ -139,7 +136,7 @@ shared with the dock, while repairing the four phone-test defects from
 - [x] `right_panel_controller.dart`: kept unchanged (already minimal; handles open/activate/close/dismiss/file-tab Back order).
 - [x] `right_panel_tab_strip.dart`: shared compact header row (`+`, scrollable strip, fixed close), visual chip height vs 48 px touch target, sibling select and close targets.
 - [x] `right_panel_host.dart`: 36 px single row via shared strip, no title.
-- [ ] `right_panel_sheet.dart`: `DraggableScrollableSheet` with two fixed stops, compact handle, no title, no back chevron, keyboard inset, `PopScope` Back order. **Reopened by review round 1:** `_handleBodyScroll` only forwarded `OverscrollNotification` (`overscroll < 0`), which iOS `BouncingScrollPhysics` never emits, and dragging up at 2/3 scrolled the inner list instead of expanding the sheet to full. Repair: pass `DraggableScrollableSheet`'s `scrollController` to the active tab's own main vertical scrollable via `PrimaryScrollController` and delete `_handleBodyScroll`.
+- [x] `right_panel_sheet.dart`: `DraggableScrollableSheet` with two fixed stops, compact handle, no title, no back chevron, keyboard inset, `PopScope` Back order. Repaired review round 1 finding by deleting `_handleBodyScroll` and forwarding the sheet's `scrollController` to the active tab's own main vertical scrollable via `PrimaryScrollController` (with `NotificationListener<ScrollNotification>` saving and post-frame `restoreScroll` restoring each tab's offset; `wrapNonScrollable` keeps non-list states attached; `_syncFallbackScroll` covers arbitrary non-scrolling registry bodies; `OverflowBox` prevents `RenderFlex` overflow while dragging shut below header height; `GestureDetector` handles dragging from handle/tab row). Also keyed the code viewer's horizontal scroller (`right_panel_file_code_horizontal`). Note on `right_panel_sheet.dart` line count: 326 -> 352 (+26 for the three shared static helpers `isInSheet`/`restoreScroll`/`wrapNonScrollable`, `_syncFallbackScroll`, and the closing `OverflowBox`).
 - [x] `home_screen.dart`: register `menu` metadata on `conversationDetails` and `files` (not `file`).
 - [x] Defect 6a fix: `client/lib/driver/interaction_extensions.dart` (`resolveScrollableForTarget` checks descendants before `Scrollable.maybeOf`).
 - [x] Defect 6b fix: `session_cubit.dart` (`_onSessionUpdated` updates selected session even when absent from list) and `conversation_details_connector.dart` (prefer matching non-placeholder session).
@@ -148,9 +145,8 @@ shared with the dock, while repairing the four phone-test defects from
 - [x] Commit G2 (`639bd1b2`).
 
 ### G3 - Verification and landing checks
-- [x] Focused tests green with durations (`TMPDIR=/Volumes/Storage/development/.tmp-tests`): 230/232 passed in 89s (`wait=104s`), then `right_panel_sheet_test.dart` 15/15 passed in 10s (`wait=0.1s`) after fixing loop route reuse.
-- [x] `fvm flutter analyze` clean (4.8s).
-- [ ] `client/test/guards`: 9/10 passed; `file_size_ratchet_guard_test.dart` failed only on pre-existing `lib/features/conversations/data/clients/socket_conversation_client.dart` (1002 lines, untouched by this task).
+- [x] `client/test/guards`: 32/32 passed in 11.7s (`wait=135ms`); `test/widget/right_panel/`: 74/74 passed in 22.4s (`wait=93ms`).
+- [x] `fvm flutter analyze` clean (12.8s, full `client/`).
 - [x] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and `check_done_gates.rb main` green.
 - [x] Commit G3.
 - [x] Write `REPORT.md` (<= 12 lines) with live-test checklist and loaded skills.
@@ -168,7 +164,7 @@ shared with the dock, while repairing the four phone-test defects from
 ## Definition of Done
 
 - [x] `fvm flutter analyze` clean in `client/`.
-- [x] Focused tests pass; 9/10 `client/test/guards` pass (1 pre-existing ratchet failure on untouched `socket_conversation_client.dart`).
+- [x] Focused tests pass; 32/32 `client/test/guards` pass.
 - [x] Plan-number and done-gate scripts pass.
 - [x] `docs/plans/308-right-panel.md` updated.
 - [x] No runtime started; live-only checks listed in report.
