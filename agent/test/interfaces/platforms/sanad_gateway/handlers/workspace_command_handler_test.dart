@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/interfaces/models/device_control.dart';
 import 'package:sanad_agent/interfaces/models/workspace_control.dart';
@@ -1189,6 +1190,106 @@ void main() {
       expect(
         errorOf(reply)['code'],
         WorkspaceFileReadErrorCode.callerNotAuthorized.wireValue,
+      );
+    });
+
+    test('keeps listing a managed workspace without a bound session', () async {
+      final managed = await runtime.describeWorkspace(workspacePath);
+      final managedId = managed!['id'] as String;
+      for (final sessionId in [null, 'session-b']) {
+        final reply = await tree({
+          'workspace_id': managedId,
+          'path': workspacePath,
+          'session_id': sessionId,
+        });
+        expect(reply['event'], CanonicalEventTypes.workspaceTree);
+        final payload = Map<String, dynamic>.from(reply['payload'] as Map);
+        expect(payload['workspace_id'], managedId);
+      }
+    });
+
+    test('keeps the state home closed inside a bound workspace', () async {
+      final parent = Directory('${tempDir.path}-tree-state-parent')
+        ..createSync();
+      final state = Directory(p.join(parent.path, 'state'))..createSync();
+      addTearDown(() => parent.delete(recursive: true));
+      final previousStateHome = getSanadStateHome();
+      setSanadStateHomeOverride(state.path);
+      addTearDown(() => setSanadStateHomeOverride(previousStateHome));
+      File(p.join(parent.path, 'visible.txt')).writeAsStringSync('x');
+      final parentId =
+          (await runtime.createWorkspace(path: parent.path))['id'] as String;
+      final stateId =
+          (await runtime.createWorkspace(path: state.path))['id'] as String;
+      final stateHandler = WorkspaceCommandHandler(
+        runtimeService: runtime,
+        policyStore: policyStore,
+        admission: admission,
+        fileReader: WorkspaceFileContentReader(
+          resolveTrustedRoot: (id) async => switch (id) {
+            _ when id == parentId => parent.path,
+            _ when id == stateId => state.path,
+            _ => null,
+          },
+          sessionWorkspaceId: (id) => switch (id) {
+            'session-parent' => parentId,
+            'session-state' => stateId,
+            _ => null,
+          },
+          acceptedDeviceIds: () => {'device-a'},
+          protectedRoots: () => const [],
+        ),
+      );
+      Future<Map<String, dynamic>> stateTree({
+        required String sessionId,
+        required String workspaceId,
+        required String path,
+      }) => stateHandler.buildWorkspaceTreeEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.browseWorkspaceTree,
+          payload: {
+            'device_id': 'device-a',
+            'managed_remote': true,
+            'request_id': 'req-state-${sequence++}',
+            'session_id': sessionId,
+            'workspace_id': workspaceId,
+            'path': path,
+            CommandAuthority.payloadKey: CommandAuthority.owner.value,
+          },
+        ),
+      );
+
+      final canonicalParent = parent.resolveSymbolicLinksSync();
+      final listing = await stateTree(
+        sessionId: 'session-parent',
+        workspaceId: parentId,
+        path: canonicalParent,
+      );
+      expect(listing['event'], CanonicalEventTypes.workspaceTree);
+      final names = ((listing['payload'] as Map)['entries'] as List)
+          .cast<Map>()
+          .map((entry) => entry['name']);
+      expect(names, contains('visible.txt'));
+      expect(names, isNot(contains('state')));
+
+      final refusedEntry = await stateTree(
+        sessionId: 'session-parent',
+        workspaceId: parentId,
+        path: p.join(canonicalParent, 'state'),
+      );
+      expect(
+        errorOf(refusedEntry)['code'],
+        WorkspaceCommandErrorCodes.pathNotAllowed,
+      );
+
+      final refusedRoot = await stateTree(
+        sessionId: 'session-state',
+        workspaceId: stateId,
+        path: state.resolveSymbolicLinksSync(),
+      );
+      expect(
+        errorOf(refusedRoot)['code'],
+        WorkspaceCommandErrorCodes.pathNotAllowed,
       );
     });
   });

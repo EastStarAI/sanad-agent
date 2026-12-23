@@ -183,6 +183,7 @@ class WorkspaceCommandHandler {
     // session bound to that registered workspace may leave the managed root,
     // and it stays confined inside that workspace.
     String? remoteWorkspaceRoot;
+    WorkspaceFileReadException? bindingRefusal;
     final reader = _fileReader;
     if (managedRemote &&
         reader != null &&
@@ -194,11 +195,9 @@ class WorkspaceCommandHandler {
           _callerFor(event),
         );
       } on WorkspaceFileReadException catch (error) {
-        return _fileReadError(
-          requestId,
-          error.code.wireValue,
-          'Workspace tree could not be read.',
-        );
+        // A workspace inside the managed root still lists as before; only a
+        // root outside it depends on the bound-session authorization.
+        bindingRefusal = error;
       }
     }
     try {
@@ -215,6 +214,13 @@ class WorkspaceCommandHandler {
         ),
       );
     } catch (error) {
+      if (bindingRefusal != null) {
+        return _fileReadError(
+          requestId,
+          bindingRefusal.code.wireValue,
+          'Workspace tree could not be read.',
+        );
+      }
       return buildCommandMutationErrorEnvelope(
         requestId: requestId,
         action: 'browse workspace',

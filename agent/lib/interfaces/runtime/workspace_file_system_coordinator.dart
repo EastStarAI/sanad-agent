@@ -219,10 +219,13 @@ class WorkspaceFileSystemCoordinator {
     required int maxEntries,
     bool managed = false,
   }) async {
+    final stateHome = managed ? _stateHomeInside(rootPath) : null;
     final entities = <FileSystemEntity>[];
     await for (final entity in directory.list(followLinks: false)) {
       // Managed listings never report links, so no target is disclosed.
       if (managed && entity is Link) continue;
+      // The state home is never listed, even inside a bound workspace root.
+      if (stateHome != null && p.equals(entity.path, stateHome)) continue;
       entities.add(entity);
     }
     entities.sort((left, right) {
@@ -696,7 +699,9 @@ class WorkspaceFileSystemCoordinator {
   /// unusual layout; `null` for the normal layout where it lies outside.
   String? _stateHomeInside(String rootReal) {
     final stateHome = normalizePath(getSanadStateHome());
-    return p.isWithin(rootReal, stateHome) ? stateHome : null;
+    return p.equals(rootReal, stateHome) || p.isWithin(rootReal, stateHome)
+        ? stateHome
+        : null;
   }
 
   WorkspaceCommandException _notAllowed(String message) =>
