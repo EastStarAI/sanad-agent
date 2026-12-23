@@ -391,7 +391,8 @@ void main() {
       Message(
         role: MessageRole.tool,
         toolCallId: 'call-terminal',
-        content: 'Command completed.',
+        // Real output may quote the placeholder verbatim.
+        content: 'Still running in the background as task task-terminal.',
         metadata: const {
           'tool_call_id': 'call-terminal',
           'is_error': false,
