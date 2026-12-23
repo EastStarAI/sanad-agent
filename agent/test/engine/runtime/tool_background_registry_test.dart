@@ -89,7 +89,9 @@ void main() {
     busySessions.remove(sessionId);
 
     registry.release(first);
-    expect(reDriven, isEmpty);
+    registry.release(first);
+    expect(reDriven, isEmpty, reason: 'a repeated release cannot end the sibling hold');
+    expect(busySessions, contains(sessionId));
 
     registry.release(second);
     expect(reDriven, [sessionId]);

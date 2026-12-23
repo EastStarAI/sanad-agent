@@ -728,7 +728,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
     if (event.type != 'create_session') {
       final existingSession = existingSessionRecord;
-      final requestedWorkspaceId = _resolveWorkspaceId(
+      final requestedWorkspaceId = _metadataResolver.resolveWorkspaceId(
         event,
         fallback: existingSession?.workspaceId,
       );
@@ -915,7 +915,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
     final existingSession = existingSessionRecord;
     final isNewSession = existingSession == null;
-    final requestedWorkspaceId = _resolveWorkspaceId(
+    final requestedWorkspaceId = _metadataResolver.resolveWorkspaceId(
       event,
       fallback: existingSession?.workspaceId,
     );
@@ -992,9 +992,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         requestedWorkspaceId != null &&
         requestedWorkspaceId.isNotEmpty &&
         existingSession.workspaceId != requestedWorkspaceId) {
-      final resolvedWorkspaceMetadata = await _buildWorkspaceSessionMetadata(
-        requestedWorkspaceId,
-      );
+      final resolvedWorkspaceMetadata = await _metadataResolver.buildWorkspaceSessionMetadata(requestedWorkspaceId);
       sessionManager.db.saveSession(
         SessionState(
           sessionId: existingSession.sessionId,
@@ -1003,7 +1001,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           thinkingMode: existingSession.thinkingMode,
           title: existingSession.title,
           titleStatus: existingSession.titleStatus,
-          workspaceId: _workspaceIdFromMetadata(
+          workspaceId: _metadataResolver.workspaceIdFromMetadata(
             resolvedWorkspaceMetadata,
             fallback: requestedWorkspaceId,
           ),
@@ -1190,18 +1188,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       persist: persist,
     );
   }
-
-  String? _resolveWorkspaceId(GatewayEvent event, {String? fallback}) =>
-      _metadataResolver.resolveWorkspaceId(event, fallback: fallback);
-
-  Future<Map<String, dynamic>> _buildWorkspaceSessionMetadata(
-    String? workspaceId,
-  ) => _metadataResolver.buildWorkspaceSessionMetadata(workspaceId);
-
-  String? _workspaceIdFromMetadata(
-    Map<String, dynamic> metadata, {
-    String? fallback,
-  }) => _metadataResolver.workspaceIdFromMetadata(metadata, fallback: fallback);
 
   /// Rebuilds in-memory suspended runs, queued messages, and runtime notices
   /// from SQLite after a daemon restart. Called once during startup after DI

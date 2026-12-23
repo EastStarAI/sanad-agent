@@ -276,9 +276,9 @@ class ToolBackgroundRegistry {
   /// The call finished in the foreground: nothing is durable, the scope is
   /// marked complete, and the session hold is released.
   void release(BackgroundToolTask task) {
-    if (task.isMoved) return;
-    task.cancellationScope.markCompleted();
+    if (task.isMoved || !identical(_tasks[task.taskId], task)) return;
     _tasks.remove(task.taskId);
+    task.cancellationScope.markCompleted();
     _busySessions.releaseTask(task.sessionId);
     if (!task.settled.isCompleted) task.settled.complete();
   }
