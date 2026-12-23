@@ -1,5 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import '../sqlite_transaction.dart';
+
 /// Whether [error] is a SQLite lock-contention error (`SQLITE_BUSY` or
 /// `SQLITE_LOCKED`), either at the top level or inside a transaction.
 ///
@@ -45,4 +47,22 @@ bool columnExists(Database db, String table, String column) {
   return db
       .select('PRAGMA table_info($table)')
       .any((row) => row['name']?.toString() == column);
+}
+
+/// Runs [action] inside one `BEGIN IMMEDIATE` transaction with SQLite
+/// foreign-key enforcement switched off for the duration of the window.
+///
+/// SQLite ignores `PRAGMA foreign_keys` inside a transaction, so enforcement is
+/// disabled before `BEGIN IMMEDIATE` and restored in `finally` only when it
+/// was on before. Callers re-check their precondition inside [action] and call
+/// `SqliteTransaction.abort(null)` when another starter already finished it.
+void runTableRebuild(Database db, void Function() action) {
+  final foreignKeys =
+      db.select('PRAGMA foreign_keys').single['foreign_keys'] == 1;
+  if (foreignKeys) db.execute('PRAGMA foreign_keys = OFF');
+  try {
+    SqliteTransaction.runVoid(db, action);
+  } finally {
+    if (foreignKeys) db.execute('PRAGMA foreign_keys = ON');
+  }
 }

@@ -2919,6 +2919,140 @@ void main() {
         expect(_compactionTableSql(state.db), contains("'cancelled'"));
       },
     );
+
+    test(
+      'orphan rows in another table do not refuse the start and stay untouched',
+      () {
+        _installLegacyCompactionTable(state.db);
+        _insertLegacyCompactionOperation(
+          state.db,
+          compactionId: 'cmp-kept',
+          sessionId: 'session-1',
+        );
+        final operationsBefore = _compactionIdentityRows(state.db);
+        // A legacy database was written with foreign keys unenforced, so
+        // messages can point at sessions deleted long ago; the measured
+        // production database held 171 such rows.
+        state.db.execute('PRAGMA foreign_keys = OFF');
+        state.db.execute(
+          "INSERT INTO messages (session_id, data) VALUES "
+          "('deleted-session', '{\"role\":\"user\",\"content\":\"orphan\"}')",
+        );
+        state.db.execute('PRAGMA foreign_keys = ON');
+        final orphansBefore = _orphanMessageRows(state.db);
+        expect(orphansBefore, hasLength(1));
+        expect(
+          state.db.select('PRAGMA foreign_key_check'),
+          isNotEmpty,
+          reason: 'the legacy defect exists before the upgrade',
+        );
+
+        AgentStateDatabase.fromConnection(state.db);
+
+        expect(_compactionTableSql(state.db), contains("'cancelled'"));
+        expect(_compactionIdentityRows(state.db), operationsBefore);
+        expect(_orphanMessageRows(state.db), orphansBefore);
+      },
+    );
+
+    test(
+      'an operation row orphaned before the upgrade does not refuse the start',
+      () {
+        _installLegacyCompactionTable(state.db);
+        state.db.execute('PRAGMA foreign_keys = OFF');
+        _insertLegacyCompactionOperation(
+          state.db,
+          compactionId: 'cmp-orphan',
+          sessionId: 'deleted-session',
+        );
+        state.db.execute('PRAGMA foreign_keys = ON');
+        expect(
+          state.db.select(
+            'PRAGMA foreign_key_check(session_compaction_operations)',
+          ),
+          isNotEmpty,
+          reason: 'the row is already an orphan before the rebuild',
+        );
+
+        AgentStateDatabase.fromConnection(state.db);
+
+        expect(_compactionTableSql(state.db), contains("'cancelled'"));
+        expect(
+          state.db
+              .select(
+                'SELECT session_id, status FROM session_compaction_operations '
+                "WHERE compaction_id = 'cmp-orphan'",
+              )
+              .single
+              .values
+              .toList(),
+          ['deleted-session', 'started'],
+        );
+        expect(
+          state.db.select(
+            'PRAGMA foreign_key_check(session_compaction_operations)',
+          ),
+          isNotEmpty,
+          reason: 'the old defect is kept, neither repaired nor refused',
+        );
+      },
+    );
+
+    test(
+      'a NULL-key orphan operation row does not refuse the start after rowids shift',
+      () {
+        _installLegacyCompactionTable(state.db);
+        state.db.execute('PRAGMA foreign_keys = OFF');
+        state.db.execute(
+          '''
+          INSERT INTO session_compaction_operations (
+            rowid, compaction_id, session_id, trigger, status,
+            source_history_revision, source_start_message_id,
+            source_end_message_id, tail_start_message_id,
+            tail_end_message_id, provider_instance_id, model_id,
+            template_id, protocol, normalized_base_url, config_revision,
+            credential_revision, started_at
+          ) VALUES (
+            10, NULL, 'deleted-session', 'manual', 'started',
+            1, 1, 2, 3, 4, 'provider-1', 'gpt-4o', 'openai',
+            'openai_compatible', 'https://api.example.com/v1', 1, 1,
+            '2026-08-29T01:00:00.000Z'
+          )
+          ''',
+        );
+        state.db.execute('PRAGMA foreign_keys = ON');
+        final rowIdBefore = state.db
+            .select(
+              'SELECT rowid FROM session_compaction_operations '
+              'WHERE compaction_id IS NULL',
+            )
+            .single['rowid'];
+        expect(rowIdBefore, 10);
+        expect(
+          state.db.select(
+            'PRAGMA foreign_key_check(session_compaction_operations)',
+          ),
+          isNotEmpty,
+        );
+
+        AgentStateDatabase.fromConnection(state.db);
+
+        expect(_compactionTableSql(state.db), contains("'cancelled'"));
+        final rowAfter = state.db
+            .select(
+              'SELECT rowid, session_id, status '
+              'FROM session_compaction_operations WHERE compaction_id IS NULL',
+            )
+            .single;
+        expect(
+          rowAfter['rowid'],
+          isNot(rowIdBefore),
+          reason: 'the copy must actually reassign the NULL-key rowid',
+        );
+        expect(rowAfter['session_id'], 'deleted-session');
+        expect(rowAfter['status'], 'started');
+      },
+    );
   });
 
   group('cancelled terminal fence', () {
@@ -3247,6 +3381,46 @@ void _installLegacyCompactionTable(
     WHERE status = 'completed'
   ''');
 }
+
+/// Inserts one row into the legacy compaction table shape.
+void _insertLegacyCompactionOperation(
+  Database db, {
+  required String compactionId,
+  required String sessionId,
+}) {
+  db.execute(
+    '''
+    INSERT INTO session_compaction_operations (
+      compaction_id, session_id, trigger, status,
+      source_history_revision, source_start_message_id,
+      source_end_message_id, tail_start_message_id,
+      tail_end_message_id, provider_instance_id, model_id,
+      template_id, protocol, normalized_base_url, config_revision,
+      credential_revision, started_at
+    ) VALUES (?, ?, 'manual', 'started',
+      1, 1, 2, 3, 4, 'provider-1', 'gpt-4o', 'openai',
+      'openai_compatible', 'https://api.example.com/v1', 1, 1,
+      '2026-08-29T01:00:00.000Z')
+    ''',
+    [compactionId, sessionId],
+  );
+}
+
+List<List<Object?>> _compactionIdentityRows(Database db) => db
+    .select(
+      'SELECT compaction_id, session_id, status, started_at '
+      'FROM session_compaction_operations ORDER BY compaction_id',
+    )
+    .map((row) => row.values.toList())
+    .toList();
+
+List<List<Object?>> _orphanMessageRows(Database db) => db
+    .select(
+      "SELECT id, data FROM messages WHERE session_id = 'deleted-session' "
+      'ORDER BY id',
+    )
+    .map((row) => row.values.toList())
+    .toList();
 
 const String _wireProofFixture =
     'v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';

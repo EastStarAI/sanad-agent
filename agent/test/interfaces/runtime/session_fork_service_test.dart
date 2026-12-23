@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/di.dart';
 import 'dart:convert';
 
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/models/llm_finish_reason.dart';
 import 'package:sanad_agent/core/models/llm_provider_state.dart';
 import 'package:sanad_agent/core/models/message.dart';
@@ -1179,6 +1180,156 @@ void main() {
       containsAll(['one', 'two', 'second final']),
     );
   });
+
+  test(
+    'skips repair for a conversation with an unreadable message row and leaves it unchanged',
+    () {
+      final parentId = seedThreeTurns();
+      final db = SessionDB.fromState(state);
+      final parentRows = db.getPersistedMessages(parentId);
+      int parentRowId(String messageId) => parentRows
+          .singleWhere(
+            (entry) =>
+                MessageHistoryIdentity.read(entry.message).messageId ==
+                messageId,
+          )
+          .rowId;
+      _insertCompaction(
+        state,
+        id: 'compact-unreadable-parent',
+        sessionId: parentId,
+        status: 'completed',
+        sourceStart: parentRowId('m-u1'),
+        sourceEnd: parentRowId('m-a1'),
+        tailStart: parentRowId('m-u2'),
+        tailEnd: parentRowId('m-tool-res'),
+        startedAt: '2026-08-30T00:01:00Z',
+        completedAt: '2026-08-30T00:01:01Z',
+        summaryGoal: 'unreadable goal one',
+      );
+      _insertCompaction(
+        state,
+        id: 'compact-unreadable-parent-2',
+        sessionId: parentId,
+        status: 'completed',
+        sourceStart: parentRowId('m-u1'),
+        sourceEnd: parentRowId('m-a1'),
+        tailStart: parentRowId('m-u2'),
+        tailEnd: parentRowId('m-a2'),
+        startedAt: '2026-08-30T00:02:00Z',
+        completedAt: '2026-08-30T00:02:01Z',
+        summaryGoal: 'unreadable goal two',
+      );
+
+      final broken = fork.fork(
+        sourceSessionId: parentId,
+        requestId: 'fork-unreadable-broken',
+        targetMessageId: 'm-a3',
+        targetTurnId: 'turn-3',
+      );
+      final healthy = fork.fork(
+        sourceSessionId: parentId,
+        requestId: 'fork-unreadable-healthy',
+        targetMessageId: 'm-a3',
+        targetTurnId: 'turn-3',
+      );
+      expect(broken.outcome, SessionForkOutcome.accepted);
+      expect(healthy.outcome, SessionForkOutcome.accepted);
+      final brokenChildId = broken.child!.sessionId;
+      final healthyChildId = healthy.child!.sessionId;
+
+      final brokenClone1 = _cloneIdForGoal(
+        state,
+        brokenChildId,
+        'unreadable goal one',
+      );
+      final brokenClone2 = _cloneIdForGoal(
+        state,
+        brokenChildId,
+        'unreadable goal two',
+      );
+      final healthyClone = _cloneIdForGoal(
+        state,
+        healthyChildId,
+        'unreadable goal one',
+      );
+      final expectedHealthy = _compactionRow(state, healthyClone);
+      _storeOneRowLate(state, compactionId: brokenClone1, sessionId: brokenChildId);
+      _storeOneRowLate(state, compactionId: brokenClone2, sessionId: brokenChildId);
+      _storeOneRowLate(state, compactionId: healthyClone, sessionId: healthyChildId);
+
+      // Corrupt the row between clone1's tail end and clone2's tail end so a
+      // per-session rollback is also exercised, and include a non-JSON payload
+      // sentinel to ensure no content leaks to logs.
+      const secretSentinel = 'secret-unreadable-payload-marker';
+      final brokenTail2 = state.db
+          .select(
+            'SELECT tail_end_message_id FROM session_compaction_operations '
+            'WHERE compaction_id = ?',
+            [brokenClone2],
+          )
+          .single['tail_end_message_id'] as int;
+      state.db.execute(
+        'UPDATE messages SET data = ? WHERE session_id = ? AND id = ?',
+        ['{"role":"unknown_role","content":"$secretSentinel"', brokenChildId, brokenTail2 - 1],
+      );
+
+      final brokenOpsBefore = {
+        brokenClone1: _compactionRow(state, brokenClone1),
+        brokenClone2: _compactionRow(state, brokenClone2),
+      };
+      final brokenMessagesBefore = state.db
+          .select(
+            'SELECT id, data FROM messages WHERE session_id = ? ORDER BY id',
+            [brokenChildId],
+          )
+          .map((row) => [row['id'], row['data']])
+          .toList();
+
+      final warnings = <String>[];
+      final sub = Logger('ForkCompactionEndpointRepair').onRecord.listen((rec) {
+        if (rec.level >= Level.WARNING) warnings.add(rec.message);
+      });
+      addTearDown(sub.cancel);
+
+      ForkCompactionEndpointRepair.apply(state.db);
+
+      expect(_compactionRow(state, brokenClone1), brokenOpsBefore[brokenClone1]);
+      expect(_compactionRow(state, brokenClone2), brokenOpsBefore[brokenClone2]);
+      expect(
+        state.db
+            .select(
+              'SELECT id, data FROM messages WHERE session_id = ? ORDER BY id',
+              [brokenChildId],
+            )
+            .map((row) => [row['id'], row['data']])
+            .toList(),
+        brokenMessagesBefore,
+      );
+      expect(
+        _compactionRow(state, healthyClone)['tail_end_message_id'],
+        expectedHealthy['tail_end_message_id'],
+        reason: 'a sibling healthy conversation is still repaired',
+      );
+      expect(warnings, hasLength(1));
+      expect(warnings.single, isNot(contains(secretSentinel)));
+      expect(warnings.single, isNot(contains('unknown_role')));
+
+      // Valid JSON with an invalid message schema (ArgumentError) must also
+      // be skipped without leaking content.
+      state.db.execute(
+        'UPDATE messages SET data = ? WHERE session_id = ? AND id = ?',
+        ['{"role":"unknown_role","content":"$secretSentinel"}', brokenChildId, brokenTail2 - 1],
+      );
+      warnings.clear();
+      ForkCompactionEndpointRepair.apply(state.db);
+      expect(_compactionRow(state, brokenClone1), brokenOpsBefore[brokenClone1]);
+      expect(_compactionRow(state, brokenClone2), brokenOpsBefore[brokenClone2]);
+      expect(warnings, hasLength(1));
+      expect(warnings.single, isNot(contains(secretSentinel)));
+      expect(warnings.single, isNot(contains('unknown_role')));
+    },
+  );
 }
 
 void _insertCompaction(

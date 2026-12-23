@@ -27,22 +27,42 @@ abstract final class CompactionMessageAnchorLocator {
     );
     final targetRows = rows.where((row) => row['id'] == targetRowId);
     if (targetRows.isEmpty) return null;
-    final targetMessage = Message.fromJson(
-      jsonDecode(targetRows.first['data'] as String) as Map<String, dynamic>,
-    );
+    final targetMessage = _decodeRow(targetRows.first);
     final targetFingerprint = CompactionMessageAnchor.fingerprint(
       targetMessage,
     );
     var occurrence = 0;
     for (final row in rows) {
-      final message = Message.fromJson(
-        jsonDecode(row['data'] as String) as Map<String, dynamic>,
-      );
+      final message = _decodeRow(row);
       if (CompactionMessageAnchor.fingerprint(message) == targetFingerprint) {
         occurrence++;
       }
     }
     if (occurrence == 0) return null;
     return (fingerprint: targetFingerprint, occurrence: occurrence);
+  }
+
+  /// Decodes one stored message row, normalizing shape/decode errors to a
+  /// content-free [FormatException] so callers can skip unreadable legacy rows
+  /// without leaking stored JSON.
+  static Message _decodeRow(Row row) {
+    final data = row['data'];
+    if (data is! String) {
+      throw const FormatException('message row data is not a string');
+    }
+    final decoded = jsonDecode(data);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('message row data is not a JSON object');
+    }
+    try {
+      return Message.fromJson(decoded);
+    } on FormatException {
+      rethrow;
+    } on Object catch (error) {
+      if (error is TypeError || error is ArgumentError) {
+        throw const FormatException('message row failed schema decode');
+      }
+      rethrow;
+    }
   }
 }
