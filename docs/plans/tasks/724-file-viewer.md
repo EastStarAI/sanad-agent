@@ -1,7 +1,7 @@
 ---
 title: "724: file tabs and the file viewer"
 status: "todo"
-current_gate: "G2"
+current_gate: "G3"
 remaining_estimate: "100%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
@@ -61,10 +61,10 @@ without reprocessing, and explicit about everything that is not simple text.
 - [x] **Commit:** `feat(724): render file contents`.
 
 ### G3 - Tabs and refresh
-- [ ] **Red:** opening the same path twice activates one tab; refresh replaces content; closing the last tab removes the strip.
-- [ ] **Implement:** tab wiring.
-- [ ] **Green:** controller + widget test.
-- [ ] **Commit:** `feat(724): manage file tabs`.
+- [x] **Red:** opening the same path twice activates one tab; refresh replaces content; closing the last tab removes the strip.
+- [x] **Implement:** tab wiring.
+- [x] **Green:** controller + widget test.
+- [x] **Commit:** `feat(724): manage file tabs`.
 
 ### G4 - Performance profile
 - [ ] Profile opening, paging and scrolling near the caps on a low-end phone and a fast host; record frame misses, CPU and peak memory. No smoothness claim before the numbers.
