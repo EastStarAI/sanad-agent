@@ -242,6 +242,7 @@ class McpServerFormFields extends StatelessWidget {
         bearerConfigured
             ? AppLocalizations.of(context)!.mcpReplaceBearerToken
             : AppLocalizations.of(context)!.mcpBearerToken,
+        key: const Key('mcp_form_bearer_token_input'),
         hint: AppLocalizations.of(context)!.mcpEnterTokenString,
         prefixIcon: const Icon(Icons.vpn_key_outlined),
         obscure: obscureBearer,

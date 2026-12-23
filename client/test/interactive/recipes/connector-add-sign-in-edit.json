@@ -1,4 +1,5 @@
 {
+  "description": "Add a custom connector with OAuth sign-in from the add form, verify the saved entry, then edit it. Runs against a local scripted MCP server: every secret used here (OAuth client id/secret) is a dummy value for that server, never a real credential.",
   "steps": [
     {"action": "snapshot", "fresh": true},
     {"action": "tap", "key": "capabilities_sidebar_row"},
@@ -17,9 +18,6 @@
     {"action": "wait_for", "key": "mcp_form_save_hint", "absent": true, "timeout_seconds": 180},
     {"action": "tap", "key": "mcp_form_save_btn"},
     {"action": "wait_for", "key": "connectors_card_{{connector_id}}", "timeout_seconds": 30},
-    {"action": "tap", "key": "connectors_connect_{{connector_id}}"},
-    {"action": "wait_for", "key": "connectors_authorizing_{{connector_id}}", "timeout_seconds": 30},
-    {"action": "wait_for", "key": "connectors_authorizing_{{connector_id}}", "absent": true, "timeout_seconds": 180},
     {"action": "tap", "key": "connectors_entry_{{connector_id}}"},
     {"action": "tap", "key": "connectors_detail_edit_{{connector_id}}"},
     {"action": "enter_text", "key": "mcp_form_description_input", "text": "{{edited_description}}"},

@@ -128,9 +128,7 @@ class _ConnectorToolPanelState extends State<ConnectorToolPanel> {
               suffixIcon: _query.isEmpty
                   ? null
                   : IconButton(
-                      key: Key(
-                        'connectors_tools_search_clear_${widget.entryId}',
-                      ),
+                      key: Key('connectors_tools_search_clear_${widget.entryId}'),
                       tooltip: l10n.connectorsClearSearch,
                       icon: const Icon(Icons.close, size: 16),
                       onPressed: () {
@@ -232,29 +230,26 @@ class _ConnectorToolPanelState extends State<ConnectorToolPanel> {
               constraints: const BoxConstraints(
                 maxHeight: ConnectorToolPanel.maxListHeight,
               ),
-              // Every row is built inside the bounded viewport: a lazily built
-              // list leaves offscreen toggles out of the inspected tree, so a
-              // tester cannot target a tool it cannot see. The viewport keeps
-              // the panel's height bounded either way.
-              child: SingleChildScrollView(
+              child: ListView.builder(
+                shrinkWrap: true,
                 primary: false,
                 padding: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    for (final tool in filtered)
-                      _ConnectorToolRow(
+                itemCount: filtered.length,
+                itemBuilder: (context, index) {
+                  final tool = filtered[index];
+                  return _ConnectorToolRow(
                     entryId: widget.entryId,
                     tool: tool,
                     enabled: _isToolEnabled(tool.name),
-                        // A failed read leaves the last known state on screen
-                        // but blocks writes: the panel cannot vouch for the
-                        // server right now.
-                        onChanged: widget.writesEnabled && !widget.failed && !widget.loading
+                    // A failed read leaves the last known state on screen but
+                    // blocks writes: the panel cannot vouch for the server
+                    // right now.
+                    onChanged:
+                        widget.writesEnabled && !widget.failed && !widget.loading
                         ? (value) => widget.onToggleTool(tool.name, value)
                         : null,
-                      ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
         ],

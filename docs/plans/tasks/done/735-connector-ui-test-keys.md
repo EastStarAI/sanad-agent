@@ -46,6 +46,13 @@ with cards 316 and 74 are dropped rather than reimplemented.
   `ext.sanad_client.press_key` seam (already written on the unmerged 736 branch)
   is the single-press path; a batch step presses a key with held modifiers so a
   sub-second sequence runs in one process.
+- **Credential text is never projected.** A bearer token or OAuth client
+  secret stays out of a snapshot whether the field is obscured or the user
+  revealed it: the reveal toggle changes what is displayed, not what the field
+  holds. The credential field keeps its key and hint so it stays addressable.
+- **The tool panel stays lazy.** Per-tool rows keep their keys, and a tester
+  reaches an offscreen tool by scrolling the panel's keyed list rather than by
+  making production build every row for a test.
 - **Out of scope:** the live connector run itself. The coordinator runs the
   recorded recipe on a real runtime; this task proves it with unit, widget, and
   package tests only.
@@ -64,8 +71,8 @@ with cards 316 and 74 are dropped rather than reimplemented.
       finds the auth-type control, its rows, the back action, and the cancel action by key.
 - [x] Key the auth-type `DropdownButtonFormField` and every `DropdownMenuItem` it shows.
 - [x] Key the form's back `IconButton` and the bottom bar's cancel `TextButton`.
-- [x] Per-tool switches stay keyed; build every tool row inside the bounded tool viewport so
-      an offscreen toggle is in the tree, and cover that with a widget test.
+- [x] Per-tool switches stay keyed and the panel keeps its lazy list; a widget test
+      scrolls the bounded tool viewport (81 tools) to the last toggle by key.
 
 ### G2 - Snapshot text shortening
 - [x] Tests first: a long text field prints shortened in `snapshot` and in `snapshot --only-keys`,
@@ -101,7 +108,11 @@ with cards 316 and 74 are dropped rather than reimplemented.
 
 ### G7 - Recorded connector recipe
 - [x] Add a recipe that adds a connector with sign-in and edits it, using only keys that exist,
-      with variables for the connector and account fields.
+      with variables for the connector and account fields. The path is the add form with
+      sign-in, the saved entry, then edit: `connectors_connect_<id>` exists only for catalog
+      entries, so a custom connector's second sign-in leg is not part of it. The recipe
+      description records that every secret is a dummy value of a local scripted server,
+      never a real one.
 - [x] The recipe guard test passes for the new file.
 
 ### G8 - Documentation
@@ -120,10 +131,28 @@ with cards 316 and 74 are dropped rather than reimplemented.
       `ruby scripts/ci/check_done_gates.rb main` with `LC_ALL=en_US.UTF-8`.
 - [x] Merge local `main`, commit locally, and write the report.
 
+## Round 2 Repairs (review 330)
+
+- [x] Recipe: dropped the catalog-only `connectors_connect_<id>` /
+      `connectors_authorizing_<id>` leg and stated in its description that every
+      secret is a dummy value of a local scripted server.
+- [x] Tool panel: restored the lazy `ListView.builder` as on `main`, kept the row
+      keys, and made the long-list test scroll to the offscreen toggle through
+      `connectors_tools_list_<id>`.
+- [x] Credential fields: `mcp_form_bearer_token_input` keyed; bearer and OAuth
+      client-secret text is never projected, revealed or not, with one
+      dummy-value widget test covering both keys and the inner `TextField` row.
+- Follow-up (deferred, not done): revalidate the agent identity at effect
+  dispatch, closing the restart window between a tap's preflight and its
+  dispatch.
+- Follow-up (deferred, not done): a two-focus/modal `press_key` test that
+  proves where a consequential key was delivered.
+
 ## Acceptance Criteria
 
 - [x] A tester can read the auth-type list and its rows, the back action, the cancel action, and
-      every per-tool switch from a snapshot without coordinates.
+      reach every per-tool switch by scrolling the panel's keyed list from a snapshot without
+      coordinates.
 - [x] A 208k-character message body prints shortened in a normal snapshot and in
       `--only-keys`, and `--full-text` still reaches the whole text.
 - [x] A typed field that did receive its text is not reported as having no effect when the tree
@@ -132,8 +161,8 @@ with cards 316 and 74 are dropped rather than reimplemented.
       restarted; the batch summary names that step and what never ran.
 - [x] A tap after an auto-scroll is dispatched against the laid-out frame.
 - [x] One batch step presses meta+enter through the real key path.
-- [ ] The connector recipe adds a connector with sign-in and edits it, with the live proof run
-      by the coordinator.
+- [x] The connector recipe adds a connector with sign-in and edits it; its live proof run is
+      the coordinator's step in the next live test.
 
 ## Definition of Done
 

@@ -1576,13 +1576,6 @@ void main() {
         lessThanOrEqualTo(ConnectorToolPanel.maxListHeight),
       );
 
-        // Every tool row is built inside the bounded viewport, so a tester can
-        // target the last tool's switch without scrolling a lazy list first.
-        expect(
-          find.byKey(const Key('connectors_tool_toggle_lineartool_80')),
-          findsOneWidget,
-        );
-
       final toggle = find.byKey(
         const Key('connectors_tool_toggle_lineartool_0'),
       );
@@ -1605,6 +1598,18 @@ void main() {
         tester.getRect(search).top,
         searchTop,
         reason: 'The search field stays fixed while the tool list scrolls.',
+      );
+
+      // The panel builds rows lazily: an offscreen tool is reached by
+      // scrolling the panel's list, not by forcing every row to build.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('connectors_tool_toggle_lineartool_80')),
+        400,
+        scrollable: find.descendant(of: list, matching: find.byType(Scrollable)),
+      );
+      expect(
+        find.byKey(const Key('connectors_tool_toggle_lineartool_80')),
+        findsOneWidget,
       );
       },
     );
