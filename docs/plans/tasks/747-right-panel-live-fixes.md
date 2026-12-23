@@ -57,10 +57,10 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 
 ### G3 - Stable panel callback
 
-- [ ] **Red:** not applicable (review note on 725; the inherited callback is rebuilt every build).
-- [ ] **Implement:** pass one stable callback from the home screen state.
-- [ ] **Green:** existing right-panel and home tests.
-- [ ] **Commit:** `fix(747): keep one open-file callback`.
+- [x] **Red:** not applicable (review note on 725; the inherited callback is rebuilt every build).
+- [x] **Implement:** pass one stable callback from the home screen state.
+- [x] **Green:** existing right-panel and home tests.
+- [x] **Commit:** `fix(747): keep one open-file callback`.
 
 ### G4 - Verification and archive
 
@@ -74,7 +74,7 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 - [x] A workspace registered through a symbolic link lists files with workspace-relative names that the reader accepts.
 - [x] The same file opened from the tree and from a tool row is one tab.
 - [x] Details shows the provider-qualified model, a keyed and fully readable workspace path, and keyed values.
-- [ ] The home screen keeps one stable open-file callback.
+- [x] The home screen keeps one stable open-file callback.
 
 ## Definition of Done
 
