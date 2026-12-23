@@ -49,10 +49,10 @@ without reprocessing, and explicit about everything that is not simple text.
 ## Gates
 
 ### G1 - Shared code view
-- [ ] **Red:** the tool row and the viewer render the same code block for the same input; line numbers, horizontal scroll and selection.
-- [ ] **Implement:** extract `CodeContentView`; both call sites use it.
-- [ ] **Green:** widget test for both call sites.
-- [ ] **Commit:** `refactor(724): share the code content view`.
+- [x] **Red:** the tool row and the viewer render the same code block for the same input; line numbers, horizontal scroll and selection.
+- [x] **Implement:** extract `CodeContentView`; both call sites use it.
+- [x] **Green:** widget test for both call sites.
+- [x] **Commit:** `refactor(724): share the code content view`.
 
 ### G2 - Viewer states
 - [ ] **Red:** each state renders its own widget and no state leaks another's actions; a stale reply is ignored; "load more" appends once.
