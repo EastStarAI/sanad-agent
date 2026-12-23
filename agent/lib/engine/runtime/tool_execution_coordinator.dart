@@ -6,6 +6,7 @@ import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/view_image_media_metadata.dart';
 import '../../capabilities/permissions/permission_manager.dart';
+import '../../capabilities/runtime/interactive_user_input.dart';
 import '../../capabilities/registry/tools_registry.dart';
 import '../../capabilities/tools/background_call_arguments.dart';
 import '../../capabilities/tools/base_tool.dart';
@@ -972,12 +973,18 @@ class ToolExecutionCoordinator {
     );
   }
 
-  /// A refused call (user denial or policy deny) never ran; every other
-  /// exception is an execution failure.
-  static ToolResultErrorCode _errorCodeFor(Object error) =>
-      error is ToolPermissionDeniedException
-      ? ToolResultErrorCode.permissionDenied
-      : ToolResultErrorCode.executionFailed;
+  /// A refused call (user denial or policy deny) never ran; a card ended by
+  /// the task deadline is a timeout, a card stopped or closed is a plain
+  /// cancellation; every other exception is an execution failure.
+  static ToolResultErrorCode? _errorCodeFor(Object error) {
+    if (error is ToolPermissionDeniedException) {
+      return ToolResultErrorCode.permissionDenied;
+    }
+    if (error is InteractiveInputCancelled) {
+      return error.timedOut ? ToolResultErrorCode.timedOut : null;
+    }
+    return ToolResultErrorCode.executionFailed;
+  }
 }
 
 abstract interface class TypedToolExecutionCallbacks {

@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_user_input.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -22,6 +23,8 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/plugins/plugin_manager.dart';
 import 'package:test/test.dart';
 
@@ -69,6 +72,34 @@ class _BackgroundTestTool extends BaseTool {
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async => (await executeResult(args, context: context)).displayText;
+}
+
+/// A card that stays open until its request is cancelled.
+class _CardBridge extends PlatformRuntimeBridge {
+  final Completer<Map<String, dynamic>> decision = Completer();
+
+  @override
+  Future<Map<String, dynamic>> requestToolPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    Duration timeout = const Duration(seconds: 60),
+  }) => decision.future;
+
+  @override
+  bool cancelPermissionRequest({
+    required String requestId,
+    String? sessionId,
+    String outcome = 'cancelled',
+  }) {
+    if (!decision.isCompleted) {
+      decision.complete({
+        'cancelled': true,
+        'allowed': false,
+        'outcome': outcome,
+      });
+    }
+    return true;
+  }
 }
 
 class _RecordingCallbacks extends ToolExecutionCallbacks {
@@ -784,6 +815,87 @@ void main() {
         .single;
     gate.complete(ToolExecutionResult.text('done later'));
     await slow.task(record.taskId)!.settled.future;
+  });
+
+  test('a timeout of a waiting card reaches the model as a timeout', () async {
+    final slow = ToolBackgroundRegistry(
+      repository: persisted.backgroundTasks,
+      moveAfter: const Duration(minutes: 10),
+    );
+    getIt.unregister<ToolBackgroundRegistry>();
+    getIt.registerSingleton<ToolBackgroundRegistry>(slow);
+    final card = _CardBridge();
+    final tool = _BackgroundTestTool(
+      'card_timeout_252e',
+      run: (context) async {
+        final answer = await InteractiveUserInput(
+          bridge: card,
+          checkpointStore: () =>
+              SuspendedCheckpointStore(sessionManager: SessionManager()),
+          backgroundTasks: slow,
+        ).request(
+          toolName: 'card_timeout_252e',
+          checkpointPrefix: 'card',
+          context: context,
+          args: const {},
+          fields: const {'question': 'Proceed?'},
+        );
+        return ToolExecutionResult.text('answered: $answer');
+      },
+    );
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final events = <Map<String, dynamic>>[];
+
+    await coordinatorUnderTest.executeToolCalls(
+      [
+        ToolCall(
+          id: 'call-card-timeout',
+          name: 'card_timeout_252e',
+          arguments: const {'timeout_ms': 300},
+        ),
+      ],
+      parallel: false,
+      callbacks: _RecordingCallbacks(),
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      cancellationScope: runScope(),
+      onToolEvent:
+          ({
+            required String toolName,
+            String? input,
+            String? output,
+            ViewImageMediaMetadata? media,
+            required bool isError,
+            required bool isStart,
+            String? toolRunId,
+            DateTime? startedAt,
+            DateTime? terminalAt,
+            int? runtimeMs,
+            String? errorCode,
+            Map<String, dynamic>? background,
+          }) async {
+            events.add({
+              'is_start': isStart,
+              'error_code': errorCode,
+              'output': output,
+            });
+          },
+    );
+
+    final completion = events.singleWhere((e) => e['is_start'] == false);
+    expect(
+      completion['error_code'],
+      'timed_out',
+      reason: 'the deadline ended the card; it is not an execution error',
+    );
   });
 
   test('the coordinator applies the call\'s timeout_ms to its deadline',
