@@ -24,12 +24,12 @@ Scope `sanad-dev` restart build-guard checks so only a build or test owned by th
 - [x] Confirm plan number `752` is free and write this task file.
 
 ### G2 — Failing tests first
-- [ ] Add focused tests covering: nested worktree process does not block primary; primary process blocks primary; nested worktree process blocks that nested worktree; ambiguous/unsettled command falls back to cwd; unknown owner fails closed (blocks).
-- [ ] Confirm the new tests fail against current code before editing production code.
+- [x] Add focused tests covering: nested worktree process does not block primary; primary process blocks primary; nested worktree process blocks that nested worktree; ambiguous/unsettled command falls back to cwd; unknown owner fails closed (blocks).
+- [x] Confirm the new tests fail against current code before editing production code.
 
 ### G3 — Implementation
-- [ ] Update `scripts/sanad_dev/lib/src/infrastructure/foreign_worktree_activity.dart` to resolve owner by most specific known worktree root with process cwd fallback and fail-closed unknown-owner handling.
-- [ ] Confirm the focused test suite and `fvm dart analyze` in `scripts/sanad_dev` pass.
+- [x] Update `scripts/sanad_dev/lib/src/infrastructure/foreign_worktree_activity.dart` to resolve owner by most specific known worktree root with process cwd fallback and fail-closed unknown-owner handling.
+- [x] Confirm the focused test suite and `fvm dart analyze` in `scripts/sanad_dev` pass.
 
 ### G4 — Docs, landing checks, and archive
 - [ ] Update `docs/technical/sanad_dev_runtime_ownership.md` for the scoped owner resolution and cwd fallback; review closest `AGENTS.md` files and update only if stale.

@@ -165,4 +165,182 @@ void main() {
       expect(activities, isEmpty);
     });
   });
+
+  group('worktree owner scoping', () {
+    late Directory repoRoot;
+    late String nestedWorktree;
+
+    setUp(() async {
+      repoRoot = await Directory.systemTemp.createTemp('sanad-scope-');
+      nestedWorktree = '${repoRoot.path}/.agent/worktrees/fix-x';
+      await Process.run('git', ['init', '-b', 'main', repoRoot.path]);
+      await Process.run('git', [
+        '-C',
+        repoRoot.path,
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'init',
+      ]);
+      final wt = await Process.run('git', [
+        '-C',
+        repoRoot.path,
+        'worktree',
+        'add',
+        '-b',
+        'fix/x',
+        nestedWorktree,
+      ]);
+      expect(wt.exitCode, 0, reason: wt.stderr.toString());
+    });
+
+    tearDown(() async {
+      await repoRoot.delete(recursive: true);
+    });
+
+    test('nested worktree process does not block the primary', () async {
+      final activities = await detectForeignWorktreeActivity(
+        workspaceRoot: repoRoot.path,
+        currentPid: 999,
+        listProcessCommandLines: () async => [
+          '101\u0000/usr/bin/flutter test $nestedWorktree/client/test',
+        ],
+      );
+
+      expect(activities, isEmpty);
+    });
+
+    test('process in the primary itself blocks the primary', () async {
+      final activities = await detectForeignWorktreeActivity(
+        workspaceRoot: repoRoot.path,
+        currentPid: 999,
+        listProcessCommandLines: () async => [
+          '102\u0000/usr/bin/flutter test ${repoRoot.path}/client/test',
+        ],
+      );
+
+      expect(activities.map((a) => a.pid), [102]);
+    });
+
+    test('process in a nested worktree blocks that worktree', () async {
+      final activities = await detectForeignWorktreeActivity(
+        workspaceRoot: nestedWorktree,
+        currentPid: 999,
+        listProcessCommandLines: () async => [
+          '103\u0000/usr/bin/flutter test $nestedWorktree/client/test',
+        ],
+      );
+
+      expect(activities.map((a) => a.pid), [103]);
+    });
+
+    test('uses real process cwd when command line omits the path', () async {
+      final sleeper = await Process.start(
+        'sleep',
+        ['30'],
+        workingDirectory: nestedWorktree,
+      );
+      addTearDown(sleeper.kill);
+
+      final primaryActivities = await detectForeignWorktreeActivity(
+        workspaceRoot: repoRoot.path,
+        currentPid: 999,
+        listProcessCommandLines: () async => [
+          '${sleeper.pid}\u0000fvm flutter test',
+        ],
+      );
+      final nestedActivities = await detectForeignWorktreeActivity(
+        workspaceRoot: nestedWorktree,
+        currentPid: 999,
+        listProcessCommandLines: () async => [
+          '${sleeper.pid}\u0000fvm flutter test',
+        ],
+      );
+
+      expect(primaryActivities, isEmpty);
+      expect(nestedActivities.map((a) => a.pid), [sleeper.pid]);
+    }, skip: Platform.isWindows);
+
+    test('ambiguous command line settles owner by process cwd', () async {
+      const primary = '/Volumes/Storage/project';
+      const nested = '/Volumes/Storage/project/.agent/worktrees/fix-x';
+      const command = '104\u0000flutter test $primary/client $nested/client';
+
+      final nestedCwdResult = await detectForeignWorktreeActivity(
+        workspaceRoot: primary,
+        currentPid: 999,
+        listProcessCommandLines: () async => [command],
+        listWorktreeRoots: (_) async => [primary, nested],
+        readProcessCwd: (_) async => '$nested/client',
+      );
+      final primaryCwdResult = await detectForeignWorktreeActivity(
+        workspaceRoot: primary,
+        currentPid: 999,
+        listProcessCommandLines: () async => [command],
+        listWorktreeRoots: (_) async => [primary, nested],
+        readProcessCwd: (_) async => '$primary/client',
+      );
+      final unknownCwdResult = await detectForeignWorktreeActivity(
+        workspaceRoot: primary,
+        currentPid: 999,
+        listProcessCommandLines: () async => [command],
+        listWorktreeRoots: (_) async => [primary, nested],
+        readProcessCwd: (_) async => null,
+      );
+
+      expect(nestedCwdResult, isEmpty);
+      expect(primaryCwdResult.map((a) => a.pid), [104]);
+      expect(primaryCwdResult.single.ownerUnknown, isFalse);
+      expect(unknownCwdResult.map((a) => a.pid), [104]);
+      expect(unknownCwdResult.single.ownerUnknown, isTrue);
+      expect(
+        unknownCwdResult.single.summary,
+        contains('(worktree owner unknown)'),
+      );
+    });
+
+    test('unknown owner fails closed when worktree list fails', () async {
+      const primary = '/Volumes/Storage/project';
+      const nested = '/Volumes/Storage/project/.agent/worktrees/fix-x';
+
+      final activities = await detectForeignWorktreeActivity(
+        workspaceRoot: primary,
+        currentPid: 999,
+        listProcessCommandLines: () async => [
+          '105\u0000/usr/bin/flutter test $nested/client/test',
+        ],
+        listWorktreeRoots: (_) async => null,
+        readProcessCwd: (_) async => '$nested/client',
+      );
+
+      expect(activities.map((a) => a.pid), [105]);
+      expect(activities.single.ownerUnknown, isTrue);
+      final message = foreignWorktreeActivityMessage(
+        worktreeId: 'primary-12345678',
+        activities: activities,
+      );
+      expect(message, contains('Refusing to restart primary-12345678'));
+      expect(message, contains('(worktree owner unknown)'));
+      expect(message, contains('--force'));
+    });
+
+    test('unreferenced command ignores unrelated cwd', () async {
+      const primary = '/Volumes/Storage/project';
+      const nested = '/Volumes/Storage/project/.agent/worktrees/fix-x';
+
+      final activities = await detectForeignWorktreeActivity(
+        workspaceRoot: primary,
+        currentPid: 999,
+        listProcessCommandLines: () async => ['106\u0000flutter test'],
+        listWorktreeRoots: (_) async => [primary, nested],
+        readProcessCwd: (_) async => '/Volumes/Storage/other-repo/client',
+      );
+
+      expect(activities, isEmpty);
+    });
+  });
 }
