@@ -262,6 +262,18 @@ void main() {
     await future;
   });
 
+  test('updateSessionPreferences fails when the Agent answers nothing', () async {
+    socket.setConnected(false);
+
+    await expectLater(
+      commands.updateSessionPreferences(
+        sessionId: 'session-1',
+        notificationsEnabled: false,
+      ),
+      throwsA(isA<StateError>()),
+    );
+  });
+
   test('replayTurn sends the current route and explicit safety confirmation', () async {
     final future = commands.replayTurn(
       sessionId: 'session-1',
