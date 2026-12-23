@@ -11,6 +11,9 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
@@ -55,11 +58,13 @@ void main() {
   late _StubSessionCubit sessionCubit;
   late _StubDeviceCubit deviceCubit;
   late _StubMessagesCubit messagesCubit;
+  late _StubCapabilitiesCubit capabilitiesCubit;
 
   setUp(() {
     sessionCubit = _StubSessionCubit();
     deviceCubit = _StubDeviceCubit(DeviceActive(activeAgent: deviceOne, agents: [deviceOne, deviceTwo]));
     messagesCubit = _StubMessagesCubit();
+    capabilitiesCubit = _StubCapabilitiesCubit();
   });
 
   Future<void> pumpConnector(WidgetTester tester) async {
@@ -72,6 +77,7 @@ void main() {
             BlocProvider<SessionCubit>.value(value: sessionCubit),
             BlocProvider<DeviceCubit>.value(value: deviceCubit),
             BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+            BlocProvider<DeviceCapabilitiesCubit>.value(value: capabilitiesCubit),
             BlocProvider<ProviderUsageCubit>.value(value: _FakeProviderUsageCubit()),
           ],
           child: const Scaffold(body: ConversationDetailsConnector()),
@@ -80,6 +86,34 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('hides the notification switch when the Agent does not advertise it', (tester) async {
+    sessionCubit.select(sessionOn(deviceOne.id, 's1'));
+
+    await pumpConnector(tester);
+
+    expect(find.text('Notifications'), findsNothing);
+    expect(find.byType(Switch), findsNothing);
+  });
+
+  testWidgets('sends only the switch when it is toggled', (tester) async {
+    capabilitiesCubit.emitState(
+      const DeviceCapabilitiesState(
+        capabilitiesByAgentId: {
+          'd1': Capability(supportsSessionNotifications: true),
+        },
+      ),
+    );
+    sessionCubit.select(sessionOn(deviceOne.id, 's1'));
+
+    await pumpConnector(tester);
+
+    expect(find.text('Notifications'), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+
+    expect(messagesCubit.notificationRequests, [false]);
+  });
 
   testWidgets('hides execution and usage while a cold history switch hydrates', (tester) async {
     sessionCubit.select(sessionOn(deviceOne.id, 's2'));
@@ -199,7 +233,24 @@ class _StubDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
 class _StubMessagesCubit extends Cubit<SessionMessagesState> implements SessionMessagesCubit {
   _StubMessagesCubit() : super(const SessionMessagesState());
 
+  final List<bool> notificationRequests = [];
+
   void emitState(SessionMessagesState state) => emit(state);
+
+  @override
+  Future<String?> setNotificationsEnabled(bool enabled) async {
+    notificationRequests.add(enabled);
+    return null;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StubCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {
+  _StubCapabilitiesCubit() : super(const DeviceCapabilitiesState());
+
+  void emitState(DeviceCapabilitiesState state) => emit(state);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
