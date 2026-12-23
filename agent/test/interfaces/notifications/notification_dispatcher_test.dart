@@ -5,6 +5,7 @@ import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dar
 import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:test/test.dart';
 
 const _desktopInstance = '11111111-1111-4111-8111-111111111111';
@@ -56,7 +57,10 @@ final class _Presence implements NotificationTargetPresence {
 }
 
 final class _Harness {
-  _Harness({Set<String> attached = const {_desktopInstance}}) {
+  _Harness({
+    Set<String> attached = const {_desktopInstance},
+    Set<String>? notificationsOff,
+  }) : notificationsOff = {...?notificationsOff} {
     presence = _Presence(attached);
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
@@ -66,8 +70,14 @@ final class _Harness {
       timerFactory: timers.create,
       now: () => DateTime.utc(2026, 11, 13, 10),
       escalationDelay: NotificationDispatcher.defaultEscalationDelay,
+      notificationsEnabled: (sessionId) =>
+          !this.notificationsOff.contains(sessionId),
     );
   }
+
+  /// Conversations whose per-conversation switch is off, standing in for the
+  /// durable session metadata the production read hook consults.
+  final Set<String> notificationsOff;
 
   final List<NotificationInstructionMessage> instructions = [];
   final ClientInstanceProfiles profiles = ClientInstanceProfiles();
@@ -529,6 +539,80 @@ void main() {
       expect(withdrawn['event_id'], dispatchedEventId);
       expect(withdrawn['request_id'], 'request-restart');
       expect(withdrawn['reason'], NotificationWithdrawReason.resolved);
+    });
+  });
+
+  group('per-conversation switch', () {
+    test('absent metadata means on and only an explicit false is off', () {
+      expect(sessionNotificationsEnabled(null), isTrue);
+      expect(sessionNotificationsEnabled(const <String, dynamic>{}), isTrue);
+      expect(
+        sessionNotificationsEnabled(const <String, dynamic>{
+          notificationsEnabledMetadataKey: true,
+        }),
+        isTrue,
+      );
+      expect(
+        sessionNotificationsEnabled(const <String, dynamic>{
+          notificationsEnabledMetadataKey: false,
+        }),
+        isFalse,
+      );
+    });
+
+    test('off dispatches nothing and arms no timer', () {
+      final harness = _Harness(notificationsOff: {'session-1'});
+
+      harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+
+      expect(harness.instructions, isEmpty);
+      expect(harness.timers.started, isEmpty);
+      expect(harness.dispatcher.pendingCount, 0);
+    });
+
+    test('off withdraws the ask already shown and cancels its timer', () {
+      final harness = _Harness();
+      harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+      harness.notificationsOff.add('session-1');
+
+      harness.dispatcher.onNotificationsDisabled('session-1');
+
+      expect(harness.withdrawals, hasLength(1));
+      expect(
+        harness.notificationOf(harness.withdrawals.single)['reason'],
+        NotificationWithdrawReason.notificationsDisabled,
+      );
+      expect(harness.timers.started.single.cancelled, isTrue);
+      expect(harness.dispatcher.pendingCount, 0);
+    });
+
+    test('turning back on does not send the old ask again', () {
+      final harness = _Harness();
+      harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+      harness.notificationsOff.add('session-1');
+      harness.dispatcher.onNotificationsDisabled('session-1');
+      harness.notificationsOff.remove('session-1');
+
+      // Neither the switch turning on nor a late duplicate of the same ask may
+      // resurrect a withdrawn notification.
+      harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+      harness.timers.fireAll();
+
+      expect(harness.dispatches, hasLength(1));
+      expect(harness.withdrawals, hasLength(1));
+    });
+
+    test('off in one conversation leaves another conversation notifying', () {
+      final harness = _Harness(notificationsOff: {'session-1'});
+
+      harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+      harness.dispatcher.onAskCreated(
+        ask: _ask(requestId: 'request-2', sessionId: 'session-2'),
+        origin: _Harness.origin,
+      );
+
+      expect(harness.dispatches, hasLength(1));
+      expect(harness.dispatches.single.sessionId, 'session-2');
     });
   });
 }

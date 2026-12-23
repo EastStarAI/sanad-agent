@@ -14,6 +14,7 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:test/test.dart';
 import '../support/isolated_sanad_test_home.dart';
@@ -2545,6 +2546,11 @@ void main() {
           expect(exitCode, 0);
           expect(attachedFactoryCalled, isFalse);
           expect(standaloneClient.request?.message, 'answer locally');
+          expect(
+            standaloneClient.request?.metadata[runCommandTurnMetadataKey],
+            isTrue,
+            reason: 'the daemon seeds a new run conversation silent',
+          );
           expect(standaloneClient.disposed, isTrue);
           expect(out.toString(), contains('standalone response'));
           expect(err.toString(), isEmpty);
