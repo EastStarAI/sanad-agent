@@ -1,0 +1,183 @@
+---
+base_branch: main
+merge_into: main
+size: M
+weight: 3
+estimate_lines: 340
+estimate_time: 90m
+estimate_rationale: "M: two owned lib files, one new focused test file, two existing tests updated, three docs; weight 3 for the concurrency, cache-sharing, and warm-up contracts."
+---
+
+# Task 757: MCP discovery latency
+
+## Goal
+
+A turn never waits for connector tool listing it could already have: connectors
+that miss are listed at the same time, an answer cached for one effective
+configuration serves every workspace, and the listing is already running when
+the first message arrives after a daemon restart.
+
+## Evidence
+
+Measured on the owner's machine today (`turn_stage` trace, 17 turns):
+`discovery_mcp` is the largest part of the time before the user's message is
+echoed. Median 1.08 s, p90 3.2 s, twice 14.8 s and 16.2 s right after a restart;
+with a cached answer 1-2 ms. Three connectors listed one after another; the
+slow one is remote with 84 tools. 12 of 17 turns were a miss.
+
+## Locked Decisions and Scope
+
+- **D1 - Cache identity is the connector's effective configuration, not the
+  workspace.** `McpToolSpecsListing` keeps `name -> fingerprint -> entry`.
+  A workspace is only a way to resolve that configuration: two workspaces that
+  resolve the same effective configuration share one answer, and a different
+  configuration (draft test, stale edit, workspace override) never serves
+  another workspace's tools. A failure is recorded under its own fingerprint,
+  so it is never spread to another configuration.
+- **D2 - One request per configuration.** Concurrent misses for the same
+  `name + fingerprint` join a single in-flight future (a turn and the warm-up,
+  or two turns). The entry is removed from the in-flight map when it settles.
+- **D3 - Connectors are listed concurrently, the result stays ordered.**
+  Every enabled connector starts at once; specs are concatenated in the
+  configured order, not completion order. Each connector's `mcp_server` trace
+  line keeps its configured `index` and reports that connector's own measured
+  duration, emitted in configured order after the pass.
+- **D4 - The listing no longer closes live connections.** The pool is
+  process-wide and keyed by connector name, so a workspace-scoped listing has
+  no authority over a session another workspace may be using; closing it
+  forced that workspace to reconnect without invalidating its (shared) answer -
+  the reconnect loop this task must avoid. Connection lifetime keeps its
+  existing owners: a changed configuration in `_getOrConnectClient`, a failed
+  listing, a cancelled execution, `forgetServer` on revocation and deletion,
+  and `dispose`. A connector disabled in settings is still unusable
+  immediately: `executeTool` refuses it before opening or reusing a session and
+  the listing only offers enabled connectors. The `disconnected` field stays in
+  the `discovery_mcp` marker (extend, do not rename) and reports `0`.
+- **D5 - Warm-up starts once at daemon readiness.** For the default scope and
+  every registered workspace, enabled connectors are listed in the background:
+  unawaited, never in front of startup, never opening a disabled connector,
+  never starting a sign-in or showing a card (listing only connects; an
+  OAuth-less connector fails with a bounded authorization-required error), and
+  silent on failure. Warm-up records only successful answers: a transient
+  failure at startup must not be cached as the connector's answer and suppress
+  the first turn's retry. A turn that arrives while warm-up runs joins its
+  request (D2). Scopes are warmed one at a time so two workspaces with
+  different configurations of one connector cannot close each other's
+  connection in the same pass; within a scope all connectors run at once.
+- **Out of scope:** no new user-facing option, no new dependency, no change to
+  the connection pool's name key (that is a larger ownership change), no
+  change to the OAuth flow, and no rename of any existing trace stage or field.
+
+## References
+
+- `refrence_projects/hermes-agent` at `111c23a34751e73dab85a307181577cea2197766`:
+  `tools/mcp/manager.py` `_discover_all` connects every candidate with
+  `asyncio.gather` under a bounded semaphore and records each server's outcome
+  separately.
+- `refrence_projects/opencode` at `e441dafb09857d797416c9e4573a2217b63e8797`:
+  `packages/core/src/mcp/index.ts` keeps entries keyed by server name with
+  their config, starts initial connections asynchronously so one slow server
+  does not block startup, and serializes shared remote endpoints instead of
+  bursting them.
+
+## Gates
+
+### G0 - Discovery and decisions
+- [ ] Confirm 757 is free on `main` and in open PRs.
+- [ ] Read `agent/AGENTS.md`, `agent/lib/capabilities/mcp/AGENTS.md`, the MCP
+      listing and runtime manager source, and the docs that state the old
+      behavior.
+- [ ] Record D1-D5 above, including the connection-teardown decision.
+
+### G1 - Tests first (red)
+- [ ] New `agent/test/capabilities/mcp_tool_specs_listing_test.dart`: three fake
+      connectors with delays prove the parallel time and the configured order.
+- [ ] A second workspace with the same effective configuration makes no
+      request; a different configuration makes one.
+- [ ] Concurrent misses for one connector make one request.
+- [ ] Failure isolation: a failing connector never withdraws another's answer,
+      and its failure stays under its own configuration.
+- [ ] Warm-up joins the first turn instead of starting a second request.
+- [ ] Revocation empties every workspace and configuration of one connector.
+- [ ] Update the two existing `mcp_runtime_manager_test.dart` cases that
+      encode the old per-workspace cache and the listing teardown.
+- [ ] Run the new tests and record the red output.
+
+### G2 - Implementation
+- [ ] `McpToolSpecsListing`: shared configuration-keyed cache, in-flight
+      coalescing, concurrent listing with ordered assembly, no connection
+      teardown, per-connector trace durations.
+- [ ] `McpToolSpecsListing.warmUp`: enabled connectors only, successes only,
+      never throws.
+- [ ] `McpRuntimeManager`: expose `warmUpToolSpecs`, drop the unused
+      `activeServerNames` seam, keep `record`/`forgetServer`/`cachedFor`.
+- [ ] `agent/bin/daemon.dart`: start warm-up once after readiness, unawaited,
+      with registered workspace paths, failure swallowed.
+
+### G3 - Documentation
+- [ ] `agent/lib/capabilities/mcp/AGENTS.md`: cache identity and sharing,
+      parallel listing, single-flight, warm-up, teardown ownership, trace
+      fields.
+- [ ] `docs/technical/mcp_server_configuration.md`: the same durable facts.
+- [ ] `docs/qa_maintenance/agent_turn_startup_performance_qa.md`: stage order
+      and the warm-up.
+- [ ] Any other doc stating the old per-workspace cache or sequential listing.
+
+### G4 - Verification and delivery
+- [ ] `fvm dart analyze` in `agent/` is clean.
+- [ ] Focused tests pass and report durations.
+- [ ] `sanad-dev test -- test/guards` for the changed packages.
+- [ ] `ruby scripts/ci/check_plan_numbers.rb` and
+      `ruby scripts/ci/check_done_gates.rb main`.
+- [ ] Merge the latest `main`, review the full diff, commit (no push, no PR).
+- [ ] Archive this file under `docs/plans/tasks/done/` and update
+      `docs/llms.txt`.
+
+## Acceptance Criteria
+
+- [ ] Given three connectors with different delays, when one turn lists them,
+      then every connector starts before the first finishes and the returned
+      specs follow the configured order.
+- [ ] Given a second workspace whose effective configuration equals the first,
+      when it lists, then no connector request is made.
+- [ ] Given a workspace with a different effective configuration, when it
+      lists, then it asks once and the first workspace's cached answer is
+      unchanged.
+- [ ] Given two concurrent misses for one connector configuration, then exactly
+      one request runs and both callers receive its answer.
+- [ ] Given one failing connector, then the other connectors' specs are still
+      returned, the failure is answered from cache only for that
+      configuration, and another configuration retries.
+- [ ] Given a warm-up already running, when the first turn lists the same
+      configuration, then it joins that request instead of opening a second.
+- [ ] Given a warm-up that fails, then no failure is cached, nothing is logged
+      to the user, and the first turn still tries.
+- [ ] Given revocation or deletion, then every workspace and configuration of
+      that connector loses its cached answer and its session.
+- [ ] Given a connector enabled in one workspace and not in another, then
+      listing the other workspace closes no live session.
+- [ ] Existing behavior kept: fingerprint invalidation, `forgetServer` on
+      revocation and deletion, `record()` from an inspection, `cachedFor` never
+      connecting, and the existing trace stage names.
+
+## Definition of Done
+
+- [ ] Analyzer clean and focused tests green with durations reported.
+- [ ] Guards and CI plan checks pass.
+- [ ] Owning docs updated in the same commit series.
+- [ ] Committed on `fix/757-mcp-discovery` with `main` merged; no push, no PR,
+      no tracker update, no runtime started.
+- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+
+## Follow-ups
+
+- The connection pool is still keyed by connector name only. Two workspaces
+  with different configurations of one connector replace each other's session
+  on demand; a per-configuration pool is the next ownership step.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
