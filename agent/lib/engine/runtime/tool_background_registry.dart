@@ -124,8 +124,13 @@ class BackgroundToolTask {
   }
 
   /// The additive `background` block the live tool event carries.
-  Map<String, dynamic> toEventBlock() => {
-    'state': status.storageName,
+  ///
+  /// [state] reports a terminal state the durable row deliberately does not
+  /// hold yet: a claimed call whose own scope closed while it ran is ended by
+  /// the event's row, not by a terminal record that a restart would deliver
+  /// again.
+  Map<String, dynamic> toEventBlock({BackgroundToolTaskStatus? state}) => {
+    'state': (state ?? status).storageName,
     'task_id': taskId,
     'moved_at': ?movedAt?.toIso8601String(),
     'deadline_at': ?deadlineAt?.toIso8601String(),

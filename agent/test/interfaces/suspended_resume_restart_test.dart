@@ -1711,6 +1711,200 @@ void main() {
         }
       },
     );
+
+    test(
+      'a claimed call cancelled while it runs ends once with its cancelled '
+      'state instead of its late output',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-stop-r2';
+        const toolCallId = 'call-bg-stop-r2';
+        const requestId = 'req-bg-stop-r2';
+        const taskId = 'task-bg-stop-r2';
+        const runId = 'run-bg-stop-r2';
+
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final sessionDb = SessionDB.fromState(stateDb);
+        final checkpoint = SuspendedCheckpoint(
+          checkpointId: 'cp-bg-stop-r2',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'sleep 60'},
+          permissionPayload: const {'command': 'sleep 60'},
+          createdAt: now,
+          updatedAt: now,
+        );
+        sessionDb.saveSuspendedCheckpoint(checkpoint);
+        repo.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            runId: runId,
+            generation: 3,
+            status: BackgroundToolTaskStatus.awaitingUser,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        final bgRegistry = ToolBackgroundRegistry(
+          repository: repo.backgroundTasks,
+        );
+        getIt.registerSingleton<ToolBackgroundRegistry>(bgRegistry);
+
+        final spawned = Completer<Process>();
+        final cleanupRan = Completer<void>();
+        final releaseTool = Completer<void>();
+        final liveRegistry = ToolsRegistry()
+          ..registerTool(
+            _BgShellTestTool(
+              onRun: (context) async {
+                final proc = await Process.start('sh', ['-c', 'sleep 60']);
+                final tree = ProcessTreeController.attach(
+                  proc,
+                  usesProcessGroup: false,
+                );
+                context!.cancellationScope?.register(
+                  'shell_execute:$toolCallId',
+                  () async {
+                    await tree.terminate(
+                      gracePeriod: const Duration(milliseconds: 100),
+                    );
+                    if (!cleanupRan.isCompleted) cleanupRan.complete();
+                  },
+                );
+                if (!spawned.isCompleted) spawned.complete(proc);
+                // A tool that ignores the cancellation until it returns: its
+                // late output must never be published as the call's outcome.
+                await releaseTool.future;
+                return ToolExecutionResult.text('late stale output');
+              },
+            ),
+          );
+        final toolCoordinator = ToolExecutionCoordinator(
+          sessionId: sessionId,
+          registry: liveRegistry,
+          sessionManager: mockSessionManager,
+          pluginManager: PluginManager(),
+          checkpointCoordinator: ContinuationCheckpointCoordinator(
+            sessionId: sessionId,
+          ),
+        );
+
+        when(mockSessionManager.getSuspendedCheckpointByRequestId(requestId))
+            .thenAnswer((_) => sessionDb.getSuspendedCheckpointByRequestId(requestId));
+        when(
+          mockSessionManager.updateSuspendedCheckpointStatus(
+            requestId: requestId,
+            status: anyNamed('status'),
+          ),
+        ).thenAnswer((invocation) {
+          sessionDb.updateSuspendedCheckpointStatus(
+            requestId: requestId,
+            status: invocation.namedArguments[#status] as String,
+          );
+        });
+        when(mockSessionManager.listSuspendedCheckpoints()).thenAnswer(
+          (_) => sessionDb.listSuspendedCheckpoints(),
+        );
+        when(mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId))
+            .thenAnswer((_) {
+              sessionDb.deleteSuspendedCheckpointByRequestId(requestId);
+            });
+        when(mockAgentRunner.registry).thenReturn(liveRegistry);
+        when(
+          mockAgentRunner.beginAuthoritativeRun(runId, generation: 3),
+        ).thenReturn(null);
+        when(mockAgentRunner.endAuthoritativeRun(runId)).thenReturn(null);
+        when(
+          mockAgentRunner.resumeAfterToolCall(
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            arguments: checkpoint.toolArguments,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            forcedOutput: null,
+            forcedIsError: false,
+            forcedErrorCode: null,
+            onToolEvent: anyNamed('onToolEvent'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((invocation) async* {
+          await toolCoordinator.executeSingleToolCall(
+            ToolCall(
+              id: toolCallId,
+              name: 'shell_execute',
+              arguments: checkpoint.toolArguments,
+            ),
+            callbacks: _NoopToolCallbacks(),
+            onToolEvent:
+                invocation.namedArguments[#onToolEvent] as ToolEventCallback?,
+            adoptClaimedBackgroundTask: true,
+          );
+          yield 'done';
+        });
+
+        final checkpointStore = SuspendedCheckpointStore(
+          sessionManager: mockSessionManager,
+        );
+        getIt.registerSingleton<SuspendedCheckpointStore>(checkpointStore);
+        final service = SuspendedResumeService(
+          checkpointStore: checkpointStore,
+          sessionManager: mockSessionManager,
+          runtimeCatalog: runtimeCatalog,
+          runtimeContextBuilder: const RuntimeContextBuilder(
+            skillRegistry: SkillRegistry(),
+          ),
+          workspaceRuntimeService: workspaceRuntimeService,
+          permissionManager: getIt<PermissionManager>(),
+          persistedState: repo,
+        );
+
+        final responses = <GatewayResponse>[];
+        final resumeFuture = service.resumeBackgroundDecision(
+          requestId: requestId,
+          decision: const {'allowed': true},
+          emitResponse: (response) async => responses.add(response),
+        );
+
+        Process? child;
+        try {
+          child = await spawned.future.timeout(const Duration(seconds: 5));
+          final cancelFuture = bgRegistry.cancelToolCall(sessionId, toolCallId);
+          await cleanupRan.future.timeout(const Duration(seconds: 5));
+          releaseTool.complete();
+          await resumeFuture.timeout(const Duration(seconds: 5));
+          await cancelFuture.timeout(const Duration(seconds: 5));
+
+          final toolResult = responses
+              .where((response) => response.isToolResult)
+              .single;
+          final background =
+              toolResult.message.metadata?['background'] as Map?;
+          expect(background?['state'], 'cancelled');
+          expect(background?['task_id'], taskId);
+          expect(toolResult.isToolError, isTrue);
+          expect(
+            toolResult.message.content,
+            isNot(contains('late stale output')),
+          );
+        } finally {
+          if (child != null) child.kill(ProcessSignal.sigkill);
+          if (!releaseTool.isCompleted) releaseTool.complete();
+          await resumeFuture.timeout(const Duration(seconds: 5));
+        }
+      },
+      skip: Platform.isWindows,
+    );
   });
 }
 

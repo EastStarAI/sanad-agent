@@ -13,6 +13,7 @@ import '../../capabilities/tools/base_tool.dart';
 import '../../core/di.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import '../../evolution/db/persisted_runtime_state_repository.dart';
+import '../../evolution/db/runtime/background_tool_task_repository.dart';
 import '../../evolution/session_manager.dart';
 import '../../plugins/plugin_manager.dart';
 import 'continuation_checkpoint_coordinator.dart';
@@ -805,6 +806,7 @@ class ToolExecutionCoordinator {
 
     ToolExecutionResult typedResult;
     BackgroundToolTask? movedTask;
+    Map<String, dynamic>? terminalBackgroundBlock;
     if (forcedOutput != null) {
       typedResult = ToolExecutionResult.text(
         forcedOutput,
@@ -851,16 +853,35 @@ class ToolExecutionCoordinator {
           if (claimedTask != null &&
               claimedTask.isMoved &&
               !_canPublishToolEvents(claimedTask.cancellationScope)) {
-            return (
-              result: ToolOutputGuard.guardTypedResult(execution.result),
-              moved: null,
+            // Stop or the task deadline ended the adopted call while it ran:
+            // its late output is not publishable, so the task's own
+            // cancellation is the one authoritative outcome. It is recorded
+            // below on the same real history row the call would have used.
+            final timedOut =
+                claimedTask.cancellationScope.reason ==
+                RunCancellationReason.timeout;
+            typedResult = ToolExecutionResult.text(
+              timedOut
+                  ? 'Error: Tool execution timed out.'
+                  : 'Error: Tool execution cancelled.',
+              isError: true,
+              errorCode: timedOut
+                  ? ToolResultErrorCode.timedOut
+                  : ToolResultErrorCode.executionFailed,
             );
+            movedTask = claimedTask;
+            terminalBackgroundBlock = claimedTask.toEventBlock(
+              state: timedOut
+                  ? BackgroundToolTaskStatus.timedOut
+                  : BackgroundToolTaskStatus.cancelled,
+            );
+          } else {
+            typedResult = checkpointCoordinator.isolateLateResult(
+              toolCall.id,
+              execution.result,
+            );
+            movedTask = execution.moved;
           }
-          typedResult = checkpointCoordinator.isolateLateResult(
-            toolCall.id,
-            execution.result,
-          );
-          movedTask = execution.moved;
         } catch (e) {
           typedResult = ToolExecutionResult.text(
             'Error executing tool: $e',
@@ -920,7 +941,7 @@ class ToolExecutionCoordinator {
           runtimeMs: runtimeMs,
           // A moved call keeps its real outcome in the task; this turn records
           // only the first entry, so the model continues.
-          background: movedTask?.toEventBlock(),
+          background: terminalBackgroundBlock ?? movedTask?.toEventBlock(),
         ),
       );
     }
