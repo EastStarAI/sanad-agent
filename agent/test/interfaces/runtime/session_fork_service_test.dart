@@ -6,15 +6,19 @@ import 'package:sanad_agent/core/models/llm_provider_state.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/engine/context/compaction_tail_selector.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/db/compaction_message_anchor_locator.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
+import 'package:sanad_agent/evolution/db/migrations/fork_compaction_endpoint_repair.dart';
 import 'package:sanad_agent/evolution/db/runtime/pending_input_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_snapshot_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_work_item_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/runtime/session_fork_service.dart';
 import 'package:test/test.dart';
@@ -815,6 +819,275 @@ void main() {
     expect(sessions.getAllSessions(), hasLength(1));
     expect(sessions.getSession(parentId)!.messages, hasLength(8));
   });
+
+  test(
+    'repairs a legacy cloned boundary so projection and the next compaction keep the first retained message',
+    () {
+      final parentId = seedThreeTurns();
+      final db = SessionDB.fromState(state);
+      final parentRows = db.getPersistedMessages(parentId);
+      int parentRowId(String messageId) => parentRows
+          .singleWhere(
+            (entry) =>
+                MessageHistoryIdentity.read(entry.message).messageId ==
+                messageId,
+          )
+          .rowId;
+
+      _insertCompaction(
+        state,
+        id: 'compact-earlier',
+        sessionId: parentId,
+        status: 'completed',
+        sourceStart: parentRowId('m-u1'),
+        sourceEnd: parentRowId('m-u1'),
+        tailStart: parentRowId('m-a1'),
+        tailEnd: parentRowId('m-a1'),
+        startedAt: '2026-08-30T00:01:00Z',
+        completedAt: '2026-08-30T00:01:01Z',
+        summaryGoal: 'earlier goal',
+      );
+      _insertCompaction(
+        state,
+        id: 'compact-latest',
+        sessionId: parentId,
+        status: 'completed',
+        sourceStart: parentRowId('m-u1'),
+        sourceEnd: parentRowId('m-a1'),
+        tailStart: parentRowId('m-u2'),
+        tailEnd: parentRowId('m-tool-res'),
+        startedAt: '2026-08-30T00:02:00Z',
+        completedAt: '2026-08-30T00:02:01Z',
+        summaryGoal: 'latest goal',
+      );
+
+      final result = fork.fork(
+        sourceSessionId: parentId,
+        requestId: 'fork-legacy-boundary',
+        targetMessageId: 'm-a2',
+        targetTurnId: 'turn-2',
+      );
+      expect(result.outcome, SessionForkOutcome.accepted);
+      final childId = result.child!.sessionId;
+      final childRows = db.getPersistedMessages(childId);
+      int childRowForOrigin(String originMessageId) => childRows
+          .singleWhere(
+            (entry) =>
+                MessageHistoryIdentity.read(entry.message).originMessageId ==
+                originMessageId,
+          )
+          .rowId;
+      final legacyCloneId = _cloneIdForGoal(state, childId, 'latest goal');
+
+      // The old fork map stored the row after each copied message, so every
+      // endpoint of this clone points one row late. This is the stored shape
+      // the repair must resolve from the source operation.
+      _storeOneRowLate(state, compactionId: legacyCloneId, sessionId: childId);
+
+      final boundaries = CompactionBoundaryRepository(
+        state,
+        SessionHistoryRevisionRepository(state),
+      );
+      const selector = CompactionTailSelector();
+      final timeline = [
+        for (final entry in childRows)
+          IndexedConversationMessage(
+            rowId: entry.rowId,
+            message: entry.message,
+          ),
+      ];
+      CompactionOperationRecord? clone() {
+        final active = boundaries.listCompletedForSession(childId);
+        for (final entry in active) {
+          if (entry.compactionId == legacyCloneId) return entry;
+        }
+        return null;
+      }
+
+      final brokenProjection = ModelProjectionBuilder(
+        sessions: db,
+        boundaries: boundaries,
+      ).buildForSession(childId);
+      expect(
+        brokenProjection.conversationMessages.map((message) => message.content),
+        isNot(contains('two')),
+        reason: 'a one-row-late tail start drops the first retained message',
+      );
+      expect(
+        timeline[selector.sourceStartIndex(
+          timeline: timeline,
+          previousSourceEnd: clone()!.sourceRange,
+        )].message.content,
+        isNot('two'),
+        reason: 'a one-row-late source end makes the next compaction skip it',
+      );
+
+      ForkCompactionEndpointRepair.apply(state.db);
+
+      final repaired = clone()!;
+      expect(repaired.sourceRange.start.rowId, childRowForOrigin('m-u1'));
+      expect(repaired.sourceRange.end.rowId, childRowForOrigin('m-a1'));
+      expect(repaired.retainedTailRange.start.rowId, childRowForOrigin('m-u2'));
+      expect(
+        repaired.retainedTailRange.end.rowId,
+        childRowForOrigin('m-tool-res'),
+      );
+      expect(
+        timeline[selector.sourceStartIndex(
+          timeline: timeline,
+          previousSourceEnd: repaired.sourceRange,
+        )].message.content,
+        'two',
+      );
+      final repairedProjection = ModelProjectionBuilder(
+        sessions: db,
+        boundaries: boundaries,
+      ).buildForSession(childId);
+      expect(
+        repairedProjection.conversationMessages.map((message) => message.content),
+        contains('two'),
+      );
+      expect(repairedProjection.activeBoundary?.compactionId, legacyCloneId);
+      expect(
+        repaired.retainedTailEndFingerprint,
+        CompactionMessageAnchor.fingerprint(
+          childRows
+              .singleWhere(
+                (entry) => entry.rowId == repaired.retainedTailRange.end.rowId,
+              )
+              .message,
+        ),
+      );
+
+      final afterFirstRun = _compactionRows(state);
+      ForkCompactionEndpointRepair.apply(state.db);
+      expect(_compactionRows(state), afterFirstRun, reason: 'idempotent');
+    },
+  );
+
+  test('leaves an already-correct clone and a child-owned operation untouched', () {
+    final parentId = seedThreeTurns();
+    final db = SessionDB.fromState(state);
+    final parentRows = db.getPersistedMessages(parentId);
+    int parentRowId(String messageId) => parentRows
+        .singleWhere(
+          (entry) =>
+              MessageHistoryIdentity.read(entry.message).messageId == messageId,
+        )
+        .rowId;
+    _insertCompaction(
+      state,
+      id: 'compact-parent',
+      sessionId: parentId,
+      status: 'completed',
+      sourceStart: parentRowId('m-u1'),
+      sourceEnd: parentRowId('m-a1'),
+      tailStart: parentRowId('m-u2'),
+      tailEnd: parentRowId('m-tool-res'),
+      startedAt: '2026-08-30T00:01:00Z',
+      completedAt: '2026-08-30T00:01:01Z',
+      summaryGoal: 'copied goal',
+    );
+
+    final result = fork.fork(
+      sourceSessionId: parentId,
+      requestId: 'fork-touch-guard',
+      targetMessageId: 'm-a2',
+      targetTurnId: 'turn-2',
+    );
+    expect(result.outcome, SessionForkOutcome.accepted);
+    final childId = result.child!.sessionId;
+    final childRows = db.getPersistedMessages(childId);
+    final childOwnStartedAt = DateTime.now()
+        .toUtc()
+        .add(const Duration(hours: 1));
+    _insertCompaction(
+      state,
+      id: 'compact-child-own',
+      sessionId: childId,
+      status: 'completed',
+      sourceStart: childRows[0].rowId,
+      sourceEnd: childRows[1].rowId,
+      tailStart: childRows[2].rowId,
+      tailEnd: childRows[3].rowId,
+      startedAt: childOwnStartedAt.toIso8601String(),
+      completedAt: childOwnStartedAt
+          .add(const Duration(minutes: 1))
+          .toIso8601String(),
+      summaryGoal: 'child own goal',
+    );
+    final cloneId = _cloneIdForGoal(state, childId, 'copied goal');
+
+    final before = {
+      for (final id in [cloneId, 'compact-child-own'])
+        id: _compactionRow(state, id),
+    };
+    ForkCompactionEndpointRepair.apply(state.db);
+    for (final id in [cloneId, 'compact-child-own']) {
+      expect(_compactionRow(state, id), before[id]);
+    }
+  });
+
+  test('invalidates a clone whose source operation no longer exists', () {
+    final parentId = seedThreeTurns();
+    final db = SessionDB.fromState(state);
+    final parentRows = db.getPersistedMessages(parentId);
+    int parentRowId(String messageId) => parentRows
+        .singleWhere(
+          (entry) =>
+              MessageHistoryIdentity.read(entry.message).messageId == messageId,
+        )
+        .rowId;
+    _insertCompaction(
+      state,
+      id: 'compact-doomed',
+      sessionId: parentId,
+      status: 'completed',
+      sourceStart: parentRowId('m-u1'),
+      sourceEnd: parentRowId('m-a1'),
+      tailStart: parentRowId('m-u2'),
+      tailEnd: parentRowId('m-tool-res'),
+      startedAt: '2026-08-30T00:01:00Z',
+      completedAt: '2026-08-30T00:01:01Z',
+      summaryGoal: 'orphan goal',
+    );
+    final result = fork.fork(
+      sourceSessionId: parentId,
+      requestId: 'fork-orphan-source',
+      targetMessageId: 'm-a2',
+      targetTurnId: 'turn-2',
+    );
+    expect(result.outcome, SessionForkOutcome.accepted);
+    final childId = result.child!.sessionId;
+    final boundaries = CompactionBoundaryRepository(
+      state,
+      SessionHistoryRevisionRepository(state),
+    );
+    final cloneId = _cloneIdForGoal(state, childId, 'orphan goal');
+    expect(boundaries.listCompletedForSession(childId), hasLength(1));
+
+    state.db.execute(
+      'DELETE FROM session_compaction_operations WHERE session_id = ?',
+      [parentId],
+    );
+    ForkCompactionEndpointRepair.apply(state.db);
+
+    final invalidated = boundaries.findById(cloneId)!;
+    expect(
+      invalidated.supersededByTurnId,
+      ForkCompactionEndpointRepair.invalidationMarker,
+    );
+    expect(boundaries.listCompletedForSession(childId), isEmpty);
+    final projection = ModelProjectionBuilder(
+      sessions: db,
+      boundaries: boundaries,
+    ).buildForSession(childId);
+    expect(projection.usesCompactionBoundary, isFalse);
+    expect(
+      projection.conversationMessages.map((message) => message.content),
+      containsAll(['one', 'two', 'second final']),
+    );
+  });
 }
 
 void _insertCompaction(
@@ -908,3 +1181,67 @@ Message _assistant(String id, String turnId, String content) {
     metadata: {'message_id': id, 'turn_id': turnId},
   );
 }
+
+/// The cloned operation carrying [goal] in its stored summary.
+String _cloneIdForGoal(
+  AgentStateDatabase state,
+  String sessionId,
+  String goal,
+) => state.db.select(
+  'SELECT compaction_id FROM session_compaction_operations '
+  'WHERE session_id = ? AND internal_summary_json LIKE ?',
+  [sessionId, '%$goal%'],
+).single['compaction_id'] as String;
+
+/// Rewrites a clone to the shape the old fork map stored: every endpoint names
+/// the row after the copied message, and the anchor describes that shifted tail
+/// end because the old code derived it from the same wrong row.
+void _storeOneRowLate(
+  AgentStateDatabase state, {
+  required String compactionId,
+  required String sessionId,
+}) {
+  final row = state.db.select(
+    'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
+    [compactionId],
+  ).single;
+  final sourceStart = (row['source_start_message_id'] as int) + 1;
+  final sourceEnd = (row['source_end_message_id'] as int) + 1;
+  final tailStart = (row['tail_start_message_id'] as int) + 1;
+  final tailEnd = (row['tail_end_message_id'] as int) + 1;
+  final anchor = CompactionMessageAnchorLocator.locate(
+    state.db,
+    sessionId,
+    tailEnd,
+  );
+  state.db.execute(
+    'UPDATE session_compaction_operations SET source_start_message_id = ?, '
+    'source_end_message_id = ?, tail_start_message_id = ?, '
+    'tail_end_message_id = ?, tail_end_anchor_fingerprint = ?, '
+    'tail_end_anchor_ordinal = ? WHERE compaction_id = ?',
+    [
+      sourceStart,
+      sourceEnd,
+      tailStart,
+      tailEnd,
+      anchor?.fingerprint,
+      anchor?.occurrence,
+      compactionId,
+    ],
+  );
+}
+
+Map<String, Object?> _compactionRow(AgentStateDatabase state, String id) {
+  final row = state.db.select(
+    'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
+    [id],
+  ).single;
+  return {for (final key in row.keys) key: row[key]};
+}
+
+List<Map<String, Object?>> _compactionRows(AgentStateDatabase state) => [
+  for (final row in state.db.select(
+    'SELECT * FROM session_compaction_operations ORDER BY compaction_id',
+  ))
+    {for (final key in row.keys) key: row[key]},
+];
