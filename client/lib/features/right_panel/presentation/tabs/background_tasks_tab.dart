@@ -4,6 +4,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/text_util
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 
+import '../widgets/right_panel_sheet.dart';
 import 'background_tasks_projection.dart';
 
 /// The Background tasks tab of the right panel: every background task of the
@@ -35,18 +36,25 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final tasks = widget.view.tasks;
+    // In the phone sheet the body shares the sheet's scroll controller, so a
+    // drag scrolls the list first and only then moves the sheet; outside it
+    // there is no controller to share.
+    final sheetController = RightPanelSheet.isInSheet(context) ? PrimaryScrollController.maybeOf(context) : null;
     if (tasks.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text(
-            l10n.backgroundTasksEmpty,
-            key: const Key('background_tasks_empty'),
-            textAlign: TextAlign.center,
-            style: AppTypography.text(
-              context,
-              fontSize: 12.5,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+      return RightPanelSheet.wrapNonScrollable(
+        sheetController,
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              l10n.backgroundTasksEmpty,
+              key: const Key('background_tasks_empty'),
+              textAlign: TextAlign.center,
+              style: AppTypography.text(
+                context,
+                fontSize: 12.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         ),
@@ -54,7 +62,10 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
     }
 
     return ListView.separated(
-      key: const Key('background_tasks_list'),
+      // The sheet reuses one controller across tabs; this key lets each tab
+      // restore its own offset when it is switched back in.
+      key: const PageStorageKey('background_tasks_list'),
+      controller: sheetController,
       padding: const EdgeInsets.symmetric(vertical: 4),
       itemCount: tasks.length,
       separatorBuilder: (context, index) => Divider(

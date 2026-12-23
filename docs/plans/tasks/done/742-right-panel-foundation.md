@@ -50,10 +50,11 @@ on a running one, and details on tap.
 
 ## Reference map at head (repository-relative)
 
-- `client/lib/features/right_panel/presentation/right_panel_registry.dart` - the registry one tab is added to.
+- `client/lib/features/right_panel/presentation/right_panel_registry.dart` - the registry one tab is added to, and the plus-menu entry that now opens it.
 - `client/lib/features/right_panel/domain/right_panel_tab.dart` - the tab kind and its stable id.
 - `client/lib/features/home/presentation/screens/home_screen.dart` - the registry owner and the panel wiring.
-- `client/lib/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart` - the panel's own way of opening tabs.
+- `client/lib/features/right_panel/presentation/tabs/background_tasks_menu_entry.dart` - the one capability gate shared by the plus menu and its tests.
+- `client/lib/features/right_panel/presentation/widgets/right_panel_tab_strip.dart` - the registry-driven plus menu.
 - `client/lib/features/right_panel/presentation/right_panel_open_intent.dart` - the existing row-to-panel intent.
 - `client/lib/features/conversations/domain/models/background_tool_state.dart` - the background block of a moved call.
 - `client/lib/features/conversations/presentation/widgets/tools/background_tool_controls.dart` - the row's x and the one entry point added here.
@@ -78,6 +79,28 @@ Repair commits: `17394fc32` (finding 1), `0cfacd1a6` (finding 2),
 `e500297bf` (finding 3), `d9ec77729` (tab subscription owner), then the
 `plan/252-background-tools` merge `668c6e6ff`. The gates stay unticked until the
 repair is reviewed.
+
+## Review round 2 (reopened)
+
+- **Entry point.** The Background tasks tab is now one entry of the registry-driven
+  plus menu, third after Files and Conversation details, and only while the
+  presented Agent advertises `background_tools_v1`. The app bar action no longer
+  opens it: its extra Background tasks branch is removed, and the tool row keeps
+  its own open control and x.
+- **Sheet scroll rule.** The tab body shares the phone sheet's scroll controller,
+  keeps its own offset across a tab switch, and wraps its empty state so the
+  sheet still drags. No new Agent request was added.
+- **Capability scope.** The sheet route re-provides `DeviceCapabilitiesCubit`
+  when the app scope has it, because the plus menu is built inside that route.
+- **Verification.** `fvm flutter analyze` clean (6.9 s); `fvm dart analyze` clean
+  in `agent/` (6.4 s) and `scripts/sanad_dev/` (1.9 s). Right panel host and
+  sheet suites: 40 tests, 11.3 s, including the plus menu on dock and sheet with
+  and without `background_tools_v1`, the Background tasks body in the body-drag
+  test on both platforms, and its offset across a tab switch. Background tasks
+  focused suites plus the joint wire test: 23 tests, 26.0 s. Workspace panel
+  suite: 10 tests, 8.0 s. Agent guards: 43 tests, 12.7 s. Client guards: 31
+  passed, 1 failed - the inherited `socket_conversation_client.dart` ratchet
+  (1007 lines, no allowlist entry), untouched by this branch.
 
 ## Gates
 

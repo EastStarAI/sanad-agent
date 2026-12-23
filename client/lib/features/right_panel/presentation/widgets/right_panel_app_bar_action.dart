@@ -9,15 +9,7 @@ import '../right_panel_controller.dart';
 class RightPanelAppBarAction extends StatelessWidget {
   final RightPanelController controller;
 
-  /// Whether the presented Agent advertises the background tool capability.
-  /// Without it the Background tasks tab is never offered.
-  final bool backgroundTasksAvailable;
-
-  const RightPanelAppBarAction({
-    super.key,
-    required this.controller,
-    this.backgroundTasksAvailable = false,
-  });
+  const RightPanelAppBarAction({super.key, required this.controller});
 
   @override
   Widget build(BuildContext context) {
@@ -38,9 +30,6 @@ class RightPanelAppBarAction extends StatelessWidget {
               if (controller.tabs.isEmpty) {
                 controller.open(const RightPanelTab.conversationDetails());
                 controller.open(const RightPanelTab.files());
-                if (backgroundTasksAvailable) {
-                  controller.open(const RightPanelTab.backgroundTasks());
-                }
                 controller.activate(const RightPanelTab.conversationDetails());
               } else {
                 controller.open(const RightPanelTab.conversationDetails());

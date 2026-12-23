@@ -50,8 +50,9 @@ import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
-import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_menu_entry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab_host.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
@@ -359,6 +360,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         builder: (context, tab) =>
             BackgroundTasksTabHost(onCancelTask: _cancelBackgroundTask),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
+        menu: backgroundTasksMenuEntry(),
       );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -788,9 +790,10 @@ class _MainContent extends StatelessWidget {
                   selectedSession: sessionState.selectedSession,
                   agentSessions: sessionState.agentSessions,
                 );
-                // The Background tasks tab exists only for an Agent that
-                // advertised the capability; both of its entry points read
-                // this one answer.
+                // The tool row of a background task is the remaining entry
+                // point; it reads the presented Agent's capability here and
+                // the plus menu reads the same capability through its
+                // registry entry.
                 final backgroundTasksAvailable = context.select<DeviceCapabilitiesCubit, bool>(
                   (cubit) => cubit.state
                       .getForAgent(presentedSession?.deviceId ?? '')
@@ -822,10 +825,7 @@ class _MainContent extends StatelessWidget {
                           onMenuPressed: isMobile ? () => Scaffold.of(context).openDrawer() : null,
                           trailingAction: rightPanelController == null
                               ? null
-                              : RightPanelAppBarAction(
-                                  controller: rightPanelController!,
-                                  backgroundTasksAvailable: backgroundTasksAvailable,
-                                ),
+                              : RightPanelAppBarAction(controller: rightPanelController!),
                         ),
                       ),
                   ],

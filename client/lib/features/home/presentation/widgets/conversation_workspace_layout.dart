@@ -23,6 +23,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_width
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_resize_handle.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -136,11 +137,17 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
     final sessionCubit = context.read<SessionCubit?>();
     final deviceCubit = context.read<DeviceCubit?>();
     final messagesCubit = context.read<SessionMessagesCubit?>();
+    // The plus menu reads the Agent capability inside the sheet route; the
+    // route is not a descendant of the pushing widget, so re-provide it here
+    // when the app scope has it.
+    final capabilitiesCubit = context.read<DeviceCapabilitiesCubit?>();
     return MultiProvider(
       providers: [
         if (sessionCubit != null) BlocProvider<SessionCubit>.value(value: sessionCubit),
         if (deviceCubit != null) BlocProvider<DeviceCubit>.value(value: deviceCubit),
         if (messagesCubit != null) BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+        if (capabilitiesCubit != null)
+          BlocProvider<DeviceCapabilitiesCubit>.value(value: capabilitiesCubit),
       ],
       child: child,
     );
