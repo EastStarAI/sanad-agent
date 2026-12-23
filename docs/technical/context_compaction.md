@@ -101,13 +101,16 @@ Removing `ContextEngine` does **not** alter these independent paths:
   or date change therefore no longer discards a same-route confirmed value,
   while a real prompt, schema, option, route or historical-message change still
   yields a different proof. The extension delta is computed from that durable
-  material too, so a volatile difference between the confirmed and current
-  turn is not modeled; it is bounded by the memory limits plus the date and
-  identity lines and absorbed by the safety buffer. Admission's explicit
-  fallback estimate is still taken from the exact, unnormalized wire
-  measurement. Receipts persisted before this normalization no longer verify
-  and fail closed once, until the next provider response supplies a fresh
-  binding. On restore after restart, the active adapter remeasures the
+  material too, and the volatile tail's cost is added back separately: only
+  positive growth is priced when the earlier cost is known from the live
+  baseline, while a restored baseline or a pre-normalization proof reserves the
+  current tail in full because it cannot price the earlier one; a shrinking
+  tail clamps to zero. The estimate may therefore be a little high, never low.
+  Admission's explicit fallback estimate is still taken from the exact,
+  unnormalized wire measurement. A proof persisted before the normalization
+  still verifies against the exact material (the volatile-free proof is tried
+  first), so its confirmed value stays usable with the full tail reserved. On
+  restore after restart, the active adapter remeasures the
   historical request prefix preceding the assistant row; the baseline is
   restored only if the adapter exposes `WireInputUsageMeasurer`, the row
   carries a valid `wire_proof`, the persisted proof matches the remeasured

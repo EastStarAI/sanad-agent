@@ -56,10 +56,11 @@ append extends the measurement, but every turn can change the volatile tail.
   normalized before it is measured and hashed.
 - The explicit fallback estimate stays exact: the unnormalized measurement is
   still taken for admission when no baseline applies.
-- The baseline delta comes from normalized material, so a volatile difference
-  between the confirmed and current turn is not modeled. It is bounded by the
-  memory limits (2200 + 1375 chars) plus the date and identity lines and is
-  covered by the safety buffer; documented on the owning page.
+- The baseline delta comes from normalized material, and the volatile tail is
+  priced separately: positive growth when its earlier cost is known (the live
+  baseline), the full current tail when it is not (a restored baseline or a
+  pre-normalization proof), and zero for a shrinking tail. The estimate may be
+  a little high, never low; documented on the owning page.
 - A system message that does not end with the current volatile tail is measured
   unchanged, so an unexpected prompt shape keeps failing closed.
 
@@ -89,6 +90,13 @@ append extends the measurement, but every turn can change the volatile tail.
       volatile change and only the appended suffix is estimated. After the
       repair the G2 test reports `mixed` with confirmed 31497 and an estimate
       below 89500.
+      Review round 2 found this incomplete and it was re-ticked after the
+      repair: the delta initially dropped the whole volatile tail, so real
+      tail growth went unpriced (a 2200 + 1375 CJK write still admitted 88306,
+      below the 89500 trigger). Positive growth is now priced from the live
+      baseline, an unknown earlier cost reserves the current tail in full, and
+      a shrinking tail clamps to zero; covered for live, restored, shrinking
+      and pre-normalization-proof baselines.
 - [x] A drift case still falls back: the existing table keeps route, context
       prompt, tool schema, request option, foreign identity and historical
       message drift red, and the new case proves the volatile change is the only
