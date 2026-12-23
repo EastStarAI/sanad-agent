@@ -5,14 +5,12 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/account_landing.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
-import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
@@ -50,9 +48,7 @@ import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
-import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_menu_entry.dart';
-import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab_host.dart';
-import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_tab_registry_composition.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
@@ -300,71 +296,12 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     _fileViewerStore = FileViewerStore(
       repository: context.read<ConversationCacheRepository>(),
     );
-    _rightPanelTabRegistry = RightPanelTabRegistry()
-      ..register(
-        RightPanelTabKind.conversationDetails,
-        builder: (context, tab) => const ConversationDetailsConnector(),
-        label: (context, tab) => AppLocalizations.of(context)!.rightPanelDetailsTabTitle,
-        menu: const RightPanelTabMenuEntry(
-          icon: Symbols.info,
-          tab: RightPanelTab.conversationDetails(),
-        ),
-      )
-      ..register(
-        RightPanelTabKind.files,
-        builder: (context, tab) => Builder(
-          builder: (context) {
-            final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
-            final device = context.select<DeviceCubit, DeviceConfig?>(
-              (cubit) => switch (cubit.state) {
-                DeviceActive(:final agents) => agents.where((agent) => agent.id == session?.deviceId).firstOrNull,
-                _ => null,
-              },
-            );
-            return FilesTab(
-              controller: _filesTreeController,
-              device: device,
-              workspaceId: session?.groupWorkspaceId,
-              onOpenFile: (path) => _rightPanelController.open(RightPanelTab.file(path)),
-            );
-          },
-        ),
-        label: (context, tab) => AppLocalizations.of(context)!.rightPanelFilesTabTitle,
-        menu: const RightPanelTabMenuEntry(
-          icon: Symbols.folder,
-          tab: RightPanelTab.files(),
-        ),
-      )
-      ..register(
-        RightPanelTabKind.file,
-        builder: (context, tab) => Builder(
-          builder: (context) {
-            final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
-            final device = context.select<DeviceCubit, DeviceConfig?>(
-              (cubit) => switch (cubit.state) {
-                DeviceActive(:final agents) => agents.where((agent) => agent.id == session?.deviceId).firstOrNull,
-                _ => null,
-              },
-            );
-            return FileViewerTab(
-              store: _fileViewerStore,
-              device: device,
-              sessionId: session?.id,
-              workspaceId: session?.groupWorkspaceId,
-              path: tab.id,
-              onClose: () => _rightPanelController.close(tab),
-            );
-          },
-        ),
-        label: (context, tab) => fileTabLabel(tab.id),
-      )
-      ..register(
-        RightPanelTabKind.backgroundTasks,
-        builder: (context, tab) =>
-            BackgroundTasksTabHost(onCancelTask: _cancelBackgroundTask),
-        label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
-        menu: backgroundTasksMenuEntry(),
-      );
+    _rightPanelTabRegistry = composeRightPanelTabRegistry(
+      controller: _rightPanelController,
+      filesTreeController: _filesTreeController,
+      fileViewerStore: _fileViewerStore,
+      onCancelBackgroundTask: _cancelBackgroundTask,
+    );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
