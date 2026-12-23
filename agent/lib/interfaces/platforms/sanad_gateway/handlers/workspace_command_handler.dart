@@ -215,6 +215,17 @@ class WorkspaceCommandHandler {
     final requestId = event.payload['request_id'] as String?;
     final rejected = _admission.rejectManagedRemote(event, requestId);
     if (rejected != null) return rejected;
+    // The viewer is local: a remote (cloud) caller never reads file content.
+    if (_admission.isManagedRemote(event)) {
+      return _fileReadError(
+        requestId,
+        WorkspaceFileReadErrorCode.callerNotAuthorized.wireValue,
+      );
+    }
+    // A correlated reply is what keeps the content private to its requester.
+    if (requestId == null || requestId.trim().isEmpty) {
+      return _fileReadError(null, WorkspaceCommandErrorCodes.invalidRequest);
+    }
     final reader = _fileReader;
     if (reader == null) {
       return _fileReadError(
@@ -275,11 +286,12 @@ class WorkspaceCommandHandler {
     }
   }
 
-  /// Trims trailing lines until the UTF-8 text fits [maxWireContentBytes].
+  /// Trims trailing lines until the JSON-encoded text fits
+  /// [maxWireContentBytes].
   ///
-  /// 723 clips every line, so one line always fits and a trimmed page always
-  /// advances. A trimmed page reports `truncated` with the offset of the first
-  /// line it did not carry, exactly like a reader-side page boundary.
+  /// 723 clips every line, so one encoded line always fits and a trimmed page
+  /// always advances. A trimmed page reports `truncated` with the offset of the
+  /// first line it did not carry, exactly like a reader-side page boundary.
   ({String content, bool truncated, int? nextOffset}) _capWireContent(
     WorkspaceFileContent page, {
     required int offset,
@@ -287,10 +299,13 @@ class WorkspaceCommandHandler {
     final lines = page.content.isEmpty
         ? const <String>[]
         : page.content.split('\n');
-    var bytes = 0;
+    // The wire carries jsonEncode(content): two quotes plus per-line escapes,
+    // and a two-byte \n escape between lines.
+    var bytes = 2;
     var kept = 0;
     for (final line in lines) {
-      final lineBytes = utf8.encode(line).length + (kept == 0 ? 0 : 1);
+      final lineBytes =
+          utf8.encode(jsonEncode(line)).length - 2 + (kept == 0 ? 0 : 2);
       if (bytes + lineBytes > maxWireContentBytes) break;
       bytes += lineBytes;
       kept++;
@@ -323,7 +338,8 @@ class WorkspaceCommandHandler {
 
   Future<Map<String, dynamic>> buildCreateFolderEnvelope(
     CanonicalEvent event,
-  ) async {    final requestId = event.payload['request_id'] as String?;
+  ) async {
+    final requestId = event.payload['request_id'] as String?;
     final rejected = _admission.rejectManagedRemote(event, requestId);
     if (rejected != null) return rejected;
     try {

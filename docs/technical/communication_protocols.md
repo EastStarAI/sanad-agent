@@ -291,9 +291,11 @@ requires transport-derived device-owner authority, and a Client-created schedule
 #### B.6. Workspace File Read Command (Task 727)
 - **Command: `read_workspace_file`** (Client → Agent)
   - Reads one bounded page of a file inside a registered, trusted workspace on behalf of the
-    authenticated transport. The caller is the stamped `CommandAuthority`, the device bound to the
-    connection and the envelope's `session_id`; the model's permission mode is never consulted, and
-    the command creates no session, turn or approval.
+    authenticated transport. The caller is the stamped `CommandAuthority`, the envelope's
+    `device_id` (accepted only when it is one of the daemon's admitted device ids) and the
+    envelope's `session_id`; the model's permission mode is never consulted, and the command
+    creates no session, turn or approval. `request_id` is required so the reply stays correlated.
+    A managed or remote (cloud) caller is refused `caller_not_authorized`: the viewer is local.
   - Request Payload:
     ```json
     {
@@ -323,8 +325,8 @@ requires transport-derived device-owner authority, and a Client-created schedule
     }
     ```
     `binary` is a result with empty content. `truncated` means more lines exist and `next_offset`
-    continues the read. The reply text is capped at 128 KiB of UTF-8, trimming trailing whole lines,
-    so a multibyte page stays inside one frame.
+    continues the read. The JSON-encoded reply text is capped at 128 KiB of UTF-8, trimming trailing
+    whole lines, so an escaped or multibyte page stays inside one frame.
   - Refusals are `error` events carrying `request_id`, one typed `code` and a generic message, with no
     content or file metadata: `caller_not_authorized`, `wrong_device`, `wrong_session`,
     `ambiguous_caller`, `workspace_unavailable`, `invalid_path`, `outside_workspace`,

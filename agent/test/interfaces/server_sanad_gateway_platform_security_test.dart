@@ -23,6 +23,7 @@ import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_session_channel.dart';
 import 'package:sanad_auth_lock/sanad_auth_lock.dart';
 import 'package:socket_io_client/socket_io_client.dart' as socket_io;
@@ -765,6 +766,43 @@ void main() {
           expect(workspaceRuntime.lastManagedRemote, isTrue, reason: command);
         }
         expect(runtimeBridge.registeredSessionCount, 0);
+      },
+    );
+
+    test(
+      'refuses a remote read_workspace_file as managed remote without reading',
+      () async {
+        var read = false;
+        getIt.registerSingleton<WorkspaceFileContentReader>(
+          WorkspaceFileContentReader(
+            resolveTrustedRoot: (id) async {
+              read = true;
+              return tempDir.path;
+            },
+            sessionWorkspaceId: (id) => 'ws-1',
+            acceptedDeviceIds: () => {'test-device-id'},
+            protectedRoots: () => const [],
+          ),
+        );
+
+        await socket.trigger('execute_command', {
+          'command': CanonicalEventTypes.readWorkspaceFile,
+          'device_id': 'test-device-id',
+          'payload': {
+            'request_id': 'req-read-remote',
+            'session_id': 'sess-123',
+            'workspace_id': 'ws-1',
+            'path': 'notes.txt',
+          },
+        });
+
+        expect(read, isFalse);
+        final emitted = socket.emittedEvents.singleWhere(
+          (entry) => entry['event'] == 'device_event',
+        );
+        final data = emitted['data'] as Map<String, dynamic>;
+        expect(data['event'], 'error');
+        expect((data['payload'] as Map)['code'], 'caller_not_authorized');
       },
     );
 

@@ -842,7 +842,7 @@ void main() {
       expect(payload['next_offset'], isNull);
     });
 
-    test('trims a multibyte page to the wire-byte cap', () async {
+    test('trims a multibyte page to the encoded wire-byte cap', () async {
       await File('$workspacePath/wide.txt').writeAsString(
         List.generate(24, (_) => 'あ' * 2000).join('\n'),
       );
@@ -850,12 +850,85 @@ void main() {
       final payload = payloadOf(envelope);
       final content = payload['content'] as String;
       expect(
-        utf8.encode(content).length,
+        utf8.encode(jsonEncode(content)).length,
         lessThanOrEqualTo(WorkspaceCommandHandler.maxWireContentBytes),
       );
       expect(payload['truncated'], isTrue);
       expect(payload['next_offset'], greaterThan(0));
       expect(payload['next_offset'], lessThan(24));
+    });
+
+    test('caps the JSON-encoded text, not only the raw bytes', () async {
+      // A control character expands six bytes in JSON; the first line keeps the
+      // leading sample plain text so the file is not binary.
+      await File('$workspacePath/escaped.txt').writeAsString(
+        ['a' * 5000, ...List.generate(40, (_) => '\u0001' * 2000)].join('\n'),
+      );
+      final envelope = await read({'path': 'escaped.txt'});
+      final payload = payloadOf(envelope);
+      final content = payload['content'] as String;
+      expect(
+        utf8.encode(jsonEncode(content)).length,
+        lessThanOrEqualTo(WorkspaceCommandHandler.maxWireContentBytes),
+      );
+      expect(payload['truncated'], isTrue);
+      expect(payload['next_offset'], greaterThan(0));
+    });
+
+    test('refuses a managed remote caller without reading', () async {
+      var read = false;
+      final guarded = WorkspaceCommandHandler(
+        runtimeService: runtime,
+        policyStore: policyStore,
+        admission: admission,
+        fileReader: WorkspaceFileContentReader(
+          resolveTrustedRoot: (id) async {
+            read = true;
+            return workspacePath;
+          },
+          sessionWorkspaceId: (id) => readWorkspaceId,
+          acceptedDeviceIds: () => {'device-a'},
+          protectedRoots: () => const [],
+        ),
+      );
+      final event = CanonicalCommandTranslator.translate({
+        'command': CanonicalEventTypes.readWorkspaceFile,
+        'device_id': 'device-a',
+        'payload': {
+          'request_id': 'req-read-managed',
+          'session_id': 'session-a',
+          'workspace_id': readWorkspaceId,
+          'path': 'notes.txt',
+          'managed_remote': true,
+          CommandAuthority.payloadKey: CommandAuthority.owner.value,
+        },
+      });
+
+      final envelope = await guarded.buildReadWorkspaceFileEnvelope(event!);
+      expect(envelope['event'], 'error');
+      expect(payloadOf(envelope)['code'], 'caller_not_authorized');
+      expect(payloadOf(envelope).keys.toSet(), {'request_id', 'code', 'message'});
+      expect(read, isFalse);
+    });
+
+    test('requires a request id so the reply stays correlated', () async {
+      final event = CanonicalCommandTranslator.translate({
+        'command': CanonicalEventTypes.readWorkspaceFile,
+        'device_id': 'device-a',
+        'payload': {
+          'session_id': 'session-a',
+          'workspace_id': readWorkspaceId,
+          'path': 'notes.txt',
+          CommandAuthority.payloadKey: CommandAuthority.owner.value,
+        },
+      });
+
+      final envelope = await readHandler.buildReadWorkspaceFileEnvelope(event!);
+      expect(envelope['event'], 'error');
+      expect(
+        payloadOf(envelope)['code'],
+        WorkspaceCommandErrorCodes.invalidRequest,
+      );
     });
 
     test('advertises the additive negotiation capability', () {
