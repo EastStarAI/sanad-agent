@@ -18,7 +18,9 @@ class ShellCommandRequest {
 
   final String command;
   final String workingDirectory;
-  final int timeoutMs;
+
+  /// Total time the command may run, or null for no limit.
+  final int? timeoutMs;
   final Stopwatch stopwatch;
   final ToolContext? context;
 

@@ -98,12 +98,33 @@ class SuspendedResumeService {
     reclaimPersistedDecision: true,
   );
 
+  /// Answers a card whose call is owned by a durable background task.
+  ///
+  /// This is the entry point restart recovery uses for a moved call: the
+  /// background record, not a work item, authorizes the resume, and no
+  /// terminal work-item commit is attempted.
+  Future<bool> resumeBackgroundDecision({
+    required String requestId,
+    required Map<String, dynamic> decision,
+    required SuspendedResponseEmitter emitResponse,
+    SuspendedDecisionClaimed? onClaimed,
+    bool reclaimPersistedDecision = false,
+  }) => _resumeFromDecision(
+    requestId: requestId,
+    decision: decision,
+    emitResponse: emitResponse,
+    onClaimed: onClaimed,
+    reclaimPersistedDecision: reclaimPersistedDecision,
+    background: true,
+  );
+
   Future<bool> _resumeFromDecision({
     required String requestId,
     required Map<String, dynamic> decision,
     required SuspendedResponseEmitter emitResponse,
     SuspendedDecisionClaimed? onClaimed,
     required bool reclaimPersistedDecision,
+    bool background = false,
   }) async {
     final foundCheckpoint = await _checkpointStore.getByRequestId(requestId);
     if (foundCheckpoint == null) return false;
@@ -145,11 +166,17 @@ class SuspendedResumeService {
     final persistedState = _persistedState;
     SuspendedDecisionClaim? durableClaim;
     if (persistedState != null) {
-      durableClaim = persistedState.claimSuspendedDecision(
-        checkpoint: checkpoint,
-        decision: decision,
-        reclaimPersistedDecision: reclaimPersistedDecision,
-      );
+      durableClaim = background
+          ? persistedState.claimBackgroundSuspendedDecision(
+              checkpoint: checkpoint,
+              decision: decision,
+              reclaimPersistedDecision: reclaimPersistedDecision,
+            )
+          : persistedState.claimSuspendedDecision(
+              checkpoint: checkpoint,
+              decision: decision,
+              reclaimPersistedDecision: reclaimPersistedDecision,
+            );
       if (durableClaim == null) return false;
       checkpoint = durableClaim.checkpoint;
     } else {
@@ -163,7 +190,7 @@ class SuspendedResumeService {
     final resumeOwner = durableClaim == null
         ? null
         : (
-            workItemId: durableClaim.workItem.workItemId,
+            workItemId: durableClaim.workItem?.workItemId,
             runId: durableClaim.runId,
             generation: durableClaim.generation,
           );
@@ -186,27 +213,35 @@ class SuspendedResumeService {
     SessionRunOrchestrator? orchestrator;
     ActiveRun? activeRun;
     if (resumeOwner != null) {
-      if (getIt.isRegistered<SessionRunOrchestrator>()) {
+      final workItemId = resumeOwner.workItemId;
+      if (workItemId != null && getIt.isRegistered<SessionRunOrchestrator>()) {
         orchestrator = getIt<SessionRunOrchestrator>();
         activeRun = orchestrator.adoptPersistedSuspendedRun(
           sessionId: checkpoint.sessionId,
-          workItemId: resumeOwner.workItemId,
+          workItemId: workItemId,
           runId: resumeOwner.runId,
           generation: resumeOwner.generation,
           agentRunner: agentRunner,
         );
-      } else {
+      } else if (workItemId != null) {
         agentRunner.beginAuthoritativeRun(
           resumeOwner.runId,
-          workItemId: resumeOwner.workItemId,
+          workItemId: workItemId,
+          generation: resumeOwner.generation,
+        );
+      } else {
+        // A background-owned call has no work item; its run identity comes
+        // from the durable background record.
+        agentRunner.beginAuthoritativeRun(
+          resumeOwner.runId,
           generation: resumeOwner.generation,
         );
       }
-      final persistedWork = _persistedState?.findWorkItem(
-        resumeOwner.workItemId,
-      );
-      if (persistedWork != null) {
-        agentRunner.runStartTime = persistedWork.createdAt;
+      if (workItemId != null) {
+        final persistedWork = _persistedState?.findWorkItem(workItemId);
+        if (persistedWork != null) {
+          agentRunner.runStartTime = persistedWork.createdAt;
+        }
       }
       _clearStaleRecoveryNotice(checkpoint.sessionId);
     }
@@ -397,10 +432,11 @@ class SuspendedResumeService {
             'model_step_id': agentRunner.currentModelStepId,
         },
       );
-      if (resumeOwner != null) {
+      if (resumeOwner != null && resumeOwner.workItemId != null) {
+        final workItemId = resumeOwner.workItemId!;
         final outcome = _persistedState!.commitTerminal(
           sessionId: checkpoint.sessionId,
-          workItemId: resumeOwner.workItemId,
+          workItemId: workItemId,
           runId: resumeOwner.runId,
           generation: resumeOwner.generation,
           assistantResult: terminalMessage,
