@@ -1,4 +1,5 @@
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/core/appearance/appearance_store.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -58,6 +59,7 @@ Future<AgentCapabilities> loadSanadCapabilities({
         : null,
     modelSelectionScope: 'message',
     thinkingModeScope: 'message',
+    backgroundTools: _backgroundToolsCapability(),
     appearance: appearance,
     slashCommands: slashCommands
         .map(
@@ -68,6 +70,23 @@ Future<AgentCapabilities> loadSanadCapabilities({
         )
         .toList(growable: false),
   );
+}
+
+/// The tools this Agent can move to the background or cancel by request.
+///
+/// The registry is the one owner of tool capability, so the advertisement is
+/// read from it instead of a second list. A host without a registry (or with no
+/// capable tool) advertises nothing: the Client then shows no control and an
+/// older peer stays indistinguishable.
+Map<String, dynamic>? _backgroundToolsCapability() {
+  if (!getIt.isRegistered<ToolsRegistry>()) return null;
+  final tools = getIt<ToolsRegistry>()
+      .allTools
+      .where((tool) => tool.backgroundCapable)
+      .map((tool) => tool.schema.name)
+      .toList(growable: false);
+  if (tools.isEmpty) return null;
+  return {'version': 1, 'tools': tools};
 }
 
 /// Slash commands are a discovery convenience: a runtime that cannot enumerate

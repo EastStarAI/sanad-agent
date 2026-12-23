@@ -379,6 +379,7 @@ requires transport-derived device-owner authority, and a Client-created schedule
 - **Event: `capabilities` (Backend → Client)**
   - Returns device capabilities (e.g. supported plugins, tools, file browsing).
   - `stream_sequence_v1` advertises that assistant deltas carry `stream_seq` and that the daemon answers `session.stream_state`. It is additive: a consumer that never reads it keeps arrival order, and an older Agent simply omits the key.
+  - `background_tools_v1` (`{"version": 1, "tools": ["shell_execute"]}`) advertises the tools that accept `tool_background_request` and `tool_cancel_request` (§4.7). An older Agent omits it; a Client that sees no list shows no background control.
   - `agent_version` is the running Agent release version (for example `1.0.28`), additive inside the nested `capabilities` object and independent of the `bridge_version` protocol sentinel. Older Agents omit it; Clients treat absence as unknown and never substitute the Client version.
   - Must remain safe on first run with zero configured providers or zero legacy data. This event is not allowed to depend on default-provider resolution or live LLM adapter creation.
   - Provider model catalogs are not part of `capabilities`; they are queried through provider-runtime commands such as `model.snapshot` and `model.refresh`.
@@ -1303,6 +1304,47 @@ The release is decision-theoretic, not heuristic, on the identity it has:
   not name a session for.
 
 ---
+
+### 4.7. Background tool commands and state
+
+A tool call that can take time may outlive its turn: the Agent keeps running it in
+the background, the model continues in the same turn, and the result arrives
+later as a second entry. This subsection is the wire contract; the runtime
+behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
+
+- **Additive only.** `protocolVersion` stays `v1`. The two commands below are new
+  command names, and the state rides in one new key inside the existing open tool
+  payload. An older Agent ignores an unknown command (no exception, no state
+  change), and an older Client ignores the key and renders the tool event exactly
+  as before.
+- **Capability `background_tools_v1` (Agent → Client, inside `capabilities`):**
+  `{"version": 1, "tools": ["shell_execute"]}`. `tools` lists the tools that
+  accept the two commands. An older Agent omits the key; a Client that sees no
+  list shows no background control and sends no request.
+- **Command: `tool_background_request` (Client → Agent)**
+  - Payload: `{"request_id": "uuid", "session_id": "uuid", "tool_call_id": "call-id"}`.
+  - Moves one still-running call to the background now instead of waiting for
+    the Agent's own move time.
+  - No dedicated result event: the authoritative answer is the existing tool
+    event of that call, which then carries the `background` block. An unknown,
+    terminal, or non-movable call id changes nothing.
+- **Command: `tool_cancel_request` (Client → Agent)**
+  - Payload: the same as above.
+  - Cancels exactly one live call, foreground or background, without stopping
+    the turn or any other tool.
+  - No dedicated result event: the call's existing tool event reports the
+    terminal `cancelled` status. An unknown or terminal call id changes nothing.
+- **Event block: `background` (Agent → Client, inside a `tool_result` payload):**
+  ```json
+  {"state": "running", "task_id": "uuid", "moved_at": "...", "deadline_at": "..."}
+  ```
+  - `state` is the durable task status: `running`, `awaiting_user`, `done`,
+    `error`, `cancelled`, `timed_out`, `interrupted`, `delivered`.
+  - `task_id` is the globally unique task id; the first entry the model reads
+    names the same id.
+  - `moved_at` and `deadline_at` are optional ISO-8601 instants.
+  - The event type and its terminal `status` keep their existing meaning: the
+    block is metadata and no new status value is introduced.
 
 ## 5. Runtime-Owned Suspension Flow (Permissions & Ask User)
 

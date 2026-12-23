@@ -1,8 +1,8 @@
 ---
 title: "252gj: additive background contract, capability, two requests and the Client controls"
 status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+current_gate: "G2"
+remaining_estimate: "80%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -56,10 +56,10 @@ requests `tool_background_request` and `tool_cancel_request`, with the tool-row
 ## Gates
 
 ### G1 - Contract and capability
-- [ ] **Red:** the capability is advertised by a new Agent and absent from an old one; the protocol doc test or sample covers the block shape.
-- [ ] **Implement:** the two request names, the `background` block shape, the capability, the doc section.
-- [ ] **Green:** the capability test and the protocol sample.
-- [ ] **Commit:** `feat(252gj): define the background tool contract`.
+- [x] **Red:** the capability is advertised by a new Agent and absent from an old one; the protocol doc test or sample covers the block shape.
+- [x] **Implement:** the two request names, the `background` block shape, the capability, the doc section.
+- [x] **Green:** the capability test and the protocol sample.
+- [x] **Commit:** `feat(252gj): define the background tool contract`.
 
 ### G2 - Agent dispatch
 - [ ] **Red:** each request reaches the bridge for a supported Agent; an unknown command is ignored without an error event; a request for an unknown or terminal call id changes nothing.
