@@ -1,9 +1,9 @@
 ---
 title: "727: read_workspace_file command and Client transport"
 description: "The Client-addressable read_workspace_file gateway command, negotiated support, the Client model/transport/repository method, the joint decoder test and the threat model for the bounded workspace file reader from 723."
-status: "in_progress"
+status: "done"
 current_gate: "G3"
-remaining_estimate: "30%"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "723"
@@ -84,24 +84,24 @@ fallback.
 
 ### G3 - Threat model, review and archive
 
-- [ ] Write the threat model and protocol section; record the owner-only stance (static confinement plus best-effort change checks, no operating-system-bound open, no snapshot guarantee, hard links and same-rights swaps as a written limit) and the disabled-target behavior.
-- [ ] Security review is required before merge; address findings.
-- [ ] `fvm flutter analyze` on the Client, agent analyze and tests; the 390x844 panel smoke test from 721 still passes (no UI here); archive with timing; update `docs/llms.txt`.
-- [ ] **Commit:** `docs(727): archive the task`.
+- [x] Write the threat model and protocol section; record the owner-only stance (static confinement plus best-effort change checks, no operating-system-bound open, no snapshot guarantee, hard links and same-rights swaps as a written limit) and the disabled-target behavior.
+- [x] Security review is required before merge; address findings.
+- [x] `fvm flutter analyze` on the Client, agent analyze and tests; the 390x844 panel smoke test from 721 still passes (no UI here); archive with timing; update `docs/llms.txt`.
+- [x] **Commit:** `docs(727): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] The model's authority is never consulted or inherited at the handler.
-- [ ] An old Agent yields one clear unsupported state, never a model turn or a local read.
-- [ ] Every refusal carries a typed error and no content or file metadata.
-- [ ] The real Client decoder is exercised against a real Agent handler response.
-- [ ] Phone-width check: the 390x844 panel smoke test from 721 still passes (no UI here).
+- [x] The model's authority is never consulted or inherited at the handler.
+- [x] An old Agent yields one clear unsupported state, never a model turn or a local read.
+- [x] Every refusal carries a typed error and no content or file metadata.
+- [x] The real Client decoder is exercised against a real Agent handler response.
+- [x] Phone-width check: the 390x844 panel smoke test from 721 still passes (no UI here).
 
 ## Definition of Done
 
-- [ ] Analyzers of both packages and focused tests are green.
-- [ ] The protocol and threat model are documented and `docs/llms.txt` is updated.
-- [ ] The task plan is moved to `docs/plans/tasks/done/` and the plan's task list records it.
+- [x] Analyzers of both packages and focused tests are green.
+- [x] The protocol and threat model are documented and `docs/llms.txt` is updated.
+- [x] The task plan is moved to `docs/plans/tasks/done/` and the plan's task list records it.
 
 ## Timing
 

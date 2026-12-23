@@ -288,6 +288,56 @@ requires transport-derived device-owner authority, and a Client-created schedule
     and applying both copies is idempotent for the requesting Client.
 
 
+#### B.6. Workspace File Read Command (Task 727)
+- **Command: `read_workspace_file`** (Client → Agent)
+  - Reads one bounded page of a file inside a registered, trusted workspace on behalf of the
+    authenticated transport. The caller is the stamped `CommandAuthority`, the device bound to the
+    connection and the envelope's `session_id`; the model's permission mode is never consulted, and
+    the command creates no session, turn or approval.
+  - Request Payload:
+    ```json
+    {
+      "request_id": "uuid",
+      "session_id": "uuid",
+      "workspace_id": "workspace-id",
+      "path": "relative/path.txt",
+      "offset": 0,
+      "limit": 2000,
+      "expected_revision": "opaque"
+    }
+    ```
+    `path` is workspace-relative; `offset` is a zero-based line offset and `limit` an optional line
+    count; `expected_revision` is optional and refuses a page from a changed file.
+  - Response Event: `workspace_file_content`
+    ```json
+    {
+      "request_id": "uuid",
+      "content": "text",
+      "size": 12,
+      "modified_at": "2026-01-02T03:04:05.000Z",
+      "binary": false,
+      "redacted": false,
+      "truncated": true,
+      "next_offset": 1,
+      "revision": "opaque"
+    }
+    ```
+    `binary` is a result with empty content. `truncated` means more lines exist and `next_offset`
+    continues the read. The reply text is capped at 128 KiB of UTF-8, trimming trailing whole lines,
+    so a multibyte page stays inside one frame.
+  - Refusals are `error` events carrying `request_id`, one typed `code` and a generic message, with no
+    content or file metadata: `caller_not_authorized`, `wrong_device`, `wrong_session`,
+    `ambiguous_caller`, `workspace_unavailable`, `invalid_path`, `outside_workspace`,
+    `symlink_refused`, `not_a_regular_file`, `protected_path`, `credential_file`, `not_found`,
+    `too_large`, `stale_revision`, `file_changed`, `io_error`, `busy`, `timeout`.
+  - Negotiation is additive: the Agent advertises `workspace_file_read_v1` in its capabilities. An
+    older Agent omits it and silently ignores the unknown command, so the Client resolves one
+    unsupported state without sending anything; it never starts a model turn or reads a file
+    locally. An Agent that accepts the command but has no reader replies `workspace_unavailable`.
+  - Caller model, confinement, paging, redaction and the written limits:
+    [Workspace File Content Reading](workspace_file_content_reading.md).
+
+
 #### C. Reverse Tool Result
 - **Event: `tool_result` (Client → Backend)**
   - Dispatches execution output of client-side tools back to the backend.
