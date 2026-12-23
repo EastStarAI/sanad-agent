@@ -216,6 +216,17 @@ void main() {
         summaryGoal: 'after target',
       );
 
+      // Search-surface row ids share the connection's last-insert id and drift
+      // from message rows once history is rewritten. A stale surface row models
+      // that drift so the fork mapping cannot lean on the two counters
+      // happening to agree.
+      state.db.execute(
+        'INSERT INTO search_surfaces (session_id, message_row_id, '
+        'surface_kind, anchor_ordinal, candidate_priority, normalized_text, '
+        "source_field) VALUES (?, ?, 'user_message', 99, 1, 'stale', 'content')",
+        [parentId, rowId('m-u1')],
+      );
+
       final result = fork.fork(
         sourceSessionId: parentId,
         requestId: 'fork-with-compactions',
@@ -253,6 +264,32 @@ void main() {
         expect(childRowIds, contains(operation.retainedTailRange.start.rowId));
         expect(childRowIds, contains(operation.retainedTailRange.end.rowId));
       }
+
+      // A cloned boundary must land on the copied row carrying the same source
+      // message: a neighbouring row would move it past the answer it preceded.
+      final originByChildRowId = {
+        for (final entry in db.getPersistedMessages(child.sessionId))
+          entry.rowId: MessageHistoryIdentity.read(
+            entry.message,
+          ).originMessageId,
+      };
+      final latest = childLifecycle.singleWhere(
+        (entry) =>
+            entry.internalSummary?.currentGoal == 'latest compacted goal',
+      );
+      expect(
+        originByChildRowId[latest.retainedTailRange.end.rowId],
+        'm-tool-res',
+      );
+      expect(
+        latest.retainedTailRange.end.rowId,
+        lessThan(
+          originByChildRowId.entries
+              .singleWhere((entry) => entry.value == 'm-a2')
+              .key,
+        ),
+        reason: 'the boundary must stay before the forked answer',
+      );
 
       final projection = ModelProjectionBuilder(
         sessions: db,
