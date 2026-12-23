@@ -172,6 +172,50 @@ void main() {
     );
   });
 
+  testWidgets('a grouped file row opens its own path once', (tester) async {
+    final opened = <String>[];
+    final item = projectConversationTimeline([
+      _tool(
+        'read-a',
+        'file_read',
+        input: {'path': 'lib/a.dart'},
+        output: jsonEncode({
+          'type': 'text',
+          'file': {'content': 'a'},
+        }),
+      ),
+      _tool(
+        'read-b',
+        'file_read',
+        input: {'path': 'lib/b.dart'},
+        output: jsonEncode({
+          'type': 'text',
+          'file': {'content': 'b'},
+        }),
+      ),
+    ]).single;
+
+    await tester.pumpWidget(_toolGroupApp(item, onOpenFile: opened.add));
+    await tester.tap(find.byKey(const Key('tool_group_header_read-a')));
+    await tester.pumpAndSettle();
+    for (var index = 0; index < 2; index++) {
+      final child = find.byType(EventTile).at(index);
+      await tester.tap(
+        find.descendant(of: child, matching: find.byType(InkWell)).first,
+      );
+      await tester.pumpAndSettle();
+      final openButton = find.descendant(
+        of: child,
+        matching: find.byKey(const Key('file_tool_open_btn')),
+      );
+      await tester.ensureVisible(openButton);
+      await tester.tap(openButton);
+      await tester.pump();
+    }
+
+    expect(opened, ['lib/a.dart', 'lib/b.dart']);
+  });
+
   testWidgets('group and child expansion survive parent rebuilds', (tester) async {
     final item = projectConversationTimeline([
       _tool('terminal-a', 'shell_execute', output: 'first output'),
@@ -783,13 +827,14 @@ Widget _app(Widget child, {double width = 800}) => MaterialApp(
     body: SizedBox(width: width, height: 700, child: child),
   ),
 );
-Widget _toolGroupApp(ConversationTimelineItem item, {double width = 800}) =>
-    _app(_ToolGroupHarness(item: item), width: width);
+Widget _toolGroupApp(ConversationTimelineItem item, {double width = 800, ValueChanged<String>? onOpenFile}) =>
+    _app(_ToolGroupHarness(item: item, onOpenFile: onOpenFile), width: width);
 
 class _ToolGroupHarness extends StatefulWidget {
-  const _ToolGroupHarness({required this.item});
+  const _ToolGroupHarness({required this.item, this.onOpenFile});
 
   final ConversationTimelineItem item;
+  final ValueChanged<String>? onOpenFile;
 
   @override
   State<_ToolGroupHarness> createState() => _ToolGroupHarnessState();
@@ -806,6 +851,7 @@ class _ToolGroupHarnessState extends State<_ToolGroupHarness> {
       isExpanded: _isExpanded,
       onToggleExpanded: (expanded) => setState(() => _isExpanded = expanded),
       expandedChildEventIds: _expandedChildren,
+      onOpenFile: widget.onOpenFile,
       onChildToggleExpanded: (eventId, expanded) {
         if (expanded) {
           _expandedChildren.add(eventId);

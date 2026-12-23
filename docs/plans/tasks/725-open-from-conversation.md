@@ -1,8 +1,8 @@
 ---
 title: "725: open a file from the conversation"
-status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+status: "in_progress"
+current_gate: "G2"
+remaining_estimate: "75%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "724"
@@ -48,10 +48,10 @@ opens, so the tree is not the only entry point.
 ## Gates
 
 ### G1 - Callback plumbing
-- [ ] **Red:** a grouped read row and a standalone read row each invoke `onOpenFile` once with the row's path; a row without a path shows no action.
-- [ ] **Implement:** pass the callback through both callers.
-- [ ] **Green:** widget tests.
-- [ ] **Commit:** `feat(725): expose open-file from tool rows`.
+- [x] **Red:** a grouped read row and a standalone read row each invoke `onOpenFile` once with the row's path; a row without a path shows no action.
+- [x] **Implement:** pass the callback through both callers.
+- [x] **Green:** widget tests.
+- [x] **Commit:** `feat(725): expose open-file from tool rows`.
 
 ### G2 - Panel behavior
 - [ ] **Red:** a closed panel opens; an existing tab activates; a second tap does not duplicate; an outside path shows refusal; read, write and edit rows all map.

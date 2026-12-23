@@ -61,6 +61,9 @@ class EventTile extends StatefulWidget {
   final ToolWaitingIndicator waitingIndicator;
   final ViewImageMediaLoader? viewImageMediaLoader;
   final UserAttachmentMediaLoader? userAttachmentMediaLoader;
+
+  /// Opens a file named by this row in the right panel.
+  final ValueChanged<String>? onOpenFile;
   final String? sessionId;
   final List<InlineEditAttachment> editAttachments;
   final String? editAttachmentError;
@@ -104,6 +107,7 @@ class EventTile extends StatefulWidget {
     this.waitingIndicator = ToolWaitingIndicator.none,
     this.viewImageMediaLoader,
     this.userAttachmentMediaLoader,
+    this.onOpenFile,
     this.editAttachments = const [],
     this.editAttachmentError,
     this.onAddEditAttachment,
@@ -857,6 +861,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           child: FileToolTile(
             event: widget.event,
             isFullyExpanded: _isExpanded && _expansionController.isCompleted,
+            onOpenFile: widget.onOpenFile,
           ),
         );
       case 'Search Web':

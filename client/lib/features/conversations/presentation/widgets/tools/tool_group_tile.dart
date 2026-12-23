@@ -20,6 +20,7 @@ class ToolGroupTile extends StatefulWidget {
     required this.onChildToggleExpanded,
     this.viewImageMediaLoader,
     this.userAttachmentMediaLoader,
+    this.onOpenFile,
   });
 
   final ConversationTimelineItem item;
@@ -29,6 +30,9 @@ class ToolGroupTile extends StatefulWidget {
   final void Function(String eventId, bool expanded) onChildToggleExpanded;
   final ViewImageMediaLoader? viewImageMediaLoader;
   final UserAttachmentMediaLoader? userAttachmentMediaLoader;
+
+  /// Opens a file named by one of this group's rows in the right panel.
+  final ValueChanged<String>? onOpenFile;
 
   @override
   State<ToolGroupTile> createState() => _ToolGroupTileState();
@@ -212,6 +216,7 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
                                       viewImageMediaLoader: widget.viewImageMediaLoader,
                                       userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
                                       isExpanded: widget.expandedChildEventIds.contains(event.id),
+                                      onOpenFile: widget.onOpenFile,
                                       onToggleExpanded: (expanded) => widget.onChildToggleExpanded(
                                         event.id,
                                         expanded,
