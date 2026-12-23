@@ -178,9 +178,12 @@ its existing launch-retry owner, instead of recording the task completed.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 37.2 | 18.0 | provider limit or slowness, rework round, unclassified | 2 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 2.9m; rework round 13m; unclassified 2.2m |
+| reviewer r1 [review-753-failed-command] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 12.8 | 0.9 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.8m; unclassified 0.2m |
+| reviewer r1 [review-753-failed-command-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 10.4 | 0.3 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds 2
+Estimate vs actual: time 120m vs 66.2m wall; lines 260 vs 747; weight 5 vs -; review rounds 2
 
 ## Follow-ups
 
