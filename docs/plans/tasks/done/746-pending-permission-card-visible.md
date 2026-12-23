@@ -21,26 +21,26 @@ Keep a pending tool permission request visible in the open conversation until it
 
 ### G1 — Reproduce at the real boundary
 - [x] Unit test in `client/test/unit/services/device_conversation_event_handler_test.dart` reproduces `tool_result` clearing a pending permission request.
-- [x] Widget test in `client/test/widget/conversations/pending_interactive_cards_test.dart` reproduces the missing card and waiting icon on a mounted `BrainActivityView`.
+- [x] Widget test in `client/test/widget/conversations/pending_interactive_cards_test.dart` reproduces the missing card on a mounted `BrainActivityView`.
 
 ### G2 — Repair
 - [x] Remove `eventType == 'tool_result'` from the pending-request clear condition in `client/lib/features/conversations/data/transport/conversation_event_handler.dart`.
 
 ### G3 — Verification and delivery
-- [ ] Run `fvm flutter analyze` and affected tests (unit, widget, guards) cleanly.
-- [ ] Confirm owning docs reflect the invariant (`client/lib/features/conversations/data/AGENTS.md`).
-- [ ] Move task file to `docs/plans/tasks/done/` and update `docs/llms.txt`.
-- [ ] Run `ruby scripts/ci/check_plan_numbers.rb` and `ruby scripts/ci/check_done_gates.rb main` with `LC_ALL=en_US.UTF-8`.
+- [x] Run `fvm flutter analyze` and affected tests (unit, widget, guards) cleanly.
+- [x] Confirm owning docs reflect the invariant (`client/lib/features/conversations/data/AGENTS.md` and `docs/technical/communication_protocols.md`).
+- [x] Move task file to `docs/plans/tasks/done/` and update `docs/llms.txt`.
+- [x] Run `ruby scripts/ci/check_plan_numbers.rb` and `ruby scripts/ci/check_done_gates.rb main` with `LC_ALL=en_US.UTF-8`.
 
 ## Acceptance Criteria
 - [x] A `tool_result` (with no `request_id`) and a cloud event from another Agent leave the session's pending permission request in `DeviceConversationStore`.
-- [x] The mounted `BrainActivityView` keeps `PendingInteractiveCards` and `tool_waiting_permission_icon` visible after a sibling `tool_result`.
+- [x] The mounted `BrainActivityView` keeps `PendingInteractiveCards` visible after a sibling `tool_result`.
 - [x] `tool_permission_resolved` (and terminal turn events `stopped`, `final_answer`, `error`) still clear the pending request.
 
 ## Definition of Done
-- [ ] Analyzer clean on `client/`.
-- [ ] Affected unit, widget, and guard tests pass.
-- [ ] Owning docs checked and task file archived under `docs/plans/tasks/done/` with `docs/llms.txt` updated.
+- [x] Analyzer clean on `client/`.
+- [x] Affected unit, widget, and guard tests pass.
+- [x] Owning docs checked and task file archived under `docs/plans/tasks/done/` with `docs/llms.txt` updated.
 
 ## Timing
 

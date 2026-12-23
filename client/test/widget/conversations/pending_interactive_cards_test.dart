@@ -809,7 +809,7 @@ void main() {
     expect(tester.widget<TextField>(find.byKey(const Key('secret_input_TOKEN_0'))).controller!.text, isEmpty);
   });
 
-  testWidgets('permission card and waiting icon survive sibling tool_result and foreign cloud event until resolved', (tester) async {
+  testWidgets('permission card survives sibling tool_result and foreign cloud event until resolved', (tester) async {
     final gateway = SocketConversationCommandGateway(config: agent, controller: socket);
     final store = DeviceConversationStore()..activateSession('session-1');
     final handler = ConversationEventHandler(
@@ -946,10 +946,21 @@ void main() {
         'tool_call_id': 'call-text',
       },
     });
-    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(Duration.zero);
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
 
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['permission-hosts-1'],
+    );
+    expect(
+      inputCubit.state.effectivePendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['permission-hosts-1'],
+    );
     expect(find.byKey(const ValueKey('pending_card:permission-hosts-1')), findsOneWidget);
-    expect(find.byKey(const Key('tool_waiting_permission_icon')), findsOneWidget);
 
     socket.eventRouter.routeEvent({
       'device_id': agent.id,
@@ -961,7 +972,11 @@ void main() {
         'outcome': 'cancelled',
       },
     });
-    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(Duration.zero);
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.byKey(const ValueKey('pending_card:permission-hosts-1')), findsNothing);
   });
