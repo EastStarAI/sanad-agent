@@ -1,8 +1,8 @@
 ---
 title: "722: Files tab - the workspace tree"
-status: "todo"
-current_gate: "G5"
-remaining_estimate: "100%"
+status: "done"
+current_gate: "done"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "721"
@@ -77,14 +77,23 @@ existing workspace-tree command, and opens a file tab when a file is tapped.
 - [x] **Commit:** `feat(722): fit the tree on a phone`.
 
 ### G5 - Verification and archive
-- [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
-- [ ] **Commit:** `docs(722): archive the task`.
+- [x] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
+- [x] **Commit:** `docs(722): archive the task`.
+
+## Verification
+
+- `fvm flutter analyze` in `client/`: No issues found (5.5s post-merge).
+- Right panel + home wiring suite (`test/unit/right_panel test/widget/right_panel test/widget/home_keyboard_dismiss_wiring_test.dart`): 50 passed in 35.3s (wait 3.2s).
+- Post-merge guards + files tab (`test/guards test/widget/right_panel/files_tab_test.dart`): 32 passed in 17.5s (wait 24.5s).
+- UI evidence (widget tests): 390x844 Arabic RTL sheet with 48 px rows/refresh target, mirrored collapsed chevrons, ellipsized names, LTR paths; dismiss/rotate preserves expanded folders and scroll offset with zero extra requests.
+- Size note: 903 insertions vs 300 estimate (512 production/ARB lines, 357 test lines, 34 task doc lines). `WorkspaceTreeRequests` was extracted after merging `plan/308-right-panel` (`727`) so `conversation_cache_repository.dart` stays at 991 lines (< 1000 ratchet).
+- Landing checks: `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` exit 0.
 
 ## Acceptance criteria
 
-- [ ] The tree uses the existing command and the registered workspace id only.
-- [ ] Truncation and errors are visible states.
-- [ ] Phone-width test at 390x844 passes in Arabic RTL.
+- [x] The tree uses the existing command and the registered workspace id only.
+- [x] Truncation and errors are visible states.
+- [x] Phone-width test at 390x844 passes in Arabic RTL.
 
 ## Timing
 
