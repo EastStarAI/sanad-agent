@@ -1,6 +1,6 @@
 ---
 title: "A command the Agent could not process ends as a failed run"
-status: in_progress
+status: completed
 base_branch: main
 merge_into: main
 size: M
@@ -65,7 +65,7 @@ its existing launch-retry owner, instead of recording the task completed.
 
 ### G1 - Task file
 - [x] Write this task file with the next free number (753).
-- [ ] Commit it.
+- [x] Commit it.
 
 ### G2 - Failing tests first
 - [x] Agent: extend `agent/test/interfaces/gateway_manager_error_containment_test.dart`
@@ -86,7 +86,7 @@ its existing launch-retry owner, instead of recording the task completed.
       CLI already turns any non-empty `final_answer.error_code` into exit 1,
       `status: failed` and `cause: <code>`, so no CLI production change is
       needed; the test locks that contract for the supervisor.
-- [ ] Commit the tests.
+- [x] Commit the tests.
 
 ### G3 - Implementation
 - [x] `agent/lib/interfaces/runtime/session_turn_executor.dart`: add the
@@ -119,35 +119,39 @@ its existing launch-retry owner, instead of recording the task completed.
       (`8 skills, 76 files`).
 
 ### G5 - Verification and delivery
-- [ ] Focused tests and analyzers rerun on the final tree.
-- [ ] Landing checks: `test/guards` of every changed package, and from the root
-      `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and
-      `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Merge `main` into the branch, archive this file to
-      `docs/plans/tasks/done/`, commit, leave a clean worktree.
-- [ ] Write the run report with test durations.
+- [x] Focused tests and analyzers rerun on the final tree: containment
+      2489 ms, CLI contract 1393 ms, supervisor retry policy 49 ms, new
+      launcher case 107 ms; `fvm dart analyze` clean.
+- [x] Landing checks: `test/guards` in `agent/` (43 tests, 14614 ms) passed,
+      and from the root `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`
+      and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` both
+      exited 0.
+- [x] Merge `main` into the branch (already up to date), archive this file to
+      `docs/plans/tasks/done/`, update `docs/llms.txt`, commit, leave a clean
+      worktree.
+- [x] Write the run report with test durations.
 
 ## Acceptance Criteria
 
-- [ ] Given an exception escaping the orchestrator for a request that owns no
+- [x] Given an exception escaping the orchestrator for a request that owns no
       work, when the gateway answers, then the response is one terminal
       `final_answer` with `error_code: turn_not_admitted` and the request id.
-- [ ] Given the same exception while the session still owns work, then the
+- [x] Given the same exception while the session still owns work, then the
       code is the existing `turn_failed`.
-- [ ] Given that answer, `sanad run` exits non-zero with status `failed` and a
+- [x] Given that answer, `sanad run` exits non-zero with status `failed` and a
       result file whose `cause` is the code; a Client that does not know the
       code still receives a complete final answer and ends the turn.
-- [ ] Given a failed result with `cause: turn_not_admitted`, the supervisor
+- [x] Given a failed result with `cause: turn_not_admitted`, the supervisor
       relaunches the attempt within its existing budget; with the budget spent
       it settles failed; a `turn_failed` result is never relaunched.
-- [ ] No new event type, no second failure path, no change to `failed_turn`
+- [x] No new event type, no second failure path, no change to `failed_turn`
       closure.
 
 ## Definition of Done
 
-- [ ] Analyzer clean for `agent/` and the supervisor skill's JS tests pass.
-- [ ] Owning documentation updated in the same change.
-- [ ] No push, no tracker call, no runtime start/stop/restart, no primary
+- [x] Analyzer clean for `agent/` and the supervisor skill's JS tests pass.
+- [x] Owning documentation updated in the same change.
+- [x] No push, no tracker call, no runtime start/stop/restart, no primary
       checkout change.
 
 ## Timing
