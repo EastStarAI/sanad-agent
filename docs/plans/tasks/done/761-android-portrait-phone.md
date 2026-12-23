@@ -76,6 +76,8 @@ declares portrait only for iPhone and every orientation for iPad.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 23.9 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-761-android-portrait] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.6 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 20m vs 34.7m wall; lines 6 vs 90; weight 1 vs -; review rounds 1
