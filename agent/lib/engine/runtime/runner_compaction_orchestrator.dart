@@ -188,7 +188,7 @@ class RunnerCompactionOrchestrator {
     );
     final wireMeasurement = measurementAdapter is WireInputUsageMeasurer
         ? await (measurementAdapter as WireInputUsageMeasurer).measureInput(
-            requestMessages,
+            host.contextAssembler.withoutVolatileTail(requestMessages),
             tools: host.registry.payloadTools.map((tool) => tool.schema).toList(),
             modelOverride: modelId,
             options: host.requestOptionsForTurn(providerId),
@@ -403,7 +403,7 @@ class RunnerCompactionOrchestrator {
           .toList();
 
       final measurement = await measurer.measureInput(
-        measuredMessages,
+        host.contextAssembler.withoutVolatileTail(measuredMessages),
         tools: toolSchemas,
         modelOverride: modelId,
         options: host.requestOptionsForTurn(providerId),
@@ -505,6 +505,25 @@ class RunnerCompactionOrchestrator {
                     options: host.requestOptionsForTurn(routing.providerId),
                   )
             : null);
+    // Admission above keeps the exact estimate, but the baseline extension
+    // proof compares only material that survives to the next turn: the
+    // volatile system tail is rebuilt every turn and must not discard an
+    // otherwise matching same-route confirmed value (card 339).
+    final baselineMaterial = host.contextAssembler.withoutVolatileTail(
+      prospectiveHistory,
+    );
+    final baselineMeasurement =
+        wireMeasurement == null ||
+            identical(baselineMaterial, prospectiveHistory)
+        ? wireMeasurement
+        : await measurementAdapter!.measureInput(
+            baselineMaterial,
+            tools: host.registry.payloadTools
+                .map((tool) => tool.schema)
+                .toList(),
+            modelOverride: routing.model,
+            options: host.requestOptionsForTurn(routing.providerId),
+          );
     final routeSignature = getIt<AgentRuntimeService>().resolveSignature(
       providerId: routing.providerId,
       modelId: routing.model,
@@ -516,7 +535,7 @@ class RunnerCompactionOrchestrator {
         routeSignature: routeSignature,
         providerId: routing.providerId,
         modelId: routing.model,
-        currentMeasurement: wireMeasurement,
+        currentMeasurement: baselineMeasurement,
       );
     } else {
       // Generic OpenAI-compatible adapters expose no wire measurement, but
@@ -545,7 +564,7 @@ class RunnerCompactionOrchestrator {
         toolSchemas: toolSchemas,
         confirmedInputUsage: confirmedInputUsageBaseline,
         wireEstimatedInputTokens: wireEstimatedInputTokens,
-        wireMeasurement: wireMeasurement,
+        wireMeasurement: baselineMeasurement,
         thresholdRatio: policy.threshold,
       );
       preflightPressure = pressure;

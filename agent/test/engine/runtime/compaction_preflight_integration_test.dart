@@ -1482,8 +1482,12 @@ compaction:
       return bound;
     }
 
-    /// Prepares history and computes the expected wire proof for the historical
-    /// prefix preceding the newest assistant row.
+    /// Prepares history and computes the wire proof the producer persists for
+    /// the historical prefix preceding the newest assistant row.
+    ///
+    /// The producer binds only material that survives to the next turn, so the
+    /// per-turn volatile system tail is removed before measuring exactly as
+    /// [RunnerCompactionOrchestrator] does.
     Future<String> wireProofForAssistantRow(
       AgentRunner runner, {
       String? runtimeSystemPrompt,
@@ -1501,7 +1505,7 @@ compaction:
       final routing = (getIt<AgentRuntimeService>() as _FakeRuntimeService)
           .resolveSignature(providerId: routeProvider, modelId: routeModel);
       final measurement = await measurer.measureInput(
-        measured,
+        runner.contextAssembler.withoutVolatileTail(measured),
         tools: runner.registry.allTools.map((t) => t.schema).toList(),
         modelOverride: routeModel,
         options: runner.debugRequestOptionsForTurn(routeProvider),
