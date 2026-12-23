@@ -129,7 +129,20 @@ class SuspendedCheckpointRepository {
 
   void deleteSuspendedCheckpointByToolCallId(String toolCallId) {
     SqliteTransaction.joinOrRun(_db, () {
-      _db.execute('DELETE FROM suspended_checkpoints WHERE tool_call_id = ?', [
+      // A checkpoint owned by a live background task is that task's durable
+      // answer path: the first-entry tool message of a moved call must not
+      // delete the card it is still waiting for. The task's own cleanup, its
+      // final delivery, or an explicit delete removes it later.
+      _db.execute('''
+        DELETE FROM suspended_checkpoints
+        WHERE tool_call_id = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM background_tool_tasks
+            WHERE tool_call_id = ?
+              AND status IN ('running', 'awaiting_user')
+          )
+        ''', [
+        toolCallId,
         toolCallId,
       ]);
     });
@@ -143,9 +156,19 @@ class SuspendedCheckpointRepository {
   /// session that is already stopped.
   void deleteSuspendedCheckpointsForSession(String sessionId) {
     SqliteTransaction.joinOrRun(_db, () {
-      _db.execute('DELETE FROM suspended_checkpoints WHERE session_id = ?', [
-        sessionId,
-      ]);
+      // A checkpoint owned by a live background task belongs to that task, not
+      // to the stopped turn: Stop leaves background tasks and their pending
+      // cards running.
+      _db.execute('''
+        DELETE FROM suspended_checkpoints
+        WHERE session_id = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM background_tool_tasks
+            WHERE session_id = suspended_checkpoints.session_id
+              AND tool_call_id = suspended_checkpoints.tool_call_id
+              AND status IN ('running', 'awaiting_user')
+          )
+        ''', [sessionId]);
     });
   }
 }

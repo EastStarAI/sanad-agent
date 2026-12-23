@@ -325,6 +325,33 @@ void main() {
     contend(() => repo.deleteSuspendedCheckpointByToolCallId('call-lock-1'));
     expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
 
+    // A moved call's pending card checkpoint survives its first-entry message
+    // while the background task is live, and is deleted once the task ends.
+    state.db.execute(
+      "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+      "VALUES ('sess-lock-1', 'm', '2026-01-01', '2026-01-01')",
+    );
+    repo.saveSuspendedCheckpoint(checkpoint);
+    state.db.execute('''
+      INSERT INTO background_tool_tasks (
+        task_id, session_id, tool_call_id, tool_name, run_id, generation,
+        status, created_at, updated_at
+      ) VALUES (
+        'task-lock-1', 'sess-lock-1', 'call-lock-1', 'system_ask_user',
+        'run-lock-1', 1, 'awaiting_user', '2026-01-01', '2026-01-01'
+      )
+      ''');
+    repo.deleteSuspendedCheckpointByToolCallId('call-lock-1');
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNotNull);
+    repo.deleteSuspendedCheckpointsForSession('sess-lock-1');
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNotNull);
+    state.db.execute(
+      "UPDATE background_tool_tasks SET status = 'done' "
+      "WHERE task_id = 'task-lock-1'",
+    );
+    repo.deleteSuspendedCheckpointByToolCallId('call-lock-1');
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
+
     repo.saveSuspendedCheckpoint(checkpoint);
     contend(() => repo.deleteSuspendedCheckpointsForSession('sess-lock-1'));
     expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
