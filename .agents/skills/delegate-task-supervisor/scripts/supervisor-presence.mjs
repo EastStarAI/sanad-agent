@@ -17,7 +17,7 @@
 // `notice.json` so a once-a-minute watcher loop does not repeat it.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import {
@@ -27,6 +27,7 @@ import {
   secondsOption,
   sha256,
   sleepSync,
+  withFileLock,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { dueReminders } from './supervisor-reminders.mjs';
@@ -101,7 +102,7 @@ function cachedStartToken() {
   return ownStartToken;
 }
 
-export function writePresence(kind, identity, { nowMs = clockNowMs(), createOnly = false, configDir = configRoot() } = {}) {
+export function writePresence(kind, identity, { nowMs = clockNowMs(), configDir = configRoot() } = {}) {
   const paths = presencePaths(identity, { configDir });
   const previous = readPresence(kind, identity, { configDir });
   const record = {
@@ -113,12 +114,7 @@ export function writePresence(kind, identity, { nowMs = clockNowMs(), createOnly
     startedAtMs: previous?.pid === process.pid && Number.isFinite(previous.startedAtMs) ? previous.startedAtMs : nowMs,
     updatedAtMs: nowMs,
   };
-  if (createOnly) {
-    mkdirSync(paths.dir, { recursive: true });
-    writeFileSync(paths[kind], `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx', encoding: 'utf8' });
-  } else {
-    writeJsonAtomic(paths[kind], record);
-  }
+  writeJsonAtomic(paths[kind], record);
   return record;
 }
 
@@ -241,21 +237,18 @@ export function guardCommand(options) {
   const intervalMs = Math.max(10, secondsOption(options, 'interval-sec', DEFAULT_INTERVAL_MS, '--interval-sec'));
   const startedMs = clockNowMs();
 
-  // One guard per coordinator: a live one refuses the second, a stale one
-  // (killed, restarted machine) is replaced. Two guards would only duplicate
-  // the same alarm line and race on one record.
-  for (let attempt = 0; ; attempt += 1) {
+  // One guard per coordinator: a live one refuses the second, a stale or
+  // damaged one (killed, restarted machine) is replaced. Two guards would only
+  // duplicate the same alarm line and race on one record.
+  const guardPath = join(presencePaths(identity).dir, 'guard.lock');
+  const conflict = withFileLock(guardPath, () => {
     const existing = readPresence('guard', identity);
-    if (existing && presenceIsLive(existing, { nowMs: startedMs })) {
-      fail(`a guard is already running for this coordinator (pid ${existing.pid}); stop it first`);
-    }
-    try {
-      writePresence('guard', identity, { nowMs: startedMs, createOnly: true });
-      break;
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
-      if (attempt >= 2) fail('cannot start the guard: its presence record is held by another process');
-    }
+    if (existing && presenceIsLive(existing, { nowMs: startedMs })) return existing;
+    writePresence('guard', identity, { nowMs: startedMs });
+    return null;
+  }, 'guard lock');
+  if (conflict) {
+    fail(`a guard is already running for this coordinator (pid ${conflict.pid}); stop it first`);
   }
   noteGuardSeen({ identity });
 

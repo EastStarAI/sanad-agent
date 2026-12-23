@@ -3,10 +3,10 @@
 // and use `writeJsonAtomic`. Delivery rides `supervisor-watch.mjs` on its 500 ms tick: due entries
 // are read first and marked delivered only after stdout flushes, so a failure never loses a reminder.
 
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { fail, processIsAlive, sleepSync, writeJsonAtomic } from './supervisor-core.mjs';
+import { fail, withFileLock, writeJsonAtomic } from './supervisor-core.mjs';
 import { WATCH_EVENT_VERSION } from './supervisor-events.mjs';
 import { normalizeCardNumber } from './supervisor-external.mjs';
 import { configRoot } from './supervisor-registry.mjs';
@@ -14,10 +14,6 @@ import { clockNowMs } from './supervisor-test-clock.mjs';
 
 const REMINDERS_VERSION = 'delegate-reminders.v1';
 const MAX_TEXT_LENGTH = 200;
-const LOCK_TIMEOUT_MS = 5_000;
-const LOCK_RETRY_MS = 15;
-const LOCK_STALE_PID_MIN_AGE_MS = 200;
-const LOCK_STALE_AGE_MS = 10_000;
 const DURATION_UNITS_MS = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
 const DURATION_RE = /^(\d+)([smhdw])$/i;
 const ISO_WITH_ZONE_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-](\d{2}):?(\d{2}))$/i;
@@ -102,41 +98,8 @@ function readRemindersStore(storePath) {
   return parsed;
 }
 
-function lockIsStale(lockPath) {
-  try {
-    const ageMs = Date.now() - statSync(lockPath).mtimeMs;
-    if (ageMs > LOCK_STALE_AGE_MS) return true;
-    if (ageMs < LOCK_STALE_PID_MIN_AGE_MS) return false;
-    const pid = Number(readFileSync(lockPath, 'utf8').trim());
-    return Number.isInteger(pid) && pid > 0 && !processIsAlive(pid);
-  } catch {
-    return false;
-  }
-}
-
 function withRemindersLock(storePath, fn) {
-  const lockPath = join(dirname(storePath), 'reminders.lock');
-  mkdirSync(dirname(storePath), { recursive: true });
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  while (true) {
-    try {
-      writeFileSync(lockPath, `${process.pid}\n`, { flag: 'wx', encoding: 'utf8' });
-      break;
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
-      if (lockIsStale(lockPath)) {
-        try { unlinkSync(lockPath); } catch {}
-        continue;
-      }
-      if (Date.now() >= deadline) throw new Error(`timed out waiting for reminders lock at ${lockPath}`);
-      sleepSync(LOCK_RETRY_MS);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    try { unlinkSync(lockPath); } catch {}
-  }
+  return withFileLock(join(dirname(storePath), 'reminders.lock'), fn, 'reminders lock');
 }
 
 export function setReminder({ at, card, text, reason = null, nowMs = clockNowMs(), path = remindersPath() }) {

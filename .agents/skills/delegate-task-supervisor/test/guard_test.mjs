@@ -21,6 +21,7 @@ const BASE_NOW_MS = Date.parse('2026-12-23T10:00:00.000Z');
 const {
   coordinatorIdentity,
   presenceIsLive,
+  presencePaths,
   readPresence,
   writePresence,
 } = await import(join(SKILL, 'scripts', 'supervisor-presence.mjs'));
@@ -422,6 +423,63 @@ test('the once-a-minute watch loop prints the no-guard notice only once', () => 
     }
     assert.equal(notices, 1);
   } finally {
+    fx.cleanup();
+  }
+});
+
+test('a killed guard leaves a stale record that the next guard replaces', async () => {
+  const fx = createFixture('delegate-guard-stale-');
+  const guard = { child: null };
+  try {
+    const cursor = join(fx.root, 'coordinator.cursor');
+    Object.assign(guard, startSupervisor(
+      ['guard', '--cursor', cursor, '--absent-sec', '600', '--interval-sec', '0.05'],
+      fx.env,
+    ));
+    await waitFor(() => livePresence(fx, cursor, 'guard'), 'first guard presence');
+    await stop(guard);
+    fx.advance(60_000);
+
+    Object.assign(guard, startSupervisor(
+      ['guard', '--cursor', cursor, '--absent-sec', '1', '--interval-sec', '0.05'],
+      fx.env,
+    ));
+    await waitFor(() => livePresence(fx, cursor, 'guard'), 'replacement guard presence');
+    fx.advance(2_000);
+    const result = await waitExit(guard);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /no watch for this coordinator/);
+  } finally {
+    if (guard.child) await stop(guard);
+    fx.cleanup();
+  }
+});
+
+test('damaged presence records never stop the watch or silence the guard', async () => {
+  const fx = createFixture('delegate-guard-damaged-');
+  const guard = { child: null };
+  try {
+    const runDir = writeRun(fx.root);
+    const cursor = join(fx.root, 'coordinator.cursor');
+    const paths = presencePaths(coordinatorIdentity({ cursor }), { configDir: fx.config });
+    mkdirSync(paths.dir, { recursive: true });
+    for (const file of [paths.watch, paths.guard, paths.notice]) writeFileSync(file, '{ damaged', 'utf8');
+
+    const watch = watchOnce(fx, runDir, cursor);
+    assert.equal(watch.status, 4, watch.stderr);
+    assert.match(watch.stderr, /no guard is running/);
+
+    Object.assign(guard, startSupervisor(
+      ['guard', '--cursor', cursor, '--absent-sec', '1', '--interval-sec', '0.05'],
+      fx.env,
+    ));
+    await waitFor(() => livePresence(fx, cursor, 'guard'), 'guard presence over a damaged record');
+    fx.advance(2_000);
+    const result = await waitExit(guard);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /no watch for this coordinator/);
+  } finally {
+    if (guard.child) await stop(guard);
     fx.cleanup();
   }
 });
