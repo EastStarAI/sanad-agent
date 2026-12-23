@@ -150,7 +150,10 @@ class ToolBackgroundRegistry {
   final Uuid _uuid;
   final BackgroundEntryDelivery? _delivery;
   final Map<String, BackgroundToolTask> _tasks = {};
+  static const int _maxFingerprintWriteFailures = 3;
   final Map<String, Map<String, dynamic>> _persistedFingerprints = {};
+  final Map<String, ({Map<String, dynamic> fingerprint, int count})>
+  _fingerprintWriteFailures = {};
   final Map<String, _PendingTerminalWrite> _pendingTerminalWrites = {};
   final Map<String, int> _approvalPauses = {};
 
@@ -260,6 +263,7 @@ class ToolBackgroundRegistry {
     final task = _tasks.remove(taskId);
     if (task == null) return;
     _persistedFingerprints.remove(taskId);
+    _fingerprintWriteFailures.remove(taskId);
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
     task.activeTime.stop();
@@ -606,6 +610,12 @@ class ToolBackgroundRegistry {
     if (_sameFingerprint(_persistedFingerprints[task.taskId], fingerprint)) {
       return;
     }
+    final failures = _fingerprintWriteFailures[task.taskId];
+    if (failures != null &&
+        _sameFingerprint(failures.fingerprint, fingerprint) &&
+        failures.count >= _maxFingerprintWriteFailures) {
+      return;
+    }
     try {
       final updated = _repository.transition(
         taskId: task.taskId,
@@ -614,11 +624,39 @@ class ToolBackgroundRegistry {
       );
       if (updated != null) {
         _persistedFingerprints[task.taskId] = fingerprint;
+        _fingerprintWriteFailures.remove(task.taskId);
+        return;
       }
+      _recordFingerprintWriteFailure(task.taskId, fingerprint, 'task not found');
     } catch (error) {
+      _recordFingerprintWriteFailure(task.taskId, fingerprint, error);
+    }
+  }
+
+  void _recordFingerprintWriteFailure(
+    String taskId,
+    Map<String, dynamic> fingerprint,
+    Object error,
+  ) {
+    final prev = _fingerprintWriteFailures[taskId];
+    final count =
+        prev != null && _sameFingerprint(prev.fingerprint, fingerprint)
+        ? prev.count + 1
+        : 1;
+    _fingerprintWriteFailures[taskId] = (
+      fingerprint: fingerprint,
+      count: count,
+    );
+    if (count >= _maxFingerprintWriteFailures) {
       Logger('ToolBackgroundRegistry').warning(
-        'Could not persist process fingerprint for task ${task.taskId}: '
-        '$error',
+        'Could not persist process fingerprint for task $taskId after $count '
+        'attempts ($error); pausing progress retries while keeping the live '
+        'task active.',
+      );
+    } else {
+      Logger('ToolBackgroundRegistry').warning(
+        'Could not persist process fingerprint for task $taskId '
+        '(attempt $count/$_maxFingerprintWriteFailures): $error',
       );
     }
   }
@@ -693,6 +731,7 @@ class ToolBackgroundRegistry {
     if (task.isMoved || !identical(_tasks[task.taskId], task)) return;
     _tasks.remove(task.taskId);
     _persistedFingerprints.remove(task.taskId);
+    _fingerprintWriteFailures.remove(task.taskId);
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
     task.activeTime.stop();
@@ -745,6 +784,7 @@ class ToolBackgroundRegistry {
     final persisted = _persistTerminal(task, status);
     _tasks.remove(task.taskId);
     _persistedFingerprints.remove(task.taskId);
+    _fingerprintWriteFailures.remove(task.taskId);
     _releaseHold(task);
     if (!task.settled.isCompleted) task.settled.complete();
     if (persisted) {

@@ -597,6 +597,36 @@ void main() {
     expect(await registry.cancelToolCall(sessionId, 'call-missing'), isFalse);
     registry.release(second);
   });
+
+  test('failed fingerprint writes stop retrying after the bound without '
+      'dropping the live task', () async {
+    final failing = _CountingFailureRepository(state);
+    final failingRegistry = ToolBackgroundRegistry(repository: failing);
+    final task = failingRegistry.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-fp-fail', name: 'shell_execute', arguments: const {}),
+      runId: 'run-fp-fail',
+      generation: 1,
+    );
+    final pending = Completer<ToolExecutionResult>();
+    failingRegistry.move(task, future: pending.future);
+
+    final fp1 = {'pid': 91, 'start_identity': 's-91'};
+    for (var i = 0; i < 5; i++) {
+      failingRegistry.recordProgress(task.taskId, {'process': fp1, 'stdout': '$i'});
+    }
+    expect(failing.attempts, 3);
+    expect(failingRegistry.task(task.taskId), isNotNull);
+
+    failingRegistry.recordProgress(
+      task.taskId,
+      {'process': {'pid': 92, 'start_identity': 's-92'}},
+    );
+    expect(failing.attempts, 4);
+
+    pending.complete(ToolExecutionResult.text('done'));
+    await task.settled.future;
+  });
 }
 
 /// Counts terminal writes and fails every one, so a test can prove the
