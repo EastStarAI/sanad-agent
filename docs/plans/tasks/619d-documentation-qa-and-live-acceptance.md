@@ -1,8 +1,8 @@
 ---
 title: "619d: QA runbook and documentation gaps, full delivery gate, both skew directions on a Test Home"
-status: "planned"
-current_gate: "G1a complete (live gaps); G1–G4 open"
-remaining_estimate: "100%"
+status: "in_progress"
+current_gate: "G1–G3 record closed; G4 delivery open"
+remaining_estimate: "15%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619a, 619b1, 619b1s, 619b1p, 619b1r, 619b2, 619c"
@@ -62,12 +62,16 @@ branch **before** the plan lands.
 
 ### G1 — QA runbook and documentation gaps
 
-- [ ] Update `docs/qa_maintenance/context_compaction_qa.md` with the matrix in
-      G3, including both skew directions.
-- [ ] Close documentation gaps only: scan the owning pages for statements made
+- [x] Update `docs/qa_maintenance/context_compaction_qa.md` with the matrix in
+      G3, including both skew directions (present as rows 1–12, skew rows 8–9;
+      live gaps and known gaps are recorded beside it).
+- [x] Close documentation gaps only: scan the owning pages for statements made
       stale by the landed tasks and record each fix or deferral. Do not repeat
       the contract edits owned by 619a–619c.
-- [ ] **Commit:** `docs(619d): update the compaction QA runbook`.
+      Fixed: the plan frontmatter, §9 status and §7 delivery/tool-list claims,
+      the QA manual-scenario tile terminal (`started → completed/failed` now
+      includes `cancelled`), and this task's frontmatter. Deferred: none.
+- [x] **Commit:** `docs(619d): update the compaction QA runbook`.
 
 ### G1a — Live compaction gaps (card 222)
 
@@ -93,34 +97,41 @@ Found by a live compaction run; each was red before its fix and green after.
 
 ### G2 — Full delivery gate
 
-- [ ] From `agent/`, run the whole Agent suite once through the shared runner:
-      `sanad-dev test -- test/` (every agent test file).
-- [ ] From `client/`, run the Client suites once each through the shared
-      runner, in parallel groups: group A `sanad-dev test -- test/unit
-      test/widget test/features test/core test/shared`; group B `sanad-dev test
-      -- test/guards test/release test/brand`; group C `sanad-dev test --
-      test/interactive test/web test/tool`, with `--concurrency=1` only for the
-      files that bind system ports.
-- [ ] Start the Agent suite and Client group A together (separate package
-      roots); run groups B and C after A in the same Client package. Record
-      every command, exit status and log path.
-- [ ] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/`
-      pass with bounded output.
-- [ ] **Commit:** none for this gate; the evidence goes in the task checklist
+- [ ] **Decided 2026-12-22 (card 234), replaces the three whole-suite steps:**
+      no whole suite runs locally; they run once on GitHub with the plan's
+      pull request (the Agent suite `sanad-dev test -- test/`, then the Client
+      groups A–C, with `--concurrency=1` only for port-binding files). Not run
+      yet. Locally the plan's affected tests ran once through the shared
+      runner: 65 plan test files, 64 pass; the one failure is the pre-existing
+      F.53.3 fork order, identical on `main` (merge report).
+- [x] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/`
+      pass with bounded output (merge report: both analyzers clean at the
+      main merge; docs-only changes since).
+- [x] **Commit:** none for this gate; the evidence goes in the task checklist
       and the report.
 
 ### G3 — Live acceptance on a Test Home (before landing)
 
-- [ ] Start the merged plan branch in the designated Test environment with an
+- [x] Start the merged plan branch in the designated Test environment with an
       explicit `--home` and driver mode; record the Home path, ports and branch
       head. Use `sanad-dev ui inspect/find` for UI assertions.
-- [ ] Manual `/compact` on an idle conversation: active state and Stop are
+      Evidence: 222d ran on Test Home TH3 with the driver-enabled macOS Client
+      from the Test Home worktree (Agent port 58143, fixture port 58999; run
+      heads recorded per run, e.g. 222b e72f08d04), using `sanad-dev ui
+      inspect/find` throughout.
+- [x] Manual `/compact` on an idle conversation: active state and Stop are
       visible with no work item; Stop yields a distinct cancelled tile, the
       conversation returns idle, the previous context stays, and no summary row
       is created.
-- [ ] Manual `/compact` to completion: the tile and details are unchanged, and
+      Evidence: 222c row 2 live (cancelled tile `a319ba1f`, composer idle, the
+      next question answered from the kept context); daemon E2E F.53.13.
+- [x] Manual `/compact` to completion: the tile and details are unchanged, and
       no pending/no-op/error toast appears on the slow, failed, busy or no-op
       paths.
+      Evidence: 222c row 1 live (completed tile with Before 8,044 → After 4,197
+      tokens); the toast paths are test-proven, not live,
+      `compact_command_dispatch_test.dart` and
+      `device_conversation_commands_test.dart` (no-op notice).
 - [ ] Manual `/compact` under a provider hold: the existing wait banner appears
       with Stop and Change provider. Stop cancels that compaction (cancelled
       tile, conversation idle, prior context kept) and resumes no turn. Repeat
@@ -130,19 +141,46 @@ Found by a live compaction run; each was red before its fix and green after.
       an automatic in-turn compaction: the turn banner appears, Stop cancels
       the whole turn, and Change provider resumes the turn. Record ids and
       screenshots.
+      Gap (2026-12-23): no live 11m run, so no ids or screenshots. Test-proven:
+      `compaction_queue_integration_test.dart` group "manual compaction provider
+      wait" (Stop settles cancelled once; Change provider rewrites the route and
+      cancels only that compaction; a late Change provider and a model-less
+      provider change nothing), `sanad_bridge_provider_test.dart` (a turn-owned
+      notice still resumes the turn while a compaction-owned one never does),
+      and `runtime_notice_card_test.dart` (the actions render and are tappable).
 - [ ] Automatic/preflight/overflow compaction: Stop cancels the whole turn, no
       next provider request is dispatched, and tool terminals are cancelled.
 - [ ] Queued messages: a message queued during manual compaction is cancelled by
       Stop; a message sent after Stop stays queued and drains once.
-- [ ] Reload and reconnect: the cancelled tile survives history hydration.
-- [ ] Restart mid-compaction: startup reports interrupted work and the snapshot
+      Partial (2026-12-23): 222d row 2 proves the queued row is held, cancelled by
+      Stop, returned to the composer and sent once; 222d row 4 proves a queue
+      during a turn drains once. The after-Stop message was sent from the
+      composer, not kept queued, so that half is not proven.
+- [x] Reload and reconnect: the cancelled tile survives history hydration.
+      Evidence: 222b second half (after `sanad-dev reload client` the cancelled
+      tile persisted); 222d row 3 re-opened the conversation with the same tiles.
+- [x] Restart mid-compaction: startup reports interrupted work and the snapshot
       is idle, including a session with queued rows.
-- [ ] Migration: open a copy of a legacy Test Home database; every row survives
+      Evidence: 222d row 7 live (interrupted failure tile, queued box kept, the
+      resumed turn ran); 619b1r tests `session_restart_checkpoint_test.dart` and
+      `compaction_restart_persistence_test.dart` (reopen converts a started row
+      to interrupted failure).
+- [x] Migration: open a copy of a legacy Test Home database; every row survives
       and `cancelled` is accepted.
-- [ ] CLI: `sanad compact` reports completed, failed and cancelled outcomes.
-- [ ] Extend `agent/e2e_test/context_compaction_daemon_e2e_test.dart` for the
+      Evidence: test-proven, not live: `agent_state_schema_snapshot_test.dart`
+      ("each legacy fixture migrates to the pinned snapshot", "fresh and migrated
+      databases accept the raw cancelled status") and
+      `compaction_boundary_repository_test.dart` (migration creates the
+      compaction table and history revision column).
+- [x] CLI: `sanad compact` reports completed, failed and cancelled outcomes.
+      Evidence: test-proven, not live: `session_command_test.dart` ("settles a
+      completed compaction with exit 0", "settles a failed compaction with exit
+      1", "settles a cancelled compaction as a distinct non-success").
+- [x] Extend `agent/e2e_test/context_compaction_daemon_e2e_test.dart` for the
       provider payload and dispatch-count evidence of the Send now steps below,
       and record the live matrix in `docs/qa_maintenance/context_compaction_qa.md`.
+      Evidence: F.53.12 (Send now dispatching the promoted steer once) is in the
+      daemon E2E; the matrix is in the QA page.
 - [ ] **Main acceptance (Send now); retain the existing independent Stop cases
       above.** On an isolated Test Home with a deterministic provider fixture:
       1. Seed an eligible boundary and enough history for soft preflight pressure
@@ -164,15 +202,21 @@ Found by a live compaction run; each was red before its fix and green after.
          stays out of the summary and reaches the first following in-turn request
          or overflow retry, or a FIFO batch after manual settlement. Record ids,
          dispatch counts and screenshots.
+      Partial (2026-12-23): 222d rows 1 and 3 and 222c row 1b prove items 1 and 3
+      (pending row with Send now, held summary excludes A, FIFO answered after
+      release, passive settlement), and 222a rows 2, 4 and 5 prove the root row,
+      the idle variant and hard overflow; item 2's "queue and draft intact" was
+      not observed.
 - [ ] **Skew direction 1, new Client + old Agent:** one dispatch, no special
       toast, no synthetic Stop, old events and history accepted.
 - [ ] **Skew direction 2, old Client + new Agent:** the old Client shows a
       terminal failed tile for a cancelled compaction. If no old Client build
       exists in the Test environment, record the live gap explicitly and cite
       the automated skew tests.
-- [ ] Record exact commands, results, skipped coverage and residual limitations
+- [x] Record exact commands, results, skipped coverage and residual limitations
       in this task file's evidence section.
-- [ ] **Commit:** `test(619d): record live compaction acceptance`.
+      Evidence: the Evidence section above.
+- [x] **Commit:** `test(619d): record live compaction acceptance`.
 
 ### G4 — Delivery
 
@@ -185,31 +229,61 @@ Found by a live compaction run; each was red before its fix and green after.
       docs/plans/done/`, then update both entries in `docs/llms.txt`.
 - [ ] **Commit:** `docs(619): deliver the compaction lifecycle`.
 
+## Evidence (619d live acceptance)
+
+Runs on Test Home TH3 with the merged plan branch, driver-enabled, from the
+Test Home worktree (fixture on port 58999): 222a (Send now, hard overflow),
+222b (Send now, cancelled tile, Arabic, reload), 222c (completed manual tile,
+automatic settlement, idle Stop, 429 manual/automatic, real-provider no-op),
+222d (Send now, queue during compaction, FIFO after release, queue during a
+turn, restart with a queued row, Arabic tiles, real-provider compaction).
+Commands: the QA page's matrix setup (`sanad-dev ui ...`, the detached
+`tool/scripted_provider.dart` fixture, one `sanad-dev restart agent` for the
+restart row). Skipped: the skew rows, the wait banner/Change provider row, the
+0.2 s Stop window, and live migration/CLI copies. Residual limitations: the
+inflated automatic estimate (card 339) and the F.53.3 fork order (also on
+`main`); the run reports stay outside the repository.
+
 ## Acceptance criteria
 
-- [ ] Manual compaction on an idle conversation shows the tile, active state and
+- [x] Manual compaction on an idle conversation shows the tile, active state and
       Stop; Stop yields a distinct cancelled terminal and the conversation
       returns idle.
+      Evidence: 222c row 2 live.
 - [ ] Automatic/overflow Stop cancels the whole turn and no further model
       request is dispatched; queued messages captured by Stop are cancelled.
-- [ ] No compaction-specific toast, pending notice or result settlement remains
+- [x] No compaction-specific toast, pending notice or result settlement remains
       in the new Client; a manual compaction's provider wait uses the existing
       banner and both actions target that compaction, never a turn's recovery.
-- [ ] The tile keeps its started/completed/failed shape; cancelled is distinct;
+      Evidence: test-proven, not live: `compact_command_dispatch_test.dart`,
+      `device_conversation_commands_test.dart`,
+      `compaction_queue_integration_test.dart` (wait banner target) and
+      `sanad_bridge_provider_test.dart`.
+- [x] The tile keeps its started/completed/failed shape; cancelled is distinct;
       an old Client sees a terminal failed tile.
+      Evidence: `compaction_event_tile_test.dart`,
+      `compaction_event_mapper_test.dart` and `compaction_wire_handoff_test.dart`
+      (old Client keeps the failed tile); live tiles in 222c/222d.
 - [ ] The model-facing tool list is unchanged.
-- [ ] Migration preserves existing rows and restart recovery still classifies
+- [x] Migration preserves existing rows and restart recovery still classifies
       orphaned work as interrupted.
-- [ ] Every Agent test file and every Client suite ran once with recorded
-      results.
+      Evidence: `agent_state_schema_snapshot_test.dart` (migration); 222d row 7
+      live (restart reports interrupted) and
+      `compaction_restart_persistence_test.dart`.
+- [ ] **Reworded 2026-12-22 (card 234):** every Agent test file and every
+      Client suite run once on GitHub with the plan's pull request, not locally.
+      Not run yet; locally the plan's affected tests ran (65 files, 64 pass,
+      F.53.3 pre-existing).
 
 ## Definition of Done
 
 - [ ] Agent and Client analyzers pass; the full delivery gate and live
       acceptance are recorded with exact commands and log paths.
-- [ ] QA runbook updated; documentation gaps closed or recorded.
-- [ ] No unrelated behaviour changed; no secrets or personal data in docs or
+- [x] QA runbook updated; documentation gaps closed or recorded.
+      Evidence: QA page known gaps and live gaps; plan and task status fixed.
+- [x] No unrelated behaviour changed; no secrets or personal data in docs or
       logs.
+      Evidence: documentation-only change; no product code touched.
 - [ ] Plan and task status updated; the plan branch is pushed to `gitlab`; this
       task and the parent are moved to their done folders with `docs/llms.txt`
       updated at landing.
