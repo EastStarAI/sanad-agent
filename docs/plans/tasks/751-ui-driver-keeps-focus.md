@@ -1,0 +1,115 @@
+---
+base_branch: main
+merge_into: main
+size: M
+weight: 3
+estimate_lines: 300
+estimate_time: "2h"
+estimate_rationale: "M by four source files across two packages plus one engine question; weight 3 by the driver-build and focus-restore behavior whose live proof is a separate task."
+---
+
+# 751 — The UI driver keeps the owner's focus
+
+## Goal
+
+While an agent drives a Test Home, `sanad-dev ui` and the driver Client never
+take the owner's keyboard or front window: UI actions run without activating
+any window, the driver keeps drawing while its window is covered, and a
+background driver run gives the front back to the application that had it.
+
+## Locked Decisions and Scope
+
+- `sanad-dev ui` never activates or raises a window by default. The per-action
+  activation is removed; `--activate` stays as the only explicit opt-in flag.
+- Only `client/lib/driver_main.dart` changes the driver build's frame behavior,
+  never `main.dart`. The driver keeps drawing and answering while its window is
+  covered, on another Space, or behind other apps, while the app still sees the
+  lifecycle state macOS reports (presence and notifications depend on it).
+- At the start of a `sanad-dev run --background --driver` run, after Flutter
+  opened the app, the application that was frontmost before gets the front back
+  once, only if the Client took it: no loop, no Accessibility or Automation
+  prompt, AppKit pid activation only.
+- A hot restart must not raise the window; when it does, its cause is named.
+- Tester and sanad-dev documentation stop telling testers to uncover the
+  window.
+- Out of scope: the live proof on a Test Home (a separate task), starting any
+  environment or app here, push, and PR.
+
+## Gates
+
+### G0 — Discovery
+- [ ] Record how the pinned engine and framework react to occlusion: macOS
+  sends `hidden`, `SchedulerBinding` disables frames, `scheduleFrame` refuses,
+  and `endOfFrame` never completes; the vsync waiter has no visibility gate.
+- [ ] Confirm the two raise causes (Flutter tools' `open` on attach and the
+  Client bootstrap's show/focus) and check the hot-restart path.
+
+### G1 — Activation is opt-in
+- [ ] Default `planUiDriverRun` to no activation, keep `--activate` as the only
+  opt-in flag, and update the stderr warning.
+- [ ] Extend `scripts/sanad_dev/test/developer` tests: a tap runs no activation
+  command by default; `--activate` restores activation for UI-changing actions
+  only.
+
+### G2 — Driver keeps drawing while covered
+- [ ] Install a driver-only binding in `client/lib/driver_main.dart` whose
+  `framesEnabled` stays true while the reported lifecycle is unchanged.
+- [ ] Extend the client driver test that guards `driver_main.dart` wiring.
+
+### G3 — Background driver run restores the front once
+- [ ] Add AppKit-pid helpers (read frontmost, activate one pid) to
+  `developer_ui_driver_activation.dart`.
+- [ ] In `handleRun`, for `--background --driver`, capture the frontmost pid
+  before the Client starts and, after managed readiness, give it back once only
+  when the Client is frontmost; bounded wait, no prompt.
+- [ ] Unit-test the helpers and the restore decision with injected commands.
+
+### G4 — Hot restart keeps the window in place
+- [ ] Suppress the Client's startup show/focus in driver builds on macOS so a
+  hot restart cannot raise the window.
+- [ ] Test the decision function.
+
+### G5 — Documentation
+- [ ] Update `.agents/skills/sanad-tester/references/interactive-ui-testing.md`,
+  `docs/technical/flutter_vm_driver_cli.md`, and
+  `docs/qa_maintenance/flutter_vm_driver_cli_qa.md`; add this plan to
+  `docs/llms.txt`.
+- [ ] Regenerate bundled skills only if `agent/bundled_skills.json` lists a
+  changed skill.
+
+### G6 — Verification
+- [ ] `sanad-dev test` focused suites for `scripts/sanad_dev` and `client`;
+  analyzers of both changed packages.
+- [ ] Landing checks: `test/guards` of every changed package, and from the root
+  with `LC_ALL=en_US.UTF-8`: `ruby scripts/ci/check_plan_numbers.rb` and
+  `ruby scripts/ci/check_done_gates.rb main`.
+
+### G7 — Delivery
+- [ ] Merge the latest local `main`, rerun the focused tests, leave a clean
+  worktree.
+- [ ] Archive this plan under `docs/plans/tasks/done/`, update `docs/llms.txt`,
+  and write the delivery report.
+
+## Acceptance Criteria
+
+- [ ] A `sanad-dev ui tap` without `--activate` runs no activation command.
+- [ ] The driver build keeps scheduling frames after macOS reports `hidden`,
+  while `WidgetsBinding.instance.lifecycleState` still reports `hidden`, so
+  presence and notification behavior see the real state.
+- [ ] `sanad-dev run --background --driver` activates the previous frontmost
+  app at most once, and only when the Client is frontmost.
+- [ ] A hot restart of a driver Client issues no window show/focus on macOS.
+- [ ] No new package; `main.dart` unchanged; focused tests and analyzers pass.
+
+## Definition of Done
+
+- [ ] Focused tests and analyzers pass with recorded durations.
+- [ ] The plan is archived and `docs/llms.txt` points to its final path.
+- [ ] The delivery report ends with the exact live-proof steps for a Test Home.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
