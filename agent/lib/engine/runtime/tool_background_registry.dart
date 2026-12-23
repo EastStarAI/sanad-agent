@@ -278,6 +278,21 @@ class ToolBackgroundRegistry {
     if (!task.settled.isCompleted) task.settled.complete();
   }
 
+  /// Arms a claimed task's deadline from the timeout restored with its
+  /// approval.
+  ///
+  /// The running time before the restart is not durable, so the whole
+  /// reserved timeout is armed again: the restored call can only end later
+  /// than it really had left, never earlier. The approval wait is not
+  /// counted, because the budget starts now.
+  void armClaimedDeadline(BackgroundToolTask task, Duration? timeout) {
+    if (timeout == null || task.budget != null) return;
+    task.budget = timeout;
+    task.activeTime.start();
+    _refreshDeadline(task);
+    _armDeadline(task);
+  }
+
   /// Every live task of one session, oldest first.
   List<BackgroundToolTask> tasksFor(String sessionId) => [
     for (final task in _tasks.values)
@@ -924,6 +939,9 @@ runOrMoveWhenPossible({
   if (adoptClaimedTask && registry != null) {
     final claimed = registry.taskForToolCall(sessionId, toolCall.id);
     if (claimed != null && claimed.isMoved) {
+      // The timeout reserved by the original call is restored with the
+      // approval: the adopted call runs under the same budget as a live one.
+      registry.armClaimedDeadline(claimed, options?.timeout);
       return (
         result: await run(
           claimed.cancellationScope,
