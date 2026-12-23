@@ -38,7 +38,11 @@ void main() {
       coordinator = WorkspaceFileSystemCoordinator(
         getSanadHome: () => p.join(temp.path, 'home'),
         getWorkspaceRecordById: (id) => id == workspaceId
-            ? {'id': workspaceId, 'path': linkRoot.path, 'display_name': 'linked'}
+            ? {
+                'id': workspaceId,
+                'path': linkRoot.path,
+                'display_name': 'linked',
+              }
             : null,
         resolveWorkspacePathById: (id) async =>
             id == workspaceId ? linkRoot.path : null,
@@ -57,43 +61,68 @@ void main() {
       if (temp.existsSync()) await temp.delete(recursive: true);
     });
 
-    test('names entries relative to the canonical root and the reader accepts them', () async {
-      if (Platform.isWindows) return;
-      final canonicalRoot = Directory(realRoot.path).resolveSymbolicLinksSync();
+    test(
+      'names entries relative to the canonical root and the reader accepts them',
+      () async {
+        if (Platform.isWindows) return;
+        final canonicalRoot = Directory(
+          realRoot.path,
+        ).resolveSymbolicLinksSync();
 
-      final root = await coordinator.browseWorkspaceTree(
-        workspaceId: workspaceId,
-      );
-      final entries = (root['entries'] as List).cast<Map<String, dynamic>>();
-      expect(root['root_path'], canonicalRoot);
-      expect(root['path'], canonicalRoot);
-      final nested = entries.singleWhere((entry) => entry['name'] == 'nested');
-      expect(nested['relative_path'], 'nested');
-      expect(nested['path'], p.join(canonicalRoot, 'nested'));
-      for (final entry in entries) {
-        final relative = entry['relative_path'] as String;
-        expect(
-          relative == '..' || relative.startsWith('..${p.separator}'),
-          isFalse,
-          reason: 'no tree row may escape the workspace: $relative',
+        final root = await coordinator.browseWorkspaceTree(
+          workspaceId: workspaceId,
         );
-      }
+        final entries = (root['entries'] as List).cast<Map<String, dynamic>>();
+        expect(root['root_path'], canonicalRoot);
+        expect(root['path'], canonicalRoot);
+        final nested = entries.singleWhere(
+          (entry) => entry['name'] == 'nested',
+        );
+        expect(nested['relative_path'], 'nested');
+        expect(nested['path'], p.join(canonicalRoot, 'nested'));
+        for (final entry in entries) {
+          final relative = entry['relative_path'] as String;
+          expect(
+            relative == '..' || relative.startsWith('..${p.separator}'),
+            isFalse,
+            reason: 'no tree row may escape the workspace: $relative',
+          );
+        }
 
-      final child = await coordinator.browseWorkspaceTree(
-        workspaceId: workspaceId,
-        path: nested['path'] as String,
-      );
-      final note = (child['entries'] as List)
-          .cast<Map<String, dynamic>>()
-          .singleWhere((entry) => entry['name'] == 'note.txt');
-      expect(note['relative_path'], p.join('nested', 'note.txt'));
+        final child = await coordinator.browseWorkspaceTree(
+          workspaceId: workspaceId,
+          path: nested['path'] as String,
+        );
+        final note = (child['entries'] as List)
+            .cast<Map<String, dynamic>>()
+            .singleWhere((entry) => entry['name'] == 'note.txt');
+        expect(note['relative_path'], p.join('nested', 'note.txt'));
 
-      final content = await reader.read(
+        final content = await reader.read(
+          workspaceId: workspaceId,
+          path: note['relative_path'] as String,
+          caller: caller,
+        );
+        expect(content.content, 'hello');
+      },
+    );
+
+    test('omitted entries do not use the visible entry limit', () async {
+      if (Platform.isWindows) return;
+      final nested = p.join(realRoot.path, 'nested');
+      final unavailable = File(p.join(temp.path, 'not-in-workspace.txt'));
+      await unavailable.writeAsString('not in the workspace');
+      await Link(p.join(nested, 'first.txt')).create(unavailable.path);
+
+      final snapshot = await coordinator.browseWorkspaceTree(
         workspaceId: workspaceId,
-        path: note['relative_path'] as String,
-        caller: caller,
+        path: nested,
+        maxEntries: 1,
       );
-      expect(content.content, 'hello');
+      final entries = (snapshot['entries'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(entries.map((entry) => entry['name']), ['note.txt']);
+      expect(snapshot['truncated'], isFalse);
     });
 
     test('the reader still refuses a traversal path', () async {

@@ -70,14 +70,13 @@ class ConversationDetailsTab extends StatelessWidget {
     final model =
         modelRouteLabel(
           session: session,
-          providerId: session?.modelProvider,
+          providerId: sessionModelProviderId(session),
           modelId: _text(session?.model),
           providerDisplayNames: providerDisplayNames,
         ) ??
         _text(session?.modelDisplay) ??
         _text(session?.model);
-    final workspace =
-        _text(session?.workspacePath) ?? _text(session?.workspaceName);
+    final workspace = _text(session?.workspacePath) ?? _text(session?.workspaceName);
     final deviceName = device == null ? null : _text(device!.displayName(l10n));
     final state = execution?.state;
     final fraction = usage?.usageFraction;
@@ -90,14 +89,20 @@ class ConversationDetailsTab extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (title != null)
-            _DetailRow(label: l10n.rightPanelDetailsConversation, value: title),
+            _DetailRow(
+              id: 'conversation',
+              label: l10n.rightPanelDetailsConversation,
+              value: title,
+            ),
           if (state != null)
             _DetailRow(
+              id: 'state',
               label: l10n.rightPanelDetailsState,
               value: _stateLabel(state, l10n),
             ),
           if (workspace != null)
             _DetailRow(
+              id: 'workspace',
               label: l10n.workspaceLabel,
               value: workspace,
               monospace: true,
@@ -106,12 +111,11 @@ class ConversationDetailsTab extends StatelessWidget {
             ),
           if (deviceName != null)
             _DetailRow(
+              id: 'device',
               label: l10n.rightPanelDetailsDevice,
-              value: device!.isOnline
-                  ? '$deviceName · ${l10n.connected}'
-                  : '$deviceName · ${l10n.disconnected}',
+              value: device!.isOnline ? '$deviceName · ${l10n.connected}' : '$deviceName · ${l10n.disconnected}',
             ),
-          if (model != null) _DetailRow(label: l10n.model, value: model),
+          if (model != null) _DetailRow(id: 'model', label: l10n.model, value: model),
           if (fraction != null && inputTokens != null && contextWindow != null)
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -129,6 +133,7 @@ class ConversationDetailsTab extends StatelessWidget {
 
 class _DetailRow extends StatelessWidget {
   const _DetailRow({
+    required this.id,
     required this.label,
     required this.value,
     this.monospace = false,
@@ -136,6 +141,7 @@ class _DetailRow extends StatelessWidget {
     this.tooltip = false,
   });
 
+  final String id;
   final String label;
   final String value;
   final bool monospace;
@@ -149,16 +155,14 @@ class _DetailRow extends StatelessWidget {
     final theme = Theme.of(context);
     final valueText = Text(
       value,
-      key: ValueKey('right-panel-detail-value-$label'),
-      style: monospace
-          ? AppTypography.mono(textStyle: theme.textTheme.bodyMedium)
-          : theme.textTheme.bodyMedium,
+      key: ValueKey('right-panel-detail-value-$id'),
+      style: monospace ? AppTypography.mono(textStyle: theme.textTheme.bodyMedium) : theme.textTheme.bodyMedium,
       textDirection: latin ? TextDirection.ltr : null,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
     );
     return Padding(
-      key: ValueKey('right-panel-detail-$label'),
+      key: ValueKey('right-panel-detail-$id'),
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -216,6 +220,7 @@ class _ContextUsageCard extends StatelessWidget {
                 l10n.rightPanelDetailsContextPercent(
                   (fraction * 100).round(),
                 ),
+                key: const ValueKey('right-panel-detail-value-context-percent'),
                 style: theme.textTheme.labelSmall,
               ),
             ],
@@ -231,6 +236,7 @@ class _ContextUsageCard extends StatelessWidget {
               ConversationDetailsTab._number(inputTokens),
               ConversationDetailsTab._number(contextWindow),
             ),
+            key: const ValueKey('right-panel-detail-value-context-tokens'),
             textDirection: TextDirection.ltr,
             style: AppTypography.mono(
               textStyle: theme.textTheme.labelSmall,

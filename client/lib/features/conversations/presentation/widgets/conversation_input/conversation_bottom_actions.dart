@@ -409,22 +409,7 @@ class _ConversationBottomActionsState extends State<ConversationBottomActions> {
       return nextProviderId;
     }
 
-    final sessionProvider = session?.modelProvider?.trim();
-    if (sessionProvider != null && sessionProvider.isNotEmpty) {
-      return sessionProvider;
-    }
-
-    final metadataProvider = session?.metadata?['provider']?.toString().trim();
-    if (metadataProvider != null && metadataProvider.isNotEmpty) {
-      return metadataProvider;
-    }
-
-    final metadataModelProvider = session?.metadata?['model_provider']?.toString().trim();
-    if (metadataModelProvider != null && metadataModelProvider.isNotEmpty) {
-      return metadataModelProvider;
-    }
-
-    return null;
+    return sessionModelProviderId(session);
   }
 
   String _firstModelLabel() {

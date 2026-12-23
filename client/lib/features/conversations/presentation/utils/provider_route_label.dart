@@ -41,6 +41,18 @@ String? resolveProviderDisplayName({
       .join(' ');
 }
 
+String? sessionModelProviderId(Session? session) {
+  for (final value in [
+    session?.modelProvider,
+    session?.metadata?['provider'],
+    session?.metadata?['model_provider'],
+  ]) {
+    final id = value?.toString().trim();
+    if (id != null && id.isNotEmpty) return id;
+  }
+  return null;
+}
+
 /// The composer-style label of one model route.
 ///
 /// The provider display name is resolved exactly as the composer resolves it,

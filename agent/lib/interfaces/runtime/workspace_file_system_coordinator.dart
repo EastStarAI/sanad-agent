@@ -108,10 +108,7 @@ class WorkspaceFileSystemCoordinator {
       }
       workspacePath = workspace['id'] as String;
       rootPath = workspaceRoot;
-      parentPath = _parentPathFor(
-        requestedPath,
-        rootPath: workspaceRoot,
-      );
+      parentPath = _parentPathFor(requestedPath, rootPath: workspaceRoot);
     }
 
     final directory = Directory(requestedPath);
@@ -245,7 +242,8 @@ class WorkspaceFileSystemCoordinator {
     });
 
     final items = <Map<String, dynamic>>[];
-    for (final entity in entities.take(maxEntries)) {
+    var truncated = false;
+    for (final entity in entities) {
       final entry = await _buildTreeEntry(
         entity,
         rootPath: rootPath,
@@ -254,6 +252,10 @@ class WorkspaceFileSystemCoordinator {
       );
       if (entry == null) {
         continue;
+      }
+      if (items.length >= maxEntries) {
+        truncated = true;
+        break;
       }
       items.add(entry);
     }
@@ -264,7 +266,7 @@ class WorkspaceFileSystemCoordinator {
       'path': path,
       'parent_path': parentPath,
       'entries': items,
-      'truncated': entities.length > maxEntries,
+      'truncated': truncated,
     };
   }
 

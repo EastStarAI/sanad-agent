@@ -94,7 +94,7 @@ void main() {
       id: 's1',
       title: 'Quarterly planning',
       model: 'opencode-go/deepseek-v4.1-flash',
-      modelProvider: 'opencode-go',
+      metadata: const {'provider': 'opencode-go'},
       createdAt: DateTime(2026, 1, 1),
       updatedAt: DateTime(2026, 1, 2),
     );
@@ -105,7 +105,10 @@ void main() {
       providerDisplayNames: const {'opencode-go': 'OpenCode Go'},
     );
 
-    expect(find.text('OpenCode Go | deepseek-v4.1-flash'), findsOneWidget);
+    final model = tester.widget<Text>(
+      find.byKey(const ValueKey('right-panel-detail-value-model')),
+    );
+    expect(model.data, 'OpenCode Go | deepseek-v4.1-flash');
   });
 
   testWidgets('omits every field without a source', (tester) async {
@@ -143,7 +146,7 @@ void main() {
     await pumpDetails(tester, session: session);
 
     final pathText = tester.widget<Text>(
-      find.byKey(const ValueKey('right-panel-detail-value-Workspace')),
+      find.byKey(const ValueKey('right-panel-detail-value-workspace')),
     );
     expect(pathText.textDirection, TextDirection.ltr);
     expect(pathText.overflow, TextOverflow.ellipsis);
@@ -152,14 +155,33 @@ void main() {
   });
 
   testWidgets('keys each value so the driver can read it', (tester) async {
-    await pumpDetails(tester, session: session, device: device, execution: execution);
-
-    for (final label in ['Conversation', 'State', 'Workspace', 'Device']) {
-      expect(
-        find.byKey(ValueKey('right-panel-detail-value-$label')),
-        findsOneWidget,
-        reason: '$label value must be a keyed element',
+    for (final language in ['en', 'ar']) {
+      await pumpDetails(
+        tester,
+        session: session,
+        device: device,
+        execution: execution,
+        usage: const LlmUsageSnapshot(
+          inputTokens: 45000,
+          contextWindowTokens: 200000,
+        ),
+        locale: Locale(language),
       );
+
+      for (final id in [
+        'conversation',
+        'state',
+        'workspace',
+        'device',
+        'context-percent',
+        'context-tokens',
+      ]) {
+        expect(
+          find.byKey(ValueKey('right-panel-detail-value-$id')),
+          findsOneWidget,
+          reason: '$id must have a stable key in $language',
+        );
+      }
     }
   });
 
