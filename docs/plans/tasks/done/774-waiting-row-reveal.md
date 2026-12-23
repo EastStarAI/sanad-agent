@@ -89,8 +89,8 @@ Evidence: `live-276-background-cards/REPORT.md` row B5, `b5-reveal.png`, and
 - [x] Add focused failing tests in `client/test/unit/services/device_conversation_event_handler_test.dart` and `client/test/widget/right_panel/background_tasks_selector_test.dart` proving `tool_permission_resolved` transitions an `awaiting_user` row to `running` live and `background_result` settles it through `BackgroundTasksProjection` while streamed text deltas project zero times.
 
 ### G2 — Minimal fixes
-- [x] Route highlighted card reveal from `PendingInteractiveCards` through `PendingCardsTail` to `StreamRevealTimelineController.revealCardInView` using `visibleContentTopInset` and `visibleContentBottomInset`, firing once per reveal revision.
-- [x] On explicit `tool_permission_resolved`, transition the matching `awaiting_user` moved row to `running` via `PendingCardLifecycle.toolCallIdFor` and `ConversationState.resumeAwaitingBackgroundRow` (sharing `_replaceBackgroundState` with `_settleMovedBackgroundRow`), and emit messages.
+- [x] Route highlighted card reveal from `PendingInteractiveCards` through `PendingCardsTail` to `StreamRevealTimelineController.revealCardInView` using `visibleContentTopInset` and `visibleContentBottomInset`, firing once per reveal revision. Review round 1 reopened this item: `revealCardInView` now also ends tail follow, its eligibility, and queued frames through `ConversationTailFollow.releaseFollowForScroll` (the same takeover as a user scroll away), proven by a red test during active streaming.
+- [x] On explicit `tool_permission_resolved`, transition the matching `awaiting_user` moved row to `running` via `PendingCardLifecycle.toolCallIdFor` and `ConversationState.resumeAwaitingBackgroundRow` (sharing `_replaceBackgroundState` with `_settleMovedBackgroundRow`), and emit messages. Review round 1 reopened this item: `PendingCardLifecycle.clearForSession` now takes one narrow `resumeAwaitingRow` callback instead of `ConversationState`, and the replay barrier admits the task-scoped terminal `background_result` so the answered row settles after an accepted replay.
 
 ### G3 — Verification
 - [x] Run `fvm flutter analyze` in `client/`.
@@ -102,11 +102,16 @@ Evidence: `live-276-background-cards/REPORT.md` row B5, `b5-reveal.png`, and
 - [x] Run `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` from root.
 - [x] Local commits only (no push, no PR, no attribution lines).
 
+### G5 — Review repair (round 1)
+- [x] Red widget test during active streaming proves an explicit card reveal takes scroll ownership; `ConversationTailFollow.releaseFollowForScroll` is shared with the user-scroll path, so the follow returns the same way after a user scroll.
+- [x] Red replay regression test proves the task-scoped terminal `background_result` (no run or turn id) settles the moved row after an accepted replay, while stale turn and legacy events stay blocked.
+- [x] `PendingCardLifecycle.clearForSession` takes one narrow row-transition callback; `device_conversation_store.dart` stays at 999 lines.
+
 ## Acceptance Criteria
-- [x] Given a waiting card shorter than the visible band above the composer and scrolled out of view, when revealed, then its top is at or below `visibleTop` and its bottom is at or above the composer top.
-- [x] Given a waiting card taller than the visible band above the composer, when revealed, then its top aligns to `visibleTop` so options start visible from the top.
+- [x] Given a waiting card shorter than the visible band above the composer and scrolled out of view, when revealed, then its top is at or below `visibleTop` and its bottom is at or above the composer top. Review round 1 reopened this: during active streaming the reveal now also keeps the card there instead of the tail follow pulling it back.
+- [x] Given a waiting card taller than the visible band above the composer, when revealed, then its top aligns to `visibleTop` so options start visible from the top. Review round 1 reopened this: the same scroll takeover protects the aligned top from the next streamed layout.
 - [x] Given a moved task row with `background.state == 'awaiting_user'` and a pending card, when `tool_permission_resolved` arrives, then the row leaves `awaiting_user` for `running` live without a reload, while a sibling waiting row stays `awaiting_user`.
-- [x] Given a streamed text delta on `BackgroundTasksTabHost`, when no background event or pending card changes, then `BackgroundTasksProjection.projectionCount` does not increase; when `awaiting_user` transitions to `running` or `background_result` arrives, it re-projects and updates the row live.
+- [x] Given a streamed text delta on `BackgroundTasksTabHost`, when no background event or pending card changes, then `BackgroundTasksProjection.projectionCount` does not increase; when `awaiting_user` transitions to `running` or `background_result` arrives, it re-projects and updates the row live. Review round 1 reopened this: `background_result` after an accepted replay is admitted again, so the row settles live there too.
 
 ## Definition of Done
 - [x] Analyzer clean, `client/test/guards` green, focused tests green with recorded durations.
