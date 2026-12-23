@@ -29,30 +29,30 @@ Out of scope: changing `stream_reveal_timeline_controller.dart`, `pending_card_l
 - [x] Record file:line root causes separating proven repo defects from the live-only cloud capability path.
 
 ### G1 - Red tests through the real phone path and missing-scope boundary
-- [ ] Real phone composition test (`390x844`, `AppPlatform.overrideIsMobile = true`, `AppRouter` + `HomeScreen` + `ConversationWorkspaceLayout` + `RightPanelSheetHost` + `composeRightPanelTabRegistry` + `BackgroundToolControlsHost` + `EventTile`) checks the plus menu entry, the tool row open icon opening the Background tasks tab in the sheet, and zero layout overflow.
-- [ ] Missing-scope test proves `agentAdvertisesBackgroundTools` throws `ProviderNotFoundException` instead of returning `false` when `SessionCubit` or `DeviceCapabilitiesCubit` is absent.
+- [x] Real phone composition test (`390x844`, `AppPlatform.overrideIsMobile = true`, `AppRouter` + `HomeScreen` + `ConversationWorkspaceLayout` + `RightPanelSheetHost` + `composeRightPanelTabRegistry` + `BackgroundToolControlsHost` + `EventTile`) checks the plus menu entry, the tool row open icon opening the Background tasks tab in the sheet, and zero layout overflow.
+- [x] Missing-scope test proves `agentAdvertisesBackgroundTools` throws `ProviderNotFoundException` instead of returning `false` when `SessionCubit` or `DeviceCapabilitiesCubit` is absent.
 
 ### G2 - Fix
-- [ ] Read `SessionCubit` and `DeviceCapabilitiesCubit` as non-nullable in `client/lib/features/right_panel/presentation/tabs/background_tasks_menu_entry.dart`, and pass explicit menu scopes in `right_panel_host_test.dart` / `right_panel_sheet_test.dart` where `buildTestRightPanelRegistry()` is used without scopes.
-- [ ] Wrap `BackgroundToolBadge` and `BackgroundToolControls` in `client/lib/features/conversations/presentation/widgets/event_tile.dart:578` so a narrow phone row never overflows while wide rows keep their single-line layout.
+- [x] Read `SessionCubit` and `DeviceCapabilitiesCubit` as non-nullable in `client/lib/features/right_panel/presentation/tabs/background_tasks_menu_entry.dart`, and pass explicit menu scopes in `right_panel_host_test.dart` / `right_panel_sheet_test.dart` where `buildTestRightPanelRegistry()` is used without scopes.
+- [x] Wrap `BackgroundToolBadge` and `BackgroundToolControls` in `client/lib/features/conversations/presentation/widgets/event_tile.dart:578` so a narrow phone row never overflows while wide rows keep their single-line layout.
 
 ### G3 - Verification and archive
-- [ ] `fvm flutter analyze` clean in `client/`.
-- [ ] `sanad-dev test test/guards` passes in `client/`.
-- [ ] Focused tests pass through `sanad-dev test` with durations recorded.
-- [ ] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` exit 0.
-- [ ] Move task file to `docs/plans/tasks/done/776-phone-background-tab.md` and add its `docs/llms.txt` line.
+- [x] `fvm flutter analyze` clean in `client/` (13.1s).
+- [x] `sanad-dev test test/guards` passes in `client/` (32/32, 13.2s, log `1798060622998-50605-d905c.log`).
+- [x] Focused tests pass through `sanad-dev test` (68/68, 21.0s, log `1798060593516-50194-d768f.log`).
+- [x] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` exit 0.
+- [x] Move task file to `docs/plans/tasks/done/776-phone-background-tab.md` and add its `docs/llms.txt` line.
 
 ## Acceptance Criteria
-- [ ] On the real phone composition (`390x844`, `AppPlatform.overrideIsMobile = true`) with `background_tools_v1` advertised for `session.deviceId`, the plus menu lists Background tasks third, the tool row shows `tool_open_background_tasks_*` with no overflow, and tapping it opens the Background tasks tab in the phone sheet.
-- [ ] Outside `SessionCubit` or `DeviceCapabilitiesCubit`, `agentAdvertisesBackgroundTools` fails loudly (`ProviderNotFoundException`) instead of returning `false`.
-- [ ] Existing desktop and phone right-panel host/sheet tests keep passing with explicit scopes.
+- [x] On the real phone composition (`390x844`, `AppPlatform.overrideIsMobile = true`) with `background_tools_v1` advertised for `session.deviceId`, the plus menu lists Background tasks third, the tool row shows `tool_open_background_tasks_*` with no overflow, and tapping it opens the Background tasks tab in the phone sheet.
+- [x] Outside `SessionCubit` or `DeviceCapabilitiesCubit`, `agentAdvertisesBackgroundTools` fails loudly (`ProviderNotFoundException`) instead of returning `false`.
+- [x] Existing desktop and phone right-panel host/sheet tests keep passing with explicit scopes.
 
 ## Definition of Done
-- [ ] Analyzer, guards, focused tests, and CI plan scripts pass.
-- [ ] Local commits only, no push, no PR, no attribution lines.
-- [ ] Live-only cloud capability checks recorded in the final report.
-- [ ] Task plan moved to `docs/plans/tasks/done/776-phone-background-tab.md` and `docs/llms.txt` updated.
+- [x] Analyzer, guards, focused tests, and CI plan scripts pass.
+- [x] Local commits only, no push, no PR, no attribution lines.
+- [x] Live-only cloud capability checks recorded in the final report.
+- [x] Task plan moved to `docs/plans/tasks/done/776-phone-background-tab.md` and `docs/llms.txt` updated.
 
 ## Timing
 

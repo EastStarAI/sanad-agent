@@ -16,14 +16,14 @@ RightPanelTabMenuEntry backgroundTasksMenuEntry() => RightPanelTabMenuEntry(
 
 /// Whether the presented Agent advertises `background_tools_v1`.
 ///
-/// Both scopes are read as nullable: a surface that carries neither hides the
-/// entry instead of throwing, so the menu stays safe in a bare test harness
-/// and in the sheet before its scope is provided.
+/// Both scopes are required: a missing `SessionCubit` or
+/// `DeviceCapabilitiesCubit` fails loudly instead of looking like an Agent
+/// without the capability.
 bool agentAdvertisesBackgroundTools(BuildContext context) {
-  final deviceId = context.select<SessionCubit?, String?>(
-    (cubit) => cubit?.state.selectedSession?.deviceId,
+  final deviceId = context.select<SessionCubit, String?>(
+    (cubit) => cubit.state.selectedSession?.deviceId,
   );
-  return context.select<DeviceCapabilitiesCubit?, bool>(
-    (cubit) => cubit?.state.getForAgent(deviceId ?? '').backgroundCapableTools.isNotEmpty ?? false,
+  return context.select<DeviceCapabilitiesCubit, bool>(
+    (cubit) => cubit.state.getForAgent(deviceId ?? '').backgroundCapableTools.isNotEmpty,
   );
 }

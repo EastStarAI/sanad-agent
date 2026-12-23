@@ -575,42 +575,51 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
               _buildStatusIndicator(context),
               const SizedBox(width: 8),
               Flexible(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                // Wraps background badge and controls onto the next line on
+                // narrow phone widths so the open and cancel icons stay inside
+                // the viewport and tappable instead of overflowing right.
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: 2,
                   children: [
-                    Flexible(
-                      child: ToolPresentationHelper.buildTitleWidget(
-                        context: context,
-                        event: widget.event,
-                        titleColor: _getTitleColor(context),
-                        textDirection: textDirection,
-                        isArabic: isArabic,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: ToolPresentationHelper.buildTitleWidget(
+                            context: context,
+                            event: widget.event,
+                            titleColor: _getTitleColor(context),
+                            textDirection: textDirection,
+                            isArabic: isArabic,
+                          ),
+                        ),
+                        if (canExpand) ...[
+                          const SizedBox(width: 4),
+                          RotationTransition(
+                            turns: _expansionAnimation.drive(
+                              Tween<double>(begin: 0.0, end: 0.25),
+                            ),
+                            child: Icon(
+                              Icons.chevron_right,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              size: 20,
+                            ),
+                          ),
+                        ],
+                        _buildToolHeaderTimer(context),
+                        if (isError) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.error_outline_rounded,
+                            size: 14,
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ],
+                      ],
                     ),
-                    if (canExpand) ...[
-                      const SizedBox(width: 4),
-                      RotationTransition(
-                        turns: _expansionAnimation.drive(
-                          Tween<double>(begin: 0.0, end: 0.25),
-                        ),
-                        child: Icon(
-                          Icons.chevron_right,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          size: 20,
-                        ),
-                      ),
-                    ],
-                    _buildToolHeaderTimer(context),
                     BackgroundToolBadge(event: widget.event),
                     BackgroundToolControls(event: widget.event),
-                    if (isError) ...[
-                      const SizedBox(width: 6),
-                      Icon(
-                        Icons.error_outline_rounded,
-                        size: 14,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ],
                   ],
                 ),
               ),

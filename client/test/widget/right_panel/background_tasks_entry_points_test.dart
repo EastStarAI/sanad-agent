@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_menu_entry.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 CanonicalEvent movedCall() => CanonicalEvent(
@@ -79,5 +81,24 @@ void main() {
 
     await tester.pumpWidget(rowHost(capable: true));
     expect(find.byKey(const Key('tool_open_background_tasks_call-1')), findsNothing);
+  });
+
+  testWidgets('agentAdvertisesBackgroundTools throws instead of returning false when scope is missing', (tester) async {
+    Object? caught;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            try {
+              agentAdvertisesBackgroundTools(context);
+            } on Object catch (error) {
+              caught = error;
+            }
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    expect(caught, isA<ProviderNotFoundException>());
   });
 }
