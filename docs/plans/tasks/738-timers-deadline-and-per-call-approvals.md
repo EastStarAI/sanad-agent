@@ -49,11 +49,11 @@ call, not per session, with an approved call running exactly once.
 
 ## Reference map at head (repository-relative)
 
-- `agent/lib/capabilities/tools/system/shell_execute_tool.dart:48,90,117-119,124-134,155-163` - timeout, authority stamp, authorize-before-execute.
-- `agent/lib/interfaces/runtime/platform_runtime_bridge.dart:186-189,219,267` - declared timeout, unused wait, platform-only timeout.
+- `agent/lib/capabilities/tools/system/shell_execute_tool.dart:68,93,120-122,127-129,159-163` - timeout, authority stamp, authorize-before-execute.
+- `agent/lib/interfaces/runtime/platform_runtime_bridge.dart:208-211,244,258-261,293` - declared timeout, unused wait, platform-only timeout.
 - `agent/lib/capabilities/runtime/interactive_user_input.dart:22,54,69` - 24h constant, checkpoint, bridge await.
 - `agent/lib/capabilities/permissions/permission_manager.dart:57-67,151,166,199-220` - serialization and request.
-- `agent/lib/capabilities/tools/base_tool.dart:16,21` - opt-ins.
+- `agent/lib/capabilities/tools/base_tool.dart:16,28` - opt-ins.
 - `agent/lib/capabilities/tools/runtime/spec_backed_tool.dart:19-20` - spec execution map.
 
 ## Gates
