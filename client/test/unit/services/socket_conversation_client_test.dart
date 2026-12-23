@@ -211,6 +211,53 @@ void main() {
     await sub.cancel();
   });
 
+  test('tool_permission_request preserves the elicitation form and masks secret-looking fields', () async {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'payload': {
+        'request_id': 'elicit-1',
+        'session_id': 'session-1',
+        'tool_name': 'mcp_elicitation',
+        'permission_class': 'mcp_elicitation',
+        'scope': 'once',
+        'server_name': 'gmail',
+        'elicitation': {
+          'server_name': 'gmail',
+          'message': 'Send the prepared email?',
+          'fields': [
+            {
+              'name': 'recipient',
+              'type': 'string',
+              'title': 'Recipient',
+              'format': 'email',
+              'required': true,
+              'masked': false,
+            },
+            {
+              'name': 'access_token',
+              'type': 'string',
+              'title': 'Token',
+              'required': false,
+              'masked': false,
+            },
+          ],
+        },
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    final pending = client.currentPendingSuspendedRequest;
+    expect(pending, isNotNull);
+    expect(pending!.isElicitationRequest, isTrue);
+    expect(pending.elicitationServerName, 'gmail');
+    expect(pending.elicitationMessage, 'Send the prepared email?');
+    expect(pending.elicitationFields.map((field) => field.name), ['recipient', 'access_token']);
+    expect(pending.elicitationFields.first.required, isTrue);
+    expect(pending.elicitationFields.last.masked, isTrue);
+  });
+
   test('reuses the hydrated sessions snapshot instead of refetching immediately', () async {
     final first = client.getSessions();
     await Future<void>.delayed(Duration.zero);

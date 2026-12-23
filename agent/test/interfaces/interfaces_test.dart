@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dar
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/runner_recovery_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
@@ -68,6 +69,20 @@ List<GatewayResponse> _captureResponses(MockBasePlatform platform) {
     responses.add(invocation.positionalArguments.single as GatewayResponse);
   });
   return responses;
+}
+
+/// The orchestrator seeds a restored retry on the runner's coordinator; these
+/// tests own no retry state, so the one seed is a no-op instead of a
+/// `MissingStubError` that a restore path would swallow.
+class _NoopRecoveryCoordinator extends Fake
+    implements RunnerRecoveryCoordinator {
+  @override
+  void seedRestoredRetry(
+    RuntimeRecoveryService recovery,
+    String sessionId,
+    String? resumeReason,
+    String? requestId,
+  ) {}
 }
 
 @GenerateMocks([
@@ -130,6 +145,8 @@ Use the review skill.''',
     mockPlatform = MockBasePlatform();
     mirrorPlatform = MockBasePlatform();
     mockAgentRunner = MockAgentRunner();
+    when(mockAgentRunner.recoveryCoordinator)
+        .thenReturn(_NoopRecoveryCoordinator());
     mockSessionManager = MockSessionManager();
 
     // Mock platform ID

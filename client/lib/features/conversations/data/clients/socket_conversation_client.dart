@@ -736,6 +736,8 @@ class SocketConversationClient
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) {
     return _commands!.respondToSuspendedRequest(
       request,
@@ -743,7 +745,9 @@ class SocketConversationClient
       scope: scope,
       comment: comment,
       answer: answer,
-        secretValues: secretValues,
+      secretValues: secretValues,
+      elicitationAction: elicitationAction,
+      elicitationContent: elicitationContent,
     );
   }
 

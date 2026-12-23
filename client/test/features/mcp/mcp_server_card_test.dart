@@ -1,0 +1,79 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/mcp_server_card.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+
+void main() {
+  Future<void> pumpCard(
+    WidgetTester tester, {
+    required Locale locale,
+    McpServerConfig? server,
+    bool isConnected = false,
+    bool inspected = false,
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en'), Locale('ar')],
+        home: Scaffold(
+          body: McpServerCard(
+            server: server ?? McpServerConfig(name: 'card-server'),
+            isConnected: isConnected,
+            isConnecting: false,
+            error: null,
+            inspected: inspected,
+            tools: const [],
+            isExpanded: false,
+            originLabel: null,
+            showEdit: false,
+            canEditCurrentSource: true,
+            canTestOrEdit: true,
+            canMutate: true,
+            onToggleExpanded: () {},
+            onToggleEnabled: (_) {},
+            onToggleTool: (_, _) {},
+            onTest: () {},
+            onEdit: () {},
+            onExport: () {},
+            onEditJson: () {},
+            onDelete: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('transport, tool count, and status chips localize in both languages', (tester) async {
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      final l10n = await AppLocalizations.delegate.load(locale);
+      for (final transport in McpTransportType.values) {
+        await pumpCard(
+          tester,
+          locale: locale,
+          server: McpServerConfig(name: 'card-server', transport: transport),
+        );
+        expect(
+          find.text(l10n.mcpTransportLabel(transport)),
+          findsOneWidget,
+          reason: 'the $transport chip must come from the ARB files for $locale',
+        );
+      }
+
+      await pumpCard(tester, locale: locale, inspected: false);
+      expect(find.text(l10n.mcpNoInspectionResults), findsOneWidget);
+
+      await pumpCard(tester, locale: locale, inspected: true);
+      expect(
+        find.text(l10n.disconnected),
+        findsOneWidget,
+        reason: 'an inspected card with no connection reads Disconnected for $locale',
+      );
+      expect(find.textContaining('tools'), locale.languageCode == 'en' ? findsOneWidget : findsNothing);
+      expect(find.text(l10n.mcpToolsCount(0)), findsOneWidget);
+    }
+  });
+}

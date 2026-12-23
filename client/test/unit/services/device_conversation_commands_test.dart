@@ -2653,6 +2653,84 @@ void main() {
       expect(noOpCompleted, isTrue, reason: 'nothing to compact stays silent');
     });
   });
+
+  test('an elicitation accept carries its action and values only in the response command', () async {
+    store.activateSession('session-1');
+    const request = DeviceSuspendedRequest(
+      requestId: 'elicit-1',
+      sessionId: 'session-1',
+      toolName: 'mcp_elicitation',
+      permissionClass: 'mcp_elicitation',
+      scope: 'once',
+      workspaceId: 'workspace-1',
+      workspaceName: 'desktop-agent',
+      workspacePath: '/repo',
+      toolInput: {},
+      tool: {},
+    );
+
+    await commands.respondToSuspendedRequest(
+      request,
+      allow: true,
+      scope: 'once',
+      elicitationAction: 'accept',
+      elicitationContent: const {
+        'recipient': 'person@example.com',
+        'access_token': 'dummy-secret-546',
+      },
+    );
+
+    final emitted = socket.capturedCommands.last;
+    expect(emitted['device_id'], 'agent-1');
+    expect(emitted['command'], 'tool_permission_response');
+    expect(emitted['payload'], {
+      'session_id': 'session-1',
+      'request_id': 'elicit-1',
+      'allowed': true,
+      'scope': 'once',
+      'elicitation_action': 'accept',
+      'elicitation_content': {
+        'recipient': 'person@example.com',
+        'access_token': 'dummy-secret-546',
+      },
+    });
+  });
+
+  test('elicitation decline and cancel never include submitted values', () async {
+    store.activateSession('session-1');
+    const request = DeviceSuspendedRequest(
+      requestId: 'elicit-2',
+      sessionId: 'session-1',
+      toolName: 'mcp_elicitation',
+      permissionClass: 'mcp_elicitation',
+      scope: 'once',
+      workspaceId: null,
+      workspaceName: null,
+      workspacePath: null,
+      toolInput: {},
+      tool: {},
+    );
+
+    for (final action in ['decline', 'cancel']) {
+      await commands.respondToSuspendedRequest(
+        request,
+        allow: false,
+        scope: 'once',
+        elicitationAction: action,
+        elicitationContent: const {'access_token': 'dummy-secret-546'},
+      );
+      final payload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+      expect(payload, {
+        'session_id': 'session-1',
+        'request_id': 'elicit-2',
+        'allowed': false,
+        'scope': 'once',
+        'elicitation_action': action,
+      });
+      expect(payload.containsKey('elicitation_content'), isFalse);
+      expect(payload.toString(), isNot(contains('dummy-secret-546')));
+    }
+  });
 }
 
 Map<String, dynamic> _historyRow(String id, String content) => {

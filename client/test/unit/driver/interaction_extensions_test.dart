@@ -1,10 +1,12 @@
-import 'package:flutter/gestures.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
 import 'package:sanad_client/driver/key_press_extension.dart';
 import 'package:sanad_client/driver/ui_bounds.dart';
+import 'package:sanad_client/driver/ui_inspection_text.dart';
 
 void main() {
   group('tap hold request', () {
@@ -68,36 +70,26 @@ void main() {
       ),
     );
 
-    testWidgets('a covered target is outside the hit-test path', (
+    testWidgets('a covered target is reported as obstructed', (
       tester,
     ) async {
       await tester.pumpWidget(scene(covered: true));
 
       final target = tester.element(find.byKey(const ValueKey('target_btn')));
       final position = tester.getCenter(find.byKey(const ValueKey('target_btn')));
-      final hitPath = hitTestElementAt(target, position)!;
 
-      expect(
-        hitPathIncludesRenderSubtree(hitPath, target.renderObject),
-        isFalse,
-      );
-      expect(topmostHitObstruction(hitPath, target.renderObject), isNotNull);
+      expect(describeObstruction(target, position), isNotNull);
     });
 
-    testWidgets('an uncovered target is inside the hit-test path', (
+    testWidgets('an uncovered target is reported as ready', (
       tester,
     ) async {
       await tester.pumpWidget(scene(covered: false));
 
       final target = tester.element(find.byKey(const ValueKey('target_btn')));
       final position = tester.getCenter(find.byKey(const ValueKey('target_btn')));
-      final hitPath = hitTestElementAt(target, position)!;
 
-      expect(
-        hitPathIncludesRenderSubtree(hitPath, target.renderObject),
-        isTrue,
-      );
-      expect(topmostHitObstruction(hitPath, target.renderObject), isNull);
+      expect(describeObstruction(target, position), isNull);
     });
 
     testWidgets('an empty hit path is treated as obscured', (tester) async {
@@ -140,6 +132,455 @@ void main() {
 
       expect(describeObstruction(target, position), isNull);
     });
+
+    testWidgets('an enclosing opaque gesture detector is not an obstruction', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {},
+                child: const SizedBox(
+                  key: ValueKey('toolbar_icon'),
+                  width: 32,
+                  height: 32,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('toolbar_icon')));
+      final position = tester.getCenter(find.byKey(const ValueKey('toolbar_icon')));
+
+      expect(describeObstruction(target, position), isNull);
+    });
+
+    testWidgets('an enclosing AbsorbPointer still obscures its child', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: AbsorbPointer(
+                absorbing: true,
+                child: FilledButton(
+                  key: const ValueKey('absorbed_btn'),
+                  onPressed: () {},
+                  child: const Text('Blocked'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('absorbed_btn')));
+      final position = tester.getCenter(find.byKey(const ValueKey('absorbed_btn')));
+      final blockage = describeObstruction(target, position);
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+    });
+
+    testWidgets('a sibling RawGestureDetector overlay still obscures the target', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                Center(
+                  child: FilledButton(
+                    key: const ValueKey('under_btn'),
+                    onPressed: () {},
+                    child: const Text('Under'),
+                  ),
+                ),
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {},
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('under_btn')));
+      final position = tester.getCenter(find.byKey(const ValueKey('under_btn')));
+      final blockage = describeObstruction(target, position);
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+    });
+
+    testWidgets('a covering unkeyed dialog names the covering page', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                Center(
+                  child: FilledButton(
+                    key: const ValueKey('behind_dialog_btn'),
+                    onPressed: () {},
+                    child: const Text('Behind'),
+                  ),
+                ),
+                const AlertDialog(
+                  content: Text('Blocking dialog'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('behind_dialog_btn')));
+      final position = tester.getCenter(find.byKey(const ValueKey('behind_dialog_btn')));
+      final blockage = describeObstruction(target, position);
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+      expect(blockage['blocker_page'], 'Dialog');
+    });
+
+    testWidgets('a disabled target is refused', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: FilledButton(
+                key: ValueKey('disabled_btn'),
+                onPressed: null,
+                child: Text('Disabled'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('disabled_btn')));
+      final position = tester.getCenter(find.byKey(const ValueKey('disabled_btn')));
+      final blockage = describeObstruction(target, position);
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+      expect(blockage['reason'], 'disabled');
+    });
+
+    testWidgets('an enclosing IgnorePointer inside a gesture wrapper obscures target', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {},
+                child: IgnorePointer(
+                  ignoring: true,
+                  child: FilledButton(
+                    key: const ValueKey('ignored_btn'),
+                    onPressed: () {},
+                    child: const Text('Ignored'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('ignored_btn')));
+      final position = tester.getCenter(find.byKey(const ValueKey('ignored_btn')));
+      final blockage = describeObstruction(target, position);
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+    });
+
+    testWidgets('a point outside the actual rounded clip inside a gesture wrapper is refused', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {},
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(32),
+                  child: const SizedBox(
+                    key: ValueKey('clipped_rounded_target'),
+                    width: 100,
+                    height: 100,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final finder = find.byKey(const ValueKey('clipped_rounded_target'));
+      final target = tester.element(finder);
+      final topLeftCorner = tester.getTopLeft(finder) + const Offset(2, 2);
+
+      // Inside the bounding box, outside the rounded corner.
+      expect(describeObstruction(target, topLeftCorner), isNotNull);
+      // Inside the rounded clip.
+      expect(describeObstruction(target, tester.getCenter(finder)), isNull);
+    });
+
+    testWidgets('a translucent listener above the target obscures it', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                Center(
+                  child: FilledButton(
+                    key: const ValueKey('under_translucent_btn'),
+                    onPressed: () {},
+                    child: const Text('Under'),
+                  ),
+                ),
+                Positioned.fill(
+                  child: Listener(
+                    key: const ValueKey('translucent_layer'),
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (_) {},
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final finder = find.byKey(const ValueKey('under_translucent_btn'));
+      final target = tester.element(finder);
+      final position = tester.getCenter(finder);
+
+      final blockage = describeObstruction(target, position);
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+      expect(blockage['blocker_key'], 'translucent_layer');
+    });
+
+    testWidgets('a dialog ModalBarrier obscures targets behind it and names the barrier', (
+      tester,
+    ) async {
+      late BuildContext homeContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              homeContext = context;
+              return Scaffold(
+                body: Align(
+                  alignment: Alignment.topLeft,
+                  child: FilledButton(
+                    key: const ValueKey('under_barrier_btn'),
+                    onPressed: () {},
+                    child: const Text('Behind barrier'),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      unawaited(
+        showDialog<void>(
+          context: homeContext,
+          builder: (_) => const AlertDialog(content: Text('Open dialog')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final finder = find.byKey(const ValueKey('under_barrier_btn'));
+      final target = tester.element(finder);
+      final blockage = describeObstruction(target, tester.getCenter(finder));
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+      expect(blockage['blocker_page'], 'ModalBarrier');
+    });
+
+    testWidgets('a covering SettingsScreen above a large background tree is named', (
+      tester,
+    ) async {
+      late BuildContext homeContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              homeContext = context;
+              return Scaffold(
+                body: Stack(
+                  children: [
+                    Column(
+                      children: [
+                        for (var i = 0; i < 4200; i++) const SizedBox.shrink(),
+                      ],
+                    ),
+                    Center(
+                      child: FilledButton(
+                        key: const ValueKey('behind_settings_btn'),
+                        onPressed: () {},
+                        child: const Text('Behind settings'),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      unawaited(
+        Navigator.of(homeContext).push(
+          MaterialPageRoute<void>(builder: (_) => const _FakeSettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final finder = find.byKey(
+        const ValueKey('behind_settings_btn'),
+        skipOffstage: false,
+      );
+      final target = tester.element(finder);
+      final blockage = describeObstruction(target, tester.getCenter(finder));
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+      expect(blockage['blocker_page'], '_FakeSettingsScreen');
+      expect(blockage['blocker_probe_truncated'], isNull);
+    });
+
+    testWidgets(
+      'a visible IconButton in ConnectorDirectory inside CapabilitiesPage TabBarView is not obscured',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: Row(
+                children: [
+                  SizedBox(width: 333),
+                  Expanded(child: _FakeCapabilitiesPage()),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final finder = find.byKey(const Key('connectors_add_custom_server'));
+        final target = tester.element(finder);
+        final beforeBounds = globalBoundsOf(target.renderObject);
+
+        // Ensure the reveal helper leaves an already-visible icon inside
+        // TabBarView in place instead of scrolling the page sideways and
+        // leaving Scrollable's IgnorePointer active.
+        final scrolled = await ensureTapTargetVisible(target);
+        await tester.pump();
+        expect(scrolled, isFalse);
+        expect(globalBoundsOf(target.renderObject), beforeBounds);
+        final blockage = describeObstruction(target, tester.getCenter(finder));
+        expect(blockage, isNull, reason: 'after ensureTapTargetVisible: $blockage');
+      },
+    );
+
+    testWidgets(
+      'ensureTapTargetVisible scrolls an offscreen list row without moving TabBarView',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final tabController = PageController();
+        final listController = ScrollController();
+        addTearDown(tabController.dispose);
+        addTearDown(listController.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: PageView(
+                controller: tabController,
+                children: [
+                  ListView.builder(
+                    controller: listController,
+                    itemCount: 40,
+                    itemBuilder: (_, index) => SizedBox(
+                      height: 80,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: IconButton(
+                          key: ValueKey('row_btn_$index'),
+                          onPressed: () {},
+                          icon: const Icon(Icons.add),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox.shrink(),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final offscreen = find.byKey(
+          const ValueKey('row_btn_35'),
+          skipOffstage: false,
+        );
+        // Jump near the item so it is built in the ListView cache yet still
+        // below the 900px viewport (row 35 sits at y=2800..2880).
+        listController.jumpTo(35 * 80.0 - 1000);
+        await tester.pump();
+        expect(offscreen, findsOneWidget);
+
+        final target = tester.element(offscreen);
+        final scrolled = await ensureTapTargetVisible(target);
+        await tester.pump();
+
+        expect(scrolled, isTrue);
+        expect(tabController.offset, 0.0);
+        expect(
+          describeObstruction(target, tester.getCenter(offscreen)),
+          isNull,
+        );
+      },
+    );
   });
 
   group('blocker probing', () {
@@ -422,10 +863,52 @@ void main() {
     });
   });
 
-  group('hit-path ancestry', () {
-    test('a null render root is never satisfied', () {
-      expect(hitPathIncludesRenderSubtree(HitTestResult(), null), isFalse);
-      expect(topmostHitObstruction(HitTestResult(), null), isNull);
+  group('text field inspection', () {
+    testWidgets('reads non-obscured TextFormField controller text and hint', (
+      tester,
+    ) async {
+      final controller = TextEditingController(text: 'custom-provider');
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TextFormField(
+              key: const ValueKey('provider_display_name_field'),
+              controller: controller,
+              decoration: const InputDecoration(hintText: 'Display name'),
+            ),
+          ),
+        ),
+      );
+
+      final element = tester.element(
+        find.byKey(const ValueKey('provider_display_name_field')),
+      );
+      final details = inspectableTextFieldDetails(element);
+      expect(details.text, 'custom-provider');
+      expect(details.hint, 'Display name');
+    });
+
+    testWidgets('never exposes obscured TextFormField controller text', (
+      tester,
+    ) async {
+      final controller = TextEditingController(text: 'secret-value');
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TextFormField(
+              key: const ValueKey('secret_field'),
+              controller: controller,
+              obscureText: true,
+            ),
+          ),
+        ),
+      );
+
+      final element = tester.element(find.byKey(const ValueKey('secret_field')));
+      final details = inspectableTextFieldDetails(element);
+      expect(details.text, isNull);
     });
   });
 
@@ -461,4 +944,91 @@ void main() {
       );
     });
   });
+}
+
+class _FakeSettingsScreen extends StatelessWidget {
+  const _FakeSettingsScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) {},
+        child: const SizedBox.expand(),
+      ),
+    );
+  }
+}
+
+class _FakeCapabilitiesPage extends StatelessWidget {
+  const _FakeCapabilitiesPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 3,
+      child: Column(
+        children: [
+          const SizedBox(height: 96),
+          const TabBar(
+            tabs: [
+              Tab(text: 'Connectors'),
+              Tab(text: 'Skills'),
+              Tab(text: 'Tools'),
+            ],
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: TabBarView(
+                children: const [
+                  _FakeConnectorDirectory(key: Key('connectors_tab_directory')),
+                  SizedBox.shrink(),
+                  SizedBox.shrink(),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FakeConnectorDirectory extends StatelessWidget {
+  const _FakeConnectorDirectory({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+          child: Row(
+            children: [
+              const Expanded(child: TextField()),
+              const SizedBox(width: 8),
+              IconButton(onPressed: () {}, icon: const Icon(Icons.filter_list)),
+              const SizedBox(width: 4),
+              IconButton(
+                key: const Key('connectors_add_custom_server'),
+                tooltip: 'Add custom server',
+                onPressed: () {},
+                icon: const Icon(Icons.add_circle_outline),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                key: const Key('connectors_manage_custom_servers'),
+                onPressed: () {},
+                icon: const Icon(Icons.tune_outlined),
+              ),
+            ],
+          ),
+        ),
+        const Expanded(child: SizedBox.shrink()),
+      ],
+    );
+  }
 }

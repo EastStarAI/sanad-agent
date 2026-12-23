@@ -653,6 +653,8 @@ class SocketConversationRepository
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) {
     return _clientFor(agent).respondToSuspendedRequest(
       request,
@@ -660,7 +662,9 @@ class SocketConversationRepository
       scope: scope,
       comment: comment,
       answer: answer,
-        secretValues: secretValues,
+      secretValues: secretValues,
+      elicitationAction: elicitationAction,
+      elicitationContent: elicitationContent,
     );
   }
 

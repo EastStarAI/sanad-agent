@@ -204,6 +204,10 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   /// labels are the ones [initialize] received; [NotificationActionLabels]
   /// supplies the English fallback, because a raw intent name is protocol
   /// vocabulary and is never user-facing copy.
+  ///
+  /// Every decision requires the phone to be unlocked: a button pressed on a
+  /// locked phone must not answer for the user. The plain tap carries no such
+  /// option because it only opens the app.
   static List<DarwinNotificationAction> _approvalActions(
     Map<NotificationActionIntent, String> labels,
   ) {
@@ -212,6 +216,9 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
         DarwinNotificationAction.plain(
           action.id,
           NotificationActionLabels.resolve(labels, action.intent),
+          options: const <DarwinNotificationActionOption>{
+            DarwinNotificationActionOption.authenticationRequired,
+          },
         ),
     ];
   }

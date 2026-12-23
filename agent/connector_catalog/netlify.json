@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "netlify",
+  "name": "Netlify",
+  "description": "Sites, deploys, and env vars via Netlify's hosted MCP.",
+  "category": "developer_tools",
+  "rank": 21,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://netlify-mcp.netlify.app/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about a Netlify site, deploy, or environment variable to see which tools this connection exposes.",
+  "source": "https://docs.netlify.com/build/build-with-ai/agent-setup-guides/agent-setup-overview/"
+}

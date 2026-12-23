@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "todoist",
+  "name": "Todoist",
+  "description": "Manage Todoist tasks and projects.",
+  "category": "project_management",
+  "rank": 5,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://ai.todoist.net/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "search",
+      "fetch",
+      "export-project-template",
+      "import-project-template"
+    ]
+  },
+  "post_connect": "Ask Sanad about Todoist tasks or projects to see the tools; generic search, fetch, and template tools are excluded by default.",
+  "source": "https://www.todoist.com/help/articles/todoist-mcp-server"
+}

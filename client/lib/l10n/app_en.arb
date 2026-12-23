@@ -26,7 +26,7 @@
   "themeSepia": "Sepia",
   "primaryColor": "Accent Color",
   "selectPrimaryColor": "Choose primary accent color for active controls",
-  "colorDefaultBlue": "Default",
+  "colorDefault": "Default",
   "colorTeal": "Teal",
   "colorGreen": "Green",
   "colorCyan": "Cyan",
@@ -154,21 +154,122 @@
   "noDevicesAvailable": "No devices available.",
   "noDevicesChip": "No devices",
   "devicesLoading": "Loading devices…",
-  "deviceSettings": "{device} Settings",
+  "deviceSettings": "Device settings",
   "overview": "Overview",
   "mcpServers": "MCP Servers",
-  "skills": "Skills",
-  "workspaces": "Workspaces",
-  "showLess": "Show Less",
-  "showAll": "Show all ({count})",
-  "checkForUpdates": "Check for Updates",
-  "@deviceSettings": {
+  "capabilities": "Capabilities",
+  "capabilitiesSubtitle": "Skills, connectors, and tools on {device}.",
+  "@capabilitiesSubtitle": {
     "placeholders": {
       "device": {
         "type": "String"
       }
     }
   },
+  "capabilitiesTabConnectors": "Connectors",
+  "capabilitiesTabTools": "Tools",
+  "capabilitiesToolsSubtitle": "Tool groups available on {device}.",
+  "@capabilitiesToolsSubtitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "capabilitiesToolGroupsConnectors": "Connector groups",
+  "capabilitiesToolGroupConnector": "Connector",
+  "capabilitiesToolGroupAgent": "Agent",
+  "capabilitiesToolGroupEnabled": "Enabled",
+  "capabilitiesToolGroupDisabled": "Disabled",
+  "capabilitiesToolGroupConnectorNote": "This group follows its connector. Connector enablement is managed in the Connectors tab.",
+  "capabilitiesOpenConnectors": "Open Connectors",
+  "capabilitiesToolGroupSelectHint": "Select a group to see its details.",
+  "capabilitiesToolGroupDetails": "Tool group",
+  "capabilitiesToolGroupsEmptyConnectors": "No connectors are configured on this device yet.",
+  "capabilitiesToolGroupsFailed": "Tool groups could not be loaded.",
+  "capabilitiesToolsOffline": "This device is offline. Tool groups return when it reconnects.",
+  "capabilitiesCoreGroupFiles": "Files",
+  "capabilitiesCoreGroupShell": "Shell",
+  "capabilitiesCoreGroupWebSearch": "Web search",
+  "capabilitiesCoreGroupComputerUse": "Computer use",
+  "capabilitiesToolGroupToolCount": "{count, plural, one{1 tool} other{{count} tools}}",
+  "@capabilitiesToolGroupToolCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "capabilitiesToolGroupToolCountOneSwitch": "{count, plural, one{1 tool · one switch} other{{count} tools · one switch}}",
+  "@capabilitiesToolGroupToolCountOneSwitch": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "capabilitiesToolGroupSwitchTitle": "Allow this group",
+  "capabilitiesToolGroupsWorkspace": "Applies to {workspace}.",
+  "@capabilitiesToolGroupsWorkspace": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      }
+    }
+  },
+  "capabilitiesToolGroupsNoWorkspace": "Open a workspace to switch its tool groups. Each workspace keeps its own set.",
+  "capabilitiesToolGroupsEnableAll": "Enable all",
+  "capabilitiesToolGroupsDisableAll": "Disable all",
+  "capabilitiesToolGroupsAgent": "Agent tool groups",
+  "capabilitiesToolGroupsEmptyAgent": "This Agent reports no tool groups.",
+  "capabilitiesToolGroupsGlobalScope": "Applies to every workspace on this device.",
+  "capabilitiesToolGroupOneSwitch": "One switch",
+  "capabilitiesToolGroupLockedGlobally": "Turned off globally. Turn it on for the device before a workspace can use it.",
+  "capabilitiesToolGroupAgentNote": "Switching this off removes its tools from the model and blocks calls to them.",
+  "capabilitiesToolGroupAllTogetherNote": "This family is controlled as one switch; its tools cannot be switched individually.",
+  "capabilitiesToolGroupConnectorGlobalNote": "This sets the device-wide default for the connector's tools. Connector setup stays in the Connectors tab.",
+  "capabilitiesToolGroupConnectorNarrowNote": "A workspace can only turn connector tools off; turning them back on happens in the Connectors tab.",
+  "capabilitiesToolGroupGlobalSwitchNote": "This is the device-wide default. Each workspace can narrow it further, never widen it.",
+  "capabilitiesToolGroupWorkspaceSwitchNote": "This applies to this workspace only. A group turned off for the device cannot be turned on here.",
+  "capabilitiesToolGroupMembers": "Tools in this group",
+  "capabilitiesConnectorToolsTitle": "Tools this connector exposes",
+  "capabilitiesConnectorToolConfigNote": "Controlled by the connector configuration. Change it in the Connectors tab.",
+  "capabilitiesConnectorToolsUnavailable": "This connector's tools could not be refreshed. Showing the tools already known; connector setup stays in the Connectors tab.",
+  "capabilitiesToolGroupMembersMirrored": "Tools in this group (mirroring the switch)",
+  "capabilitiesGroupPlanningMemory": "Planning and memory",
+  "capabilitiesGroupSkills": "Skills",
+  "capabilitiesGroupInteractionSecrets": "Interaction and secrets",
+  "capabilitiesGroupHostPlatform": "Host and platform",
+  "capabilitiesGroupDiscovery": "Tool discovery",
+  "capabilitiesGroupOther": "Other tools",
+  "capabilitiesGroupFilesDescription": "Read, write, and search files, including viewing images.",
+  "capabilitiesGroupShellDescription": "Run shell commands on this device.",
+  "capabilitiesGroupWebSearchDescription": "Search the web and fetch pages.",
+  "capabilitiesGroupComputerUseDescription": "Screen capture, mouse, and keyboard control.",
+  "capabilitiesGroupPlanningMemoryDescription": "Task plans and durable notes.",
+  "capabilitiesGroupSkillsDescription": "Load installed skills and run their scripts.",
+  "capabilitiesGroupInteractionSecretsDescription": "Ask the user and manage stored secrets.",
+  "capabilitiesGroupHostPlatformDescription": "Tools tied to the device's operating system.",
+  "capabilitiesGroupDiscoveryDescription": "Search and call deferred tools.",
+  "capabilitiesGroupOtherDescription": "Tools that belong to no known group.",
+  "capabilitiesToolGroupWriteFailed": "The tool group setting could not be saved.",
+  "capabilitiesToolGroupNewerAgent": "These settings were written by a newer Agent. Update this Agent to change them.",
+  "capabilitiesToolGroupOwnerRequired": "Changing tool groups requires the device owner.",
+  "capabilitiesToolGroupUnsupported": "This Agent does not classify that tool group.",
+  "capabilitiesComputerUseAccessGranted": "Accessibility and screen-recording access is granted on this device.",
+  "capabilitiesComputerUseAccessRequired": "Accessibility and screen-recording access is required before this device can be controlled.",
+  "capabilitiesComputerUseAccessDenied": "Accessibility or screen-recording access was not granted.",
+  "capabilitiesComputerUseCapabilityOff": "Computer use is off for this device, so the group adds no tools until access is granted.",
+  "capabilitiesComputerUseGrantAccess": "Grant access",
+  "capabilitiesComputerUseManagedExternally": "Computer use is managed by the device environment and cannot be changed here.",
+  "capabilitiesComputerUseStatusEnabled": "Computer use is on. It is controlled from Settings → Capabilities → Tools.",
+  "capabilitiesComputerUseStatusDisabled": "Computer use is off. It is controlled from Settings → Capabilities → Tools.",
+  "capabilitiesComputerUseOpenTools": "Open Tools",
+  "skills": "Skills",
+  "workspaces": "Workspaces",
+  "showLess": "Show less",
+  "showAll": "Show all ({count})",
+  "checkForUpdates": "Check for Updates",
   "@showAll": {
     "placeholders": {
       "count": {
@@ -209,14 +310,16 @@
       }
     }
   },
-  "mcpAddServer": "Add MCP server",
-  "mcpEditServer": "Edit MCP server",
+  "mcpAddServer": "Add custom server",
+  "mcpEditServer": "Edit custom server",
   "mcpAddToList": "Add server",
   "mcpServerName": "Name",
   "mcpServerDescription": "Description (optional)",
   "mcpServerDetails": "Server Details",
   "mcpServerIdentity": "Server identity and metadata.",
-  "mcpServerIdentityHint": "Enter basic details for this MCP server.",
+  "mcpServerIdentityHint": "Enter basic details for this custom server.",
+  "mcpServerDescriptionHint": "e.g. Persistent memory for your notes",
+  "mcpRemoteServerHint": "Configure how Sanad connects to this remote server.",
   "mcpTransport": "Transport",
   "mcpRemoteServer": "Remote server",
   "mcpLocalCommand": "Local command",
@@ -226,6 +329,24 @@
   "mcpCommandHint": "Specify the executable command to run locally.",
   "mcpArguments": "Arguments",
   "mcpAddArgument": "Add argument",
+  "mcpArgumentNumber": "Argument {number}",
+  "@mcpArgumentNumber": {
+    "description": "Label of one command-line argument row; number starts at 1",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpFieldRequired": "{field} is required",
+  "@mcpFieldRequired": {
+    "description": "Inline validation message when a required connector form field is empty; field is that field's own label",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
   "mcpRemove": "Remove",
   "mcpRemoveRow": "Remove row",
   "mcpEnvVariables": "Environment variables",
@@ -240,10 +361,26 @@
   "mcpConnection": "Connection",
   "mcpConnectionSucceeded": "Connection succeeded",
   "mcpConnectionFailed": "Connection failed",
+  "mcpServerTimedOut": "The server did not respond in time. Try again.",
+  "mcpSignInUnusable": "This server's sign-in information can't be used. Sign in again or check the server address.",
+  "mcpAuthStateNotRequired": "Not required",
+  "mcpAuthStateApproved": "Approved",
+  "mcpAuthStateAuthorizationRequired": "Sign-in required",
+  "mcpAuthStateError": "Error",
+  "mcpAuthTypeNone": "None",
+  "mcpAuthTypeBearer": "Bearer token",
+  "mcpAuthTypeOAuth": "OAuth",
+  "mcpAuthTypeCustomHeaders": "Custom headers",
+  "mcpTransportStreamableHttp": "Streamable HTTP",
+  "mcpTransportSse": "SSE",
+  "mcpTransportStdio": "STDIO",
+  "mcpOAuthStatusPending": "Pending",
+  "mcpOAuthStatusCancelled": "Cancelled",
+  "mcpOAuthStatusExpired": "Expired",
   "mcpTestSuccessNote": "Test the server successfully before saving.",
   "mcpRiskNote": "Only enable tools and servers you trust.",
   "mcpRiskAck": "I understand this server can access data and perform actions.",
-  "mcpRiskAckSave": "Acknowledge the MCP server risks before saving.",
+  "mcpRiskAckSave": "Acknowledge the custom server risks before saving.",
   "mcpCredentials": "Credentials",
   "mcpAuthentication": "Authentication",
   "mcpBearerToken": "Bearer token",
@@ -256,7 +393,7 @@
   "mcpConfiguredEnterReplacement": "Configured — enter replacement",
   "mcpImportConfig": "Import configuration",
   "mcpPaste": "Paste",
-  "mcpPasteHint": "Paste an MCP server object or mcpServers document. Nothing is saved until review.",
+  "mcpPasteHint": "Paste a custom server object or mcpServers document. Nothing is saved until review.",
   "mcpDraftToReview": "Draft to review",
   "mcpPreview": "Preview",
   "mcpUseDraft": "Use draft",
@@ -274,7 +411,7 @@
   "mcpSecretValue": "Secret value",
   "mcpEnterTokenString": "Enter token string",
   "mcpSelectCredentials": "Select and configure credentials for this server.",
-  "mcpAddServerTitle": "Add MCP Server",
+  "mcpAddServerTitle": "Add custom server",
   "mcpDeleteServer": "Delete Server",
   "mcpDeleteConfirm": "Delete `{name}` from this source?",
   "mcpConnectToDiscover": "Connect to discover tools.",
@@ -286,15 +423,47 @@
   "mcpExportJson": "Export JSON",
   "mcpPreviewChanges": "Preview changes",
   "mcpAutoDetect": "Auto-detect",
-  "mcpNoServers": "No MCP servers found for this source and filter.",
-  "mcpSelectDeviceFirst": "Select a device before managing MCP servers.",
-  "mcpSelectWorkspaceFirst": "Select a workspace to manage local MCP servers.",
+  "mcpNoServers": "No custom servers found for this source and filter.",
+  "mcpSelectDeviceFirst": "Select a device before managing custom servers.",
+  "mcpSelectWorkspaceFirst": "Select a workspace to manage local custom servers.",
   "mcpServerDisabled": "Server is disabled.",
-  "mcpDeviceOffline": "This device is offline. Reconnect to manage MCP servers.",
+  "mcpDeviceOffline": "This device is offline. Reconnect to manage custom servers.",
   "mcpEnabled": "Enabled",
   "mcpDisabled": "Disabled",
   "mcpEnable": "Enable",
   "mcpDisable": "Disable",
+  "mcpEnableNamed": "Enable {name}",
+  "@mcpEnableNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpDisableNamed": "Disable {name}",
+  "@mcpDisableNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpToggleServerSemantics": "{action} {name}",
+  "@mcpToggleServerSemantics": {
+    "description": "Accessibility label of the switch that enables or disables one connector, composed from the already-localized action and the server name.",
+    "placeholders": {
+      "action": {"type": "String"},
+      "name": {"type": "String"}
+    }
+  },
+  "mcpServerStateSemantics": "{name}, {state}",
+  "@mcpServerStateSemantics": {
+    "description": "Accessibility label of one connector row: its name followed by its connection state.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "state": {"type": "String"}
+    }
+  },
   "mcpExpand": "Expand",
   "mcpCollapse": "Collapse",
   "mcpEdit": "Edit",
@@ -471,6 +640,196 @@
     }
   },
   "@mcpDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsSectionCustom": "Custom servers",
+  "connectorsSearchHint": "Search connectors",
+  "connectorsClearSearch": "Clear search",
+  "connectorsDirectoryEmpty": "No connectors are available on this device.",
+  "connectorsSearchEmpty": "No connector matches “{query}”.",
+  "@connectorsSearchEmpty": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsDirectoryFailed": "Connectors could not be loaded.",
+  "connectorsCatalogUnavailable": "The connector catalog is unavailable on this Agent. Custom connectors can still be managed.",
+  "connectorsOffline": "This device is offline. Connectors return when it reconnects.",
+  "connectorsStateNotConnected": "Not connected",
+  "connectorsStateConnected": "Connected",
+  "connectorsStateDisabled": "Disabled",
+  "connectorsStateAuthorizationRequired": "Sign-in incomplete",
+  "connectorsSourceCatalog": "Catalog",
+  "connectorsSourceCustom": "Custom",
+  "connectorsFilterAll": "All",
+  "connectorsFilterNeedsAttention": "Needs attention",
+  "connectorsFilterEmpty": "No connectors match the “{filter}” filter.",
+  "@connectorsFilterEmpty": {
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorCardSemantics": "{name}, {state}",
+  "@connectorCardSemantics": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsCategoryAll": "All categories",
+  "connectorsCategoryFilter": "Filter by category",
+  "connectorsCategoryEmpty": "No connectors match the “{category}” category.",
+  "@connectorsCategoryEmpty": {
+    "placeholders": {
+      "category": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsCategoryMailCalendar": "Mail and calendar",
+  "connectorsCategoryMailCalendarDescription": "Read mail and manage calendars.",
+  "connectorsCategoryDocumentation": "Documentation",
+  "connectorsCategoryDocumentationDescription": "Search docs and knowledge bases.",
+  "connectorsCategoryChat": "Chat",
+  "connectorsCategoryChatDescription": "Send and read team messages.",
+  "connectorsCategoryProjectManagement": "Project management",
+  "connectorsCategoryProjectManagementDescription": "Track issues, projects, and tasks.",
+  "connectorsCategoryDeveloperTools": "Developer tools",
+  "connectorsCategoryDeveloperToolsDescription": "Work with code, repositories, and builds.",
+  "connectorsCategoryObservability": "Observability",
+  "connectorsCategoryObservabilityDescription": "Inspect logs, metrics, and incidents.",
+  "connectorsCategoryData": "Data",
+  "connectorsCategoryDataDescription": "Query databases and data warehouses.",
+  "connectorsCategoryOther": "Other",
+  "connectorsCategoryOtherDescription": "Connectors without a declared category.",
+  "connectorsCategoryCustomDescription": "Servers you added yourself.",
+  "connectorsAddCustomServer": "Add custom server",
+  "connectorsManageServers": "Manage custom servers",
+  "connectorsReconnect": "Reconnect",
+  "connectorsMoreActions": "More actions",
+  "connectorsSignOut": "Sign out",
+  "connectorsSignOutHint": "Signing out keeps this server's configuration.",
+  "connectorsRemoveServer": "Remove server",
+  "connectorsEditServer": "Edit server",
+  "connectorsToolsSummary": "{total, plural, =1{1 tool} other{{total} tools}} · {enabled, plural, =1{1 enabled} other{{enabled} enabled}}",
+  "@connectorsToolsSummary": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "enabled": {
+        "type": "int"
+      }
+    }
+  },
+  "connectorsToolsSearchHint": "Search tools",
+  "connectorsToolsNoMatch": "No tool matches “{query}”.",
+  "@connectorsToolsNoMatch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolsSignInRequired": "Sign in to see this connector's tools.",
+  "connectorsToolsConnectFirst": "Connect this connector to see its tools.",
+  "connectorsSettingsUnavailable": "Connect this connector to change its settings.",
+  "connectorsDetailOverview": "Overview",
+  "connectorsDetailAuthorization": "Authorization",
+  "connectorsDetailTools": "Tools",
+  "connectorsDetailSettings": "Settings",
+  "connectorsNoAuthRequired": "This connector does not require sign-in.",
+  "connectorsAuthorizationNeeded": "Connect to sign in and authorize this connector.",
+  "connectorsCustomServerAuthNote": "This custom server uses the connection settings saved in its server form.",
+  "connectorsConnect": "Connect",
+  "connectorsConnecting": "Connecting…",
+  "connectorsShowTools": "Show tools",
+  "connectorsAuthorizing": "Finish signing in in your browser. Sanad returns here automatically.",
+  "connectorsCancelAuthorization": "Cancel sign-in",
+  "connectorsAuthUrlTitle": "Finish signing in with this address",
+  "connectorsAuthUrlBody": "Sanad could not open a browser on this machine. Open this address in a browser on the machine running the Agent, finish signing in, then choose Check again. The sign-in stays valid until it expires.",
+  "connectorsAuthUrlCheck": "Check again",
+  "connectorsAuthUrlWaiting": "Not approved yet. Finish signing in in the browser, then check again.",
+  "connectorsAuthUrlCheckFailed": "The sign-in could not be checked. The address above is still valid; check again.",
+  "connectorsAuthUrlCopied": "The sign-in address is copied.",
+  "connectorsAuthUrlCopyFailed": "The sign-in address could not be copied.",
+  "connectorsConnectFailed": "The connector could not be connected. Try again.",
+  "connectorsErrorNotFound": "This connector is not in this version of Sanad. Update the Agent and try again.",
+  "connectorsErrorClientRequired": "This connector needs an application ID you create with the provider.",
+  "connectorsErrorAuthorizationUnavailable": "The provider could not be reached to start signing in. Try again.",
+  "connectorsErrorScopeRequired": "Select a workspace before connecting this connector.",
+  "connectorsClientIdTitle": "Connect {name}",
+  "@connectorsClientIdTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsClientIdLabel": "Application ID",
+  "connectorsClientIdHint": "Paste the application ID of the registration you created for this connector.",
+  "connectorsClientIdRequired": "Enter the application ID.",
+  "connectorsClientSecretTitle": "Client secret for {name}",
+  "@connectorsClientSecretTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsClientSecretBody": "This provider requires the client secret that was issued with the application ID. Sanad stores it in the Agent vault on this device and never shows it again.",
+  "connectorsClientSecretLabel": "Client secret",
+  "connectorsClientSecretHint": "Paste the client secret from the same registration.",
+  "connectorsClientSecretRequired": "Enter the client secret.",
+  "connectorsErrorClientSecretRequired": "This connector needs the client secret that was issued with its application ID.",
+  "connectorsSetupNote": "Before you connect",
+  "connectorsPostConnect": "What to try first",
+  "connectorsToolsTitle": "Tools from {name}",
+  "@connectorsToolsTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolsLoading": "Reading tools…",
+  "connectorsToolsFailed": "This connector could not be reached, so its tools are unchanged.",
+  "connectorsToolsEmpty": "This connector reports no tools.",
+  "connectorsToolRead": "Read-only",
+  "connectorsToolWrite": "Can change data",
+  "connectorsToolEnable": "Enable tool {tool}",
+  "@connectorsToolEnable": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolDisable": "Disable tool {tool}",
+  "@connectorsToolDisable": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolSaveFailed": "The tool setting was not saved, so the previous setting is kept.",
+  "connectorsConnectorSaveFailed": "The connector setting was not saved, so the previous setting is kept.",
+  "connectorsRemoveFailed": "The connector was not removed. Try again.",
+  "connectorsRemoved": "Removed {name}.",
+  "@connectorsRemoved": {
     "placeholders": {
       "name": {
         "type": "String"
@@ -1652,6 +2011,81 @@
   "providerUsageWindowSession": "Session",
   "providerUsageWindowWeekly": "Weekly",
   "providerUsageWindowMonthly": "Monthly",
+  "connectorsErrorClientInvalid": "The application ID was not accepted. Check it and try again.",
+  "connectorsErrorRegistrationUnavailable": "This provider has no automatic sign-up for apps and no application ID was saved. Connect again with the application ID you created.",
+  "connectorsErrorRedirectMismatch": "This provider only accepts its exact redirect address, and Sanad could not open it. Free that address on this computer, or register the address shown with the provider, then try again.",
+  "connectorsErrorScopeDenied": "The provider did not grant the permissions this connector asks for.",
+  "connectorsErrorAuthorizationExpired": "Signing in took too long and expired. Connect again.",
+  "connectorsErrorAuthorizationRevoked": "The provider cancelled the saved sign-in. Connect again.",
+  "connectorsErrorAuthorizationMissing": "This connector has no saved sign-in to remove.",
+  "connectorsScopesGranted": "Permissions granted",
+  "connectorsScopesRequested": "Permissions this connector asks for",
+  "connectorsRedirectTitle": "Register this exact redirect address",
+  "connectorsRedirectSameMachine": "The browser must run on the same computer as the agent.",
+  "connectorsReauthorize": "Sign in again",
+  "connectorsRevoked": "Removed the sign-in for {name}.",
+  "@connectorsRevoked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsRevokeTitle": "Remove the sign-in for {name}?",
+  "@connectorsRevokeTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsRevokeBody": "This removes the saved sign-in for {name} from this computer, and its tools stop appearing. Its settings, tool choices, and configuration stay, so you can sign in again later.",
+  "@connectorsRevokeBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsRevokeConfirm": "Remove sign-in",
+  "connectorsRevokeFailed": "The sign-in was not removed. Try again.",
+  "elicitationRequestTitle": "Confirmation required",
+  "elicitationRequestConnector": "From {connector}",
+  "@elicitationRequestConnector": {
+    "description": "Names the MCP connector that requested user confirmation",
+    "placeholders": {
+      "connector": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitationRequestFieldTypeString": "Text",
+  "elicitationRequestFieldTypeNumber": "Number",
+  "elicitationRequestFieldTypeInteger": "Whole number",
+  "elicitationRequestFieldTypeBoolean": "Yes / No",
+  "elicitationRequestRequired": "Required",
+  "elicitationRequestOptional": "Optional",
+  "elicitationRequestAccept": "Accept",
+  "elicitationRequestDecline": "Decline",
+  "elicitationRequestCancel": "Cancel",
+  "elicitationRequestMissingField": "Complete {field}.",
+  "@elicitationRequestMissingField": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitationRequestInvalidValue": "Enter a valid value for {field}.",
+  "@elicitationRequestInvalidValue": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitationRequestMaskedNotice": "Masked value — not stored.",
+  "elicitationRequestEnumPlaceholder": "Select an option",
   "remove": "Remove",
   "providerSetupEditTitle": "Edit Provider Instance",
   "providerSetupAddTitle": "Add {name}",
@@ -2486,6 +2920,24 @@
   "skillsNoneFound": "No skills found.",
   "skillsNoDescription": "No description",
   "skillsShadowedBy": "Shadowed by {name}",
+  "skillsForWorkspace": "{workspace} Skills",
+  "@skillsForWorkspace": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      }
+    }
+  },
+  "skillsWorkspaceSubtitle": "Workspace and inherited device skills. Workspace skills take precedence when names match.",
+  "skillsGlobalSubtitle": "User-level skills available on {device}.",
+  "@skillsGlobalSubtitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "skillsUnavailable": "Unavailable",
   "@skillsShadowedBy": {
     "placeholders": {
       "name": {
@@ -2494,8 +2946,6 @@
     }
   },
   "workspaceTabOverview": "Overview",
-  "workspaceTabMcpServers": "MCP Servers",
-  "workspaceTabSkills": "Skills",
   "workspaceOverview": "Workspace Overview",
   "workspaceScope": "Configuration scope on {name}.",
   "@workspaceScope": {
@@ -2562,6 +3012,7 @@
   "trayClientCliEnabled": "Client CLI: Enabled",
   "trayClientCliDisabled": "Client CLI: Disabled",
   "trayQuit": "Quit",
+  "createWorkspace": "Create workspace",
   "devicesThisDevice": "This device",
   "notifications": "Notifications",
   "notificationsSubtitle": "Alerts when a session needs you.",

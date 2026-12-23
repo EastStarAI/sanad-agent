@@ -9,9 +9,11 @@ import 'package:provider/provider.dart';
 
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/mcp_advanced_json_dialog.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/mcp_server_card.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -31,12 +33,29 @@ class McpServerManagementScreen extends StatefulWidget {
     this.workspaceId,
     this.workspaceName,
     this.embedded = false,
+    this.hiddenServerNames = const <String>{},
+    this.initialSnapshot,
   });
 
   final DeviceConfig? device;
   final String? workspaceId;
   final String? workspaceName;
   final bool embedded;
+
+  /// An authoritative snapshot the host already holds.
+  ///
+  /// The Connectors tab passes its current projection (device-scoped or
+  /// workspace-scoped), read for the same scope this screen opens for, so
+  /// opening management shows the same daemon truth without a second
+  /// `list_mcp_servers` round trip.
+  final McpRuntimeSnapshot? initialSnapshot;
+
+  /// Server names another surface already owns.
+  ///
+  /// The Connectors tab passes its catalog entry ids so a catalog connector has
+  /// exactly one writable card: the directory card. The default is empty, so
+  /// every other host renders the unchanged list.
+  final Set<String> hiddenServerNames;
 
   @override
   State<McpServerManagementScreen> createState() => _McpServerManagementScreenState();
@@ -56,9 +75,8 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
   _McpTransportFilter _transportFilter = _McpTransportFilter.all;
 
   bool _isLoading = true;
-  bool _isRefreshingConnections = false;
-  bool _refreshConnectionsQueued = false;
   bool _mutating = false;
+  bool _mutated = false;
   int _connectionRefreshCycle = 0;
 
   String? _workspaceId;
@@ -73,6 +91,20 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     super.initState();
     if (widget.workspaceId != null) {
       _source = _McpConfigSource.workspace;
+    }
+    final initial = widget.initialSnapshot;
+    // The caller's snapshot was loaded for the same workspace this screen was
+    // opened for, so it is already the projection to show. Re-reading it would
+    // make a plain open-and-back reload the whole connectors surface.
+    if (initial != null &&
+        (widget.workspaceId != null ||
+            _workspaceRuntimeContext.activeWorkspace == null)) {
+      _workspaceId = widget.workspaceId ?? initial.workspaceId;
+      _workspaceName =
+          widget.workspaceName ?? _workspaceRuntimeContext.activeWorkspace?.name;
+      _applySnapshot(initial);
+      _isLoading = false;
+      return;
     }
     unawaited(_loadData());
   }
@@ -95,10 +127,17 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
           workspaceId: _workspaceId,
         ),
       );
-
-      await _reconnectVisibleServers();
+      _clearConnections();
+      _inspectExpandedServers();
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -141,7 +180,13 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       _McpConfigSource.effective => _effectiveServers,
     };
 
-    return base.where(_matchesTransportFilter).toList(growable: false);
+    final hidden = {
+      for (final name in widget.hiddenServerNames) name.trim().toLowerCase(),
+    };
+    return base
+        .where((server) => !hidden.contains(server.name.trim().toLowerCase()))
+        .where(_matchesTransportFilter)
+        .toList(growable: false);
   }
 
   bool _matchesTransportFilter(McpServerConfig server) {
@@ -153,45 +198,35 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     };
   }
 
-  Future<void> _reconnectVisibleServers() async {
-    _refreshConnectionsQueued = true;
-    if (_isRefreshingConnections) {
-      return;
-    }
+  void _clearConnections() {
+    _connectionRefreshCycle++;
+    _activeConnections.clear();
+    _serverTools.clear();
+    _connectionErrors.clear();
+    _isConnecting.clear();
+  }
 
-    _isRefreshingConnections = true;
-    try {
-      while (_refreshConnectionsQueued) {
-        _refreshConnectionsQueued = false;
-        final cycle = ++_connectionRefreshCycle;
-        final visibleEnabledServers = _currentServers.where((server) => server.enabled).toList(growable: false);
-
-        if (mounted) {
-          setState(() {
-            _activeConnections.clear();
-            _serverTools.clear();
-            _connectionErrors.clear();
-            _isConnecting
-              ..clear()
-              ..addEntries(visibleEnabledServers.map((server) => MapEntry(server.id, true)));
-          });
-        }
-
-        await Future.wait(
-          visibleEnabledServers.map((server) => _connectToServer(server, cycle)),
-        );
-      }
-    } finally {
-      _isRefreshingConnections = false;
+  /// Re-inspects only the cards the user has open, so a reload after a
+  /// mutation keeps an expanded card's tools without probing every enabled
+  /// server again.
+  void _inspectExpandedServers() {
+    if (!_deviceOnline) return;
+    for (final server in _currentServers) {
+      if (!server.enabled || !_expandedServerIds.contains(server.id)) continue;
+      unawaited(_connectToServer(server));
     }
   }
 
-  Future<void> _connectToServer(McpServerConfig config, int cycle) async {
-    if (!config.enabled) {
+  Future<void> _connectToServer(McpServerConfig config) async {
+    if (!config.enabled || _isConnecting[config.id] == true) {
       return;
     }
-    if (cycle != _connectionRefreshCycle) {
-      return;
+    final cycle = _connectionRefreshCycle;
+    if (mounted) {
+      setState(() {
+        _isConnecting[config.id] = true;
+        _connectionErrors.remove(config.id);
+      });
     }
 
     try {
@@ -210,7 +245,8 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
           } else {
             _activeConnections.remove(config.id);
             _serverTools.remove(config.id);
-            _connectionErrors[config.id] = result.error ?? 'Unknown connection error';
+            _connectionErrors[config.id] = AppLocalizations.of(context)!
+                .inspectionFailureMessage(result.errorCode);
           }
           _isConnecting[config.id] = false;
         });
@@ -218,10 +254,31 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     } catch (e) {
       if (mounted && cycle == _connectionRefreshCycle) {
         setState(() {
-          _connectionErrors[config.id] = e.toString();
+          _connectionErrors[config.id] = AppLocalizations.of(context)!
+              .inspectionFailureMessage(
+                e is DeviceCommandException ? e.code : null,
+              );
           _isConnecting[config.id] = false;
         });
       }
+    }
+  }
+
+  void _toggleExpanded(McpServerConfig server) {
+    final expanding = !_expandedServerIds.contains(server.id);
+    setState(() {
+      if (expanding) {
+        _expandedServerIds.add(server.id);
+      } else {
+        _expandedServerIds.remove(server.id);
+      }
+    });
+    if (expanding &&
+        server.enabled &&
+        !_activeConnections.containsKey(server.id) &&
+        _isConnecting[server.id] != true &&
+        !_connectionErrors.containsKey(server.id)) {
+      unawaited(_connectToServer(server));
     }
   }
 
@@ -246,7 +303,10 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     if (!mounted) {
       return;
     }
-    setState(() => _applySnapshot(snapshot));
+    setState(() {
+      _mutated = true;
+      _applySnapshot(snapshot);
+    });
   }
 
   Future<void> _toggleServerEnabled(McpServerConfig server, bool enabled) async {
@@ -313,12 +373,20 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       );
       await _disconnectServer(server.id);
       if (mounted) {
-        setState(() => _applySnapshot(snapshot));
+        setState(() {
+          _mutated = true;
+          _applySnapshot(snapshot);
+        });
       }
     } catch (error) {
       await _loadData();
       if (mounted) {
-        ToastUtils.showError(context, error.toString());
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _mutating = false);
@@ -333,7 +401,10 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       AppRoutes.addMcpServer,
       extra: {..._extraForSource(source), 'initialConfig': server},
     );
-    if (result != null) await _loadData();
+    if (result != null) {
+      _mutated = true;
+      await _loadData();
+    }
   }
 
   Future<void> _exportServer(McpServerConfig server) async {
@@ -352,7 +423,14 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         );
       }
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     }
   }
 
@@ -378,9 +456,19 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         workspaceId: workspaceId,
         document: document,
       );
-      if (saved == true) await _loadData();
+      if (saved == true) {
+        _mutated = true;
+        await _loadData();
+      }
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     }
   }
 
@@ -395,6 +483,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
           extra: _extraForSource(_McpConfigSource.global),
         );
         if (result != null) {
+          _mutated = true;
           await _loadData();
         }
         return;
@@ -434,6 +523,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         extra: _extraForSource(choice),
       );
       if (result != null) {
+        _mutated = true;
         await _loadData();
       }
       return;
@@ -444,6 +534,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       extra: _extraForSource(_source),
     );
     if (result != null) {
+      _mutated = true;
       await _loadData();
     }
   }
@@ -452,18 +543,15 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     return switch (source) {
       _McpConfigSource.global => {
         'device': _targetDevice,
-        'scopeLabel': 'Device',
         'scope': McpConfigScope.global,
       },
       _McpConfigSource.workspace => {
         'device': _targetDevice,
-        'scopeLabel': _workspaceName ?? 'Workspace',
         'workspaceId': _workspaceId,
         'scope': McpConfigScope.workspace,
       },
       _McpConfigSource.effective => {
         'device': _targetDevice,
-        'scopeLabel': 'Device',
         'scope': McpConfigScope.global,
       },
     };
@@ -557,9 +645,12 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
                         ),
                       ],
                       selected: {_source},
-                      onSelectionChanged: (selection) async {
-                        setState(() => _source = selection.first);
-                        await _reconnectVisibleServers();
+                      onSelectionChanged: (selection) {
+                        setState(() {
+                          _source = selection.first;
+                          _clearConnections();
+                        });
+                        _inspectExpandedServers();
                       },
                     ),
                   if (_source == _McpConfigSource.effective && _overriddenDeviceServers.isNotEmpty) ...[
@@ -590,9 +681,12 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
                       ),
                     ],
                     selected: {_transportFilter},
-                    onSelectionChanged: (selection) async {
-                      setState(() => _transportFilter = selection.first);
-                      await _reconnectVisibleServers();
+                    onSelectionChanged: (selection) {
+                      setState(() {
+                        _transportFilter = selection.first;
+                        _clearConnections();
+                      });
+                      _inspectExpandedServers();
                     },
                   ),
                 ],
@@ -614,11 +708,21 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       ],
     );
     if (widget.embedded) return body;
-    return Scaffold(
+    final canPop = Navigator.of(context).canPop();
+    final scaffold = Scaffold(
+      key: const Key('mcp_server_management_screen'),
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
-        title: Text(AppLocalizations.of(context)!.mcpServers),
+        leading: canPop
+            ? BackButton(
+                key: const Key('mcp_server_management_back'),
+                onPressed: () => Navigator.of(context).maybePop(),
+              )
+            : null,
+        title: Text(
+          AppLocalizations.of(context)!.connectorsSectionCustom,
+        ),
         actions: [
           IconButton(
             onPressed: _deviceOnline && !_mutating ? _openAddServer : null,
@@ -628,6 +732,15 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         ],
       ),
       body: body,
+    );
+    if (!canPop) return scaffold;
+    return PopScope<bool>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || !mounted) return;
+        Navigator.of(context).pop(_mutated);
+      },
+      child: scaffold,
     );
   }
 
@@ -668,23 +781,22 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       isConnected: _activeConnections.containsKey(server.id),
       isConnecting: _isConnecting[server.id] == true,
       error: _connectionErrors[server.id],
+      inspected:
+          _activeConnections.containsKey(server.id) ||
+          _connectionErrors.containsKey(server.id),
       tools: _serverTools[server.id] ?? const <McpRuntimeTool>[],
       isExpanded: isExpanded,
-      originLabel: _source == _McpConfigSource.effective ? _originLabel(server) : null,
+      originLabel: _source == _McpConfigSource.effective
+          ? _originLabel(context, server)
+          : null,
       showEdit: _source != _McpConfigSource.effective || _effectiveOrigins.containsKey(server.name),
       canEditCurrentSource: _canEditCurrentSource,
       canTestOrEdit: _deviceOnline && !_mutating,
       canMutate: _canMutate,
-      onToggleExpanded: () => setState(() {
-        if (isExpanded) {
-          _expandedServerIds.remove(server.id);
-        } else {
-          _expandedServerIds.add(server.id);
-        }
-      }),
+      onToggleExpanded: () => _toggleExpanded(server),
       onToggleEnabled: (value) => _toggleServerEnabled(server, value),
       onToggleTool: (toolName, value) => _toggleToolEnabled(server, toolName, value),
-      onTest: () => _connectToServer(server, _connectionRefreshCycle),
+      onTest: () => _connectToServer(server),
       onEdit: () => _openEditServer(server),
       onExport: () => unawaited(_exportServer(server)),
       onEditJson: () => unawaited(_editAdvancedJson(server)),
@@ -704,11 +816,12 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     );
   }
 
-  String _originLabel(McpServerConfig server) {
+  String _originLabel(BuildContext context, McpServerConfig server) {
+    final l10n = AppLocalizations.of(context)!;
     return switch (_effectiveOrigins[server.name]) {
-      _McpConfigSource.workspace => 'Workspace',
-      _McpConfigSource.global => 'Device',
-      _ => 'Unknown',
+      _McpConfigSource.workspace => l10n.workspaceLabel,
+      _McpConfigSource.global => l10n.mcpScopeDevice,
+      _ => l10n.mcpUnknown,
     };
   }
 

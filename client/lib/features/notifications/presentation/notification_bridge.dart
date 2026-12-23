@@ -17,6 +17,7 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
 import 'package:sanad_client/features/notifications/application/notification_platform_readiness.dart';
 import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
@@ -102,6 +103,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<DeviceState>? _pendingOpenDeviceSubscription;
 
   String? _lastAccessToken;
+  String? _lastAuthUserId;
+  int _authGeneration = 0;
   bool _authenticated = false;
   _PendingOpen? _pendingOpen;
   int _pendingOpenAttempts = 0;
@@ -233,6 +236,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       actionRouter: _actionRouter,
       readPresence: () => _presence.presence,
       isAppInForeground: () => _presence.presence.windowVisible,
+      isAuthenticated: () => mounted && context.read<AuthCubit>().state is AuthAuthenticated,
+      isAuthPending: _isAuthPending,
+      readSessionKey: _readSessionKey,
+      openPushSession: _openPushSession,
       awaitReady: _awaitAuthoritativeState,
     );
     unawaited(_mobilePushService!.start());
@@ -297,14 +304,44 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     unawaited(transport.reportVisibleSession(sessionId));
   }
 
-  /// Waits until the replayed state has arrived, so an approval tapped from a
-  /// notification answers the ask this Client actually holds.
-  Future<void> _awaitAuthoritativeState() async {
-    final socket = getIt<DeviceConnectionCoordinator>().cloudSocketService;
-    if (socket.isReady) return;
-    await socket.lifecycleStateStream.firstWhere(
-      (state) => state == SocketLifecycleState.ready,
+  bool _isAuthPending() {
+    if (!mounted) return false;
+    final state = context.read<AuthCubit>().state;
+    return state is AuthInitial || state is AuthLoading;
+  }
+
+  String? _readSessionKey() {
+    if (!mounted) return null;
+    final state = context.read<AuthCubit>().state;
+    if (state is! AuthAuthenticated) return null;
+    return '${state.userId}:$_authGeneration';
+  }
+
+  Future<bool> _openPushSession(
+    NotificationPayload payload,
+    List<DeviceConfig>? inventory,
+    bool Function() isStillValid,
+  ) {
+    return MobilePushService.openVerifiedPushSession(
+      payload: payload,
+      // The bootstrap snapshot is the account's current inventory; when it
+      // could not be read, an empty list keeps a cached device from winning.
+      readDevices: () => inventory ?? const <DeviceConfig>[],
+      sessionsForDevice: _cache.sessionsForDevice,
+      refreshSessions: (device) async {
+        final result = await _conversations.refreshSessions(device);
+        return result.sessions;
+      },
+      isStillValid: isStillValid,
+      openDestination: _openDestination,
     );
+  }
+
+  /// Waits on the shared auth, device, and cloud snapshot bootstrap sequence
+  /// owned by [GatewayConnectionCubit], and returns its fresh inventory.
+  Future<List<DeviceConfig>?> _awaitAuthoritativeState() async {
+    if (!mounted) return null;
+    return context.read<GatewayConnectionCubit>().waitForAuthenticatedBootstrap();
   }
 
   @override
@@ -408,6 +445,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
 
   void _observeAuth(AuthState state) {
     if (state is AuthAuthenticated) {
+      if (!_authenticated || _lastAuthUserId != state.userId) {
+        _authGeneration++;
+      }
+      _lastAuthUserId = state.userId;
       _lastAccessToken = state.accessToken;
       if (_authenticated) return;
       _authenticated = true;
@@ -416,6 +457,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     }
     if (!_authenticated) return;
     _authenticated = false;
+    _authGeneration++;
+    _lastAuthUserId = null;
     final accessToken = _lastAccessToken;
     _lastAccessToken = null;
     unawaited(_webPush?.revokeForLogout(accessToken: accessToken));

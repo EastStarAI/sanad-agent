@@ -710,6 +710,7 @@ projection when one is persisted. The client displays `cached_tokens` as
   - `execution_snapshot` inside every session row
   - per-session workspace metadata (`workspace_id`, `workspace_name`, `workspace_path`) when available
 - `get_session_history` always returns `execution_snapshot`, while still omitting `runtime_notice`, `metadata`, and `request_id` keys when absent. A durable notice is the same recovery state as the live `session.runtime_notice` broadcast: every non-`cleared` persisted row (a `waiting` scheduled wait, a `blocked` park, a `resuming` transition, or a `fatal` rejection) is surfaced from persisted recovery state with the recovery actions widened, and only a `cleared` row is omitted. The compaction `warning` is surfaced exactly as stored. A turn re-attached after a daemon restart therefore reads the wait its dead transport had already received instead of seeing no recovery state (2026-11-09).
+- A live in-memory pending elicitation is projected in the pending-permission request shape for `get_session_history` (text and JSON) and `sessions_list` (pending indicator and live session union) even when no durable awaiting-permission checkpoint exists yet; the live request takes precedence over a stale durable checkpoint and clears when answered, declined, cancelled, or stopped.
 - Canonical `tool_use` events place their body only in `input`, and canonical `tool_result` events place their body only in `output`. This applies to live events and reconstructed history on both transports. The client mapper consumes those structured fields; duplicating either body in `content` unnecessarily inflates payloads.
 - Reconstructed history `tool_use` rows carry `status: running|done` from the active checkpoint; a call missing from `currently_executing_tools` is `done` even before any `tool_result` row exists. Clients must honor it and keep `running` as the absent-status fallback; a completed `tool_result` enriches an already-done `tool_use` without lowering terminal status.
 - Route fields (`route_revision`, `route_updated_at`) and `provider_instance_id`/`model_provider` are **conditionally emitted** per session row (and in `get_session_history`): they appear together only when the session has a resolved `providerId`. A legacy session with no `provider_id` (e.g. created before routing existed) is returned without any route keys, so legacy clients never receive a partial route snapshot that would force the client to raise a `FormatException`.
@@ -1779,6 +1780,14 @@ The redactor covers, by shape:
 | Named assignment, including a CLI flag | `token=…`, `--password=hunt4` |
 | Named flag with the value in the next word | `--token abc123` |
 | JSON credential field | `"api_key":"…"` |
+
+Matches are found on the original text and merged: every hit a region
+contains is unioned with the others it intersects, transitively, and the union
+renders once with the leftmost hit's label and mask. A value two rules
+recognize therefore leaves one mask, never a suffix or a reinserted nested
+label (`Authorization: Bearer …` becomes `Authorization: ***`), and a rule
+that matches inside its own hit (`x-api-key: x-api-key: value`) widens the same
+union instead of leaving the inner value visible.
 
 The name/value shapes recognize `api_key`/`apikey`, `secret`, `client_secret`,
 `token`, `access_token`, `refresh_token`, `auth_token`, `password`/`passwd`, and

@@ -970,6 +970,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) =>
       _interventionCoordinator.respondToSuspendedRequest(
         request,
@@ -978,6 +980,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         comment: comment,
         answer: answer,
         secretValues: secretValues,
+        elicitationAction: elicitationAction,
+        elicitationContent: elicitationContent,
       );
 
   Future<void> updateSessionPreferences({

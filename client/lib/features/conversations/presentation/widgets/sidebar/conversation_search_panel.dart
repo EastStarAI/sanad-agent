@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -5,9 +7,12 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../../../l10n/app_localizations.dart';
 import '../../../../devices/domain/models/device_config.dart';
+import '../../../../devices/presentation/bloc/device_cubit.dart';
+import '../../../../devices/presentation/bloc/device_state.dart';
 import '../../../domain/models/session_search.dart';
 import '../../bloc/session_search_cubit.dart';
 import '../../bloc/session_search_state.dart';
+import 'conversation_search_actions.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class ConversationSearchButton extends StatelessWidget {
@@ -15,51 +20,43 @@ class ConversationSearchButton extends StatelessWidget {
   final bool isDrawerMode;
   final ValueChanged<SessionSearchHit> onSelected;
 
+  /// Icon-only form used when search shares a row with another action, such as
+  /// the New session row.
+  final bool compact;
+
   const ConversationSearchButton({
     super.key,
     required this.device,
     required this.isDrawerMode,
     required this.onSelected,
+    this.compact = false,
   });
 
-  Future<void> _open(BuildContext context) async {
-    final cubit = context.read<SessionSearchCubit>();
-    cubit.reset();
-    final panel = BlocProvider.value(
-      value: cubit,
-      child: ConversationSearchPanel(
-        device: device,
-        onSelected: (hit) {
-          Navigator.of(context, rootNavigator: true).pop();
-          onSelected(hit);
-        },
-      ),
-    );
-    if (isDrawerMode) {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        builder: (_) => FractionallySizedBox(heightFactor: .88, child: panel),
-      );
-    } else {
-      await showDialog<void>(
-        context: context,
-        builder: (_) => Dialog(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620, maxHeight: 720),
-            child: panel,
-          ),
-        ),
-      );
-    }
-    cubit.reset();
-  }
+  Future<void> _open(BuildContext context) => openConversationSearch(
+    context,
+    device: device,
+    isDrawerMode: isDrawerMode,
+    onSelected: onSelected,
+  );
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
+    if (compact) {
+      return IconButton(
+        key: const Key('conversation_search_button'),
+        tooltip: l10n.searchConversations,
+        onPressed: () => _open(context),
+        icon: Icon(
+          Symbols.search_rounded,
+          size: 16,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+      );
+    }
     return Material(
       key: const Key('conversation_search_button'),
       color: Colors.transparent,
@@ -94,6 +91,84 @@ class ConversationSearchButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Opens the conversation search surface for [device].
+///
+/// One owner for the sidebar button and the Ctrl+F shortcut, so both open the
+/// same dialog with the same cubit reset around it.
+Future<void> openConversationSearch(
+  BuildContext context, {
+  required DeviceConfig device,
+  required bool isDrawerMode,
+  required ValueChanged<SessionSearchHit> onSelected,
+}) async {
+  final cubit = context.read<SessionSearchCubit>();
+  cubit.reset();
+  final panel = BlocProvider.value(
+    value: cubit,
+    child: ConversationSearchPanel(
+      device: device,
+      onSelected: (hit) {
+        Navigator.of(context, rootNavigator: true).pop();
+        onSelected(hit);
+      },
+    ),
+  );
+  if (isDrawerMode) {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => FractionallySizedBox(heightFactor: .88, child: panel),
+    );
+  } else {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620, maxHeight: 720),
+          child: panel,
+        ),
+      ),
+    );
+  }
+  cubit.reset();
+}
+
+/// Opens the conversation search for the active device, from a shortcut.
+Future<void> openConversationSearchShortcut(BuildContext context) async {
+  final device = switch (context.read<DeviceCubit>().state) {
+    DeviceActive(:final activeAgent) => activeAgent,
+    _ => null,
+  };
+  if (device == null) return;
+  await openConversationSearch(
+    context,
+    device: device,
+    isDrawerMode: false,
+    onSelected: (hit) => unawaited(
+      selectConversationSearchHit(context, device: device, hit: hit),
+    ),
+  );
+}
+
+/// Binds the search shortcut (Ctrl+F / Cmd+F) around [child].
+class ConversationSearchShortcut extends StatelessWidget {
+  const ConversationSearchShortcut({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+          unawaited(openConversationSearchShortcut(context)),
+      const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
+          unawaited(openConversationSearchShortcut(context)),
+    },
+    child: child,
+  );
 }
 
 class ConversationSearchPanel extends StatefulWidget {

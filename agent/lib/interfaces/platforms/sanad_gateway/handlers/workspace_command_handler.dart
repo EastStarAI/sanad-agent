@@ -24,6 +24,44 @@ class WorkspaceCommandHandler {
        _policyStore = policyStore,
        _admission = ManagedCommandAdmission(admission);
 
+  /// Routes one workspace-family command to the builder that owns its envelope.
+  ///
+  /// The gateway bridge only routes: it asks this owner for the envelope of an
+  /// event and emits it, so the workspace family stays out of the bridge's
+  /// switch.
+  Future<Map<String, dynamic>> buildEnvelope(
+    CanonicalEvent event,
+    Future<void> Function(Map<String, dynamic> envelope) emitEnvelope,
+  ) {
+    return switch (event.type) {
+      CanonicalEventTypes.listWorkspaces => buildWorkspacesEnvelope(event),
+      CanonicalEventTypes.createWorkspace => buildCreateWorkspaceEnvelope(
+        event,
+      ),
+      CanonicalEventTypes.renameWorkspace => buildRenameWorkspaceEnvelope(
+        event,
+      ),
+      CanonicalEventTypes.removeWorkspace => buildRemoveWorkspaceEnvelope(
+        event,
+      ),
+      CanonicalEventTypes.relocateWorkspace => buildRelocateWorkspaceEnvelope(
+        event,
+      ),
+      CanonicalEventTypes.browseWorkspaceTree => buildWorkspaceTreeEnvelope(
+        event,
+      ),
+      CanonicalEventTypes.createFolder => buildCreateFolderEnvelope(event),
+      CanonicalEventTypes.renameFolder => buildRenameFolderEnvelope(event),
+      CanonicalEventTypes.deleteFolder => buildDeleteFolderEnvelope(event),
+      CanonicalEventTypes.workspaceGetPolicy => buildWorkspaceGetPolicyEnvelope(
+        event,
+      ),
+      CanonicalEventTypes.workspaceSetPermissionMode =>
+        buildWorkspaceSetPermissionModeEnvelope(event, emitEnvelope),
+      _ => throw ArgumentError.value(event.type, 'event.type'),
+    };
+  }
+
   Future<Map<String, dynamic>> buildWorkspacesEnvelope(
     CanonicalEvent event,
   ) async {
