@@ -162,21 +162,20 @@ class BackgroundTaskRestartReconciler {
           } catch (error) {
             cleanupOutcome = 'terminationFailed';
             _logger.warning(
-              'Could not terminate the persisted process tree of background '
-              'task ${record.taskId} (pid ${fingerprint.pid}): $error',
+              'Restart cleanup check failed for background task '
+              '${record.taskId} (pid ${fingerprint.pid}): $error',
             );
           }
           if (cleanupDiagnostics == 'already_exited_after_restart') {
             _logger.info(
-              'Process tree of background task ${record.taskId} '
-              '(pid ${fingerprint.pid}) had already exited.',
+              'Restart check did not detect a running process for background '
+              'task ${record.taskId} (pid ${fingerprint.pid}) before cleanup.',
             );
           } else if (cleanupOutcome == 'exited' ||
               cleanupOutcome == 'escalated') {
             _logger.info(
-              'Process of background task ${record.taskId} '
-              '(pid ${fingerprint.pid}) is no longer running after the '
-              'restart cleanup: $cleanupOutcome.',
+              'Restart check did not detect a running process for background '
+              'task ${record.taskId} (pid ${fingerprint.pid}) after cleanup.',
             );
           } else {
             _logger.warning(
@@ -388,9 +387,9 @@ class BackgroundTaskRestartReconciler {
     final outcome = switch (cleanup) {
       'exited'
           when settled.cleanupDiagnostics == 'already_exited_after_restart' =>
-        'Its process tree had already exited.',
+        'The restart check did not detect a running process before cleanup.',
       'exited' || 'escalated' =>
-        'Its process is no longer running after the restart cleanup.',
+        'The restart check did not detect a running process after cleanup.',
       null => 'It had no process fingerprint to terminate.',
       _ =>
         'Its process could not be confirmed as stopped (cleanup: '

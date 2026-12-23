@@ -1257,7 +1257,7 @@ void main() {
           expect(
             appender.rows.single.content,
             contains(
-              'Its process is no longer running after the restart cleanup.',
+              'The restart check did not detect a running process after cleanup.',
             ),
           );
           expect(replayed, 0);

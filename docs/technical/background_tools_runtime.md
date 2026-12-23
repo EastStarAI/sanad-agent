@@ -50,14 +50,12 @@ The registry is empty after a restart; the durable records are the only truth.
      path - replay for a replay-safe tool, interrupted terminalization for a
      shell - and its record is removed rather than delivered twice;
    - every other unfinished record is marked `interrupted`; a still-running
-     command is first cleaned up from its stored fingerprint through
-     `ProcessTreeController.terminatePersisted`, which compares the recorded
-     start identity with the live process before TERM and refuses a reused PID.
-     The entry states only what that evidence proves: the process is no longer
-     running after the restart cleanup, it had already exited
-     (`already_exited_after_restart`), it could not be confirmed as stopped
-     (`restart_cleanup_unverified`), or there was no fingerprint. It never
-     claims the daemon terminated the tree.
+     command with a stored fingerprint gets a cleanup attempt through
+     `ProcessTreeController.terminatePersisted`, which declines to signal if
+     the initial start identity differs from the recorded one. The entry says
+     the restart check did not detect a running process before or after
+     cleanup, that it could not confirm a stop, or that no fingerprint was
+     available. Non-detection does not prove exit or termination.
 2. After the gateway starts it hands the settled records to the delivery
    owner. A record that is already terminal but undelivered is retried under
    the same deterministic message id, so a crash between the append and the

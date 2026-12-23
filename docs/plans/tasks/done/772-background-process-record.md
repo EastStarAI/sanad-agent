@@ -130,10 +130,9 @@ answers once with one true outcome.
 - [x] A command whose process starts after `move()` (or after a restored
   background approval) writes its fingerprint to `background_tool_tasks`
   immediately; before that the column is `NULL`.
-- [x] A restart cleans up a live fingerprinted tree (refusing a reused PID by
-  comparing the recorded start identity before TERM) and its entry never
-  claims termination: it states no longer running, already exited, or
-  unconfirmed.
+- [x] A restart attempts cleanup of a live fingerprinted tree and declines to
+  signal on an initial identity mismatch. The entry reports non-detection,
+  an unconfirmed stop, or a missing fingerprint, not confirmed termination.
 - [x] A waiting permission, question or secret card stays preserved across
   restart and answers once with its true outcome (including no
   `permission_denied` on a skipped secret), and a crash after `decision_ready`
@@ -201,10 +200,9 @@ answers once with one true outcome.
   once (`7d924a49`), the bounded fingerprint write (`317034f0`), and the file
   moves (`c358c2d9`). No kept code referenced the removed probe or signal types,
   so nothing needed adapting.
-- [x] Restart entry states only what the cleanup evidence proves: the process
-  is no longer running after the restart cleanup, it had already exited
-  (`already_exited_after_restart`), or it could not be confirmed as stopped
-  (`restart_cleanup_unverified`). It never claims the daemon terminated it.
+- [x] Restart wording reports what cleanup detected: no running process was
+  detected before or after cleanup, a stop could not be confirmed, or no
+  fingerprint was available. Non-detection does not prove exit.
 - [x] Merge the latest `plan/252-background-tools` (already up to date at
   `72131c3a5`, 0 commits behind).
 - [x] Analyzer, guards, the focused tests of rounds 1 and 2, the process tree

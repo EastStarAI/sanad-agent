@@ -184,7 +184,7 @@ void main() {
     expect(entry.content, contains('interrupted by a restart'));
     expect(
       entry.content,
-      contains('Its process is no longer running after the restart cleanup.'),
+      contains('The restart check did not detect a running process after cleanup.'),
     );
     expect(entry.content, isNot(contains('was terminated')));
     final record = persisted.backgroundTasks.findTask('task-1')!;
@@ -242,7 +242,10 @@ void main() {
     final exited = appender.rows.singleWhere(
       (row) => row.metadata?['message_id'] == 'background:task-exited',
     );
-    expect(exited.content, contains('Its process tree had already exited.'));
+    expect(
+      exited.content,
+      contains('The restart check did not detect a running process before cleanup.'),
+    );
     expect(exited.content, isNot(contains('was terminated')));
 
     final missing = appender.rows.singleWhere(
