@@ -341,5 +341,37 @@ class RuntimeWorkSchema {
       CREATE INDEX IF NOT EXISTS idx_session_route_transitions_created
       ON session_route_transitions(session_id, created_at);
     ''');
+
+    // ── Plan 252ab: durable background tool tasks ───────────────────────
+    // A background tool call outlives its turn, so its record belongs to the
+    // session and never to the run or the work item. Additive only: no
+    // existing table changes, so an older Agent opens this database as an
+    // ordinary unknown-table no-op and a newer Agent creates a missing table.
+    // No result column: the second entry is the message row
+    // `result_message_id` names. `status` has no SQL CHECK because the
+    // vocabulary is owned by `BackgroundToolTaskRepository`'s transition
+    // graph; a CHECK would turn a later added state into a table rebuild.
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS background_tool_tasks (
+        task_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        tool_call_id TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        moved_at TEXT,
+        deadline_at TEXT,
+        process_fingerprint TEXT,
+        result_message_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
+      );
+    ''');
+    db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_background_tool_tasks_session
+      ON background_tool_tasks(session_id, status);
+    ''');
   }
 }

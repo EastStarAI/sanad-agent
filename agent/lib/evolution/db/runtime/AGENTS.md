@@ -6,6 +6,7 @@ This contract applies to `agent/lib/evolution/db/runtime/`.
 ## Aggregate Owners
 - `SessionWorkItemRepository` owns durable work-item CRUD, FIFO claim, transitions, route rewrites, orphan-row SQL, terminal-row prune SQL, and cancellation. It exposes identity discovery plus bounded conditional delete batches; post-ready timing, idle gating, and retention policy belong to `AgentStateMaintenanceService`, not this aggregate.
 - `RuntimeNoticeRepository` owns persisted runtime notices and hydration.
+- `BackgroundToolTaskRepository` owns `background_tool_tasks`: the session-scoped record of a tool call that moved to the background (identity, run/generation, a validated status graph over the shared tool terminal vocabulary plus `awaiting_user`/`delivered`, move and deadline times, the process fingerprint a restart terminates from, and the delivered message id). Stop never deletes a task; session deletion cascades.
 - `PendingInputRepository` owns pending-steer lifecycle (including ordered `attachment_ids` and read-time public `attachments` descriptors projected from exact session/admission staged rows), durable send-now receipts (`session_pending_steer_send_now_receipts`), and durable stop draft-recovery outcomes (`user_stop`, `daemon_restart`, `pending_delete`); pending steers are not work items.
 - `RuntimeStateCleanup` composes cross-table session cleanup through owning repositories on the shared connection.
 - `LegacyRuntimeStateMigrator` is migration compatibility only; new production work never enters legacy suspended/pending tables.
