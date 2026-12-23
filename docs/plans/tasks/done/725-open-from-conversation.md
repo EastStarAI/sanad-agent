@@ -78,6 +78,8 @@ opens, so the tree is not the only entry point.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 47.6 | 4.5 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 2.8m; unclassified 1.8m |
+| reviewer r1 [review-725-open-from-chat] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 8.2 | 0.9 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.8m; unclassified 0.2m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 63m wall; lines 200 vs 534; weight 3 vs -; review rounds 1
