@@ -34,7 +34,7 @@ import {
   cardHookFailureReason,
   isActionableEvent,
 } from './supervisor-events.mjs';
-import { boundCardLine, writeRunningCards } from './supervisor-cards.mjs';
+import { boundCardLine, parseCardHookLine, writeRunningCards } from './supervisor-cards.mjs';
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
 
@@ -383,17 +383,31 @@ function enrichWatchEvent(runDir, event) {
   // still names every card it was asked to move, with the short cause.
   if (event.kind === 'card_hook') {
     const failed = Array.isArray(event.failed) ? event.failed : [];
+    const cards = Array.isArray(event.cards) ? event.cards : [];
     const cause = cardHookFailureReason(event);
-    if (cause === null) {
+    const isSucceeded = event.retryOutcome === 'succeeded';
+    const isGivenUp = event.retryOutcome === 'given_up';
+    if (!isSucceeded && cause === null) {
       enriched.line = `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook`
         + `  ${boundCardLine((event.lines ?? []).join('; ') || 'no output')}`;
       return enriched;
     }
-    const reported = failed.length > 0
-      ? failed
-      : (Array.isArray(event.cards) && event.cards.length > 0
-        ? event.cards.map((card) => `card ${card}: ${cause}`)
-        : [cause]);
+    const causeText = cause && cause.startsWith('failed ') ? cause.slice('failed '.length) : cause;
+    const formatLine = (card, reason = causeText) => {
+      const text = isSucceeded
+        ? `succeeded after ${event.tries} tries`
+        : isGivenUp
+          ? `gave up after ${event.tries} tries (${reason})`
+          : cause;
+      return card == null ? text : `card ${card}: ${text}`;
+    };
+    const reported = !isSucceeded && failed.length > 0
+      ? failed.map((line) => {
+        if (!isGivenUp) return line;
+        const parsed = parseCardHookLine(line);
+        return formatLine(parsed?.card ?? null, parsed?.reason || causeText);
+      })
+      : (cards.length > 0 ? cards.map((card) => formatLine(card)) : [formatLine(null)]);
     return reported.map((line) => {
       const bounded = boundCardLine(line);
       return {

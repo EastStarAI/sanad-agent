@@ -141,6 +141,11 @@ class SessionTurnExecutor {
   /// engine's typed recovery and was terminalized to release the queue.
   static const turnFailedErrorCode = 'turn_failed';
 
+  /// Typed `final_answer.error_code` for a command that failed before any turn
+  /// owned it: nothing was queued, started, or persisted for the request, so a
+  /// caller may safely retry it.
+  static const turnNotAdmittedErrorCode = 'turn_not_admitted';
+
   final Map<String, ActiveRun> activeRuns = {};
   final Map<String, int> _sessionGenerations = {};
   final void Function(GatewayResponse) emitResponse;

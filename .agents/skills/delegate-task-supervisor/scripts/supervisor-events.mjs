@@ -124,7 +124,9 @@ export function isActionableEvent(event) {
   if (event.kind === 'run_completed') return false;
   // A card hook keeps success and unchanged lines quiet: only a failure is
   // worth a coordinator's attention.
-  if (event.kind === 'card_hook') return cardHookFailureReason(event) !== null;
+  if (event.kind === 'card_hook') {
+    return cardHookFailureReason(event) !== null || event.retryOutcome === 'succeeded';
+  }
   if (event.kind && ACTIONABLE_KINDS.has(event.kind)) return true;
   return ACTIONABLE_STATUSES.has(event.to);
 }
