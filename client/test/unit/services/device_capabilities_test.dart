@@ -114,6 +114,25 @@ void main() {
     expect(absent, legacy);
   });
 
+  test('background tools capability parses its tool list strictly', () {
+    final supported = Capability.fromJson({
+      'background_tools_v1': {
+        'version': 1,
+        'tools': ['shell_execute'],
+      },
+    });
+    final malformed = Capability.fromJson({
+      'background_tools_v1': {'tools': 'shell_execute'},
+    });
+    final legacy = Capability.fromJson(const {});
+
+    expect(supported.backgroundCapableTools, {'shell_execute'});
+    expect(malformed.backgroundCapableTools, isEmpty);
+    expect(legacy.backgroundCapableTools, isEmpty);
+    expect(supported, isNot(legacy));
+    expect(malformed, legacy);
+  });
+
   test('capability equality includes list content', () {
     const first = Capability(
       supportsStop: true,

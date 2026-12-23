@@ -172,6 +172,16 @@ abstract class ConversationRepository {
     required String messageId,
     required String requestId,
   });
+  Future<String?> requestToolBackground(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  });
+  Future<String?> cancelToolCall(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  });
   Future<String?> stop(
     DeviceConfig agent, {
     String? sessionId,

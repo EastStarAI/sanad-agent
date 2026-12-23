@@ -5,7 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/copy_button.dart';
 
 void main() {
   testWidgets('displays static runtime duration in tool header when completed without decimal seconds', (tester) async {
@@ -164,5 +167,119 @@ void main() {
     expect(find.byKey(const Key('tool_header_timer')), findsOneWidget);
     // Should display 5s from toolStartedAt, NOT 1h+ from sessionStartTime!
     expect(find.text('5s'), findsOneWidget);
+  });
+
+  Widget host(
+    CanonicalEvent event, {
+    Set<String> tools = const {'shell_execute'},
+    void Function(String)? onSend,
+    void Function(String)? onCancel,
+  }) => MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Scaffold(
+      body: BackgroundToolControlsScope(
+        backgroundCapableTools: tools,
+        onSendToBackground: (id) async => onSend?.call(id),
+        onCancelToolCall: (id) async => onCancel?.call(id),
+        child: EventTile(event: event),
+      ),
+    ),
+  );
+
+  CanonicalEvent runningEvent({String tool = 'shell_execute'}) => CanonicalEvent(
+    id: 'tool-background-1',
+    kind: EventKind.toolCall,
+    status: EventStatus.running,
+    text: '',
+    timestamp: DateTime(2026, 1, 1, 12),
+    toolCallId: 'call-1',
+    tool: {
+      'name': tool,
+      'input': {'command': 'sleep 10'},
+    },
+  );
+
+  testWidgets('a running capable call shows both controls and sends one request each', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    final cancelled = <String>[];
+
+    await tester.pumpWidget(
+      host(
+        runningEvent(),
+        onSend: sent.add,
+        onCancel: cancelled.add,
+      ),
+    );
+
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsOneWidget);
+    final cancelIcon = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const Key('tool_cancel_call_call-1')),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(
+      cancelIcon.size,
+      ConversationActionStyle.iconSize,
+      reason: 'the x shares the copy button action style',
+    );
+
+    await tester.tap(find.byKey(const Key('tool_send_to_background_call-1')));
+    await tester.tap(find.byKey(const Key('tool_cancel_call_call-1')));
+    await tester.pump();
+
+    expect(sent, ['call-1']);
+    expect(cancelled, ['call-1']);
+    // No optimistic terminal state: the row is still the running call.
+    expect(
+      find.byKey(const Key('tool_running_progress_indicator')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('controls stay hidden for an unsupported tool or an old Agent', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(runningEvent(tool: 'read_file'), tools: {'shell_execute'}),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+
+    await tester.pumpWidget(host(runningEvent(), tools: const {}));
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+  });
+
+  testWidgets('a moved call keeps only the x while its task runs', (tester) async {
+    final event = CanonicalEvent(
+      id: 'tool-background-1',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      text: '',
+      timestamp: DateTime(2026, 1, 1, 12),
+      toolCallId: 'call-1',
+      metadata: {
+        'background': {
+          'state': 'running',
+          'task_id': 'task-1',
+          'moved_at': '2026-01-01T12:00:30.000Z',
+        },
+      },
+      tool: {
+        'name': 'shell_execute',
+        'input': {'command': 'sleep 10'},
+        'output': 'partial',
+      },
+    );
+
+    await tester.pumpWidget(host(event));
+
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsOneWidget);
   });
 }

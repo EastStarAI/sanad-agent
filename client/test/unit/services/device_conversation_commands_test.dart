@@ -182,6 +182,64 @@ void main() {
     expect(socket.capturedCommands, isEmpty);
   });
 
+  test('requestToolBackground emits one request naming the call', () async {
+    final requestId = await commands.requestToolBackground(
+      sessionId: 'session-1',
+      toolCallId: 'call-1',
+    );
+
+    expect(requestId, isNotNull);
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'tool_background_request');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload.keys.toSet(), {'request_id', 'session_id', 'tool_call_id'});
+    expect(payload, {
+      'request_id': requestId,
+      'session_id': 'session-1',
+      'tool_call_id': 'call-1',
+    });
+  });
+
+  test('cancelToolCall emits one cancel request naming the call', () async {
+    final requestId = await commands.cancelToolCall(
+      sessionId: 'session-1',
+      toolCallId: 'call-1',
+    );
+
+    expect(requestId, isNotNull);
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'tool_cancel_request');
+    expect(command['payload'], {
+      'request_id': requestId,
+      'session_id': 'session-1',
+      'tool_call_id': 'call-1',
+    });
+  });
+
+  test('tool controls send nothing while disconnected or unnamed', () async {
+    socket.setConnected(false);
+    expect(
+      await commands.requestToolBackground(
+        sessionId: 'session-1',
+        toolCallId: 'call-1',
+      ),
+      isNull,
+    );
+    expect(
+      await commands.cancelToolCall(
+        sessionId: 'session-1',
+        toolCallId: 'call-1',
+      ),
+      isNull,
+    );
+    socket.setConnected(true);
+    expect(
+      await commands.cancelToolCall(sessionId: 'session-1', toolCallId: ''),
+      isNull,
+    );
+    expect(socket.capturedCommands, isEmpty);
+  });
+
   test('deleteSession fails when the daemon does not confirm deletion', () async {
     socket.setConnected(false);
 
