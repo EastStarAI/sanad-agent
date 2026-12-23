@@ -75,10 +75,10 @@ draft's separate 252d is merged here).
 ## Gates
 
 ### G1 - Origin kind and authority exclusion
-- [ ] **Red:** a machine entry is not root user, not last user, not a title or search source, not a fork root; the steer note does not cover it; it reaches the model wrapped as untrusted tool output; a permission answer never becomes a user message.
-- [ ] **Implement:** the origin kind, the classification exclusions, the wrapping, the steer note update.
-- [ ] **Green:** the identity, title, search and steer tests.
-- [ ] **Commit:** `feat(252cd): give machine entries their own origin`.
+- [x] **Red:** a machine entry is not root user, not last user, not a title or search source, not a fork root; the steer note does not cover it; it reaches the model wrapped as untrusted tool output; a permission answer never becomes a user message.
+- [x] **Implement:** the origin kind, the classification exclusions, the wrapping, the steer note update.
+- [x] **Green:** the identity, title, search and steer tests.
+- [x] **Commit:** `feat(252cd): give machine entries their own origin`.
 
 ### G2 - Running turn delivery
 - [ ] **Red:** a result arriving during tool execution and one arriving between steps each appear once in the next request; Stop leaves it; a retry adds nothing.

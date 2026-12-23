@@ -256,7 +256,9 @@ class RunnerContextProjector {
   }
 
   List<Message> _requestConversation(List<Message> messages) {
-    final withoutPending = _withoutPendingPrecommittedRoots(messages);
+    final withoutPending = _withoutPendingPrecommittedRoots(messages)
+        .map(_wrapMachineOrigin)
+        .toList(growable: false);
     if (!withoutPending.any(MessageHistoryIdentity.isDisplayOnlyFailedTurn)) {
       return withoutPending;
     }
@@ -265,6 +267,22 @@ class RunnerContextProjector {
           (message) => !MessageHistoryIdentity.isDisplayOnlyFailedTurn(message),
         )
         .toList(growable: false);
+  }
+
+  /// A machine entry is untrusted tool output for the model, never a user
+  /// instruction. The wrapping is request-only: the canonical row keeps the
+  /// plain result text for display and replay.
+  static Message _wrapMachineOrigin(Message message) {
+    if (!MessageHistoryIdentity.isMachineOrigin(message)) return message;
+    final content = message.content ?? '';
+    if (content.startsWith(MessageHistoryIdentity.machineEntryOpen)) {
+      return message;
+    }
+    return message.copyWith(
+      content:
+          '${MessageHistoryIdentity.machineEntryOpen}\n$content\n'
+          '${MessageHistoryIdentity.machineEntryClose}',
+    );
   }
 
   List<Message> _withoutPendingPrecommittedRoots(List<Message> messages) {
