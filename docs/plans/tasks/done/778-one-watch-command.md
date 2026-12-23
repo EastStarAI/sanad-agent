@@ -74,5 +74,11 @@ Replace the coordinator's private wrapper scripts with one command, `supervisor.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) → 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free → 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free | 61.6 | 23.7 | rework round, unclassified | attempt 1: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal); attempt 2: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free → 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free; cause blocked; route terminal-only; cause blocked; rework round 0.1m; unclassified 23.6m |
+| reviewer r1 [review-778-one-watch-command] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 0.5 | 2.3 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-778-one-watch-command] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.0 | 1.8 | provider limit or slowness, rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only; provider limit or slowness 1.7m; rework round 0.1m |
+| reviewer r3 [review-778-one-watch-command] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 11.5 | 0.1 | rework round | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only |
+| writer | gemini-helium-high (terminal) | 7.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-778-one-watch-command-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 4.3 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 90m vs 93m wall; lines 900 vs 1514; weight 5 vs -; review rounds 4
