@@ -1414,6 +1414,14 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
   - `moved_at` and `deadline_at` are optional ISO-8601 instants.
   - The event type and its terminal `status` keep their existing meaning: the
     block is metadata and no new status value is introduced.
+  - The same block rides on the first `tool_result` row of `session_history`,
+    projected from the durable `background_tool_tasks` row of that call (never
+    copied into message metadata), so a reload, a reconnect and a second device
+    see the task's state, id, move and deadline. A finished task keeps its tool
+    name from that row instead of a bare task id.
+  - Live, a moved call whose `tool_call_id` has a pending suspended request is
+    read as `awaiting_user` even while the block still says `running`: the
+    Client already holds the card, so no new Agent event is needed.
 
 ## 5. Runtime-Owned Suspension Flow (Permissions & Ask User)
 
@@ -1448,7 +1456,7 @@ sequenceDiagram
 ```
 
 ### 5.1. Suspension Lifecycle
-1. **Trigger:** The daemon emits one canonical `tool_permission_request` for either a permission decision or `system_ask_user`; all eligible copies preserve the same `event_id`, `request_id`, `session_id`, and payload.
+1. **Trigger:** The daemon emits one canonical `tool_permission_request` for either a permission decision or `system_ask_user`; all eligible copies preserve the same `event_id`, `request_id`, `session_id`, and payload. The payload names the suspended `tool_call_id` (also for a secret request), so a Client can join the pending card to that call's background task without another request.
 2. **Delivery policy:** A run whose captured origin belongs to `sanad_client` uses `DeliveryPolicy.platformFamily(sanad_client)`. An external platform family remains `origin` scoped.
 3. **UI interception:** Each Sanad Client updates the matching session attention store. Only the active matching session blocks its composer and renders the inline controls; background sessions update their sidebar state without replacing the open card.
 4. **Response transport:** Permission decisions, denial comments, and ask-user answers use `device_command(command=tool_permission_response)` with explicit `device_id`, raw `request_id`, and `session_id`. The client does not clear the request optimistically. An ask-user `answer` stays one free-form string on this envelope; its producer/consumer contract is specified in [Clarification Answer Payload](clarification_answer_payload.md).
