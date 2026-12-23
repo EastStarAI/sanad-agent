@@ -1,8 +1,8 @@
 ---
 title: "252e: agent-chosen timers, card deadlines and per-call approvals"
 status: "todo"
-current_gate: "G5"
-remaining_estimate: "20%"
+current_gate: "none"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -83,12 +83,12 @@ call, not per session, with an approved call running exactly once.
 - [x] **Commit:** `fix(252e): serialize approvals per call and run once`.
 
 ### G5 - Verification and archive
-- [ ] Analyzer and focused tests pass through `sanad-dev test`; archive the file.
-- [ ] **Commit:** `docs(252e): archive the task`.
+- [x] Analyzer and focused tests pass through `sanad-dev test`; archive the file.
+- [x] **Commit:** `docs(252e): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] The tool never sees the reserved arguments.
-- [ ] A waiting card moves to the background and never blocks the turn.
-- [ ] One backgrounded permission does not block another call.
-- [ ] An approved call runs exactly once.
+- [x] The tool never sees the reserved arguments.
+- [x] A waiting card moves to the background and never blocks the turn.
+- [x] One backgrounded permission does not block another call.
+- [x] An approved call runs exactly once.
