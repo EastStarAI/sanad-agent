@@ -63,5 +63,9 @@ Retry failed or timed-out card hook calls in the background a bounded number of 
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 9.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-755-card-hook-retry] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.0 | 0.6 | provider limit or slowness, unclassified | cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.5m; unclassified 0.1m |
+| writer | gemini-helium-high (terminal) | 8.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-755-card-hook-retry-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.4 | 0.3 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 25m vs 32.7m wall; lines 120 vs 775; weight 2 vs -; review rounds 2
