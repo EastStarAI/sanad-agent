@@ -61,6 +61,7 @@ class SuspendedResumeService {
   final RuntimeRecoveryService? _runtimeRecoveryProvided;
   final ToolBackgroundRegistry? _backgroundTasksProvided;
   final SuspendedTerminalCommitted? _onTerminalCommitted;
+  final Set<String> _activeBackgroundReclaims = {};
   SessionManager get _sessionManager =>
       _sessionManagerProvided ??= SessionManager();
   PersistedRuntimeStateRepository? get _persistedState =>
@@ -118,14 +119,26 @@ class SuspendedResumeService {
     required SuspendedResponseEmitter emitResponse,
     SuspendedDecisionClaimed? onClaimed,
     bool reclaimPersistedDecision = false,
-  }) => _resumeFromDecision(
-    requestId: requestId,
-    decision: decision,
-    emitResponse: emitResponse,
-    onClaimed: onClaimed,
-    reclaimPersistedDecision: reclaimPersistedDecision,
-    background: true,
-  );
+  }) async {
+    if (reclaimPersistedDecision &&
+        !_activeBackgroundReclaims.add(requestId)) {
+      return false;
+    }
+    try {
+      return await _resumeFromDecision(
+        requestId: requestId,
+        decision: decision,
+        emitResponse: emitResponse,
+        onClaimed: onClaimed,
+        reclaimPersistedDecision: reclaimPersistedDecision,
+        background: true,
+      );
+    } finally {
+      if (reclaimPersistedDecision) {
+        _activeBackgroundReclaims.remove(requestId);
+      }
+    }
+  }
 
   Future<bool> _resumeFromDecision({
     required String requestId,

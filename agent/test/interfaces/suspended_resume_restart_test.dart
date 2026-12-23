@@ -32,6 +32,7 @@ import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/runtime/background_card_answer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
@@ -1268,6 +1269,223 @@ void main() {
         }
       },
       skip: Platform.isWindows,
+    );
+
+    test(
+      'crash after decision_ready reclaims background decision once and '
+      'settles from history when a real result already exists',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-reclaim-r2';
+        const callReclaim = 'call-bg-reclaim';
+        const reqReclaim = 'req-bg-reclaim';
+        const taskReclaim = 'task-bg-reclaim';
+        const callSettled = 'call-bg-settled';
+        const reqSettled = 'req-bg-settled';
+        const taskSettled = 'task-bg-settled';
+
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final sessionDb = SessionDB.fromState(stateDb);
+        final cpReclaim = SuspendedCheckpoint(
+          checkpointId: 'cp-bg-reclaim',
+          sessionId: sessionId,
+          requestId: reqReclaim,
+          toolCallId: callReclaim,
+          toolName: 'system_ask_user',
+          status: 'decision_ready',
+          toolArguments: const {'questions': []},
+          permissionPayload: const {'questions': []},
+          resolvedDecision: const {'answer': 'saved answer'},
+          createdAt: now,
+          updatedAt: now,
+        );
+        final cpSettled = SuspendedCheckpoint(
+          checkpointId: 'cp-bg-settled',
+          sessionId: sessionId,
+          requestId: reqSettled,
+          toolCallId: callSettled,
+          toolName: 'system_ask_user',
+          status: 'decision_ready',
+          toolArguments: const {'questions': []},
+          permissionPayload: const {'questions': []},
+          resolvedDecision: const {'answer': 'old answer'},
+          createdAt: now,
+          updatedAt: now,
+        );
+        sessionDb.saveSuspendedCheckpoint(cpReclaim);
+        sessionDb.saveSuspendedCheckpoint(cpSettled);
+        repo.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: taskReclaim,
+            sessionId: sessionId,
+            toolCallId: callReclaim,
+            toolName: 'system_ask_user',
+            runId: 'run-bg-reclaim',
+            generation: 1,
+            status: BackgroundToolTaskStatus.awaitingUser,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        repo.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: taskSettled,
+            sessionId: sessionId,
+            toolCallId: callSettled,
+            toolName: 'system_ask_user',
+            runId: 'run-bg-settled',
+            generation: 1,
+            status: BackgroundToolTaskStatus.awaitingUser,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        when(mockSessionManager.getSuspendedCheckpointByRequestId(reqReclaim))
+            .thenAnswer((_) => sessionDb.getSuspendedCheckpointByRequestId(reqReclaim));
+        when(mockSessionManager.getSuspendedCheckpointByRequestId(reqSettled))
+            .thenAnswer((_) => sessionDb.getSuspendedCheckpointByRequestId(reqSettled));
+        when(mockSessionManager.listSuspendedCheckpoints())
+            .thenAnswer((_) => sessionDb.listSuspendedCheckpoints());
+        when(mockSessionManager.deleteSuspendedCheckpointByRequestId(reqReclaim))
+            .thenAnswer((_) {
+              sessionDb.deleteSuspendedCheckpointByRequestId(reqReclaim);
+            });
+        when(mockAgentRunner.beginAuthoritativeRun('run-bg-reclaim', generation: 1))
+            .thenReturn(null);
+        when(mockAgentRunner.endAuthoritativeRun('run-bg-reclaim'))
+            .thenReturn(null);
+
+        var reclaimedCalls = 0;
+        var settledCalls = 0;
+        when(
+          mockAgentRunner.resumeAfterToolCall(
+            toolCallId: callReclaim,
+            toolName: 'system_ask_user',
+            arguments: cpReclaim.toolArguments,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            forcedOutput: 'saved answer',
+            forcedIsError: false,
+            forcedErrorCode: null,
+            onToolEvent: anyNamed('onToolEvent'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((_) async* {
+          reclaimedCalls++;
+          yield 'reclaimed ok';
+        });
+
+        final checkpointStore = SuspendedCheckpointStore(
+          sessionManager: mockSessionManager,
+        );
+        getIt.registerSingleton<SuspendedCheckpointStore>(checkpointStore);
+        final service = SuspendedResumeService(
+          checkpointStore: checkpointStore,
+          sessionManager: mockSessionManager,
+          runtimeCatalog: runtimeCatalog,
+          runtimeContextBuilder: const RuntimeContextBuilder(
+            skillRegistry: SkillRegistry(),
+          ),
+          workspaceRuntimeService: workspaceRuntimeService,
+          permissionManager: getIt<PermissionManager>(),
+          persistedState: repo,
+        );
+        final appender = _RecordingHistoryAppender();
+        final delivery = BackgroundResultDeliveryService(
+          repository: () => repo.backgroundTasks,
+          serializeOperation: _runNow,
+          runnerFor: (_) => appender,
+          activeRunnerFor: (_) => null,
+          isSessionBusy: (_) => false,
+          isCompacting: (_) => false,
+          hasQueued: (_) => false,
+          drainQueue: (_) {},
+          startWake: (_, _) async {},
+          retryAfterCompaction: (_, _) {},
+        );
+        final reconciler = BackgroundTaskRestartReconciler(
+          repository: () => repo.backgroundTasks,
+          delivery: delivery,
+          activeWorkItemFor: repo.findActiveWorkItem,
+          listSuspendedCheckpoints: checkpointStore.listRecoverable,
+          historyFor: (_) => [
+            Message(
+              role: MessageRole.tool,
+              toolCallId: callSettled,
+              content: 'real committed result',
+            ),
+          ],
+          startWake: (_, _) async {},
+          isSessionBusy: (_) => false,
+          hasQueuedEvents: (_) => false,
+        );
+        getIt.registerSingleton<BackgroundTaskRestartReconciler>(reconciler);
+
+        final answers = BackgroundCardAnswerCoordinator(
+          repository: () => repo.backgroundTasks,
+        );
+        final recovery = SessionStartupRecoveryCoordinator(
+          getPersistedState: () => repo,
+          queueCoordinator: SessionQueueCoordinator(
+            getPersistedState: () => repo,
+            defaultModelForProvider: (_) => 'gpt-4o',
+          ),
+          suspendedEvents: {},
+          busySessions: {},
+          resumePersistedSuspendedDecision: null,
+          resumePersistedBackgroundDecision: ({
+            required checkpoint,
+            required emitResponse,
+          }) async {
+            if (checkpoint.toolCallId == callSettled) settledCalls++;
+            final decision = checkpoint.resolvedDecision;
+            if (decision == null) return false;
+            final record = answers.recordFor(
+              sessionId: checkpoint.sessionId,
+              toolCallId: checkpoint.toolCallId,
+            );
+            if (record == null) return false;
+            final resumed = await service.resumeBackgroundDecision(
+              requestId: checkpoint.requestId,
+              decision: decision,
+              emitResponse: emitResponse,
+              reclaimPersistedDecision: true,
+            );
+            if (resumed) answers.settleAnswered(record);
+            return resumed;
+          },
+          emitResponse: (_) {},
+          canDrainQueue: (_) => true,
+          logger: Logger('test'),
+          runRestoredTurnCallback: ({
+            required event,
+            required turnRequest,
+            required agentRunner,
+            required isResume,
+          }) async {},
+          resumeRestoredSuspendedCallback: (_) async {},
+        );
+
+        await recovery.restorePersistedState();
+        await pumpEventQueue();
+        // A second startup recovery does not reclaim again.
+        await recovery.restorePersistedState();
+        await pumpEventQueue();
+
+        expect(reclaimedCalls, 1);
+        expect(settledCalls, 0);
+        expect(repo.backgroundTasks.findTask(taskReclaim), isNull);
+        expect(repo.backgroundTasks.findTask(taskSettled), isNull);
+        expect(sessionDb.getSuspendedCheckpointByRequestId(reqReclaim), isNull);
+        expect(appender.rows, isEmpty);
+      },
     );
   });
 }

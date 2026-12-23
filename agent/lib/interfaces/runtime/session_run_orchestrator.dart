@@ -134,6 +134,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   SessionRunOrchestrator({
     PersistedSuspendedDecisionResumer? resumePersistedSuspendedDecision,
+    PersistedSuspendedDecisionResumer? resumePersistedBackgroundDecision,
     this.runStopCleanupTimeout =
         SessionStopCoordinator.defaultRunStopCleanupTimeout,
   }) : _resumePersistedSuspendedDecision = resumePersistedSuspendedDecision {
@@ -151,6 +152,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       suspendedEvents: _suspendedEvents,
       busySessions: _busySessions,
       resumePersistedSuspendedDecision: _resumePersistedSuspendedDecision,
+      resumePersistedBackgroundDecision: resumePersistedBackgroundDecision,
       emitResponse: _emitResponse,
       logger: _logger,
       canDrainQueue: _canDrainQueue,

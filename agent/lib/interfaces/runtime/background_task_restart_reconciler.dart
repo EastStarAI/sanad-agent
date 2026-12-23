@@ -111,6 +111,18 @@ class BackgroundTaskRestartReconciler {
           }
           continue;
         }
+        // An outcome already in history (an answered card, a completed replay,
+        // an earlier interruption) is the call's one result. A record left over
+        // from it owes nothing and must never add a second entry, even if a
+        // stale checkpoint (such as decision_ready) was not deleted yet.
+        if (_outcomeAlreadyInHistory(record)) {
+          repository.deleteTask(record.taskId);
+          _logger.info(
+            'Removed background task ${record.taskId}: tool call '
+            '${record.toolCallId} already has its outcome in history.',
+          );
+          continue;
+        }
         // A card that survived the restart keeps its record: the suspended
         // checkpoint owns the wait (and the record still carries its deadline).
         if (await _preservesInteractiveWait(record)) {
@@ -123,17 +135,6 @@ class BackgroundTaskRestartReconciler {
           _logger.info(
             'Kept background task ${record.taskId} awaiting the user: its card '
             'is preserved across the restart.',
-          );
-          continue;
-        }
-        // An outcome already in history (an answered card, a completed replay,
-        // an earlier interruption) is the call's one result. A record left over
-        // from it owes nothing and must never add a second entry.
-        if (_outcomeAlreadyInHistory(record)) {
-          repository.deleteTask(record.taskId);
-          _logger.info(
-            'Removed background task ${record.taskId}: tool call '
-            '${record.toolCallId} already has its outcome in history.',
           );
           continue;
         }

@@ -23,6 +23,7 @@ class SessionStartupRecoveryCoordinator {
   final Map<String, SuspendedRun> _suspendedEvents;
   final Set<String> _busySessions;
   final PersistedSuspendedDecisionResumer? _resumePersistedSuspendedDecision;
+  final PersistedSuspendedDecisionResumer? _resumePersistedBackgroundDecision;
   final void Function(GatewayResponse response) _emitResponse;
   final bool Function(String sessionId) _canDrainQueue;
   final Logger _logger;
@@ -41,6 +42,7 @@ class SessionStartupRecoveryCoordinator {
     required Map<String, SuspendedRun> suspendedEvents,
     required Set<String> busySessions,
     required PersistedSuspendedDecisionResumer? resumePersistedSuspendedDecision,
+    PersistedSuspendedDecisionResumer? resumePersistedBackgroundDecision,
     required void Function(GatewayResponse response) emitResponse,
     required bool Function(String sessionId) canDrainQueue,
     required Logger logger,
@@ -58,6 +60,7 @@ class SessionStartupRecoveryCoordinator {
        _suspendedEvents = suspendedEvents,
        _busySessions = busySessions,
        _resumePersistedSuspendedDecision = resumePersistedSuspendedDecision,
+       _resumePersistedBackgroundDecision = resumePersistedBackgroundDecision,
        _emitResponse = emitResponse,
        _canDrainQueue = canDrainQueue,
        _logger = logger,
@@ -95,7 +98,8 @@ class SessionStartupRecoveryCoordinator {
     final restorer = _createRecoveryRestorer();
     await restorer.restorePersistedState();
     final decisionResumer = _resumePersistedSuspendedDecision;
-    if (decisionResumer != null) {
+    final backgroundDecisionResumer = _resumePersistedBackgroundDecision;
+    if (decisionResumer != null || backgroundDecisionResumer != null) {
       final checkpoints = await listRecoverableSuspensions();
       for (final checkpoint in checkpoints.where(
         (candidate) =>
@@ -109,26 +113,52 @@ class SessionStartupRecoveryCoordinator {
           active?.continuationMetadata['currently_executing_tools'] as List? ??
               const [],
         );
-        if (active?.state != SessionWorkState.waiting ||
-            !executingTools.contains(checkpoint.toolCallId)) {
+        if (active?.state == SessionWorkState.waiting &&
+            executingTools.contains(checkpoint.toolCallId)) {
+          if (decisionResumer != null) {
+            _scheduleReclaim(decisionResumer, checkpoint, 'suspended decision');
+          }
           continue;
         }
-        Future.microtask(() async {
-          try {
-            await decisionResumer(
-              checkpoint: checkpoint,
-              emitResponse: (response) async => _emitResponse(response),
-            );
-          } catch (error, stackTrace) {
-            _logger.severe(
-              'Failed to reclaim a persisted suspended decision.',
-              error,
-              stackTrace,
-            );
-          }
-        });
+        if (backgroundDecisionResumer == null) continue;
+        final hasUnfinishedBackgroundTask =
+            _getPersistedState()?.backgroundTasks
+                .findTasksForSession(checkpoint.sessionId)
+                .any(
+                  (task) =>
+                      task.toolCallId == checkpoint.toolCallId &&
+                      !task.status.isTerminal,
+                ) ??
+            false;
+        if (!hasUnfinishedBackgroundTask) continue;
+        _scheduleReclaim(
+          backgroundDecisionResumer,
+          checkpoint,
+          'background suspended decision',
+        );
       }
     }
+  }
+
+  void _scheduleReclaim(
+    PersistedSuspendedDecisionResumer resumer,
+    SuspendedCheckpoint checkpoint,
+    String label,
+  ) {
+    Future.microtask(() async {
+      try {
+        await resumer(
+          checkpoint: checkpoint,
+          emitResponse: (response) async => _emitResponse(response),
+        );
+      } catch (error, stackTrace) {
+        _logger.severe(
+          'Failed to reclaim a persisted $label.',
+          error,
+          stackTrace,
+        );
+      }
+    });
   }
 
   /// Gate F.1 fallback: when startup restore fails partway, do not leave
@@ -141,7 +171,9 @@ class SessionStartupRecoveryCoordinator {
     canDrainQueue: _canDrainQueue,
     suspendedEvents: _suspendedEvents,
     busySessions: _busySessions,
-    listAwaitingSuspensions: _resumePersistedSuspendedDecision == null
+    listAwaitingSuspensions:
+        _resumePersistedSuspendedDecision == null &&
+            _resumePersistedBackgroundDecision == null
         ? listAwaitingSuspensions
         : listRecoverableSuspensions,
     runTurnCallback:

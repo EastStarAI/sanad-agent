@@ -509,4 +509,42 @@ void main() {
     expect(terminated, isEmpty);
     expect(appender.rows, isEmpty);
   });
+
+  test('a decision_ready card whose real result is already in history settles '
+      'from history', () async {
+    insertTask(
+      'task-ready-history',
+      toolCallId: 'call-ready-history',
+      toolName: 'system_ask_user',
+      status: BackgroundToolTaskStatus.awaitingUser,
+    );
+    checkpoints = [
+      SuspendedCheckpoint(
+        checkpointId: 'cp-ready-history',
+        sessionId: sessionId,
+        requestId: 'req-ready-history',
+        toolCallId: 'call-ready-history',
+        toolName: 'system_ask_user',
+        status: 'decision_ready',
+        toolArguments: const {},
+        permissionPayload: const {},
+        resolvedDecision: const {'answer': 'already committed'},
+        createdAt: DateTime.utc(2026, 12, 23),
+        updatedAt: DateTime.utc(2026, 12, 23),
+      ),
+    ];
+    histories[sessionId] = [
+      Message(
+        role: MessageRole.tool,
+        toolCallId: 'call-ready-history',
+        content: 'already committed',
+      ),
+    ];
+
+    await reconcile();
+
+    expect(persisted.backgroundTasks.findTask('task-ready-history'), isNull);
+    expect(appender.rows, isEmpty);
+    expect(terminated, isEmpty);
+  });
 }
