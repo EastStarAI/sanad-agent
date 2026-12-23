@@ -31,8 +31,8 @@ machine without a tracker.
   orchestrator's checklist reference).
 - One mapping, written once in `sanad-planner` ("Work-state mode"): that skill is loaded by both the
   `planner` and the `coordinator` role (`agent/skill_roles.json`), so both roles can read it.
-  `sanad-orchestrator` points to it from the tracker sections and from §7.
-- `sanad-orchestrator` §7 keeps one checklist: mode line first, the D39 `tracker`/`local` contents,
+  `sanad-orchestrator` points to it from the tracker sections and from §7 (historical; now `references/setup-modes-machines.md`).
+- `sanad-orchestrator` §7 (historical; now `references/setup-modes-machines.md`) keeps one checklist: mode line first, the D39 `tracker`/`local` contents,
   no second checklist, no template (T27 owns the template).
 - No new rule competing with existing text: every tracker section keeps its current rule and gains
   only the local-mode pointer; the mapping states the equivalence once.
@@ -54,7 +54,7 @@ machine without a tracker.
 | `sanad-orchestrator` | §1 wake entry | Local mode: owner messages and supervisor events wake you; external event source off. |
 | `sanad-orchestrator` | §2 work cycle | The cycle's rules hold in both modes; in `local` mode only its tracker operations are substituted through the mapping. |
 | `sanad-orchestrator` | §3 comment/badge | Local mode has no tracker comment or badge; see the mapping. |
-| `sanad-orchestrator` | §7 checklist | One checklist, mode line first, D39 contents per mode, a pointer to the mapping for the mode switch, no template. |
+| `sanad-orchestrator` | §7 checklist (historical; now `references/setup-modes-machines.md`) | One checklist, mode line first, D39 contents per mode, a pointer to the mapping for the mode switch, no template. |
 
 ## Gates
 
@@ -69,7 +69,7 @@ machine without a tracker.
 - [x] Add the local-mode pointer to each tracker section without restating or replacing its rule. Review r1 BLOCKER 1: the blanket "everything below describes tracker mode" wording excluded the rules — reopened, removed it, re-ticked.
 
 ### G2 — Coordinator skill (20m)
-- [x] Rewrite `sanad-orchestrator` §7 for D39: one checklist, first line the mode line, `tracker` mode contents (runtime facts, standing permissions, configuration tables), `local` mode contents (plus active tasks, queue, owner waits, work decisions; work-items folder for detail), the owner's two commands unchanged, no second checklist, no template. Review r1 BLOCKER 2: the opening listed contents and the mode paragraph did not retire the work-items folder in tracker mode — reopened, opening keeps only ownership and standing rules, the mode paragraph is the sole contents rule (tracker keeps neither the local work sections nor the work-items folder; local keeps both), re-ticked.
+- [x] Rewrite `sanad-orchestrator` §7 (historical; now `references/setup-modes-machines.md`) for D39: one checklist, first line the mode line, `tracker` mode contents (runtime facts, standing permissions, configuration tables), `local` mode contents (plus active tasks, queue, owner waits, work decisions; work-items folder for detail), the owner's two commands unchanged, no second checklist, no template. Review r1 BLOCKER 2: the opening listed contents and the mode paragraph did not retire the work-items folder in tracker mode — reopened, opening keeps only ownership and standing rules, the mode paragraph is the sole contents rule (tracker keeps neither the local work sections nor the work-items folder; local keeps both), re-ticked.
 - [x] Point §1's wake entry, §2's work cycle, §3's comment rule, and §7 to the mapping; in `local` mode the coordinator wakes on owner messages and supervisor events and the external event source stays off. Review r1 BLOCKER 1: §2 and §7 told local mode to bypass the cycle — reopened, both now say only the tracker operations are substituted while the rules hold, re-ticked.
 - [x] Keep D1 neutrality and make no rule that competes with the existing text.
 
@@ -106,12 +106,12 @@ the record stays in `done/`.
 
 - [x] Shared mapping (`sanad-planner` "Work-state mode") now covers parent/subtask links, waiting-on/blocking links (an owner-waits entry `W<n>` linked as a task's blocker through `blocked-by:`), and the local numbering rule for a task with no Issue (`T<n>` from one counter, never reused, the Issue number becoming the task number once it exists).
 - [x] Replaced this record's absolute `TMPDIR` with the symbolic external test directory (`TMPDIR=<external dir>`); other Plan 142 records carrying the same leak are only listed in `REPORT.md`.
-- [x] Wake-up and mode-switch rules stay only in the shared mapping: `sanad-orchestrator` §1 and §7 point to it, the watcher-output instruction is `tracker`-only, and the stale §2 edit-map row above is corrected.
+- [x] Wake-up and mode-switch rules stay only in the shared mapping: `sanad-orchestrator` §1 and §7 (historical; now `references/setup-modes-machines.md`) point to it, the watcher-output instruction is `tracker`-only, and the stale §2 edit-map row above is corrected.
 
 #### Fix-forward evidence
 
 - `.agents/skills/sanad-planner/SKILL.md` mapping rows: parent/subtask, waiting-on/blocking, task number without an Issue; the Decision-card row names the `W<n>` id.
-- `.agents/skills/sanad-orchestrator/SKILL.md` §1 points to the mapping for the `local` wake-up and qualifies the watcher summary with `tracker` mode; §7 says the mapping owns the mode switch.
+- `.agents/skills/sanad-orchestrator/SKILL.md` §1 points to the mapping for the `local` wake-up and qualifies the watcher summary with `tracker` mode; §7 (historical; now `references/setup-modes-machines.md`) says the mapping owns the mode switch.
 - `cd agent && fvm dart run tool/generate_bundled_skills.dart` → generated bundled skills updated in the same commit.
 - `cd agent && TMPDIR=<external dir> fvm dart test test/tool/generate_bundled_skills_test.dart` → 12 tests passed.
 - `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` → governance artifacts valid.
@@ -122,7 +122,7 @@ the record stays in `done/`.
 - [-] Given the checklist's mode line, when either role reads its skill, then it knows the mode, and in `local` mode it finds every tracker intent it uses mapped to a local artifact (work-items file, owner-waits entry, queue order, task-line field, no badge/tag, owner messages and supervisor events).
 - [-] Given `local` mode, when the coordinator starts, then no tracker watcher is expected and the external event source stays off.
 - [-] Given `local` mode, when work moves into the tracker, then the documented path is the D28 bulk import, and the reverse is the tracker backup.
-- [-] Given the orchestrator §7, when read, then it describes one checklist with the mode line, not two checklists and not a template.
+- [-] Given the orchestrator §7 (historical; now `references/setup-modes-machines.md`), when read, then it describes one checklist with the mode line, not two checklists and not a template.
 - [-] Given any changed file, when scanned, then it names no tracker product, identifier, endpoint, command, private path, or fixed owner-facing language.
 - [-] Given the bundled skills, when the generator and its test run, then generated data matches the two edited sources.
 

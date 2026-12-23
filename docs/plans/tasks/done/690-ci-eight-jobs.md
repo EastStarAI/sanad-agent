@@ -51,7 +51,7 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 
 ### G3 - Docs and bundled skills
 - [x] `docs/operations/continuous_integration.md`: stages, numbers, measured times, cancellation paragraph.
-- [x] `sanad-orchestrator` section 6: the one sentence stating the limit of 4.
+- [x] `sanad-orchestrator` section 6 (historical; now `references/release-hotfix-hosting.md` "Hosting safety (D30)"): the one sentence stating the limit of 4.
 - [x] `cd agent && fvm dart run tool/generate_bundled_skills.dart`; run `test/capabilities/skills/bundled_skill_manager_test.dart` and `test/tool/generate_bundled_skills_test.dart`.
 - [x] Leave `docs/plans/142-agentic-workflow.md` as history.
 

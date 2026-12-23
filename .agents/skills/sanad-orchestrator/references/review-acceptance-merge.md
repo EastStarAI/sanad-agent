@@ -4,8 +4,8 @@ Read on demand when scoping reviews, accepting finished work, recording timing, 
 
 ## Reviews
 
-- **Threshold.** For repository PRs outside a tracker card, review applies above roughly 300 product lines or in risk areas (concurrency/isolates, FFI/native, security/auth, install/upgrade, data loss). On a tracker card, `Agentic Review` always requires the independent reviewer (`SKILL.md` §2, §4).
-- **Finding sort and repair.** A reviewer repair follows the weight rule in `sanad-pull-request-review` (D56); larger findings are reported. The reviewer sorts every finding into "Blocks the merge" or "After the merge" (`sanad-pull-request-review`); only the first kind returns to the writer, and each finding of the second kind becomes its own card and never holds the merge.
+- **Threshold.** For repository PRs outside a tracker card, review applies above roughly 300 product lines or in risk areas (concurrency/isolates, FFI/native, security/auth, install/upgrade, data loss). For tracker cards, see `SKILL.md` §2 and §4.
+- **Repair weight.** A reviewer repair follows the weight rule in `sanad-pull-request-review` (D56); larger findings are reported. Finding classes and routing live in `SKILL.md` §4 (`sanad-pull-request-review` defines the sort criteria).
 - **Two-round escalation.** On a second rejection (`SKILL.md` §4), a critic may prepare the choices for the Decision card.
 - **Finished, live-tested cards.** A card that arrives finished and live-tested gets the same review, limited to what the merge itself changed.
 - **Design critic.** A design critic reviews performance, concurrency, and security studies before implementation.
@@ -43,7 +43,7 @@ Work is one task when it is one write-and-review cycle, and a plan when its part
 
 - A task with gates is one branch, one worktree, one PR.
 - A plan with several tasks uses one plan branch in a worktree the coordinator owns and closes with one PR into `main`, squash-merged by default (`sanad-pull-request-lifecycle` owns the landing sequence; a checklist decision may choose another method, D54).
-- Each task gets its own worktree and branch cut from the plan branch. The executor's last delivery step merges the latest plan branch into its task branch, resolves conflicts, reruns its focused tests, and pushes; the coordinator performs only the clean merge into the plan branch, then removes the task worktree and branch.
+- Each task gets its own worktree and branch cut from the plan branch. The executor's last delivery step merges the latest plan branch into its task branch, resolves conflicts, reruns its focused tests, and pushes; the coordinator performs only the clean merge into the plan branch, then removes the task worktree and branch as "Worktrees" below requires.
 - `main` changes reach a plan branch by merging `main` into it, never rebasing.
 - The plan PR merges only after every task is merged, verified, and the latest plan-branch CI is green.
 - The plan branch takes no per-task PRs and no `plan/**` ruleset or separate CI trigger; plan CI never gates a task start. Push one task at a time; a red run goes back to the same executor.
@@ -52,14 +52,14 @@ Work is one task when it is one write-and-review cycle, and a plan when its part
 
 | Merge | Owner | Worktree cleanup |
 |---|---|---|
-| task branch → plan branch | Coordinator (clean merge only) | Coordinator removes the task worktree and branch |
+| task branch → plan branch | Coordinator (clean merge only) | Coordinator removes the task worktree and branch ("Worktrees" below) |
 | plan branch → `main` | Merge role via `sanad-pull-request-lifecycle` landing sequence | the landing sequence removes the plan worktree and branch |
 
 Each worktree has exactly one remover; never remove a worktree another owner still uses.
 
 ## Worktrees
 
-One task, one worktree, one writer. File overlap never delays a start: each brief names the shared files and ends with merging the latest base, resolving conflicts, and rerunning tests before delivery. Remove the task worktree and branch only after the task's merge into the plan branch is confirmed and the plan-branch push is green (a red run goes back to the same executor), saving any uncommitted durable content first, through the inventory's cleanup path (`SKILL.md` §1). Confirm the primary checkout is clean on every event.
+One task, one worktree, one writer. File overlap never delays a start: each brief names the shared files and ends with merging the latest base, resolving conflicts, and rerunning tests before delivery. Remove the task worktree and branch only after the task's merge into the plan branch is confirmed and the plan-branch push is green (a red run goes back to the same executor), saving any uncommitted durable content first; follow the inventory cleanup, own-tag, and confirmed-landing rules in `SKILL.md` §1. Confirm the primary checkout is clean on every event.
 
 ## Environment lifecycle
 
