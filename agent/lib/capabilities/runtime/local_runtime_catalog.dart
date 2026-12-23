@@ -6,6 +6,7 @@ import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
+import 'package:sanad_agent/capabilities/tools/system/background_task_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/host_capability_discovery_tool.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
@@ -19,6 +20,8 @@ import 'package:sanad_agent/capabilities/tools/system/mouse_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/keyboard_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -139,6 +142,14 @@ class LocalRuntimeCatalog {
       buildWebSearchTool(webSearchService: _webSearchService),
       buildWebFetchTool(webFetchService: _webFetchService),
       _buildSkillLoadTool(workspacePath),
+      BackgroundTaskTool(
+        registry: getIt.isRegistered<ToolBackgroundRegistry>()
+            ? getIt<ToolBackgroundRegistry>()
+            : null,
+        repository: getIt.isRegistered<PersistedRuntimeStateRepository>()
+            ? getIt<PersistedRuntimeStateRepository>().backgroundTasks
+            : null,
+      ),
       buildAskUserTool(userInput: _userInput),
       ...buildSecretTools(
         request: request,

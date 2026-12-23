@@ -205,10 +205,12 @@ class PlatformRuntimeBridge {
   bool hasSessionResponseEmitter(String sessionId) =>
       _sessionResponseEmitters.containsKey(sessionId);
 
+  /// Asks the attached client to decide one permission, question or secret
+  /// request. It waits until the user answers, closes the card or the call is
+  /// cancelled; no built-in timeout ends a card.
   Future<Map<String, dynamic>> requestToolPermission({
     required String sessionId,
     required Map<String, dynamic> payload,
-    Duration timeout = const Duration(seconds: 60),
   }) async {
     final localHandler = _permissionHandlers[sessionId];
     if (localHandler != null && !_sessionChannels.containsKey(sessionId)) {
@@ -242,17 +244,57 @@ class PlatformRuntimeBridge {
 
     try {
       final decision = await completer.future;
-      await _emitPermissionResolution(
-        sessionId: sessionId,
-        requestId: requestId,
-        outcome: 'resolved',
-        delivery: delivery,
-        origin: origin,
-      );
+      // A cancelled card already published its own resolution.
+      if (decision['cancelled'] != true) {
+        await _emitPermissionResolution(
+          sessionId: sessionId,
+          requestId: requestId,
+          outcome: 'resolved',
+          delivery: delivery,
+          origin: origin,
+        );
+      }
       return decision;
     } finally {
       _pendingPermissionRequests.remove(requestId);
     }
+  }
+
+  /// Ends one pending interactive request without an answer.
+  ///
+  /// The card is resolved as [outcome] and the waiting tool receives a
+  /// cancellation decision, so a stopped call or an elapsed `timeout_ms` never
+  /// leaves a card open forever. Returns false for an unknown request or one
+  /// that belongs to another session.
+  bool cancelPermissionRequest({
+    required String requestId,
+    String? sessionId,
+    String outcome = 'cancelled',
+  }) {
+    final pending = _pendingPermissionRequests[requestId];
+    if (pending == null) return false;
+    if (sessionId != null &&
+        sessionId.isNotEmpty &&
+        pending.sessionId != sessionId) {
+      return false;
+    }
+    _pendingPermissionRequests.remove(requestId);
+    final origin = _sessionOrigins[pending.sessionId];
+    unawaited(
+      _emitPermissionResolution(
+        sessionId: pending.sessionId,
+        requestId: requestId,
+        outcome: outcome,
+        delivery: _deliveryForOrigin(origin, requestId: requestId),
+        origin: origin,
+      ),
+    );
+    pending.completer.complete({
+      'cancelled': true,
+      'allowed': false,
+      'outcome': outcome,
+    });
+    return true;
   }
 
   Future<String> executePlatformTool({

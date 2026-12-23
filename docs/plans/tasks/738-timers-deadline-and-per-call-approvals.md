@@ -1,8 +1,8 @@
 ---
 title: "252e: agent-chosen timers, card deadlines and per-call approvals"
 status: "todo"
-current_gate: "G3"
-remaining_estimate: "60%"
+current_gate: "G4"
+remaining_estimate: "40%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -71,10 +71,10 @@ call, not per session, with an approved call running exactly once.
 - [x] **Commit:** `feat(252e): apply background deadlines`.
 
 ### G3 - Waiting cards and companion tool
-- [ ] **Red:** a question or secret card with a given `timeout_ms` is cancelled at that time, without it the card stays; `background_task` lists, reads and stops only tasks of its own conversation, and a repeated unchanged read says that the result arrives by itself.
-- [ ] **Implement:** the optional card time and the companion tool over the registry.
-- [ ] **Green:** the interactive test and the companion tool test.
-- [ ] **Commit:** `feat(252e): let the agent follow its background work`.
+- [x] **Red:** a question or secret card with a given `timeout_ms` is cancelled at that time, without it the card stays; `background_task` lists, reads and stops only tasks of its own conversation, and a repeated unchanged read says that the result arrives by itself.
+- [x] **Implement:** the optional card time and the companion tool over the registry.
+- [x] **Green:** the interactive test and the companion tool test.
+- [x] **Commit:** `feat(252e): let the agent follow its background work`.
 
 ### G4 - Per-call approvals
 - [ ] **Red:** two calls with pending approvals are not serialized against each other; the same call's answer applies once; an approved call executes exactly once.

@@ -301,6 +301,12 @@ class ToolBackgroundRegistry {
     }
   }
 
+  /// The card of one tool call started waiting for the user.
+  void markAwaitingUserForCall(String sessionId, String toolCallId) {
+    final task = taskForToolCall(sessionId, toolCallId);
+    if (task != null) markAwaitingUser(task.taskId);
+  }
+
   /// Send now: releases every queue hold of one session without cancelling its
   /// tasks. They keep running and still deliver their second entry.
   void releaseQueueHoldForSession(String sessionId) {
@@ -456,7 +462,7 @@ class ToolBackgroundRegistry {
         toolName: task.toolName,
         runId: task.runId,
         generation: task.generation,
-        status: BackgroundToolTaskStatus.running,
+        status: task.status,
         movedAt: movedAt,
         deadlineAt: deadlineAt,
         processFingerprint: task.processFingerprint,
