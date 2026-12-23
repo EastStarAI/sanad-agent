@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -22,6 +23,9 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
   int disconnectCallCount = 0;
   List<McpServerConfig> mockServers = [];
   List<Tool>? mockTools;
+  Completer<void>? listGate;
+  Object? listError;
+  final List<FakeMcpClient> createdClients = [];
 
   @override
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {
@@ -35,7 +39,14 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
     Map<String, String>? resolvedEnvironment,
   }) async {
     connectCallCount++;
-    return (client: FakeMcpClient(config, tools: mockTools), error: null);
+    final client = FakeMcpClient(
+      config,
+      tools: mockTools,
+      listGate: listGate,
+      listError: listError,
+    );
+    createdClients.add(client);
+    return (client: client, error: null);
   }
 
   @override
@@ -48,12 +59,18 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
 }
 
 class FakeMcpClient {
-  FakeMcpClient(this.config, {this.tools});
+  FakeMcpClient(this.config, {this.tools, this.listGate, this.listError});
   final McpServerConfig config;
   final List<Tool>? tools;
+  final Completer<void>? listGate;
+  final Object? listError;
   bool isDisconnected = false;
 
   Future<List<Tool>> listTools() async {
+    final gate = listGate;
+    if (gate != null) await gate.future;
+    final error = listError;
+    if (error != null) throw error;
     final override = tools;
     if (override != null) return override;
     return [
@@ -432,6 +449,34 @@ void main() {
         ),
       );
       expect(controlled.connectCallCount, 0);
+    });
+
+    test('a revoked connector is not retried by its running listing',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.listGate = Completer<void>();
+      manager.listError = StateError('connection lost');
+
+      final listing = manager.listToolSpecs();
+      // The first connect is pending on its failing tool list.
+      await Future<void>.delayed(Duration.zero);
+      await manager.forgetServer('test-server');
+      manager.listGate!.complete();
+      final specs = await listing;
+
+      // No second connection and no new child process after revocation.
+      expect(specs, isEmpty);
+      expect(manager.connectCallCount, 1);
+      expect(manager.createdClients, hasLength(1));
+      expect(manager.createdClients.single.isDisconnected, isTrue);
+      expect(manager.cachedToolSpecsFor(config), isNull);
     });
 
     test('an inspection records its tools for a cache-only settings read', () async {

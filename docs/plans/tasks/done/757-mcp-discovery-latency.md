@@ -47,12 +47,13 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
   no authority over a session another workspace may be using; closing it
   forced that workspace to reconnect without invalidating its (shared) answer -
   the reconnect loop this task must avoid. Connection lifetime keeps its
-  existing owners: a changed configuration in `_getOrConnectClient`, a failed
-  listing, a cancelled execution, `forgetServer` on revocation and deletion,
-  and `dispose`. A connector disabled in settings is still unusable
-  immediately: `executeTool` refuses it before opening or reusing a session and
-  the listing only offers enabled connectors. The `disconnected` field stays in
-  the `discovery_mcp` marker (extend, do not rename) and reports `0`.
+  existing owners: the save that disables or removes a connector (it closes the
+  session at that moment), a changed configuration in `_getOrConnectClient`, a
+  failed listing, a cancelled execution, `forgetServer` on revocation and
+  deletion, and `dispose`. A listing running when its connector is revoked,
+  deleted, or fenced writes nothing back and is not retried. The `disconnected`
+  field stays in the `discovery_mcp` marker (extend, do not rename) and reports
+  `0`.
 - **D5 - Warm-up starts once at daemon readiness.** For the default scope and
   every registered workspace, enabled connectors are listed in the background:
   unawaited, never in front of startup, never opening a disabled connector,
@@ -63,7 +64,9 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
   the first turn's retry. A turn that arrives while warm-up runs joins its
   request (D2). Scopes are warmed one at a time so two workspaces with
   different configurations of one connector cannot close each other's
-  connection in the same pass; within a scope all connectors run at once.
+  connection in the same pass; within a scope all connectors run at once. One
+  pass attempts each connector name and configuration once, failed ones
+  included.
 - **Out of scope:** no new user-facing option, no new dependency, no change to
   the connection pool's name key (that is a larger ownership change), no
   change to the OAuth flow, and no rename of any existing trace stage or field.
@@ -96,7 +99,7 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
       request; a different configuration makes one.
 - [x] Concurrent misses for one connector make one request.
 - [x] Failure isolation: a failing connector never withdraws another's answer,
-      and its failure stays under its own configuration.
+      and its failure stays under its own configuration. (Round 2, card 381: a listing fenced by revocation, deletion, or a reconfiguration writes neither tools nor a failure back and is not retried.)
 - [x] Warm-up joins the first turn instead of starting a second request.
 - [x] Revocation empties every workspace and configuration of one connector.
 - [x] Update the existing tests that encode the old per-workspace cache, the
@@ -108,9 +111,9 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
 ### G2 - Implementation
 - [x] `McpToolSpecsListing`: shared configuration-keyed cache, in-flight
       coalescing, concurrent listing with ordered assembly, no connection
-      teardown, per-connector trace durations.
+      teardown, per-connector trace durations. (Round 2, card 381: a per-name fence checked before storing and before the retry connects; the save path closes a disabled or removed connector's session.)
 - [x] `McpToolSpecsListing.warmUp`: enabled connectors only, successes only,
-      never throws.
+      never throws. (Round 2, card 381: one pass attempts each name+configuration once, failed ones included.)
 - [x] `McpRuntimeManager`: expose `warmUpToolSpecs`, drop the unused
       `activeServerNames` seam, keep `record`/`forgetServer`/`cachedFor`.
 - [x] `agent/bin/daemon.dart`: start warm-up once after readiness, unawaited,
@@ -119,7 +122,7 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
 ### G3 - Documentation
 - [x] `agent/lib/capabilities/mcp/AGENTS.md`: cache identity and sharing,
       parallel listing, single-flight, warm-up, teardown ownership, trace
-      fields.
+      fields. (Round 2: fence, save-path teardown, per-pass dedupe, trace markers.)
 - [x] `docs/technical/mcp_server_configuration.md`: the same durable facts.
 - [x] `docs/qa_maintenance/agent_turn_startup_performance_qa.md`: stage order
       and the warm-up.
@@ -129,10 +132,12 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
 
 ### G4 - Verification and delivery
 - [x] `fvm dart analyze` in `agent/` is clean.
-- [x] Focused tests pass and report durations: listing suite 9/9 (parallel
+- [x] Focused tests pass and report durations: listing suite 15/15 (parallel
       case bounded by its 300 ms slowest connector inside the asserted
-      [280, 470) ms window versus a 500 ms sequential sum; delay-based sharing
-      cases add 50-54 ms each); 102 tests across the six touched files; 43
+      [280, 470) ms window versus a 500 ms sequential sum; sharing cases add
+      50-54 ms each; the controlled-clock trace test asserts configured index
+      order, per-connector ms 10.00/5.00, `shared`/`connection=reuse`, and the
+      `discovery_mcp` summary); 241 tests across the 16 affected files; 43
       guard tests; MCP suites re-run green after merging `main`.
 - [x] `sanad-dev test -- test/guards` for the changed packages.
 - [x] `ruby scripts/ci/check_plan_numbers.rb` and
@@ -161,9 +166,17 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
 - [x] Given a warm-up that fails, then no failure is cached, nothing is logged
       to the user, and the first turn still tries.
 - [x] Given revocation or deletion, then every workspace and configuration of
-      that connector loses its cached answer and its session.
+      that connector loses its cached answer and its session, and a listing
+      already running writes nothing back and is not retried.
 - [x] Given a connector enabled in one workspace and not in another, then
       listing the other workspace closes no live session.
+- [x] Given a connector disabled or removed through the save path, then its
+      live session is closed at that moment (Round 2, card 381).
+- [x] Given a warm-up pass over several scopes, then each connector
+      configuration is attempted once, failed ones included (Round 2).
+- [x] Given a discovery trace, then `mcp_server` lines keep the configured
+      `index` order with each connector's own duration and a `shared` marker,
+      and `discovery_mcp` reports `shared` and `disconnected` (Round 2).
 - [x] Existing behavior kept: fingerprint invalidation, `forgetServer` on
       revocation and deletion, `record()` from an inspection, `cachedFor` never
       connecting, and the existing trace stage names.

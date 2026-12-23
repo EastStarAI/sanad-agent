@@ -162,10 +162,21 @@ class McpRuntimeManager {
   Future<void> warmUpToolSpecs({
     Iterable<String?> workspacePaths = const [null],
   }) async {
+    // One pass: a connector already tried for a configuration is not paid for
+    // again by another scope, failed attempts included.
+    final attempted = <String>{};
     for (final workspacePath in workspacePaths) {
-      await _toolSpecsListing.warmUp(workspacePath: workspacePath);
+      await _toolSpecsListing.warmUp(
+        workspacePath: workspacePath,
+        attempted: attempted,
+      );
     }
   }
+
+  /// Fences a listing already running for [serverName] without dropping the
+  /// cached answers of its other configurations.
+  void fenceToolSpecs(String serverName) =>
+      _toolSpecsListing.fenceServer(serverName);
 
   /// The tools already discovered for [server], or `null` when unknown or the
   /// cached listing was recorded for a different configuration.
@@ -178,16 +189,23 @@ class McpRuntimeManager {
       _toolSpecsListing.cachedFor(server);
 
   Future<List<Tool>> _listServerTools(McpServerConfig server) async {
+    final name = server.name;
+    // The pool generation this attempt started from. A close owned by someone
+    // else (revocation, deletion, a replaced configuration) moves it, and then
+    // this attempt must not retry: a retry could open a new session or child
+    // process for a connector the user just removed.
+    final generation = _connectionGenerations[name] ?? 0;
     var client = await _getOrConnectClient(server);
     try {
       final toolsDynamic = await (client as dynamic).listTools();
       return (toolsDynamic as List).cast<Tool>().toList(growable: false);
     } catch (_) {
+      if ((_connectionGenerations[name] ?? 0) != generation) rethrow;
       // A pooled connection can go stale without its configuration changing,
       // for example when an OAuth access token expires in its headers. Close
       // it and make one fresh attempt before treating the connector as
       // unavailable, so its tools are not withdrawn by a rebuild.
-      await _closeConnection(server.name);
+      await _closeConnection(name);
       client = await _getOrConnectClient(server);
       final toolsDynamic = await (client as dynamic).listTools();
       return (toolsDynamic as List).cast<Tool>().toList(growable: false);

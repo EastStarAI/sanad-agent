@@ -306,12 +306,16 @@ and a failed connector's omission is cached for that connector alone. The cached
 by connector name and effective configuration, never by workspace: every workspace that resolves
 the same configuration is served from one answer, a different configuration is a separate entry,
 connectors that miss are listed concurrently with their specs assembled in configured order, and
-concurrent misses for one configuration share a single request. The listing closes no live
+concurrent misses for one configuration share a single request. A listing that is running when its
+connector is revoked, deleted, or fenced writes neither tools nor a failure back and is not retried,
+so it cannot revive a removed session or its child process. The listing closes no live
 connection, because the pool is shared by connector name across workspaces: a connector disabled
-in one workspace is refused at execution, and its session ends on a configuration change, a failed
-listing, revocation or deletion, or daemon teardown. Once the daemon is ready, the same manager
+in one workspace is refused at execution, and the save that disables or removes it closes its
+session while a changed configuration fences the running listing and is replaced on the next
+connect. Once the daemon is ready, the same manager
 warms the listing for the default scope and each registered workspace in the background, one
-scope at a time; it opens only enabled connectors, starts no sign-in, shows no card, records only
+scope at a time; one pass attempts each connector configuration once, failed ones included, it
+opens only enabled connectors, starts no sign-in, shows no card, records only
 successful answers so a startup failure cannot suppress the first turn's retry, and stays silent
 on failure. The connector configuration
 stays: its client ID, endpoints, enablement, disabled tools, and tool selection survive, so the entry

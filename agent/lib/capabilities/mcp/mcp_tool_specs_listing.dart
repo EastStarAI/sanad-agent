@@ -65,6 +65,15 @@ final class McpToolSpecsListing {
   final Map<String, Map<String, Future<McpServerToolSpecsCacheEntry>>>
   _inFlight = {};
 
+  // Raised when a connector's answer is invalidated (revocation, deletion,
+  // teardown): a listing that was already running must not write its tools or
+  // its failure back afterwards, and must not touch the new session.
+  final Map<String, int> _fences = {};
+
+  int _fence(String nameKey) => _fences[nameKey] ?? 0;
+
+  void _raiseFence(String nameKey) => _fences[nameKey] = _fence(nameKey) + 1;
+
   Future<List<LocalToolSpec>> list({String? workspacePath}) async {
     final trace = TurnStageTrace.current;
     final watch = trace?.begin();
@@ -186,13 +195,17 @@ final class McpToolSpecsListing {
   /// failure at startup must not become the connector's cached answer and
   /// suppress the first turn's retry. A request already running is joined, so
   /// the first message after a restart finds the answer or waits on the same
-  /// request. Never throws.
-  Future<void> warmUp({String? workspacePath}) async {
+  /// request. [attempted] is one warm-up pass's set of name+configuration keys:
+  /// a scope never pays twice for a connector another scope already tried in
+  /// the same pass, failed ones included. Never throws.
+  Future<void> warmUp({String? workspacePath, Set<String>? attempted}) async {
     try {
       final servers = await listServers(workspacePath);
       await Future.wait([
         for (final server in servers)
-          if (server.enabled && _cachedEntry(server) == null)
+          if (server.enabled &&
+              _cachedEntry(server) == null &&
+              (attempted == null || attempted.add(_requestKey(server))))
             _listOnce(server, cacheFailure: false),
       ]);
     } catch (_) {
@@ -213,6 +226,7 @@ final class McpToolSpecsListing {
       server,
       fingerprint: fingerprint,
       cacheFailure: cacheFailure,
+      fence: _fence(nameKey),
     );
     (_inFlight[nameKey] ??= {})[fingerprint] = future;
     return future.whenComplete(() {
@@ -227,14 +241,19 @@ final class McpToolSpecsListing {
   ///
   /// A connector error is contained here: the failed session is closed, the
   /// failure is cached for this configuration only, and the entry is returned
-  /// instead of throwing, so a parallel sibling never fails with it.
+  /// instead of throwing, so a parallel sibling never fails with it. A listing
+  /// fenced by a revocation or deletion returns no tools and writes nothing.
   Future<McpServerToolSpecsCacheEntry> _listAndStore(
     McpServerConfig server, {
     required String fingerprint,
     required bool cacheFailure,
+    required int fence,
   }) async {
+    final nameKey = _nameKey(server.name);
+    bool stillCurrent() => _fence(nameKey) == fence;
     try {
       final tools = await listTools(server);
+      if (!stillCurrent()) return _withheldEntry(fingerprint);
       final entry = McpServerToolSpecsCacheEntry(
         fingerprint: fingerprint,
         specs: List<LocalToolSpec>.unmodifiable(
@@ -244,6 +263,10 @@ final class McpToolSpecsListing {
       _store(server.name, fingerprint, entry);
       return entry;
     } catch (_) {
+      // A connector revoked while its request ran owns no session to close and
+      // no failure to record: the revocation already closed it, and the next
+      // turn starts a real attempt instead of reading a stale failure.
+      if (!stillCurrent()) return _withheldEntry(fingerprint);
       // If query fails, mark the connection as dead, close it, and continue
       // to not block others.
       await closeConnection(server.name);
@@ -256,6 +279,16 @@ final class McpToolSpecsListing {
       return entry;
     }
   }
+
+  /// The answer of a listing whose connector was invalidated while it ran.
+  ///
+  /// It is reported as an error for this turn and never stored.
+  McpServerToolSpecsCacheEntry _withheldEntry(String fingerprint) =>
+      McpServerToolSpecsCacheEntry(
+        fingerprint: fingerprint,
+        specs: const [],
+        failed: true,
+      );
 
   void _store(
     String serverName,
@@ -327,22 +360,38 @@ final class McpToolSpecsListing {
     );
   }
 
+  /// Fences a listing already running for [serverName] without dropping the
+  /// cached answers.
+  ///
+  /// A connector whose configuration changed while a listing was in flight
+  /// keeps the answers recorded for its other configurations, but the running
+  /// one must not write its result back under the old configuration.
+  void fenceServer(String serverName) => _raiseFence(_nameKey(serverName));
+
   /// Drops the cached specs and the running request of one connector under
   /// every configuration.
   ///
   /// Revocation and deletion use this so the tools a connector contributed
   /// leave the model-facing catalog immediately in every workspace; every
-  /// other connector's cached offering stays intact.
+  /// other connector's cached offering stays intact. A listing already running
+  /// is fenced: it returns no tools and writes nothing back.
   void forgetServer(String serverName) {
     final key = _nameKey(serverName);
+    _raiseFence(key);
     _specsCache.remove(key);
     _inFlight.remove(key);
   }
 
   void clear() {
+    for (final nameKey in _inFlight.keys) {
+      _raiseFence(nameKey);
+    }
     _specsCache.clear();
     _inFlight.clear();
   }
+
+  String _requestKey(McpServerConfig server) =>
+      '${_nameKey(server.name)}\u0000${_fingerprint(server)}';
 
   String _nameKey(String serverName) => serverName.trim().toLowerCase();
 
