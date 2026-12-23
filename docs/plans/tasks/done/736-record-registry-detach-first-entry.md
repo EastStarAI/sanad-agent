@@ -101,8 +101,9 @@ the expected reason before implementing.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
-| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 72.2 | 22.3 | provider limit or slowness, seat wait, rework round, unclassified | 2 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 5.3m; seat wait 1.2m; rework round 11.2m; unclassified 4.6m |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 78.4 | 49.8 | provider limit or slowness, seat wait, rework round, unclassified | 3 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; route terminal-only; provider limit or slowness 5.6m; seat wait 1.2m; rework round 38.1m; unclassified 4.9m |
 | reviewer r1 [review-736-background-record] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 5.8 | 2.3 | seat wait | route terminal-only |
 | reviewer r1 [review-736-background-record-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-736-background-record-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.0 | 0.4 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0.1m |
 
-Estimate vs actual: time 180m vs 98.5m wall; lines 320 vs 2612; weight 5 vs -; review rounds 2
+Estimate vs actual: time 180m vs 133.3m wall; lines 320 vs 2922; weight 5 vs -; review rounds 3
