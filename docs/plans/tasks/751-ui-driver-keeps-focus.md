@@ -82,9 +82,9 @@ background driver run gives the front back to the application that had it.
   changed skill (it does not list `sanad-tester`).
 
 ### G6 — Verification
-- [ ] `sanad-dev test` focused suites for `scripts/sanad_dev` and `client`;
+- [x] `sanad-dev test` focused suites for `scripts/sanad_dev` and `client`;
   analyzers of both changed packages.
-- [ ] Landing checks: `test/guards` of every changed package, and from the root
+- [x] Landing checks: `test/guards` of every changed package, and from the root
   with `LC_ALL=en_US.UTF-8`: `ruby scripts/ci/check_plan_numbers.rb` and
   `ruby scripts/ci/check_done_gates.rb main`.
 
