@@ -130,7 +130,7 @@ void main() {
 
     setUp(() {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      adapter = FlutterLocalNotificationsAdapter();
+      adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.iOS);
     });
 
     tearDown(() {
@@ -178,7 +178,7 @@ void main() {
 
     setUp(() {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      adapter = FlutterLocalNotificationsAdapter();
+      adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.android);
     });
 
     tearDown(() {

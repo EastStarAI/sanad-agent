@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show TargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:logging/logging.dart';
@@ -48,10 +48,18 @@ import 'package:url_launcher/url_launcher.dart';
 ///   categories are registered here with the same action set the payload
 ///   contract defines.
 class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
-  FlutterLocalNotificationsAdapter({FlutterLocalNotificationsPlugin? plugin})
-      : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+  FlutterLocalNotificationsAdapter({
+    FlutterLocalNotificationsPlugin? plugin,
+    TargetPlatform? platform,
+  })  : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+        _platform = platform;
 
   final FlutterLocalNotificationsPlugin _plugin;
+  final TargetPlatform? _platform;
+
+  bool get _isAndroid => _platform == TargetPlatform.android || (_platform == null && AppPlatform.isAndroid);
+  bool get _isIOS => _platform == TargetPlatform.iOS || (_platform == null && AppPlatform.isIOS);
+  bool get _isMacOS => _platform == TargetPlatform.macOS || (_platform == null && AppPlatform.isMacOS);
 
   static final Logger _logger = Logger('notifications.platform');
 
@@ -315,7 +323,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   @override
   Future<NotificationPermissionStatus> checkPermission() async {
     if (!isSupported) return NotificationPermissionStatus.unsupported;
-    if (AppPlatform.isAndroid || AppPlatform.isIOS || AppPlatform.isMacOS) {
+    if (_isAndroid || _isIOS || _isMacOS) {
       // Settings and service startup both wait for this read, including fallback.
       return _checkNativePermission().timeout(
         const Duration(seconds: 5),
@@ -345,7 +353,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
     final authorization = await _readNativeAuthorization();
     if (authorization != null) return authorization;
     try {
-      if (AppPlatform.isAndroid) {
+      if (_isAndroid) {
         final implementation =
             _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
         if (implementation == null) return NotificationPermissionStatus.unsupported;
@@ -356,7 +364,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
             : NotificationPermissionStatus.denied;
       }
       final NotificationsEnabledOptions? options;
-      if (AppPlatform.isIOS) {
+      if (_isIOS) {
         final implementation =
             _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
         if (implementation == null) return NotificationPermissionStatus.unsupported;
@@ -402,7 +410,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   @override
   Future<NotificationPermissionStatus> requestPermission() async {
     if (!isSupported) return NotificationPermissionStatus.unsupported;
-    if (AppPlatform.isAndroid) {
+    if (_isAndroid) {
       final implementation =
           _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
       if (implementation == null) return NotificationPermissionStatus.unsupported;
@@ -419,7 +427,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
         return NotificationPermissionStatus.unavailable;
       }
     }
-    if (AppPlatform.isIOS) {
+    if (_isIOS) {
       final implementation =
           _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
       if (implementation == null) return NotificationPermissionStatus.unsupported;
@@ -437,7 +445,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
         return NotificationPermissionStatus.unavailable;
       }
     }
-    if (!AppPlatform.isMacOS) return checkPermission();
+    if (!_isMacOS) return checkPermission();
     final implementation =
         _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
     if (implementation == null) return NotificationPermissionStatus.unsupported;

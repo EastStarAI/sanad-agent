@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/notifications/application/notification_platform_readiness.dart';
 import 'package:sanad_client/features/notifications/application/web_push_subscription_service.dart';
@@ -51,15 +52,20 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
     // other device's choices change, and the relay only forwards an opaque
     // registration field.
     NotificationPreferencesPublisher? publishPreferences,
+    TargetPlatform? platform,
   })  : _store = store,
         _adapter = adapter,
         _webPush = webPush,
         _platformReadiness = platformReadiness,
         _publishPreferences = publishPreferences,
+        _platform = platform,
         super(
           NotificationSettingsState(
             platformSupported: adapter.isSupported,
             canOpenSystemSettings: adapter.canOpenSystemSettings,
+            nativeTracksUndecided: platform != null
+                ? (platform == TargetPlatform.macOS || platform == TargetPlatform.iOS)
+                : (AppPlatform.isMacOS || AppPlatform.isIOS),
             preferences: store.read(),
             permissionRequested: store.wasPermissionRequested,
             webPush: webPush?.settings ?? const WebPushSettings(),
@@ -80,6 +86,11 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
   final NotificationPlatformReadiness? _platformReadiness;
   StreamSubscription<WebPushSettings>? _webPushSubscription;
   final NotificationPreferencesPublisher? _publishPreferences;
+  final TargetPlatform? _platform;
+
+  bool get _isAndroid => _platform == TargetPlatform.android || (_platform == null && AppPlatform.isAndroid);
+  bool get _isIOS => _platform == TargetPlatform.iOS || (_platform == null && AppPlatform.isIOS);
+  bool get _isMobile => _platform != null ? (_isIOS || _isAndroid) : AppPlatform.isMobile;
 
   NotificationTestSender? _testSender;
 
@@ -192,7 +203,7 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
       status = NotificationPermissionStatus.unavailable;
     }
     await _store.markPermissionRequested();
-    if (AppPlatform.isAndroid && status == NotificationPermissionStatus.unknown) {
+    if (_isAndroid && status == NotificationPermissionStatus.unknown) {
       status = NotificationPermissionStatus.denied;
     }
     if (isClosed) return;
@@ -211,7 +222,7 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
     required bool isAuthenticated,
     required bool isForeground,
   }) async {
-    if (!(AppPlatform.isIOS || AppPlatform.isAndroid)) return;
+    if (!_isMobile) return;
     if (!isAuthenticated || !isForeground) return;
     if (state.loading || state.permissionRequested || state.requestingPermission) return;
     if (!_adapter.isSupported) return;
@@ -312,7 +323,7 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
       final status = await _adapter.checkPermission();
       // Android 13+ exposes no native distinction between never asked and
       // refused, so a recorded ask turns `unknown` back into `denied`.
-      if (AppPlatform.isAndroid &&
+      if (_isAndroid &&
           status == NotificationPermissionStatus.unknown &&
           _store.wasPermissionRequested) {
         return NotificationPermissionStatus.denied;

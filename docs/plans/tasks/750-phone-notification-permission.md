@@ -42,22 +42,22 @@ Report undecided notification permission honestly on iOS and Android 13+, and as
 - [x] Update `client/lib/features/notifications/AGENTS.md`, `docs/technical/mobile_push_delivery.md`, and `docs/plans/tasks/174c-mobile-push-delivery.md`.
 
 ### G4 — Verification and landing checks
-- [ ] Run focused notification tests with `sanad-dev test`, `fvm flutter analyze`, and `sanad-dev test -- test/guards` in `client/`.
-- [ ] Run `fvm flutter build ios --profile --no-codesign --dart-define-from-file=config/prod.json` once from `client/`.
-- [ ] Confirm latest local `main` is merged (re-run focused tests if updated), run `check_plan_numbers.rb` and `check_done_gates.rb main`, leave a clean worktree, and write `REPORT.md`.
+- [x] Run focused notification tests with `sanad-dev test`, `fvm flutter analyze`, and `sanad-dev test -- test/guards` in `client/`.
+- [x] Run `fvm flutter build ios --profile --no-codesign --dart-define-from-file=config/prod.json` once from `client/`.
+- [x] Confirm latest local `main` is merged (re-run focused tests if updated), run `check_plan_numbers.rb` and `check_done_gates.rb main`, leave a clean worktree, and write `REPORT.md`.
 
 ## Acceptance Criteria
 
-- [ ] On iOS, `.notDetermined` maps to `unknown` (Settings shows Enable), `.denied` maps to `denied` (Settings shows Open system settings), and `.authorized`/`.provisional`/`.ephemeral` map to `granted`; missing native answer falls back to the plugin.
-- [ ] On Android 13+, ungranted before first ask maps to `unknown` and after a recorded ask maps to `denied` across restarts; Android 12 and earlier stay unchanged.
-- [ ] On iOS and Android, Sanad asks once automatically through `NotificationSettingsCubit.requestPermission()` only after sign-in, while in the foreground, after initial load, and only when never asked; refusal, restart, and macOS/desktop/web never auto-ask.
-- [ ] `fvm flutter analyze`, focused tests, client guards, and the unsigned iOS profile build succeed.
+- [x] On iOS, `.notDetermined` maps to `unknown` (Settings shows Enable), `.denied` maps to `denied` (Settings shows Open system settings), and `.authorized`/`.provisional`/`.ephemeral` map to `granted`; missing native answer falls back to the plugin.
+- [x] On Android 13+, ungranted before first ask maps to `unknown` and after a recorded ask maps to `denied` across restarts; Android 12 and earlier stay unchanged.
+- [x] On iOS and Android, Sanad asks once automatically through `NotificationSettingsCubit.requestPermission()` only after sign-in, while in the foreground, after initial load, and only when never asked; refusal, restart, and macOS/desktop/web never auto-ask.
+- [x] `fvm flutter analyze`, focused tests, client guards, and the unsigned iOS profile build succeed.
 
 ## Definition of Done
 
-- [ ] All gates ticked and committed in order.
-- [ ] Analyzer, focused tests, client guards, iOS profile build, and plan/done-gate checks pass.
-- [ ] Clean worktree with no push and no PR; report written.
+- [x] All gates ticked and committed in order.
+- [x] Analyzer, focused tests, client guards, iOS profile build, and plan/done-gate checks pass.
+- [x] Clean worktree with no push and no PR; report written.
 
 ## Timing
 

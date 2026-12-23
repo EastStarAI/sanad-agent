@@ -35,6 +35,7 @@ class NotificationSettingsState extends Equatable {
     this.loading = true,
     this.platformSupported = false,
     this.canOpenSystemSettings = false,
+    this.nativeTracksUndecided,
     this.permission = NotificationPermissionStatus.unknown,
     this.permissionRequested = false,
     this.preferences = const NotificationPreferences(),
@@ -55,6 +56,10 @@ class NotificationSettingsState extends Equatable {
   /// Where it cannot, Settings explains the refusal instead of offering a button
   /// that would do nothing.
   final bool canOpenSystemSettings;
+
+  /// Whether the OS exposes an authoritative `notDetermined` status (macOS and
+  /// iOS). When `null`, falls back to the current [AppPlatform].
+  final bool? nativeTracksUndecided;
 
   final NotificationPermissionStatus permission;
 
@@ -93,7 +98,8 @@ class NotificationSettingsState extends Equatable {
   bool get needsPermissionRequest =>
       platformSupported &&
       permission == NotificationPermissionStatus.unknown &&
-      (AppPlatform.isMacOS || AppPlatform.isIOS || !permissionRequested);
+      ((nativeTracksUndecided ?? (AppPlatform.isMacOS || AppPlatform.isIOS)) ||
+          !permissionRequested);
 
   /// The ask was made and the OS refused; Settings explains it and offers the
   /// system pane instead of prompting again.
@@ -124,6 +130,7 @@ class NotificationSettingsState extends Equatable {
     bool? loading,
     bool? platformSupported,
     bool? canOpenSystemSettings,
+    bool? nativeTracksUndecided,
     NotificationPermissionStatus? permission,
     bool? permissionRequested,
     NotificationPreferences? preferences,
@@ -139,6 +146,7 @@ class NotificationSettingsState extends Equatable {
       loading: loading ?? this.loading,
       platformSupported: platformSupported ?? this.platformSupported,
       canOpenSystemSettings: canOpenSystemSettings ?? this.canOpenSystemSettings,
+      nativeTracksUndecided: nativeTracksUndecided ?? this.nativeTracksUndecided,
       permission: permission ?? this.permission,
       permissionRequested: permissionRequested ?? this.permissionRequested,
       preferences: preferences ?? this.preferences,
@@ -156,6 +164,7 @@ class NotificationSettingsState extends Equatable {
     loading,
     platformSupported,
     canOpenSystemSettings,
+    nativeTracksUndecided,
     permission,
     permissionRequested,
     preferences,
