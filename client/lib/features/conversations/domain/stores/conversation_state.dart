@@ -328,7 +328,11 @@ class ConversationState {
       event.sessionId != null &&
       _legacyReplayBarrierSessionIds.contains(event.sessionId) &&
       event.turnId == null &&
-      event.runId == null;
+      event.runId == null &&
+      // A background result is a task-scoped terminal entry with no run or
+      // turn id: it settles the moved row it names and reopens nothing of the
+      // superseded turn.
+      !(event.isBackgroundResult && event.backgroundTaskId != null);
 
   void _applyInternal(CanonicalEvent event) {
     if (event.isBackgroundResult) {
