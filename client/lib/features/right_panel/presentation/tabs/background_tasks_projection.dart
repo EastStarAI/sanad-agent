@@ -47,6 +47,34 @@ class BackgroundTaskEntry {
 
   /// Stable ordering key: when it moved, else when its result arrived.
   DateTime? get orderTime => movedAt ?? finishedAt;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is BackgroundTaskEntry &&
+        other.taskId == taskId &&
+        other.toolName == toolName &&
+        other.toolCallId == toolCallId &&
+        other.state == state &&
+        other.movedAt == movedAt &&
+        other.deadlineAt == deadlineAt &&
+        other.finishedAt == finishedAt &&
+        other.resultText == resultText &&
+        other.partialOutput == partialOutput;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    taskId,
+    toolName,
+    toolCallId,
+    state,
+    movedAt,
+    deadlineAt,
+    finishedAt,
+    resultText,
+    partialOutput,
+  );
 }
 
 /// The durable states of a task, as the two entries spell them.
@@ -90,7 +118,9 @@ List<BackgroundTaskEntry> projectBackgroundTasks(List<CanonicalEvent> events) {
       if (task.toolName.isEmpty) task.toolName = event.toolName ?? '';
       task.toolCallId ??= event.toolCallId;
       // The first entry is never rewritten; a terminal second entry wins.
-      if (task.finishedAt == null) task.stateToken = background.state;
+      if (task.finishedAt == null) {
+        task.state = backgroundTaskStateFromToken(background.state);
+      }
       final output = event.toolOutput;
       if (task.partialOutput == null && output is String && output.trim().isNotEmpty) {
         task.partialOutput = output;
@@ -101,7 +131,9 @@ List<BackgroundTaskEntry> projectBackgroundTasks(List<CanonicalEvent> events) {
     if (resultTaskId != null) {
       final task = accumulator(resultTaskId);
       task.finishedAt = event.timestamp;
-      task.stateToken = _backgroundResultStatus(event) ?? 'done';
+      task.state = backgroundTaskStateFromToken(
+        _backgroundResultStatus(event) ?? 'done',
+      );
       final text = event.text.trim();
       if (text.isNotEmpty) task.resultText = text;
     }
@@ -131,6 +163,46 @@ String? _backgroundResultTaskId(CanonicalEvent event) {
   return event.background?.taskId;
 }
 
+/// The value the Background tasks tab and its entry points watch.
+///
+/// It is value-equal: two states with the same tasks (and the same waiting
+/// calls) compare equal, so a streamed text delta rebuilds neither the tab nor
+/// its projection.
+@immutable
+class BackgroundTasksView {
+  final List<BackgroundTaskEntry> tasks;
+
+  const BackgroundTasksView(this.tasks);
+
+  static const BackgroundTasksView empty = BackgroundTasksView(
+    <BackgroundTaskEntry>[],
+  );
+
+  /// Projects only the background-relevant events: an unrelated delta costs
+  /// one metadata check per event and produces an equal view.
+  factory BackgroundTasksView.fromState(List<CanonicalEvent> events) {
+    return BackgroundTasksView(
+      projectBackgroundTasks([
+        for (final event in events)
+          if (_isBackgroundEvent(event)) event,
+      ]),
+    );
+  }
+
+  bool get isEmpty => tasks.isEmpty;
+
+  static bool _isBackgroundEvent(CanonicalEvent event) =>
+      event.metadata?['background'] is Map ||
+      event.metadata?['origin_kind']?.toString().trim() == 'background_result';
+
+  @override
+  bool operator ==(Object other) =>
+      other is BackgroundTasksView && listEquals(tasks, other.tasks);
+
+  @override
+  int get hashCode => Object.hashAll(tasks);
+}
+
 String? _backgroundResultStatus(CanonicalEvent event) {
   final status = event.metadata?['background_task_status']?.toString().trim();
   return status == null || status.isEmpty ? null : status;
@@ -142,7 +214,7 @@ class _TaskAccumulator {
   final String taskId;
   String toolName = '';
   String? toolCallId;
-  String? stateToken;
+  BackgroundTaskState state = BackgroundTaskState.unknown;
   DateTime? movedAt;
   DateTime? deadlineAt;
   DateTime? finishedAt;
@@ -153,7 +225,7 @@ class _TaskAccumulator {
     taskId: taskId,
     toolName: toolName,
     toolCallId: toolCallId,
-    state: backgroundTaskStateFromToken(stateToken),
+    state: state,
     movedAt: movedAt,
     deadlineAt: deadlineAt,
     finishedAt: finishedAt,

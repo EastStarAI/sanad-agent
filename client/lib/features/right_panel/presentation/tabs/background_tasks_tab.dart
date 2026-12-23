@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
-import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/format_utils.dart';
@@ -16,12 +15,14 @@ import 'background_tasks_projection.dart';
 /// data, starts no request of its own, and writes no terminal state: the list
 /// follows the entries the Client receives.
 class BackgroundTasksTab extends StatefulWidget {
-  final List<CanonicalEvent> events;
+  /// The value-equal projection it renders; a text delta produces an equal
+  /// view and never rebuilds this tab.
+  final BackgroundTasksView view;
 
   /// Cancels one task by the tool call id its row already targets.
   final ValueChanged<String>? onCancelTask;
 
-  const BackgroundTasksTab({super.key, required this.events, this.onCancelTask});
+  const BackgroundTasksTab({super.key, required this.view, this.onCancelTask});
 
   @override
   State<BackgroundTasksTab> createState() => _BackgroundTasksTabState();
@@ -33,7 +34,7 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final tasks = projectBackgroundTasks(widget.events);
+    final tasks = widget.view.tasks;
     if (tasks.isEmpty) {
       return Center(
         child: Padding(

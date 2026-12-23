@@ -4,6 +4,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -69,7 +70,7 @@ void main() {
       ..register(
         RightPanelTabKind.backgroundTasks,
         builder: (context, tab) => BackgroundTasksTab(
-          events: currentEvents,
+          view: BackgroundTasksView.fromState(currentEvents),
           onCancelTask: cancelled.add,
         ),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
