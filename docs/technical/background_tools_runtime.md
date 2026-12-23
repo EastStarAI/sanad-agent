@@ -90,6 +90,10 @@ card's tool call, the conversation scrolls to its trailing card and highlights
 it, and on the phone sheet the tab dismisses the sheet first. A row whose card
 the Client does not hold still expands its details instead.
 
+A tool row's x cancels only live work: it renders while the call runs or its
+background task still waits (running or awaiting the user), and never on a
+settled task even when the Background tasks entry icon remains.
+
 ## Stop
 
 Stop ends the session's interactive waits but not a call the background still

@@ -2,8 +2,8 @@
 title: "771: Keep a moved card answerable and reachable"
 description: "Fix the live card defects from rows A7/A10/A11/A14: a card owned by a live background task survives every implicit clear, the Background tasks row opens it (phone: sheet first), and the tool-row x disappears once its task settles."
 status: in-progress
-current_gate: G3
-remaining_estimate: "2 gates of 4"
+current_gate: G4
+remaining_estimate: "1 gate of 4"
 base_branch: plan/252-background-tools
 merge_into: plan/252-background-tools
 size_class: M
@@ -90,8 +90,8 @@ defects 1 and 3.
 
 ### G3 - The x follows the task
 
-- [ ] A red widget test proves the x is gone on a settled task while the panel entry is reachable.
-- [ ] The row x renders only while the call or its task runs; the panel entry keeps its own icon.
+- [x] A red widget test proves the x is gone on a settled task while the panel entry is reachable.
+- [x] The row x renders only while the call or its task runs; the panel entry keeps its own icon.
 
 ### G4 - Verification and delivery
 

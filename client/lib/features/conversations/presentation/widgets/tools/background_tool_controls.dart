@@ -158,24 +158,25 @@ class BackgroundToolControls extends StatelessWidget {
               ),
             ),
           ),
-        Semantics(
-          button: true,
-          label: localizations.cancelToolCall,
-          child: IconButton(
-            key: Key('tool_cancel_call_$toolCallId'),
-            tooltip: localizations.cancelToolCall,
-            style: ConversationActionStyle.buttonStyle,
-            visualDensity: VisualDensity.compact,
-            constraints: ConversationActionStyle.constraints,
-            padding: EdgeInsets.zero,
-            onPressed: () => scope.onCancelToolCall(toolCallId),
-            icon: Icon(
-              Icons.close_rounded,
-              size: ConversationActionStyle.iconSize,
-              color: ConversationActionStyle.iconColor(context),
+        if (isRunning || taskRunning)
+          Semantics(
+            button: true,
+            label: localizations.cancelToolCall,
+            child: IconButton(
+              key: Key('tool_cancel_call_$toolCallId'),
+              tooltip: localizations.cancelToolCall,
+              style: ConversationActionStyle.buttonStyle,
+              visualDensity: VisualDensity.compact,
+              constraints: ConversationActionStyle.constraints,
+              padding: EdgeInsets.zero,
+              onPressed: () => scope.onCancelToolCall(toolCallId),
+              icon: Icon(
+                Icons.close_rounded,
+                size: ConversationActionStyle.iconSize,
+                color: ConversationActionStyle.iconColor(context),
+              ),
             ),
           ),
-        ),
       ],
     );
   }

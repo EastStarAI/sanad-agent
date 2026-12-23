@@ -12,6 +12,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/event_t
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/format_utils.dart';
@@ -180,15 +181,20 @@ void main() {
     Set<String> tools = const {'shell_execute'},
     void Function(String)? onSend,
     void Function(String)? onCancel,
+    VoidCallback? openBackgroundTasks,
   }) => MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(
-      body: BackgroundToolControlsScope(
-        backgroundCapableTools: tools,
-        onSendToBackground: (id) async => onSend?.call(id),
-        onCancelToolCall: (id) async => onCancel?.call(id),
-        child: EventTile(event: event),
+      body: RightPanelOpenIntent(
+        openFile: (_) {},
+        openBackgroundTasks: openBackgroundTasks,
+        child: BackgroundToolControlsScope(
+          backgroundCapableTools: tools,
+          onSendToBackground: (id) async => onSend?.call(id),
+          onCancelToolCall: (id) async => onCancel?.call(id),
+          child: EventTile(event: event),
+        ),
       ),
     ),
   );
@@ -287,6 +293,37 @@ void main() {
 
     expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
     expect(find.byKey(const Key('tool_cancel_call_call-1')), findsOneWidget);
+  });
+
+  testWidgets('a settled task keeps the panel entry but drops the x', (tester) async {
+    var opened = 0;
+    final event = CanonicalEvent(
+      id: 'tool-background-1',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      text: '',
+      timestamp: DateTime(2026, 1, 1, 12),
+      toolCallId: 'call-1',
+      metadata: {
+        'background': {
+          'state': 'done',
+          'task_id': 'task-1',
+          'moved_at': '2026-01-01T12:00:30.000Z',
+        },
+      },
+      tool: {
+        'name': 'shell_execute',
+        'input': {'command': 'sleep 10'},
+        'output': 'done',
+      },
+    );
+
+    await tester.pumpWidget(host(event, openBackgroundTasks: () => opened++));
+
+    await tester.tap(find.byKey(const Key('tool_open_background_tasks_call-1')));
+    expect(opened, 1);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
   });
 
   testWidgets('background row shows chip, task id, and moved time in English and Arabic RTL', (tester) async {
