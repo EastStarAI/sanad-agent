@@ -72,16 +72,16 @@ the expected reason before implementing.
 - [x] **Commit:** `feat(252ab): add the background tool task record`.
 
 ### G2 - Registry and task scope
-- [ ] **Red:** a task can be registered, moved, completed and cancelled; its scope cancel runs the registered cleanup; releasing the handle skips it; the session busy set contains the task while it runs.
-- [ ] **Implement:** `ToolBackgroundRegistry` and `BackgroundToolTask`.
-- [ ] **Green:** the registry test file.
-- [ ] **Commit:** `feat(252ab): own background tool tasks in a registry`.
+- [x] **Red:** a task can be registered, moved, completed and cancelled; its scope cancel runs the registered cleanup; releasing the handle skips it; the session busy set contains the task while it runs.
+- [x] **Implement:** `ToolBackgroundRegistry` and `BackgroundToolTask`.
+- [x] **Green:** the registry test file.
+- [x] **Commit:** `feat(252ab): own background tool tasks in a registry`.
 
 ### G3 - Detach and continue
-- [ ] **Red:** a shell call moved at T1 keeps its process alive, the runner's next request contains the first entry, the turn can end while the task runs, and a foreground call is byte-identical to today.
-- [ ] **Implement:** the detach in the coordinator, the task-scope hand-off in the backend, the runner continuation.
-- [ ] **Green:** the coordinator and backend test files plus the runner continuation test.
-- [ ] **Commit:** `feat(252ab): detach a backgrounded tool and continue the turn`.
+- [x] **Red:** a shell call moved at T1 keeps its process alive, the runner's next request contains the first entry, the turn can end while the task runs, and a foreground call is byte-identical to today.
+- [x] **Implement:** the detach in the coordinator, the task-scope hand-off in the backend, the runner continuation.
+- [x] **Green:** the coordinator and backend test files plus the runner continuation test.
+- [x] **Commit:** `feat(252ab): detach a backgrounded tool and continue the turn`.
 
 ### G4 - Event metadata
 - [ ] **Red:** the tool call event carries the `background` block, and an old parser ignores it.

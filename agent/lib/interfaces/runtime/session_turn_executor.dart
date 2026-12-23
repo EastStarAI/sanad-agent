@@ -410,6 +410,7 @@ class SessionTurnExecutor {
         DateTime? terminalAt,
         int? runtimeMs,
         String? errorCode,
+        Map<String, dynamic>? background,
       }) async {
         await _events.emitToolEvent(
           owner: owner,
@@ -426,6 +427,7 @@ class SessionTurnExecutor {
           terminalAt: terminalAt,
           runtimeMs: runtimeMs,
           errorCode: errorCode,
+          background: background,
           onResetFullContent: fullContent.clear,
         );
         startTitleOnce();

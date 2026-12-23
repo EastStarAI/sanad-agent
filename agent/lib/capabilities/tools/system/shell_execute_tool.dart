@@ -48,6 +48,9 @@ class ShellExecuteTool extends SpecBackedTool {
   bool get isCooperativelyCancellable => true;
 
   @override
+  bool get backgroundCapable => true;
+
+  @override
   LocalToolSpec get toolSpec => const LocalToolSpec(
     name: 'shell_execute',
     displayName: 'Shell Execute',

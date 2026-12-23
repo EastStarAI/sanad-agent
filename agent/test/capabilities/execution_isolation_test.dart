@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,7 @@ import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/host_capability_discovery_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/shell_execute_tool.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:test/test.dart';
 
 import '../support/memory_workspace_policy_store.dart';
@@ -316,6 +318,68 @@ void main() {
       final payload = jsonDecode(result.displayText) as Map<String, dynamic>;
       expect(payload['output'], ProtectedExecutionBackend.unavailableMessage);
     });
+
+    test(
+      'process cleanup follows the context scope, never the run scope',
+      () async {
+        final runScope = RunCancellationScope(
+          sessionId: 's1',
+          runId: 'run-1',
+          workItemId: null,
+          generation: 1,
+        );
+        final taskScope = RunCancellationScope(
+          sessionId: 's1',
+          runId: 'run-1',
+          workItemId: null,
+          generation: 1,
+        );
+        final started = Completer<void>();
+        final context = ToolContext(
+          sessionId: 's1',
+          metadata: {
+            'workspace': {'id': workspace.path, 'path': workspace.path},
+          },
+          toolCallId: 'call-1',
+          runId: 'run-1',
+          generation: 1,
+          cancellationScope: taskScope,
+          onExecutionProgress: (_) {
+            if (!started.isCompleted) started.complete();
+          },
+        );
+        final execution = shell().executeResult({
+          'command': Platform.isWindows
+              ? 'ping -n 5 127.0.0.1 > nul'
+              : 'sleep 5',
+          'description': 'long command',
+        }, context: context);
+        final settled = Completer<ToolExecutionResult>();
+        unawaited(
+          execution.then((result) {
+            if (!settled.isCompleted) settled.complete(result);
+          }),
+        );
+        await started.future.timeout(const Duration(seconds: 10));
+
+        // Stop owns the run scope; the process is registered on the task scope.
+        await runScope.cancel();
+        await Future.any([
+          settled.future,
+          Future<void>.delayed(const Duration(milliseconds: 200)),
+        ]);
+        expect(
+          settled.isCompleted,
+          isFalse,
+          reason: 'the run scope no longer owns the process',
+        );
+
+        await taskScope.cancel();
+        final result = await execution.timeout(const Duration(seconds: 5));
+        expect(result.isError, isTrue);
+        expect(result.displayText, contains('Command cancelled by user.'));
+      },
+    );
   });
 
   group('HostCapabilityDiscoveryTool', () {

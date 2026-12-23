@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:logging/logging.dart';
 import '../../core/models/message.dart';
@@ -15,6 +16,7 @@ import '../../plugins/plugin_manager.dart';
 import 'continuation_checkpoint_coordinator.dart';
 import 'deferred_tool_result.dart';
 import 'run_cancellation_scope.dart';
+import 'tool_background_registry.dart';
 import 'tool_output_guard.dart';
 import 'tool_terminal_record.dart';
 
@@ -32,6 +34,9 @@ typedef ToolEventCallback =
       int? runtimeMs,
       // Typed outcome wire value (for example `permission_denied`).
       String? errorCode,
+      // Additive background state of a call that moved out of the turn. An
+      // older consumer ignores the unknown key.
+      Map<String, dynamic>? background,
     });
 
 /// Executes tool-call batches (sequential or parallel), persists per-tool
@@ -366,6 +371,7 @@ class ToolExecutionCoordinator {
     ToolCall toolCall, {
     ToolExecutionCallbacks? callbacks,
     RunCancellationScope? cancellationScope,
+    void Function(Map<String, dynamic> progress)? onExecutionProgress,
   }) {
     return ToolContext(
       sessionId: sessionId,
@@ -374,12 +380,21 @@ class ToolExecutionCoordinator {
       runId: cancellationScope?.runId,
       generation: cancellationScope?.generation,
       cancellationScope: cancellationScope,
-      onExecutionProgress: (progress) => checkpointCoordinator
-          .saveExecutingToolProgress(toolCall.id, progress),
+      onExecutionProgress:
+          onExecutionProgress ??
+          (progress) => checkpointCoordinator.saveExecutingToolProgress(
+            toolCall.id,
+            progress,
+          ),
       imageSupport:
           callbacks?.currentImageSupport() ?? RouteImageSupport.unknown,
     );
   }
+
+  ToolBackgroundRegistry? get _backgroundRegistry =>
+      getIt.isRegistered<ToolBackgroundRegistry>()
+      ? getIt<ToolBackgroundRegistry>()
+      : null;
 
   bool _canPublishToolEvents(RunCancellationScope? cancellationScope) =>
       cancellationScope?.isPublicationOpen ?? true;
@@ -489,6 +504,7 @@ class ToolExecutionCoordinator {
         emitStartEvent: false,
         appendToHistory: false,
         startedAtOverride: startedAt,
+        allowBackgroundMove: true,
       );
       var terminalAt = DateTime.now().toUtc();
       var runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
@@ -759,6 +775,7 @@ class ToolExecutionCoordinator {
       forcedIsError: forcedIsError,
       forcedErrorCode: forcedErrorCode,
       appendToHistory: true,
+      allowBackgroundMove: true,
     );
     return execution.result.displayText;
   }
@@ -774,6 +791,7 @@ class ToolExecutionCoordinator {
     ToolResultErrorCode? forcedErrorCode,
     required bool appendToHistory,
     DateTime? startedAtOverride,
+    bool allowBackgroundMove = false,
   }) async {
     final argumentsString = _eventInputFor(toolCall);
     final startedAt = startedAtOverride ?? DateTime.now().toUtc();
@@ -801,6 +819,7 @@ class ToolExecutionCoordinator {
     }
 
     ToolExecutionResult typedResult;
+    BackgroundToolTask? movedTask;
     if (forcedOutput != null) {
       typedResult = ToolExecutionResult.text(
         forcedOutput,
@@ -819,17 +838,22 @@ class ToolExecutionCoordinator {
         );
       } else {
         try {
-          typedResult = _applyLateResultIsolation(
-            toolCall.id,
-            await resolution.tool.executeResult(
+          final execution = await _executeWithOptionalBackground(
+            toolCall,
+            callbacks: callbacks,
+            cancellationScope: cancellationScope,
+            allowBackgroundMove:
+                allowBackgroundMove && resolution.tool.backgroundCapable,
+            run: (context) => resolution.tool.executeResult(
               resolution.arguments,
-              context: _toolContextFor(
-                toolCall,
-                callbacks: callbacks,
-                cancellationScope: cancellationScope,
-              ),
+              context: context,
             ),
           );
+          typedResult = _applyLateResultIsolation(
+            toolCall.id,
+            execution.result,
+          );
+          movedTask = execution.moved;
         } catch (e) {
           typedResult = ToolExecutionResult.text(
             'Error executing tool: $e',
@@ -847,6 +871,40 @@ class ToolExecutionCoordinator {
       return (result: typedResult);
     }
 
+    // A moved call owns its real outcome: the task keeps the process alive and
+    // this turn only records the first entry, so the model continues.
+    final moved = movedTask;
+    if (moved != null) {
+      if (onToolEvent != null) {
+        await _maybeEmitToolEvent(
+          cancellationScope,
+          emit: () => onToolEvent(
+            toolName: toolCall.name,
+            output: result,
+            isError: false,
+            isStart: false,
+            toolRunId: toolCall.id,
+            startedAt: startedAt,
+            terminalAt: terminalAt,
+            runtimeMs: runtimeMs,
+            background: moved.toEventBlock(),
+          ),
+        );
+      }
+      if (appendToHistory) {
+        await _appendToolMessage(
+          callbacks,
+          checkpointCoordinator,
+          toolCall,
+          typedResult,
+          startedAt: startedAt,
+          terminalAt: terminalAt,
+          runtimeMs: runtimeMs,
+        );
+        callbacks.saveHistory();
+      }
+      return (result: typedResult);
+    }
     final isDeferredResult =
         DeferredToolResultDescriptor.tryParseToolResult(
           result,
@@ -903,6 +961,96 @@ class ToolExecutionCoordinator {
       );
     }
     return (result: typedResult);
+  }
+
+  /// Runs one call that may move to the background.
+  ///
+  /// The call gets its own [BackgroundToolTask] scope from the start, so the
+  /// execution backend registers its process cleanup there. A registration on
+  /// the run scope cancels that task while it is still foreground and is
+  /// released when the task moves: Stop then cancels the turn without touching
+  /// the process. Returns the call's result and, when it moved, the live task;
+  /// on a move the result is the first entry and the still-running future
+  /// belongs to [ToolBackgroundRegistry].
+  Future<({ToolExecutionResult result, BackgroundToolTask? moved})>
+  _executeWithOptionalBackground(
+    ToolCall toolCall, {
+    required ToolExecutionCallbacks callbacks,
+    required RunCancellationScope? cancellationScope,
+    required bool allowBackgroundMove,
+    required Future<ToolExecutionResult> Function(ToolContext context) run,
+  }) async {
+    final registry = _backgroundRegistry;
+    final runScope = cancellationScope;
+    if (!allowBackgroundMove || registry == null || runScope == null) {
+      return (
+        result: await run(
+          _toolContextFor(
+            toolCall,
+            callbacks: callbacks,
+            cancellationScope: cancellationScope,
+          ),
+        ),
+        moved: null,
+      );
+    }
+
+    final task = registry.register(
+      sessionId: sessionId,
+      toolCall: toolCall,
+      runId: runScope.runId,
+      generation: runScope.generation,
+      workItemId: runScope.workItemId,
+    );
+    final runHandle = runScope.register(
+      'background_task:${task.taskId}',
+      () => task.cancellationScope.cancel(
+        reason: runScope.reason ?? RunCancellationReason.userStop,
+      ),
+    );
+    final toolFuture = run(
+      _toolContextFor(
+        toolCall,
+        callbacks: callbacks,
+        cancellationScope: task.cancellationScope,
+        onExecutionProgress: (progress) {
+          task.lastProgress = progress;
+          // After the move the call is no longer executing in this turn, so
+          // its progress must never rewrite the turn's checkpoint.
+          if (task.isMoved) return;
+          checkpointCoordinator.saveExecutingToolProgress(toolCall.id, progress);
+        },
+      ),
+    );
+
+    final moveGate = Completer<void>();
+    final timer = Timer(registry.moveAfter, () {
+      if (!moveGate.isCompleted) moveGate.complete();
+    });
+    Object? winner;
+    try {
+      winner = await Future.any<Object?>([
+        toolFuture,
+        moveGate.future.then((_) => const _MovedByTimer()),
+      ]);
+    } catch (_) {
+      runHandle.release();
+      registry.release(task);
+      rethrow;
+    } finally {
+      timer.cancel();
+    }
+    if (winner is _MovedByTimer) {
+      registry.move(task, future: toolFuture);
+      runHandle.release();
+      return (
+        result: ToolExecutionResult.text(task.firstEntryText()),
+        moved: task,
+      );
+    }
+    runHandle.release();
+    registry.release(task);
+    return (result: winner as ToolExecutionResult, moved: null);
   }
 
   static ToolExecutionResult _guardTypedResult(
@@ -1050,4 +1198,9 @@ abstract class ToolExecutionCallbacks {
 
   /// Returns the frozen image input support capability of the active turn.
   RouteImageSupport currentImageSupport() => RouteImageSupport.unknown;
+}
+
+/// Marker that wins the move race when the timer, not the call, completes.
+class _MovedByTimer {
+  const _MovedByTimer();
 }

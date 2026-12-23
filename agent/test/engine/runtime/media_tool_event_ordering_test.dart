@@ -224,6 +224,7 @@ void main() {
               DateTime? terminalAt,
               int? runtimeMs,
               String? errorCode,
+              Map<String, dynamic>? background,
             }) async {
               observations.add((
                 toolName: toolName,
@@ -345,6 +346,7 @@ void main() {
               DateTime? terminalAt,
               int? runtimeMs,
               String? errorCode,
+              Map<String, dynamic>? background,
             }) async {
               observations.add((
                 toolName: toolName,
@@ -394,6 +396,7 @@ void main() {
             DateTime? terminalAt,
             int? runtimeMs,
             String? errorCode,
+            Map<String, dynamic>? background,
           }) async {
             if (!isStart) codes.add(errorCode);
           },
@@ -427,6 +430,7 @@ void main() {
             DateTime? terminalAt,
             int? runtimeMs,
             String? errorCode,
+            Map<String, dynamic>? background,
           }) async {
             if (!isStart) codes.add(errorCode);
           },

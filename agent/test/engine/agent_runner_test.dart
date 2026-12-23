@@ -15,6 +15,7 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/llm_provider_state.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/rate_limited_llm_adapter.dart';
@@ -38,6 +39,8 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dar
 import 'package:sanad_agent/core/provider_runtime/session_queue_provider_override.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -189,6 +192,29 @@ class MockTool extends BaseTool with _TypedTextTestTool {
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async => 'tool result';
+}
+
+/// A background-capable tool whose call stays pending until its gate completes.
+class _BackgroundGateTool extends BaseTool with _TypedTextTestTool {
+  _BackgroundGateTool(this._gate);
+
+  final Future<ToolExecutionResult> _gate;
+
+  @override
+  ToolSchema get schema =>
+      ToolSchema(name: 'background_gate_tool', description: 'slow', parameters: {});
+
+  @override
+  bool get backgroundCapable => true;
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
+    final result = await _gate;
+    return result.displayText;
+  }
 }
 
 class StructuredErrorTool extends BaseTool {
@@ -1227,6 +1253,7 @@ void main() {
                 terminalAt,
                 runtimeMs,
                 errorCode,
+                background,
               }) async {
                 if (isStart) {
                   inputs.add(input ?? '');
@@ -1289,6 +1316,7 @@ void main() {
                     terminalAt,
                     runtimeMs,
                     errorCode,
+                    background,
                   }) async {
                     if (!isStart) {
                       descriptor = media;
@@ -1403,6 +1431,7 @@ void main() {
                     terminalAt,
                     runtimeMs,
                     errorCode,
+                    background,
                   }) async {
                     if (!isStart && !drainStarted.isCompleted) {
                       runner.beginControlledRestartDrain();
@@ -2528,6 +2557,88 @@ void main() {
       expect(runner.history[2].content, 'tool result');
     });
 
+    test('a moved tool call returns its first entry and continues the turn',
+        () async {
+      final gate = Completer<ToolExecutionResult>();
+      registry.registerTool(_BackgroundGateTool(gate.future));
+      final runtime = PersistedRuntimeStateRepository.fromState(stateDb);
+      GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(runtime);
+      final background = ToolBackgroundRegistry(
+        repository: runtime.backgroundTasks,
+        moveAfter: const Duration(milliseconds: 30),
+      );
+      GetIt.I.registerSingleton<ToolBackgroundRegistry>(background);
+      final adapter = MockAdapter([
+        AgentResponse(
+          isToolCall: true,
+          message: Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(
+                id: 'bg-call-1',
+                name: 'background_gate_tool',
+                arguments: const {},
+              ),
+            ],
+          ),
+        ),
+        AgentResponse(
+          message: Message(
+            role: MessageRole.assistant,
+            content: 'continued after move',
+          ),
+        ),
+      ]);
+      final runner = AgentRunner(adapter, registry, sessionManager);
+      // The turn executor attaches the run scope in production; the detach
+      // hand-off needs it to bridge run cancellation into the task scope.
+      runner.attachCancellationScope(
+        RunCancellationScope(
+          sessionId: runner.sessionId,
+          runId: 'bg-run',
+          workItemId: null,
+          generation: 1,
+        ),
+      );
+
+      final response = await runner.sendMessage('run the slow tool');
+
+      // The turn ended while the tool still runs: the model continued with the
+      // first entry instead of waiting for the call.
+      expect(response.content, 'continued after move');
+      final firstEntry = runner.history.firstWhere(
+        (message) => message.role == MessageRole.tool,
+      );
+      expect(
+        firstEntry.content,
+        contains('Still running in the background as task '),
+      );
+      expect(
+        adapter.histories[1].any(
+          (message) =>
+              message.role == MessageRole.tool &&
+              (message.content ?? '').contains(
+                'Still running in the background',
+              ),
+        ),
+        isTrue,
+        reason: 'the next provider request carries the first entry',
+      );
+      final record = runtime.backgroundTasks
+          .findTasksForSession(runner.sessionId)
+          .single;
+      expect(record.status, BackgroundToolTaskStatus.running);
+      expect(background.hasRunningTasksFor(runner.sessionId), isTrue);
+
+      gate.complete(ToolExecutionResult.text('real late result'));
+      await background.task(record.taskId)!.settled.future;
+      expect(
+        runtime.backgroundTasks.findTask(record.taskId)!.status,
+        BackgroundToolTaskStatus.done,
+      );
+      expect(background.hasRunningTasksFor(runner.sessionId), isFalse);
+    });
+
     test(
       'propagates structured tool errors to events and message metadata',
       () async {
@@ -2565,6 +2676,7 @@ void main() {
                   terminalAt,
                   runtimeMs,
                   errorCode,
+                  background,
                 }) async {
                   events.add({
                     'tool_name': toolName,
