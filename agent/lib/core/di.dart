@@ -75,6 +75,7 @@ import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/compaction_lifecycle_relay.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
@@ -189,6 +190,25 @@ void setupDI() {
       attachmentStore: getIt<AttachmentStore>(),
     ),
   );
+  // The second entry of a finished background task: one delivery service in
+  // the session decision chain, shared by the running-turn append and the
+  // idle wake.
+  getIt.registerLazySingleton<BackgroundResultDeliveryService>(
+    () => BackgroundResultDeliveryService(
+      repository: () => getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      serializeOperation:
+          getIt<SessionRunOrchestrator>().stopCoordinator.serializeSessionOperation,
+      runnerFor: (sessionId) => getIt<AgentRunner>(param1: sessionId),
+      activeRunnerFor: getIt<SessionRunOrchestrator>().activeRunnerFor,
+      isSessionBusy: getIt<SessionRunOrchestrator>().isSessionBusy,
+      isCompacting: getIt<SessionRunOrchestrator>().isSessionCompacting,
+      hasQueued: getIt<SessionRunOrchestrator>().hasQueuedEvents,
+      drainQueue: getIt<SessionRunOrchestrator>().drainNextQueuedEvent,
+      startWake: getIt<SessionRunOrchestrator>().startBackgroundWake,
+      retryAfterCompaction:
+          getIt<SessionRunOrchestrator>().retryAfterCompaction,
+    ),
+  );
   // One background task owner per daemon. It holds the session in the
   // orchestrator's existing busy projection while a moved tool runs, so a
   // queued send, the snapshot and Stop all see the same state.
@@ -196,6 +216,7 @@ void setupDI() {
     () => ToolBackgroundRegistry(
       repository: getIt<PersistedRuntimeStateRepository>().backgroundTasks,
       busySessions: getIt<SessionRunOrchestrator>().busySessions,
+      delivery: getIt<BackgroundResultDeliveryService>(),
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(

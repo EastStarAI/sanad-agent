@@ -1,0 +1,322 @@
+import 'dart:async';
+
+import 'package:logging/logging.dart';
+import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+
+/// Runs [action] inside the session's one decision chain.
+typedef SessionOperationSerializer =
+    Future<T> Function<T>(String sessionId, Future<T> Function() action);
+
+/// The second entry of a background tool call.
+///
+/// It writes one machine-origin history message per finished task, inside the
+/// per-session decision chain, and only then moves the durable record to
+/// `delivered`. The identity is deterministic (`background:<taskId>`), so a
+/// crash between the append and the record update replays into the same row.
+///
+/// Two paths, one entry each:
+/// - a running turn gets the entry appended to its live history at the safe
+///   point the chain protects;
+/// - an idle session gets its history appended and is then woken: the queued
+///   head is drained into the same request, or a continuation turn runs when
+///   nothing is queued.
+class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
+  final BackgroundToolTaskRepository Function() _repository;
+  final SessionOperationSerializer _serialize;
+  final MachineEntryAppender Function(String sessionId) _runnerFor;
+  final MachineEntryTurnQueue? Function(String sessionId) _activeRunnerFor;
+  final bool Function(String sessionId) _isSessionBusy;
+  final bool Function(String sessionId) _isCompacting;
+  final bool Function(String sessionId) _hasQueued;
+  final void Function(String sessionId) _drainQueue;
+  final Future<void> Function(String sessionId, String wakeId) _startWake;
+  final void Function(String sessionId, void Function() retry)
+  _retryAfterCompaction;
+  final Logger _logger = Logger('BackgroundResultDelivery');
+
+  final Map<String, List<_PendingResult>> _pending = {};
+  final Set<String> _scheduled = {};
+  final Map<String, Future<void>> _inFlight = {};
+
+  BackgroundResultDeliveryService({
+    required BackgroundToolTaskRepository Function() repository,
+    required SessionOperationSerializer serializeOperation,
+    required MachineEntryAppender Function(String sessionId) runnerFor,
+    required MachineEntryTurnQueue? Function(String sessionId) activeRunnerFor,
+    required bool Function(String sessionId) isSessionBusy,
+    required bool Function(String sessionId) isCompacting,
+    required bool Function(String sessionId) hasQueued,
+    required void Function(String sessionId) drainQueue,
+    required Future<void> Function(String sessionId, String wakeId) startWake,
+    required void Function(String sessionId, void Function() retry)
+    retryAfterCompaction,
+  }) : _repository = repository,
+       _serialize = serializeOperation,
+       _runnerFor = runnerFor,
+       _activeRunnerFor = activeRunnerFor,
+       _isSessionBusy = isSessionBusy,
+       _isCompacting = isCompacting,
+       _hasQueued = hasQueued,
+       _drainQueue = drainQueue,
+       _startWake = startWake,
+       _retryAfterCompaction = retryAfterCompaction;
+
+  @override
+  void onTaskSettled(
+    BackgroundToolTask task,
+    ToolExecutionResult result,
+    BackgroundToolTaskStatus status,
+  ) {
+    // An interactive task is not delivered at the answer: it waits for the
+    // call's real outcome, which arrives as its own terminal settle.
+    if (!status.isTerminal || status == BackgroundToolTaskStatus.delivered) {
+      return;
+    }
+    _pending
+        .putIfAbsent(task.sessionId, () => [])
+        .removeWhere((pending) => pending.task.taskId == task.taskId);
+    _pending
+        .putIfAbsent(task.sessionId, () => [])
+        .add(_PendingResult(task, result, status));
+    _schedule(task.sessionId);
+  }
+
+  /// Whether a settled task still waits for its row or for the turn's safe
+  /// point.
+  bool hasPendingDelivery(String sessionId) =>
+      _pending[sessionId]?.isNotEmpty ?? false;
+
+  /// Schedules a kept delivery after Stop or Send now released the turn.
+  ///
+  /// The entry queued on the discarded runner is not lost: its durable record
+  /// is still terminal, so the retry appends it idle and wakes the session, or
+  /// joins the successor turn once that has started.
+  static void scheduleKeptDeliveryRetry(String sessionId) {
+    if (!getIt.isRegistered<BackgroundResultDeliveryService>()) return;
+    final delivery = getIt<BackgroundResultDeliveryService>();
+    if (!delivery.hasPendingDelivery(sessionId)) return;
+    // The released run's successor (if any) starts in a microtask; one event
+    // turn later the retry either joins it or sees an idle session.
+    unawaited(Future<void>(() => delivery.retry(sessionId)));
+  }
+
+  /// Delivers every entry kept for [sessionId] that is still owed, and waits
+  /// for the current delivery round to finish.
+  Future<void> retry(String sessionId) async {
+    _schedule(sessionId);
+    await _inFlight[sessionId];
+  }
+
+  void _schedule(String sessionId) {
+    if (!_scheduled.add(sessionId)) return;
+    final future = _runQueue(sessionId);
+    _inFlight[sessionId] = future;
+    unawaited(future);
+  }
+
+  /// One delivery round after another until nothing is owed for the session,
+  /// then one wake for everything the rounds delivered.
+  ///
+  /// Coalescing the wake matters: two tasks finishing together must produce
+  /// two entries and one wake, not two turns racing for the same session.
+  Future<void> _runQueue(String sessionId) async {
+    String? wakeId;
+    try {
+      while (true) {
+        final wake = await _serialize(
+          sessionId,
+          () => _deliverInChain(sessionId),
+        );
+        wakeId ??= wake?.wakeId;
+        // A round without a delivery made no progress: whatever stayed
+        // pending was deferred for compaction or postponed by an error, and
+        // its own retry trigger runs it again. Looping here would spin.
+        if (wake == null) break;
+        if (_pending[sessionId]?.isEmpty ?? true) break;
+      }
+      if (wakeId != null) await _wake(sessionId, wakeId);
+    } finally {
+      _scheduled.remove(sessionId);
+      _inFlight.remove(sessionId);
+    }
+  }
+
+  Future<void> _wake(String sessionId, String wakeId) async {
+    if (_isSessionBusy(sessionId)) {
+      // A turn already started while the entries were written; its next
+      // request reads them from history, so no second wake is started.
+      _drainQueue(sessionId);
+      return;
+    }
+    if (_hasQueued(sessionId)) {
+      _drainQueue(sessionId);
+      return;
+    }
+    await _startWake(sessionId, wakeId);
+  }
+
+  Future<_WakeRequest?> _deliverInChain(String sessionId) async {
+    final batch = List<_PendingResult>.of(
+      _pending[sessionId] ?? const <_PendingResult>[],
+    );
+    if (batch.isEmpty) return null;
+    final repository = _repository();
+    final deliverable = <_Deliverable>[];
+    for (final pending in batch) {
+      final record = repository.findTask(pending.task.taskId);
+      if (record == null || record.resultMessageId != null) {
+        _removePending(sessionId, pending);
+        continue;
+      }
+      if (!record.status.isTerminal) {
+        _removePending(sessionId, pending);
+        continue;
+      }
+      deliverable.add(_Deliverable(record, pending));
+    }
+    if (deliverable.isEmpty) return null;
+    if (_isCompacting(sessionId)) {
+      // Never into a history a compaction is replacing: keep every entry and
+      // retry after the compaction releases the chain.
+      _retryAfterCompaction(sessionId, () => _schedule(sessionId));
+      return null;
+    }
+    // A running turn takes the entry only at its next safe point: inserting it
+    // mid-request would put a user row between a tool call and its results, or
+    // after the request it was meant to reach. The turn flushes it and makes
+    // one more request, so no wake is needed. An idle session gets the entry in
+    // history first and is then woken.
+    final active = _activeRunnerFor(sessionId);
+    final idleRunner = active == null ? _runnerFor(sessionId) : null;
+    var deliveredAny = false;
+    for (final item in deliverable) {
+      final message = _secondEntry(item);
+      try {
+        if (active != null) {
+          active.queueMachineEntry(
+            message,
+            onAppended: () {
+              _markDelivered(item.record.taskId, message);
+              _removePending(sessionId, item.pending);
+            },
+          );
+          continue;
+        }
+        await idleRunner!.appendMachineEntry(message);
+        _removePending(sessionId, item.pending);
+        _markDelivered(item.record.taskId, message);
+        deliveredAny = true;
+      } catch (error) {
+        _logger.warning(
+          'Second entry for task ${item.record.taskId} is postponed: $error',
+        );
+      }
+    }
+    if (!deliveredAny) return null;
+    return _WakeRequest(_wakeId(deliverable.first));
+  }
+
+  void _removePending(String sessionId, _PendingResult pending) {
+    final list = _pending[sessionId];
+    if (list == null) return;
+    list.remove(pending);
+    if (list.isEmpty) _pending.remove(sessionId);
+  }
+
+  /// Moves the durable record after its row exists, never before.
+  void _markDelivered(String taskId, Message message) {
+    _repository().transition(
+      taskId: taskId,
+      to: BackgroundToolTaskStatus.delivered,
+      resultMessageId: message.metadata!['message_id'] as String,
+    );
+  }
+
+  /// One wake per batch: the first delivered task names it, so a retry of the
+  /// same batch reuses the same wake identity.
+  String _wakeId(_Deliverable item) => 'background-wake:${item.record.taskId}';
+
+  /// The machine-origin history message of one finished task.
+  Message _secondEntry(_Deliverable item) {
+    final record = item.record;
+    final result = item.pending.result;
+    final status = item.pending.status;
+    return Message(
+      role: MessageRole.user,
+      content: _entryText(record, result, status, item.pending.task),
+      metadata: {
+        'message_id': 'background:${record.taskId}',
+        MessageHistoryIdentity.originKindKey:
+            MessageHistoryIdentity.backgroundResultOriginKind,
+        'background_task_id': record.taskId,
+        'background_task_status': status.storageName,
+        'received_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    );
+  }
+
+  static String _entryText(
+    BackgroundToolTaskRecord record,
+    ToolExecutionResult result,
+    BackgroundToolTaskStatus status,
+    BackgroundToolTask task,
+  ) {
+    final state = switch (status) {
+      BackgroundToolTaskStatus.done => 'finished',
+      BackgroundToolTaskStatus.error => 'failed',
+      BackgroundToolTaskStatus.timedOut => 'timed out',
+      BackgroundToolTaskStatus.cancelled => 'cancelled by the user',
+      BackgroundToolTaskStatus.interrupted => 'interrupted by a restart',
+      _ => status.storageName,
+    };
+    final buffer = StringBuffer()
+      ..writeln('Background task ${record.taskId} $state.')
+      ..writeln('Tool: ${record.toolName}');
+    final command = task.arguments['command'];
+    if (command is String && command.trim().isNotEmpty) {
+      buffer.writeln('Command: ${command.trim()}');
+    }
+    final errorCode = result.errorCodeWire;
+    if (errorCode != null) buffer.writeln('Error: $errorCode');
+    final output = result.displayText.trimRight();
+    if (output.isNotEmpty) {
+      buffer
+        ..writeln('Output:')
+        ..write(output);
+    }
+    if (status == BackgroundToolTaskStatus.timedOut) {
+      buffer.write(
+        '\nIt may have had effects already; check them before running it '
+        'again.',
+      );
+    }
+    return buffer.toString();
+  }
+}
+
+class _PendingResult {
+  const _PendingResult(this.task, this.result, this.status);
+
+  final BackgroundToolTask task;
+  final ToolExecutionResult result;
+  final BackgroundToolTaskStatus status;
+}
+
+class _Deliverable {
+  const _Deliverable(this.record, this.pending);
+
+  final BackgroundToolTaskRecord record;
+  final _PendingResult pending;
+}
+
+class _WakeRequest {
+  const _WakeRequest(this.wakeId);
+
+  final String wakeId;
+}

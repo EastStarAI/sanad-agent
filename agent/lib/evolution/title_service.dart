@@ -11,6 +11,7 @@ import '../engine/adapters/llm_adapter.dart';
 import '../engine/adapters/llm_http_exception.dart';
 import '../engine/adapters/llm_request_options.dart';
 import '../engine/runtime/run_cancellation_scope.dart';
+import 'db/message_history_identity.dart';
 import 'db/persisted_runtime_state_repository.dart';
 import 'models/session_state.dart';
 import 'session_manager.dart';
@@ -505,6 +506,7 @@ class TitleService {
   Message? _firstPersistedOpener(SessionState session) {
     for (final message in session.messages) {
       if (message.role != MessageRole.user) continue;
+      if (MessageHistoryIdentity.isMachineOrigin(message)) continue;
       final content = message.content?.trim();
       if ((content == null || content.isEmpty) && message.attachments.isEmpty) {
         continue;

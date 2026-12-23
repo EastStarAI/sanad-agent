@@ -9,9 +9,11 @@ import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -48,6 +50,8 @@ export 'session_stop_coordinator.dart' show SessionStopCoordinator;
 export 'session_metadata_resolver.dart' show SessionMetadataResolver;
 export 'suspended_run.dart' show SuspendedRun;
 
+part 'session_background_wake.dart';
+
 typedef PersistedSuspendedDecisionResumer =
     Future<bool> Function({
       required SuspendedCheckpoint checkpoint,
@@ -67,6 +71,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   final _logger = Logger('SessionRunOrchestrator');
 
   final Map<String, SuspendedRun> _suspendedEvents = {};
+  /// Entries deferred because their session was compacting, by session.
+  final Map<String, Set<void Function()>> _postCompactionRetries = {};
   // One busy projection: turns own plain entries and background tasks own
   // counted holds whose last release re-drives the session queue.
   late final SessionBusyProjection _busySessions = SessionBusyProjection(
@@ -201,6 +207,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       sendNowInFlight: _sendNowInFlight,
       getPersistedState: () => persistedState,
       drainNextQueuedEvent: _drainNextQueuedEvent,
+      releaseBackgroundQueueHold: releaseBackgroundQueueHold,
     );
     _blockedRequestReplacement = BlockedRequestReplacementCoordinator(
       stopCoordinator: _stopCoordinator,
@@ -376,6 +383,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   @visibleForTesting
   void debugExitCompactionBarrier(String sessionId) {
     _compactingSessionOwners.remove(sessionId);
+    _flushPostCompactionRetries(sessionId);
     _drainNextQueuedEvent(sessionId);
   }
 
@@ -1122,6 +1130,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       !isSessionCompacting(sessionId);
 
   void _drainNextQueuedEvent(String sessionId, {int attempt = 0}) {
+    _flushPostCompactionRetries(sessionId);
     if (!_canDrainQueue(sessionId)) return;
     final nextRun = _queueCoordinator.claimNext(sessionId);
     if (nextRun == null) {

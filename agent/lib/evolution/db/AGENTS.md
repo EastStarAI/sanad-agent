@@ -69,6 +69,12 @@ This contract applies to `agent/lib/evolution/db/`.
 - Persist `message_id`, `turn_id`, `history_status`, `input_kind`, and
   `origin_message_id` as first-class message columns. Normal reads return
   `active` rows only; superseded rows stay stored.
+- A machine-origin entry (a finished background task result) is marked by
+  `origin_kind: background_result` in metadata, never by `input_kind`: that
+  column keeps meaning `root_turn` versus legacy `steer`, so a reader that
+  treats a null kind as a root input is protected by the origin check instead.
+  Machine entries are never a root or last user, a title or search source, or a
+  fork root, and the route-notice next-root lookup skips them.
 - New steered user rows and send-now promoted rows of one batch are persisted\n  as ordinary `input_kind: root_turn` rows with their own `message_id` and raw\n  `request_id`; promoted rows of one batch share one fresh batch `turn_id`\n  owned by the first receipt-order anchor. `input_kind: steer` is legacy\n  read-only compatibility and
   schema initialization never rewrites legacy embedded steer rows.
 - `sessions.history_revision` is independent from execution and route revisions. Soft rewind revalidates the exact active replay-eligible root row (`message_id`, `turn_id`, `request_id`), supersedes that row and every later active row, calls `CompactionRewindSupersessionRepository` to mark terminal `session_compaction_operations` rows whose retained-tail end is at or after the target row superseded with `superseded_by_turn_id` in the same transaction (completed/failed status, summary, and diagnostics stay stored for diagnostics lookup; marked rows leave active boundary reads, lifecycle hydration, and fork cloning; in-flight `started` rows stay owned by their lifecycle; compaction is non-destructive, so earlier active rows resume projection), and accepts the replacement user record in one transaction with that compare-and-swap.
