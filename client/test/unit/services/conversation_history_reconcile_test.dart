@@ -45,6 +45,7 @@ void main() {
     String? nextNewerCursor,
     int? generation = 0,
     String? requestId,
+    Map<String, dynamic> extra = const {},
   }) {
     final Map<String, dynamic> payload = requestId == null
         ? socket.capturedCommands.last['payload'] as Map<String, dynamic>
@@ -68,6 +69,7 @@ void main() {
         if (nextNewerCursor != null) 'next_newer_cursor': nextNewerCursor,
         if (generation != null) 'displayed_history_generation': generation,
         'messages': rows,
+        ...extra,
       },
     });
   }
@@ -908,6 +910,42 @@ void main() {
       expect(row.toolOutput, 'needle.txt:1:match');
     });
 
+    test('a history page that settles the task ends its waiting card', () async {
+      // The first read shows the moved call still waiting for the user.
+      const awaiting = {'state': 'awaiting_user', 'task_id': 'task-bg'};
+      final first = commands.loadSessionHistory('session-1');
+      answer(
+        rows: [_toolUseRow('call-bg', status: 'running', background: awaiting)],
+        extra: {
+          'pending_permission_request_ids': ['perm-bg'],
+          'pending_permission_request': {
+            'request_id': 'perm-bg',
+            'session_id': 'session-1',
+            'tool_call_id': 'call-bg',
+            'tool_name': 'shell_execute',
+          },
+        },
+      );
+      await first;
+      expect(store.attentionStateFor('session-1').pendingSuspendedRequests, hasLength(1));
+
+      // The durable row now proves the task settled, and the Agent lists no wait.
+      final second = commands.loadSessionHistory('session-1');
+      answer(
+        rows: [
+          _toolUseRow('call-bg', status: 'running', background: {'state': 'done', 'task_id': 'task-bg'}),
+        ],
+        extra: {'pending_permission_request_ids': <String>[]},
+      );
+      await second;
+
+      expect(
+        store.attentionStateFor('session-1').pendingSuspendedRequests,
+        isEmpty,
+        reason: 'the fresh page proves the task settled, so its card ends in the same pass',
+      );
+    });
+
     test('a navigate hydration on the open session still replaces the window', () async {
       await loadWindow();
 
@@ -952,7 +990,7 @@ Map<String, dynamic> _historyRow(int id) => {
   'session_id': 'session-1',
 };
 
-Map<String, dynamic> _toolUseRow(String callId, {required String status}) => {
+Map<String, dynamic> _toolUseRow(String callId, {required String status, Map<String, dynamic>? background}) => {
   'id': 'hist-$callId',
   'event_id': 'hist-$callId',
   'sender': 'ai',
@@ -964,6 +1002,7 @@ Map<String, dynamic> _toolUseRow(String callId, {required String status}) => {
   'run_id': 'run-1',
   'session_id': 'session-1',
   'created_at': '2026-08-14T12:00:00.000Z',
+  if (background != null) 'background': background,
 };
 
 Map<String, dynamic> _localRow(int id) => {

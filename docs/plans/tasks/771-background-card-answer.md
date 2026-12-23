@@ -1,9 +1,9 @@
 ---
 title: "771: Keep a moved card answerable and reachable"
 description: "Fix the live card defects from rows A7/A10/A11/A14: a card owned by a live background task survives every implicit clear, the Background tasks row opens it (phone: sheet first), and the tool-row x disappears once its task settles."
-status: done
-current_gate: G4
-remaining_estimate: "none"
+status: in-progress
+current_gate: R2
+remaining_estimate: "4 review findings"
 base_branch: plan/252-background-tools
 merge_into: plan/252-background-tools
 size_class: M
@@ -60,13 +60,52 @@ defects 1 and 3.
 
 ## Locked scope and ownership
 
-- Client only. No Agent file, no protocol change, no runtime start.
+- Client only except the one additive read in R1.2 (an Agent list field; the
+  singleton stays for old Clients). No new command, no runtime start.
 - The Agent's `tool_permission_resolved` event stays the only explicit end of a
   card; a task's durable state stays the only proof that a wait continues.
 - Do not touch write-772's files (`direct_execution_backend.dart`,
   `tool_background_registry.dart`, `background_task_restart_reconciler.dart`);
   no overlap is needed for this task.
 - The composer stays usable and the card never hides it.
+
+## Review round 1 (CHANGES REQUIRED)
+
+The four blocking findings of
+`review-771-background-card-answer/review.md`, each with its root cause:
+
+1. **Fresh authority decides.** `conversation_history_commands.dart:118`
+   reconciles pending cards before applying the fresh history, so
+   `device_conversation_store.dart:840` protects a card from the old timeline;
+   and a live result only settles the row (`conversation_state.dart:333`),
+   leaving the card to a later manual hydration.
+2. **Every waiting card reaches a fresh Client with its payload.**
+   `session_runtime_projection.dart:79-103` sends one payload plus ids;
+   `pending_suspended_request_registry.dart:90-97` keeps only ids it holds a
+   payload for, so a second device cannot answer the other waits.
+3. **The row leads to exactly its own card.** `home_screen.dart:308` forwards
+   only a call id; `pending_cards_tail.dart:61-85` drops the intent when the
+   lazy tail is unmounted and scrolls to the list end, not the card.
+4. **No per-task projection on every emission.**
+   `background_tasks_projection.dart:136-145` runs inside the selector of
+   `BackgroundTasksTabHost` on every message emission; value equality saves
+   the rebuild, not the work.
+
+Fact for R1.3: the tab projects only the presented conversation's tasks
+(`SessionMessagesCubit` of the open conversation), so a row never belongs to
+another session and no session-opening path is added; the reveal still carries
+its session so a stale intent cannot fire in another conversation.
+
+### R1 - Review findings
+
+- [x] R1.1 Red test: a history answer carrying the settled task clears its card in the same pass, and a live result clears it too (the test's second manual hydration is removed). Red: both tests failed before the fix; green after (78 passed, 3.6s).
+- [x] R1.1 History/status reconciliation uses the fresh payload's timeline as its authority, and a settled task ends its card in the same pass.
+- [ ] R1.2 Red test: a fresh Client builds and answers every waiting card of a conversation with two waits from one authoritative read.
+- [ ] R1.2 The Agent's authoritative read carries an additive list of every waiting request payload; the singleton stays, and the Client falls back to it with an old Agent.
+- [ ] R1.3 Red test: a reveal requested while the lazy tail is unmounted still reaches exactly the requested card, which ends visible; the row routes by session plus request id.
+- [ ] R1.3 The intent is kept until the destination mounts, then scrolls that card into view (not the list end), after sheet dismissal.
+- [ ] R1.4 Red counter test: an unrelated message emission does not project again; a real task or card change does.
+- [ ] R1.4 The tab host projects only behind a cheap change signal.
 
 ## Gates
 
@@ -78,15 +117,15 @@ defects 1 and 3.
 
 - [x] A red Client test proves a complete pending-ids snapshot cannot clear a card whose task is live.
 - [x] `reconcileSnapshot` and the turn-terminal clear keep a card whose call has a live `background` row.
-- [x] An explicit resolution, or a settled task, still clears it.
+- [x] An explicit resolution, or a settled task, still clears it. (Reopened by R1.1: a settled task was only cleared by a second manual hydration.)
 - [x] Owning AGENTS.md and the technical page state the rule.
 
 ### G2 - The waiting row opens its card
 
 - [x] A red widget test proves the waiting row opens the card (and dismisses the sheet first).
-- [x] The row of an awaiting task reveals its card in the conversation.
+- [ ] The row of an awaiting task reveals its card in the conversation. (Reopened by R1.3: it jumped to the list end, not the requested card.)
 - [x] On the phone sheet the sheet closes first.
-- [x] The card is highlighted so a multi-card tail is unambiguous.
+- [ ] The card is highlighted so a multi-card tail is unambiguous. (Reopened by R1.3: the intent was lost when the lazy tail was unmounted.)
 
 ### G3 - The x follows the task
 

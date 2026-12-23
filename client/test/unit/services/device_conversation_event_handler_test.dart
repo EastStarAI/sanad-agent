@@ -911,11 +911,6 @@ void main() {
       'background_task_status': 'done',
     });
     await Future<void>.delayed(Duration.zero);
-    store.hydrateSessionState({
-      'session_id': 'session-1',
-      'pending_permission_request_ids': <String>[],
-      'pending_permission_request': null,
-    }, sessionId: 'session-1');
 
     expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
   });

@@ -109,7 +109,12 @@ Stop without kept ids. Only an explicit `tool_permission_resolved` for that
 request, or the task's durable settled entry, ends it. The rule lives once in
 `PendingCardLifecycle`: it projects the live tool calls from the timeline and
 hands them to `PendingSuspendedRequestRegistry.reconcileSnapshot` as protected
-ids, and it decides every clear request for a session.
+ids, and it decides every clear request for a session. A history page is
+fresher authority than the retained timeline: for every call it describes, its
+row alone decides protection, so a page showing the settled task ends the card
+in the same pass, while a call the page omits keeps the retained verdict. A
+live background result ends its task's card immediately, without a follow-up
+snapshot.
 
 The Background tasks tab rows of a waiting task lead back to that card: the
 row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
