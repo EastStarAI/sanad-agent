@@ -87,6 +87,9 @@ the parent already shows.
       byte-identical, and a second run changes nothing.
 - [x] A clone whose source operation was deleted is invalidated, and its child
       projects canonical history again.
+- [x] A child whose parent session was deleted no longer has a parent link; its
+      legacy clone is invalidated on open instead of staying live with stale
+      endpoints.
 - [x] Affected tests in one command (7 files, 118 tests), `F.53.3` with a
       non-existent `SANAD_HOME`, `fvm dart analyze`, `agent/test/guards`, and
       the plan/done landing checks all pass.

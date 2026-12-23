@@ -1028,6 +1028,63 @@ void main() {
     }
   });
 
+  test('invalidates a legacy clone after its parent session is deleted', () {
+    final parentId = seedThreeTurns();
+    final db = SessionDB.fromState(state);
+    final parentRows = db.getPersistedMessages(parentId);
+    int parentRowId(String messageId) => parentRows
+        .singleWhere(
+          (entry) =>
+              MessageHistoryIdentity.read(entry.message).messageId == messageId,
+        )
+        .rowId;
+    _insertCompaction(
+      state,
+      id: 'compact-parent-deleted',
+      sessionId: parentId,
+      status: 'completed',
+      sourceStart: parentRowId('m-u1'),
+      sourceEnd: parentRowId('m-a1'),
+      tailStart: parentRowId('m-u2'),
+      tailEnd: parentRowId('m-tool-res'),
+      startedAt: '2026-08-30T00:01:00Z',
+      completedAt: '2026-08-30T00:01:01Z',
+      summaryGoal: 'deleted parent goal',
+    );
+    final result = fork.fork(
+      sourceSessionId: parentId,
+      requestId: 'fork-parent-deleted',
+      targetMessageId: 'm-a2',
+      targetTurnId: 'turn-2',
+    );
+    expect(result.outcome, SessionForkOutcome.accepted);
+    final childId = result.child!.sessionId;
+    final cloneId = _cloneIdForGoal(state, childId, 'deleted parent goal');
+    _storeOneRowLate(state, compactionId: cloneId, sessionId: childId);
+
+    sessions.deleteSession(parentId);
+    ForkCompactionEndpointRepair.apply(state.db);
+
+    final boundaries = CompactionBoundaryRepository(
+      state,
+      SessionHistoryRevisionRepository(state),
+    );
+    final invalidated = boundaries.findById(cloneId)!;
+    expect(
+      invalidated.supersededByTurnId,
+      ForkCompactionEndpointRepair.invalidationMarker,
+    );
+    expect(boundaries.listCompletedForSession(childId), isEmpty);
+    final projection = ModelProjectionBuilder(
+      sessions: db,
+      boundaries: boundaries,
+    ).buildForSession(childId);
+    expect(
+      projection.conversationMessages.map((message) => message.content),
+      containsAll(['one', 'two', 'second final']),
+    );
+  });
+
   test('invalidates a clone whose source operation no longer exists', () {
     final parentId = seedThreeTurns();
     final db = SessionDB.fromState(state);

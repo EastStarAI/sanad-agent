@@ -60,6 +60,8 @@ class ForkCompactionEndpointRepair {
   /// comparing their text, so a value without a fractional part cannot sort
   /// after a value from the same second that has one.
   static List<_ClonedOperation> _pendingClones(Database db) {
+    // A deleted parent nulls parent_session_id; a forked child keeps its
+    // lineage markers, so its clone stays visible and can be invalidated.
     final rows = db.select(
       '''
       SELECT o.compaction_id, o.session_id, o.source_start_message_id,
@@ -68,7 +70,9 @@ class ForkCompactionEndpointRepair {
              o.status, o.trigger, s.parent_session_id, s.created_at
       FROM session_compaction_operations o
       JOIN sessions s ON s.session_id = o.session_id
-      WHERE s.parent_session_id IS NOT NULL
+      WHERE (s.parent_session_id IS NOT NULL
+             OR s.fork_sequence > 0
+             OR s.forked_from_message_id IS NOT NULL)
         AND o.status = ?
         AND o.superseded_by_turn_id IS NULL
         AND o.started_at IS NOT NULL
@@ -88,8 +92,13 @@ class ForkCompactionEndpointRepair {
   }
 
   static void _repairClone(Database db, _ClonedOperation clone) {
-    final source = _sourceOperation(db, clone);
-    if (source == null || source['superseded_by_turn_id'] != null) {
+    final parentSessionId = clone.parentSessionId;
+    final source = parentSessionId == null
+        ? null
+        : _sourceOperation(db, clone, parentSessionId);
+    if (parentSessionId == null ||
+        source == null ||
+        source['superseded_by_turn_id'] != null) {
       _invalidate(db, clone);
       return;
     }
@@ -109,7 +118,7 @@ class ForkCompactionEndpointRepair {
     for (final sourceRowId in [sourceStart, sourceEnd, tailStart, tailEnd]) {
       final childRowId = _childRowId(
         db,
-        parentSessionId: clone.parentSessionId,
+        parentSessionId: parentSessionId,
         childSessionId: clone.childSessionId,
         sourceRowId: sourceRowId,
       );
@@ -155,7 +164,11 @@ class ForkCompactionEndpointRepair {
   /// The one operation in the parent that produced [clone], or null when the
   /// match is absent or ambiguous. Cloning copies the lifecycle identity, so
   /// started/completed time, status, and trigger still agree afterwards.
-  static Row? _sourceOperation(Database db, _ClonedOperation clone) {
+  static Row? _sourceOperation(
+    Database db,
+    _ClonedOperation clone,
+    String parentSessionId,
+  ) {
     final rows = db.select(
       '''
       SELECT * FROM session_compaction_operations
@@ -166,7 +179,7 @@ class ForkCompactionEndpointRepair {
         AND trigger = ?
       ''',
       [
-        clone.parentSessionId,
+        parentSessionId,
         clone.startedAt,
         clone.status,
         clone.completedAt,
@@ -211,7 +224,7 @@ class ForkCompactionEndpointRepair {
 class _ClonedOperation {
   final String compactionId;
   final String childSessionId;
-  final String parentSessionId;
+  final String? parentSessionId;
   final int? sourceStart;
   final int? sourceEnd;
   final int? tailStart;
@@ -238,7 +251,7 @@ class _ClonedOperation {
   factory _ClonedOperation.fromRow(Row row) => _ClonedOperation(
     compactionId: row['compaction_id'] as String,
     childSessionId: row['session_id'] as String,
-    parentSessionId: row['parent_session_id'] as String,
+    parentSessionId: row['parent_session_id'] as String?,
     sourceStart: row['source_start_message_id'] as int?,
     sourceEnd: row['source_end_message_id'] as int?,
     tailStart: row['tail_start_message_id'] as int?,
