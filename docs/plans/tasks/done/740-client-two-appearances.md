@@ -73,3 +73,14 @@ frozen; the second is a machine row, never a user bubble.
 - [x] Two distinct rows for one background call, first never rewritten (reopened in review round 1 for live delivery; re-closed in G4).
 - [x] The machine entry never looks like the user's message.
 - [x] A normal call still appears once.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 81.9 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 14.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-740-two-appearances-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.6 | 1.8 | seat wait | route terminal-only |
+| reviewer r1 [review-740-two-appearances] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 12.4 | 0.0 | - | route terminal-only |
+
+Estimate vs actual: time 90m vs 118.8m wall; lines 160 vs -; weight 3 vs -; review rounds 2
