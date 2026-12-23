@@ -14,7 +14,15 @@
 // 3. `launchAvailable` is the only entry point a peer calls: it fills every free
 //    slot from the queue in order and respects a pending launch backoff.
 
-import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import { parseIsoMillis, readResultDigest, startAfterVerdict, writeJsonAtomic } from '../supervisor-core.mjs';
@@ -467,8 +475,34 @@ function lastDiagnosticLine(path) {
     }
   };
 
+  // A relaunch must never inherit the previous attempt's verdict: a worker
+  // that dies before publishing its own artifact would otherwise be judged by
+  // an old `cause: turn_not_admitted` and authorize yet another relaunch. The
+  // stale artifact is moved aside at spawn, so whatever exists at settlement
+  // belongs to this attempt.
+  const quarantineStaleResult = (task) => {
+    if (!task.resultPath || !existsSync(task.resultPath)) return;
+    const staleDir = join(dirname(task.resultPath), 'stale-results');
+    const stalePath = join(
+      staleDir,
+      `${basename(task.resultPath)}.${Date.now()}`,
+    );
+    try {
+      mkdirSync(staleDir, { recursive: true });
+      renameSync(task.resultPath, stalePath);
+    } catch (error) {
+      // Keeping the artifact is safer than losing evidence, but the reader
+      // must know a previous attempt's verdict is still on disk.
+      ctx.notice(task, 'stale_result_kept', {
+        path: task.resultPath,
+        error: error.message,
+      });
+    }
+  };
+
   const launchTask = (task) => {
     ctx.active += 1;
+    quarantineStaleResult(task);
     const stdoutFd = openSync(ctx.manifest.tasks[task.id].stdoutPath, 'a');
     const stderrFd = openSync(ctx.manifest.tasks[task.id].stderrPath, 'a');
     const effectiveArgs = task.effectiveArgs || task.args;

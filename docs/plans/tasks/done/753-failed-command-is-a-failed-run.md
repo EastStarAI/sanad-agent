@@ -74,6 +74,11 @@ its existing launch-retry owner, instead of recording the task completed.
         `turn_failed` when it is busy);
       - the answer is a normal final answer (`isComplete`, not a
         `failed_turn` display row), so old Clients still end the turn.
+      - Round 2 (review finding 1; unticked because the busy projection
+        excluded durable `queued` work, then reticked): a real queued
+        `SessionWorkItem` for `req-queued` yields `turn_failed` (2494 ms
+        containment run), an unidentifiable failure is never retryable, and
+        the same two events are reused for the containment case.
 - [x] CLI: extend `agent/test/cli/run_command_test.dart` - a `final_answer`
       with `error_code: turn_not_admitted` exits 1 and writes a result file
       with `status: failed`, `exit_code: 1`, `cause: turn_not_admitted`.
@@ -96,12 +101,24 @@ its existing launch-retry owner, instead of recording the task completed.
       admission is read from the orchestrator's existing busy projection
       (unreadable state is never reported retryable) and the event's
       `request_id` is preserved.
+      - Round 2 (review finding 1; unticked because the projection reported an
+        accepted queued request as not admitted, then reticked): admission is
+        the request-scoped durable answer
+        (`PersistedRuntimeStateRepository.workItems.findByRequestId`, any
+        state) with the in-memory busy projection only as fallback; a missing
+        request id or unreadable state defaults to admitted.
 - [x] `.agents/skills/delegate-task-supervisor/scripts/supervisor-retry.mjs`:
       `planLaunchRetry` accepts a result cause and retries
       `turn_not_admitted` within the existing attempt budget.
 - [x] `.agents/skills/delegate-task-supervisor/scripts/supervisor-worker/launcher.mjs`:
       feed the failed result cause into that plan and record the not-admitted
       cause on the relaunch attempt.
+      - Round 2 (review finding 3): any `result.json` present at spawn is
+        quarantined into `stale-results/`, so a relaunched worker that dies
+        before writing its own artifact cannot inherit the old
+        `turn_not_admitted` verdict. The new launcher test times out at 5 s
+        without the quarantine and passes in 54 ms with it; the not-admitted
+        test now publishes its verdict on every attempt (107 ms).
 - [x] Focused tests green (`gateway_manager_error_containment_test.dart` 3
       passed; `retry_policy_test.mjs` 17 passed; the new
       `supervisor_test.mjs` launcher case passed); `fvm dart analyze` in
@@ -126,6 +143,10 @@ its existing launch-retry owner, instead of recording the task completed.
       and from the root `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`
       and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` both
       exited 0.
+      - Round 2 rerun on the repaired tree: containment 2494 ms, CLI contract
+        7393 ms, retry policy 17 tests 40 ms, launcher cases 107 ms and 54 ms,
+        guards 43 tests 12305 ms, `fvm dart analyze` clean, bundled skills
+        valid (8 skills, 76 files), both landing checks exit 0.
 - [x] Merge `main` into the branch (already up to date), archive this file to
       `docs/plans/tasks/done/`, update `docs/llms.txt`, commit, leave a clean
       worktree.
@@ -159,4 +180,10 @@ its existing launch-retry owner, instead of recording the task completed.
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---|---|---|---|
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time -; lines -; weight -; review rounds 2
+
+## Follow-ups
+
+- Review finding 2 (out of scope this round): a remote worker's `--json`
+  envelope carries `error_code` but no `status`/`cause`, so a remote
+  not-admitted failure cannot be classified for relaunch.

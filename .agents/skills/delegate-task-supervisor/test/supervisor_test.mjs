@@ -4687,20 +4687,25 @@ test('a failed result that never admitted its turn is relaunched once, then fail
     join(SKILL, 'scripts', 'supervisor-worker', 'launcher.mjs')
   );
   // The CLI writes this artifact for a command that failed before a turn owned
-  // it: nothing ran, so the launcher may start the attempt again itself.
+  // it: nothing ran, so the launcher may start the attempt again itself. Each
+  // attempt publishes its own verdict, exactly like the CLI.
   const resultPath = join(root, 'result.json');
-  writeFileSync(resultPath, JSON.stringify({
-    status: 'failed',
-    exit_code: 1,
-    cause: 'turn_not_admitted',
-  }));
+  const writeNotAdmittedResult = [
+    `require('node:fs').writeFileSync(${JSON.stringify(resultPath)},`,
+    `JSON.stringify(${JSON.stringify({
+      status: 'failed',
+      exit_code: 1,
+      cause: 'turn_not_admitted',
+    })}));`,
+    'process.exit(1);',
+  ].join(' ');
   const task = {
     id: 'not-admitted',
     workspace: root,
     spawnCwd: root,
     resultPath,
     command: process.execPath,
-    args: ['-e', 'process.exit(1)'],
+    args: ['-e', writeNotAdmittedResult],
   };
   const state = {
     id: 'not-admitted',
@@ -4745,6 +4750,67 @@ test('a failed result that never admitted its turn is relaunched once, then fail
     notices.some((notice) => notice.kind === 'launch_retry' && notice.cause === 'turn_not_admitted'),
     'the relaunch is journaled with its cause',
   );
+});
+
+test('a relaunch never reuses the previous attempt result artifact', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-stale-result-test-')));
+  const { createLauncher } = await import(
+    join(SKILL, 'scripts', 'supervisor-worker', 'launcher.mjs')
+  );
+  // The first attempt published a not-admitted verdict, then the worker was
+  // relaunched and died before publishing its own artifact.
+  const resultPath = join(root, 'result.json');
+  writeFileSync(resultPath, JSON.stringify({
+    status: 'failed',
+    exit_code: 1,
+    cause: 'turn_not_admitted',
+  }));
+  const task = {
+    id: 'stale-result',
+    workspace: root,
+    spawnCwd: root,
+    resultPath,
+    command: process.execPath,
+    args: ['-e', 'process.exit(0)'],
+  };
+  const state = {
+    id: 'stale-result',
+    status: 'queued',
+    startedAt: new Date().toISOString(),
+    stdoutPath: join(root, 'stdout.log'),
+    stderrPath: join(root, 'stderr.log'),
+    launchRetries: [],
+  };
+  const ctx = {
+    active: 0,
+    children: new Map(),
+    forceKillTimers: new Map(),
+    timelineWatchers: new Map(),
+    launchRetryTimers: new Map(),
+    settled: new Set(),
+    taskList: [task],
+    taskMap: new Map([[task.id, task]]),
+    manifest: { maxConcurrency: 1, tasks: { [task.id]: state } },
+    maxConcurrency: 1,
+    // Enough budget to expose a relaunch loop if the stale verdict is reused.
+    autoRetry: { launchMaxAttempts: 3, launchBackoffMs: 30 },
+    notice: () => {},
+    persist: () => {},
+    observeTimeline: () => {},
+    checkRunCompletion: () => {},
+    recordRouteChange: () => {},
+    transition: (_task, status, fields = {}) => {
+      state.status = status;
+      Object.assign(state, fields);
+    },
+  };
+
+  const launcher = createLauncher(ctx);
+  launcher.launchAvailable();
+  await waitForCondition(() => state.status === 'completed', 5_000);
+
+  assert.equal(state.launchRetries.length, 0, 'an old verdict must not authorize a relaunch');
+  assert.equal(state.status, 'completed');
 });
 
 test('cancel clears a pending launch-retry timer before eligibility and never relaunches', async () => {

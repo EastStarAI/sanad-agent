@@ -1242,8 +1242,11 @@ The two error codes state admission, and a consumer retries only on that
 statement: `turn_not_admitted` means nothing was queued, started, or persisted
 for the request, so sending it again cannot duplicate work;
 `turn_failed` means the turn was admitted and may already have run tools or
-provider calls, so it is never retried automatically. The codes travel in the
-same `final_answer.error_code` field and the same canonical event; there is no
+provider calls, so it is never retried automatically. A persisted work item
+counts as admission in every state, including `queued` (recovery may still run
+it), and an unidentifiable request or unreadable admission state is never
+reported as not admitted. The codes travel in the same
+`final_answer.error_code` field and the same canonical event; there is no
 second failure shape.
 
 A successful turn is unaffected: its canonical acceptance already removes the

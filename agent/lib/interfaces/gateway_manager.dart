@@ -535,7 +535,7 @@ class GatewayManager {
     // success-shaped final answer. The existing typed refusal carries the
     // verdict: `turn_not_admitted` when no turn owned the request (safe to
     // retry) and the existing `turn_failed` once one did.
-    final admitted = _turnWasAdmitted(event.sessionId);
+    final admitted = _turnWasAdmitted(event);
     _onOrchestratorResponse(
       GatewayResponse(
         sessionId: event.sessionId,
@@ -556,15 +556,31 @@ class GatewayManager {
     );
   }
 
-  /// Whether the session still owns live or durable work for the request.
+  /// Whether the turn was durably or actively accepted for the request.
+  ///
+  /// Acceptance commits the request's work item before the turn starts, so a
+  /// durable row in any state - including `queued`, which the session busy
+  /// projection excludes - is the authoritative answer. The in-memory
+  /// projection remains the fallback for requests with no visible row.
   ///
   /// An admitted turn may already have run tools or provider calls, so it is
-  /// never reported retryable. Unreadable durable state during shutdown is not
-  /// proof that nothing was admitted, so it stays on the non-retryable side.
-  bool _turnWasAdmitted(String sessionId) {
-    if (!getIt.isRegistered<SessionRunOrchestrator>()) return false;
+  /// never reported retryable. An unidentifiable request or unreadable durable
+  /// state during shutdown is not proof that nothing was admitted, so both stay
+  /// on the non-retryable side.
+  bool _turnWasAdmitted(GatewayEvent event) {
+    final requestId = _requestIdOf(event);
+    if (requestId == null || requestId.isEmpty) return true;
     try {
-      return getIt<SessionRunOrchestrator>().isSessionBusy(sessionId);
+      if (getIt.isRegistered<PersistedRuntimeStateRepository>() &&
+          getIt<PersistedRuntimeStateRepository>().workItems.findByRequestId(
+                event.sessionId,
+                requestId,
+              ) !=
+              null) {
+        return true;
+      }
+      return !getIt.isRegistered<SessionRunOrchestrator>() ||
+          getIt<SessionRunOrchestrator>().isSessionBusy(event.sessionId);
     } on Object {
       return true;
     }
