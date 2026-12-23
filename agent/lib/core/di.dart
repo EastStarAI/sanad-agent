@@ -77,6 +77,7 @@ import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/compaction_lifecycle_relay.dart';
+import 'package:sanad_agent/interfaces/runtime/background_card_answer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
@@ -163,6 +164,26 @@ void setupDI() {
               decision: decision,
               emitResponse: emitResponse,
             );
+          },
+      resumePersistedBackgroundDecision:
+          ({required checkpoint, required emitResponse}) async {
+            final decision = checkpoint.resolvedDecision;
+            if (decision == null) return false;
+            final answers = BackgroundCardAnswerCoordinator();
+            final record = answers.recordFor(
+              sessionId: checkpoint.sessionId,
+              toolCallId: checkpoint.toolCallId,
+            );
+            if (record == null) return false;
+            final resumed = await getIt<SuspendedResumeService>()
+                .resumeBackgroundDecision(
+                  requestId: checkpoint.requestId,
+                  decision: decision,
+                  emitResponse: emitResponse,
+                  reclaimPersistedDecision: true,
+                );
+            if (resumed) answers.settleAnswered(record);
+            return resumed;
           },
     ),
   );
