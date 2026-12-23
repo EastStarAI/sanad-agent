@@ -2246,8 +2246,214 @@ void main() {
       },
       skip: Platform.isWindows,
     );
+
+    for (final ending in _claimedEndings) {
+      test(
+        'a ${ending.name} resume commits its block before it emits',
+        () async {
+          final now = DateTime.now().toUtc();
+          final sessionId = 'session-ending-${ending.slug}';
+          final toolCallId = 'call-ending-${ending.slug}';
+          final taskId = 'task-ending-${ending.slug}';
+          stateDb.db.execute(
+            "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+            "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+            [now.toIso8601String(), now.toIso8601String()],
+          );
+          final record = BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            runId: 'run-ending-${ending.slug}',
+            generation: 1,
+            status: BackgroundToolTaskStatus.running,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          );
+          repo.backgroundTasks.insertTask(record);
+          final bgRegistry = ToolBackgroundRegistry(
+            repository: repo.backgroundTasks,
+          );
+          getIt.registerSingleton<ToolBackgroundRegistry>(bgRegistry);
+          bgRegistry.attachClaimed(record: record);
+
+          final liveRegistry = ToolsRegistry()
+            ..registerTool(
+              _BgShellTestTool(
+                onRun: (context) async {
+                  final reason = ending.cancelReason;
+                  if (reason != null) {
+                    await context!.cancellationScope!.cancel(reason: reason);
+                  }
+                  if (ending.throws) throw StateError('late failure');
+                  return ToolExecutionResult.text(
+                    ending.isError ? 'command failed' : 'command output',
+                    isError: ending.isError,
+                  );
+                },
+              ),
+            );
+          final toolCoordinator = ToolExecutionCoordinator(
+            sessionId: sessionId,
+            registry: liveRegistry,
+            sessionManager: mockSessionManager,
+            pluginManager: PluginManager(),
+            checkpointCoordinator: ContinuationCheckpointCoordinator(
+              sessionId: sessionId,
+            ),
+          );
+          final callbacks = _RecordingTypedCallbacks();
+          final blocks = <Map<String, dynamic>?>[];
+
+          await toolCoordinator.executeSingleToolCall(
+            ToolCall(id: toolCallId, name: 'shell_execute', arguments: const {}),
+            callbacks: callbacks,
+            onToolEvent:
+                ({
+                  required String toolName,
+                  String? input,
+                  String? output,
+                  ViewImageMediaMetadata? media,
+                  required bool isError,
+                  required bool isStart,
+                  String? toolRunId,
+                  DateTime? startedAt,
+                  DateTime? terminalAt,
+                  int? runtimeMs,
+                  String? errorCode,
+                  Map<String, dynamic>? background,
+                }) async {
+                  if (isStart) return;
+                  callbacks.order.add('event');
+                  blocks.add(background);
+                },
+            forcedOutput: ending.forcedOutput,
+            forcedIsError: ending.isError,
+            adoptClaimedBackgroundTask: true,
+          );
+
+          expect(callbacks.order, ['append', 'event'], reason: ending.name);
+          final row = callbacks.rows.single;
+          expect(
+            (row.metadata?['background'] as Map?)?['state'],
+            ending.state,
+            reason: ending.name,
+          );
+          expect(blocks.single?['state'], ending.state, reason: ending.name);
+        },
+        skip: Platform.isWindows,
+      );
+    }
   });
 }
+
+/// One ending of a background-owned resume: what the call does and the
+/// terminal state its row must record before the event.
+const _claimedEndings =
+    <
+      ({
+        String name,
+        String slug,
+        String? forcedOutput,
+        bool isError,
+        bool throws,
+        RunCancellationReason? cancelReason,
+        String state,
+      })
+    >[
+      (
+        name: 'question answer',
+        slug: 'answer',
+        forcedOutput: 'README.md',
+        isError: false,
+        throws: false,
+        cancelReason: null,
+        state: 'done',
+      ),
+      (
+        name: 'secret skip',
+        slug: 'skip',
+        forcedOutput: 'Secret request skipped.',
+        isError: false,
+        throws: false,
+        cancelReason: null,
+        state: 'done',
+      ),
+      (
+        name: 'secret save',
+        slug: 'save',
+        forcedOutput: 'Secret stored.',
+        isError: false,
+        throws: false,
+        cancelReason: null,
+        state: 'done',
+      ),
+      (
+        name: 'denied permission',
+        slug: 'deny',
+        forcedOutput: 'Error executing tool: User denied permission.',
+        isError: true,
+        throws: false,
+        cancelReason: null,
+        state: 'error',
+      ),
+      (
+        name: 'command success',
+        slug: 'success',
+        forcedOutput: null,
+        isError: false,
+        throws: false,
+        cancelReason: null,
+        state: 'done',
+      ),
+      (
+        name: 'command failure',
+        slug: 'failure',
+        forcedOutput: null,
+        isError: true,
+        throws: false,
+        cancelReason: null,
+        state: 'error',
+      ),
+      (
+        name: 'stop',
+        slug: 'stop',
+        forcedOutput: null,
+        isError: false,
+        throws: false,
+        cancelReason: RunCancellationReason.userStop,
+        state: 'cancelled',
+      ),
+      (
+        name: 'deadline',
+        slug: 'deadline',
+        forcedOutput: null,
+        isError: false,
+        throws: false,
+        cancelReason: RunCancellationReason.timeout,
+        state: 'timedOut',
+      ),
+      (
+        name: 'late return',
+        slug: 'late-return',
+        forcedOutput: null,
+        isError: true,
+        throws: false,
+        cancelReason: RunCancellationReason.userStop,
+        state: 'cancelled',
+      ),
+      (
+        name: 'late throw',
+        slug: 'late-throw',
+        forcedOutput: null,
+        isError: false,
+        throws: true,
+        cancelReason: RunCancellationReason.timeout,
+        state: 'timedOut',
+      ),
+    ];
 
 /// Deterministic MCP facade for suites that resume runtime context without an
 /// ambient prepared Sanad home; the suites under test do not exercise MCP.

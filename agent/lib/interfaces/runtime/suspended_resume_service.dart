@@ -314,19 +314,25 @@ class SuspendedResumeService {
 
     BackgroundToolTask? claimedBackgroundTask;
     try {
-      if (!isAskUser && !isSecretRequest && decision['allowed'] == true) {
-        final backgroundTaskId = resumeOwner?.backgroundTaskId;
-        final backgroundTasks = _backgroundTasks;
-        if (backgroundTaskId != null && backgroundTasks != null) {
-          final record = _persistedState?.backgroundTasks.findTask(
-            backgroundTaskId,
-          );
-          if (record == null || record.status.isTerminal) return false;
-          claimedBackgroundTask = backgroundTasks.attachClaimed(
-            record: record,
-            arguments: checkpoint.toolArguments,
-          );
-        }
+      final runsTool =
+          !isAskUser && !isSecretRequest && decision['allowed'] == true;
+      final backgroundTaskId = resumeOwner?.backgroundTaskId;
+      final backgroundTasks = _backgroundTasks;
+      if (backgroundTaskId != null && backgroundTasks != null) {
+        final record = _persistedState?.backgroundTasks.findTask(
+          backgroundTaskId,
+        );
+        // An answer cannot resume under a task that already ended.
+        if (record == null || record.status.isTerminal) return false;
+        // Every background-owned answer claims its task, not only one that
+        // executes: the terminal block is then derived from the same task for
+        // question, secret, deny and command endings alike.
+        claimedBackgroundTask = backgroundTasks.attachClaimed(
+          record: record,
+          arguments: checkpoint.toolArguments,
+        );
+      }
+      if (runsTool) {
         // Crossing this marker means startup must never replay the approved
         // side effect. If the process exits afterward, normal interrupted-tool
         // recovery records an unknown outcome instead.

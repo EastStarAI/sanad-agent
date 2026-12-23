@@ -380,8 +380,8 @@ void main() {
     expect(terminated, isEmpty);
   });
 
-  test('a terminal result row committed before the crash keeps its '
-      'background block and owes no second entry, delivery or wake', () async {
+  test('a non-cancelled terminal result row committed before the crash keeps '
+      'its background block and owes no second entry, delivery or wake', () async {
     insertTask(
       'task-terminal',
       toolCallId: 'call-terminal',
@@ -391,11 +391,11 @@ void main() {
       Message(
         role: MessageRole.tool,
         toolCallId: 'call-terminal',
-        content: 'Error: Tool execution timed out.',
+        content: 'Command completed.',
         metadata: const {
           'tool_call_id': 'call-terminal',
-          'is_error': true,
-          'background': {'state': 'timedOut', 'task_id': 'task-terminal'},
+          'is_error': false,
+          'background': {'state': 'done', 'task_id': 'task-terminal'},
         },
       ),
     ];
@@ -409,7 +409,7 @@ void main() {
     final row = histories[sessionId]!.single;
     expect(
       (row.metadata?['background'] as Map?)?['state'],
-      'timedOut',
+      'done',
       reason: 'the row itself keeps the terminal identity',
     );
   });

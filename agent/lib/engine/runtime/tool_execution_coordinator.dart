@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:logging/logging.dart';
-import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/view_image_media_metadata.dart';
@@ -13,6 +12,7 @@ import '../../capabilities/tools/base_tool.dart';
 import '../../core/di.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import '../../evolution/db/persisted_runtime_state_repository.dart';
+import '../../evolution/db/runtime/background_tool_task_repository.dart';
 import '../../evolution/session_manager.dart';
 import '../../plugins/plugin_manager.dart';
 import 'continuation_checkpoint_coordinator.dart';
@@ -21,6 +21,7 @@ import 'run_cancellation_scope.dart';
 import 'tool_background_registry.dart';
 import 'tool_execution_callbacks.dart';
 import 'tool_output_guard.dart';
+import 'tool_result_history.dart';
 import 'tool_rejection.dart';
 
 export 'tool_execution_callbacks.dart';
@@ -321,7 +322,7 @@ class ToolExecutionCoordinator {
       final alreadyAdded = callbacks.isToolMessagePresent(toolCall.id);
       if (!alreadyAdded) {
         final timing = toolTiming[toolCall.id];
-        await _appendToolMessage(
+        await appendToolResultMessage(
           callbacks,
           checkpointCoordinator,
           toolCall,
@@ -806,6 +807,11 @@ class ToolExecutionCoordinator {
     ToolExecutionResult typedResult;
     BackgroundToolTask? movedTask;
     Map<String, dynamic>? terminalBackgroundBlock;
+    // The task claimed for this resume, if any. It exists for every answer
+    // kind, not only for calls that execute, so every ending can report it.
+    final claimedTask = adoptClaimedBackgroundTask
+        ? _backgroundRegistry?.taskForToolCall(sessionId, toolCall.id)
+        : null;
     if (forcedOutput != null) {
       typedResult = ToolExecutionResult.text(
         forcedOutput,
@@ -819,17 +825,12 @@ class ToolExecutionCoordinator {
       if (resolution == null) {
         typedResult = ToolRejection.forCall(registry, toolCall.name);
       } else {
-        ToolBackgroundRegistry? backgroundRegistry;
-        BackgroundToolTask? claimedTask;
+        final backgroundRegistry = resolution.tool.backgroundCapable
+            ? _backgroundRegistry
+            : null;
         ToolExecutionResult? lateResult;
         Object? lateError;
         try {
-          backgroundRegistry = resolution.tool.backgroundCapable
-              ? _backgroundRegistry
-              : null;
-          claimedTask = adoptClaimedBackgroundTask
-              ? backgroundRegistry?.taskForToolCall(sessionId, toolCall.id)
-              : null;
           final execution = await runOrMoveWhenPossible(
             registry:
                 (adoptClaimedBackgroundTask && claimedTask?.isMoved == true) ||
@@ -858,19 +859,7 @@ class ToolExecutionCoordinator {
         } catch (e) {
           lateError = e;
         }
-        // A late return and a late throw after Stop or the deadline are the
-        // same closed call: its own cancellation is the one outcome, recorded
-        // on the real history row below, and its late payload is dropped.
-        if (claimedTask != null &&
-            claimedTask.isMoved &&
-            !_canPublishToolEvents(claimedTask.cancellationScope)) {
-          final outcome = backgroundRegistry!.claimedCancellationOutcome(
-            claimedTask,
-          );
-          typedResult = outcome.result;
-          movedTask = claimedTask;
-          terminalBackgroundBlock = outcome.block;
-        } else if (lateError != null) {
+        if (lateError != null) {
           typedResult = ToolExecutionResult.text(
             'Error executing tool: $lateError',
             isError: true,
@@ -883,6 +872,21 @@ class ToolExecutionCoordinator {
           );
         }
       }
+    }
+    if (claimedTask != null && claimedTask.isMoved) {
+      // One path for every background-owned resume: a closed call (Stop or its
+      // deadline) reports its own cancellation instead of a late return or
+      // throw, and the block always states the call's real end. It is committed
+      // on the history row before the event that carries it.
+      if (!_canPublishToolEvents(claimedTask.cancellationScope)) {
+        typedResult = _backgroundRegistry!
+            .claimedCancellationOutcome(claimedTask)
+            .result;
+      }
+      movedTask = claimedTask;
+      terminalBackgroundBlock = claimedTask.toEventBlock(
+        state: _terminalBackgroundState(claimedTask, typedResult),
+      );
     }
     typedResult = ToolOutputGuard.guardTypedResult(typedResult);
     final result = typedResult.displayText;
@@ -905,7 +909,7 @@ class ToolExecutionCoordinator {
     final commitsBackgroundFirst = terminalBackgroundBlock != null;
     if (appendToHistory &&
         (_defersMediaEvent(toolCall.name) || commitsBackgroundFirst)) {
-      await _appendToolMessage(
+      await appendToolResultMessage(
         callbacks,
         checkpointCoordinator,
         toolCall,
@@ -948,7 +952,7 @@ class ToolExecutionCoordinator {
     if (appendToHistory &&
         !_defersMediaEvent(toolCall.name) &&
         !commitsBackgroundFirst) {
-      await _appendToolMessage(
+      await appendToolResultMessage(
         callbacks,
         checkpointCoordinator,
         toolCall,
@@ -961,50 +965,23 @@ class ToolExecutionCoordinator {
     return (result: typedResult, moved: movedTask);
   }
 
-  static Future<void> _appendToolMessage(
-    ToolExecutionCallbacks callbacks,
-    ContinuationCheckpointCoordinator checkpointCoordinator,
-    ToolCall toolCall,
-    ToolExecutionResult result, {
-    DateTime? startedAt,
-    DateTime? terminalAt,
-    int? runtimeMs,
-    Map<String, dynamic>? background,
-  }) {
-    checkpointCoordinator.promoteCompletedToolResult(
-      Message(
-        role: MessageRole.tool,
-        toolResult: result,
-        toolCallId: toolCall.id,
-        metadata: {
-          'tool_call_id': toolCall.id,
-          'is_error': result.isError,
-          'started_at': ?startedAt?.toIso8601String(),
-          'terminal_at': ?terminalAt?.toIso8601String(),
-          'runtime_ms': ?runtimeMs,
-          'background': ?background,
-        },
-      ),
-    );
-    if (callbacks is TypedToolExecutionCallbacks) {
-      return (callbacks as TypedToolExecutionCallbacks).addTypedToolMessage(
-        toolCall,
-        result,
-        startedAt: startedAt,
-        terminalAt: terminalAt,
-        runtimeMs: runtimeMs,
-        background: background,
-      );
+  /// The terminal state of a background-owned resume's real end.
+  ///
+  /// A closed call reports its own reason; otherwise the result decides.
+  static BackgroundToolTaskStatus _terminalBackgroundState(
+    BackgroundToolTask task,
+    ToolExecutionResult result,
+  ) {
+    if (task.cancellationScope.reason == RunCancellationReason.timeout ||
+        result.errorCode == ToolResultErrorCode.timedOut) {
+      return BackgroundToolTaskStatus.timedOut;
     }
-    // Only the runner's typed callbacks persist a background block.
-    return callbacks.addToolMessage(
-      toolCall,
-      result.displayText,
-      isError: result.isError,
-      startedAt: startedAt,
-      terminalAt: terminalAt,
-      runtimeMs: runtimeMs,
-    );
+    if (task.cancellationScope.reason != null) {
+      return BackgroundToolTaskStatus.cancelled;
+    }
+    return result.isError
+        ? BackgroundToolTaskStatus.error
+        : BackgroundToolTaskStatus.done;
   }
 
   /// A refused call (user denial or policy deny) never ran; a card ended by
