@@ -117,7 +117,11 @@ class DeviceCommandClient {
     try {
       return await completer.future.timeout(timeout);
     } on TimeoutException {
-      throw StateError('Timed out waiting for $command on ${device.name}.');
+      throw DeviceCommandException(
+        'Timed out waiting for $command on ${device.name}.',
+        code: 'timeout',
+        command: command,
+      );
     } finally {
       unawaited(subscription.cancel());
     }

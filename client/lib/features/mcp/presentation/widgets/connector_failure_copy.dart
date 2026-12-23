@@ -1,3 +1,5 @@
+import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
+import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Localized wording for the bounded connector flow failures.
@@ -6,6 +8,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 /// an unknown code keeps a generic fallback instead of leaking its raw value.
 extension ConnectorFailureCopy on AppLocalizations {
   String connectFailureMessage(String? code) => switch (code) {
+    'timeout' => mcpServerTimedOut,
     'connector_not_found' => connectorsErrorNotFound,
     'connector_client_required' => connectorsErrorClientRequired,
     'connector_client_invalid' => connectorsErrorClientInvalid,
@@ -21,6 +24,50 @@ extension ConnectorFailureCopy on AppLocalizations {
       connectorsErrorAuthorizationUnavailable,
     'connector_scope_required' => connectorsErrorScopeRequired,
     _ => connectorsConnectFailed,
+  };
+
+  /// Localized wording for one custom-server inspection or form error code.
+  String inspectionFailureMessage(String? code) => switch (code) {
+    'timeout' => mcpServerTimedOut,
+    'connector_authorization_unavailable' =>
+      connectorsErrorAuthorizationUnavailable,
+    _ => mcpConnectionFailed,
+  };
+
+  /// Localized label for a daemon-reported inspection `auth_state`.
+  String mcpAuthStateLabel(String? state) => switch (state) {
+    'not_required' => mcpAuthStateNotRequired,
+    'approved' => mcpAuthStateApproved,
+    'authorization_required' => mcpAuthStateAuthorizationRequired,
+    'error' => mcpAuthStateError,
+    _ => mcpUnknown,
+  };
+
+  /// Localized label for a custom-server authentication method.
+  String mcpAuthTypeLabel(McpAuthType type) => switch (type) {
+    McpAuthType.none => mcpAuthTypeNone,
+    McpAuthType.bearer => mcpAuthTypeBearer,
+    McpAuthType.oauth => mcpAuthTypeOAuth,
+    McpAuthType.customHeaders => mcpAuthTypeCustomHeaders,
+  };
+
+  /// Localized label for a custom-server transport type.
+  String mcpTransportLabel(McpTransportType? transport) => switch (transport) {
+    McpTransportType.auto => mcpAutoDetect,
+    McpTransportType.streamableHttp => mcpTransportStreamableHttp,
+    McpTransportType.sse => mcpTransportSse,
+    McpTransportType.stdio => mcpTransportStdio,
+    null => mcpUnknown,
+  };
+
+  /// Localized label for an in-form OAuth flow status.
+  String mcpOAuthStatusLabel(McpOAuthStatus status) => switch (status) {
+    McpOAuthStatus.pending => mcpOAuthStatusPending,
+    McpOAuthStatus.authorizationRequired => mcpAuthStateAuthorizationRequired,
+    McpOAuthStatus.approved => mcpAuthStateApproved,
+    McpOAuthStatus.error => mcpAuthStateError,
+    McpOAuthStatus.cancelled => mcpOAuthStatusCancelled,
+    McpOAuthStatus.expired => mcpOAuthStatusExpired,
   };
 
   /// The localized meaning of one bounded flow failure.

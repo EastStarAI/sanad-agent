@@ -1,24 +1,8 @@
 import 'package:uuid/uuid.dart';
 
-enum McpAuthType {
-  none('None'),
-  bearer('Bearer token'),
-  oauth('OAuth'),
-  customHeaders('Custom headers');
+enum McpAuthType { none, bearer, oauth, customHeaders }
 
-  const McpAuthType(this.displayName);
-  final String displayName;
-}
-
-enum McpTransportType {
-  auto('Auto-detect'),
-  streamableHttp('Streamable HTTP'),
-  sse('SSE'),
-  stdio('STDIO');
-
-  const McpTransportType(this.displayName);
-  final String displayName;
-}
+enum McpTransportType { auto, streamableHttp, sse, stdio }
 
 class McpServerConfig {
   McpServerConfig({
