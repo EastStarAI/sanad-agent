@@ -26,6 +26,21 @@ node "<skill-dir>/scripts/supervisor.mjs" watch \
 
 After each printed text event (and attached as `summary` on each `--json` entry), `watch` prints one short `summary` line built from cheap local reads only; a machine-local wrapper script that filtered events and ran these checks is retired. It reports seats `active/max` and `queued`, commits behind the locally known `origin/main` for the delegation CLI the supervisor spawns (`sanad --version` now prints its build `Commit:`; the build SHA is cached while the count is recomputed against the local ref each refresh), the running daemon resolved for the event's task Home and gateway endpoint (live `dev/runtime-launcher-*.json` lease only; `?` when no matching runtime can be identified), and the supervisor code, disk free from a single `statfsSync` call (omitted when the runtime exposes none; no subprocess), and every configured file cap. Two options feed the project-specific parts: `--summary-command <command>` runs one user-configured read-only command once per event batch and condenses its output (inventory-shaped text or JSON reduces to worktrees removable/keep/dirty, test environments, and orphans; any other text is condensed to its last line), and repeatable `--size-cap <path>:<bytes>` reports each file's size against its cap (`ok` or `OVER`). No network is used, no per-session CLI call is made, and no running-test-process count is attempted.
 
+## Card reminders
+
+Reminders are stored outside any run at `<configRoot>/delegate-task-supervisor/reminders.json` (beside `supervisor-seat.json` and `workspaces.json`), so they survive a supervisor restart and a new run. Manage them with three commands:
+
+```bash
+node "<skill-dir>/scripts/supervisor.mjs" remind --card <n> --at <duration|iso-with-zone> --text "<short text>" [--reason "<reason>"] [--json]
+node "<skill-dir>/scripts/supervisor.mjs" reminders [--json]
+node "<skill-dir>/scripts/supervisor.mjs" cancel-reminder --id <id> [--json]
+```
+
+- `--at` accepts a positive integer duration (`30s`, `45m`, `2h`, `3d`, `1w`) or an ISO-8601 timestamp with an explicit timezone (`Z`, `+02:00`, `-0500`). Naive timestamps without a timezone, zero or negative durations, and invalid calendar dates are refused.
+- Setting a reminder again for the same card replaces the pending reminder and requires `--reason`, which is kept on the new pending record and shown by `reminders`.
+- Due reminders are delivered through the existing `supervisor.mjs watch` loop on its existing 500 ms liveness tick (largest delay while `watch` is running: 500 ms; when a reminder passed while nothing was running, it arrives on the next `watch` start). Each reminder prints once as an actionable `reminder_due` entry containing the card number, text, and reason when present, alongside local actionable events (never held back as D49 level 3).
+- Delivery never loses a reminder: `dueReminders` reads pending due records without modifying `reminders.json`, `watch` emits the batch and flushes stdout, and only after flush succeeds does `markRemindersDelivered` take the short-lived `wx` lockfile (`reminders.lock`) and mark exactly those ids `delivered` with `writeJsonAtomic`. Ordinary single-watch use delivers once; a crash or stdout failure before marking replays on the next watch instead of dropping. With two concurrent watches a repeat is acceptable and a loss is not; cancelled and replaced reminders never fire. A damaged or unreadable `reminders.json` never stops `watch`: it prints one clear non-repeating stderr line, leaves the file untouched, and keeps other events flowing. `watch-once.mjs` stays read-only and does not consume global reminders.
+
 ## Stale-state fallback
 
 The synthetic `supervisor_stale` intervention is produced using filesystem events first and a one-second bounded liveness fallback, so callers cannot block forever on stale state.

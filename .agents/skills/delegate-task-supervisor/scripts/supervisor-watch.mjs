@@ -37,6 +37,7 @@ import {
 import { boundCardLine, parseCardHookLine, writeRunningCards } from './supervisor-cards.mjs';
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
+import { dueReminders as loadDueReminders, markRemindersDelivered, reminderWatchEntry } from './supervisor-reminders.mjs';
 
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
 // Reading the whole journal is deliberate: run journals are small (one record
@@ -562,10 +563,31 @@ export async function watchCommand(options) {
   }) : null;
 
   const pendingCursor = new Map();
+  const pendingReminderIds = new Set();
+  const lastReminderErrors = new Map();
+  let writeFailed = false;
   let inFlight = 0;
   let drained = null;
   let stopped = false;
   const watchers = [];
+
+  const reportReminderError = (phase, error) => {
+    const message = error?.message ?? String(error);
+    if (lastReminderErrors.get(phase) === message) return;
+    lastReminderErrors.set(phase, message);
+    process.stderr.write(`supervisor: ${message}\n`);
+  };
+
+  const readDueReminders = () => {
+    try {
+      const entries = loadDueReminders().map((reminder) => reminderWatchEntry(reminder));
+      lastReminderErrors.delete('read');
+      return entries;
+    } catch (error) {
+      reportReminderError('read', error);
+      return [];
+    }
+  };
 
   const flushCursor = () => {
     let changed = false;
@@ -578,6 +600,16 @@ export async function watchCommand(options) {
     pendingCursor.clear();
     if (events?.commit(cursor)) changed = true;
     if (changed) saveCursor(cursorPath, cursor);
+    if (pendingReminderIds.size > 0) {
+      const ids = [...pendingReminderIds];
+      pendingReminderIds.clear();
+      try {
+        markRemindersDelivered({ ids });
+        lastReminderErrors.delete('mark');
+      } catch (error) {
+        reportReminderError('mark', error);
+      }
+    }
   };
 
   const whenDrained = () => {
@@ -590,12 +622,17 @@ export async function watchCommand(options) {
       ? `${JSON.stringify(entry)}\n`
       : `${entry.line}\n${entry.summary ? `summary  ${entry.summary}\n` : ''}`;
     inFlight += 1;
-    // The cursor advances only after this line is flushed, so a watcher that
-    // dies mid-print replays the event instead of losing it.
-    process.stdout.write(line, () => {
+    // The cursor and reminder delivery advance only after this line is flushed,
+    // so a watcher that dies or fails mid-print replays instead of losing it.
+    process.stdout.write(line, (err) => {
+      if (err) {
+        writeFailed = true;
+      } else if (entry.kind === 'reminder_due' && entry.reminderId) {
+        pendingReminderIds.add(entry.reminderId);
+      }
       inFlight -= 1;
       if (inFlight === 0) {
-        flushCursor();
+        if (!writeFailed) flushCursor();
         const resolver = drained;
         drained = null;
         resolver?.();
@@ -630,9 +667,10 @@ export async function watchCommand(options) {
   const cycle = async ({ forceExternal = false } = {}) => {
     for (const runDir of runDirs) reconcileRun(runDir);
     const localBatch = scan();
+    const dueReminders = readDueReminders();
     let batch;
     if (!events) {
-      batch = localBatch;
+      batch = [...localBatch, ...dueReminders];
     } else {
       const external = events.poll();
       const actionableLocal = localBatch.filter((entry) => entry.actionable);
@@ -640,12 +678,13 @@ export async function watchCommand(options) {
       const level3 = forceExternal
         ? events.flushAll()
         : events.flushDecision({
-          localActions: actionableLocal.length,
+          localActions: actionableLocal.length + dueReminders.length,
           seatFree: runsHaveFreeSeat(runDirs),
         });
-      // D49 order inside one cycle: source notices, level 1 (local work first,
-      // then external events touching it), level 2, the batched level 3.
-      batch = [...external.notices, ...actionableLocal, ...external.level1, ...otherLocal, ...level3];
+      // D49 order inside one cycle: source notices, level 1 (local work and due
+      // reminders first, then external events touching running cards), level 2,
+      // the batched level 3.
+      batch = [...external.notices, ...actionableLocal, ...dueReminders, ...external.level1, ...otherLocal, ...level3];
     }
     if (batch.length > 0) {
       const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
@@ -668,7 +707,7 @@ export async function watchCommand(options) {
       run.handled = Math.max(run.handled, pendingCursor.get(run.runDir) ?? 0);
     }
     await whenDrained();
-    flushCursor();
+    if (!writeFailed) flushCursor();
     return batch.length;
   };
 
