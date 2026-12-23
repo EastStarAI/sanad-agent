@@ -157,5 +157,70 @@ void main() {
       expect(merged.tool?['name'], 'shell_execute');
       expect(merged.tool?['output'], 'files.txt');
     });
+
+    test(
+      'a moved placeholder accepts its matching task terminal background state',
+      () {
+        final state = ConversationState();
+        final movedAt = DateTime(2026, 1, 1, 10, 0, 0);
+        // The real first entry: a completed tool result that already carries
+        // `isError: false` and the task's nonterminal background state.
+        state.apply(
+          CanonicalEvent(
+            id: 'call-1-first-entry',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            tool: const {
+              'name': 'system_ask_user',
+              'isError': false,
+              'output': 'Still running in the background as task task-1.',
+            },
+            timestamp: movedAt,
+            metadata: const {
+              'background': {'state': 'awaiting_user', 'task_id': 'task-1'},
+            },
+          ),
+        );
+        // The real result of the same call: equally terminal, with the task's
+        // terminal state and the answer the model received.
+        state.apply(
+          CanonicalEvent(
+            id: 'call-1-real-result',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            tool: const {'isError': false, 'output': 'README.md'},
+            timestamp: movedAt.add(const Duration(seconds: 2)),
+            metadata: const {
+              'background': {'state': 'done', 'task_id': 'task-1'},
+            },
+          ),
+        );
+
+        final settled = state.events.single;
+        expect(settled.background?.state, 'done');
+        expect(settled.tool?['output'], 'README.md');
+
+        // Ordinary tool precedence stays: a terminal row that already carries
+        // an error flag is not enriched by another versionless terminal result
+        // of a different task.
+        state.apply(
+          CanonicalEvent(
+            id: 'stale-result',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            tool: const {'isError': false, 'output': 'stale output'},
+            timestamp: movedAt.add(const Duration(seconds: 3)),
+            metadata: const {
+              'background': {'state': 'done', 'task_id': 'task-2'},
+            },
+          ),
+        );
+        expect(state.events.single.tool?['output'], 'README.md');
+        expect(state.events.single.background?.taskId, 'task-1');
+      },
+    );
   });
 }
