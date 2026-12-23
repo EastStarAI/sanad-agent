@@ -868,6 +868,120 @@ void main() {
         expect(second, isFalse);
       },
     );
+
+    test(
+      'resumeBackgroundDecision reports a skipped secret without permission_denied',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-secret-restart';
+        const toolCallId = 'call-bg-secret-restart';
+        const requestId = 'req-bg-secret-restart';
+        const decision = {
+          'allowed': false,
+          SecretAcquisition.outcomeKey: 'skipped',
+        };
+        final expected = SecretAcquisition.resultFor(decision);
+
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final checkpoint = SuspendedCheckpoint(
+          checkpointId: 'checkpoint-bg-secret',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: toolCallId,
+          toolName: SecretToolNames.request,
+          status: 'awaiting_permission',
+          toolArguments: const {'fields': []},
+          permissionPayload: const {'fields': []},
+          createdAt: now,
+          updatedAt: now,
+        );
+        SessionDB.fromState(stateDb).saveSuspendedCheckpoint(checkpoint);
+        repo.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: 'task-bg-secret-restart',
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            toolName: SecretToolNames.request,
+            runId: 'run-bg-secret-restart',
+            generation: 2,
+            status: BackgroundToolTaskStatus.awaitingUser,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        when(
+          mockSessionManager.getSuspendedCheckpointByRequestId(requestId),
+        ).thenReturn(checkpoint);
+        when(
+          mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId),
+        ).thenAnswer((_) {
+          SessionDB.fromState(
+            stateDb,
+          ).deleteSuspendedCheckpointByRequestId(requestId);
+        });
+        when(
+          mockAgentRunner.beginAuthoritativeRun(
+            'run-bg-secret-restart',
+            generation: 2,
+          ),
+        ).thenReturn(null);
+        when(
+          mockAgentRunner.endAuthoritativeRun('run-bg-secret-restart'),
+        ).thenReturn(null);
+        when(
+          mockAgentRunner.resumeAfterToolCall(
+            toolCallId: toolCallId,
+            toolName: SecretToolNames.request,
+            arguments: checkpoint.toolArguments,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            forcedOutput: expected.text,
+            forcedIsError: expected.isError,
+            forcedErrorCode: null,
+            onToolEvent: anyNamed('onToolEvent'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((_) async* {
+          yield 'secret skipped cleanly';
+        });
+
+        final service = SuspendedResumeService(
+          checkpointStore: SuspendedCheckpointStore(
+            sessionManager: mockSessionManager,
+          ),
+          sessionManager: mockSessionManager,
+          runtimeCatalog: runtimeCatalog,
+          runtimeContextBuilder: const RuntimeContextBuilder(
+            skillRegistry: SkillRegistry(),
+          ),
+          workspaceRuntimeService: workspaceRuntimeService,
+          permissionManager: getIt<PermissionManager>(),
+          persistedState: repo,
+        );
+
+        final responses = <GatewayResponse>[];
+        final resumed = await service.resumeBackgroundDecision(
+          requestId: requestId,
+          decision: decision,
+          emitResponse: (response) async => responses.add(response),
+        );
+        expect(resumed, isTrue);
+        expect(responses.last.message.content, 'secret skipped cleanly');
+        expect(
+          await service.resumeBackgroundDecision(
+            requestId: requestId,
+            decision: decision,
+            emitResponse: (_) async {},
+          ),
+          isFalse,
+        );
+      },
+    );
   });
 }
 

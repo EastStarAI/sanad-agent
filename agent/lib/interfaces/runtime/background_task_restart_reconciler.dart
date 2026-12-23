@@ -152,10 +152,12 @@ class BackgroundTaskRestartReconciler {
           record.processFingerprint,
         );
         String? cleanupOutcome;
+        String? cleanupDiagnostics;
         if (fingerprint != null) {
           try {
             final report = await _terminate(fingerprint);
             cleanupOutcome = report.outcome.name;
+            cleanupDiagnostics = report.diagnostics;
           } catch (error) {
             cleanupOutcome = 'terminationFailed';
             _logger.warning(
@@ -163,10 +165,23 @@ class BackgroundTaskRestartReconciler {
               'task ${record.taskId} (pid ${fingerprint.pid}): $error',
             );
           }
-          _logger.info(
-            'Terminated the persisted process tree of background task '
-            '${record.taskId} (pid ${fingerprint.pid}): $cleanupOutcome.',
-          );
+          if (cleanupDiagnostics == 'already_exited_after_restart') {
+            _logger.info(
+              'Process tree of background task ${record.taskId} '
+              '(pid ${fingerprint.pid}) had already exited.',
+            );
+          } else if (cleanupOutcome == 'exited' ||
+              cleanupOutcome == 'escalated') {
+            _logger.info(
+              'Terminated the persisted process tree of background task '
+              '${record.taskId} (pid ${fingerprint.pid}): $cleanupOutcome.',
+            );
+          } else {
+            _logger.warning(
+              'Could not confirm termination of background task '
+              '${record.taskId} (pid ${fingerprint.pid}): $cleanupOutcome.',
+            );
+          }
         }
         final settled = repository.transition(
           taskId: record.taskId,
@@ -174,7 +189,11 @@ class BackgroundTaskRestartReconciler {
         );
         if (settled != null) {
           _settled.add(
-            _SettledRecord(record: settled, cleanupOutcome: cleanupOutcome),
+            _SettledRecord(
+              record: settled,
+              cleanupOutcome: cleanupOutcome,
+              cleanupDiagnostics: cleanupDiagnostics,
+            ),
           );
         }
       } catch (error) {
@@ -364,6 +383,9 @@ class BackgroundTaskRestartReconciler {
     }
     final cleanup = settled.cleanupOutcome;
     final outcome = switch (cleanup) {
+      'exited'
+          when settled.cleanupDiagnostics == 'already_exited_after_restart' =>
+        'Its process tree had already exited.',
       'exited' || 'escalated' => 'Its process tree was terminated.',
       null => 'It had no process fingerprint to terminate.',
       _ =>
@@ -380,8 +402,13 @@ class BackgroundTaskRestartReconciler {
 
 /// One settled record with the cleanup outcome that settled it.
 class _SettledRecord {
-  const _SettledRecord({required this.record, this.cleanupOutcome});
+  const _SettledRecord({
+    required this.record,
+    this.cleanupOutcome,
+    this.cleanupDiagnostics,
+  });
 
   final BackgroundToolTaskRecord record;
   final String? cleanupOutcome;
+  final String? cleanupDiagnostics;
 }

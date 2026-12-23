@@ -98,16 +98,19 @@ answers once with one true outcome.
 - [x] Commit: `fix(772): persist late background process fingerprints`.
 
 ### G2 - Honest restart outcome and secret card resume outcome
-- [ ] **Red:** `already_exited_after_restart` is not reported as terminated; a
+- [x] **Red:** `already_exited_after_restart` is not reported as terminated; a
   skipped secret card answered after restart does not carry `permission_denied`;
   permission, question and secret cards stay preserved across restart.
-- [ ] **Implement:** thread `cleanupDiagnostics` in
+- [x] **Implement:** thread `cleanupDiagnostics` in
   `BackgroundTaskRestartReconciler`; exclude `isSecretRequest` from the
   permission-denial `forcedErrorCode` in `SuspendedResumeService`.
-- [ ] **Green:** focused tests in
-  `agent/test/interfaces/runtime/background_task_restart_reconciler_test.dart`
-  and `agent/test/interfaces/suspended_resume_restart_test.dart`.
-- [ ] Commit: `fix(772): report honest restart cleanup and secret outcome`.
+- [x] **Green:** focused tests in
+  `agent/test/interfaces/runtime/background_task_restart_reconciler_test.dart`,
+  `agent/test/interfaces/suspended_resume_restart_test.dart`,
+  `agent/test/interfaces/runtime/background_card_answer_restart_test.dart`, and
+  `agent/test/interfaces/runtime/background_card_stop_restart_test.dart`
+  (28 passed, 3217ms).
+- [x] Commit: `fix(772): report honest restart cleanup and secret outcome`.
 
 ### G3 - Docs, archive, and plan branch sync
 - [ ] Update `docs/technical/background_tools_runtime.md` for late fingerprint

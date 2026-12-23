@@ -307,7 +307,7 @@ class SuspendedResumeService {
         forcedOutput: forcedOutput,
         forcedIsError: forcedIsError,
         // A user denial never ran the tool: record the typed refusal.
-        forcedErrorCode: !isAskUser && decision['allowed'] != true
+        forcedErrorCode: !isAskUser && !isSecretRequest && decision['allowed'] != true
             ? ToolResultErrorCode.permissionDenied
             : null,
         onToolEvent:

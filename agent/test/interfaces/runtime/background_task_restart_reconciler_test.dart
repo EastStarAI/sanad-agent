@@ -45,6 +45,7 @@ void main() {
   late List<SuspendedCheckpoint> checkpoints;
   late Map<String, List<Message>> histories;
   late Set<int> failingPids;
+  late Set<int> alreadyExitedPids;
   late List<String> wakes;
   late bool wakeError;
   late bool sessionBusy;
@@ -65,6 +66,7 @@ void main() {
     // History is the same store the appender writes, as in the real runtime.
     histories = {sessionId: appender.rows};
     failingPids = {};
+    alreadyExitedPids = {};
     wakes = [];
     wakeError = false;
     sessionBusy = false;
@@ -106,6 +108,9 @@ void main() {
         return ToolProcessCleanupReport(
           outcome: ToolProcessCleanupOutcome.exited,
           pid: fingerprint.pid,
+          diagnostics: alreadyExitedPids.contains(fingerprint.pid)
+              ? 'already_exited_after_restart'
+              : null,
         );
       },
     );
@@ -193,6 +198,30 @@ void main() {
       persisted.backgroundTasks.findTask('task-1')!.status,
       BackgroundToolTaskStatus.delivered,
     );
+  });
+
+  test('an already-exited tree and a missing fingerprint do not claim termination', () async {
+    alreadyExitedPids.add(4242);
+    insertTask(
+      'task-exited',
+      toolCallId: 'call-exited',
+      processFingerprint: fingerprint(4242),
+    );
+    insertTask('task-none', toolCallId: 'call-none');
+
+    await reconcile();
+
+    final exited = appender.rows.singleWhere(
+      (row) => row.metadata?['message_id'] == 'background:task-exited',
+    );
+    expect(exited.content, contains('Its process tree had already exited.'));
+    expect(exited.content, isNot(contains('was terminated')));
+
+    final missing = appender.rows.singleWhere(
+      (row) => row.metadata?['message_id'] == 'background:task-none',
+    );
+    expect(missing.content, contains('It had no process fingerprint to terminate.'));
+    expect(missing.content, isNot(contains('was terminated')));
   });
 
   test('a second start is a no-op', () async {
