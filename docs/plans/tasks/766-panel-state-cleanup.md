@@ -1,0 +1,105 @@
+---
+title: "766: right panel forgets what is gone"
+status: "in_progress"
+current_gate: "G1 - Red tests"
+remaining_estimate: "red tests, cleanup wiring, conversation-scoped scroll keys, verification"
+priority: "normal"
+parent_plan: "../../done/308-right-panel.md"
+base_branch: "main"
+merge_into: "main"
+size: M
+weight: 3
+estimate_time: "1h30m"
+estimate_lines: 140
+estimate_rationale: "M by three cleanup hooks in existing owners plus one widget key change; weight 3 for red-first controller and widget tests across the panel's state and scroll memory."
+---
+
+# 766 - Right panel forgets what is gone
+
+## Goal
+
+Close the two "After the merge" findings of the 765 review (card 409, parent
+308):
+
+1. `RightPanelController` keeps one state per device and conversation for the
+   whole app run and never drops it. Forget a conversation's state when it is
+   deleted, all of a device's states when the device leaves the inventory, and
+   everything on sign-out or account switch.
+2. The horizontal place of a long line is remembered by file path only, so the
+   same path opened in a second conversation starts at the first conversation's
+   offset. Make the remembered key belong to the conversation too.
+
+## Locked decisions and scope
+
+- Use signals that already exist: `SessionCubit.deletedSessions`, the
+  `DeviceCubit` inventory stream, and the `AuthCubit` identity listener in
+  `AppShell`. No new stream, request, timer, or class.
+- Do not edit `right_panel_registry.dart` or `right_panel_tab_strip.dart`
+  (`feat/742-background-tab` changes them).
+- Panel state stays in memory only; the width stays session-scoped and resets
+  on sign-out.
+- No runtime is started; live-only checks are listed in the report.
+
+## Gates
+
+### G0 - Task plan
+
+- [x] Write `docs/plans/tasks/766-panel-state-cleanup.md` and commit.
+
+### G1 - Red tests
+
+- [ ] Controller unit tests: a deleted conversation's state is dropped and
+      never restored, a removed device's states are dropped, sign-out drops
+      every conversation and the width.
+- [ ] Widget test: the same file path in a second conversation starts at its
+      own horizontal offset (highlighted code and plain branches).
+
+### G2 - Implementation
+
+- [ ] Add `forgetConversation`, `retainDevices`, and `clear` to
+      `RightPanelController`; never store an empty conversation state.
+- [ ] Wire `SessionCubit.deletedSessions` in `HomeScreen`, the `DeviceCubit`
+      inventory in `AppShell`, and sign-out/account switch in `AppShell`.
+- [ ] Scope both `PageStorageKey`s in `FileContentView` by the conversation
+      from `FileViewerTab`.
+
+### G3 - Verification and landing
+
+- [ ] `fvm flutter pub get`, `fvm flutter gen-l10n`, `fvm flutter analyze`
+      clean in `client/` (bounded output).
+- [ ] Focused tests plus `client/test/guards` pass with durations recorded.
+- [ ] Merge the latest `main`.
+- [ ] Archive this plan to `docs/plans/tasks/done/` and update `docs/llms.txt`.
+- [ ] Landing checks: guards of every changed package,
+      `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`,
+      `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
+- [ ] Write `REPORT.md` (<= 10 lines) with the head commit and live-test list.
+
+## Acceptance Criteria
+
+- [ ] Deleting conversation A drops its saved panel state; A reopened later
+      starts closed with no tabs while conversation B keeps its own.
+- [ ] A device removed from the inventory leaves no state keyed by it, and
+      every other device keeps its conversations.
+- [ ] Sign-out (or an account switch) leaves no conversation state and resets
+      the docked width to the default.
+- [ ] The same path scrolled in conversation A starts at offset 0 in
+      conversation B, and A keeps its offset on return.
+- [ ] `right_panel_registry.dart` and `right_panel_tab_strip.dart` are
+      untouched, and no new class, stream, request, or timer is added.
+
+## Definition of Done
+
+- [ ] `fvm flutter analyze` clean in `client/`.
+- [ ] Focused tests and `client/test/guards` pass, durations recorded.
+- [ ] Plan-number and done-gate checks pass.
+- [ ] Task plan moved to `docs/plans/tasks/done/766-panel-state-cleanup.md` and
+      `docs/llms.txt` updated.
+- [ ] No runtime started; live-only checks listed in the report.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
