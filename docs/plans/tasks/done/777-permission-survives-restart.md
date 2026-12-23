@@ -1,0 +1,124 @@
+---
+title: "777: An unanswered permission card survives an Agent restart"
+status: "completed"
+current_gate: "G4"
+remaining_estimate: "0%"
+priority: "normal"
+parent_plan: "../252-background-tools.md"
+base_branch: "fix/775-restart-answer-state"
+merge_into: "main"
+size: S
+weight: 3
+estimate_time: "45m"
+estimate_lines: 70
+estimate_rationale: "S by one Agent owner plus two focused tests; weight 3 because the deletion sits on the live move path and the fix must keep the card answerable without re-running an already started command."
+---
+
+# 777 - An unanswered permission card survives an Agent restart
+
+## Goal
+
+A permission card nobody answered stays answerable after a restart exactly like
+a question card: allow then runs the command once, deny reaches the model once,
+and a command that really started still settles as interrupted by the restart.
+Two waiting cards of one turn both survive.
+
+Found live (report `live-276-background-phone` row C5, TH1 record
+`background_tool_tasks` 404b9155, session a2055de1).
+
+## Root cause (file:line)
+
+The suspended checkpoint of a moved call is deleted on the live move path:
+
+1. `agent/lib/engine/runtime/tool_execution_coordinator.dart:951`
+   `_appendToolMessage` promotes the moved call's first entry.
+2. `agent/lib/engine/runtime/continuation_checkpoint_coordinator.dart:298`
+   `promoteCompletedToolResult` hands the rich envelope to its owner.
+3. `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:525`
+   deletes every suspended checkpoint of that tool call id with raw SQL and no
+   background-task guard.
+
+A permission or question wait writes its checkpoint before it waits
+(`agent/lib/capabilities/permissions/permission_manager.dart:185`,
+`agent/lib/capabilities/runtime/interactive_user_input.dart:88`), so the
+first-entry promotion erases the only durable evidence `_preservesInteractiveWait`
+(`agent/lib/interfaces/runtime/background_task_restart_reconciler.dart:301-311`)
+reads. The earlier guard (`29621e668`) covered only
+`SuspendedCheckpointRepository.deleteSuspendedCheckpointByToolCallId` and
+`deleteSuspendedCheckpointsForSession`; the promotion delete kept the hole.
+The same raw delete exists at
+`agent/lib/evolution/db/runtime/tool_terminal_commit_coordinator.dart:176`.
+
+## Locked decisions and scope
+
+- Agent only.
+- The rule "a checkpoint owned by a live background task is not deleted by
+  tool-call id" stays owned by `SuspendedCheckpointRepository`; every by-call
+  delete reuses it instead of copying the SQL.
+- A command that reached `executing_tool` is not preserved: it may have
+  started, so it keeps the interrupted-by-restart outcome.
+- No runtime and no environment is started here.
+
+## Gates
+
+### G0 - Task file and root cause
+- [x] Record the root cause as `file:line`, the scope, the estimate and the
+  ordered gates.
+
+### G1 - Red test
+- [x] A focused test proves a permission checkpoint owned by a live background
+  task survives promotion of the moved call's first entry.
+- [x] A focused test proves two waiting checkpoints (permission and question)
+  of one work item both survive their promotions.
+- [x] Both fail before the fix for the right reason (checkpoint null after
+  promotion, 6455ms) and pass after it (12 passed, 3632ms).
+
+### G2 - Implementation
+- [x] `SuspendedCheckpointRepository` exposes the guarded by-call delete once.
+- [x] The promotion and terminal-commit deletes use it.
+
+### G3 - Documentation and archive
+- [x] `docs/technical/background_tools_runtime.md` names the one guarded rule;
+  `agent/lib/evolution/db/runtime/AGENTS.md` no longer says promotion always
+  removes the checkpoint.
+- [x] This file is archived under `docs/plans/tasks/done/` with its
+  `docs/llms.txt` line.
+
+### G4 - Verification
+- [x] Agent analyzer clean (`fvm dart analyze`: No issues found); guards 43
+  passed (13732ms); `session_execution_state_coordinator_test.dart` 12 passed
+  (3632ms); related checkpoint/restart files 34 passed (16683ms);
+  `suspended_resume_restart_test.dart` 9 passed (2288ms); after formatting the
+  three touched files 37 passed (5904ms).
+- [x] `ruby scripts/ci/check_plan_numbers.rb` and
+  `ruby scripts/ci/check_done_gates.rb main` exit 0.
+- [x] Report names what only a live run can prove.
+
+## Acceptance Criteria
+
+- [x] Given a moved call waiting for permission with no answer, when the
+  daemon restarts, then its record and checkpoint are kept and the card stays
+  answerable. Proven by the two new promotion tests plus the reconciler's
+  preserved-card coverage.
+- [x] Given such a card, when it is allowed, then the command runs once; when
+  it is denied, then the model gets one refusal result. Proven by
+  `background_card_answer_restart_test.dart` and
+  `suspended_resume_restart_test.dart`, still passing.
+- [x] Given a command that reached `executing_tool`, when the daemon restarts,
+  then it still settles as interrupted by the restart. Proven by the existing
+  second-restart case that does not replay `executing_tool`.
+- [x] Given two waiting cards of one turn, then both survive. Proven by the
+  second new test.
+
+## Definition of Done
+
+- [x] Analyzer, guards and focused tests pass with durations.
+- [x] Owning documentation is updated and the task file is archived.
+- [x] Local commits only; no push, no PR.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -

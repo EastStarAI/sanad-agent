@@ -27,6 +27,12 @@ contract as it is now, with the restart rules in one place.
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
   round. The entry's message id is `background:<taskId>`.
+- `suspended_checkpoints` holds a waiting card's durable answer path until the
+  card is answered or its task ends. Every delete by tool call id - the
+  first-entry promotion, the terminal commit and Stop - goes through
+  `SuspendedCheckpointRepository.deleteByToolCallId`, which skips a row a live
+  `background_tool_tasks` record (`running` or `awaiting_user`) owns, so a
+  permission wait survives a restart exactly like a question wait.
 
 ## Restart
 
