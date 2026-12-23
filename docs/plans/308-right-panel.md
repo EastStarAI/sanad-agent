@@ -55,12 +55,20 @@ plan, not a task.
    rotation swap only the presentation, preserving open intent, tabs and
    selection; never two hosts, never reopen a dismissed sheet.
 6. **The phone sheet is a modal sheet route only.** No separate conversation
-   screen and no URL change. Android Back closes the active file tab when
-   another file tab remains, otherwise dismisses the sheet without popping the
-   conversation. iOS swipe-down dismisses and preserves tabs; the in-sheet
-   chevron closes only the active file tab. Keyboard insets respected, controls
-   mirrored, active strip item visible, >= 48 px targets. Escape dismisses the
-   desktop sheet or closes the active docked file tab, never global navigation.
+   screen and no URL change. Replaced by the owner's 2026-12-23 decisions
+   (task 760): two fixed stops via `DraggableScrollableSheet` (`2/3` and full
+   height below the status bar, never content-derived); drag down from full
+   goes to `2/3` first, then closes keeping tabs; switching tabs never changes
+   the stop. One compact top row replaces the "Panel" title and the back
+   chevron on both sheet and dock: registry-driven `+` menu at the start edge,
+   horizontally scrollable tabs, fixed close button at the end (36 px high on
+   dock; visual chips 32–36 px and >= 48 px touch targets on phone). Android
+   Back closes the active file tab when another file tab remains, otherwise
+   dismisses the sheet without popping the conversation. Keyboard insets
+   respected, controls mirrored, active strip item visible. Escape dismisses
+   the desktop sheet or closes the active docked file tab, never global
+   navigation. Landscape stays a sheet (the two stops may collapse to full
+   height when height is small).
 7. **Nothing changes when the panel is closed.** No host, no reserved space.
 8. **Files always come from the Agent.** One tree command, one read command, one
    tab controller, one renderer set; no second tree service, local fallback or
@@ -300,15 +308,17 @@ adds a doc, and records timing and UI evidence.
   earlier pages, a stale reply is ignored, the sheet's vertical drag still works
   while code scrolls horizontally and stays LTR, and the profile gate near the
   caps on a low-end phone and a fast host records frame misses, CPU and peak
-  memory before any smoothness claim; the 390x844 test opens the viewer full
-  height with Arabic Markdown RTL and code LTR.
+  memory before any smoothness claim; the 390x844 test opens the viewer at the
+  sheet's 2/3 stop (superseded by task 760) with Arabic Markdown RTL and code
+  LTR.
 
 ### 725 - Open a file from the conversation
 - **Size:** S · **Weight:** 3 · **Order:** 4 · **Depends on:** 724.
 - **Goal:** A file name on a file tool row opens the same tab as the tree, with
   the same workspace-scoped open intent and tab identity; path semantics come
   from the Agent path model, not the phone OS; an outside path shows refusal,
-  never a rebase; the panel opens if closed (full height on a phone).
+  never a rebase; the panel opens if closed (at the sheet's 2/3 stop on a phone
+  per task 760).
 - **Extends:** `file_tool_tile.dart:17,261,369`, `tool_group_tile.dart:207`,
   `event_tile.dart:857`, `brain_activity_view.dart:1299-1344`,
   `right_panel_controller.dart`.
@@ -317,7 +327,7 @@ adds a doc, and records timing and UI evidence.
 - **Done when:** read/write/edit rows, grouped and standalone, open exactly one
   tab (second tap activates), dismiss/back behaves, no Markdown-link
   interception, no tool payload used as viewer content, and the 390x844 RTL
-  test opens the sheet full height with the file active.
+  test opens the sheet at the 2/3 stop with the file active.
 
 ### 726 - Panel resize handle
 - **Size:** S · **Weight:** 3 · **Order:** 4 · **Depends on:** 724 ·
@@ -353,3 +363,4 @@ No task exceeds weight 5. The critical path is 721 -> 722 -> 724 -> 725.
 ## 8. Owner decisions
 
 2026-12-22: the owner approved the proposed look (desktop dock, phone sheet, tabs) as shown.
+2026-12-23: after trying the panel on the phone, the owner replaced the sheet sizing and header (task 760): two fixed stops (`2/3` and full height below the status bar) via `DraggableScrollableSheet`, one compact top row (`+` registry menu at start, scrollable tabs, fixed close button at end) with no "Panel" title and no back chevron, shared by the dock (36 px) and the sheet (visual chips 32–36 px, >= 48 px touch targets).
