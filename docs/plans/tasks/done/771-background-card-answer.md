@@ -1,7 +1,7 @@
 ---
 title: "771: Keep a moved card answerable and reachable"
 description: "Fix the live card defects from rows A7/A10/A11/A14: a card owned by a live background task survives every implicit clear, the Background tasks row opens it (phone: sheet first), and the tool-row x disappears once its task settles."
-status: in-progress
+status: done
 current_gate: R3
 remaining_estimate: "2 deferred follow-ups"
 base_branch: plan/252-background-tools
@@ -149,3 +149,15 @@ Deferred follow-ups, not this round:
 - [x] Analyzer, guards and the focused suites pass with durations.
 - [x] The file is archived under `done/` with its `docs/llms.txt` line.
 - [x] The report names what only a live run can prove.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 140.6 | 15.1 | rework round | 3 attempts; route terminal-only; rework round 15.1m |
+| reviewer r1 [review-771-background-card-answer] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 7.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-771-background-card-answer-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 5.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-771-background-card-answer-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-771-background-card-answer-r4] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 1.2 | 0.0 | - | route terminal-only |
+
+Estimate vs actual: time 300m vs 514.4m wall; lines 350 vs 1474; weight 3 vs -; review rounds 4

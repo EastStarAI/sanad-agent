@@ -252,6 +252,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     cardsKey: _pendingCardsKey,
     sessionId: widget.sessionId,
     reveal: widget.pendingCardReveal,
+    onRevealCard: _reveal.revealCardInView,
     onLayoutChanged: _reveal.scheduleFollowAfterFrame,
   );
 
@@ -289,6 +290,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     viewportBox: () =>
         _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
     latestEventBox: () => _latestTailBox,
+    visibleContentTopInset: () => _visibleContentTopInset,
     visibleContentBottomInset: () => _visibleContentBottomInset,
     onActivateAtBoundary: () {
       if (_reveal.usesContinuousAssistantFollow) {
@@ -821,7 +823,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     if (notification is UserScrollNotification &&
         notification.depth == 0 &&
         notification.direction != ScrollDirection.idle) {
-      _scrollGeneration++;
+      _tailFollow.releaseFollowForScroll();
       _manualAnchorTracker.beginUserScroll(
         sessionId: widget.sessionId,
         generation: _scrollGeneration,
@@ -830,8 +832,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
         notification.metrics,
         towardOlder: notification.direction == ScrollDirection.forward,
       );
-      _autoFollowEligible = false;
-      _isFollowingTail = false;
     }
     if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta;
