@@ -94,6 +94,23 @@ This contract applies to `client/lib/features/notifications/`.
   `SanadPushCore`: sink, drain, and acknowledgement belong to the active engine
   binding, and a superseded engine's calls are ignored. Legacy local, desktop,
   and web paths keep `NotificationSessionOpener` unchanged.
+- A withdrawal is silent and native-first: the relay sends identity only
+  (`sanad_instruction`, `session_id`, `kind`, `event_id`, `request_id`), and the
+  bridge removes the delivered notification by ask identity without an engine
+  (iOS `UNUserNotificationCenter` under the `remote-notification` background
+  mode; Android cancelling every tray entry tagged
+  `session_id:kind@request_id`). A newer ask of the same session is never
+  removed, a withdrawal naming no request id cancels nothing, and a withdrawal
+  that arrives first or twice is harmless. Locally presented Android asks carry
+  the same tag, so they are removed too, including while the app is closed; a
+  force-stopped app receives nothing until its next open, when opening the
+  ask's conversation removes it.
+- When a conversation becomes visible (opened from the list or a tap, or
+  already open on resume), `MobilePushService.removeDeliveredAsksForVisibleConversation`
+  removes that conversation's delivered ask notifications through
+  `deliveredAsks`/`removeDeliveredAsks`. It compares no pending state: the open
+  conversation shows the ask card itself. Another conversation's ask, and result
+  kinds, stay.
 
 ## Presentation and Platform
 - `NotificationPlatformAdapter` is the only platform boundary. The native

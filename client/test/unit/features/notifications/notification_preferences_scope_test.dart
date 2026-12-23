@@ -36,8 +36,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {}
 
@@ -54,8 +53,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async {}
 
   @override
-  Future<bool> cancel(int notificationId) async => true;
-
+  Future<bool> cancel(int notificationId, {String? tag}) async => true;
 
   @override
   Future<bool> openSystemSettings() async => true;
@@ -77,30 +75,35 @@ void main() {
     });
 
     test('a lowered kind never exceeds its ceiling, whatever the Agent decided', () {
-      final preferences =
-          const NotificationPreferences().withKindUrgency(NotificationKind.completed, NotificationUrgency.normal);
+      final preferences = const NotificationPreferences().withKindUrgency(
+        NotificationKind.completed,
+        NotificationUrgency.normal,
+      );
 
       for (final agentUrgency in NotificationUrgency.values) {
         final actual = preferences.urgencyFor(NotificationKind.completed, agentUrgency);
         expect(
           actual.index,
           lessThanOrEqualTo(NotificationUrgency.normal.index),
-          reason: 'the enum runs quietest to loudest, so a ceiling of normal cannot be raised '
+          reason:
+              'the enum runs quietest to loudest, so a ceiling of normal cannot be raised '
               'by an Agent urgency of ${agentUrgency.wire}',
         );
       }
-      expect(preferences.urgencyFor(NotificationKind.completed, NotificationUrgency.high),
-          NotificationUrgency.normal);
-      expect(preferences.urgencyFor(NotificationKind.completed, NotificationUrgency.low),
-          NotificationUrgency.low,
-          reason: 'a quieter Agent decision is kept');
+      expect(preferences.urgencyFor(NotificationKind.completed, NotificationUrgency.high), NotificationUrgency.normal);
+      expect(
+        preferences.urgencyFor(NotificationKind.completed, NotificationUrgency.low),
+        NotificationUrgency.low,
+        reason: 'a quieter Agent decision is kept',
+      );
     });
 
     test('a ceiling at or above the product default clears the override', () {
-      final raised =
-          const NotificationPreferences().withKindUrgency(NotificationKind.failed, NotificationUrgency.high);
-      final critical =
-          const NotificationPreferences().withKindUrgency(NotificationKind.failed, NotificationUrgency.critical);
+      final raised = const NotificationPreferences().withKindUrgency(NotificationKind.failed, NotificationUrgency.high);
+      final critical = const NotificationPreferences().withKindUrgency(
+        NotificationKind.failed,
+        NotificationUrgency.critical,
+      );
 
       expect(raised.kindUrgencyOverrides, isEmpty);
       expect(critical.kindUrgencyOverrides, isEmpty);
@@ -381,8 +384,11 @@ void main() {
       await cubit.load();
 
       await cubit.sendTestNotification();
-      expect(cubit.state.testOutcome, NotificationTestOutcome.failed,
-          reason: 'no pipeline is attached, so nothing could have been shown');
+      expect(
+        cubit.state.testOutcome,
+        NotificationTestOutcome.failed,
+        reason: 'no pipeline is attached, so nothing could have been shown',
+      );
 
       cubit.attachTestSender(() async => throw StateError('platform channel closed'));
       await cubit.sendTestNotification();
@@ -393,8 +399,11 @@ void main() {
       final cubit = await make(_FakeAdapter());
       await cubit.load();
 
-      expect(cubit.state.canSendTest, isFalse,
-          reason: 'Settings cannot raise a notification without the running pipeline');
+      expect(
+        cubit.state.canSendTest,
+        isFalse,
+        reason: 'Settings cannot raise a notification without the running pipeline',
+      );
 
       cubit.attachTestSender(() async => NotificationDisplayOutcome.display);
 
@@ -416,8 +425,11 @@ void main() {
 
       expect(cubit.state.permissionDenied, isTrue);
       expect(cubit.state.preferences.enabled, isTrue);
-      expect(cubit.state.permissionDeniedWhileEnabled, isTrue,
-          reason: 'the page must report the contradiction and offer the fix path');
+      expect(
+        cubit.state.permissionDeniedWhileEnabled,
+        isTrue,
+        reason: 'the page must report the contradiction and offer the fix path',
+      );
     });
   });
 }

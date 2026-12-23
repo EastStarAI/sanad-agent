@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_token.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
@@ -38,6 +39,12 @@ class UnsupportedMobilePushTransport implements MobilePushTransport {
 
   @override
   Future<void> ensureRegistration() async {}
+
+  @override
+  Future<List<DeliveredPushAsk>> deliveredAsks() async => const <DeliveredPushAsk>[];
+
+  @override
+  Future<void> removeDeliveredAsks(List<DeliveredPushAsk> asks) async {}
 
   @override
   Future<void> reportVisibleSession(String? sessionId) async {}

@@ -239,6 +239,56 @@ the replayed authoritative state, then routes the interaction through the
 existing action path. If the replay does not arrive, the interaction is dropped
 rather than answered from the payload alone.
 
+### Silent withdrawal
+
+An ask answered elsewhere is withdrawn with a `notification.withdraw` that the
+relay sends as a silent provider message: APNs uses `apns-push-type: background`,
+`apns-priority: 5`, and an `aps` object with `content-available` only; FCM uses a
+data-only message. It carries only matching identity (`sanad_instruction`,
+`session_id`, `kind`, `event_id`), never copy.
+
+- iOS handles it in
+  `AppDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)`
+  through `SanadPushBridge.handleBackgroundArrival`, which removes the matching
+  delivered notification from `UNUserNotificationCenter`. `UIBackgroundModes`
+  declares `remote-notification`, and the handler needs no Flutter engine because
+  a background push can start the process without one. UIKit calls the handler
+  only when the delegate answers `respondsToSelector:`, which the engine refuses
+  unless a plugin implements the selector, so `AppDelegate` answers that one
+  selector itself and keeps the engine's answer for every other. The completion
+  is answered exactly once: a withdrawal answers `.newData` only after a
+  delivered read follows the removal (removal itself has no callback), nothing
+  to remove answers `.noData`, and any other silent push answers `.noData` at
+  once because no plugin implements the callback and nothing is forwarded. The
+  simulator never delivers
+  `content-available` pushes ("only supported on-device"), so it cannot prove
+  this path.
+- Android handles it in `SanadFirebaseMessagingService.onMessageReceived`,
+  cancelling every tray entry whose tag is the ask's identity
+  (`session_id:kind@request_id`) and forwarding nothing to the display
+  pipeline. The relay uses that tag for a system-posted dispatch and the Client
+  uses it for a locally presented ask, so one withdrawal reaches both even when
+  the app process is closed: the FCM service runs without a Flutter engine. A
+  force-stopped app receives nothing until its next open, when opening the
+  ask's conversation removes it.
+- Matching is by ask identity: a delivered copy of another ask (another
+  `request_id`) for the same session and kind is a newer ask and survives, and a
+  withdrawal that arrives first or twice removes nothing. A withdrawal that
+  names no request id cancels nothing, because the shared `session:kind` prefix
+  cannot prove which ask it means.
+- Every step of one ask shares the tag, so a replacement step overwrites its
+  previous banner. Two different asks of the same session and kind are separate
+  tray entries; each is removed by its own withdrawal or when its conversation
+  is opened, never by the other's.
+- The FCM withdrawal stays at normal priority. It only retires a notification
+  the user already received, so it never takes a high-priority wake-up; Doze may
+  delay it, and opening the conversation is the bounded fallback.
+- When a conversation becomes visible (opened from the list or a tap, or already
+  open on resume), the Client removes that conversation's delivered ask
+  notifications through `deliveredAsks`/`removeDeliveredAsks`. It compares no
+  pending state: the open conversation shows the ask card itself. Another
+  conversation's ask, and result kinds, stay.
+
 ## Actions
 
 Every action resolves the ask through the existing `tool_permission_response`
@@ -401,8 +451,10 @@ reason it was not executed, and the platform owner.
 - **Withdraw on iOS:** the Client cancels the entries it presented itself
   (collapse id), so a foreground arrival or a socket delivery disappears when
   its ask resolves. A remote notification the system painted while the app was
-  not running keeps the system's identity and is not withdrawn: it stays until
-  the user clears it or opens it, the iOS counterpart of the Android tray limit.
+  not running is removed by the silent withdrawal push above, and a delivered
+  ask is removed when its conversation is opened. Apple does not guarantee
+  silent-push delivery (throttling, Low Power Mode, or a force-quit app), so
+  opening the conversation is the fallback, not the push alone.
 - The App ID Push capability is an owner gate: until the profile is renewed, a
   device, TestFlight, or App Store build cannot be signed with
   `aps-environment`, and the simulator build never applies app entitlements at

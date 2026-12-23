@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/notifications/application/mobile_push_token_registrar.dart';
 import 'package:sanad_client/features/notifications/data/mobile_push_pending_revocation_store.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_pending_revocation.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_token.dart';
@@ -79,6 +80,12 @@ class _FakeTransport implements MobilePushTransport {
 
   @override
   Future<void> reportVisibleSession(String? sessionId) async => visibleSessions.add(sessionId);
+
+  @override
+  Future<List<DeliveredPushAsk>> deliveredAsks() async => const <DeliveredPushAsk>[];
+
+  @override
+  Future<void> removeDeliveredAsks(List<DeliveredPushAsk> asks) async {}
 
   @override
   Future<void> dispose() async {}
