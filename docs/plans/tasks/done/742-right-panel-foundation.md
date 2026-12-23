@@ -162,6 +162,9 @@ repair is reviewed.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 121.8 | 13.0 | rework round, unclassified | 3 attempts; route terminal-only; rework round 12.5m; unclassified 0.5m |
+| reviewer r1 [review-742-background-tab] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 11.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-742-background-tab-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 22.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 157.8m wall; lines 260 vs -; weight 3 vs -; review rounds 2
