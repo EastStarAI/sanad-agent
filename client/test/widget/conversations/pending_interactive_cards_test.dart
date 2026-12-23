@@ -483,6 +483,106 @@ void main() {
     expect((targetDecoration.border! as Border).top.color, scheme.primary);
   });
 
+  testWidgets('a reveal fits a shorter card completely above the composer and aligns a taller card to its top', (
+    tester,
+  ) async {
+    final reveal = PendingCardRevealController();
+    addTearDown(reveal.dispose);
+    await pumpView(
+      tester,
+      initialMessages: longMessages(),
+      pending: [
+        secretRequest(id: 'sec-fit', fieldCount: 2),
+        secretRequest(id: 'sec-tall', fieldCount: 8),
+      ],
+      size: const Size(800, 600),
+      pendingCardReveal: reveal,
+    );
+    await tester.pumpAndSettle();
+
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
+    scroll.jumpTo(scroll.position.minScrollExtent);
+    await tester.pumpAndSettle();
+
+    // Shorter card: entire card fits between top inset (48) and composer top.
+    final fitCard = find.byKey(const ValueKey('pending_card:sec-fit'));
+    reveal.reveal('session-1', 'sec-fit');
+    await tester.pumpAndSettle();
+    final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
+    final fitRect = tester.getRect(fitCard);
+    expect(fitRect.top, greaterThanOrEqualTo(47.5));
+    expect(fitRect.bottom, lessThanOrEqualTo(composerTop + 0.5));
+
+    // Taller card: height exceeds visible band, so its top aligns to visibleTop (48).
+    final tallCard = find.byKey(const ValueKey('pending_card:sec-tall'));
+    reveal.reveal('session-1', 'sec-tall');
+    await tester.pumpAndSettle();
+    final tallRect = tester.getRect(tallCard);
+    expect(tallRect.height, greaterThan(composerTop - 48));
+    expect(tallRect.top, closeTo(48, 2));
+  });
+
+  testWidgets('an explicit card reveal takes scroll ownership during active streaming', (tester) async {
+    Future<void> settleFrames() async {
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    final reveal = PendingCardRevealController();
+    addTearDown(reveal.dispose);
+    final base = longMessages();
+    final text = StreamTextAccumulator()..append('Streaming chunk 1');
+    final running = CanonicalEvent(
+      id: 'ans-run',
+      kind: EventKind.finalAnswer,
+      status: EventStatus.running,
+      timestamp: DateTime.utc(2026, 12, 22, 11),
+      sessionId: 'session-1',
+    ).copyWith(textView: text.view);
+    await pumpView(
+      tester,
+      initialMessages: [...base, running],
+      pending: [
+        for (var i = 1; i <= 6; i++) permissionRequest(id: 'perm-$i', toolCallId: 'call-$i'),
+      ],
+      followLatestOnOpen: true,
+      activityEligible: true,
+      size: const Size(800, 600),
+      pendingCardReveal: reveal,
+    );
+    await settleFrames();
+    final controller = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
+    // Streaming is actively following the tail before the reveal.
+    expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 2));
+
+    reveal.reveal('session-1', 'perm-2');
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('pending_card:perm-2'));
+    expect(card, findsOneWidget);
+    final revealedOffset = controller.offset;
+    expect(revealedOffset, lessThan(controller.position.maxScrollExtent - 10));
+
+    // Growth above the revealed card must not pull it back to the tail.
+    text.append('\nStreaming chunk 2\nStreaming chunk 3');
+    messagesController.add([...base, running.copyWith(textView: text.view)]);
+    await settleFrames();
+    expect(controller.offset, closeTo(revealedOffset, 1.0));
+    expect(tester.getTopLeft(card).dy, greaterThanOrEqualTo(47.5));
+
+    // Follow returns exactly as after a user scroll: on returning to the tail.
+    await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, -3000));
+    await tester.pumpAndSettle();
+    text.append('\nStreaming chunk 4');
+    messagesController.add([...base, running.copyWith(textView: text.view)]);
+    await settleFrames();
+    expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 2));
+  });
+
   testWidgets('keeps an unfocused secret draft while scrolling and discards it on resolution', (tester) async {
     final many = longMessages();
     await pumpView(tester, initialMessages: many, pending: [secretRequest()]);

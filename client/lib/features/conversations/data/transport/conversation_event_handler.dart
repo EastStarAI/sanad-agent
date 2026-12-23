@@ -283,6 +283,7 @@ class ConversationEventHandler {
         _conversationStore.clearPendingSuspendedRequestForSession(
           eventSessionId,
           requestId: requestId,
+          resumeAwaitingTask: true,
         );
       }
       return;

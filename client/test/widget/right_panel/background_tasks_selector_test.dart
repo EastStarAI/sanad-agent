@@ -151,4 +151,93 @@ void main() {
     expect(find.byKey(const Key('background_task_task-b')), findsOneWidget);
     expect(projection.projectionCount, 3);
   });
+
+  testWidgets('awaiting_user row moves to running and done live through the projection gate', (
+    tester,
+  ) async {
+    final projection = BackgroundTasksProjection();
+    final awaiting = CanonicalEvent(
+      id: 'tool-task-w',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      timestamp: DateTime.utc(2026, 1, 1, 12),
+      toolCallId: 'call-w',
+      tool: const {'name': 'system_ask_user', 'output': 'waiting'},
+      metadata: const {
+        'background': {
+          'state': 'awaiting_user',
+          'task_id': 'task-w',
+        },
+      },
+    );
+    final cubit = _FakeMessagesCubit(
+      SessionMessagesState(
+        messages: [awaiting],
+        pendingSuspendedRequests: [pendingAskUser('call-w')],
+      ),
+    );
+    addTearDown(cubit._states.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: BlocProvider<SessionMessagesCubit>.value(
+          value: cubit,
+          child: Scaffold(body: BackgroundTasksTabHost(projection: projection)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Waiting for you'), findsOneWidget);
+    expect(projection.projectionCount, 1);
+
+    // Streamed text delta projects nothing.
+    cubit.publish(
+      cubit.state.copyWith(messages: [...cubit.state.messages, streamedText('hi', 1)]),
+    );
+    await tester.pumpAndSettle();
+    expect(projection.projectionCount, 1);
+
+    // Answered: card cleared and moved row transitions to running.
+    final running = awaiting.copyWith(
+      metadata: const {
+        'background': {'state': 'running', 'task_id': 'task-w'},
+      },
+    );
+    cubit.publish(
+      cubit.state.copyWith(
+        messages: [running, cubit.state.messages.last],
+        pendingSuspendedRequests: const [],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Running'), findsOneWidget);
+    expect(find.text('Waiting for you'), findsNothing);
+    expect(projection.projectionCount, 2);
+
+    // Settled: background_result flips the row to Finished live.
+    cubit.publish(
+      cubit.state.copyWith(
+        messages: [
+          ...cubit.state.messages,
+          CanonicalEvent(
+            id: 'background:task-w',
+            kind: EventKind.informational,
+            status: EventStatus.done,
+            timestamp: DateTime.utc(2026, 1, 1, 12, 1),
+            text: 'Background task task-w finished.',
+            metadata: const {
+              'origin_kind': 'background_result',
+              'background_task_id': 'task-w',
+              'background_task_status': 'done',
+            },
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Finished'), findsOneWidget);
+    expect(projection.projectionCount, 3);
+  });
 }
