@@ -1,8 +1,8 @@
 ---
 title: "766: right panel forgets what is gone"
-status: "in_progress"
-current_gate: "G3 - Verification and landing"
-remaining_estimate: "guards, archive, landing checks, report"
+status: "completed"
+current_gate: "done"
+remaining_estimate: "none"
 priority: "normal"
 parent_plan: "../../done/308-right-panel.md"
 base_branch: "main"
@@ -67,37 +67,38 @@ Close the two "After the merge" findings of the 765 review (card 409, parent
 
 ### G3 - Verification and landing
 
-- [ ] `fvm flutter pub get`, `fvm flutter gen-l10n`, `fvm flutter analyze`
-      clean in `client/` (bounded output).
-- [ ] Focused tests plus `client/test/guards` pass with durations recorded.
-- [ ] Merge the latest `main`.
-- [ ] Archive this plan to `docs/plans/tasks/done/` and update `docs/llms.txt`.
-- [ ] Landing checks: guards of every changed package,
+- [x] `fvm flutter pub get`, `fvm flutter gen-l10n`, `fvm flutter analyze`
+      clean in `client/` (No issues found, 11.2s).
+- [x] Focused tests plus `client/test/guards` pass with durations recorded
+      (focused 31/31 in 16.9s; guards 32/32 in 9.6s).
+- [x] Merge the latest `main` (already up to date).
+- [x] Archive this plan to `docs/plans/tasks/done/` and update `docs/llms.txt`.
+- [x] Landing checks: guards of every changed package,
       `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`,
       `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Write `REPORT.md` (<= 10 lines) with the head commit and live-test list.
+- [x] Write `REPORT.md` (<= 10 lines) with the head commit and live-test list.
 
 ## Acceptance Criteria
 
-- [ ] Deleting conversation A drops its saved panel state; A reopened later
+- [x] Deleting conversation A drops its saved panel state; A reopened later
       starts closed with no tabs while conversation B keeps its own.
-- [ ] A device removed from the inventory leaves no state keyed by it, and
+- [x] A device removed from the inventory leaves no state keyed by it, and
       every other device keeps its conversations.
-- [ ] Sign-out (or an account switch) leaves no conversation state and resets
+- [x] Sign-out (or an account switch) leaves no conversation state and resets
       the docked width to the default.
-- [ ] The same path scrolled in conversation A starts at offset 0 in
+- [x] The same path scrolled in conversation A starts at offset 0 in
       conversation B, and A keeps its offset on return.
-- [ ] `right_panel_registry.dart` and `right_panel_tab_strip.dart` are
+- [x] `right_panel_registry.dart` and `right_panel_tab_strip.dart` are
       untouched, and no new class, stream, request, or timer is added.
 
 ## Definition of Done
 
-- [ ] `fvm flutter analyze` clean in `client/`.
-- [ ] Focused tests and `client/test/guards` pass, durations recorded.
-- [ ] Plan-number and done-gate checks pass.
-- [ ] Task plan moved to `docs/plans/tasks/done/766-panel-state-cleanup.md` and
+- [x] `fvm flutter analyze` clean in `client/`.
+- [x] Focused tests and `client/test/guards` pass, durations recorded.
+- [x] Plan-number and done-gate checks pass.
+- [x] Task plan moved to `docs/plans/tasks/done/766-panel-state-cleanup.md` and
       `docs/llms.txt` updated.
-- [ ] No runtime started; live-only checks listed in the report.
+- [x] No runtime started; live-only checks listed in the report.
 
 ## Timing
 
