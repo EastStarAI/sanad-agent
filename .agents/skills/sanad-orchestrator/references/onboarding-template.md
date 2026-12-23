@@ -2,7 +2,7 @@
 
 The onboarding document is the one machine-local file that turns this skill's tracker intents into the concrete operations and fields of the tracker in use on this machine. It lives outside the repository, beside the coordinator's checklist, holds no secret value, and is created with the owner the first time a machine runs in `tracker` mode.
 
-`sanad-orchestrator` §7 says when to read it; this file says what it contains and who supplies each value.
+`sanad-orchestrator` (`references/setup-modes-machines.md`) says when to read it; this file says what it contains and who supplies each value.
 
 ## What it contains
 

@@ -107,34 +107,34 @@ Shrink `.agents/skills/sanad-orchestrator/SKILL.md` from 33,441 characters to at
 - [x] Confirm task number `779` is free on `main` and write `docs/plans/tasks/779-short-orchestrator.md` with target layout and rule-by-rule mapping table.
 
 ### G1 — Red size and reference guard test
-- [ ] Add one bounded test in `agent/test/tool/generate_bundled_skills_test.dart` failing when `sanad-orchestrator/SKILL.md` exceeds 9,000 characters or any `references/*.md` file it names is missing.
-- [ ] Run the test and confirm it fails (red) on the current 33,441-character `SKILL.md`.
+- [x] Add one bounded test in `agent/test/tool/generate_bundled_skills_test.dart` failing when `sanad-orchestrator/SKILL.md` exceeds 9,000 characters or any `references/*.md` file it names is missing.
+- [x] Run the test and confirm it fails (red) on the current 33,441-character `SKILL.md`.
 
 ### G2 — Split `sanad-orchestrator` and update pointers
-- [ ] Write shortened `.agents/skills/sanad-orchestrator/SKILL.md` (<= 9,000 chars).
-- [ ] Move remaining rules into the four new `references/*.md` files with no rule dropped and no rule duplicated.
-- [ ] Update every `sanad-orchestrator §N` pointer in `.agents/skills/sanad-agentic-developer/SKILL.md`, `.agents/skills/sanad-pull-request-review/SKILL.md`, `.agents/skills/sanad-orchestrator/references/checklist-template.md`, and `.agents/skills/sanad-orchestrator/references/onboarding-template.md` (and verify `.agents/skills/sanad-planner/SKILL.md` §2/§3 pointers remain accurate).
-- [ ] Verify the new test passes (green).
+- [x] Write shortened `.agents/skills/sanad-orchestrator/SKILL.md` (<= 9,000 chars).
+- [x] Move remaining rules into the four new `references/*.md` files with no rule dropped and no rule duplicated.
+- [x] Update every `sanad-orchestrator §N` pointer in `.agents/skills/sanad-agentic-developer/SKILL.md`, `.agents/skills/sanad-pull-request-review/SKILL.md`, `.agents/skills/sanad-orchestrator/references/checklist-template.md`, and `.agents/skills/sanad-orchestrator/references/onboarding-template.md` (and verify `.agents/skills/sanad-planner/SKILL.md` §2/§3 pointers remain accurate).
+- [x] Verify the new test passes (green).
 
 ### G3 — Bundle regeneration, verification, and archive
-- [ ] Run `fvm dart run tool/generate_bundled_skills.dart` and `--check` from `agent/`.
-- [ ] Run landing checks: `agent/test/guards`, `agent/test/tool/generate_bundled_skills_test.dart`, `agent/test/capabilities/skills/bundled_skill_manager_test.dart`, and from root with `LC_ALL=en_US.UTF-8`: `ruby scripts/community/validate_governance.rb`, `ruby scripts/ci/check_plan_numbers.rb`, `ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Move this task file to `docs/plans/tasks/done/779-short-orchestrator.md` and update `docs/llms.txt`.
-- [ ] Commit locally with no attribution lines, no push, no PR.
+- [x] Run `fvm dart run tool/generate_bundled_skills.dart` and `--check` from `agent/`.
+- [x] Run landing checks: `agent/test/guards`, `agent/test/tool/generate_bundled_skills_test.dart`, `agent/test/capabilities/skills/bundled_skill_manager_test.dart`, and from root with `LC_ALL=en_US.UTF-8`: `ruby scripts/community/validate_governance.rb`, `ruby scripts/ci/check_plan_numbers.rb`, `ruby scripts/ci/check_done_gates.rb main`.
+- [x] Move this task file to `docs/plans/tasks/done/779-short-orchestrator.md` and update `docs/llms.txt`.
+- [x] Commit locally with no attribution lines, no push, no PR.
 
 ## Acceptance Criteria
-- [ ] `.agents/skills/sanad-orchestrator/SKILL.md` is at most 9,000 characters (`wc -c` / Dart `length`).
-- [ ] Every rule in the old `SKILL.md` maps to a single authoritative place in the table above.
-- [ ] Bounded test in `agent/test/tool/generate_bundled_skills_test.dart` fails when `SKILL.md` > 9,000 chars or a named `references/*.md` file is missing, and passes on the finished files.
-- [ ] Every `sanad-orchestrator §N` pointer in skills and templates resolves to the right file and section.
-- [ ] `fvm dart run tool/generate_bundled_skills.dart --check` passes.
-- [ ] No tracker product name, machine path, or private fact appears in the edited tracked files.
-- [ ] Governance, plan-number, done-gate, and agent guard/skill tests pass.
+- [x] `.agents/skills/sanad-orchestrator/SKILL.md` is at most 9,000 characters (`wc -c` / Dart `length`).
+- [x] Every rule in the old `SKILL.md` maps to a single authoritative place in the table above.
+- [x] Bounded test in `agent/test/tool/generate_bundled_skills_test.dart` fails when `SKILL.md` > 9,000 chars or a named `references/*.md` file is missing, and passes on the finished files.
+- [x] Every `sanad-orchestrator §N` pointer in skills and templates resolves to the right file and section.
+- [x] `fvm dart run tool/generate_bundled_skills.dart --check` passes.
+- [x] No tracker product name, machine path, or private fact appears in the edited tracked files.
+- [x] Governance, plan-number, done-gate, and agent guard/skill tests pass.
 
 ## Definition of Done
-- [ ] All gates checked with recorded command evidence.
-- [ ] Bundled skills regenerated and `--check` clean.
-- [ ] Task file moved to `docs/plans/tasks/done/779-short-orchestrator.md` and `docs/llms.txt` updated.
+- [x] All gates checked with recorded command evidence.
+- [x] Bundled skills regenerated and `--check` clean.
+- [x] Task file moved to `docs/plans/tasks/done/779-short-orchestrator.md` and `docs/llms.txt` updated.
 
 ## Timing
 
