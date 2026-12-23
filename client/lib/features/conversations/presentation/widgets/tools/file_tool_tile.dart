@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/shared/widgets/code_content_view.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -431,110 +432,19 @@ class _FileToolTileState extends State<FileToolTile> {
       color: Theme.of(context).colorScheme.onSurface,
       height: 1.5,
     );
-
-    if (!widget.isFullyExpanded) {
-      final lineCount = '\n'.allMatches(code).length + 1;
-      final lineNumbers = List.generate(lineCount, (i) => '${startLine + i}').join('\n');
-
-      final lineNumbersStyle = AppTypography.mono(
-        fontSize: 11,
-        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-        height: 1.5,
-      );
-
-      return SizedBox(
-        height: height,
-        width: double.infinity,
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: isDark
-                ? Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.1)
-                : Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
-            ),
-          ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.vertical,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  lineNumbers,
-                  style: lineNumbersStyle,
-                  textAlign: TextAlign.right,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SelectableText.rich(
-                      TextSpan(text: code, style: defaultStyle),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    final codeBlockSpan = _highlightCache.codeBlockSpan(
-      code,
-      filePath,
-      baseStyle: defaultStyle,
-      isDark: isDark,
-    );
-
-    final lineCount = '\n'.allMatches(code).length + 1;
-    final lineNumbers = List.generate(lineCount, (i) => '${startLine + i}').join('\n');
-
-    final lineNumbersStyle = AppTypography.mono(
-      fontSize: 11,
-      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-      height: 1.5,
-    );
-
-    return SizedBox(
+    final span = widget.isFullyExpanded
+        ? _highlightCache.codeBlockSpan(
+            code,
+            filePath,
+            baseStyle: defaultStyle,
+            isDark: isDark,
+          )
+        : null;
+    return CodeContentView(
+      code: code,
+      highlightedSpan: span,
+      startLine: startLine,
       height: height,
-      width: double.infinity,
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: isDark
-              ? Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.1)
-              : Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
-          ),
-        ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.vertical,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                lineNumbers,
-                style: lineNumbersStyle,
-                textAlign: TextAlign.right,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SelectableText.rich(
-                    codeBlockSpan,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 

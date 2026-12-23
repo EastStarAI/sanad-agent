@@ -1523,5 +1523,19 @@
   "rightPanelFilesError": "تعذر تحميل الملفات.",
   "rightPanelFilesSizeBytes": "{size} بايت",
   "rightPanelFilesSizeKb": "{size} ك.ب",
-  "rightPanelFilesSizeMb": "{size} م.ب"
+  "rightPanelFilesSizeMb": "{size} م.ب",
+  "rightPanelFileRefreshTooltip": "تحديث الملف",
+  "rightPanelFileEmpty": "هذا الملف فارغ.",
+  "rightPanelFileBinary": "ملف ثنائي أو صورة. المعاينة غير متوفرة.",
+  "rightPanelFileOutsideWorkspace": "هذا الملف خارج نطاق العمل.",
+  "rightPanelFileMissing": "هذا الملف لم يعد موجودًا.",
+  "rightPanelFileTooLarge": "هذا الملف أكبر من الحد المسموح لعرضه.",
+  "rightPanelFileUnsupported": "الوكيل المتصل لا يدعم قراءة الملفات.",
+  "rightPanelFileRefused": "رُفض الوصول إلى هذا الملف.",
+  "rightPanelFileChanged": "تغيّر هذا الملف أثناء قراءته. حدّث للقراءة مرة أخرى.",
+  "rightPanelFileError": "تعذر تحميل هذا الملف.",
+  "rightPanelFileUnavailable": "لم يُحدد نطاق عمل مسجّل لهذه المحادثة.",
+  "rightPanelFileLoadMore": "تحميل المزيد",
+  "rightPanelFileDisplayCap": "تم بلوغ حد العرض. حدّث للقراءة من البداية.",
+  "rightPanelFileRedacted": "تم إخفاء القيم الحساسة."
 }

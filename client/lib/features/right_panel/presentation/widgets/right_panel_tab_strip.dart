@@ -48,6 +48,7 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final tabs = widget.controller.tabs;
+    if (tabs.isEmpty) return const SizedBox.shrink();
     final activeTab = widget.controller.activeTab;
     _scheduleActiveVisibility(activeTab);
 

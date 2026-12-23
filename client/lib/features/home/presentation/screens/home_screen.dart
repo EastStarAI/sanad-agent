@@ -47,6 +47,7 @@ import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
@@ -258,12 +259,22 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   late final RightPanelController _rightPanelController;
   late final RightPanelTabRegistry _rightPanelTabRegistry;
   late final FilesTreeController _filesTreeController;
+  late final FileViewerStore _fileViewerStore;
+
+  void _syncOpenFileTabs() {
+    _fileViewerStore.syncOpenPaths(
+      _rightPanelController.tabs.where((tab) => tab.kind == RightPanelTabKind.file).map((tab) => tab.id),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
-    _rightPanelController = RightPanelController();
+    _rightPanelController = RightPanelController()..addListener(_syncOpenFileTabs);
     _filesTreeController = FilesTreeController(
+      repository: context.read<ConversationCacheRepository>(),
+    );
+    _fileViewerStore = FileViewerStore(
       repository: context.read<ConversationCacheRepository>(),
     );
     _rightPanelTabRegistry = RightPanelTabRegistry()
@@ -292,6 +303,29 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
           },
         ),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelFilesTabTitle,
+      )
+      ..register(
+        RightPanelTabKind.file,
+        builder: (context, tab) => Builder(
+          builder: (context) {
+            final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
+            final device = context.select<DeviceCubit, DeviceConfig?>(
+              (cubit) => switch (cubit.state) {
+                DeviceActive(:final agents) => agents.where((agent) => agent.id == session?.deviceId).firstOrNull,
+                _ => null,
+              },
+            );
+            return FileViewerTab(
+              store: _fileViewerStore,
+              device: device,
+              sessionId: session?.id,
+              workspaceId: session?.groupWorkspaceId,
+              path: tab.id,
+              onClose: () => _rightPanelController.close(tab),
+            );
+          },
+        ),
+        label: (context, tab) => fileTabLabel(tab.id),
       );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -313,8 +347,10 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   @override
   void dispose() {
     unawaited(_deletedSessionSubscription?.cancel());
+    _rightPanelController.removeListener(_syncOpenFileTabs);
     _rightPanelController.dispose();
     _filesTreeController.dispose();
+    _fileViewerStore.dispose();
     super.dispose();
   }
 

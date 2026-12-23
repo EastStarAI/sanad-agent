@@ -164,12 +164,13 @@ class RightPanelSheet extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.76;
+    final screenHeight = MediaQuery.sizeOf(context).height;
 
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
         final active = controller.activeTab;
+        final maxHeight = screenHeight * (controller.canCloseActiveFileTab ? 1.0 : 0.76);
         return PopScope(
           // Back closes the active file tab only while another file tab
           // remains; otherwise it dismisses the sheet, never the conversation.
