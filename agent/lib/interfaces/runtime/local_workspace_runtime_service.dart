@@ -302,12 +302,14 @@ class LocalWorkspaceRuntimeService {
     String? path,
     int maxEntries = 200,
     bool managedRemote = false,
+    String? remoteWorkspaceRoot,
   }) =>
       _fsCoordinator.browseWorkspaceTree(
         workspaceId: workspaceId,
         path: path,
         maxEntries: maxEntries,
         managedRemote: managedRemote,
+        remoteWorkspaceRoot: remoteWorkspaceRoot,
       );
 
   Future<List<Map<String, dynamic>>> listMcpServers({

@@ -53,12 +53,14 @@ class WorkspaceFileSystemCoordinator {
     String? path,
     int maxEntries = 200,
     bool managedRemote = false,
+    String? remoteWorkspaceRoot,
   }) async {
     if (managedRemote) {
       return _browseManaged(
         workspaceId: workspaceId,
         path: path,
         maxEntries: maxEntries,
+        remoteWorkspaceRoot: remoteWorkspaceRoot,
       );
     }
     final trimmedPath = path?.trim();
@@ -126,14 +128,18 @@ class WorkspaceFileSystemCoordinator {
   /// Managed-remote browse: confined to the managed workspaces root.
   ///
   /// An empty path opens the root itself. A `workspace_id` scope is allowed
-  /// only for a workspace that resolves inside the root.
+  /// only for a workspace that resolves inside the root, or for the one
+  /// registered workspace [remoteWorkspaceRoot] already authorized for the
+  /// caller's bound session; that root is then the confinement boundary.
   Future<Map<String, dynamic>> _browseManaged({
     required String? workspaceId,
     required String? path,
     required int maxEntries,
+    String? remoteWorkspaceRoot,
   }) async {
     final hasPath = path != null && path.trim().isNotEmpty;
     var rootPath = managedRootPath();
+    var registeredRoot = '';
     var scopedWorkspaceId = '';
     if (workspaceId != null && workspaceId.trim().isNotEmpty) {
       final workspace = _getWorkspaceRecordById(workspaceId);
@@ -143,10 +149,28 @@ class WorkspaceFileSystemCoordinator {
       if (workspace == null || resolvedWorkspacePath == null) {
         throw StateError('Workspace not found or its folder is unavailable.');
       }
-      rootPath = await resolveManagedDirectory(resolvedWorkspacePath);
       scopedWorkspaceId = workspace['id'] as String;
+      final authorizedRoot = remoteWorkspaceRoot?.trim() ?? '';
+      if (authorizedRoot.isEmpty) {
+        rootPath = await resolveManagedDirectory(resolvedWorkspacePath);
+      } else {
+        rootPath = normalizePath(authorizedRoot);
+        // The authorized root must be exactly this registered workspace.
+        if (!p.equals(rootPath, normalizePath(resolvedWorkspacePath))) {
+          throw _notAllowed('That path is outside the selected workspace.');
+        }
+        registeredRoot = resolvedWorkspacePath;
+      }
     }
-    final target = hasPath ? await resolveManagedDirectory(path) : rootPath;
+    final target = hasPath
+        ? registeredRoot.isEmpty
+              ? await resolveManagedDirectory(path)
+              : await _resolveWorkspaceDirectory(
+                  path,
+                  root: rootPath,
+                  registeredRoot: registeredRoot,
+                )
+        : rootPath;
     if (!_isWithinRoot(root: rootPath, target: target)) {
       throw StateError('Requested path is outside the selected workspace.');
     }
@@ -561,6 +585,75 @@ class WorkspaceFileSystemCoordinator {
     String value, {
     bool allowRoot = true,
   }) async {
+    final rootLexical = p.normalize(ensureManagedWorkspacesRoot());
+    final rootReal = normalizePath(rootLexical);
+    final current = await _resolveConfinedDirectory(
+      value,
+      lexicalRoots: {rootReal, rootLexical},
+      rootReal: rootReal,
+      outsideMessage: 'That path is outside the managed workspaces root.',
+    );
+    if (!allowRoot && p.equals(current, rootReal)) {
+      throw _notAllowed('Choose a folder inside the workspaces root.');
+    }
+    return current;
+  }
+
+  /// Walks [relative] below [root] without following a link and returns the
+  /// resulting real path.
+  ///
+  /// Every component must be an existing folder; a link at any component is
+  /// refused, so the result can never leave [root].
+  Future<String> _walkBelow({
+    required String root,
+    required String relative,
+  }) async {
+    var current = root;
+    if (relative.isEmpty) return current;
+    for (final segment in p.split(relative)) {
+      current = p.join(current, segment);
+      final type = await FileSystemEntity.type(current, followLinks: false);
+      if (type == FileSystemEntityType.link) {
+        throw _notAllowed('Symbolic links cannot be used here.');
+      }
+      if (type == FileSystemEntityType.notFound) {
+        throw StateError('That folder does not exist.');
+      }
+      if (type != FileSystemEntityType.directory) {
+        throw _notAllowed('That path is not a folder.');
+      }
+    }
+    return current;
+  }
+
+  /// Validates a folder inside one caller-bound registered workspace.
+  ///
+  /// [root] is the workspace's canonical root and [registeredRoot] its stored
+  /// path; a request under either form is accepted lexically, then walked
+  /// below [root] without following a link. The state home is never listed.
+  Future<String> _resolveWorkspaceDirectory(
+    String value, {
+    required String root,
+    required String registeredRoot,
+  }) => _resolveConfinedDirectory(
+    value,
+    lexicalRoots: {root, p.normalize(registeredRoot)},
+    rootReal: root,
+    outsideMessage: 'That path is outside the selected workspace.',
+  );
+
+  /// Validates [value] and returns its real path below [rootReal].
+  ///
+  /// The path must be absolute, NUL-free, free of raw `..` segments, and
+  /// lexically inside one of [lexicalRoots]; every component below [rootReal]
+  /// must be an existing folder with no symbolic link, and the state home is
+  /// never returned.
+  Future<String> _resolveConfinedDirectory(
+    String value, {
+    required Set<String> lexicalRoots,
+    required String rootReal,
+    required String outsideMessage,
+  }) async {
     if (value.contains('\u0000')) {
       throw _notAllowed('The path contains an invalid character.');
     }
@@ -572,10 +665,8 @@ class WorkspaceFileSystemCoordinator {
       throw _notAllowed('The path must not contain "..".');
     }
     final lexical = p.normalize(trimmed);
-    final rootLexical = p.normalize(ensureManagedWorkspacesRoot());
-    final rootReal = normalizePath(rootLexical);
     String? relative;
-    for (final base in {rootReal, rootLexical}) {
+    for (final base in lexicalRoots) {
       if (p.equals(base, lexical)) {
         relative = '';
         break;
@@ -586,32 +677,14 @@ class WorkspaceFileSystemCoordinator {
       }
     }
     if (relative == null) {
-      throw _notAllowed('That path is outside the managed workspaces root.');
+      throw _notAllowed(outsideMessage);
     }
-    var current = rootReal;
-    if (relative.isNotEmpty) {
-      for (final segment in p.split(relative)) {
-        current = p.join(current, segment);
-        final type = await FileSystemEntity.type(current, followLinks: false);
-        if (type == FileSystemEntityType.link) {
-          throw _notAllowed('Symbolic links cannot be used here.');
-        }
-        if (type == FileSystemEntityType.notFound) {
-          throw StateError('That folder does not exist.');
-        }
-        if (type != FileSystemEntityType.directory) {
-          throw _notAllowed('That path is not a folder.');
-        }
-      }
-    }
-    if (!allowRoot && p.equals(current, rootReal)) {
-      throw _notAllowed('Choose a folder inside the workspaces root.');
-    }
+    final target = await _walkBelow(root: rootReal, relative: relative);
     final stateHome = _stateHomeInside(rootReal);
-    if (stateHome != null && _isWithinRoot(root: stateHome, target: current)) {
-      throw _notAllowed('That path is outside the managed workspaces root.');
+    if (stateHome != null && _isWithinRoot(root: stateHome, target: target)) {
+      throw _notAllowed(outsideMessage);
     }
-    return current;
+    return target;
   }
 
   /// A folder strictly inside the managed root that may become, or be

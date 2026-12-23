@@ -497,11 +497,13 @@ void main() {
   });
 
   test('browseWorkspaceTree requests runtime-owned file tree data', () async {
+    store.activateSession('session-1');
     final future = commands.browseWorkspaceTree(path: '/repo/apps');
 
     expect(socket.capturedCommands.single['command'], 'browse_workspace_tree');
     final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
     expect(payload['path'], '/repo/apps');
+    expect(payload['session_id'], 'session-1');
     socket.eventRouter.routeEvent({
       'device_id': 'agent-1',
       'event': 'workspace_tree',

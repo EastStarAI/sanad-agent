@@ -177,11 +177,36 @@ class WorkspaceCommandHandler {
     final requestId = event.payload['request_id'] as String?;
     final rejected = _admission.rejectManagedRemote(event, requestId);
     if (rejected != null) return rejected;
+    final managedRemote = _admission.isManagedRemote(event);
+    final workspaceId = event.payload['workspace_id'] as String?;
+    // A workspace-scoped cloud listing reuses the read caller rule: only a
+    // session bound to that registered workspace may leave the managed root,
+    // and it stays confined inside that workspace.
+    String? remoteWorkspaceRoot;
+    final reader = _fileReader;
+    if (managedRemote &&
+        reader != null &&
+        workspaceId != null &&
+        workspaceId.trim().isNotEmpty) {
+      try {
+        remoteWorkspaceRoot = await reader.authorizedWorkspaceRoot(
+          workspaceId,
+          _callerFor(event),
+        );
+      } on WorkspaceFileReadException catch (error) {
+        return _fileReadError(
+          requestId,
+          error.code.wireValue,
+          'Workspace tree could not be read.',
+        );
+      }
+    }
     try {
       final tree = await _runtimeService.browseWorkspaceTree(
-        workspaceId: event.payload['workspace_id'] as String?,
+        workspaceId: workspaceId,
         path: event.payload['path'] as String?,
-        managedRemote: _admission.isManagedRemote(event),
+        managedRemote: managedRemote,
+        remoteWorkspaceRoot: remoteWorkspaceRoot,
       );
       return buildAgentEventEnvelope(
         CanonicalEvent(
@@ -244,13 +269,7 @@ class WorkspaceCommandHandler {
       final page = await reader.read(
         workspaceId: requiredCommandString(event, 'workspace_id'),
         path: requiredCommandString(event, 'path'),
-        caller: WorkspaceFileReadCaller(
-          authority: CommandAuthority.fromStamped(
-            event.payload[CommandAuthority.payloadKey],
-          ),
-          deviceId: _admission.envelopeDeviceId(event),
-          sessionId: event.sessionId ?? event.payload['session_id'] as String?,
-        ),
+        caller: _callerFor(event),
         offset: offset as int? ?? 0,
         limit: limit as int?,
         expectedRevision: expectedRevision as String?,
@@ -318,19 +337,30 @@ class WorkspaceCommandHandler {
     );
   }
 
+  /// The authenticated caller of a workspace command: the stamped transport
+  /// authority, the device bound to the connection and the session named by
+  /// the envelope - never model output or turn metadata.
+  WorkspaceFileReadCaller _callerFor(CanonicalEvent event) =>
+      WorkspaceFileReadCaller(
+        authority: CommandAuthority.fromStamped(
+          event.payload[CommandAuthority.payloadKey],
+        ),
+        deviceId: _admission.envelopeDeviceId(event),
+        sessionId: event.sessionId ?? event.payload['session_id'] as String?,
+      );
+
   /// One typed refusal. The path, the exception message and every file
   /// metadata field stay off the reply.
-  Map<String, dynamic> _fileReadError(String? requestId, String code) =>
-      buildAgentEventEnvelope(
-        CanonicalEvent(
-          type: 'error',
-          payload: {
-            'request_id': requestId,
-            'code': code,
-            'message': 'Workspace file could not be read.',
-          },
-        ),
-      );
+  Map<String, dynamic> _fileReadError(
+    String? requestId,
+    String code, [
+    String message = 'Workspace file could not be read.',
+  ]) => buildAgentEventEnvelope(
+    CanonicalEvent(
+      type: 'error',
+      payload: {'request_id': requestId, 'code': code, 'message': message},
+    ),
+  );
 
   Future<Map<String, dynamic>> buildCreateFolderEnvelope(
     CanonicalEvent event,

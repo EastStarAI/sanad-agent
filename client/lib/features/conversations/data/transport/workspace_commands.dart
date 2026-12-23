@@ -88,6 +88,7 @@ class WorkspaceCommands {
   Future<WorkspaceTreeSnapshot> browseWorkspaceTree({
     String? workspaceId,
     String? path,
+    String? sessionId,
   }) async {
     final requestId = generateConversationRequestId();
     final result = await _gateway.request(
@@ -96,6 +97,7 @@ class WorkspaceCommands {
         'request_id': requestId,
         if (workspaceId != null && workspaceId.trim().isNotEmpty) 'workspace_id': workspaceId.trim(),
         if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+        if (sessionId != null && sessionId.trim().isNotEmpty) 'session_id': sessionId.trim(),
       },
       requestId: requestId,
     );
