@@ -73,18 +73,45 @@ class PendingSuspendedRequestRegistry {
   }
 
   /// Reconciles a snapshot read captured at [sinceSeq] against live arrivals
-  /// and live clears newer than that read. Returns true if state changed.
+  /// and live clears newer than that read. [protectedIds] are cards the Client
+  /// knows are still owned by a live background task: a snapshot may omit them
+  /// while the task waits, so they survive the retain like a live arrival - but
+  /// only for a peer without the complete payload list, which is the whole
+  /// waiting set by itself. [pendingRequests] is the additive complete payload
+  /// list of the read; when present it supersedes the singleton field and
+  /// carries every waiting card. Returns true if state changed.
   bool reconcileSnapshot(
     String sessionId, {
     required Set<String>? completeIds,
     required DeviceSuspendedRequest? singleton,
     required bool hasSingletonField,
+    List<DeviceSuspendedRequest>? pendingRequests,
     int? sinceSeq,
+    Set<String> protectedIds = const {},
   }) {
     var changed = false;
+    if (pendingRequests != null) {
+      final listed = <String>{};
+      for (final request in pendingRequests) {
+        listed.add(request.requestId);
+        if (sinceSeq != null &&
+            _isSuppressedOrOlderThanLive(sessionId, request.requestId, sinceSeq)) {
+          continue;
+        }
+        put(request, sessionIdOverride: sessionId, recordArrival: false);
+        changed = true;
+      }
+      completeIds = listed;
+      // The list is the complete payload set; the legacy field adds nothing.
+      hasSingletonField = false;
+    }
     final preserved = sinceSeq == null ? const <String>{} : idsArrivedSince(sessionId, sinceSeq);
+    // A retained row can still look live when the page that settled it is
+    // outside the fetched window, so with the complete payload list only that
+    // list (plus newer live arrivals) decides which cards stay.
+    final protected = pendingRequests == null ? protectedIds : const <String>{};
     if (completeIds != null) {
-      if (retainIds(sessionId, <String>{...completeIds, ...preserved})) changed = true;
+      if (retainIds(sessionId, <String>{...completeIds, ...preserved, ...protected})) changed = true;
     }
     if (!hasSingletonField) return changed;
     if (singleton != null) {
@@ -93,10 +120,11 @@ class PendingSuspendedRequestRegistry {
         changed = true;
       }
     } else if (completeIds == null) {
-      if (preserved.isEmpty) {
+      final kept = <String>{...preserved, ...protected};
+      if (kept.isEmpty) {
         if (remove(sessionId, recordClear: false)) changed = true;
       } else {
-        if (retainIds(sessionId, preserved)) changed = true;
+        if (retainIds(sessionId, kept)) changed = true;
       }
     }
     return changed;

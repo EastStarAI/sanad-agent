@@ -8,26 +8,54 @@ import 'background_tasks_tab.dart';
 
 /// Subscribes one Background tasks tab to the conversation it belongs to.
 ///
-/// The [BlocSelector] is the rebuild gate: it selects a value-equal
-/// [BackgroundTasksView], so a streamed text delta produces an equal view and
-/// neither the tab nor its projection is rebuilt, while any change to a
-/// background task is.
-class BackgroundTasksTabHost extends StatelessWidget {
+/// [BackgroundTasksProjection] is the projection gate: it skips the per-task
+/// work when no background event and no pending card changed, so a streamed
+/// text delta costs a metadata scan and nothing more. The [BlocSelector] on
+/// top of it selects the value-equal [BackgroundTasksView], so an equal view
+/// rebuilds neither the tab nor its rows.
+class BackgroundTasksTabHost extends StatefulWidget {
   /// Cancels one task by the tool call id its row already targets.
   final ValueChanged<String>? onCancelTask;
 
-  const BackgroundTasksTabHost({super.key, this.onCancelTask});
+  /// Reveals the waiting card of one task in the conversation.
+  final void Function(String sessionId, String requestId)? onOpenCard;
+
+  /// Closes the sheet presentation before the card is revealed.
+  final VoidCallback? onDismissSheet;
+
+  /// The projection owner of this tab; a test supplies its own to count
+  /// projections. Production leaves it null and the host owns a fresh one.
+  @visibleForTesting
+  final BackgroundTasksProjection? projection;
+
+  const BackgroundTasksTabHost({
+    super.key,
+    this.onCancelTask,
+    this.onOpenCard,
+    this.onDismissSheet,
+    this.projection,
+  });
+
+  @override
+  State<BackgroundTasksTabHost> createState() => _BackgroundTasksTabHostState();
+}
+
+class _BackgroundTasksTabHostState extends State<BackgroundTasksTabHost> {
+  late final BackgroundTasksProjection _projection =
+      widget.projection ?? BackgroundTasksProjection();
 
   @override
   Widget build(BuildContext context) {
     return BlocSelector<SessionMessagesCubit, SessionMessagesState, BackgroundTasksView>(
-      selector: (state) => BackgroundTasksView.fromState(
+      selector: (state) => _projection.viewFor(
         state.messages,
         pendingRequests: state.effectivePendingSuspendedRequests,
       ),
       builder: (context, view) => BackgroundTasksTab(
         view: view,
-        onCancelTask: onCancelTask,
+        onCancelTask: widget.onCancelTask,
+        onOpenCard: widget.onOpenCard,
+        onDismissSheet: widget.onDismissSheet,
       ),
     );
   }

@@ -99,6 +99,44 @@ after the durable `decision_ready` claim and before execution,
 task from history). An approved command enters `executing_tool` under its
 claimed task id and is never replayed on a subsequent restart.
 
+## Client card lifecycle
+
+The Client keeps a waiting card for as long as the task it belongs to waits. A
+card whose call has a live `background` row (running or awaiting the user)
+survives every implicit clear: a `session_history` reconciliation whose
+complete pending list omits it, a turn-terminal `final_answer`/`error`, and a
+Stop without kept ids. Only an explicit `tool_permission_resolved` for that
+request, or the task's durable settled entry, ends it. The rule lives once in
+`PendingCardLifecycle`: it projects the live tool calls from the timeline and
+hands them to `PendingSuspendedRequestRegistry.reconcileSnapshot` as protected
+ids, and it decides every clear request for a session. A history page is
+fresher authority than the retained timeline: for every call it describes, its
+row alone decides protection, so a page showing the settled task ends the card
+in the same pass, while a call the page omits keeps the retained verdict. When
+the read carries the complete payload list, that list alone decides which cards
+stay (plus cards that arrived after the read): a retained row cannot protect a
+card the list does not name, so a task settled while offline ends its card even
+when its moved row is outside the fetched page, and a sibling the list names
+stays answerable. A live background result ends its task's card immediately,
+without a follow-up snapshot.
+
+The Background tasks tab rows of a waiting task lead back to that card: the
+row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
+session and request id of the card, the conversation scrolls to the tail when
+the lazy tail is unmounted, and the mounted tail highlights that card and
+scrolls exactly it into view; on the phone sheet the tab dismisses the sheet
+first. The intent stays in the controller until a destination mounts and
+consumes it, so a request made while the tail is offscreen is not lost, and a
+stale intent never fires in another conversation. A row whose card the Client
+does not hold still expands its details instead. The tab projects through
+`BackgroundTasksProjection`, which gates the per-task work on a cheap change
+signal: the background-relevant events compared by identity plus the awaiting
+calls of the pending cards, so a streamed text delta re-projects nothing.
+
+A tool row's x cancels only live work: it renders while the call runs or its
+background task still waits (running or awaiting the user), and never on a
+settled task even when the Background tasks entry icon remains.
+
 ## Stop
 
 Stop ends the session's interactive waits but not a call the background still

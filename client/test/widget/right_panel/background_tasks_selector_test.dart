@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab_host.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -65,8 +67,26 @@ CanonicalEvent streamedText(String text, int index) => CanonicalEvent(
   text: text,
 );
 
+DeviceSuspendedRequest pendingAskUser(String toolCallId) =>
+    DeviceSuspendedRequest.fromJson({
+      'request_id': 'req-1',
+      'session_id': 'session-1',
+      'tool_call_id': toolCallId,
+      'tool_name': 'ask_user',
+      'permission_class': 'user_interaction',
+      'scope': 'once',
+      'tool_input': {
+        'questions': [
+          {'question': 'Continue?', 'options': <String>[]},
+        ],
+      },
+    });
+
 void main() {
-  testWidgets('a streamed text delta does not rebuild the background tab', (tester) async {
+  testWidgets('a streamed text delta neither rebuilds nor re-projects the background tab', (
+    tester,
+  ) async {
+    final projection = BackgroundTasksProjection();
     final cubit = _FakeMessagesCubit(
       SessionMessagesState(messages: [movedCall(taskId: 'task-a', toolCallId: 'call-a')]),
     );
@@ -78,7 +98,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         home: BlocProvider<SessionMessagesCubit>.value(
           value: cubit,
-          child: const Scaffold(body: BackgroundTasksTabHost()),
+          child: Scaffold(body: BackgroundTasksTabHost(projection: projection)),
         ),
       ),
     );
@@ -86,6 +106,7 @@ void main() {
     BackgroundTasksTab tab() =>
         tester.widget<BackgroundTasksTab>(find.byType(BackgroundTasksTab));
     final before = tab();
+    expect(projection.projectionCount, 1);
 
     // A streamed delta: the store publishes a new list, the view is equal.
     cubit.publish(
@@ -99,6 +120,18 @@ void main() {
       isTrue,
       reason: 'a text delta changes no background task, so the tab is not rebuilt',
     );
+    expect(
+      projection.projectionCount,
+      1,
+      reason: 'the projection is gated on background and pending changes, not run on every emission',
+    );
+
+    // A new waiting card is a pending change: it projects again.
+    cubit.publish(
+      cubit.state.copyWith(pendingSuspendedRequests: [pendingAskUser('call-a')]),
+    );
+    await tester.pumpAndSettle();
+    expect(projection.projectionCount, 2);
 
     // A real background change still rebuilds it.
     cubit.publish(
@@ -116,5 +149,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(identical(tab(), before), isFalse);
     expect(find.byKey(const Key('background_task_task-b')), findsOneWidget);
+    expect(projection.projectionCount, 3);
   });
 }

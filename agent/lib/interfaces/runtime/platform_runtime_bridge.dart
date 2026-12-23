@@ -232,6 +232,22 @@ class PlatformRuntimeBridge {
     return null;
   }
 
+  /// Every live pending permission, elicitation, secret, or clarification
+  /// payload for [sessionId], in registration order, shaped like
+  /// [pendingPermissionRequestForSession] so a fresh Client can render all
+  /// waits from one authoritative read.
+  List<Map<String, dynamic>> pendingPermissionRequestPayloadsForSession(
+    String sessionId,
+  ) => [
+    for (final pending in _pendingPermissionRequests.values)
+      if (pending.sessionId == sessionId && !pending.cancelledByOwner)
+        {
+          ...pending.payload,
+          'request_id': pending.requestId,
+          'session_id': pending.sessionId,
+        },
+  ];
+
   /// All live pending permission, elicitation, secret, or clarification
   /// request ids for [sessionId], in registration order.
   List<String> pendingPermissionRequestIdsForSession(String sessionId) => [

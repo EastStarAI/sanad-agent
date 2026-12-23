@@ -26,6 +26,7 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
   required FilesTreeController filesTreeController,
   required FileViewerStore fileViewerStore,
   required ValueChanged<String> onCancelBackgroundTask,
+  required void Function(String sessionId, String requestId) onOpenPendingCard,
 }) {
   return RightPanelTabRegistry()
     ..register(
@@ -87,7 +88,11 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
     )
     ..register(
       RightPanelTabKind.backgroundTasks,
-      builder: (context, tab) => BackgroundTasksTabHost(onCancelTask: onCancelBackgroundTask),
+      builder: (context, tab) => BackgroundTasksTabHost(
+        onCancelTask: onCancelBackgroundTask,
+        onOpenCard: onOpenPendingCard,
+        onDismissSheet: controller.dismiss,
+      ),
       label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
       menu: backgroundTasksMenuEntry(),
     );

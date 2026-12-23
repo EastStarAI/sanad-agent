@@ -2,6 +2,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
 
 /// Timeline-side owner of the streamed assistant reveal lifecycle and the
 /// continuous pixel follow.
@@ -230,6 +231,13 @@ class StreamRevealTimelineController {
   }
 
   void jumpToBottomNow() => tailFollow.jumpToBottom();
+
+  /// Mounts the lazy tail when a reveal arrived while it was unmounted: the
+  /// tail's own listener applies the intent once it builds.
+  void revealPendingCard(PendingCardRevealIntent? intent, String? sessionId, GlobalKey tailKey) {
+    if (intent == null || intent.sessionId != sessionId || tailKey.currentContext != null) return;
+    jumpToBottomNow();
+  }
 
   void activateTailFollowAtBoundary({int remainingFrames = 2}) {
     if (!_isMounted() ||

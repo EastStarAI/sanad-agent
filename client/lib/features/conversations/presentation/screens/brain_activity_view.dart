@@ -5,13 +5,12 @@ import 'dart:async';
 
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
-import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_cards_tail.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
@@ -36,6 +35,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/manual_scroll_anchor_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchors.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_scroll_metrics_tracker.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_visible_anchor.dart';
@@ -86,6 +86,10 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   final Future<void> Function(String eventId)? onLoadAnchoredHistory;
   final Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles;
 
+  /// Brings a waiting card into view (scroll plus highlight) when the
+  /// Background tasks tab asks for one; the card stays the tail item.
+  final PendingCardRevealController? pendingCardReveal;
+
   /// The presented device's attachment capability, read when an inline-edit
   /// attachment is validated so it enforces the same limits as the composer.
   /// `null` applies the canonical default limits.
@@ -120,6 +124,7 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.onLoadNewerHistory,
     this.onLoadAnchoredHistory,
     this.pickEditAttachmentFiles,
+    this.pendingCardReveal,
     this.attachmentCapability,
     this.viewImageMediaLoader,
     this.userAttachmentMediaLoader,
@@ -189,6 +194,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   @override
   void initState() {
     super.initState();
+    widget.pendingCardReveal?.addListener(_onPendingCardReveal);
     WidgetsBinding.instance.addObserver(this);
     _inlineEditor = InlineTurnEditController(
       l10n: () => AppLocalizations.of(context) ?? AppLocalizationsEn(),
@@ -229,6 +235,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
 
   @override
   void dispose() {
+    widget.pendingCardReveal?.removeListener(_onPendingCardReveal);
     WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
     _clockNotifier.dispose();
@@ -238,23 +245,14 @@ class _BrainActivityViewState extends State<BrainActivityView>
     super.dispose();
   }
 
-  List<DeviceSuspendedRequest> _pendingRequestsFor(ConversationInputState s) =>
-      widget.sessionId == null ? const [] : s.effectivePendingSuspendedRequests.where((r) => r.sessionId == widget.sessionId).toList(growable: false);
+  void _onPendingCardReveal() =>
+      _reveal.revealPendingCard(widget.pendingCardReveal?.intent, widget.sessionId, _pendingCardsKey);
 
-  bool _pendingChanged(ConversationInputState p, ConversationInputState c) =>
-      !listEquals(_pendingRequestsFor(p), _pendingRequestsFor(c));
-
-  Widget _buildPendingCards() => NotificationListener<SizeChangedLayoutNotification>(
-    onNotification: (_) {
-      _reveal.scheduleFollowAfterFrame();
-      return false;
-    },
-    child: SizeChangedLayoutNotifier(
-      child: BlocBuilder<ConversationInputCubit, ConversationInputState>(
-        buildWhen: _pendingChanged,
-        builder: (context, state) => PendingInteractiveCards(key: _pendingCardsKey, requests: _pendingRequestsFor(state)),
-      ),
-    ),
+  Widget _buildPendingCards() => PendingCardsTail(
+    cardsKey: _pendingCardsKey,
+    sessionId: widget.sessionId,
+    reveal: widget.pendingCardReveal,
+    onLayoutChanged: _reveal.scheduleFollowAfterFrame,
   );
 
   RenderBox? get _latestTailBox {
@@ -268,7 +266,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   void _syncInitialPendingCards() {
     if (_syncedInitialPending || widget.visualState.isNewConversation) return;
     _syncedInitialPending = true;
-    if (_pendingRequestsFor(context.read<ConversationInputCubit>().state).isEmpty) return;
+    if (pendingRequestsFor(context.read<ConversationInputCubit>().state, widget.sessionId).isEmpty) return;
     _hasPendingCards = true;
     _prepareInitialSessionPosition();
   }
@@ -430,7 +428,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _reveal.clearBypassedRuns();
       _syncedInitialPending = true;
       _hasPendingCards = !widget.visualState.isNewConversation &&
-          _pendingRequestsFor(context.read<ConversationInputCubit>().state).isNotEmpty;
+          pendingRequestsFor(context.read<ConversationInputCubit>().state, widget.sessionId).isNotEmpty;
     }
     if (!sessionChanged && oldWidget.isOlderHistoryLoading && !widget.isOlderHistoryLoading) {
       _olderHistoryRequestPending = false;
@@ -1097,9 +1095,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
         color: Colors.transparent,
         padding: ConversationTimelineGeometry.outerPadding,
         child: BlocListener<ConversationInputCubit, ConversationInputState>(
-          listenWhen: _pendingChanged,
+          listenWhen: (previous, current) => pendingRequestsChanged(previous, current, widget.sessionId),
           listener: (context, state) {
-            final hasPending = _pendingRequestsFor(state).isNotEmpty;
+            final hasPending = pendingRequestsFor(state, widget.sessionId).isNotEmpty;
             if (_hasPendingCards != hasPending) setState(() => _hasPendingCards = hasPending);
             _reveal.scheduleFollowAfterFrame();
           },

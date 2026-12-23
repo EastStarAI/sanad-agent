@@ -15,12 +15,15 @@ class BackgroundTaskEntry {
     required this.taskId,
     required this.toolName,
     required this.toolCallId,
+    required this.sessionId,
+    required this.pendingRequestId,
     required this.state,
     required this.movedAt,
     required this.deadlineAt,
     required this.finishedAt,
     required this.resultText,
     required this.partialOutput,
+    required this.hasPendingCard,
   });
 
   /// The globally unique task id the Agent names in both entries.
@@ -29,6 +32,13 @@ class BackgroundTaskEntry {
 
   /// The tool call the row's own cancel request already targets.
   final String? toolCallId;
+
+  /// The session of the moved call, so a reveal is scoped to it.
+  final String? sessionId;
+
+  /// The request id of the waiting card this Client holds for the call, so a
+  /// reveal names the card itself rather than the call.
+  final String? pendingRequestId;
   final BackgroundTaskState state;
   final DateTime? movedAt;
   final DateTime? deadlineAt;
@@ -39,6 +49,11 @@ class BackgroundTaskEntry {
 
   /// The first entry's partial tool output, if it had one.
   final String? partialOutput;
+
+  /// Whether this Client holds the waiting card of the call: the row can then
+  /// lead to it. A durable `awaiting_user` row without a card has nothing to
+  /// open (the card was answered elsewhere or has not been hydrated yet).
+  final bool hasPendingCard;
 
   /// Whether the task still owns live work and can be stopped.
   bool get isLive =>
@@ -56,12 +71,15 @@ class BackgroundTaskEntry {
         other.taskId == taskId &&
         other.toolName == toolName &&
         other.toolCallId == toolCallId &&
+        other.sessionId == sessionId &&
+        other.pendingRequestId == pendingRequestId &&
         other.state == state &&
         other.movedAt == movedAt &&
         other.deadlineAt == deadlineAt &&
         other.finishedAt == finishedAt &&
         other.resultText == resultText &&
-        other.partialOutput == partialOutput;
+        other.partialOutput == partialOutput &&
+        other.hasPendingCard == hasPendingCard;
   }
 
   @override
@@ -69,12 +87,15 @@ class BackgroundTaskEntry {
     taskId,
     toolName,
     toolCallId,
+    sessionId,
+    pendingRequestId,
     state,
     movedAt,
     deadlineAt,
     finishedAt,
     resultText,
     partialOutput,
+    hasPendingCard,
   );
 }
 
@@ -105,12 +126,13 @@ BackgroundTaskState backgroundTaskStateFromToken(String? token) =>
 /// join on the task id, so a task appears exactly once and keeps its terminal
 /// state and result after later events.
 ///
-/// [awaitingToolCallIds] are calls with a pending card the Client already
-/// holds: a moved call waiting on the user is shown as waiting, never running,
-/// even before the durable row's next update reaches history.
+/// [awaitingRequestIdsByToolCallId] are calls with a pending card the Client
+/// already holds, mapped to that card's request id: a moved call waiting on the
+/// user is shown as waiting, never running, even before the durable row's next
+/// update reaches history.
 List<BackgroundTaskEntry> projectBackgroundTasks(
   List<CanonicalEvent> events, {
-  Set<String> awaitingToolCallIds = const {},
+  Map<String, String> awaitingRequestIdsByToolCallId = const {},
 }) {
   final byTaskId = <String, _TaskAccumulator>{};
 
@@ -125,12 +147,17 @@ List<BackgroundTaskEntry> projectBackgroundTasks(
       task.deadlineAt ??= background.deadlineAt;
       if (task.toolName.isEmpty) task.toolName = event.toolName ?? '';
       task.toolCallId ??= event.toolCallId;
+      task.sessionId ??= event.sessionId;
+      if (task.toolCallId case final callId?) {
+        task.hasPendingCard = awaitingRequestIdsByToolCallId.containsKey(callId);
+        task.pendingRequestId ??= awaitingRequestIdsByToolCallId[callId];
+      }
       // The first entry is never rewritten; a terminal second entry wins.
       if (task.finishedAt == null) {
         final state = backgroundTaskStateFromToken(background.state);
         task.state =
             state == BackgroundTaskState.running &&
-                awaitingToolCallIds.contains(event.toolCallId)
+                awaitingRequestIdsByToolCallId.containsKey(event.toolCallId)
             ? BackgroundTaskState.awaitingUser
             : state;
       }
@@ -197,17 +224,13 @@ class BackgroundTasksView {
     List<CanonicalEvent> events, {
     Iterable<DeviceSuspendedRequest> pendingRequests = const [],
   }) {
-    final awaiting = <String>{
-      for (final request in pendingRequests)
-        if (request.toolCallId case final id? when id.isNotEmpty) id,
-    };
     return BackgroundTasksView(
       projectBackgroundTasks(
         [
           for (final event in events)
             if (_isBackgroundEvent(event)) event,
         ],
-        awaitingToolCallIds: awaiting,
+        awaitingRequestIdsByToolCallId: _awaitingRequestIdsByToolCallId(pendingRequests),
       ),
     );
   }
@@ -226,6 +249,67 @@ class BackgroundTasksView {
   int get hashCode => Object.hashAll(tasks);
 }
 
+Map<String, String> _awaitingRequestIdsByToolCallId(
+  Iterable<DeviceSuspendedRequest> pendingRequests,
+) => {
+  for (final request in pendingRequests)
+    if (request.toolCallId case final id? when id.isNotEmpty) id: request.requestId,
+};
+
+/// The projection owner of one Background tasks tab.
+///
+/// [viewFor] is the tab's only projection point, and it is gated on a cheap
+/// change signal: the background-relevant events compared by identity plus the
+/// awaiting calls of the pending cards. A streamed text delta changes neither,
+/// so the per-task accumulation, sorting and entry building are skipped and
+/// the last view is returned as-is. [projectionCount] records how many times
+/// the tasks were actually projected so a test can prove that.
+class BackgroundTasksProjection {
+  List<CanonicalEvent> _backgroundEvents = const [];
+  Map<String, String> _awaiting = const {};
+  BackgroundTasksView _view = BackgroundTasksView.empty;
+  bool _projected = false;
+  int _projections = 0;
+
+  /// How many times the tasks were projected.
+  @visibleForTesting
+  int get projectionCount => _projections;
+
+  BackgroundTasksView viewFor(
+    List<CanonicalEvent> events, {
+    Iterable<DeviceSuspendedRequest> pendingRequests = const [],
+  }) {
+    final backgroundEvents = <CanonicalEvent>[
+      for (final event in events)
+        if (BackgroundTasksView._isBackgroundEvent(event)) event,
+    ];
+    final awaiting = _awaitingRequestIdsByToolCallId(pendingRequests);
+    if (_projected &&
+        _sameEvents(backgroundEvents, _backgroundEvents) &&
+        mapEquals(awaiting, _awaiting)) {
+      return _view;
+    }
+    _backgroundEvents = backgroundEvents;
+    _awaiting = awaiting;
+    _projected = true;
+    _projections++;
+    return _view = BackgroundTasksView(
+      projectBackgroundTasks(
+        backgroundEvents,
+        awaitingRequestIdsByToolCallId: awaiting,
+      ),
+    );
+  }
+
+  static bool _sameEvents(List<CanonicalEvent> left, List<CanonicalEvent> right) {
+    if (left.length != right.length) return false;
+    for (var index = 0; index < left.length; index++) {
+      if (!identical(left[index], right[index])) return false;
+    }
+    return true;
+  }
+}
+
 String? _backgroundResultStatus(CanonicalEvent event) {
   final status = event.metadata?['background_task_status']?.toString().trim();
   return status == null || status.isEmpty ? null : status;
@@ -237,22 +321,28 @@ class _TaskAccumulator {
   final String taskId;
   String toolName = '';
   String? toolCallId;
+  String? sessionId;
+  String? pendingRequestId;
   BackgroundTaskState state = BackgroundTaskState.unknown;
   DateTime? movedAt;
   DateTime? deadlineAt;
   DateTime? finishedAt;
   String? resultText;
   String? partialOutput;
+  bool hasPendingCard = false;
 
   BackgroundTaskEntry toEntry() => BackgroundTaskEntry(
     taskId: taskId,
     toolName: toolName,
     toolCallId: toolCallId,
+    sessionId: sessionId,
+    pendingRequestId: pendingRequestId,
     state: state,
     movedAt: movedAt,
     deadlineAt: deadlineAt,
     finishedAt: finishedAt,
     resultText: resultText,
     partialOutput: partialOutput,
+    hasPendingCard: hasPendingCard,
   );
 }
