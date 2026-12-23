@@ -37,9 +37,9 @@ Report undecided notification permission honestly on iOS and Android 13+, and as
 - [x] Wire `ensureMobilePermissionPrompted` in `client/lib/features/notifications/presentation/notification_bridge.dart` after pipeline load, on sign-in, and on foreground resume, guarded so failures never disturb start or sign-in.
 
 ### G3 — Tests and docs
-- [ ] Extend `client/test/unit/features/notifications/notification_backend_native_test.dart` for iOS (`notDetermined`, `denied`, `granted`, fallback) and Android (API 33+ `notDetermined`, `granted`, fallback, direct request result).
-- [ ] Extend `client/test/unit/features/notifications/notification_settings_cubit_test.dart` for automatic ask once after sign-in, not before sign-in, not in background, not while loading, not again after refusal or restart, not on macOS, iOS interrupted ask, and Android 13+ asked-and-refused.
-- [ ] Update `client/lib/features/notifications/AGENTS.md`, `docs/technical/mobile_push_delivery.md`, and `docs/plans/tasks/174c-mobile-push-delivery.md`.
+- [x] Extend `client/test/unit/features/notifications/notification_backend_native_test.dart` for iOS (`notDetermined`, `denied`, `granted`, fallback) and Android (API 33+ `notDetermined`, `granted`, fallback, direct request result).
+- [x] Extend `client/test/unit/features/notifications/notification_settings_cubit_test.dart` for automatic ask once after sign-in, not before sign-in, not in background, not while loading, not again after refusal or restart, not on macOS, iOS interrupted ask, and Android 13+ asked-and-refused.
+- [x] Update `client/lib/features/notifications/AGENTS.md`, `docs/technical/mobile_push_delivery.md`, and `docs/plans/tasks/174c-mobile-push-delivery.md`.
 
 ### G4 — Verification and landing checks
 - [ ] Run focused notification tests with `sanad-dev test`, `fvm flutter analyze`, and `sanad-dev test -- test/guards` in `client/`.

@@ -122,6 +122,112 @@ void main() {
     });
   });
 
+  group('iOS authorization', () {
+    const channel = MethodChannel('com.eaststarai.sanad/permissions');
+    const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late FlutterLocalNotificationsAdapter adapter;
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      adapter = FlutterLocalNotificationsAdapter();
+    });
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(pluginChannel, null);
+    });
+
+    void answer(String? value) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'checkNotificationAuthorization');
+        return value;
+      });
+    }
+
+    test('maps notDetermined, denied, and granted from the native channel', () async {
+      answer('notDetermined');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.unknown);
+
+      answer('denied');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+
+      answer('granted');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.granted);
+    });
+
+    test('a missing native answer keeps the iOS plugin answer in charge', () async {
+      IOSFlutterLocalNotificationsPlugin.registerWith();
+      messenger.setMockMethodCallHandler(
+        pluginChannel,
+        (call) async =>
+            call.method == 'checkPermissions' ? <String, dynamic>{'isEnabled': false} : null,
+      );
+
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+      expect(adapter.lastFailure, isNull);
+    });
+  });
+
+  group('Android authorization', () {
+    const channel = MethodChannel('com.eaststarai.sanad/permissions');
+    const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late FlutterLocalNotificationsAdapter adapter;
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      adapter = FlutterLocalNotificationsAdapter();
+    });
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(pluginChannel, null);
+    });
+
+    void answer(String? value) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'checkNotificationAuthorization');
+        return value;
+      });
+    }
+
+    test('maps notDetermined, denied, and granted from the native channel', () async {
+      answer('notDetermined');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.unknown);
+
+      answer('denied');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+
+      answer('granted');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.granted);
+    });
+
+    test('a missing native answer keeps areNotificationsEnabled in charge', () async {
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      messenger.setMockMethodCallHandler(
+        pluginChannel,
+        (call) async => call.method == 'areNotificationsEnabled' ? false : null,
+      );
+
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+      expect(adapter.lastFailure, isNull);
+    });
+
+    test('requestPermission returns the direct Android refusal result', () async {
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      answer('notDetermined');
+      messenger.setMockMethodCallHandler(
+        pluginChannel,
+        (call) async => call.method == 'requestNotificationsPermission' ? false : null,
+      );
+
+      expect(await adapter.requestPermission(), NotificationPermissionStatus.denied);
+    });
+  });
+
   group('native adapter registration', () {
     test('registers the localized action copy with the platform', () {
       final settings = FlutterLocalNotificationsAdapter.buildSettings(

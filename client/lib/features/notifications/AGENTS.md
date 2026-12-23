@@ -135,9 +135,13 @@ This contract applies to `client/lib/features/notifications/`.
   the cold-start read throws, is reported as `unavailable`, and the display
   policy refuses every Agent-raised notification until something else refreshed
   the permission — the Settings page being the surface that did.
-- Permission is requested only from an explicit Settings action. Nothing asks on
-  startup, on first event, or on first notification. A refusal or a revocation is
-  reported as it is; nothing rewrites the in-app switch on the user's behalf.
+- On macOS, Windows, Linux, and web, permission is requested only from an
+  explicit Settings action. On iOS and Android, Sanad asks once automatically
+  after sign-in while in the foreground when permission was never asked, and
+  never asks automatically again after a refusal; Settings stays the way to turn
+  it on. Nothing asks on first event or first notification. A refusal or a
+  revocation is reported as it is; nothing rewrites the in-app switch on the
+  user's behalf.
 - Web owns one root-scope service worker (`client/web/sw.js`), registered from
   `client/web/flutter_bootstrap.js`; the Flutter-generated worker is a
   self-unregistering tombstone and is never registered. The worker presents both
