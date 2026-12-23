@@ -91,5 +91,7 @@ result, and the parallel path shares the sequential wrapper.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 28.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-762-background-details] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 12.0 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 240m vs 40.4m wall; lines 320 vs -; weight 5 vs -; review rounds 1
