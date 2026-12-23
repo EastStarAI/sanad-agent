@@ -156,7 +156,6 @@ class RightPanelSheet extends StatefulWidget {
 
   static const double _handleHeight = 16;
   static const double _minBodyHeight = 120;
-  static const double _shortHeightThreshold = 360;
 
   @override
   State<RightPanelSheet> createState() => _RightPanelSheetState();
@@ -174,7 +173,7 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
   /// Forwards downward overscroll from a controller-backed inner list at its
   /// top edge to the sheet, because separate ScrollControllers do not chain
   /// inside SliverFillRemaining.
-  bool _handleBodyScroll(ScrollNotification notification, double availableHeight, double lowerStop) {
+  bool _handleBodyScroll(ScrollNotification notification, double availableHeight) {
     if (notification.depth == 0 ||
         notification.metrics.axis != Axis.vertical ||
         availableHeight <= 0 ||
@@ -189,8 +188,8 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
     }
     if (notification is ScrollEndNotification) {
       final current = _sheetController.size;
-      if (current == 0.0 || current == lowerStop || current == 1.0) return false;
-      final stops = lowerStop == 1.0 ? const [0.0, 1.0] : [0.0, lowerStop, 1.0];
+      if (current == 0.0 || current == RightPanelSheet.lowerStop || current == 1.0) return false;
+      const stops = <double>[0.0, RightPanelSheet.lowerStop, 1.0];
       var target = stops.first;
       for (final stop in stops) {
         if ((stop - current).abs() < (target - current).abs()) target = stop;
@@ -236,11 +235,6 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final availableHeight = constraints.maxHeight;
-                    final isShort = availableHeight <= RightPanelSheet._shortHeightThreshold;
-                    final lowerStop = isShort ? 1.0 : RightPanelSheet.lowerStop;
-                    final snapSizes = isShort
-                        ? const <double>[1.0]
-                        : const <double>[RightPanelSheet.lowerStop, 1.0];
                     const chromeHeight = RightPanelSheet._handleHeight + RightPanelSheet.minTargetSize;
                     final bodyTooShort = availableHeight < chromeHeight + RightPanelSheet._minBodyHeight;
                     final body = active == null
@@ -252,11 +246,11 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
                     return DraggableScrollableSheet(
                       controller: _sheetController,
                       expand: false,
-                      initialChildSize: lowerStop,
+                      initialChildSize: RightPanelSheet.lowerStop,
                       minChildSize: 0.0,
                       maxChildSize: 1.0,
                       snap: true,
-                      snapSizes: snapSizes,
+                      snapSizes: const <double>[RightPanelSheet.lowerStop, 1.0],
                       shouldCloseOnMinExtent: true,
                       builder: (context, scrollController) => Material(
                         key: const Key('right_panel_sheet'),
@@ -266,45 +260,40 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
                         child: SafeArea(
                           top: false,
                           child: NotificationListener<ScrollNotification>(
-                            onNotification: (n) => _handleBodyScroll(n, availableHeight, lowerStop),
+                            onNotification: (n) => _handleBodyScroll(n, availableHeight),
                             child: CustomScrollView(
                               controller: scrollController,
                               physics: const ClampingScrollPhysics(),
                               slivers: [
-                                SliverPersistentHeader(
-                                  pinned: true,
-                                  delegate: _SheetChromeDelegate(
-                                    height: chromeHeight,
-                                    color: theme.colorScheme.surface,
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        SizedBox(
-                                          key: const Key('right_panel_drag_handle'),
-                                          height: RightPanelSheet._handleHeight,
-                                          child: Center(
-                                            child: Container(
-                                              width: 32,
-                                              height: 4,
-                                              decoration: BoxDecoration(
-                                                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-                                                borderRadius: BorderRadius.circular(2),
-                                              ),
+                                SliverToBoxAdapter(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SizedBox(
+                                        key: const Key('right_panel_drag_handle'),
+                                        height: RightPanelSheet._handleHeight,
+                                        child: Center(
+                                          child: Container(
+                                            width: 32,
+                                            height: 4,
+                                            decoration: BoxDecoration(
+                                              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+                                              borderRadius: BorderRadius.circular(2),
                                             ),
                                           ),
                                         ),
-                                        RightPanelTabStrip(
-                                          controller: controller,
-                                          registry: registry,
-                                          minTargetSize: RightPanelSheet.minTargetSize,
-                                          height: RightPanelSheet.minTargetSize,
-                                          chipHeight: RightPanelSheet.chipHeight,
-                                          onClosePanel: controller.dismiss,
-                                          closeButtonKey: const Key('right_panel_sheet_close_btn'),
-                                          closeTooltip: l10n.rightPanelCloseTooltip,
-                                        ),
-                                      ],
-                                    ),
+                                      ),
+                                      RightPanelTabStrip(
+                                        controller: controller,
+                                        registry: registry,
+                                        minTargetSize: RightPanelSheet.minTargetSize,
+                                        height: RightPanelSheet.minTargetSize,
+                                        chipHeight: RightPanelSheet.chipHeight,
+                                        onClosePanel: controller.dismiss,
+                                        closeButtonKey: const Key('right_panel_sheet_close_btn'),
+                                        closeTooltip: l10n.rightPanelCloseTooltip,
+                                      ),
+                                    ],
                                   ),
                                 ),
                                 if (bodyTooShort)
@@ -334,30 +323,4 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
       },
     );
   }
-}
-
-class _SheetChromeDelegate extends SliverPersistentHeaderDelegate {
-  const _SheetChromeDelegate({
-    required this.height,
-    required this.color,
-    required this.child,
-  });
-
-  final double height;
-  final Color color;
-  final Widget child;
-
-  @override
-  double get minExtent => height;
-
-  @override
-  double get maxExtent => height;
-
-  @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) =>
-      ColoredBox(color: color, child: child);
-
-  @override
-  bool shouldRebuild(covariant _SheetChromeDelegate oldDelegate) =>
-      oldDelegate.height != height || oldDelegate.color != color || oldDelegate.child != child;
 }

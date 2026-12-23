@@ -13,7 +13,7 @@ import '../../helpers/right_panel_registry.dart';
 ///
 /// Covers the two fixed stops (2/3 and full height), single compact header row
 /// with registry-driven plus menu, Arabic RTL order, Back priority, drag/fling,
-/// keyboard inset, 320 wide, large text scale, landscape, and touch targets.
+/// keyboard inset, 320 wide, large text scale, and touch targets.
 void main() {
   Future<void> pumpSheetHost(
     WidgetTester tester, {
@@ -283,14 +283,14 @@ void main() {
     expect(sheetRect.bottom, 844 - 300);
   });
 
-  testWidgets('scrolls instead of overflowing when the keyboard leaves little height in landscape', (tester) async {
+  testWidgets('scrolls instead of overflowing when the keyboard leaves little height', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
     controller.open(const RightPanelTab.conversationDetails());
     controller.open(RightPanelTab.file('a.dart'));
 
-    await pumpSheetHost(tester, controller: controller, size: const Size(844, 390));
-    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await pumpSheetHost(tester, controller: controller);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 760);
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);

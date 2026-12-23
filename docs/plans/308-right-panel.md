@@ -67,8 +67,7 @@ plan, not a task.
    dismisses the sheet without popping the conversation. Keyboard insets
    respected, controls mirrored, active strip item visible. Escape dismisses
    the desktop sheet or closes the active docked file tab, never global
-   navigation. Landscape stays a sheet (the two stops may collapse to full
-   height when height is small).
+   navigation. Portrait only: no landscape support or test (task 760).
 7. **Nothing changes when the panel is closed.** No host, no reserved space.
 8. **Files always come from the Agent.** One tree command, one read command, one
    tab controller, one renderer set; no second tree service, local fallback or

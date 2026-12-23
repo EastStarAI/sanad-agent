@@ -67,7 +67,7 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
       height: widget.height,
       child: Row(
         children: [
-          if (menuItems.isNotEmpty) _buildAddButton(context, menuItems, theme, l10n),
+          if (menuItems.isNotEmpty) _buildAddButton(menuItems, theme, l10n),
           Expanded(
             child: tabs.isEmpty
                 ? const SizedBox.shrink()
@@ -110,24 +110,20 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
   }
 
   Widget _buildAddButton(
-    BuildContext context,
     List<({RightPanelTabKind kind, IconData icon, RightPanelTab tab})> menuItems,
     ThemeData theme,
     AppLocalizations l10n,
   ) {
-    return PopupMenuButton<RightPanelTabKind>(
+    return PopupMenuButton<RightPanelTab>(
       key: const Key('right_panel_add_tab_btn'),
       tooltip: l10n.rightPanelAddTabTooltip,
       padding: EdgeInsets.zero,
-      onSelected: (kind) {
-        final match = menuItems.where((item) => item.kind == kind).firstOrNull;
-        if (match != null) widget.controller.open(match.tab);
-      },
+      onSelected: widget.controller.open,
       itemBuilder: (context) => [
         for (final item in menuItems)
-          PopupMenuItem<RightPanelTabKind>(
+          PopupMenuItem<RightPanelTab>(
             key: Key('right_panel_add_${item.kind.name}'),
-            value: item.kind,
+            value: item.tab,
             child: Row(
               children: [
                 Icon(item.icon, size: 18),
