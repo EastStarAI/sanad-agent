@@ -31,11 +31,12 @@ For every added or changed test, confirm that it protects a named defect or cont
 
 ## Findings Format
 
-Order findings by severity:
+Sort every finding into one of two classes and give the verdict from the first class alone:
 
-- **Blocker:** unsafe, incorrect, acceptance-breaking, secret-exposing, or required evidence missing.
-- **Warning:** material risk or maintainability problem that should be resolved before merge, including a pull request that is missing its mandatory `type/*` or `comp/*` labels.
-- **Suggestion:** non-blocking improvement.
+- **Blocks the merge:** data loss, a security hole or exposed secret, an application that crashes or stops, or an acceptance criterion of the card that does not work.
+- **After the merge:** everything else, however useful. The Coordinator turns each one into a card; it never holds the merge. When unsure, name the concrete user-visible harm; without one, the finding belongs here.
+
+A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A second review round checks only whether the blocking findings are fixed and what those fixes changed.
 
 Each finding includes a precise path/location, impact, evidence, and actionable correction. If no finding remains, state the residual risks and exact verification reviewed. Do not claim approval for a security-sensitive change solely because this skill produced no findings.
 
