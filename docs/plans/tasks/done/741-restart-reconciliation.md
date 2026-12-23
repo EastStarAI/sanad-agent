@@ -140,3 +140,13 @@ rule 9 ("Restart interrupts, never adopts") forbids. No re-arm is built.
 - [x] A card pending before the restart is still answerable after it.
 - [x] No result is delivered twice.
 - [x] No process is adopted.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 120.5 | 161.9 | provider limit or slowness, seat wait, rework round, unclassified | 4 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; route terminal-only; provider limit or slowness 5.1m; seat wait 2.9m; rework round 150m; unclassified 3.9m |
+| reviewer r1 [review-741-restart] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 18.6 | 2.1 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1m; unclassified 1.1m |
+| reviewer r1 [review-741-restart-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 17.4 | 0.0 | seat wait | route terminal-only |
+
+Estimate vs actual: time 180m vs 282.4m wall; lines 240 vs -; weight 5 vs -; review rounds 2
