@@ -148,27 +148,25 @@ node "<skill-dir>/scripts/supervisor.mjs" close \
 
 ## 5. Wait for intervention without scheduling or polling
 
-Wait event-first for one meaningful transition:
+One command is the coordinator interface:
 
 ```bash
-node "<skill-dir>/scripts/watch-once.mjs" \
-  --run <run-directory> \
-  --since <last-sequence>
+node "<skill-dir>/scripts/supervisor.mjs" watch
 ```
 
-This command is event-driven: it blocks until a task enters an intervention status (`needs_input`, `needs_permission`) or a terminal status (`completed`, `failed`, `blocked`, `timeout`, `aborted`, `interrupted`, `cancelled`, `incomplete`, `needs_review`, `follow_lost`), prints one JSON event, and exits; it does not wake on routine `running` or `resumed` transitions unless `--all` is passed, and a stall wake-up is a real stall (see §6), never a busy task or one waiting for a free slot. It returns a synthetic `supervisor_stale` intervention when a manifest says `running` but its supervisor PID is dead. Review the event, update the cursor from its `seq`, then invoke `watch-once` again.
+With no options it reads `<configRoot>/delegate-task-supervisor/watch.json` and blocks continuously: there is no caller loop and no caller timeout. The file holds the run (default: the live run of the per-user seat), the cursor, the external event sources, the running-card file, `idleMin` (default 30), and the optional command hooks `health` (every quiet minute; three failures in a row become one event), `after` (once after an event), and `work` (asked after `idleMin` without a task event; its lines print once per changed answer). Explicit options always win over the file. Each batch prints `EVENTS <n>` with its task and external ids, every event complete, a finished task's verdict line, merge-blocking lines, and report path, a `!!!` failed card hook, and one closing `now:` line.
 
-A watcher can be interrupted and restarted without stopping workers or losing already-journaled events.
+Keep the guard beside it; it reads the same cursor from the same file:
+
+```bash
+node "<skill-dir>/scripts/supervisor.mjs" guard
+```
+
+The guard is silent while a watch of the same coordinator runs, tolerates the normal gap between two watches, and after `--absent-sec` (default 600) prints one line with the duration, the action, and the unread events and due reminders waiting. One guard per coordinator; a second refuses while the first is live. Details: [references/watch-and-events.md](references/watch-and-events.md#watch-guard).
+
+`watch --once` still prints the current batch and exits, `--linger-sec <n>` keeps consuming after it, and `watch-once.mjs --run <dir> --since <seq>` waits for one run's next meaningful transition. A watcher can be interrupted and restarted without stopping workers or losing already-journaled events.
 
 **Watcher discipline.** Launch it in the background (never a shell `&`), keep exactly one watcher per run, and never add a parallel polling loop beside it. Read every event as it arrives, act on `blocked`, `follow_lost`, `failed`, and `needs_input` at once, and re-arm in the SAME turn; pause it when no task is active and re-arm on the next enqueue. A session that left supervisor tracking (after a follow deadline or a manual session retry) is stopped and re-entered with `continue`, or as a new task id pinned to the same session when the provider must change, never watched by an extra poller. After any outage or daemon restart, run `status --brief` and `session show` for every running task before acting.
-
-**Keep the pair alive.** A watcher that has ended wakes nobody, and the session only notices when something else happens to wake it. Start the guard beside the watch and start both again after either ends:
-
-```bash
-node "<skill-dir>/scripts/supervisor.mjs" guard --cursor <the-watch-cursor> [--absent-sec <n>]
-```
-
-It stays silent while a watch of the same coordinator runs, tolerates the normal gap between two watches (a caller loop that restarts `watch --once` every minute is continuous watching), and after `--absent-sec` (default 600) without a watch prints one line with the duration, the instruction to start the watch and the guard again, and the unread events and due reminders waiting, then exits. One guard per coordinator: a second refuses while the first is live. A watch start prints one short notice when no guard is live, once per absence episode, never as an event. Details: [references/watch-and-events.md](references/watch-and-events.md#watch-guard).
 
 **Caller timeout does not mean worker failure.** A timed-out `watch-once` call ends only the caller's wait; the worker and its tasks keep running. Re-enter with the last event's cursor (or the `seq` from `status --run <dir> --json`) and `--since <seq>`, using only bounded `status`/`inspect` reads between waits; never schedule polling or stop the worker because a watcher call timed out.
 
