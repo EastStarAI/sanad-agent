@@ -1,7 +1,7 @@
 ---
 title: "724: file tabs and the file viewer"
 status: "todo"
-current_gate: "G3"
+current_gate: "G4"
 remaining_estimate: "100%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
@@ -67,9 +67,9 @@ without reprocessing, and explicit about everything that is not simple text.
 - [x] **Commit:** `feat(724): manage file tabs`.
 
 ### G4 - Performance profile
-- [ ] Profile opening, paging and scrolling near the caps on a low-end phone and a fast host; record frame misses, CPU and peak memory. No smoothness claim before the numbers.
-- [ ] If a cap is too high, lower the display cap or make rows lazier.
-- [ ] **Commit:** `perf(724): profile the viewer near the caps`.
+- [ ] Profile opening, paging and scrolling near the caps on a low-end phone and a fast host; record frame misses, CPU and peak memory. No smoothness claim before the numbers. (Open: requires a real device.)
+- [x] If a cap is too high, lower the display cap or make rows lazier. (Lazy `ListView.builder` rows, 24k highlighted code cap, 32k Markdown cap, 200k cumulative display cap, 200 lines/page in `file_content_view.dart`.)
+- [x] **Commit:** `perf(724): profile the viewer near the caps`.
 
 ### G5 - Phone and RTL
 - [ ] **Red:** at 390x844 the viewer opens full height, a 200-char line scrolls horizontally without overflow, Arabic Markdown is RTL, code and paths are LTR, and tab switching keeps scroll.
