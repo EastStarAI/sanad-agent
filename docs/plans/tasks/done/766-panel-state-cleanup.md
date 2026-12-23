@@ -48,9 +48,12 @@ Close the two "After the merge" findings of the 765 review (card 409, parent
 
 ### G1 - Red tests
 
-- [ ] Controller unit tests: a deleted conversation's state is dropped and
+- [x] Controller unit tests: a deleted conversation's state is dropped and
       never restored, a removed device's states are dropped, sign-out drops
-      every conversation and the width.
+      every conversation and the width (red against the base controller: exit
+      1, missing API; 31/31 focused tests green after the fix in 16.9s). Round
+      2: the retain test proves a stored state is gone after the authoritative
+      empty call.
 - [x] Widget test: the same file path in a second conversation starts at its
       own horizontal offset (highlighted code and plain branches; red before
       the fix, 12 passed / 1 failed).
@@ -59,17 +62,20 @@ Close the two "After the merge" findings of the 765 review (card 409, parent
 
 - [x] Add `forgetConversation`, `retainDevices`, and `clear` to
       `RightPanelController`; never store an empty conversation state.
-- [ ] Wire `SessionCubit.deletedSessions` in `HomeScreen`, the `DeviceCubit`
+- [x] Wire `SessionCubit.deletedSessions` in `HomeScreen`, the `DeviceCubit`
       inventory in `AppShell`, and sign-out/account switch in `AppShell`.
+      Round 2: only an authoritative inventory drops devices; loading and
+      error states are skipped while a ready empty list still drops.
 - [x] Scope both `PageStorageKey`s in `FileContentView` by the conversation
       from `FileViewerTab`.
 
 ### G3 - Verification and landing
 
 - [x] `fvm flutter pub get`, `fvm flutter gen-l10n`, `fvm flutter analyze`
-      clean in `client/` (No issues found, 11.2s).
+      clean in `client/` (No issues found, 11.2s; round 2: 8.1s).
 - [x] Focused tests plus `client/test/guards` pass with durations recorded
-      (focused 31/31 in 16.9s; guards 32/32 in 9.6s).
+      (round 1 focused 31/31 in 16.9s; round 2 device + right panel 124/124 in
+      62.2s; guards 32/32 in 15.0s).
 - [x] Merge the latest `main` (already up to date).
 - [x] Archive this plan to `docs/plans/tasks/done/` and update `docs/llms.txt`.
 - [x] Landing checks: guards of every changed package,

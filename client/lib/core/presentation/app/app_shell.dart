@@ -59,13 +59,10 @@ class _AppShellState extends State<AppShell> {
       listeners: [
         BlocListener<DeviceCubit, DeviceState>(
           listener: (context, deviceState) {
-            final agents = switch (deviceState) {
-              DeviceActive(:final agents) => agents,
-              DeviceNoActive(:final agents) => agents,
-              _ => null,
-            };
+            final agents = deviceState.authoritativeAgents;
             if (agents != null) {
-              // A device that left the inventory takes its panel state with it.
+              // A device that left the authoritative inventory takes its panel
+              // state with it; a pending or failed fetch never does.
               context.read<RightPanelController>().retainDevices(agents.map((agent) => agent.id));
             }
             if (deviceState is DeviceActive) {
