@@ -135,12 +135,16 @@ calls of the pending cards, so a streamed text delta re-projects nothing.
 
 A tool row's x cancels only live work: it renders while the call runs or its
 background task still waits (running or awaiting the user), and never on a
-settled task even when the Background tasks entry icon remains. On narrow
-phone widths the tool row header wraps the background badge and controls onto
-the next line so the open and cancel icons stay inside the viewport and
-tappable. The plus-menu availability check (`agentAdvertisesBackgroundTools`)
-reads `SessionCubit` and `DeviceCapabilitiesCubit` non-nullably so a missing
-scope fails loudly instead of presenting as an unsupported Agent.
+settled task even when the Background tasks entry icon remains. On narrow rows
+(under 600 px) the tool row header wraps the background badge and controls onto
+the next line, and the badge itself wraps its chip, task id, and timestamp so
+they fit at 320 px with 2x text in Arabic and English; wider rows keep the
+single-line layout that ellipsizes a long command to leave room for the badge
+and controls. On phones, the open and cancel controls use 44×44 touch targets
+with the glyph size unchanged. The plus-menu availability check
+(`agentAdvertisesBackgroundTools`) reads `SessionCubit` and
+`DeviceCapabilitiesCubit` non-nullably so a missing scope fails loudly instead
+of presenting as an unsupported Agent.
 
 ## Stop
 

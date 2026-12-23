@@ -575,14 +575,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
               _buildStatusIndicator(context),
               const SizedBox(width: 8),
               Flexible(
-                // Wraps background badge and controls onto the next line on
-                // narrow phone widths so the open and cancel icons stay inside
-                // the viewport and tappable instead of overflowing right.
-                child: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  runSpacing: 2,
-                  children: [
-                    Row(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    const double narrowHeaderWidth = 600.0;
+                    final titleGroup = Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Flexible(
@@ -617,10 +613,28 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
                           ),
                         ],
                       ],
-                    ),
-                    BackgroundToolBadge(event: widget.event),
-                    BackgroundToolControls(event: widget.event),
-                  ],
+                    );
+                    final badge = BackgroundToolBadge(event: widget.event);
+                    final controls = BackgroundToolControls(event: widget.event);
+                    if (constraints.maxWidth < narrowHeaderWidth) {
+                      // Wraps background badge and controls onto the next line
+                      // on narrow rows so the open and cancel icons stay inside
+                      // the viewport and tappable instead of overflowing right.
+                      return Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        runSpacing: 2,
+                        children: [titleGroup, badge, controls],
+                      );
+                    }
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(child: titleGroup),
+                        badge,
+                        controls,
+                      ],
+                    );
+                  },
                 ),
               ),
             ],
