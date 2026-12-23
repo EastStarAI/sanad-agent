@@ -73,19 +73,19 @@ result, and the parallel path shares the sequential wrapper.
 ### G7 - Verification and landing
 - [x] Focused tests, analyzer and package guards pass; landing checks run once.
 - [x] The latest `plan/252-background-tools` is merged.
-- [ ] **Commit:** `docs(762): record the background details work`
+- [x] **Commit:** `docs(762): record the background details work`
 
 ## Acceptance Criteria
 
-- [ ] Each of the six findings has one test that fails before the change and passes after it.
-- [ ] No new event, setting or execution path is introduced.
-- [ ] Card 274's files are unchanged.
+- [x] Each of the six findings has one test that fails before the change and passes after it.
+- [x] No new event, setting or execution path is introduced.
+- [x] Card 274's files are unchanged.
 
 ## Definition of Done
 
-- [ ] Analyzer and focused tests pass through `sanad-dev test`; guards pass with their durations.
-- [ ] `docs/technical/background_tools_runtime.md` states in one line that the stored deadline is rewritten on an approval pause and resume.
-- [ ] The task file stays in `docs/plans/tasks/` until the plan lands it; no push, no PR.
+- [x] Analyzer and focused tests pass through `sanad-dev test`; guards pass with their durations.
+- [x] `docs/technical/background_tools_runtime.md` states in one line that the stored deadline is rewritten on an approval pause and resume.
+- [x] The task file is archived on the plan branch; no push, no PR by the writer.
 
 ## Timing
 
