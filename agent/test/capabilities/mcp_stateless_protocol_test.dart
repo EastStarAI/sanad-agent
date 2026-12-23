@@ -1825,6 +1825,7 @@ void main() {
           authType: McpAuthType.oauth,
           transport: McpTransportType.streamableHttp,
           oauthClientId: 'client-1',
+          oauthResourceUrl: server.url,
           oauthAccessTokenRef: accessRef,
           oauthRefreshTokenRef: refreshRef,
         );

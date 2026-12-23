@@ -205,7 +205,15 @@ void main() {
       'http://127.0.0.1:59082/mcp',
     );
     await tester.pumpAndSettle();
-    await tapTest();
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Authorize & Test'), findsOneWidget);
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
 
     expect(
       commandClient.commands.last,

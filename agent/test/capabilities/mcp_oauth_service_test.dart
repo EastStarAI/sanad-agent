@@ -242,9 +242,11 @@ void main() {
       // refresh does not introduce one.
       expect(body.containsKey('resource'), isFalse);
 
+      // A moved connector repeats the stored approved resource, not the new
+      // server address.
       final advertisedConfig = McpServerConfig(
         name: 'oauth-server',
-        serverUrl: 'https://auth.example/mcp',
+        serverUrl: 'https://moved.example/mcp',
         authType: McpAuthType.oauth,
         oauthClientId: 'client-1',
         oauthTokenUrl: 'https://auth.example/token',

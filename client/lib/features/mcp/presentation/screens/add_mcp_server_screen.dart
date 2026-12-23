@@ -675,7 +675,8 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       onAddHeaderRow: () => setState(() => _headers.add(McpKeyValueRowState())),
       onRowSecretToggled: (row) => setState(() => row.secret = !row.secret),
       onRowRemoved: (row) => setState(() => row.removed = true),
-      onFieldChanged: () => _inspection = null,
+      // Rebuild so an address edit updates the sign-in controls at once.
+      onFieldChanged: () => setState(() => _inspection = null),
     );
   }
 
