@@ -536,6 +536,7 @@ class _CountingFailureRepository extends BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    DateTime? deadlineAt,
     DateTime? at,
   }) {
     attempts++;

@@ -241,7 +241,8 @@ class ToolBackgroundRegistry {
   /// Waiting for approval is never counted in `timeout_ms`: the monotonic
   /// budget stops, so no wall-clock step during the wait can move the
   /// deadline. Nested waits are counted, and the remaining budget resumes
-  /// after the last one.
+  /// after the last one. The wait is also an interactive wait: the task is
+  /// `awaiting_user` and holds no queue, exactly like a moved question card.
   void pauseDeadlineForApproval(String sessionId, String toolCallId) {
     final task = taskForToolCall(sessionId, toolCallId);
     if (task == null) return;
@@ -251,9 +252,14 @@ class ToolBackgroundRegistry {
     task.activeTime.stop();
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
+    _refreshDeadline(task);
+    markAwaitingUser(task.taskId);
   }
 
   /// Resumes the deadline after the approval wait ended.
+  ///
+  /// The call runs again, so it holds the queue and lists as running again
+  /// (unless the model started it in the background, which never holds it).
   void resumeDeadlineAfterApproval(String sessionId, String toolCallId) {
     final task = taskForToolCall(sessionId, toolCallId);
     if (task == null) return;
@@ -265,7 +271,44 @@ class ToolBackgroundRegistry {
     _approvalPauses.remove(task.taskId);
     if (task.status.isTerminal) return;
     task.activeTime.start();
+    _resumeAfterApproval(task);
+    _refreshDeadline(task);
     _armDeadline(task);
+  }
+
+  /// Rewrites the recorded deadline from the monotonic budget: the time left
+  /// is the budget minus the running time, so a pause or a resume is reflected
+  /// in the durable row a restart reconciles from.
+  void _refreshDeadline(BackgroundToolTask task) {
+    final budget = task.budget;
+    if (budget == null) return;
+    final remaining = budget - task.activeTime.elapsed;
+    task.deadlineAt = _clock().add(
+      remaining.isNegative ? Duration.zero : remaining,
+    );
+    if (!task.isMoved) return;
+    _repository.transition(
+      taskId: task.taskId,
+      to: task.status,
+      deadlineAt: task.deadlineAt,
+    );
+  }
+
+  /// Ends one approval wait on the task itself: back to running, holding the
+  /// queue again, and the durable row follows.
+  void _resumeAfterApproval(BackgroundToolTask task) {
+    if (task.status != BackgroundToolTaskStatus.awaitingUser) return;
+    task.status = BackgroundToolTaskStatus.running;
+    if (!task.startedInBackground && !task.holdsQueue) {
+      task.holdsQueue = true;
+      _busySessions.holdTask(task.sessionId);
+    }
+    if (task.isMoved) {
+      _repository.transition(
+        taskId: task.taskId,
+        to: BackgroundToolTaskStatus.running,
+      );
+    }
   }
 
   /// The live task of one tool call, if any.
@@ -414,7 +457,7 @@ class ToolBackgroundRegistry {
       if (effectiveOptions.startsInBackground) {
         // background: true starts at once; background_after_ms is ignored.
         if (!runScope.isPublicationOpen) {
-          return (result: await toolFuture, moved: null);
+          return (result: _withNotes(task, await toolFuture), moved: null);
         }
         try {
           move(task, future: toolFuture, deadlineAt: task.deadlineAt);
@@ -422,7 +465,7 @@ class ToolBackgroundRegistry {
           Logger('ToolBackgroundRegistry').warning(
             'Could not persist background handoff; keeping the tool in the foreground.',
           );
-          return (result: await toolFuture, moved: null);
+          return (result: _withNotes(task, await toolFuture), moved: null);
         }
         return (
           result: ToolExecutionResult.text(task.firstEntryText()),
@@ -435,10 +478,13 @@ class ToolBackgroundRegistry {
         task.moveRequested.future.then((_) => const _MovedByRequest()),
       ]);
       if (winner is! _MovedByRequest) {
-        return (result: winner as ToolExecutionResult, moved: null);
+        return (
+          result: _withNotes(task, winner as ToolExecutionResult),
+          moved: null,
+        );
       }
       if (!runScope.isPublicationOpen) {
-        return (result: await toolFuture, moved: null);
+        return (result: _withNotes(task, await toolFuture), moved: null);
       }
       try {
         move(task, future: toolFuture, deadlineAt: task.deadlineAt);
@@ -446,7 +492,7 @@ class ToolBackgroundRegistry {
         Logger('ToolBackgroundRegistry').warning(
           'Could not persist background handoff; keeping the tool in the foreground.',
         );
-        return (result: await toolFuture, moved: null);
+        return (result: _withNotes(task, await toolFuture), moved: null);
       }
       return (
         result: ToolExecutionResult.text(task.firstEntryText()),
@@ -457,6 +503,24 @@ class ToolBackgroundRegistry {
       runHandle.release();
       release(task);
     }
+  }
+
+  /// The foreground result with the notes prepended: the model hears about a
+  /// clamped or unreadable reserved argument even when nothing moved. A moved
+  /// call already carries them in its first entry.
+  ToolExecutionResult _withNotes(
+    BackgroundToolTask task,
+    ToolExecutionResult result,
+  ) {
+    if (task.notes.isEmpty) return result;
+    return ToolExecutionResult(
+      blocks: [
+        ToolTextBlock(text: task.notes.join(' ')),
+        ...result.blocks,
+      ],
+      isError: result.isError,
+      errorCode: result.errorCode,
+    );
   }
 
   /// Keeps the latest progress (and so the fingerprint) of a running call.

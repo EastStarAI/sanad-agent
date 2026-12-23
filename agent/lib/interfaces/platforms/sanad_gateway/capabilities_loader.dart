@@ -77,9 +77,14 @@ Future<AgentCapabilities> loadSanadCapabilities({
 ///
 /// The per-turn catalog builds `shell_execute` into each session's registry
 /// copy, so the daemon-wide registry holds only core tools at capability time.
-/// `ShellExecuteTool.backgroundCapable` stays the runtime gate, and the
-/// contract test pins this list to it.
-const List<String> backgroundCapableToolNames = ['shell_execute'];
+/// The waiting question and secret cards are background-capable too. Each
+/// tool's `backgroundCapable` stays the runtime gate, and the contract test
+/// pins this list to it.
+const List<String> backgroundCapableToolNames = [
+  'shell_execute',
+  'system_ask_user',
+  'system_request_secret',
+];
 
 /// The tools this Agent can move to the background or cancel by request.
 ///

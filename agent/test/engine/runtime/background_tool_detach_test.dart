@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_user_input.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -22,6 +23,8 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/plugins/plugin_manager.dart';
 import 'package:test/test.dart';
 
@@ -69,6 +72,33 @@ class _BackgroundTestTool extends BaseTool {
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async => (await executeResult(args, context: context)).displayText;
+}
+
+/// A card that stays open until its request is cancelled.
+class _CardBridge extends PlatformRuntimeBridge {
+  final Completer<Map<String, dynamic>> decision = Completer();
+
+  @override
+  Future<Map<String, dynamic>> requestToolPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+  }) => decision.future;
+
+  @override
+  bool cancelPermissionRequest({
+    required String requestId,
+    String? sessionId,
+    String outcome = 'cancelled',
+  }) {
+    if (!decision.isCompleted) {
+      decision.complete({
+        'cancelled': true,
+        'allowed': false,
+        'outcome': outcome,
+      });
+    }
+    return true;
+  }
 }
 
 class _RecordingCallbacks extends ToolExecutionCallbacks {
@@ -784,6 +814,194 @@ void main() {
         .single;
     gate.complete(ToolExecutionResult.text('done later'));
     await slow.task(record.taskId)!.settled.future;
+  });
+
+  test('a timeout of a waiting card reaches the model as a timeout', () async {
+    final slow = ToolBackgroundRegistry(
+      repository: persisted.backgroundTasks,
+      moveAfter: const Duration(minutes: 10),
+    );
+    getIt.unregister<ToolBackgroundRegistry>();
+    getIt.registerSingleton<ToolBackgroundRegistry>(slow);
+    final card = _CardBridge();
+    final tool = _BackgroundTestTool(
+      'card_timeout_252e',
+      run: (context) async {
+        final answer = await InteractiveUserInput(
+          bridge: card,
+          checkpointStore: () =>
+              SuspendedCheckpointStore(sessionManager: SessionManager()),
+          backgroundTasks: slow,
+        ).request(
+          toolName: 'card_timeout_252e',
+          checkpointPrefix: 'card',
+          context: context,
+          args: const {},
+          fields: const {'question': 'Proceed?'},
+        );
+        return ToolExecutionResult.text('answered: $answer');
+      },
+    );
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final events = <Map<String, dynamic>>[];
+
+    await coordinatorUnderTest.executeToolCalls(
+      [
+        ToolCall(
+          id: 'call-card-timeout',
+          name: 'card_timeout_252e',
+          arguments: const {'timeout_ms': 300},
+        ),
+      ],
+      parallel: false,
+      callbacks: _RecordingCallbacks(),
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      cancellationScope: runScope(),
+      onToolEvent:
+          ({
+            required String toolName,
+            String? input,
+            String? output,
+            ViewImageMediaMetadata? media,
+            required bool isError,
+            required bool isStart,
+            String? toolRunId,
+            DateTime? startedAt,
+            DateTime? terminalAt,
+            int? runtimeMs,
+            String? errorCode,
+            Map<String, dynamic>? background,
+          }) async {
+            events.add({
+              'is_start': isStart,
+              'error_code': errorCode,
+              'output': output,
+            });
+          },
+    );
+
+    final completion = events.singleWhere((e) => e['is_start'] == false);
+    expect(
+      completion['error_code'],
+      'timed_out',
+      reason: 'the deadline ended the card; it is not an execution error',
+    );
+  });
+
+  test('a parallel background-capable call moves through the shared wrapper',
+      () async {
+    final slow = ToolBackgroundRegistry(
+      repository: persisted.backgroundTasks,
+      moveAfter: const Duration(minutes: 10),
+    );
+    getIt.unregister<ToolBackgroundRegistry>();
+    getIt.registerSingleton<ToolBackgroundRegistry>(slow);
+    final gate = Completer<ToolExecutionResult>();
+    final tool = _BackgroundTestTool('parallel_bg', run: (_) => gate.future);
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final events = <Map<String, dynamic>>[];
+
+    final batch = coordinatorUnderTest.executeToolCalls(
+      [
+        ToolCall(
+          id: 'call-par-bg',
+          name: 'parallel_bg',
+          arguments: const {'background': true, 'own': 1},
+        ),
+      ],
+      parallel: true,
+      callbacks: _RecordingCallbacks(),
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      cancellationScope: runScope(),
+      onToolEvent:
+          ({
+            required String toolName,
+            String? input,
+            String? output,
+            ViewImageMediaMetadata? media,
+            required bool isError,
+            required bool isStart,
+            String? toolRunId,
+            DateTime? startedAt,
+            DateTime? terminalAt,
+            int? runtimeMs,
+            String? errorCode,
+            Map<String, dynamic>? background,
+          }) async {
+            events.add({'is_start': isStart, 'background': background});
+          },
+    );
+    // A foreground parallel path would wait for the gate; the wrapper moves.
+    await batch.timeout(const Duration(seconds: 5));
+    expect(gate.isCompleted, isFalse);
+    expect(tool.lastArguments, {'own': 1});
+
+    final record = persisted.backgroundTasks
+        .findTasksForSession(sessionId)
+        .single;
+    final completion = events.singleWhere((e) => e['is_start'] == false);
+    expect(completion['background'], isA<Map<String, dynamic>>());
+    expect((completion['background'] as Map)['state'], 'running');
+    expect((completion['background'] as Map)['task_id'], record.taskId);
+
+    gate.complete(ToolExecutionResult.text('done later'));
+    await slow.task(record.taskId)!.settled.future;
+  });
+
+  test('a wrong-typed reserved argument is noted on a foreground result',
+      () async {
+    final tool = _BackgroundTestTool(
+      'notes_252e',
+      run: (_) async => ToolExecutionResult.text('instant'),
+    );
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final callbacks = _RecordingCallbacks();
+
+    await coordinatorUnderTest.executeToolCalls(
+      [
+        ToolCall(
+          id: 'call-notes',
+          name: 'notes_252e',
+          arguments: const {'background_after_ms': 'abc', 'timeout_ms': 'soon'},
+        ),
+      ],
+      parallel: false,
+      callbacks: callbacks,
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      cancellationScope: runScope(),
+    );
+
+    final result = callbacks.results['call-notes']!;
+    expect(result, startsWith('background_after_ms must be an integer'));
+    expect(result, contains('timeout_ms must be an integer'));
+    expect(result, endsWith('instant'));
   });
 
   test('the coordinator applies the call\'s timeout_ms to its deadline',

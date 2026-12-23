@@ -91,17 +91,21 @@ class BackgroundCallArguments {
     Map<String, dynamic> execution = const {},
   }) {
     final notes = <String>[];
+    final rawBackground = arguments[background];
     final startsInBackground =
-        _asBool(arguments[background]) ??
-        _asBool(execution[background]) ??
-        false;
+        _asBool(rawBackground) ?? _asBool(execution[background]) ?? false;
+    if (rawBackground != null && _asBool(rawBackground) == null) {
+      notes.add('$background must be true or false; ignored.');
+    }
 
     var moveAfter = defaultMoveAfter;
     var hasExplicitMoveAfter = false;
     if (!startsInBackground) {
-      final raw =
-          _asInt(arguments[backgroundAfterMs]) ??
-          _asInt(execution[backgroundAfterMs]);
+      final rawValue = arguments[backgroundAfterMs] ?? execution[backgroundAfterMs];
+      final raw = _asInt(rawValue);
+      if (rawValue != null && raw == null) {
+        notes.add('$backgroundAfterMs must be an integer in milliseconds; ignored.');
+      }
       if (raw != null) {
         hasExplicitMoveAfter = true;
         final clamped = raw.clamp(minMoveAfterMs, maxMoveAfterMs);
@@ -115,7 +119,11 @@ class BackgroundCallArguments {
       }
     }
 
-    var rawTimeout = _asInt(arguments[timeoutMs]);
+    final rawTimeoutValue = arguments[timeoutMs];
+    var rawTimeout = _asInt(rawTimeoutValue);
+    if (rawTimeoutValue != null && rawTimeout == null) {
+      notes.add('$timeoutMs must be an integer in milliseconds; ignored.');
+    }
     if (rawTimeout != null && rawTimeout < 1) {
       notes.add('$timeoutMs was clamped to 1 ms.');
       rawTimeout = 1;

@@ -6,6 +6,7 @@ import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/view_image_media_metadata.dart';
 import '../../capabilities/permissions/permission_manager.dart';
+import '../../capabilities/runtime/interactive_user_input.dart';
 import '../../capabilities/registry/tools_registry.dart';
 import '../../capabilities/tools/background_call_arguments.dart';
 import '../../capabilities/tools/base_tool.dart';
@@ -242,10 +243,7 @@ class ToolExecutionCoordinator {
     if (toolCallsToRun.isNotEmpty) {
       final executedResults = parallel
           ? await _executeParallel(
-              // Reserved background arguments never reach a tool.
-              toolCallsToRun
-                  .map(BackgroundCallArguments.withoutReserved)
-                  .toList(growable: false),
+              toolCallsToRun,
               callbacks: callbacks,
               ctx: ctx,
               typedResults: typedResults,
@@ -588,7 +586,6 @@ class ToolExecutionCoordinator {
     final startedAtByTool = <String, DateTime>{
       for (final tc in toolCallsToRun) tc.id: DateTime.now().toUtc(),
     };
-
     if (onToolEvent != null) {
       await Future.wait(
         toolCallsToRun.map((toolCall) {
@@ -596,7 +593,9 @@ class ToolExecutionCoordinator {
             cancellationScope,
             emit: () => onToolEvent(
               toolName: toolCall.name,
-              input: _eventInputFor(toolCall),
+              input: _eventInputFor(
+                BackgroundCallArguments.withoutReserved(toolCall),
+              ),
               isError: false,
               isStart: true,
               toolRunId: toolCall.id,
@@ -626,8 +625,9 @@ class ToolExecutionCoordinator {
     Future<void> finishCall(
       ToolCall toolCall,
       ToolExecutionResult typedResult,
-      DateTime startedAt,
-    ) async {
+      DateTime startedAt, {
+      BackgroundToolTask? movedTask,
+    }) async {
       final result = typedResult.displayText;
       final timing = _toolTimingFor(startedAt);
       toolTiming?[toolCall.id] = timing;
@@ -670,6 +670,7 @@ class ToolExecutionCoordinator {
             startedAt: startedAt,
             terminalAt: timing.terminalAt,
             runtimeMs: timing.runtimeMs,
+            background: movedTask?.toEventBlock(),
           ),
         );
       }
@@ -689,46 +690,29 @@ class ToolExecutionCoordinator {
         );
         final startedAt =
             startedAtByTool[toolCall.id] ?? DateTime.now().toUtc();
-        final resolution = registry.resolveCall(toolCall);
-        if (resolution == null) {
-          // A call that resolves to nothing is either unknown or withheld by
-          // the workspace's tool group policy; the rejection names which.
-          await finishCall(
-            toolCall,
-            ToolRejection.forCall(registry, toolCall.name),
-            startedAt,
-          );
-          return;
-        }
-        ToolExecutionResult typedResult;
-        try {
-          typedResult = ToolOutputGuard.guardTypedResult(
-            checkpointCoordinator.isolateLateResult(
-              toolCall.id,
-              await resolution.tool.executeResult(
-                resolution.arguments,
-                context: _toolContextFor(
-                  toolCall,
-                  callbacks: callbacks,
-                  cancellationScope: cancellationScope,
-                ),
-              ),
-            ),
-          );
-        } catch (e) {
-          typedResult = ToolOutputGuard.guardTypedResult(
-            ToolExecutionResult.text(
-              'Error executing tool: $e',
-              isError: true,
-              errorCode: _errorCodeFor(e),
-            ),
-          );
-        }
+        // The same single-call executor as the sequential path owns the
+        // reserved arguments, the move, the deadline and the hold. Its own
+        // completion event is suppressed: finishCall publishes after the
+        // sibling checkpoint write.
+        final execution = await _executeSingleToolCall(
+          toolCall,
+          callbacks: callbacks,
+          cancellationScope: cancellationScope,
+          emitStartEvent: false,
+          appendToHistory: false,
+          startedAtOverride: startedAt,
+          allowBackgroundMove: true,
+        );
         if (!_canPublishToolEvents(cancellationScope)) {
           toolTiming?[toolCall.id] = _toolTimingFor(startedAt);
           return;
         }
-        await finishCall(toolCall, typedResult, startedAt);
+        await finishCall(
+          toolCall,
+          execution.result,
+          startedAt,
+          movedTask: execution.moved,
+        );
       }),
     );
     return executionResults;
@@ -764,7 +748,8 @@ class ToolExecutionCoordinator {
     return execution.result.displayText;
   }
 
-  Future<({ToolExecutionResult result})> _executeSingleToolCall(
+  Future<({ToolExecutionResult result, BackgroundToolTask? moved})>
+  _executeSingleToolCall(
     ToolCall toolCall, {
     required ToolExecutionCallbacks callbacks,
     RunCancellationScope? cancellationScope,
@@ -808,6 +793,7 @@ class ToolExecutionCoordinator {
           isError: true,
           errorCode: ToolResultErrorCode.executionFailed,
         ),
+        moved: null,
       );
     }
 
@@ -866,7 +852,7 @@ class ToolExecutionCoordinator {
     final terminalAt = DateTime.now().toUtc();
     final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
     if (!_canPublishToolEvents(cancellationScope)) {
-      return (result: typedResult);
+      return (result: typedResult, moved: null);
     }
 
     final isDeferredResult =
@@ -927,7 +913,7 @@ class ToolExecutionCoordinator {
         runtimeMs: runtimeMs,
       );
     }
-    return (result: typedResult);
+    return (result: typedResult, moved: movedTask);
   }
 
   static Future<void> _appendToolMessage(
@@ -972,12 +958,18 @@ class ToolExecutionCoordinator {
     );
   }
 
-  /// A refused call (user denial or policy deny) never ran; every other
-  /// exception is an execution failure.
-  static ToolResultErrorCode _errorCodeFor(Object error) =>
-      error is ToolPermissionDeniedException
-      ? ToolResultErrorCode.permissionDenied
-      : ToolResultErrorCode.executionFailed;
+  /// A refused call (user denial or policy deny) never ran; a card ended by
+  /// the task deadline is a timeout, a card stopped or closed is a plain
+  /// cancellation; every other exception is an execution failure.
+  static ToolResultErrorCode? _errorCodeFor(Object error) {
+    if (error is ToolPermissionDeniedException) {
+      return ToolResultErrorCode.permissionDenied;
+    }
+    if (error is InteractiveInputCancelled) {
+      return error.timedOut ? ToolResultErrorCode.timedOut : null;
+    }
+    return ToolResultErrorCode.executionFailed;
+  }
 }
 
 abstract interface class TypedToolExecutionCallbacks {

@@ -52,7 +52,7 @@ void main() {
 
       expect(capabilities.toJson()['capabilities']['background_tools_v1'], {
         'version': 1,
-        'tools': ['shell_execute'],
+        'tools': ['shell_execute', 'system_ask_user', 'system_request_secret'],
       });
     });
 
