@@ -1497,6 +1497,7 @@
   "notificationActionDeny": "رفض",
   "rightPanelTitle": "اللوحة",
   "rightPanelOpenTooltip": "فتح اللوحة",
+  "openFileInPanel": "فتح في اللوحة",
   "rightPanelCloseTooltip": "إغلاق اللوحة",
   "rightPanelCloseTabTooltip": "إغلاق التبويب",
   "rightPanelBackTooltip": "رجوع",

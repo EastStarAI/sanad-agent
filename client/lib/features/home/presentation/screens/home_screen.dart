@@ -45,6 +45,7 @@ import 'package:sanad_client/features/home/presentation/widgets/provider_setup_g
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
@@ -880,7 +881,7 @@ class _MainContent extends StatelessWidget {
         '${presentedDeviceId ?? ''}|${sessionId ?? ''}|'
         '${messagesState.historyOpenRevision}|$authOwnershipEpoch';
 
-    return MarkdownRenderScope(
+    final conversation = MarkdownRenderScope(
       scopeKey: markdownScopeKey,
       child: BrainActivityView(
         key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
@@ -928,6 +929,12 @@ class _MainContent extends StatelessWidget {
           await inputCubit.stop();
         },
       ),
+    );
+    return RightPanelOpenIntent(
+      openFile: rightPanelController == null
+          ? null
+          : (path) => rightPanelController!.open(RightPanelTab.file(path)),
+      child: conversation,
     );
   }
 }

@@ -2704,6 +2704,7 @@
   "notificationActionDeny": "Deny",
   "rightPanelTitle": "Panel",
   "rightPanelOpenTooltip": "Open panel",
+  "openFileInPanel": "Open in panel",
   "rightPanelCloseTooltip": "Close panel",
   "rightPanelCloseTabTooltip": "Close tab",
   "rightPanelBackTooltip": "Back",
