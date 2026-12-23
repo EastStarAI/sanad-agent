@@ -24,12 +24,12 @@ Report undecided notification permission honestly on iOS and Android 13+, and as
 ## Gates
 
 ### G0 — Task plan and index
-- [ ] Write `docs/plans/tasks/750-phone-notification-permission.md` and add its line in `docs/llms.txt`; commit.
+- [x] Write `docs/plans/tasks/750-phone-notification-permission.md` and add its line in `docs/llms.txt`; commit.
 
 ### G1 — Native authorization reads and shared Dart adapter
-- [ ] Add `checkNotificationAuthorization` on `com.eaststarai.sanad/permissions` in `client/ios/Runner/AppDelegate.swift` and update the stale `ensureRegistration` comment.
-- [ ] Add `checkNotificationAuthorization` on `com.eaststarai.sanad/permissions` in `client/android/app/src/main/kotlin/com/eaststarai/sanad/MainActivity.kt` (API 33+ only; API 32- unchanged; cleared in `cleanUpFlutterEngine`).
-- [ ] Share `_readNativeAuthorization()` with its 5 s timeout across macOS, iOS, and Android in `client/lib/features/notifications/infrastructure/notification_backend_native.dart`, keeping plugin fallbacks and returning Android's direct boolean request result; update stale iOS comment.
+- [x] Add `checkNotificationAuthorization` on `com.eaststarai.sanad/permissions` in `client/ios/Runner/AppDelegate.swift` and update the stale `ensureRegistration` comment.
+- [x] Add `checkNotificationAuthorization` on `com.eaststarai.sanad/permissions` in `client/android/app/src/main/kotlin/com/eaststarai/sanad/MainActivity.kt` (API 33+ only; API 32- unchanged; cleared in `cleanUpFlutterEngine`).
+- [x] Share `_readNativeAuthorization()` with its 5 s timeout across macOS, iOS, and Android in `client/lib/features/notifications/infrastructure/notification_backend_native.dart`, keeping plugin fallbacks and returning Android's direct boolean request result; update stale iOS comment.
 
 ### G2 — Automatic once-only mobile ask
 - [ ] Keep iOS `needsPermissionRequest` truthful while native status is `unknown` in `client/lib/features/notifications/presentation/bloc/notification_settings_state.dart`.

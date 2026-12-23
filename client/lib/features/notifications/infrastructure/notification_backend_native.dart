@@ -27,8 +27,9 @@ import 'package:url_launcher/url_launcher.dart';
 /// - macOS is the only desktop target with an OS notification permission, so it
 ///   is the only desktop platform that can report
 ///   [NotificationPermissionStatus.unknown] and that can be refused.
-///   Initialization deliberately requests nothing on any platform: a first
-///   prompt may only follow an explicit user action in Settings.
+///   Initialization deliberately requests nothing on any platform: macOS asks
+///   only from Settings, while iOS and Android ask once after sign-in in the
+///   foreground when never asked.
 /// - Windows reports the payload as the pressed action id and never exposes the
 ///   pressed button, so this adapter advertises no approval actions there
 ///   instead of presenting buttons whose decision it cannot read. An unpackaged
@@ -165,8 +166,8 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
         ],
       ),
       iOS: DarwinInitializationSettings(
-        // The same rule on iOS: the push permission prompt is a Settings
-        // action, never a startup side effect.
+        // Nothing is requested at plugin init: phones ask once after sign-in
+        // in the foreground when never asked, never as an initialization side effect.
         requestAlertPermission: false,
         requestSoundPermission: false,
         requestBadgePermission: false,
@@ -314,39 +315,9 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   @override
   Future<NotificationPermissionStatus> checkPermission() async {
     if (!isSupported) return NotificationPermissionStatus.unsupported;
-    if (AppPlatform.isAndroid) {
-      final implementation =
-          _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      if (implementation == null) return NotificationPermissionStatus.unsupported;
-      try {
-        final enabled = await implementation.areNotificationsEnabled();
-        if (enabled == null) return NotificationPermissionStatus.unknown;
-        return enabled
-            ? NotificationPermissionStatus.granted
-            : NotificationPermissionStatus.denied;
-      } catch (error) {
-        _lastFailure = error.toString();
-        return NotificationPermissionStatus.unavailable;
-      }
-    }
-    if (AppPlatform.isIOS) {
-      final implementation =
-          _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
-      if (implementation == null) return NotificationPermissionStatus.unsupported;
-      try {
-        final options = await implementation.checkPermissions();
-        if (options == null) return NotificationPermissionStatus.unknown;
-        return options.isEnabled
-            ? NotificationPermissionStatus.granted
-            : NotificationPermissionStatus.denied;
-      } catch (error) {
-        _lastFailure = error.toString();
-        return NotificationPermissionStatus.unavailable;
-      }
-    }
-    if (AppPlatform.isMacOS) {
+    if (AppPlatform.isAndroid || AppPlatform.isIOS || AppPlatform.isMacOS) {
       // Settings and service startup both wait for this read, including fallback.
-      return _checkMacPermission().timeout(
+      return _checkNativePermission().timeout(
         const Duration(seconds: 5),
         onTimeout: () => NotificationPermissionStatus.unavailable,
       );
@@ -370,14 +341,32 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
     return NotificationPermissionStatus.granted;
   }
 
-  Future<NotificationPermissionStatus> _checkMacPermission() async {
-    final authorization = await _readMacAuthorization();
+  Future<NotificationPermissionStatus> _checkNativePermission() async {
+    final authorization = await _readNativeAuthorization();
     if (authorization != null) return authorization;
-    final implementation =
-        _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
-    if (implementation == null) return NotificationPermissionStatus.unsupported;
     try {
-      final options = await implementation.checkPermissions();
+      if (AppPlatform.isAndroid) {
+        final implementation =
+            _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+        if (implementation == null) return NotificationPermissionStatus.unsupported;
+        final enabled = await implementation.areNotificationsEnabled();
+        if (enabled == null) return NotificationPermissionStatus.unknown;
+        return enabled
+            ? NotificationPermissionStatus.granted
+            : NotificationPermissionStatus.denied;
+      }
+      final NotificationsEnabledOptions? options;
+      if (AppPlatform.isIOS) {
+        final implementation =
+            _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+        if (implementation == null) return NotificationPermissionStatus.unsupported;
+        options = await implementation.checkPermissions();
+      } else {
+        final implementation =
+            _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
+        if (implementation == null) return NotificationPermissionStatus.unsupported;
+        options = await implementation.checkPermissions();
+      }
       if (options == null) return NotificationPermissionStatus.unknown;
       return options.isEnabled
           ? NotificationPermissionStatus.granted
@@ -388,9 +377,9 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
     }
   }
 
-  /// The macOS authorization, or `null` when the native answer is missing so
+  /// The native authorization, or `null` when the native answer is missing so
   /// the plugin's answer stays in charge, exactly as before this read existed.
-  Future<NotificationPermissionStatus?> _readMacAuthorization() async {
+  Future<NotificationPermissionStatus?> _readNativeAuthorization() async {
     try {
       final answer = await _permissionsChannel.invokeMethod<String>(
         'checkNotificationAuthorization',
@@ -419,8 +408,11 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
       if (implementation == null) return NotificationPermissionStatus.unsupported;
       try {
         // Android 13 and later ask at runtime; earlier releases answer here
-        // without a prompt, which is why the result is re-read afterwards.
-        await implementation.requestNotificationsPermission();
+        // without a prompt. Use the direct answer so a refusal never reads back
+        // as Android 13+'s pre-prompt `unknown` state.
+        final granted = await implementation.requestNotificationsPermission();
+        if (granted == true) return NotificationPermissionStatus.granted;
+        if (granted == false) return NotificationPermissionStatus.denied;
         return await checkPermission();
       } catch (error) {
         _lastFailure = error.toString();
