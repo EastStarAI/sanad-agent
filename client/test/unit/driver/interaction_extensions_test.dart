@@ -70,6 +70,38 @@ void main() {
       ),
     );
 
+    testWidgets('resolveScrollableForTarget prefers a nested ListView over its enclosing horizontal scroller', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              key: const Key('outer_h'),
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: 400,
+                child: ListView.builder(
+                  key: const Key('inner_v'),
+                  itemCount: 80,
+                  itemExtent: 20,
+                  itemBuilder: (context, index) => Text('line $index', key: Key('row_$index')),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final inner = tester.element(find.byKey(const Key('inner_v')));
+      final resolved = resolveScrollableForTarget(inner)!;
+      expect(resolved.position.axis, Axis.vertical);
+      expect(resolved.position.maxScrollExtent, greaterThan(0));
+
+      final leaf = tester.element(find.byKey(const Key('row_0')));
+      expect(resolveScrollableForTarget(leaf)?.position.axis, Axis.vertical);
+    });
+
     testWidgets('a covered target is reported as obstructed', (
       tester,
     ) async {

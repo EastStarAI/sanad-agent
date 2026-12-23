@@ -186,6 +186,20 @@ class DeviceCommandAdmission {
   static bool isDeviceControlCommand(String? command) =>
       command != null && DeviceControlCommands.all.contains(command);
 
+  /// Whether [deviceId] names a device other than [registeredDeviceId] when
+  /// both are known; an empty id is not a mismatch here.
+  static bool mismatches(String? registeredDeviceId, String deviceId) {
+    final registered = registeredDeviceId?.trim() ?? '';
+    final requested = deviceId.trim();
+    return registered.isNotEmpty &&
+        requested.isNotEmpty &&
+        requested != registered;
+  }
+
+  /// The device ids this daemon admits: the registered device plus every
+  /// additional identity (for example the local hardware id).
+  Set<String> get acceptedDeviceIds => _acceptedDeviceIds();
+
   static int? _readTimeoutSeconds(Object? raw) {
     if (raw == null) return null;
     if (raw is int) return raw;

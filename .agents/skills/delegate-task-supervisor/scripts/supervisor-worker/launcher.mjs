@@ -26,7 +26,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import { parseIsoMillis, readResultDigest, startAfterVerdict, writeJsonAtomic } from '../supervisor-core.mjs';
-import { startCardHook } from '../supervisor-cards.mjs';
+import { createCardHookRunner } from '../supervisor-cards.mjs';
 import { recordIdentity } from '../supervisor-registry.mjs';
 import { planLaunchRetry, TURN_NOT_ADMITTED_CAUSE } from '../supervisor-retry.mjs';
 import { clockNowMs, testClockEnabled } from '../supervisor-test-clock.mjs';
@@ -53,6 +53,7 @@ const REMOTE_EXIT_STATUSES = new Map([
 // is still visible until its parent reaps it, and that is not a survivor.
 const GROUP_KILL_VERIFY_MS = 250;
 export function createLauncher(ctx) {
+  const cardHookRunner = createCardHookRunner();
 
 // The terminal `--json` envelope relayed on stdout is the remote task result:
 // a compact JSON object without a `type` field that carries the relayed exit
@@ -450,12 +451,12 @@ function lastDiagnosticLine(path) {
   const fireCardHook = (task) => {
     if (!ctx.cardHook || !Array.isArray(task.cards) || task.cards.length === 0) return;
     try {
-      startCardHook({
+      cardHookRunner.run({
         hook: ctx.cardHook,
         taskId: task.id,
         role: task.role,
         cards: task.cards,
-        onDone: (report) => {
+        onEvent: (report) => {
           try {
             ctx.notice(task, 'card_hook', report);
           } catch {}

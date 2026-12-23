@@ -19,6 +19,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
 
 import '../mocks/mock_socket_service.dart';
 
@@ -102,6 +103,35 @@ void main() {
 
     expect(plain, isNotNull);
     expect(plain!.background, isNull);
+  });
+
+  test('a real Agent history answer keeps a moved task after a reload', () {
+    final events = agentWireEvents();
+    if (events == null) {
+      markTestSkipped(skipReason);
+      return;
+    }
+    final history = UnifiedDeviceMapper().mapHistory(
+      events['history'] as List<dynamic>,
+    );
+    final tasks = projectBackgroundTasks(history);
+    expect(tasks, hasLength(3));
+
+    final running = tasks.firstWhere((task) => task.taskId == 'task-joint');
+    expect(running.state, BackgroundTaskState.running);
+    expect(running.title, 'shell_execute');
+    expect(running.toolCallId, 'call-joint');
+    expect(running.movedAt, DateTime.utc(2026, 12, 23, 10, 0, 30));
+    expect(running.isLive, isTrue);
+
+    final waiting = tasks.firstWhere((task) => task.taskId == 'task-wait');
+    expect(waiting.state, BackgroundTaskState.awaitingUser);
+    expect(waiting.title, 'shell_execute');
+
+    final finished = tasks.firstWhere((task) => task.taskId == 'task-done');
+    expect(finished.state, BackgroundTaskState.done);
+    expect(finished.title, 'shell_execute');
+    expect(finished.isLive, isFalse);
   });
 
   test('the real Client mapper decodes the live second entry', () {

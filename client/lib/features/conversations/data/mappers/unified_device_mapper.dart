@@ -86,6 +86,10 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       'started_at': row['started_at'] ?? metadata['started_at'],
       'terminal_at': row['terminal_at'] ?? metadata['terminal_at'],
       'cleanup_outcome': row['cleanup_outcome'] ?? metadata['cleanup_outcome'],
+      // The durable background task block of a moved call (Plan 252): the
+      // Agent attaches it to the first history row, and it must survive the
+      // history decode exactly like it does the live one.
+      'background': row['background'] ?? metadata['background'],
       'previous_provider_display_name':
           row['previous_provider_display_name'] ?? metadata['previous_provider_display_name'],
       'provider_display_name': row['provider_display_name'] ?? metadata['provider_display_name'],
@@ -101,6 +105,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       'tool_use' => <String, dynamic>{
         'tool': row['tool'] ?? _historyToolName(metadata['tool']) ?? toolMetadata,
         'input': row['input'] ?? metadata['input'] ?? toolMetadata?['input'],
+        'workspace_relative_path': row['workspace_relative_path'],
         'status': row['status'] ?? metadata['status'],
       },
       'tool_result' => <String, dynamic>{
@@ -381,6 +386,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           tool: {
             'name': event['tool'] ?? 'Unknown Tool',
             'input': event['input'],
+            if (event['workspace_relative_path'] is String)
+              'workspace_relative_path': event['workspace_relative_path'],
           },
           timestamp: timestamp,
           sessionId: sessionId,

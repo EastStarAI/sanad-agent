@@ -846,45 +846,20 @@ class SessionCubit extends Cubit<SessionState> {
 
   void _onSessionUpdated(String deviceId, String sessionId, Map<String, dynamic> payload) {
     final list = conversationCacheRepository?.sessionsForDevice(deviceId) ?? state.agentSessions[deviceId];
-    if (list == null) return;
-
-    final index = list.indexWhere((session) => session.id == sessionId);
-    if (index == -1) return;
+    final index = list?.indexWhere((session) => session.id == sessionId) ?? -1;
+    if (list == null || index == -1) {
+      final selected = state.selectedSession;
+      if (selected != null &&
+          selected.id == sessionId &&
+          (selected.deviceId == null || selected.deviceId == deviceId)) {
+        emit(state.copyWith(selectedSession: _applySessionUpdatePayload(selected, payload)));
+      }
+      return;
+    }
 
     final nextSessions = Map<String, List<Session>>.from(state.agentSessions);
     final nextList = List<Session>.from(list);
-    final existing = nextList[index];
-
-    final title = payload['title'] as String?;
-    final model = payload['model'] as String?;
-    final modelProvider =
-        payload['model_provider'] as String? ??
-        payload['provider_id'] as String? ??
-        payload['provider_instance_id'] as String?;
-    final routeRevision = payload['route_revision'];
-    final correctionRaw = payload['thinking_correction'];
-    final hasCorrection = correctionRaw is Map;
-    final hasThinkingModeKey = payload.containsKey('thinking_mode');
-    final thinkingMode = hasThinkingModeKey ? payload['thinking_mode'] as String? : existing.thinkingMode;
-    final thinkingControlRaw = payload['thinking_control'];
-
-    final updated = existing.copyWith(
-      title: title ?? existing.title,
-      model: model ?? existing.model,
-      modelProvider: modelProvider ?? existing.modelProvider,
-      routeRevision: routeRevision is num ? routeRevision.toInt() : existing.routeRevision,
-      thinkingMode: hasCorrection && !hasThinkingModeKey
-          ? null
-          : (hasThinkingModeKey ? thinkingMode : existing.thinkingMode),
-      clearThinkingMode: hasCorrection && !hasThinkingModeKey,
-      thinkingControl: thinkingControlRaw is Map
-          ? ThinkingControlDescriptorDto.fromJson(
-              Map<String, dynamic>.from(thinkingControlRaw),
-            )
-          : (hasCorrection ? null : existing.thinkingControl),
-      clearThinkingControl: hasCorrection && thinkingControlRaw == null,
-      updatedAt: DateTime.now(),
-    ).withOwnedSessionUpdate(payload);
+    final updated = _applySessionUpdatePayload(nextList[index], payload);
     if (conversationCacheRepository != null) {
       conversationCacheRepository!.applySessionUpdated(deviceId, updated);
       if (state.selectedSession?.id == sessionId) {
@@ -901,6 +876,39 @@ class SessionCubit extends Cubit<SessionState> {
         selectedSession: state.selectedSession?.id == sessionId ? updated : null,
       ),
     );
+  }
+
+  Session _applySessionUpdatePayload(Session existing, Map<String, dynamic> payload) {
+    final title = payload['title'] as String?;
+    final model = payload['model'] as String?;
+    final modelProvider =
+        payload['model_provider'] as String? ??
+        payload['provider_id'] as String? ??
+        payload['provider_instance_id'] as String?;
+    final routeRevision = payload['route_revision'];
+    final correctionRaw = payload['thinking_correction'];
+    final hasCorrection = correctionRaw is Map;
+    final hasThinkingModeKey = payload.containsKey('thinking_mode');
+    final thinkingMode = hasThinkingModeKey ? payload['thinking_mode'] as String? : existing.thinkingMode;
+    final thinkingControlRaw = payload['thinking_control'];
+
+    return existing.copyWith(
+      title: title ?? existing.title,
+      model: model ?? existing.model,
+      modelProvider: modelProvider ?? existing.modelProvider,
+      routeRevision: routeRevision is num ? routeRevision.toInt() : existing.routeRevision,
+      thinkingMode: hasCorrection && !hasThinkingModeKey
+          ? null
+          : (hasThinkingModeKey ? thinkingMode : existing.thinkingMode),
+      clearThinkingMode: hasCorrection && !hasThinkingModeKey,
+      thinkingControl: thinkingControlRaw is Map
+          ? ThinkingControlDescriptorDto.fromJson(
+              Map<String, dynamic>.from(thinkingControlRaw),
+            )
+          : (hasCorrection ? null : existing.thinkingControl),
+      clearThinkingControl: hasCorrection && thinkingControlRaw == null,
+      updatedAt: DateTime.now(),
+    ).withOwnedSessionUpdate(payload);
   }
 
   void _onSessionDeleted(String deviceId, String sessionId) {

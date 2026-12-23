@@ -8,6 +8,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 // import 'package:macos_window_utils/window_manipulator.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
+/// Whether startup shows and focuses the window.
+///
+/// A driver build on macOS suppresses it so a hot restart cannot raise the
+/// window over the owner; macOS keeps the window visible without the call.
+/// Other desktops need `show()` to make the window visible at all.
+bool shouldActivateWindowAtStartup({
+  required bool activationAllowed,
+  required bool isMacOS,
+}) => activationAllowed || !isMacOS;
+
 class WindowManagerService with WindowListener {
   static const Size minimumWindowSize = Size(450, 600);
   static const Size compactWindowSize = Size(450, 900);
@@ -34,6 +44,13 @@ class WindowManagerService with WindowListener {
   static Timer? _saveTimer;
   static Rect? _restoreBounds;
   static bool _isApplyingBounds = false;
+
+  /// Whether startup may show and focus the window.
+  ///
+  /// Driver builds on macOS turn this off: a hot restart re-runs startup, and it
+  /// must not take the owner's front again. macOS already keeps the window
+  /// visible there, so nothing needs showing.
+  static bool activateWindowAtStartup = true;
 
   static ValueListenable<bool> get compactModeListenable => _isCompactMode;
   static ValueListenable<bool> get maximizedOrFullScreenListenable => _isMaximizedOrFullScreen;
@@ -281,8 +298,13 @@ class WindowManagerService with WindowListener {
         await windowManager.setPosition(savedPosition);
       }
 
-      await windowManager.show();
-      await windowManager.focus();
+      if (shouldActivateWindowAtStartup(
+        activationAllowed: activateWindowAtStartup,
+        isMacOS: AppPlatform.isMacOS,
+      )) {
+        await windowManager.show();
+        await windowManager.focus();
+      }
 
       await windowManager.setPreventClose(true);
 

@@ -82,6 +82,7 @@ import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
+import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_catalog_service.dart';
@@ -697,6 +698,20 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WorkspacePolicyStore>(
     () => WorkspacePolicyStore(),
+  );
+  // The Client-addressable read path: the trusted root is the registered
+  // workspace binding (never a path from the request), the session binding is
+  // read from daemon state, and only devices this daemon admits are callers.
+  getIt.registerLazySingleton<WorkspaceFileContentReader>(
+    () => WorkspaceFileContentReader(
+      resolveTrustedRoot: (workspaceId) async =>
+          (await getIt<WorkspacePolicyStore>().resolveBinding(workspaceId))
+              ?.canonicalPath,
+      sessionWorkspaceId: (sessionId) =>
+          getIt<SessionManager>().getSessionRecord(sessionId)?.workspaceId,
+      acceptedDeviceIds: () =>
+          getIt<DeviceCommandAdmission>().acceptedDeviceIds,
+    ),
   );
   getIt.registerLazySingleton<PermissionManager>(
     () => PermissionManager(
