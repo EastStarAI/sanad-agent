@@ -278,6 +278,16 @@ class ConversationTailFollow {
     jumpToTarget(scrollController.position.maxScrollExtent);
   }
 
+  /// Ends active follow and its eligibility for one explicit scroll takeover,
+  /// cancelling every queued follow or settle frame through the bumped
+  /// [generation]. Used both when the user scrolls away and when a card reveal
+  /// takes the scroll, so both behave identically.
+  void releaseFollowForScroll() {
+    generation += 1;
+    autoFollowEligible = false;
+    isFollowingTail = false;
+  }
+
   void resetForPass() {
     autoFollowEligible = true;
     isFollowingTail = false;

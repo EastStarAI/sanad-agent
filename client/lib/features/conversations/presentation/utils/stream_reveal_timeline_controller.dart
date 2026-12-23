@@ -251,6 +251,10 @@ class StreamRevealTimelineController {
   /// top.
   void revealCardInView(BuildContext cardContext, {int remainingFrames = 4}) {
     if (!_isMounted() || !cardContext.mounted || !scrollController.hasClients) return;
+    // An explicit reveal takes the scroll exactly like a user scroll away:
+    // tail follow, its eligibility, and queued frames end, so the next
+    // streamed layout cannot pull the card back to the tail.
+    tailFollow.releaseFollowForScroll();
     final cardBox = cardContext.findRenderObject() as RenderBox?;
     final viewport = cardBox == null ? null : RenderAbstractViewport.maybeOf(cardBox);
     if (cardBox == null || !cardBox.attached || !cardBox.hasSize || viewport == null) {
