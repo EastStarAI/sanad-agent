@@ -1,9 +1,9 @@
 ---
 title: "771: Keep a moved card answerable and reachable"
 description: "Fix the live card defects from rows A7/A10/A11/A14: a card owned by a live background task survives every implicit clear, the Background tasks row opens it (phone: sheet first), and the tool-row x disappears once its task settles."
-status: done
-current_gate: G4
-remaining_estimate: "0"
+status: in-progress
+current_gate: R3
+remaining_estimate: "2 deferred follow-ups"
 base_branch: plan/252-background-tools
 merge_into: plan/252-background-tools
 size_class: M
@@ -132,8 +132,20 @@ its session so a stale intent cannot fire in another conversation.
 - [x] A red widget test proves the x is gone on a settled task while the panel entry is reachable.
 - [x] The row x renders only while the call or its task runs; the panel entry keeps its own icon.
 
+### R3 - Review round 2 repair (card 412)
+
+- [x] R3.1 Red test: a task settled while offline, its moved row outside the fetched page, a sibling still waiting - the settled card goes and the sibling stays answerable with its payload. Red before (the retained row kept `perm-a`); green after (history reconcile 27 passed, 0s; event handler + pending cards 74 passed, 7s).
+- [x] R3.1 When a read carries the complete waiting payload list, that list alone decides which cards stay (plus live arrivals newer than the read); `protectedIds` apply only to a peer without the list.
+- [x] R3.2 The history answer builds the waiting list once and derives the single field and the ids from it (Agent focused 17 passed, 1s).
+- [x] Fact settling the "a row must open its conversation" finding: the tab projects the open conversation's messages only (`SessionMessagesCubit`), so a row of another conversation cannot exist and no session opening is needed.
+
+Deferred follow-ups, not this round:
+
+- A size bound with paging for the waiting payload list (`SessionRuntimeProjection.pendingPermissionRequests`).
+- A cheaper change signal than the metadata scan while the Background tasks tab is open.
+
 ### G4 - Verification and delivery
 
 - [x] Analyzer, guards and the focused suites pass with durations.
-- [x] The file is archived under `done/` with its `docs/llms.txt` line.
+- [ ] The file is archived under `done/` with its `docs/llms.txt` line. (Reopened by R3: two review follow-ups are deferred, so the task stays active.)
 - [x] The report names what only a live run can prove.
