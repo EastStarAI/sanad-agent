@@ -3167,6 +3167,8 @@
   "rightPanelDetailsContextUse": "Context use",
   "rightPanelDetailsContextPercent": "{percent}%",
   "rightPanelDetailsContextTokens": "{used} / {window} tokens",
+  "rightPanelDetailsNotifications": "Notifications",
+  "rightPanelDetailsNotificationsOff": "No notifications from this conversation. Permission requests still show inside the app.",
   "rightPanelStateIdle": "Idle",
   "rightPanelStateQueued": "Queued",
   "rightPanelStateRunning": "Running",

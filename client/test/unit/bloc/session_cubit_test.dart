@@ -1569,6 +1569,73 @@ void main() {
     await cubit.close();
   });
 
+  test('session_updated moves the notification switch for every device', () async {
+    final scopedClient = _FakeDeviceClient(
+      config: agent,
+      controller: socket,
+      initialSessions: [session],
+    );
+    agentCubit.registerClient(agent.id, scopedClient);
+    socket.setConnected(true);
+    localSocket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final resolver = DeviceConnectionCoordinator(
+      cloudSocketService: socket,
+      localSocketService: localSocket,
+      currentDeviceId: 'test-device-id',
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      connectionCoordinator: resolver,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      cubit.state.agentSessions[agent.id]?.single.notificationsEnabled,
+      isTrue,
+      reason: 'a conversation that never chose stays notifiable',
+    );
+
+    // Another device turned the conversation off; the Agent projects it.
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': agent.id,
+      'payload': {
+        'session_id': session.id,
+        'metadata': {'notifications_enabled': false},
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      cubit.state.agentSessions[agent.id]?.single.notificationsEnabled,
+      isFalse,
+    );
+
+    // And turning it back on follows the same projection.
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': agent.id,
+      'payload': {
+        'session_id': session.id,
+        'metadata': {'notifications_enabled': true},
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      cubit.state.agentSessions[agent.id]?.single.notificationsEnabled,
+      isTrue,
+    );
+
+    resolver.dispose();
+    await cubit.close();
+  });
+
   test('a partial session_updated keeps the owned workspace and permission keys', () async {
     final runSession = session.copyWith(
       workspaceId: 'exec_root:/worktree',
@@ -3316,6 +3383,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) async {}
 
   @override

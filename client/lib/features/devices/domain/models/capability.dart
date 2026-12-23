@@ -87,6 +87,7 @@ class Capability {
   final int attachmentMaxTotalBytesPerMessage;
   final bool supportsUpdateSessionName;
   final bool supportsDeleteSession;
+  final bool supportsSessionNotifications;
   final bool supportsSlashCommands;
   final bool supportsWorkspaces;
   final bool workspaceRequired;
@@ -140,6 +141,7 @@ class Capability {
     this.attachmentMaxTotalBytesPerMessage = 0,
     this.supportsUpdateSessionName = false,
     this.supportsDeleteSession = false,
+    this.supportsSessionNotifications = false,
     this.supportsSlashCommands = false,
     this.supportsWorkspaces = false,
     this.workspaceRequired = false,
@@ -223,6 +225,7 @@ class Capability {
       attachmentMaxTotalBytesPerMessage: maxTotalBytesPerMessage,
       supportsUpdateSessionName: caps['supports_update_session_name'] ?? false,
       supportsDeleteSession: caps['supports_delete_session'] ?? false,
+      supportsSessionNotifications: caps['session_notifications_v1'] == true,
       supportsSlashCommands: caps['supports_slash_commands'] ?? false,
       supportsWorkspaces: caps['supports_workspaces'] ?? false,
       workspaceRequired: caps['workspace_required'] ?? false,
@@ -287,6 +290,7 @@ class Capability {
         other.attachmentMaxTotalBytesPerMessage == attachmentMaxTotalBytesPerMessage &&
         other.supportsUpdateSessionName == supportsUpdateSessionName &&
         other.supportsDeleteSession == supportsDeleteSession &&
+        other.supportsSessionNotifications == supportsSessionNotifications &&
         other.supportsSlashCommands == supportsSlashCommands &&
         other.supportsWorkspaces == supportsWorkspaces &&
         other.workspaceRequired == workspaceRequired &&
@@ -334,6 +338,7 @@ class Capability {
     attachmentMaxTotalBytesPerMessage,
     supportsUpdateSessionName,
     supportsDeleteSession,
+    supportsSessionNotifications,
     supportsSlashCommands,
     supportsWorkspaces,
     workspaceRequired,

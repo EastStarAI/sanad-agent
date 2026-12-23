@@ -67,3 +67,16 @@ class SessionState extends Equatable {
     error,
   ];
 }
+
+/// One conversation's notification switch bookkeeping.
+///
+/// [confirmed] is the Agent's last reported or accepted raw metadata value,
+/// kept apart from the optimistic projection so a refusal restores the true
+/// value. [tail] serializes requests, and [pending] counts the requests still
+/// in flight so only the last one settles the projection.
+class SessionNotificationSwitchState {
+  Object? confirmed;
+  bool hasConfirmed = false;
+  Future<void> tail = Future<void>.value();
+  int pending = 0;
+}

@@ -120,6 +120,17 @@ void main() {
     expect(absent, malformed);
   });
 
+  test('session notifications capability parses strictly and participates in equality', () {
+    final supported = Capability.fromJson({'session_notifications_v1': true});
+    final legacy = Capability.fromJson(const {});
+    final malformed = Capability.fromJson({'session_notifications_v1': 'true'});
+
+    expect(supported.supportsSessionNotifications, isTrue);
+    expect(legacy.supportsSessionNotifications, isFalse);
+    expect(malformed.supportsSessionNotifications, isFalse);
+    expect(supported, isNot(legacy));
+  });
+
   test('pending steer send-now capability parses strictly and participates in equality', () {
     final supported = Capability.fromJson({'pending_steer_send_now_v1': true});
     final absent = Capability.fromJson({'pending_steer_send_now_v1': false});

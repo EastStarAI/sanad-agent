@@ -67,6 +67,13 @@ class Session {
     return normalized == 'Loading...' || normalized == 'Loading…';
   }
 
+  /// Whether this conversation delivers notifications.
+  ///
+  /// Absent metadata means on: the Agent only writes the key after a change,
+  /// and older sessions never carried it. Only an explicit boolean `false`
+  /// turns it off, so a malformed value never silences a conversation.
+  bool get notificationsEnabled => metadata?['notifications_enabled'] != false;
+
   factory Session.fromJson(Map<String, dynamic> json) {
     return Session(
       id: (json['id'] ?? json['session_id'])?.toString() ?? '',
@@ -199,6 +206,7 @@ class Session {
     'execution_root',
     'allow_all_tools',
     'permission_mode',
+    'notifications_enabled',
   };
 
   static ThinkingControlDescriptorDto? _thinkingControlFromJson(Object? raw) {

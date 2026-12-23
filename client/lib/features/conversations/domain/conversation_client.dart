@@ -154,6 +154,7 @@ abstract class ConversationClient {
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   });
   Future<SessionQueryResult> getSessions({SessionQueryRequest? query});
   Future<SessionSearchPage> searchSessions({

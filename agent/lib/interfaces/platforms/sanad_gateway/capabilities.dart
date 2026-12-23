@@ -278,6 +278,9 @@ class AgentCapabilities {
       'supports_stop': supportsStop,
       'supports_update_session_name': supportsUpdateSessionName,
       'supports_delete_session': supportsDeleteSession,
+      // Task 767: the Client shows the per-conversation notification switch
+      // only when the Agent can persist it.
+      'session_notifications_v1': true,
       'supports_workspaces': supportsWorkspaces,
       'workspace_required': workspaceRequired,
       'supports_workspace_selection': supportsWorkspaceSelection,

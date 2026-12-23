@@ -112,7 +112,11 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   SessionCompactResult compactSessionResult = const SessionCompactResult(outcome: 'accepted');
   Future<SessionCompactResult> Function()? compactSessionHandler;
   int compactSessionCalls = 0;
-  final List<Map<String, String?>> updatedSessionPreferences = [];
+  final List<Map<String, dynamic>> updatedSessionPreferences = [];
+  /// Held before an update answers, so a test can observe the optimistic move.
+  Completer<void>? updateSessionPreferencesGate;
+  /// Refuses the next update instead of recording success.
+  Object? updateSessionPreferencesError;
   final List<Map<String, Object?>> createdSessionRequests = [];
   final List<DeviceWorkspace> workspaces = [];
   Future<SessionSearchPage> Function(
@@ -658,6 +662,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) async {
     updatedSessionPreferences.add({
       'device_id': agent.id,
@@ -665,7 +670,11 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'provider_id': providerId,
       'model': model,
       'thinking_mode': thinkingMode,
+      if (notificationsEnabled != null)
+        'notifications_enabled': notificationsEnabled,
     });
+    await updateSessionPreferencesGate?.future;
+    if (updateSessionPreferencesError case final error?) throw error;
   }
 
   @override

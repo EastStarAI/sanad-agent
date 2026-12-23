@@ -31,6 +31,7 @@ import 'package:logging/logging.dart';
 import 'session_intervention_coordinator.dart';
 import 'session_message_submission_coordinator.dart';
 import 'session_messages_state.dart';
+import 'session_notification_switch_coordinator.dart';
 import 'session_resume_refresh_coordinator.dart';
 import 'session_route_context_coordinator.dart';
 import 'session_workspace_coordinator.dart';
@@ -1058,6 +1059,19 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       emit(state.copyWith(error: e.toString()));
     }
   }
+
+  /// Moves the conversation notification switch and reports a refusal.
+  ///
+  /// Returns the error text when the Agent refuses, after restoring the exact
+  /// previous raw metadata value; returns null on success.
+  Future<String?> setNotificationsEnabled(bool enabled) =>
+      SessionNotificationSwitchCoordinator(
+        sessionCubit: sessionCubit,
+        conversationRepository: conversationRepository,
+        currentAgent: _currentAgent,
+        sessionId: _resolvedActiveSessionId(),
+        onError: (error) => emit(state.copyWith(error: error)),
+      ).set(enabled);
 
   /// Shows [thinkingMode] as the open conversation's effective selection and
   /// makes it the value the next send carries, in memory only. It writes no

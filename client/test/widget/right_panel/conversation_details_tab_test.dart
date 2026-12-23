@@ -5,7 +5,9 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 /// The conversation details tab.
 ///
@@ -39,6 +41,8 @@ void main() {
     SessionExecutionSnapshot? execution,
     LlmUsageSnapshot? usage,
     Map<String, String> providerDisplayNames = const {},
+    bool? notificationsEnabled,
+    ValueChanged<bool>? onNotificationsChanged,
     Locale locale = const Locale('en'),
   }) async {
     tester.view.devicePixelRatio = 1.0;
@@ -56,6 +60,8 @@ void main() {
             execution: execution,
             usage: usage,
             providerDisplayNames: providerDisplayNames,
+            notificationsEnabled: notificationsEnabled,
+            onNotificationsChanged: onNotificationsChanged,
           ),
         ),
       ),
@@ -185,6 +191,75 @@ void main() {
     }
   });
 
+  testWidgets('shows the notification switch on and off from the payload', (
+    tester,
+  ) async {
+    await pumpDetails(
+      tester,
+      session: session,
+      notificationsEnabled: true,
+      onNotificationsChanged: (_) {},
+    );
+
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(
+      find.text(
+        'No notifications from this conversation. Permission requests still show inside the app.',
+      ),
+      findsNothing,
+    );
+
+    await pumpDetails(
+      tester,
+      session: session,
+      notificationsEnabled: false,
+      onNotificationsChanged: (_) {},
+    );
+
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(
+      find.text(
+        'No notifications from this conversation. Permission requests still show inside the app.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('hides the notification row without a value', (tester) async {
+    await pumpDetails(tester, session: session);
+
+    expect(find.text('Notifications'), findsNothing);
+    expect(find.byType(Switch), findsNothing);
+  });
+
+  testWidgets('keeps a 48 px switch target on the phone sheet', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var changedTo = true;
+    await pumpDetails(
+      tester,
+      session: session,
+      notificationsEnabled: false,
+      onNotificationsChanged: (value) => changedTo = value,
+    );
+
+    final target = find
+        .ancestor(of: find.text('Notifications'), matching: find.byType(InkWell))
+        .first;
+    expect(
+      tester.getSize(target).height,
+      greaterThanOrEqualTo(RightPanelSheet.minTargetSize),
+      reason: 'the row itself is the touch target, not only the Switch',
+    );
+
+    // The whole row is the target, not only the switch.
+    await tester.tap(find.text('Notifications'));
+    await tester.pumpAndSettle();
+    expect(changedTo, isTrue);
+  });
+
   testWidgets('renders Arabic RTL on a phone surface', (tester) async {
     await pumpDetails(
       tester,
@@ -195,6 +270,8 @@ void main() {
         inputTokens: 45000,
         contextWindowTokens: 200000,
       ),
+      notificationsEnabled: false,
+      onNotificationsChanged: (_) {},
       locale: const Locale('ar'),
     );
 
@@ -203,5 +280,14 @@ void main() {
     expect(find.text('الجهاز'), findsOneWidget);
     expect(find.text('قيد التشغيل'), findsOneWidget);
     expect(find.text('استخدام السياق'), findsOneWidget);
+    expect(find.text('الإشعارات'), findsOneWidget);
+    expect(
+      find.text('لا إشعارات من هذه المحادثة. تظهر طلبات الإذن داخل التطبيق.'),
+      findsOneWidget,
+    );
+    expect(
+      Directionality.of(tester.element(find.text('الإشعارات'))),
+      TextDirection.rtl,
+    );
   });
 }

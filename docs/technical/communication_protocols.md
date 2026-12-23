@@ -2099,8 +2099,11 @@ projection.
   A value that is not a boolean is ignored as if absent.
 - A request carrying only this field still answers with a normal
   `session_updated`; its `metadata.notifications_enabled` is the stored value.
-- An Agent that predates the switch answers `null` for such a request. A Client
-  treats a null reply as unsupported and does not assume the value was stored.
+- An Agent that predates the switch does not advertise
+  `session_notifications_v1`, so the Client hides the switch instead of
+  offering a control that cannot persist. A null reply to a preferences
+  request remains an error the Client surfaces; it never assumes the value was
+  stored.
 
 **Effect.** The Agent reads the switch once, in `NotificationDispatcher`:
 
@@ -2122,3 +2125,12 @@ projection.
 - The interactive CLI/TUI starts on.
 - A fork inherits the parent's value at fork time; later changes to either
   conversation do not propagate.
+
+**Client surface.** The Agent advertises `session_notifications_v1` in its
+capabilities, and the Client shows the switch in the Conversation details tab
+only when the connected Agent advertises it. The row renders the stored value
+(absent means on; only an explicit boolean `false` turns it off), moves at once
+when toggled, sends only `notifications_enabled`, and restores the exact
+previous value when the request is refused, surfacing the error. A
+`session_updated` from another device moves the same switch because the key is
+Agent-owned metadata. On the phone sheet the whole row is the touch target.

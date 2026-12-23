@@ -244,6 +244,7 @@ abstract class ConversationRepository {
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   });
   Future<SessionQueryResult> getSessions(
     DeviceConfig agent, {

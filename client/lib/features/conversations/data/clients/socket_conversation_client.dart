@@ -438,12 +438,14 @@ class SocketConversationClient
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) {
     return _commands!.updateSessionPreferences(
       sessionId: sessionId,
       providerId: providerId,
       model: model,
       thinkingMode: thinkingMode,
+      notificationsEnabled: notificationsEnabled,
     );
   }
 

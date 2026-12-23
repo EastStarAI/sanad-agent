@@ -444,6 +444,7 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) {
     throw UnimplementedError();
   }

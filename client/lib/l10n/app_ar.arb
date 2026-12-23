@@ -1751,6 +1751,8 @@
   "rightPanelDetailsContextUse": "استخدام السياق",
   "rightPanelDetailsContextPercent": "{percent}%",
   "rightPanelDetailsContextTokens": "{used} / {window} توكن",
+  "rightPanelDetailsNotifications": "الإشعارات",
+  "rightPanelDetailsNotificationsOff": "لا إشعارات من هذه المحادثة. تظهر طلبات الإذن داخل التطبيق.",
   "rightPanelStateIdle": "خامل",
   "rightPanelStateQueued": "في الانتظار",
   "rightPanelStateRunning": "قيد التشغيل",
