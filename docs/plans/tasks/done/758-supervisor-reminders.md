@@ -37,41 +37,41 @@ Add machine-local, persistent card reminders to the supervisor so a postponed ca
 - [x] Confirm plan number 758 is free on `main`, local/remote branches, and open PRs; write and commit `docs/plans/tasks/758-supervisor-reminders.md`.
 
 ### G1 — Tests first
-- [ ] Add focused fake-clock tests in `.agents/skills/delegate-task-supervisor/test/reminders_test.mjs` covering: due on time; survives restart and new run; late delivery after downtime; never delivered twice (including restart at delivery and two concurrent watches); replace requires reason and replaces old pending reminder (reason kept in list); cancel prevents delivery and refuses non-pending ids; bad time/duration/naive timestamp/invalid calendar date refused with clear messages.
+- [x] Add focused fake-clock tests in `.agents/skills/delegate-task-supervisor/test/reminders_test.mjs` covering: due on time; survives restart and new run; late delivery after downtime; never delivered twice (including restart at delivery and two concurrent watches); replace requires reason and replaces old pending reminder (reason kept in list); cancel prevents delivery and refuses non-pending ids; bad time/duration/naive timestamp/invalid calendar date refused with clear messages. (9/9 pass in `11800.41ms`.)
 
 ### G2 — Implementation
-- [ ] Add `.agents/skills/delegate-task-supervisor/scripts/supervisor-reminders.mjs`.
-- [ ] Register `reminder_due` in `.agents/skills/delegate-task-supervisor/scripts/supervisor-events.mjs`.
-- [ ] Claim and emit due reminders in `.agents/skills/delegate-task-supervisor/scripts/supervisor-watch.mjs`.
-- [ ] Wire `remind`, `reminders`, and `cancel-reminder` commands and help text in `.agents/skills/delegate-task-supervisor/scripts/supervisor.mjs`.
+- [x] Add `.agents/skills/delegate-task-supervisor/scripts/supervisor-reminders.mjs`.
+- [x] Register `reminder_due` in `.agents/skills/delegate-task-supervisor/scripts/supervisor-events.mjs`.
+- [x] Claim and emit due reminders in `.agents/skills/delegate-task-supervisor/scripts/supervisor-watch.mjs`.
+- [x] Wire `remind`, `reminders`, and `cancel-reminder` commands and help text in `.agents/skills/delegate-task-supervisor/scripts/supervisor.mjs`.
 
 ### G3 — Skills and bundled output
-- [ ] Update `.agents/skills/sanad-orchestrator/SKILL.md` §2 "Waits" (one sentence).
-- [ ] Update `.agents/skills/sanad-planner/SKILL.md` Component description (one sentence).
-- [ ] Update `.agents/skills/delegate-task-supervisor/SKILL.md`, `references/watch-and-events.md`, and `references/scripts.md`.
-- [ ] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check`.
+- [x] Update `.agents/skills/sanad-orchestrator/SKILL.md` §2 "Waits" (one sentence).
+- [x] Update `.agents/skills/sanad-planner/SKILL.md` Component description (one sentence).
+- [x] Update `.agents/skills/delegate-task-supervisor/SKILL.md`, `references/watch-and-events.md`, and `references/scripts.md`.
+- [x] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check`. (Valid: 8 skills, 77 files.)
 
 ### G4 — Verification and delivery
-- [ ] Run focused test file (`reminders_test.mjs`) and then the full supervisor suite (`node --test test/*_test.mjs`), reporting durations.
-- [ ] Merge latest `main` if it moved (confirm `fix/373-card-hook-retry` is integrated) and rerun if anything changed.
-- [ ] Run landing checks: changed-package guards, `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`, and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Archive task file to `docs/plans/tasks/done/758-supervisor-reminders.md`, update `docs/llms.txt`, commit, and write `REPORT.md` (max 15 lines).
+- [x] Run focused test file (`reminders_test.mjs`, 9/9 in `11800.41ms`) and then the full supervisor suite (`node --test test/*_test.mjs`, 282/282 in `225897.21ms`).
+- [x] Confirm `main` (`8b8545852`, which already includes `fix/373-card-hook-retry`) is an ancestor of `HEAD`.
+- [x] Run landing checks: agent guards (`43/43`, `duration=15743ms`), `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`, and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
+- [x] Archive task file to `docs/plans/tasks/done/758-supervisor-reminders.md`, update `docs/llms.txt`, commit, and write `REPORT.md` (max 15 lines).
 
 ## Acceptance Criteria
 
-- [ ] Setting a reminder accepts a duration (`2h`, `3d`, etc.) or ISO-8601 timestamp with explicit timezone, rejects naive/invalid times with a clear message, and persists outside any run directory.
-- [ ] Setting a reminder again for the same card refuses without `--reason`, replaces the pending reminder with `--reason`, and `reminders` shows the new pending reminder with its reason.
-- [ ] A due reminder arrives through `supervisor.mjs watch` as one event line containing the card number and text, including after a supervisor restart, in a new run, or after downtime.
-- [ ] A delivered reminder never arrives twice (single watch restart, or two concurrent watches), and a cancelled or replaced reminder never arrives.
-- [ ] `supervisor-views.mjs` is unchanged; no new daemon, OS scheduler, dependency, process, or polling loop is added.
-- [ ] Skill updates match the brief constraints and bundled skills pass `--check`.
+- [x] Setting a reminder accepts a duration (`2h`, `3d`, etc.) or ISO-8601 timestamp with explicit timezone, rejects naive/invalid times with a clear message, and persists outside any run directory.
+- [x] Setting a reminder again for the same card refuses without `--reason`, replaces the pending reminder with `--reason`, and `reminders` shows the new pending reminder with its reason.
+- [x] A due reminder arrives through `supervisor.mjs watch` as one event line containing the card number and text, including after a supervisor restart, in a new run, or after downtime.
+- [x] A delivered reminder never arrives twice (single watch restart, or two concurrent watches), and a cancelled or replaced reminder never arrives.
+- [x] `supervisor-views.mjs` is unchanged; no new daemon, OS scheduler, dependency, process, or polling loop is added.
+- [x] Skill updates match the brief constraints and bundled skills pass `--check`.
 
 ## Definition of Done
 
-- [ ] All gates ticked and committed in order.
-- [ ] Focused tests, full supervisor suite, and landing checks pass with bounded output and recorded durations.
-- [ ] Task file moved to `docs/plans/tasks/done/758-supervisor-reminders.md` and `docs/llms.txt` updated.
-- [ ] Clean worktree with no push and no PR; `REPORT.md` written.
+- [x] All gates ticked and committed in order.
+- [x] Focused tests, full supervisor suite, and landing checks pass with bounded output and recorded durations.
+- [x] Task file moved to `docs/plans/tasks/done/758-supervisor-reminders.md` and `docs/llms.txt` updated.
+- [x] Clean worktree with no push and no PR; `REPORT.md` written.
 
 ## Timing
 

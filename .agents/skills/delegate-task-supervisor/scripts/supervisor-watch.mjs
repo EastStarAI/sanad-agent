@@ -37,6 +37,7 @@ import {
 import { boundCardLine, parseCardHookLine, writeRunningCards } from './supervisor-cards.mjs';
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
+import { claimDueReminders, reminderWatchEntry } from './supervisor-reminders.mjs';
 
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
 // Reading the whole journal is deliberate: run journals are small (one record
@@ -630,9 +631,10 @@ export async function watchCommand(options) {
   const cycle = async ({ forceExternal = false } = {}) => {
     for (const runDir of runDirs) reconcileRun(runDir);
     const localBatch = scan();
+    const dueReminders = claimDueReminders().map((reminder) => reminderWatchEntry(reminder));
     let batch;
     if (!events) {
-      batch = localBatch;
+      batch = [...localBatch, ...dueReminders];
     } else {
       const external = events.poll();
       const actionableLocal = localBatch.filter((entry) => entry.actionable);
@@ -640,12 +642,13 @@ export async function watchCommand(options) {
       const level3 = forceExternal
         ? events.flushAll()
         : events.flushDecision({
-          localActions: actionableLocal.length,
+          localActions: actionableLocal.length + dueReminders.length,
           seatFree: runsHaveFreeSeat(runDirs),
         });
-      // D49 order inside one cycle: source notices, level 1 (local work first,
-      // then external events touching it), level 2, the batched level 3.
-      batch = [...external.notices, ...actionableLocal, ...external.level1, ...otherLocal, ...level3];
+      // D49 order inside one cycle: source notices, level 1 (local work and due
+      // reminders first, then external events touching running cards), level 2,
+      // the batched level 3.
+      batch = [...external.notices, ...actionableLocal, ...dueReminders, ...external.level1, ...otherLocal, ...level3];
     }
     if (batch.length > 0) {
       const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));

@@ -81,6 +81,11 @@ import {
   DEFAULT_QUEUED_STALL_MS,
 } from './supervisor-stalls.mjs';
 import { watchCommand } from './supervisor-watch.mjs';
+import {
+  cancelReminderCommand,
+  remindCommand,
+  remindersCommand,
+} from './supervisor-reminders.mjs';
 // The worker's owners. `workerCommand` creates the one shared context and wires
 // these onto it; the loop itself belongs to the scheduler.
 import { createWorkerContext } from './supervisor-worker/context.mjs';
@@ -113,6 +118,9 @@ Usage:
   supervisor.mjs logs --run <dir> --task <id> [--stream stdout|stderr|both] [--tail <n>] [--follow]
   supervisor.mjs view --run <dir> --task <id>
   supervisor.mjs identity --workspace <absolute-path>
+  supervisor.mjs remind --card <n> --at <time> --text <text> [--reason <text>] [--json]
+  supervisor.mjs reminders [--json]
+  supervisor.mjs cancel-reminder --id <id> [--json]
 
 The optional run-level --card-hook <command> is the machine's own card
 command. A task spec may name one or more trackable cards (\`cards\`: a positive
@@ -504,6 +512,9 @@ async function main() {
     case 'logs': logsCommand(options); break;
     case 'view': viewCommand(options); break;
     case 'identity': identityCommand(options); break;
+    case 'remind': remindCommand(options); break;
+    case 'reminders': remindersCommand(options); break;
+    case 'cancel-reminder': cancelReminderCommand(options); break;
     default: fail(`unknown command: ${command}\n${HELP}`);
   }
 }
