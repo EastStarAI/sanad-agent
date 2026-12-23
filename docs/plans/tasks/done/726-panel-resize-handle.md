@@ -61,14 +61,14 @@ preference.
 - [x] **Commit:** `feat(726): keep the panel width for the session`.
 
 ### G4 - Verification and archive
-- [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
-- [ ] **Commit:** `docs(726): archive the task`.
+- [x] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
+- [x] **Commit:** `docs(726): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] The conversation never goes under 360.
-- [ ] RTL drags in the expected direction.
-- [ ] No handle on a phone; phone-width test at 390x844 passes.
+- [x] The conversation never goes under 360.
+- [x] RTL drags in the expected direction.
+- [x] No handle on a phone; phone-width test at 390x844 passes.
 
 ## Timing
 
