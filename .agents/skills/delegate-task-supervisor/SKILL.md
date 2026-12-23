@@ -11,7 +11,7 @@ metadata:
 
 Coordinate external implementers without duplicating their own delegation contracts. This skill owns bootstrap, workspace identity, concurrency, durable task state, human observability, dynamic task queuing, and event-driven wake-up. The selected `*-delegate` skill continues to own briefs, permissions, relay flags, result semantics, review, and resumption.
 
-Read on demand: [references/task-specs.md](references/task-specs.md) for per-implementer spec shapes and restart codes; [references/follow-and-observability.md](references/follow-and-observability.md) for followed turns, stalls, and status detail; [references/watch-and-events.md](references/watch-and-events.md) for external event sources and the event summary; [references/scripts.md](references/scripts.md) for the included scripts and tests.
+Read on demand: [references/task-specs.md](references/task-specs.md) for per-implementer spec shapes and restart codes; [references/follow-and-observability.md](references/follow-and-observability.md) for followed turns, stalls, and status detail; [references/watch-and-events.md](references/watch-and-events.md) for external event sources, card reminders, and the event summary; [references/scripts.md](references/scripts.md) for the included scripts and tests.
 
 ## Boundaries
 
