@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../support/isolated_sanad_test_home.dart';
 import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
@@ -65,6 +67,7 @@ class FakeMcpClient {
 }
 
 void main() {
+  useIsolatedSanadTestHome();
   group('McpRuntimeManager tests', () {
     late Directory tempDir;
     late SanadSettingsStore settingsStore;

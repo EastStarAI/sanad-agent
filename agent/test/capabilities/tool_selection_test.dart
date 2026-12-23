@@ -7,6 +7,8 @@ import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/mcp/tool_selection.dart';
 import 'package:test/test.dart';
 
+import '../support/isolated_sanad_test_home.dart';
+
 /// A runtime manager whose connections return a fixed tool list.
 class _TestRuntimeManager extends McpRuntimeManager {
   _TestRuntimeManager({
@@ -57,6 +59,7 @@ class _FakeClient {
 }
 
 void main() {
+  useIsolatedSanadTestHome();
   group('selection matching', () {
     test('include and exclude accept glob patterns', () {
       const selection = McpToolSelection(

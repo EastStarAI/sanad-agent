@@ -123,7 +123,7 @@ Future<Map<String, dynamic>> _search(ToolsRegistry registry, String query) async
 }
 
 void main() {
-  useIsolatedSanadStateRoot();
+  useIsolatedSanadTestHome();
 
   late Directory root;
   late Directory workspace;
