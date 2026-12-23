@@ -67,7 +67,7 @@ Live observability: with `LOG_LEVEL=FINE`, every automatic pressure decision log
 3. User messages during compaction queue and drain FIFO after terminal outcome. Stop cancels the queued rows it captures and returns their text to the composer; a message sent after Stop stays queued and drains once.
 4. Restart after started/failed/completed boundary; canonical history remains full.
 5. Context overflow before first provider token triggers one compaction retry.
-6. Timeline tile shows started → completed/failed without exposing internal summary.
+6. Timeline tile shows started → completed/failed/cancelled without exposing internal summary.
 
 ## Live Send now matrix (619d)
 
@@ -99,6 +99,17 @@ Rows 1–3 are one owner-proof run (use row number `1` for the fixture log). Res
 - Stop the fixture by its real process group. `kill -- -$!` targets the backgrounded wrapper, not the `dart` child: resolve the group with `lsof -i :58999` / `ps -o pgid=` first, otherwise the old fixture keeps the port, the next start silently fails to bind, and you read the previous log.
 - With `compaction.threshold: 0.25`, a seed that stays at or above the threshold after a cancelled compaction starts another held automatic compaction on the next ordinary question. Use a smaller seed (or release that summary too) before asking it.
 - After Stop returns the queued text to the composer, click `chat_input` before sending Enter. A desktop tap on the Stop button is a tap outside the composer and unfocuses it (`onTapOutside`), so a bare `press_key` Enter goes nowhere and the row looks failed. The queued box carries `queued_messages_box`, so a `--only-keys` snapshot shows it while the message is held.
+
+### Live gaps (619d, 2026-12-23)
+
+- Neither skew row ran live. Skew 1 (new Client + old Agent) is covered by `client/test/widget/compact_command_dispatch_test.dart` ("an old-Agent compact reply is one dispatch with no special toast and no synthetic Stop"); skew 2 (old Client + new Agent) by `client/test/unit/mappers/compaction_wire_handoff_test.dart` ("the legacy status field keeps an old Client on the failed tile") with `agent/test/interfaces/compaction_lifecycle_broadcaster_test.dart` ("a cancelled terminal keeps the legacy failed projection").
+- Row 11m (manual wait banner with Stop and Change provider) did not run live either. It is covered by `agent/test/interfaces/compaction_queue_integration_test.dart` group "manual compaction provider wait" and `agent/test/interfaces/sanad_bridge_provider_test.dart` ("a compaction-owned wait is cancelled exactly and never resumes a turn"), with the Client card in `client/test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart`.
+- Row 9 did not run live, so the old-Client half is a recorded live gap; the automated skew tests above are its evidence.
+
+## Known gaps
+
+- **Early automatic compaction from an inflated estimate (card 339, repair running).** On the real route one automatic preflight measured 108,336 estimated request tokens against threshold 89,500, while the same route's last answer was 31,497 and its next ordinary request 40,882 (about 11% of a 358k window). The 222 study traced it to `restoreConfirmedInputUsageBaseline` failing to re-prove the persisted wire proof for the last assistant row, which dropped pressure to the full wire estimate. Card 339 owns the repair and its regression test.
+- **F.53.3 fork history violates the retained-tail causal order (old defect, also on `main`).** After a fork the child compaction tile lands after the later answer instead of the retained-tail causal order (§9.3), and the test fails identically on `main`. Its card subject is "F.53.3 fork history violates the retained-tail causal order"; the fix is that card's scope and the test stays as it is until then.
 
 ## Evidence checklist
 

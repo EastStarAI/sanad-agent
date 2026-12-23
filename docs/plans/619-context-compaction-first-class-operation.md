@@ -1,8 +1,8 @@
 ---
 title: "Plan 619: Make Context Compaction a First-Class, Controllable Engine Operation"
 description: "Give compaction the same active state, Stop and terminal outcomes as tools across the existing owners, add a cancelled outcome, and remove compaction-specific client handling without a second lifecycle."
-status: "pending"
-current_gate: "Ready for 619a"
+status: "in_progress"
+current_gate: "619d: QA record and landing"
 priority: "high"
 depends_on: "Plan 53 durable context compaction (completed); Task 119 manual compaction timeout feedback (completed); #63 failed-turn behaviour and #212 promote-after-wait (619b1 syncs on them, 619a does not wait)"
 related_to: "docs/technical/context_compaction.md; docs/technical/communication_protocols.md; client/lib/features/conversations/AGENTS.md; docs/qa_maintenance/context_compaction_qa.md"
@@ -213,32 +213,45 @@ unless that test demonstrably needs a persisted artifact.
 ## 7. Verification approach
 
 Per task: the owning analyzer plus the focused tests named in its gates, run
-through `sanad-dev test`. 619d runs the full delivery gate and then real-daemon
-live acceptance on a Test Home of the merged plan branch before it lands, with
-both skew directions named. Migration, protocol skew and the terminal race are
-tested at the owning boundary; the model tool list is asserted unchanged.
+through `sanad-dev test`. 619d ran real-daemon live acceptance on a Test Home of
+the merged plan branch before it lands, with both skew directions named; the
+whole suites run once on GitHub with the plan's pull request (card 234).
+Migration, protocol skew and the terminal race are tested at the owning
+boundary; the model tool list is unchanged (no named catalog assertion yet).
 
 ## 8. Acceptance criteria (global)
 
-- [ ] While a compaction runs, a steer message appears in the conversation with
+- [x] While a compaction runs, a steer message appears in the conversation with
       its Send now button. Send now cancels the compaction, puts the message into
       the context and continues the conversation, like any tool.
-- [ ] While a manual compaction waits for the provider, the existing wait banner
+      Evidence: 222d rows 1 and 3 live; daemon E2E F.53.12.
+- [x] While a manual compaction waits for the provider, the existing wait banner
       is shown; Stop cancels that compaction; Change provider acts only on that
       compaction's wait, never on a turn's recovery, and a mismatched or stale
       banner action changes nothing.
-- [ ] During a manual compaction on an idle conversation the conversation shows
+      Evidence: test-proven, not live: `compaction_queue_integration_test.dart`
+      (manual compaction provider wait) and `sanad_bridge_provider_test.dart`.
+- [x] During a manual compaction on an idle conversation the conversation shows
       active state and a Stop control.
-- [ ] A cancelled compaction is a distinct terminal outcome, leaves the previous
+      Evidence: 222c row 2 live (cancelled tile, idle, context kept).
+- [x] A cancelled compaction is a distinct terminal outcome, leaves the previous
       context intact, and never emits a second terminal.
+      Evidence: 222c row 2 live; `compaction_types_test.dart` and
+      `compaction_coordinator_test.dart` (cancelled scope and late summary).
 - [ ] Stop during an automatic compaction cancels the whole turn.
-- [ ] Queued messages captured by Stop are cancelled; later Sends survive.
-- [ ] No compaction-specific toasts or pending notices exist in the new client.
-- [ ] The compaction tile keeps its current shape.
+- [x] Queued messages captured by Stop are cancelled; later Sends survive.
+      Evidence: 222d rows 2 and 4 live (queued row captured by Stop; one drain).
+- [x] No compaction-specific toasts or pending notices exist in the new client.
+      Evidence: `compact_command_dispatch_test.dart` and
+      `device_conversation_commands_test.dart` (test, not live).
+- [x] The compaction tile keeps its current shape.
+      Evidence: `compaction_event_tile_test.dart`; live tiles in 222c/222d.
 - [ ] The model's tool list is unchanged.
-- [ ] An old Client renders a cancelled compaction as a terminal failed tile.
+- [x] An old Client renders a cancelled compaction as a terminal failed tile.
+      Evidence: `compaction_wire_handoff_test.dart` (legacy status keeps the
+      failed tile; test-proven, not live).
 
 ## 9. Status
 
-Planning delivered by PR linked to issue #619. Implementation has not started;
-619a is the first task.
+Every task 619a–619c is delivered and merged into the plan branch, and 619d
+closed the QA and live-acceptance record. The plan awaits its landing on `main`.
