@@ -18,7 +18,6 @@ import 'deferred_tool_result.dart';
 import 'run_cancellation_scope.dart';
 import 'tool_background_registry.dart';
 import 'tool_output_guard.dart';
-import 'tool_terminal_record.dart';
 
 typedef ToolEventCallback =
     Future<void> Function({
@@ -278,7 +277,7 @@ class ToolExecutionCoordinator {
     for (final toolCall in toolCalls) {
       final outputRecord = allOutputs[toolCall.id];
       final legacyIsError =
-          _lockedCancelledResult(toolCall.id) != null ||
+          checkpointCoordinator.lateCancelledRecord(toolCall.id) != null ||
           (outputRecord is Map && outputRecord['is_error'] == true);
       typedResults.putIfAbsent(
         toolCall.id,
@@ -291,7 +290,7 @@ class ToolExecutionCoordinator {
         ),
       );
     }
-    final batchGuardedResults = _guardTypedBatch(typedResults);
+    final batchGuardedResults = ToolOutputGuard.guardTypedBatch(typedResults);
     typedResults
       ..clear()
       ..addAll(batchGuardedResults);
@@ -415,35 +414,6 @@ class ToolExecutionCoordinator {
         : null;
     final item = repo?.findActiveWorkItem(sessionId);
     return item?.continuationMetadata ?? const {};
-  }
-
-  String? _lockedCancelledResult(String toolCallId) {
-    final repo = getIt.isRegistered<PersistedRuntimeStateRepository>()
-        ? getIt<PersistedRuntimeStateRepository>()
-        : null;
-    final meta = repo?.findActiveWorkItem(sessionId)?.continuationMetadata;
-    if (meta == null) return null;
-    final outputs = meta['completed_tool_outputs'];
-    if (outputs is! Map) return null;
-    final raw = outputs[toolCallId];
-    if (raw is! Map) return null;
-    final record = ToolTerminalRecord.fromCheckpointOutput(
-      Map<String, dynamic>.from(raw),
-    );
-    return record?.isTerminalCancelled == true ? record!.resultContent : null;
-  }
-
-  ToolExecutionResult _applyLateResultIsolation(
-    String toolCallId,
-    ToolExecutionResult result,
-  ) {
-    final cancelled = _lockedCancelledResult(toolCallId);
-    if (cancelled == null) return result;
-    return ToolExecutionResult.text(
-      cancelled,
-      isError: true,
-      errorCode: ToolResultErrorCode.executionFailed,
-    );
   }
 
   Future<void> _maybeEmitToolEvent(
@@ -721,8 +691,8 @@ class ToolExecutionCoordinator {
         }
         ToolExecutionResult typedResult;
         try {
-          typedResult = _guardTypedResult(
-            _applyLateResultIsolation(
+          typedResult = ToolOutputGuard.guardTypedResult(
+            checkpointCoordinator.isolateLateResult(
               toolCall.id,
               await resolution.tool.executeResult(
                 resolution.arguments,
@@ -735,7 +705,7 @@ class ToolExecutionCoordinator {
             ),
           );
         } catch (e) {
-          typedResult = _guardTypedResult(
+          typedResult = ToolOutputGuard.guardTypedResult(
             ToolExecutionResult.text(
               'Error executing tool: $e',
               isError: true,
@@ -844,12 +814,17 @@ class ToolExecutionCoordinator {
             cancellationScope: cancellationScope,
             allowBackgroundMove:
                 allowBackgroundMove && resolution.tool.backgroundCapable,
-            run: (context) => resolution.tool.executeResult(
+            run: (scope, onProgress) => resolution.tool.executeResult(
               resolution.arguments,
-              context: context,
+              context: _toolContextFor(
+                toolCall,
+                callbacks: callbacks,
+                cancellationScope: scope,
+                onExecutionProgress: onProgress,
+              ),
             ),
           );
-          typedResult = _applyLateResultIsolation(
+          typedResult = checkpointCoordinator.isolateLateResult(
             toolCall.id,
             execution.result,
           );
@@ -863,7 +838,7 @@ class ToolExecutionCoordinator {
         }
       }
     }
-    typedResult = _guardTypedResult(typedResult);
+    typedResult = ToolOutputGuard.guardTypedResult(typedResult);
     final result = typedResult.displayText;
     final terminalAt = DateTime.now().toUtc();
     final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
@@ -871,40 +846,6 @@ class ToolExecutionCoordinator {
       return (result: typedResult);
     }
 
-    // A moved call owns its real outcome: the task keeps the process alive and
-    // this turn only records the first entry, so the model continues.
-    final moved = movedTask;
-    if (moved != null) {
-      if (onToolEvent != null) {
-        await _maybeEmitToolEvent(
-          cancellationScope,
-          emit: () => onToolEvent(
-            toolName: toolCall.name,
-            output: result,
-            isError: false,
-            isStart: false,
-            toolRunId: toolCall.id,
-            startedAt: startedAt,
-            terminalAt: terminalAt,
-            runtimeMs: runtimeMs,
-            background: moved.toEventBlock(),
-          ),
-        );
-      }
-      if (appendToHistory) {
-        await _appendToolMessage(
-          callbacks,
-          checkpointCoordinator,
-          toolCall,
-          typedResult,
-          startedAt: startedAt,
-          terminalAt: terminalAt,
-          runtimeMs: runtimeMs,
-        );
-        callbacks.saveHistory();
-      }
-      return (result: typedResult);
-    }
     final isDeferredResult =
         DeferredToolResultDescriptor.tryParseToolResult(
           result,
@@ -940,11 +881,14 @@ class ToolExecutionCoordinator {
           ),
           isError: typedResult.isError,
           isStart: false,
-            errorCode: typedResult.errorCodeWire,
+          errorCode: typedResult.errorCodeWire,
           toolRunId: toolCall.id,
           startedAt: startedAt,
           terminalAt: terminalAt,
           runtimeMs: runtimeMs,
+          // A moved call keeps its real outcome in the task; this turn records
+          // only the first entry, so the model continues.
+          background: movedTask?.toEventBlock(),
         ),
       );
     }
@@ -965,146 +909,43 @@ class ToolExecutionCoordinator {
 
   /// Runs one call that may move to the background.
   ///
-  /// The call gets its own [BackgroundToolTask] scope from the start, so the
-  /// execution backend registers its process cleanup there. A registration on
-  /// the run scope cancels that task while it is still foreground and is
-  /// released when the task moves: Stop then cancels the turn without touching
-  /// the process. Returns the call's result and, when it moved, the live task;
-  /// on a move the result is the first entry and the still-running future
-  /// belongs to [ToolBackgroundRegistry].
+  /// The task scope and the move decision belong to [ToolBackgroundRegistry];
+  /// this coordinator supplies the tool invocation and the foreground
+  /// checkpoint write only.
   Future<({ToolExecutionResult result, BackgroundToolTask? moved})>
   _executeWithOptionalBackground(
     ToolCall toolCall, {
     required ToolExecutionCallbacks callbacks,
     required RunCancellationScope? cancellationScope,
     required bool allowBackgroundMove,
-    required Future<ToolExecutionResult> Function(ToolContext context) run,
+    required Future<ToolExecutionResult> Function(
+      RunCancellationScope? scope,
+      void Function(Map<String, dynamic> progress) onProgress,
+    )
+    run,
   }) async {
     final registry = _backgroundRegistry;
     final runScope = cancellationScope;
     if (!allowBackgroundMove || registry == null || runScope == null) {
       return (
         result: await run(
-          _toolContextFor(
-            toolCall,
-            callbacks: callbacks,
-            cancellationScope: cancellationScope,
+          cancellationScope,
+          (progress) => checkpointCoordinator.saveExecutingToolProgress(
+            toolCall.id,
+            progress,
           ),
         ),
         moved: null,
       );
     }
-
-    final task = registry.register(
+    return registry.runOrMove(
       sessionId: sessionId,
       toolCall: toolCall,
-      runId: runScope.runId,
-      generation: runScope.generation,
-      workItemId: runScope.workItemId,
+      runScope: runScope,
+      run: run,
+      onForegroundProgress: (progress) =>
+          checkpointCoordinator.saveExecutingToolProgress(toolCall.id, progress),
     );
-    final runHandle = runScope.register(
-      'background_task:${task.taskId}',
-      () => task.cancellationScope.cancel(
-        reason: runScope.reason ?? RunCancellationReason.userStop,
-      ),
-    );
-    final toolFuture = run(
-      _toolContextFor(
-        toolCall,
-        callbacks: callbacks,
-        cancellationScope: task.cancellationScope,
-        onExecutionProgress: (progress) {
-          task.lastProgress = progress;
-          // After the move the call is no longer executing in this turn, so
-          // its progress must never rewrite the turn's checkpoint.
-          if (task.isMoved) return;
-          checkpointCoordinator.saveExecutingToolProgress(toolCall.id, progress);
-        },
-      ),
-    );
-
-    final moveGate = Completer<void>();
-    final timer = Timer(registry.moveAfter, () {
-      if (!moveGate.isCompleted) moveGate.complete();
-    });
-    Object? winner;
-    try {
-      winner = await Future.any<Object?>([
-        toolFuture,
-        moveGate.future.then((_) => const _MovedByTimer()),
-      ]);
-    } catch (_) {
-      runHandle.release();
-      registry.release(task);
-      rethrow;
-    } finally {
-      timer.cancel();
-    }
-    if (winner is _MovedByTimer) {
-      registry.move(task, future: toolFuture);
-      runHandle.release();
-      return (
-        result: ToolExecutionResult.text(task.firstEntryText()),
-        moved: task,
-      );
-    }
-    runHandle.release();
-    registry.release(task);
-    return (result: winner as ToolExecutionResult, moved: null);
-  }
-
-  static ToolExecutionResult _guardTypedResult(
-    ToolExecutionResult result, {
-    int maxChars = ToolOutputGuard.maxResultChars,
-  }) {
-    final textBlocks = result.blocks.whereType<ToolTextBlock>().toList();
-    final totalChars = textBlocks.fold<int>(
-      0,
-      (sum, block) => sum + block.text.length,
-    );
-    if (totalChars <= maxChars) return result;
-    var remainingChars = maxChars;
-    var remainingTextBlocks = textBlocks.length;
-    final blocks = <ToolResultBlock>[];
-    for (final block in result.blocks) {
-      if (block is! ToolTextBlock) {
-        blocks.add(block);
-        continue;
-      }
-      final allowance = remainingTextBlocks == 0
-          ? 1
-          : (remainingChars ~/ remainingTextBlocks).clamp(1, maxChars);
-      final text = ToolOutputGuard.guardResult(block.text, maxChars: allowance);
-      blocks.add(ToolTextBlock(text: text));
-      remainingChars = (remainingChars - text.length).clamp(0, maxChars);
-      remainingTextBlocks--;
-    }
-    return ToolExecutionResult(
-      blocks: blocks,
-      isError: result.isError,
-      errorCode: result.errorCode,
-    );
-  }
-
-  static Map<String, ToolExecutionResult> _guardTypedBatch(
-    Map<String, ToolExecutionResult> results,
-  ) {
-    final guarded = <String, ToolExecutionResult>{
-      for (final entry in results.entries)
-        entry.key: _guardTypedResult(entry.value),
-    };
-    final total = guarded.values.fold<int>(
-      0,
-      (sum, result) => sum + result.displayText.length,
-    );
-    if (total <= ToolOutputGuard.maxBatchChars || guarded.isEmpty) {
-      return guarded;
-    }
-    final fairShare = ToolOutputGuard.maxBatchChars ~/ guarded.length;
-    return {
-      for (final entry in guarded.entries)
-        entry.key: _guardTypedResult(entry.value, maxChars: fairShare),
-    };
   }
 
   static Future<void> _appendToolMessage(
@@ -1201,6 +1042,4 @@ abstract class ToolExecutionCallbacks {
 }
 
 /// Marker that wins the move race when the timer, not the call, completes.
-class _MovedByTimer {
-  const _MovedByTimer();
-}
+

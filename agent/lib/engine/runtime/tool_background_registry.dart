@@ -146,6 +146,73 @@ class ToolBackgroundRegistry {
   bool hasRunningTasksFor(String sessionId) =>
       (_heldSessions[sessionId] ?? 0) > 0;
 
+  /// Runs one call and moves it when it is still running after [moveAfter].
+  ///
+  /// The call gets its own task scope from the start, so the execution backend
+  /// registers its process cleanup there. A registration on the run scope
+  /// cancels the task while it is still foreground and is released at the
+  /// move: Stop then cancels the turn without touching the process. Returns
+  /// the foreground result, or on a move the synthetic first entry and the
+  /// live task, whose still-running future now belongs to this registry.
+  Future<({ToolExecutionResult result, BackgroundToolTask? moved})> runOrMove({
+    required String sessionId,
+    required ToolCall toolCall,
+    required RunCancellationScope runScope,
+    required Future<ToolExecutionResult> Function(
+      RunCancellationScope taskScope,
+      void Function(Map<String, dynamic> progress) onProgress,
+    )
+    run,
+    required void Function(Map<String, dynamic> progress) onForegroundProgress,
+  }) async {
+    final task = register(
+      sessionId: sessionId,
+      toolCall: toolCall,
+      runId: runScope.runId,
+      generation: runScope.generation,
+      workItemId: runScope.workItemId,
+    );
+    final runHandle = runScope.register(
+      'background_task:${task.taskId}',
+      () => task.cancellationScope.cancel(
+        reason: runScope.reason ?? RunCancellationReason.userStop,
+      ),
+    );
+    final toolFuture = run(task.cancellationScope, (progress) {
+      task.lastProgress = progress;
+      // After the move the call is no longer executing in this turn, so its
+      // progress must never rewrite the turn's checkpoint.
+      if (task.isMoved) return;
+      onForegroundProgress(progress);
+    });
+
+    final moveGate = Completer<void>();
+    final timer = Timer(moveAfter, () {
+      if (!moveGate.isCompleted) moveGate.complete();
+    });
+    Object? winner;
+    try {
+      winner = await Future.any<Object?>([
+        toolFuture,
+        moveGate.future.then((_) => const _MovedByTimer()),
+      ]);
+    } catch (_) {
+      runHandle.release();
+      release(task);
+      rethrow;
+    } finally {
+      timer.cancel();
+    }
+    if (winner is _MovedByTimer) {
+      move(task, future: toolFuture);
+      runHandle.release();
+      return (result: ToolExecutionResult.text(task.firstEntryText()), moved: task);
+    }
+    runHandle.release();
+    release(task);
+    return (result: winner as ToolExecutionResult, moved: null);
+  }
+
   /// Keeps the latest progress (and so the fingerprint) of a running call.
   void recordProgress(String taskId, Map<String, dynamic> progress) {
     _tasks[taskId]?.lastProgress = progress;
@@ -278,4 +345,9 @@ class ToolBackgroundRegistry {
     _heldSessions.remove(sessionId);
     _busySessions.remove(sessionId);
   }
+}
+
+/// Marker that the move timer, not the tool, won the race.
+class _MovedByTimer {
+  const _MovedByTimer();
 }

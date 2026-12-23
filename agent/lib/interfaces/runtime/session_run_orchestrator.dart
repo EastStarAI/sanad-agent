@@ -39,25 +39,13 @@ import 'session_pending_steer_command_coordinator.dart';
 import 'session_send_now_coordinator.dart';
 import 'session_steer_admission_coordinator.dart';
 import 'session_startup_recovery_coordinator.dart';
+import 'suspended_run.dart';
 
 export 'session_restart_checkpoint_manager.dart'
     show ControlledRestartBlocker, ControlledRestartCheckpointResult;
 export 'session_stop_coordinator.dart' show SessionStopCoordinator;
 export 'session_metadata_resolver.dart' show SessionMetadataResolver;
-
-class SuspendedRun {
-  final GatewayEvent event;
-  final AgentTurnRequest request;
-  final AgentRunner agentRunner;
-  final String? workItemId;
-
-  const SuspendedRun({
-    required this.event,
-    required this.request,
-    required this.agentRunner,
-    required this.workItemId,
-  });
-}
+export 'suspended_run.dart' show SuspendedRun;
 
 typedef PersistedSuspendedDecisionResumer =
     Future<bool> Function({
