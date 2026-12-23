@@ -76,9 +76,6 @@ class SessionRuntimeProjection {
     );
   }
 
-  Map<String, dynamic>? pendingPermissionRequest(String sessionId) =>
-      pendingPermissionRequests(sessionId).firstOrNull;
-
   /// Every open waiting payload for [sessionId]: live in-memory bridge waiters
   /// first, then durable `awaiting_permission` checkpoints, deduplicated by
   /// request id. One authoritative read carries every card a fresh Client
@@ -103,13 +100,6 @@ class SessionRuntimeProjection {
     }
     return byId.values.toList(growable: false);
   }
-
-  /// Complete deduplicated list of open request ids for [sessionId], combining
-  /// live in-memory bridge waiters and durable `awaiting_permission` checkpoints.
-  List<String> pendingPermissionRequestIds(String sessionId) => [
-    for (final payload in pendingPermissionRequests(sessionId))
-      payload['request_id'].toString(),
-  ];
 
   SessionExecutionSnapshot executionSnapshot(String sessionId) {
     return persistedState?.executionSnapshots.getSnapshot(sessionId) ??

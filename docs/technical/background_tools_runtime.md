@@ -112,9 +112,13 @@ hands them to `PendingSuspendedRequestRegistry.reconcileSnapshot` as protected
 ids, and it decides every clear request for a session. A history page is
 fresher authority than the retained timeline: for every call it describes, its
 row alone decides protection, so a page showing the settled task ends the card
-in the same pass, while a call the page omits keeps the retained verdict. A
-live background result ends its task's card immediately, without a follow-up
-snapshot.
+in the same pass, while a call the page omits keeps the retained verdict. When
+the read carries the complete payload list, that list alone decides which cards
+stay (plus cards that arrived after the read): a retained row cannot protect a
+card the list does not name, so a task settled while offline ends its card even
+when its moved row is outside the fetched page, and a sibling the list names
+stays answerable. A live background result ends its task's card immediately,
+without a follow-up snapshot.
 
 The Background tasks tab rows of a waiting task lead back to that card: the
 row asks `PendingCardRevealController` (owned by the Home screen) to reveal the

@@ -946,6 +946,86 @@ void main() {
       );
     });
 
+    test('the complete pending list alone decides when the settled row is off-page', () async {
+      // Two moved calls wait, and the Client holds a card for each.
+      const awaitingA = {'state': 'awaiting_user', 'task_id': 'task-a'};
+      const awaitingB = {'state': 'awaiting_user', 'task_id': 'task-b'};
+      final first = commands.loadSessionHistory('session-1');
+      answer(
+        rows: [
+          _toolUseRow('call-a', status: 'running', background: awaitingA),
+          _toolUseRow('call-b', status: 'running', background: awaitingB),
+        ],
+        extra: {
+          'pending_permission_requests': [
+            {
+              'request_id': 'perm-a',
+              'session_id': 'session-1',
+              'tool_call_id': 'call-a',
+              'tool_name': 'shell_execute',
+            },
+            {
+              'request_id': 'perm-b',
+              'session_id': 'session-1',
+              'tool_call_id': 'call-b',
+              'tool_name': 'ask_user',
+              'tool_input': {
+                'questions': [
+                  {'question': 'Continue?', 'options': <String>[]},
+                ],
+              },
+            },
+          ],
+        },
+      );
+      await first;
+      expect(
+        store.attentionStateFor('session-1').pendingSuspendedRequests.map(
+          (request) => request.requestId,
+        ),
+        ['perm-a', 'perm-b'],
+      );
+
+      // While offline, task-a settled. The next page does not contain call-a's
+      // moved row (it is outside the fetched window), so the retained timeline
+      // still looks live; the sibling call-b still waits, and the complete
+      // list names only perm-b.
+      final second = commands.loadSessionHistory('session-1');
+      answer(
+        rows: [_toolUseRow('call-b', status: 'running', background: awaitingB)],
+        extra: {
+          'pending_permission_requests': [
+            {
+              'request_id': 'perm-b',
+              'session_id': 'session-1',
+              'tool_call_id': 'call-b',
+              'tool_name': 'ask_user',
+              'tool_input': {
+                'questions': [
+                  {'question': 'Continue?', 'options': <String>[]},
+                ],
+              },
+            },
+          ],
+        },
+      );
+      await second;
+
+      final cards = store.attentionStateFor('session-1').pendingSuspendedRequests;
+      expect(
+        cards.map((request) => request.requestId),
+        ['perm-b'],
+        reason:
+            'the complete list is the whole waiting set, so a retained live-looking row '
+            'cannot keep a card the list does not name',
+      );
+      expect(
+        cards.single.toolInput['questions'],
+        isNotEmpty,
+        reason: 'the sibling stays answerable with the payload the list carried',
+      );
+    });
+
     test('a navigate hydration on the open session still replaces the window', () async {
       await loadWindow();
 

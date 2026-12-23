@@ -75,10 +75,11 @@ class PendingSuspendedRequestRegistry {
   /// Reconciles a snapshot read captured at [sinceSeq] against live arrivals
   /// and live clears newer than that read. [protectedIds] are cards the Client
   /// knows are still owned by a live background task: a snapshot may omit them
-  /// while the task waits, so they survive the retain like a live arrival.
-  /// [pendingRequests] is the additive complete payload list of the read; when
-  /// present it supersedes the singleton field and carries every waiting card.
-  /// Returns true if state changed.
+  /// while the task waits, so they survive the retain like a live arrival - but
+  /// only for a peer without the complete payload list, which is the whole
+  /// waiting set by itself. [pendingRequests] is the additive complete payload
+  /// list of the read; when present it supersedes the singleton field and
+  /// carries every waiting card. Returns true if state changed.
   bool reconcileSnapshot(
     String sessionId, {
     required Set<String>? completeIds,
@@ -105,8 +106,12 @@ class PendingSuspendedRequestRegistry {
       hasSingletonField = false;
     }
     final preserved = sinceSeq == null ? const <String>{} : idsArrivedSince(sessionId, sinceSeq);
+    // A retained row can still look live when the page that settled it is
+    // outside the fetched window, so with the complete payload list only that
+    // list (plus newer live arrivals) decides which cards stay.
+    final protected = pendingRequests == null ? protectedIds : const <String>{};
     if (completeIds != null) {
-      if (retainIds(sessionId, <String>{...completeIds, ...preserved, ...protectedIds})) changed = true;
+      if (retainIds(sessionId, <String>{...completeIds, ...preserved, ...protected})) changed = true;
     }
     if (!hasSingletonField) return changed;
     if (singleton != null) {
@@ -115,7 +120,7 @@ class PendingSuspendedRequestRegistry {
         changed = true;
       }
     } else if (completeIds == null) {
-      final kept = <String>{...preserved, ...protectedIds};
+      final kept = <String>{...preserved, ...protected};
       if (kept.isEmpty) {
         if (remove(sessionId, recordClear: false)) changed = true;
       } else {
