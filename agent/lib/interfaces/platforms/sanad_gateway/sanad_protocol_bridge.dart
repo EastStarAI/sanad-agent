@@ -212,9 +212,7 @@ class SanadProtocolBridge {
         admission: getIt.isRegistered<DeviceCommandAdmission>()
             ? getIt<DeviceCommandAdmission>()
             : null,
-        fileReader: getIt.isRegistered<WorkspaceFileContentReader>()
-            ? getIt<WorkspaceFileContentReader>()
-            : null,
+        fileReader: getIt.isRegistered<WorkspaceFileContentReader>() ? getIt<WorkspaceFileContentReader>() : null,
       );
 
   McpCommandHandler get _mcpHandler =>
@@ -579,9 +577,7 @@ class SanadProtocolBridge {
         );
         return;
       case CanonicalEventTypes.readWorkspaceFile:
-        await emitEnvelope(
-          await _workspaceHandler.buildReadWorkspaceFileEnvelope(event),
-        );
+        await emitEnvelope(await _workspaceHandler.buildReadWorkspaceFileEnvelope(event));
         return;
       case CanonicalEventTypes.createFolder:
         await emitEnvelope(
