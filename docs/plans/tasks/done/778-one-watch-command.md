@@ -42,12 +42,13 @@ Replace the coordinator's private wrapper scripts with one command, `supervisor.
 
 ### G3 - Skill documentation and bundled output
 - [x] Replace the watch and watch/guard pair sections in `SKILL.md` (no append) and update `references/watch-and-events.md` and `references/scripts.md`.
-- [x] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check` (`8` skills, `79` files, `2889ea81…`).
+- [x] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check` (`8` skills, `83` files, `a7db6e98…`).
 
 ### G4 - Verification and delivery
 - [x] Run the whole skill test directory in bounded parts and record each duration: `75/75` in `11406.173334ms` (watch, external, summary, guard, reminders, card hook), `79/79` in `147670.403708ms` (supervisor), `151/151` in `33341.983875ms` (incident regression, bootstrap, claude, follow, handover, process guard, progress stall, retry, role skills, single instance, stall policy, start-after, timing): 305 pass, 0 fail.
 - [x] Landing checks from the root: `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` (exit 0) and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` (exit 0 after the archive commit).
-- [x] Archive the task file under `docs/plans/tasks/done/`, add its `docs/llms.txt` line, commit locally (no push, no PR, no attribution lines), and write the 10-line `REPORT.md` with this machine's exact config example.
+- [x] Archive the task file under `docs/plans/tasks/done/`, add its `docs/llms.txt` line, and commit locally (no push, no PR, no attribution lines).
+- Not written in round 1: no round-1 `REPORT.md` exists; round 2 reports in its final message.
 
 ## Acceptance Criteria
 
@@ -66,7 +67,8 @@ Replace the coordinator's private wrapper scripts with one command, `supervisor.
 - [x] Whole test directory passes with per-file durations recorded.
 - [x] Both landing checks pass with `LC_ALL=en_US.UTF-8`.
 - [x] Skill docs updated, bundled skills regenerated and checked.
-- [x] Task archived in `done/`, `docs/llms.txt` updated, clean worktree, no push and no PR, `REPORT.md` written.
+- [x] Task archived in `done/`, `docs/llms.txt` updated, clean worktree, no push and no PR.
+- Pending at landing: round-1 `REPORT.md` was not written; the coordinator fills the timing table below at landing.
 
 ## Timing
 

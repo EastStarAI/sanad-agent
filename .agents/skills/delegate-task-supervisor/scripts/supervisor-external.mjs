@@ -110,10 +110,15 @@ function formatDelay(ms) {
  * what advances the durable file offset. A held level-3 entry is not settled
  * until it is flushed, so a restarted watcher re-reads it instead of losing it.
  */
+function fileIdentity(stat) {
+  return Number.isFinite(stat?.ino) && stat.ino > 0 ? `${stat.dev}:${stat.ino}` : null;
+}
+
 export function createExternalEvents({
   spec,
   runningCardsPath = null,
   startOffset = 0,
+  startFileId = null,
   announce = () => {},
   now = () => Date.now(),
 }) {
@@ -132,6 +137,8 @@ export function createExternalEvents({
   // from the file, `remainder` the incomplete trailing line kept for the next
   // read, and `order` the read lines whose offsets may not be committed yet.
   let readOffset = spec.kind === 'file' ? startOffset : 0;
+  let currentFileId = spec.kind === 'file' && typeof startFileId === 'string' ? startFileId : null;
+  let resetPending = false;
   let remainder = Buffer.alloc(0);
 
   // Command source state.
@@ -246,13 +253,17 @@ export function createExternalEvents({
       fileFailure(`cannot be opened (${error?.code ?? error?.message})`);
       return;
     }
-    if (stat.size < readOffset) {
-      pushNotice(`external file ${spec.path} was truncated; reading from the start`);
+    const fileId = fileIdentity(stat);
+    const replaced = currentFileId != null && fileId != null && fileId !== currentFileId;
+    if (replaced || stat.size < readOffset) {
+      pushNotice(`external file ${spec.path} was ${replaced ? 'replaced' : 'truncated'}; reading from the start`);
       readOffset = 0;
       remainder = Buffer.alloc(0);
       order.length = 0;
       recordByEntry = new WeakMap();
+      resetPending = true;
     }
+    currentFileId = fileId;
     if (stat.size === readOffset) {
       closeSync(fd);
       fileSucceeded();
@@ -428,15 +439,22 @@ export function createExternalEvents({
     commit(cursor, key = null) {
       if (spec.kind !== 'file' || !cursor || typeof cursor !== 'object') return false;
       const slot = key == null ? cursor.external : cursor.externals?.[key];
-      let offset = slot?.path === spec.path && Number.isInteger(slot.offset) ? slot.offset : 0;
+      const samePath = slot?.path === spec.path;
+      // After a truncation or replacement, start the new epoch from 0 instead
+      // of preserving the stale higher offset from the previous file content.
+      let offset = !resetPending && samePath && Number.isInteger(slot.offset) ? slot.offset : 0;
       while (order.length && order[0].settled) {
         const record = order.shift();
         if (record.endOffset > offset) offset = record.endOffset;
       }
-      const previous = slot?.path === spec.path ? slot.offset : null;
-      if (previous === offset) return false;
-      if (key == null) cursor.external = { path: spec.path, offset };
-      else (cursor.externals ??= {})[key] = { path: spec.path, offset };
+      const nextFileId = currentFileId ?? (samePath && typeof slot.fileId === 'string' ? slot.fileId : null);
+      const previousOffset = samePath ? slot.offset : null;
+      const previousFileId = samePath && typeof slot.fileId === 'string' ? slot.fileId : null;
+      resetPending = false;
+      if (previousOffset === offset && previousFileId === nextFileId) return false;
+      const record = nextFileId ? { path: spec.path, offset, fileId: nextFileId } : { path: spec.path, offset };
+      if (key == null) cursor.external = record;
+      else (cursor.externals ??= {})[key] = record;
       return true;
     },
 

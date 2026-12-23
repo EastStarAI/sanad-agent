@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -374,6 +374,195 @@ test('guard takes its cursor from the same config', () => {
     delete env[CLOCK_ENV];
     const result = runSupervisor(['guard', '--absent-sec', '0.2', '--interval-sec', '0.05'], env);
     assert.match(result.stdout, /GUARD {2}no watch for this coordinator/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('external owner comments do not reset the idle clock', async () => {
+  const fx = createFixture('delegate-watch-idle-external-');
+  let handle;
+  try {
+    const runDir = writeRun(fx.root, { tasks: {}, active: 0 });
+    const inbox = join(fx.root, 'inbox.log');
+    writeFileSync(inbox, '', 'utf8');
+    fx.writeConfig({
+      version: 'delegate-watch-config.v1',
+      run: runDir,
+      cursor: join(fx.root, 'coordinator.cursor'),
+      external: [`file:${inbox}`],
+      idleMin: 30,
+      work: 'echo "CARD 905 ready to start"',
+    });
+
+    handle = startSupervisor(['watch'], fx.env);
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 400));
+
+    fx.advance(10 * 60_000);
+    appendFileSync(inbox, 'op: #42 owner comment at 10m\n', 'utf8');
+    await waitFor(() => handle.out().includes('owner comment at 10m'), 'first owner comment');
+
+    fx.advance(10 * 60_000);
+    appendFileSync(inbox, 'op: #42 owner comment at 20m\n', 'utf8');
+    await waitFor(() => handle.out().includes('owner comment at 20m'), 'second owner comment');
+
+    // Only 11m since the last owner comment, but 31m since the last task event.
+    fx.advance(11 * 60_000);
+    await waitFor(
+      () => handle.out().includes('CARD 905 ready to start'),
+      () => `idle alert despite external comments (out: ${handle.out()} err: ${handle.err()})`,
+    );
+  } finally {
+    if (handle) await stop(handle);
+    fx.cleanup();
+  }
+});
+
+test('health, work, and after hook state survive a restart keyed to the hook command', async () => {
+  const fx = createFixture('delegate-watch-hook-persist-');
+  let handle;
+  try {
+    const runDir = writeRun(fx.root, { tasks: {}, active: 0 });
+    const cursorPath = join(fx.root, 'coordinator.cursor');
+    const callsFile = join(fx.root, 'health-calls.txt');
+    const healthCmd = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(
+      `const fs=require('fs'); fs.appendFileSync(${JSON.stringify(callsFile)},'c\\n');`
+      + ` console.log('health broken'); process.exit(1);`,
+    )}`;
+    const workCallsFile = join(fx.root, 'work-calls.txt');
+    const workAnswerFile = join(fx.root, 'work-answer.txt');
+    writeFileSync(workAnswerFile, 'CARD 900 ready', 'utf8');
+    const workCmd = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(
+      `const fs=require('fs'); fs.appendFileSync(${JSON.stringify(workCallsFile)},'w\\n');`
+      + ` process.stdout.write(fs.readFileSync(${JSON.stringify(workAnswerFile)},'utf8'));`,
+    )}`;
+    const afterCmd = `${JSON.stringify(process.execPath)} -e ${JSON.stringify("console.log('after boom'); process.exit(2);")}`;
+    const inbox = join(fx.root, 'inbox.log');
+    writeFileSync(inbox, 'op: #1 first event\n', 'utf8');
+
+    fx.writeConfig({
+      version: 'delegate-watch-config.v1',
+      run: runDir,
+      cursor: cursorPath,
+      external: [`file:${inbox}`],
+      idleMin: 30,
+      health: healthCmd,
+      work: workCmd,
+      after: afterCmd,
+    });
+
+    // Run 1: after fails once and prints; health fails 3 times and alerts; work prints once.
+    handle = startSupervisor(['watch'], fx.env);
+    await waitFor(() => handle.out().includes('!!! AFTER  after boom'), 'first after failure');
+    for (let call = 1; call <= 3; call += 1) {
+      fx.advance(61_000);
+      await waitFor(
+        () => existsSync(callsFile) && readFileSync(callsFile, 'utf8').trim().split('\n').length >= call,
+        `health call ${call}`,
+      );
+    }
+    await waitFor(() => handle.out().includes('HEALTH'), 'first health alert');
+    fx.advance(31 * 60_000);
+    await waitFor(() => handle.out().includes('CARD 900 ready'), 'first work alert');
+    // Wait until the cursor durably records the flushed hook states.
+    await waitFor(() => {
+      if (!existsSync(cursorPath)) return false;
+      const saved = JSON.parse(readFileSync(cursorPath, 'utf8'));
+      return saved.hooks?.health?.alerted === true
+        && saved.hooks?.work?.lastAnswer === 'CARD 900 ready'
+        && saved.hooks?.after?.lastFailure === 'after boom';
+    }, 'cursor persists hook states');
+    await stop(handle);
+    handle = null;
+
+    // Run 2: restart with identical hooks. None of HEALTH, WORK, or AFTER may repeat.
+    appendFileSync(inbox, 'op: #2 second event\n', 'utf8');
+    handle = startSupervisor(['watch'], fx.env);
+    await waitFor(() => handle.out().includes('op: #2 second event'), 'second event after restart');
+    const prevHealthCalls = readFileSync(callsFile, 'utf8').trim().split('\n').length;
+    const prevWorkCalls = readFileSync(workCallsFile, 'utf8').trim().split('\n').length;
+    fx.advance(31 * 60_000);
+    await waitFor(
+      () => readFileSync(callsFile, 'utf8').trim().split('\n').length > prevHealthCalls
+        && readFileSync(workCallsFile, 'utf8').trim().split('\n').length > prevWorkCalls,
+      'health and work ran again after restart',
+    );
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
+    assert.doesNotMatch(handle.out(), /!!! AFTER/, 'unchanged after failure does not repeat across restart');
+    assert.doesNotMatch(handle.out(), /HEALTH/, 'already-shown health alert does not repeat across restart');
+    assert.doesNotMatch(handle.out(), /CARD 900 ready/, 'unchanged work answer does not repeat across restart');
+    await stop(handle);
+    handle = null;
+
+    // Run 3: different hook commands ignore the old command's persisted state.
+    const healthCalls2 = join(fx.root, 'health-calls-2.txt');
+    fx.writeConfig({
+      version: 'delegate-watch-config.v1',
+      run: runDir,
+      cursor: cursorPath,
+      external: [`file:${inbox}`],
+      idleMin: 30,
+      health: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(
+        `require('fs').appendFileSync(${JSON.stringify(healthCalls2)},'c\\n'); console.log('new health broken'); process.exit(1);`,
+      )}`,
+      work: `${JSON.stringify(process.execPath)} -e ${JSON.stringify("process.stdout.write('CARD 900 ready')")}`,
+      after: `${JSON.stringify(process.execPath)} -e ${JSON.stringify("console.log('after boom'); process.exit(3);")}`,
+    });
+    appendFileSync(inbox, 'op: #3 third event\n', 'utf8');
+    handle = startSupervisor(['watch'], fx.env);
+    await waitFor(() => handle.out().includes('!!! AFTER  after boom'), 'changed after command reports failure again');
+    for (let call = 1; call <= 3; call += 1) {
+      fx.advance(61_000);
+      await waitFor(
+        () => existsSync(healthCalls2) && readFileSync(healthCalls2, 'utf8').trim().split('\n').length >= call,
+        `changed health call ${call}`,
+      );
+    }
+    await waitFor(() => handle.out().includes('HEALTH'), 'changed health command alerts after 3 failures');
+    fx.advance(31 * 60_000);
+    await waitFor(() => handle.out().includes('CARD 900 ready'), 'changed work command prints its answer');
+    await stop(handle);
+    handle = null;
+  } finally {
+    if (handle) await stop(handle);
+    fx.cleanup();
+  }
+});
+
+test('missing-report fallback names REVIEW.md, and unknown/malformed watch config fail clearly in watch and guard', () => {
+  const fx = createFixture('delegate-watch-config-errors-');
+  try {
+    const outDir = join(fx.root, 'no-report-task');
+    mkdirSync(outDir, { recursive: true });
+    const runDir = writeRun(fx.root, {
+      tasks: { 'no-report': { id: 'no-report', status: 'completed', briefPath: join(outDir, 'brief.md') } },
+      events: [transition(fx.root, 1, 'no-report', 'running', 'completed')],
+      specTasks: [{ id: 'no-report', args: ['run', '--brief-file', join(outDir, 'brief.md'), '--out-dir', outDir] }],
+    });
+    fx.writeConfig({ version: 'delegate-watch-config.v1', run: runDir, cursor: join(runDir, 'coordinator.cursor') });
+    const noReport = runSupervisor(['watch', '--once', '--linger-sec', '1'], fx.env);
+    assert.match(noReport.stdout, /REPORT {2}none in .*\(review\.md, REPORT\.md, REVIEW\.md or finalMessage\)/);
+
+    const env = { ...fx.env };
+    delete env[CLOCK_ENV];
+
+    // Unknown key.
+    fx.writeConfig({ version: 'delegate-watch-config.v1', cursor: join(fx.root, 'c.json'), bogusKey: true });
+    const watchUnknown = runSupervisor(['watch', '--once'], env, { allowFail: true });
+    assert.notEqual(watchUnknown.status, 0);
+    assert.match(watchUnknown.stderr, /unknown.*bogusKey/i);
+    const guardUnknown = runSupervisor(['guard'], env, { allowFail: true });
+    assert.notEqual(guardUnknown.status, 0);
+    assert.match(guardUnknown.stderr, /unknown.*bogusKey/i);
+
+    // Malformed JSON.
+    writeFileSync(join(fx.configDir, 'watch.json'), '{not-json', 'utf8');
+    const watchBad = runSupervisor(['watch', '--once'], env, { allowFail: true });
+    assert.notEqual(watchBad.status, 0);
+    assert.match(watchBad.stderr, /cannot read watch config/i);
+    const guardBad = runSupervisor(['guard'], env, { allowFail: true });
+    assert.notEqual(guardBad.status, 0);
+    assert.match(guardBad.stderr, /cannot read watch config/i);
   } finally {
     fx.cleanup();
   }

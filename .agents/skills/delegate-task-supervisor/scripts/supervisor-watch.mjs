@@ -53,7 +53,7 @@ const QUIET_MINUTE_MS = 60_000;
 const HEALTH_FAILURE_THRESHOLD = 3;
 const HOOK_TIMEOUT_MS = 120_000;
 const HOOK_OUTPUT_LIMIT = 8 * 1024;
-const REPORT_NAMES = ['review.md', 'REPORT.md', 'finalMessage'];
+const REPORT_NAMES = ['review.md', 'REPORT.md', 'REVIEW.md', 'finalMessage'];
 const BLOCKING_LINE = /^\s*(?:[-*]\s*)?(?:blocks?\s+the\s+merge|merge\s+blocker|blocking\b|blocked\b|not\s+ready)\b/i;
 
 function taskOutputDir(runDir, task) {
@@ -95,7 +95,7 @@ function taskReportDetails(runDir, task) {
   const details = [];
   if (verdict) details.push(`VERDICT  ${verdict.slice(0, 400)}`);
   if (blocking.length) details.push('BLOCKS THE MERGE', ...blocking);
-  details.push(report.path ? `REPORT  ${report.path}` : `REPORT  none in ${report.dir} (review.md, REPORT.md or finalMessage)`);
+  details.push(report.path ? `REPORT  ${report.path}` : `REPORT  none in ${report.dir} (review.md, REPORT.md, REVIEW.md or finalMessage)`);
   return { verdict, blocking, reportPath: report.path, details };
 }
 
@@ -613,16 +613,20 @@ export async function watchCommand(options) {
     if (externalSpecs.length === 1) return null;
     return spec.kind === 'file' ? spec.path : `command-${index}`;
   });
-  const externalOffset = (key, path) => {
+  const externalSlot = (key, path) => {
     const slot = key == null ? cursor.external : cursor.externals?.[key];
-    return slot?.path === path && Number.isInteger(slot.offset) ? slot.offset : 0;
+    return slot?.path === path ? slot : null;
   };
-  const externalHandles = externalSpecs.map((spec, index) => createExternalEvents({
-    spec,
-    runningCardsPath: settings.runningCards ? resolve(settings.runningCards) : null,
-    startOffset: spec.kind === 'file' ? externalOffset(externalKeys[index], spec.path) : 0,
-    announce,
-  }));
+  const externalHandles = externalSpecs.map((spec, index) => {
+    const slot = spec.kind === 'file' ? externalSlot(externalKeys[index], spec.path) : null;
+    return createExternalEvents({
+      spec,
+      runningCardsPath: settings.runningCards ? resolve(settings.runningCards) : null,
+      startOffset: slot && Number.isInteger(slot.offset) ? slot.offset : 0,
+      startFileId: typeof slot?.fileId === 'string' ? slot.fileId : null,
+      announce,
+    });
+  });
 
   const pendingCursor = new Map();
   const pendingReminderIds = new Set();
@@ -648,9 +652,25 @@ export async function watchCommand(options) {
   })();
   let lastHealthAt = lastActivityAt;
   let lastWorkAt = lastActivityAt;
-  let healthFailures = 0;
-  let lastWorkAnswer = null;
-  let lastAfterFailure = null;
+  const savedHookState = (name, command) => {
+    if (!command) return null;
+    const entry = cursor.hooks?.[name];
+    return entry && typeof entry === 'object' && entry.command === command ? entry : null;
+  };
+  const persistHookState = (name, state) => {
+    cursor.hooks ??= {};
+    cursor.hooks[name] = state;
+    saveCursor(cursorPath, cursor);
+  };
+  const initialHealth = savedHookState('health', hooks.health);
+  const initialWork = savedHookState('work', hooks.work);
+  const initialAfter = savedHookState('after', hooks.after);
+  let healthFailures = Number.isInteger(initialHealth?.failures) && initialHealth.failures >= 0 ? initialHealth.failures : 0;
+  let healthAlerted = initialHealth?.alerted === true;
+  let lastWorkAnswer = typeof initialWork?.lastAnswer === 'string' ? initialWork.lastAnswer : null;
+  let lastAfterFailure = typeof initialAfter?.lastFailure === 'string' ? initialAfter.lastFailure : null;
+  const workAnswerByEntry = new WeakMap();
+  let pendingHookState = {};
   const hookQueue = [];
 
   const runHook = (command) => {
@@ -684,15 +704,29 @@ export async function watchCommand(options) {
 
   // The after hook is a side effect of a batch, not one of its events: its
   // output trails the closing line, and an unchanged failure is not repeated.
-  const runAfterHook = () => {
+  const runAfterHook = async () => {
     if (!hooks.after) return;
     const result = runHook(hooks.after);
     const text = result.output.trim();
-    if (!text) return;
+    if (!text) {
+      if (result.ok && lastAfterFailure !== null) {
+        lastAfterFailure = null;
+        persistHookState('after', { command: hooks.after, lastFailure: null });
+      }
+      return;
+    }
     if (!result.ok && text === lastAfterFailure) return;
-    lastAfterFailure = result.ok ? null : text;
+    const nextFailure = result.ok ? null : text;
     const label = result.ok ? 'AFTER' : '!!! AFTER';
-    process.stdout.write(`${label}  ${text.split(/\r?\n/).join('\n  ')}\n`);
+    await new Promise((resolvePromise) => {
+      process.stdout.write(`${label}  ${text.split(/\r?\n/).join('\n  ')}\n`, (err) => {
+        if (!err && nextFailure !== lastAfterFailure) {
+          lastAfterFailure = nextFailure;
+          persistHookState('after', { command: hooks.after, lastFailure: nextFailure });
+        }
+        resolvePromise();
+      });
+    });
   };
 
   const runTimedHooks = () => {
@@ -701,10 +735,15 @@ export async function watchCommand(options) {
       lastHealthAt = now;
       const result = runHook(hooks.health);
       if (result.ok) {
-        healthFailures = 0;
+        if (healthFailures !== 0 || healthAlerted) {
+          healthFailures = 0;
+          healthAlerted = false;
+          persistHookState('health', { command: hooks.health, failures: 0, alerted: false });
+        }
       } else {
         healthFailures += 1;
-        if (healthFailures === HEALTH_FAILURE_THRESHOLD) {
+        if (healthFailures >= HEALTH_FAILURE_THRESHOLD && !healthAlerted) {
+          healthAlerted = true;
           hookQueue.push(hookEntry({
             kind: 'health_failed',
             id: 'health',
@@ -713,6 +752,8 @@ export async function watchCommand(options) {
             emphasize: true,
           }));
           announce();
+        } else if (!healthAlerted) {
+          persistHookState('health', { command: hooks.health, failures: healthFailures, alerted: false });
         }
       }
     }
@@ -723,8 +764,12 @@ export async function watchCommand(options) {
       if (answer !== lastWorkAnswer) {
         lastWorkAnswer = answer;
         if (answer) {
-          hookQueue.push(hookEntry({ kind: 'idle_work', id: 'work', label: 'WORK', text: answer }));
+          const entry = hookEntry({ kind: 'idle_work', id: 'work', label: 'WORK', text: answer });
+          workAnswerByEntry.set(entry, answer);
+          hookQueue.push(entry);
           announce();
+        } else {
+          persistHookState('work', { command: hooks.work, lastAnswer: '' });
         }
       }
     }
@@ -760,6 +805,12 @@ export async function watchCommand(options) {
     externalHandles.forEach((handle, index) => {
       if (handle.commit(cursor, externalKeys[index])) changed = true;
     });
+    for (const [name, state] of Object.entries(pendingHookState)) {
+      cursor.hooks ??= {};
+      cursor.hooks[name] = state;
+      changed = true;
+    }
+    pendingHookState = {};
     if (changed) saveCursor(cursorPath, cursor);
     if (pendingReminderIds.size > 0) {
       const ids = [...pendingReminderIds];
@@ -797,6 +848,11 @@ export async function watchCommand(options) {
         writeFailed = true;
       } else if (entry.kind === 'reminder_due' && entry.reminderId) {
         pendingReminderIds.add(entry.reminderId);
+      } else if (entry.kind === 'health_failed' && hooks.health) {
+        pendingHookState.health = { command: hooks.health, failures: healthFailures, alerted: true };
+      } else if (entry.kind === 'idle_work' && hooks.work && workAnswerByEntry.has(entry)) {
+        pendingHookState.work = { command: hooks.work, lastAnswer: workAnswerByEntry.get(entry) };
+        workAnswerByEntry.delete(entry);
       }
       inFlight -= 1;
       if (inFlight === 0) {
@@ -871,7 +927,6 @@ export async function watchCommand(options) {
         localActions: actionableLocal.length + dueReminders.length,
       }).flush;
       const level3 = flush ? externalHandles.flatMap((handle) => handle.flushAll()) : [];
-      if (level1.length || level3.length) lastActivityAt = Math.max(lastActivityAt, clockNowMs());
       // D49 order inside one cycle: source notices, level 1 (local work and due
       // reminders first, then external events touching running cards), level 2,
       // the batched level 3.
@@ -908,7 +963,7 @@ export async function watchCommand(options) {
     if (batch.length > 0 && grouped) {
       process.stdout.write(`${formatNowLine({ runDirs, manifests, options, cache: summaryCache })}\n`);
     }
-    if (batch.length > 0) runAfterHook();
+    if (batch.length > 0) await runAfterHook();
     return batch.length;
   };
 

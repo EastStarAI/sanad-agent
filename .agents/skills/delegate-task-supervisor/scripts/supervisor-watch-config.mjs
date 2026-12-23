@@ -22,6 +22,7 @@ export const DEFAULT_IDLE_MIN = 30;
 const CONFIG_NAME = 'watch.json';
 const OWNER_DIR = 'delegate-task-supervisor';
 const HOOK_KEYS = ['health', 'after', 'work'];
+const KNOWN_KEYS = new Set(['version', 'run', 'cursor', 'external', 'runningCards', 'idleMin', ...HOOK_KEYS]);
 
 export function watchConfigPath({ configDir = configRoot() } = {}) {
   return join(configDir, OWNER_DIR, CONFIG_NAME);
@@ -76,6 +77,9 @@ function readConfigFile(path) {
   }
   if (value?.version !== WATCH_CONFIG_VERSION) {
     throw new Error(`unsupported watch config at ${path}: expected version ${WATCH_CONFIG_VERSION}`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!KNOWN_KEYS.has(key)) throw new Error(`unknown watch config key "${key}" in ${path}`);
   }
   const config = { runs: [], external: [], runningCards: null, cursor: null, idleMin: null, hooks: {} };
   if (value.run != null) config.runs = pathList(value.run, 'watch config run');
@@ -154,8 +158,8 @@ export function guardCursor({ configDir = configRoot(), options = {} } = {}) {
   let config;
   try {
     config = readWatchConfig({ configDir });
-  } catch {
-    return null;
+  } catch (error) {
+    fail(error.message);
   }
   if (config.cursor) return config.cursor;
   const run = config.runs[0] ?? (config.loaded ? seatRunDir({ configDir }) : null);
