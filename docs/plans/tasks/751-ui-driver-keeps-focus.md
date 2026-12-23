@@ -69,9 +69,9 @@ background driver run gives the front back to the application that had it.
 - [x] Unit-test the helpers and the restore decision with injected commands.
 
 ### G4 — Hot restart keeps the window in place
-- [ ] Suppress the Client's startup show/focus in driver builds on macOS so a
+- [x] Suppress the Client's startup show/focus in driver builds on macOS so a
   hot restart cannot raise the window.
-- [ ] Test the decision function.
+- [x] Test the decision function.
 
 ### G5 — Documentation
 - [ ] Update `.agents/skills/sanad-tester/references/interactive-ui-testing.md`,

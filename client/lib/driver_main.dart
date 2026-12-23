@@ -14,6 +14,7 @@ import 'package:sanad_client/driver/inspect_ui_extension.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
 import 'package:sanad_client/driver/key_press_extension.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
+import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 
 /// Registers the authentication challenge retrieval service extension (`ext.sanad_client.auth_url`).
 void registerAuthUrlExtension() {
@@ -68,6 +69,8 @@ class DriverWidgetsBinding extends WidgetsFlutterBinding {
 
 void main() {
   DriverWidgetsBinding();
+  // A hot restart re-runs startup; the driver must never raise the window.
+  WindowManagerService.activateWindowAtStartup = false;
 
   // Enable integration testing with the Flutter Driver extension.
   enableFlutterDriverExtension(enableTextEntryEmulation: false);
