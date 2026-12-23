@@ -188,7 +188,9 @@ class McpServerFormFields extends StatelessWidget {
           .map(
             (value) => DropdownMenuItem(
               value: value,
-              child: Text(AppLocalizations.of(context)!.mcpTransportLabel(value)),
+                  child: Text(
+                    AppLocalizations.of(context)!.mcpTransportLabel(value),
+                  ),
             ),
           )
           .toList(growable: false),
@@ -206,6 +208,7 @@ class McpServerFormFields extends StatelessWidget {
     ),
     const SizedBox(height: 12),
     DropdownButtonFormField<McpAuthType>(
+          key: const Key('mcp_form_auth_type_dropdown'),
       initialValue: authType,
       decoration: InputDecoration(
         labelText: AppLocalizations.of(context)!.mcpAuthentication,
@@ -215,8 +218,11 @@ class McpServerFormFields extends StatelessWidget {
       items: McpAuthType.values
           .map(
             (value) => DropdownMenuItem(
+                  key: Key('mcp_form_auth_type_${value.name}'),
               value: value,
-              child: Text(AppLocalizations.of(context)!.mcpAuthTypeLabel(value)),
+                  child: Text(
+                    AppLocalizations.of(context)!.mcpAuthTypeLabel(value),
+                  ),
             ),
           )
           .toList(),
@@ -249,6 +255,7 @@ class McpServerFormFields extends StatelessWidget {
         context,
         oauthClientId,
         AppLocalizations.of(context)!.mcpOAuthClientId,
+            key: const Key('mcp_form_oauth_client_id_input'),
         hint: AppLocalizations.of(context)!.mcpClientIdHint,
         prefixIcon: const Icon(Icons.badge_outlined),
       ),
@@ -263,6 +270,7 @@ class McpServerFormFields extends StatelessWidget {
         context,
         oauthClientSecret,
         AppLocalizations.of(context)!.mcpReplaceClientSecret,
+            key: const Key('mcp_form_oauth_client_secret_input'),
         hint: AppLocalizations.of(context)!.mcpEnterClientSecret,
         prefixIcon: const Icon(Icons.vpn_key_outlined),
         obscure: obscureOAuthSecret,
@@ -419,7 +427,10 @@ class McpServerFormFields extends StatelessWidget {
                         ? AppLocalizations.of(context)!.mcpConfiguredEnterReplacement
                         : AppLocalizations.of(context)!.mcpValueLabel,
                     hint: AppLocalizations.of(context)!.mcpValueHint,
-                    prefixIcon: Icon(row.secret ? Icons.lock_outline : Icons.text_fields_outlined, size: 18),
+                    prefixIcon: Icon(
+                      row.secret ? Icons.lock_outline : Icons.text_fields_outlined,
+                      size: 18,
+                    ),
                     isDense: true,
                     obscure: row.secret,
                   ),
@@ -430,7 +441,9 @@ class McpServerFormFields extends StatelessWidget {
                       ? AppLocalizations.of(context)!.mcpSecretValue
                       : AppLocalizations.of(context)!.mcpVisibleValue,
                   onPressed: () => onRowSecretToggled(row),
-                  icon: Icon(row.secret ? Icons.lock_outline : Icons.lock_open_outlined),
+                  icon: Icon(
+                    row.secret ? Icons.lock_outline : Icons.lock_open_outlined,
+                  ),
                 ),
                 IconButton(
                   tooltip: AppLocalizations.of(context)!.mcpRemoveRow,
@@ -453,16 +466,27 @@ class McpServerFormFields extends StatelessWidget {
       )
       .toList(growable: false);
 
-  Widget _configuredSecret(BuildContext context, String label, {required VoidCallback onRemove}) => Container(
+  Widget _configuredSecret(
+    BuildContext context,
+    String label, {
+    required VoidCallback onRemove,
+  }) =>
+      Container(
     margin: const EdgeInsets.only(bottom: 12),
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.25)),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.25),
+          ),
       color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.25),
     ),
     child: ListTile(
       dense: true,
-      leading: const Icon(Icons.check_circle_outline, color: Colors.green, size: 20),
+          leading: const Icon(
+            Icons.check_circle_outline,
+            color: Colors.green,
+            size: 20,
+          ),
       title: Text(
         AppLocalizations.of(context)!.mcpSecretConfigured(label),
         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
@@ -526,8 +550,12 @@ class McpServerFormFields extends StatelessWidget {
 
 /// Mutable row state for one key/value pair of an MCP server draft.
 class McpKeyValueRowState {
-  McpKeyValueRowState({String key = '', String value = '', this.secret = false, this.configured = false})
-    : key = TextEditingController(text: key),
+  McpKeyValueRowState({
+    String key = '',
+    String value = '',
+    this.secret = false,
+    this.configured = false,
+  })  : key = TextEditingController(text: key),
       value = TextEditingController(text: value);
 
   final TextEditingController key;

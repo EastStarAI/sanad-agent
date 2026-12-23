@@ -96,6 +96,34 @@ void main() {
     expect(find.text('Add variable'), findsOneWidget);
   });
 
+  testWidgets(
+    'the auth-type list and the form actions are keyed for the driver',
+    (tester) async {
+      await pumpForm(tester);
+
+      expect(
+        find.byKey(const Key('mcp_form_auth_type_dropdown')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('mcp_form_back_btn')), findsOneWidget);
+      expect(find.byKey(const Key('mcp_form_cancel_btn')), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(const Key('mcp_form_auth_type_dropdown')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('mcp_form_auth_type_dropdown')));
+      await tester.pumpAndSettle();
+      for (final type in McpAuthType.values) {
+        expect(
+          find.byKey(Key('mcp_form_auth_type_${type.name}')),
+          findsWidgets,
+          reason: 'the ${type.name} row must be reachable by key, not coordinates',
+        );
+      }
+    },
+  );
+
   testWidgets('edit projects configured secrets without exposing values', (
     tester,
   ) async {
@@ -383,10 +411,16 @@ void main() {
       commandClient.beforeRefusal = retry.future;
       await tester.tap(testButton);
       await tester.pump();
-      expect(find.text(l10n.connectorsErrorAuthorizationUnavailable), findsNothing);
+      expect(
+        find.text(l10n.connectorsErrorAuthorizationUnavailable),
+        findsNothing,
+      );
       retry.complete();
       await tester.pumpAndSettle();
-      expect(find.text(l10n.connectorsErrorAuthorizationUnavailable), findsOneWidget);
+      expect(
+        find.text(l10n.connectorsErrorAuthorizationUnavailable),
+        findsOneWidget,
+      );
       commandClient.beforeRefusal = null;
       await tester.pumpWidget(const SizedBox());
     }
@@ -422,7 +456,9 @@ void main() {
 
       expect(find.text(l10n.mcpServerTimedOut), findsOneWidget);
       expect(
-        find.text(l10n.mcpInspectionAuthentication(l10n.mcpAuthStateNotRequired)),
+        find.text(
+          l10n.mcpInspectionAuthentication(l10n.mcpAuthStateNotRequired),
+        ),
         findsOneWidget,
       );
       expect(
@@ -444,9 +480,9 @@ void main() {
     }
   });
 
-  testWidgets('argument rows and required fields show ARB copy in both languages', (
-    tester,
-  ) async {
+  testWidgets(
+    'argument rows and required fields show ARB copy in both languages',
+    (tester) async {
     for (final locale in const [Locale('en'), Locale('ar')]) {
       final l10n = await AppLocalizations.delegate.load(locale);
       await pumpForm(tester, locale: locale);
@@ -466,11 +502,15 @@ void main() {
         findsOneWidget,
         reason: 'the first argument row is labelled from the ARB files for $locale',
       );
-      expect(find.text('Argument 1'), locale.languageCode == 'en' ? findsOneWidget : findsNothing);
+        expect(
+          find.text('Argument 1'),
+          locale.languageCode == 'en' ? findsOneWidget : findsNothing,
+        );
 
       await tester.pumpWidget(const SizedBox());
     }
-  });
+    },
+  );
 }
 
 /// Answers a successful test and records the save the form sends.

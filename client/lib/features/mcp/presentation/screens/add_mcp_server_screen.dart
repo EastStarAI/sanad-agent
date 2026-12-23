@@ -107,25 +107,45 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
     _oauthClientId.text = config.oauthClientId ?? '';
     _disabledTools = config.disabledTools.toSet();
     _acceptedRisks = true;
-    _args.addAll(config.args.map((value) => TextEditingController(text: value)));
+    _args.addAll(
+      config.args.map((value) => TextEditingController(text: value)),
+    );
     if (_args.isEmpty) _args.add(TextEditingController());
-    _env.addAll(config.env.entries.map((entry) => McpKeyValueRowState(key: entry.key, value: entry.value)));
     _env.addAll(
-      config.secretEnvConfigured.map((key) => McpKeyValueRowState(key: key, secret: true, configured: true)),
+      config.env.entries.map(
+        (entry) => McpKeyValueRowState(key: entry.key, value: entry.value),
+      ),
+    );
+    _env.addAll(
+      config.secretEnvConfigured.map(
+        (key) => McpKeyValueRowState(key: key, secret: true, configured: true),
+      ),
     );
     if (_env.isEmpty) _env.add(McpKeyValueRowState());
     _headers.addAll(
-      config.headers.entries.map((entry) => McpKeyValueRowState(key: entry.key, value: entry.value)),
+      config.headers.entries.map(
+        (entry) => McpKeyValueRowState(key: entry.key, value: entry.value),
+      ),
     );
     _headers.addAll(
-      config.secretHeadersConfigured.map((key) => McpKeyValueRowState(key: key, secret: true, configured: true)),
+      config.secretHeadersConfigured.map(
+        (key) => McpKeyValueRowState(key: key, secret: true, configured: true),
+      ),
     );
     if (_headers.isEmpty) _headers.add(McpKeyValueRowState());
   }
 
   @override
   void dispose() {
-    for (final controller in [_name, _description, _url, _command, _bearer, _oauthClientId, _oauthClientSecret]) {
+    for (final controller in [
+      _name,
+      _description,
+      _url,
+      _command,
+      _bearer,
+      _oauthClientId,
+      _oauthClientSecret,
+    ]) {
       controller.clear();
       controller.dispose();
     }
@@ -359,11 +379,17 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
   Future<void> _save() async {
     if (!_validate()) return;
     if (_inspection?.success != true) {
-      ToastUtils.showError(context, AppLocalizations.of(context)!.mcpTestSuccessNote);
+      ToastUtils.showError(
+        context,
+        AppLocalizations.of(context)!.mcpTestSuccessNote,
+      );
       return;
     }
     if (!_acceptedRisks) {
-      ToastUtils.showError(context, AppLocalizations.of(context)!.mcpRiskAckSave);
+      ToastUtils.showError(
+        context,
+        AppLocalizations.of(context)!.mcpRiskAckSave,
+      );
       return;
     }
     setState(() => _isSaving = true);
@@ -401,7 +427,10 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
         _authType == McpAuthType.bearer &&
         _bearer.text.isEmpty &&
         widget.initialConfig?.bearerConfigured != true) {
-      ToastUtils.showError(context, AppLocalizations.of(context)!.mcpBearerTokenRequired);
+      ToastUtils.showError(
+        context,
+        AppLocalizations.of(context)!.mcpBearerTokenRequired,
+      );
       return false;
     }
     return true;
@@ -450,24 +479,31 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                         border: OutlineInputBorder(),
                       ),
                       items: preview!.servers
-                          .map((entry) => DropdownMenuItem(value: entry, child: Text(entry.name)))
+                          .map(
+                            (entry) => DropdownMenuItem(
+                              value: entry,
+                              child: Text(entry.name),
+                            ),
+                          )
                           .toList(growable: false),
                       onChanged: (value) => setDialogState(() => selected = value),
                     ),
                     for (final warning in preview!.warnings)
                       Text(
-                        AppLocalizations.of(
-                          context,
-                        )!.mcpImportWarning(warning),
+                        AppLocalizations.of(context)!.mcpImportWarning(warning),
                       ),
                     for (final field in preview!.unsupportedFields)
                       Text(
-                        AppLocalizations.of(
-                          context,
-                        )!.mcpImportUnsupported(field),
+                        AppLocalizations.of(context)!.mcpImportUnsupported(field),
                       ),
                   ],
-                  if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  if (error != null)
+                    Text(
+                      error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -533,11 +569,21 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
     _serverType = config.transport == McpTransportType.stdio ? McpServerFormType.stdio : McpServerFormType.remote;
     _transport = config.transport;
     _authType = config.authType;
-    _args.addAll(config.args.map((value) => TextEditingController(text: value)));
+    _args.addAll(
+      config.args.map((value) => TextEditingController(text: value)),
+    );
     if (_args.isEmpty) _args.add(TextEditingController());
-    _env.addAll(config.env.entries.map((entry) => McpKeyValueRowState(key: entry.key, value: entry.value)));
+    _env.addAll(
+      config.env.entries.map(
+        (entry) => McpKeyValueRowState(key: entry.key, value: entry.value),
+      ),
+    );
     if (_env.isEmpty) _env.add(McpKeyValueRowState());
-    _headers.addAll(config.headers.entries.map((entry) => McpKeyValueRowState(key: entry.key, value: entry.value)));
+    _headers.addAll(
+      config.headers.entries.map(
+        (entry) => McpKeyValueRowState(key: entry.key, value: entry.value),
+      ),
+    );
     if (_headers.isEmpty) _headers.add(McpKeyValueRowState());
     _inspection = null;
   }
@@ -547,7 +593,9 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
     if (text == null || text.isEmpty) return;
     final parsed = RegExp(r'''(?:[^\s"']+|"[^"]*"|'[^']*')+''')
         .allMatches(text)
-        .map((match) => match.group(0)!.replaceAll(RegExp(r'''^["']|["']$'''), ''))
+        .map(
+          (match) => match.group(0)!.replaceAll(RegExp(r'''^["']|["']$'''), ''),
+        )
         .toList(growable: false);
     setState(() {
       for (final controller in _args) {
@@ -581,6 +629,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                 child: Row(
                   children: [
                     IconButton(
+                      key: const Key('mcp_form_back_btn'),
                       icon: const Icon(Icons.arrow_back_rounded),
                       tooltip: AppLocalizations.of(context)!.mcpBack,
                       onPressed: () {
@@ -593,8 +642,12 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      _isEditing ? AppLocalizations.of(context)!.mcpEditServer : AppLocalizations.of(context)!.mcpAddServer,
-                      style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                      _isEditing
+                          ? AppLocalizations.of(context)!.mcpEditServer
+                          : AppLocalizations.of(context)!.mcpAddServer,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const Spacer(),
                     TextButton.icon(
@@ -736,7 +789,9 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           children: [
             Text(
               AppLocalizations.of(context)!.mcpInspectionTools,
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
             ),
             FilledButton.icon(
               key: const Key('mcp_form_test_btn'),
@@ -744,7 +799,10 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
               icon: _isTesting
                   ? const SizedBox.square(
                       dimension: 16,
-                      child: AppProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: AppProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
                     )
                   : const Icon(Icons.wifi_find, size: 18),
               label: Text(
@@ -755,8 +813,13 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                     : AppLocalizations.of(context)!.mcpTestConnection,
               ),
               style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
             ),
           ],
@@ -766,9 +829,13 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           ListTile(
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8),
-              side: BorderSide(color: theme.colorScheme.outline.withValues(alpha: 0.2)),
+              side: BorderSide(
+                color: theme.colorScheme.outline.withValues(alpha: 0.2),
+              ),
             ),
-            tileColor: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+            tileColor: theme.colorScheme.surfaceContainerHighest.withValues(
+              alpha: 0.3,
+            ),
             leading: const Icon(Icons.key_outlined),
             title: Text(
               AppLocalizations.of(context)!.mcpOAuthStatus(
@@ -778,9 +845,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
             subtitle: _oauthFlow!.errorCode == null && _oauthFlow!.error == null
                 ? null
                 : Text(
-                    AppLocalizations.of(context)!.authorizationFailureMessage(
-                      _oauthFlow!.errorCode,
-                    ),
+                    AppLocalizations.of(context)!.authorizationFailureMessage(_oauthFlow!.errorCode),
                   ),
             trailing: _oauthFlow!.isTerminal
                 ? null
@@ -826,7 +891,9 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
     final appearance = context.watch<AppearanceCubit?>()?.state;
     final isCustomBg = appearance != null && appearance.backgroundOption != AppBackgroundOption.defaultTheme;
     final barColor = isCustomBg
-        ? (theme.cardTheme.color ?? theme.colorScheme.surface).withValues(alpha: 0.60)
+        ? (theme.cardTheme.color ?? theme.colorScheme.surface).withValues(
+            alpha: 0.60,
+          )
         : theme.colorScheme.surface;
     final l10n = AppLocalizations.of(context)!;
     // Why Save changes would do nothing, stated where the button is. Editing an
@@ -863,6 +930,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
             TextButton(
+                key: const Key('mcp_form_cancel_btn'),
               onPressed: _isSaving ? null : () => Navigator.pop(context),
               child: Text(AppLocalizations.of(context)!.cancel),
             ),
@@ -871,8 +939,13 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
               key: const Key('mcp_form_save_btn'),
               onPressed: _isSaving ? null : _save,
               style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
               ),
               child: Text(
                 _isSaving
