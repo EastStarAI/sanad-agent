@@ -32,6 +32,8 @@ import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.d
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:test/test.dart';
 
+import '../support/isolated_sanad_test_home.dart';
+
 import 'interfaces_test.mocks.dart';
 
 /// Lightweight fake platform that records every delivered response. Avoids
@@ -79,6 +81,7 @@ class _FakePlatform implements BasePlatform {
 }
 
 void main() {
+  useIsolatedSanadTestHome();
   late GatewayManager gatewayManager;
   late MockAgentRunner mockAgentRunner;
   late MockSessionManager mockSessionManager;

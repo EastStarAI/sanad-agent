@@ -229,6 +229,9 @@ class SchedulesClient {
         payload: payload,
       );
     } on DeviceCommandException catch (error) {
+      if (error.code == 'timeout') {
+        throw ScheduleException(ScheduleErrorCode.deviceUnavailable, scheduleId: scheduleId);
+      }
       final code = ScheduleErrorCode.fromWireCode(error.code);
       throw ScheduleException(
         code,

@@ -175,7 +175,8 @@ The runtime resolves the LLM adapter from a `RouteSignature` keyed by
 
 Every live session turn has an internal monotonically increasing `generation`,
 one immutable `run_id`, and the exact durable `work_item_id` claimed for that
-turn. `SessionTurnExecutor.ActiveRun` is the ownership token: a turn callback
+turn. `ActiveRun` (`active_run.dart`, re-exported by `session_turn_executor.dart`)
+is the ownership token: a turn callback
 may broadcast output or mutate queue, durable execution, recovery, or busy
 state only while that exact object is still the current non-invalidated owner
 and its generation matches the session's latest generation. Looking up the
@@ -744,7 +745,7 @@ The four largest daemon files were split into focused units with single ownershi
 
 #### Sanad Protocol Bridge (`agent/lib/interfaces/platforms/sanad_gateway/`)
 
-`sanad_protocol_bridge.dart` (973 lines after the SRP Tier 2 split, status-command addition, and Plan 622 refusal extraction, was 1,325) is a **dispatcher and translator only**. `handleCommand` first applies `buildSteerAttachmentRefusal` from `protocol/steer_attachment_refusal.dart` for an explicit attachment-bearing `steer`, `session.steer`, or `think` + `mode: steer` (using `CanonicalToAgent.isAttachmentBearingSteer` and `SessionCommandOutcomePublisher.steerRefusalPayload`) before routing to `CanonicalCommandTranslator`; `CanonicalToAgent.translate` keeps returning `null` as the fail-closed guard. Domain command logic lives in focused handlers under `handlers/`:
+`sanad_protocol_bridge.dart` (995 lines after the SRP Tier 2 split, status-command addition, Plan 622 refusal extraction, and capability/tool-group routing, was 1,325) is a **dispatcher and translator only**. `handleCommand` first applies `buildSteerAttachmentRefusal` from `protocol/steer_attachment_refusal.dart` for an explicit attachment-bearing `steer`, `session.steer`, or `think` + `mode: steer` (using `CanonicalToAgent.isAttachmentBearingSteer` and `SessionCommandOutcomePublisher.steerRefusalPayload`) before routing to `CanonicalCommandTranslator`; `CanonicalToAgent.translate` keeps returning `null` as the fail-closed guard. Domain command logic lives in focused handlers under `handlers/`:
 
 | Handler | Owns | Lines |
 |---|---|---|
@@ -755,6 +756,7 @@ The four largest daemon files were split into focused units with single ownershi
 | `WorkspaceCommandHandler` | workspace list/create/remove/tree, relocation, folder mutations, workspace security policy | ~541 |
 | `McpCommandHandler` | MCP configuration CRUD, import/export, Advanced JSON, OAuth, inspection; sole owner of the MCP confirmation-token salt | ~527 |
 | `CapabilityDiscoveryCommandHandler` | skills and slash-command discovery | ~59 |
+| `CapabilityCommandHandler` | routes the connector and tool-group capability commands to `McpCommandHandler` or `ToolGroupsCommandHandler`, resolving each family only for its own event so an unrelated command never constructs either | 41 |
 | `ComputerUseCommandHandler` | computer-use permission checks and the computer-use toggle | ~59 |
 | `SessionControlCommandHandler` | device-directed pending-steer cancel, queued-message delete, and the stop-recovery acknowledgment/claim pair | ~111 |
 | `SessionPendingSteerSendNowCommandHandler` | validates the closed `session.pending_steer_send_now` intent payload, maps unsupported/invalid rejections, and delegates to the runtime owner; the runtime publishes the authoritative result | 94 |

@@ -9,6 +9,7 @@ import 'package:sanad_dev/src/infrastructure/secure_runtime_file.dart';
 import 'package:test/test.dart';
 
 import '../support/test_runner_fixture.dart';
+import '../support/test_runner_probe_observations.dart';
 
 void main() {
   group('shared test runner argument parsing and package resolution', () {
@@ -294,5 +295,70 @@ void main() {
       expect(await probe({999: environ}), isFalse);
       expect(await probe({46: utf8.encode('PATH=/bin\u0000')}), isFalse);
     });
+
+    test(
+      'gives unset SANAD_HOME an unprepared TMPDIR path, cleans it, and preserves caller override',
+      () async {
+        final repo = fixture.workspace.path;
+        final agentDir = p.join(repo, 'agent');
+        await runRunnerProbeGit(repo, ['init']);
+        await runRunnerProbeGit(repo, ['config', 'user.name', 'Test']);
+        await runRunnerProbeGit(repo, ['config', 'user.email', 'test@example.com']);
+        await runRunnerProbeGit(repo, ['add', '.']);
+        await runRunnerProbeGit(repo, ['commit', '-m', 'base']);
+        final tmpDir = Directory(p.join(fixture.root.path, 'runner-tmp'))
+          ..createSync(recursive: true);
+        final recorded = File(p.join(repo, 'home-probe.txt'));
+        await fixture.fakeTestScript.writeAsString('''
+#!/bin/sh
+existed=no
+if [ -e "\$SANAD_HOME" ]; then existed=yes; fi
+printf '%s\\n%s\\n%s\\n' "\$SANAD_HOME" "\$existed" "\${SANAD_STATE_HOME:-<unset>}" > "${recorded.path}"
+mkdir -p "\$SANAD_HOME"
+printf 'leftover' > "\$SANAD_HOME/file.txt"
+exit 0
+''');
+
+        final isolated = await fixture.runCli(
+          ['test', 'test/a_test.dart'],
+          callerDirectory: agentDir,
+          environment: {
+            'TMPDIR': tmpDir.path,
+            'SANAD_HOME': '',
+            'SANAD_STATE_HOME': '',
+          },
+        );
+        expect(isolated.exitCode, 0, reason: '${isolated.stdout}\n${isolated.stderr}');
+        final lines = recorded.readAsLinesSync();
+        expect(lines, hasLength(3));
+        final injectedHome = lines[0];
+        expect(injectedHome, isNotEmpty);
+        expect(p.isWithin(tmpDir.path, injectedHome), isTrue);
+        expect(lines[1], 'no', reason: 'SANAD_HOME must not exist before the test starts');
+        expect(lines[2], '<unset>', reason: 'SANAD_STATE_HOME must not be injected');
+        expect(
+          Directory(injectedHome).existsSync(),
+          isFalse,
+          reason: 'runner must remove what the test left under the unprepared Home',
+        );
+
+        final callerHome = Directory(p.join(fixture.root.path, 'caller-home'))
+          ..createSync(recursive: true);
+        final sentinel = File(p.join(callerHome.path, 'keep.txt'))
+          ..writeAsStringSync('keep');
+        final explicit = await fixture.runCli(
+          ['test', 'test/a_test.dart'],
+          callerDirectory: agentDir,
+          environment: {
+            'TMPDIR': tmpDir.path,
+            'SANAD_HOME': callerHome.path,
+          },
+        );
+        expect(explicit.exitCode, 0, reason: '${explicit.stdout}\n${explicit.stderr}');
+        expect(recorded.readAsLinesSync().first, callerHome.path);
+        expect(sentinel.existsSync(), isTrue);
+      },
+      skip: Platform.isWindows,
+    );
   });
 }

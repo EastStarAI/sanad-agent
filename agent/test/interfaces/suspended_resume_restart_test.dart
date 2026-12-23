@@ -25,8 +25,10 @@ import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 import 'package:test/test.dart';
 
 import 'interfaces_test.mocks.dart';
+import '../support/isolated_sanad_test_home.dart';
 
 void main() {
+  useIsolatedSanadTestHome();
   group('SuspendedResumeService restart recovery', () {
     late AgentStateDatabase stateDb;
     late PersistedRuntimeStateRepository repo;

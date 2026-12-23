@@ -326,16 +326,39 @@ Future<AgentInstance?> selectAgentInstance(
   bool allowStartupGrace = false,
   String? sanadHomePath,
   bool exitOnError = true,
+  Future<List<AgentInstance>> Function({
+    String? sanadHomeOverride,
+    Duration retryWait,
+    Set<int>? timedOutPorts,
+  })?
+  discoverAgents,
 }) async {
-  var instances = await discoverAgentInstances(
+  final probe =
+      discoverAgents ??
+      ({
+        String? sanadHomeOverride,
+        Duration retryWait = Duration.zero,
+        Set<int>? timedOutPorts,
+      }) => discoverAgentInstances(
+        sanadHomeOverride: sanadHomeOverride,
+        retryWait: retryWait,
+        timedOutPorts: timedOutPorts,
+      );
+  final timedOutPorts = <int>{};
+  final graceDeadline = allowStartupGrace
+      ? DateTime.now().add(sanadDevAgentBusyWait)
+      : null;
+  var instances = await probe(
     sanadHomeOverride: sanadHomePath,
+    retryWait: allowStartupGrace ? sanadDevAgentBusyWait : Duration.zero,
+    timedOutPorts: timedOutPorts,
   );
-  if (instances.isEmpty && allowStartupGrace) {
-    final deadline = DateTime.now().add(const Duration(seconds: 5));
-    while (DateTime.now().isBefore(deadline) && instances.isEmpty) {
+  if (instances.isEmpty && graceDeadline != null) {
+    while (DateTime.now().isBefore(graceDeadline) && instances.isEmpty) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      instances = await discoverAgentInstances(
+      instances = await probe(
         sanadHomeOverride: sanadHomePath,
+        timedOutPorts: timedOutPorts,
       );
     }
   }
@@ -376,12 +399,13 @@ Future<AgentInstance?> selectAgentInstance(
       .where((inst) => inst.workspaceHash == currentWorkspaceHash)
       .toList();
 
-  if (matchingInstances.isEmpty && allowStartupGrace) {
-    final deadline = DateTime.now().add(const Duration(seconds: 5));
-    while (DateTime.now().isBefore(deadline) && matchingInstances.isEmpty) {
+  if (matchingInstances.isEmpty && graceDeadline != null) {
+    while (DateTime.now().isBefore(graceDeadline) &&
+        matchingInstances.isEmpty) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      instances = await discoverAgentInstances(
+      instances = await probe(
         sanadHomeOverride: sanadHomePath,
+        timedOutPorts: timedOutPorts,
       );
       matchingInstances = instances
           .where((inst) => inst.workspaceHash == currentWorkspaceHash)

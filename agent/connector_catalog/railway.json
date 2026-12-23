@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "railway",
+  "name": "Railway",
+  "description": "Railway: projects, services, deployments, and environments.",
+  "category": "developer_tools",
+  "rank": 33,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.railway.com"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "railway-agent"
+    ]
+  },
+  "post_connect": "Ask Sanad about Railway projects, services, deployments, or environments to see the tools; the railway-agent tool is excluded by default.",
+  "source": "https://docs.railway.com/guides/mcp-server"
+}

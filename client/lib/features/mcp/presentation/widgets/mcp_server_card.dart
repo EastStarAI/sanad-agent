@@ -7,6 +7,7 @@ import 'package:sanad_client/core/presentation/bloc/appearance/appearance_cubit.
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
@@ -22,6 +23,7 @@ class McpServerCard extends StatelessWidget {
     required this.isConnected,
     required this.isConnecting,
     required this.error,
+    required this.inspected,
     required this.tools,
     required this.isExpanded,
     required this.originLabel,
@@ -43,6 +45,12 @@ class McpServerCard extends StatelessWidget {
   final bool isConnected;
   final bool isConnecting;
   final String? error;
+
+  /// Whether this card has a daemon inspection result to present.
+  ///
+  /// Management inspects a server on demand (expand or Test), so a card that
+  /// has not been inspected yet states that instead of claiming Disconnected.
+  final bool inspected;
   final List<McpRuntimeTool> tools;
   final bool isExpanded;
 
@@ -71,7 +79,12 @@ class McpServerCard extends StatelessWidget {
         ? AppLocalizations.of(context)!.mcpDisabled
         : isConnecting
         ? AppLocalizations.of(context)!.mcpConnecting
-        : error ?? (isConnected ? '${tools.length} tools' : 'Disconnected');
+        : error ??
+            (isConnected
+                ? AppLocalizations.of(context)!.mcpToolsCount(tools.length)
+                : inspected
+                ? AppLocalizations.of(context)!.disconnected
+                : AppLocalizations.of(context)!.mcpNoInspectionResults);
 
     final appearance = context.watch<AppearanceCubit?>()?.state;
     final isCustomBg = appearance != null && appearance.backgroundOption != AppBackgroundOption.defaultTheme;
@@ -132,8 +145,12 @@ class McpServerCard extends StatelessWidget {
                               runSpacing: 8,
                               children: [
                                 McpMetaChip(label: server.enabled ? AppLocalizations.of(context)!.mcpEnabled : AppLocalizations.of(context)!.mcpDisabled),
-                                McpMetaChip(label: _transportLabel(server)),
-                                McpMetaChip(label: server.authType.displayName),
+                                McpMetaChip(
+                                  label: AppLocalizations.of(
+                                    context,
+                                  )!.mcpTransportLabel(server.transport),
+                                ),
+                                McpMetaChip(label: AppLocalizations.of(context)!.mcpAuthTypeLabel(server.authType)),
                                 McpMetaChip(
                                   label: AppLocalizations.of(
                                     context,
@@ -266,12 +283,14 @@ class McpServerCard extends StatelessWidget {
                       runSpacing: 8,
                       children: [
                         OutlinedButton.icon(
+                          key: ValueKey('mcp_server_test_${server.name}'),
                           onPressed: canTestOrEdit ? onTest : null,
                           icon: const Icon(Icons.wifi_find),
                           label: Text(AppLocalizations.of(context)!.mcpTest),
                         ),
                         if (showEdit)
                           OutlinedButton.icon(
+                            key: ValueKey('mcp_server_edit_${server.name}'),
                             onPressed: canTestOrEdit ? onEdit : null,
                             icon: Icon(Icons.edit_outlined),
                             label: Text(AppLocalizations.of(context)!.mcpEdit),
@@ -373,11 +392,3 @@ class McpMetaChip extends StatelessWidget {
   }
 }
 
-String _transportLabel(McpServerConfig server) {
-  return switch (server.transport) {
-    McpTransportType.auto => 'Auto',
-    McpTransportType.stdio => 'STDIO',
-    McpTransportType.sse => 'SSE',
-    McpTransportType.streamableHttp => 'HTTP',
-  };
-}

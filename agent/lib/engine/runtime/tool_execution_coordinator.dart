@@ -19,6 +19,7 @@ import 'deferred_tool_result.dart';
 import 'run_cancellation_scope.dart';
 import 'tool_background_registry.dart';
 import 'tool_output_guard.dart';
+import 'tool_rejection.dart';
 
 typedef ToolEventCallback =
     Future<void> Function({
@@ -616,6 +617,7 @@ class ToolExecutionCoordinator {
     final remainingExecuting = {...idsToRun};
     final executionResults = <String, String>{};
 
+
     // Settle one sibling: persist its checkpoint, then publish its non-media
     // completion descriptor (media stays deferred past the group history commit).
     Future<void> finishCall(
@@ -684,13 +686,11 @@ class ToolExecutionCoordinator {
             startedAtByTool[toolCall.id] ?? DateTime.now().toUtc();
         final resolution = registry.resolveCall(toolCall);
         if (resolution == null) {
+          // A call that resolves to nothing is either unknown or withheld by
+          // the workspace's tool group policy; the rejection names which.
           await finishCall(
             toolCall,
-            ToolExecutionResult.text(
-              'Error: Tool ${toolCall.name} not found',
-              isError: true,
-              errorCode: ToolResultErrorCode.notFound,
-            ),
+            ToolRejection.forCall(registry, toolCall.name),
             startedAt,
           );
           return;
@@ -814,11 +814,7 @@ class ToolExecutionCoordinator {
     } else {
       final resolution = registry.resolveCall(effectiveToolCall);
       if (resolution == null) {
-        typedResult = ToolExecutionResult.text(
-          'Error: Tool ${toolCall.name} not found',
-          isError: true,
-          errorCode: ToolResultErrorCode.notFound,
-        );
+        typedResult = ToolRejection.forCall(registry, toolCall.name);
       } else {
         try {
           final execution = await _executeWithOptionalBackground(

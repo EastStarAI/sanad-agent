@@ -195,4 +195,58 @@ void main() {
       );
     });
   });
+
+  group('credential fields', () {
+    testWidgets('never projects credential text, revealed or not', (
+      tester,
+    ) async {
+      const credentialKeys = [
+        'mcp_form_bearer_token_input',
+        'mcp_form_oauth_client_secret_input',
+      ];
+      final controllers = [
+        for (final _ in credentialKeys)
+          TextEditingController(text: 'dummy-secret-value'),
+      ];
+      addTearDown(() {
+        for (final controller in controllers) {
+          controller.dispose();
+        }
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                for (var i = 0; i < credentialKeys.length; i++)
+                  TextFormField(
+                    key: Key(credentialKeys[i]),
+                    controller: controllers[i],
+                    // Revealed: the visibility toggle turned obscureText off.
+                    obscureText: false,
+                    decoration: const InputDecoration(hintText: 'Secret'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      for (final key in credentialKeys) {
+        final field = tester.element(find.byKey(Key(key)));
+        final details = inspectableTextFieldDetails(field);
+        expect(details.text, isNull, reason: key);
+        expect(details.hint, 'Secret', reason: key);
+        // The inner TextField is inspected as its own row, so it must not leak
+        // the same value again.
+        final inner = tester.element(
+          find.descendant(
+            of: find.byKey(Key(key)),
+            matching: find.byType(TextField),
+          ),
+        );
+        expect(inspectableTextFieldDetails(inner).text, isNull, reason: key);
+      }
+    });
+  });
 }

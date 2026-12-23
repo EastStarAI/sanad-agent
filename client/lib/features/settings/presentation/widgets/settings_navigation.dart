@@ -14,8 +14,7 @@ enum SettingsDestination {
   sessionsDevices,
   overview,
   providers,
-  mcp,
-  skills,
+  capabilities,
   privacySecurity,
   workspace,
 }
@@ -55,11 +54,13 @@ class SettingsNavigation extends StatelessWidget {
     final visibleWorkspaces = showAllWorkspaces ? workspaces : workspaces.take(6).toList();
     return Material(
       color: Colors.transparent, // Background handled by parent container
-      child: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // The back action is fixed at the top of the page: it stays reachable
+          // while the destination list scrolls.
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
             child: Row(
               children: [
                 IconButton(
@@ -78,7 +79,11 @@ class SettingsNavigation extends StatelessWidget {
               ],
             ),
           ),
-          NavigationLabel(AppLocalizations.of(context)!.personal),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              children: [
+                NavigationLabel(AppLocalizations.of(context)!.personal),
           NavigationTile(
             icon: Icons.person_outline,
             label: AppLocalizations.of(context)!.profile,
@@ -131,16 +136,10 @@ class SettingsNavigation extends StatelessWidget {
             ),
           const SizedBox(height: 18),
           if (selectedDevice != null) ...[
-            NavigationLabel(
-              AppLocalizations.of(context)!.deviceSettings(
-                selectedDevice!.displayName(AppLocalizations.of(context)!),
-              ),
-            ),
+            NavigationLabel(AppLocalizations.of(context)!.deviceSettings),
             for (final item in [
               (SettingsDestination.overview, Icons.dashboard_outlined, AppLocalizations.of(context)!.overview, 'overview'),
               (SettingsDestination.providers, Icons.hub_outlined, AppLocalizations.of(context)!.providers, 'providers'),
-              (SettingsDestination.mcp, Icons.dns_outlined, AppLocalizations.of(context)!.mcpServers, 'mcp_servers'),
-              (SettingsDestination.skills, Icons.auto_awesome_outlined, AppLocalizations.of(context)!.skills, 'skills'),
             ])
               Padding(
                 padding: const EdgeInsets.only(left: 0),
@@ -190,6 +189,9 @@ class SettingsNavigation extends StatelessWidget {
                 ),
               ),
           ],
+              ],
+            ),
+          ),
         ],
       ),
     );

@@ -219,6 +219,8 @@ class McpOAuthFlow {
     required this.expiresAt,
     this.authorizationUrl,
     this.error,
+    this.errorCode,
+    this.redirectUri,
   });
 
   final String flowId;
@@ -226,6 +228,13 @@ class McpOAuthFlow {
   final DateTime? expiresAt;
   final Uri? authorizationUrl;
   final String? error;
+
+  /// The daemon's bounded failure code, mapped to localized copy by the
+  /// surface; the daemon's own text is never rendered verbatim.
+  final String? errorCode;
+
+  /// The exact loopback address this flow listens on.
+  final Uri? redirectUri;
 
   bool get isTerminal => const {
     McpOAuthStatus.approved,
@@ -247,6 +256,8 @@ class McpOAuthFlow {
       expiresAt: DateTime.tryParse(json['expires_at']?.toString() ?? ''),
       authorizationUrl: Uri.tryParse(json['authorization_url']?.toString() ?? ''),
       error: json['error']?.toString(),
+      errorCode: json['error_code']?.toString(),
+      redirectUri: Uri.tryParse(json['redirect_uri']?.toString() ?? ''),
     );
   }
 }
@@ -259,6 +270,7 @@ class McpServerInspection {
     this.scope = McpConfigScope.effective,
     this.workspaceId,
     this.error,
+    this.errorCode,
     this.transport,
     this.authState = 'not_required',
   });
@@ -269,6 +281,7 @@ class McpServerInspection {
   final McpConfigScope scope;
   final String? workspaceId;
   final String? error;
+  final String? errorCode;
   final McpTransportType? transport;
   final String authState;
 
@@ -278,6 +291,7 @@ class McpServerInspection {
       name: json['name']?.toString() ?? '',
       success: json['success'] == true,
       error: json['error']?.toString(),
+      errorCode: json['error_code']?.toString(),
       authState: json['auth_state']?.toString() ?? 'not_required',
       transport: McpTransportType.values
           .where(

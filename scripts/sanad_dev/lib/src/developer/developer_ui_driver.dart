@@ -81,6 +81,7 @@ const Set<String> _uiDriverValueFlags = {
   '-u',
   '--file',
   '-f',
+  '--var',
   '--json-steps',
   '--report-file',
   '--name',
@@ -576,6 +577,13 @@ Future<void> handleUiDriverCommand(
   );
   var usedJit = invocation.usesJit;
 
+  // The active Home's endpoint record is the driver's only agent identity
+  // signal: a batch snapshot records its daemon pid, and a later step is
+  // refused if the agent restarted. The path is passed even when the file is
+  // absent; the driver then keeps the guard inert instead of guessing.
+  final endpointRecord =
+      '${runtime.sanadHome}${Platform.pathSeparator}.local_gateway_endpoint.json';
+
   Process? process;
   try {
     process = await Process.start(
@@ -587,6 +595,7 @@ Future<void> handleUiDriverCommand(
       environment: uiDriverChildEnvironment(
         callerDir: callerDir,
         artifactBuild: artifactBuild,
+        endpointRecord: endpointRecord,
         base: Platform.environment,
       ),
     );
@@ -615,6 +624,7 @@ Future<void> handleUiDriverCommand(
       environment: uiDriverChildEnvironment(
         callerDir: callerDir,
         artifactBuild: artifactBuild,
+        endpointRecord: endpointRecord,
         base: Platform.environment,
       ),
     );

@@ -685,6 +685,8 @@ class SessionInterventionCoordinator {
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) async {
     final agent = getCurrentAgent();
     if (agent == null) return;
@@ -697,6 +699,8 @@ class SessionInterventionCoordinator {
         comment: comment,
         answer: answer,
         secretValues: secretValues,
+        elicitationAction: elicitationAction,
+        elicitationContent: elicitationContent,
       );
       final remaining = getState().effectivePendingSuspendedRequests
           .where((item) => item.requestId != request.requestId)

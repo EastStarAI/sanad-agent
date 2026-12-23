@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "googledrive",
+  "name": "Google Drive",
+  "description": "Create and read the Drive files Sanad works with, inside a Google account you sign in to.",
+  "category": "documentation",
+  "rank": 7,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://drivemcp.googleapis.com/mcp/v1"
+  },
+  "authorization": {
+    "kind": "oauth_user_client",
+    "requires_client_secret": true,
+    "offline_access": true,
+    "setup_note": "Google's Drive MCP server has no dynamic client registration and requires a client secret. In Google Auth Platform create an OAuth client for an AI-powered agent, add exactly http://127.0.0.1:27419/callback as its authorized redirect URI, then paste its client ID and client secret.",
+    "redirect": {
+      "host": "127.0.0.1",
+      "port": 27419
+    }
+  },
+  "scopes": [
+    "https://www.googleapis.com/auth/drive.file"
+  ],
+  "post_connect": "Ask Sanad to create a document in your Drive, then ask it to read that document back.",
+  "source": "https://developers.google.com/workspace/drive/api/guides/configure-mcp-server"
+}

@@ -552,3 +552,26 @@ Map<String, Object?> sharedTestRunnerCapacityRecord(
         : double.parse(ratio.toStringAsFixed(3)),
   };
 }
+
+/// Own a fresh private parent while leaving the child's Home absent, as in CI.
+Future<({Directory parent, String path})?> createUnpreparedTestSanadHome(
+  Map<String, String> environment,
+) async {
+  final callerHome =
+      environment['SANAD_HOME'] ?? Platform.environment['SANAD_HOME'];
+  if (callerHome != null && callerHome.trim().isNotEmpty) return null;
+  final tmp = (environment['TMPDIR'] ?? Platform.environment['TMPDIR'])?.trim();
+  final base = tmp == null || tmp.isEmpty ? Directory.systemTemp.path : tmp;
+  final parent = await Directory(
+    p.absolute(base),
+  ).createTemp('sanad-test-home-');
+  return (parent: parent, path: p.join(parent.path, 'home'));
+}
+
+Future<void> removeUnpreparedTestSanadHome(Directory? parent) async {
+  try {
+    await parent?.delete(recursive: true);
+  } on FileSystemException {
+    // Cleanup must never mask the test's exit status.
+  }
+}

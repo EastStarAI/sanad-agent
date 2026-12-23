@@ -1,14 +1,24 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
 import 'package:sanad_dev/sanad_dev_cli.dart' as sanad_dev;
 import 'package:sanad_dev/src/infrastructure/client_launch_profile.dart'
     as launch_profile;
+import 'package:sanad_dev/src/infrastructure/command_options.dart'
+    show SanadDevComponentTarget;
+import 'package:sanad_dev/src/infrastructure/runtime_component_control.dart'
+    as component_control;
 import 'package:sanad_dev/src/infrastructure/runtime_context.dart'
     as runtime_context;
+import 'package:sanad_dev/src/infrastructure/secure_runtime_file.dart'
+    as secure_runtime_file;
 import 'package:sanad_dev/src/runtime/ownership/runtime_ownership.dart'
     as runtime_ownership;
+import '../../support/sanad_dev_caller_env.dart';
 import '../../support/sanad_dev_test_fixtures.dart';
 
 void main() {
@@ -274,5 +284,285 @@ void main() {
       sanad_dev.runtimeSourceSwitchLabel('complete'),
       'Last source switch: complete',
     );
+  });
+
+  group('busy Agent status and stop safety', () {
+    setUp(() {
+      exitCode = 0;
+    });
+
+    Future<
+      (
+        Directory,
+        runtime_context.SanadDevRuntime,
+        runtime_ownership.RuntimeLauncherRecord,
+      )
+    >
+    prepareRuntime({
+      required int agentPort,
+      String ownerLauncherId = 'launcher-busy',
+      String ownerNonce = 'nonce-busy',
+      int ownerPid = 4242,
+    }) async {
+      final home = await Directory.systemTemp.createTemp('sanad-busy-status-');
+      addTearDown(() => home.delete(recursive: true));
+      final runtime = await resolveHandlerRuntime(sanadHomeOverride: home.path);
+      final record = runtime_ownership.RuntimeLauncherRecord(
+        launcherId: 'launcher-busy',
+        runtimeNonce: 'nonce-busy',
+        launcherPid: 9991,
+        launcherProcessIdentity: 'sanad-dev-launcher',
+        workspaceHash: runtime.worktreeId.split('-').last,
+        sourceRoot: runtime.repositoryRoot,
+        agentPort: agentPort,
+        sanadHome: home.path,
+        preferencesPrefix: runtime_context.deriveSanadDevPreferencesPrefix(
+          home.path,
+        ),
+        clientPids: const [101],
+        vmServicePorts: const [51084],
+        status: 'running',
+        updatedAt: DateTime.now().toUtc(),
+      );
+      await runtime_ownership.writeRuntimeLauncherRecord(record);
+      await secure_runtime_file.secureRuntimeAtomicWrite(
+        home.path,
+        path.join(home.path, '.runtime-owner.json'),
+        '${jsonEncode({'schema': 1, 'pid': ownerPid, 'launcher_id': ownerLauncherId, 'runtime_nonce': ownerNonce})}\n',
+      );
+      return (home, runtime, record);
+    }
+
+    sanad_dev.ClientInstance ownedClient({
+      required runtime_context.SanadDevRuntime runtime,
+      required String sanadHome,
+      required int agentPort,
+    }) => sanad_dev.ClientInstance(
+      51084,
+      'token',
+      path.join(runtime.repositoryRoot, 'client'),
+      'macos',
+      pid: 101,
+      launchProfile: launch_profile.extractClientLaunchProfile([
+        'flutter',
+        'run',
+        '--dart-define=LOCAL_GATEWAY_URL=http://127.0.0.1:$agentPort',
+        '--dart-define=SANAD_HOME=$sanadHome',
+        '--dart-define=SANAD_DEV_LAUNCHER_ID=launcher-busy',
+        '--dart-define=SANAD_DEV_RUNTIME_NONCE=nonce-busy',
+        '--dart-define=SANAD_SHARED_PREFERENCES_PREFIX=${runtime_context.deriveSanadDevPreferencesPrefix(sanadHome)}',
+        if (runtime.isLinkedWorktree) ...[
+          '--dart-define=SANAD_DEV_WORKTREE_NAME=${runtime.worktreeDisplayName}',
+          '--dart-define=SANAD_DEV_WORKTREE_BRANCH=${runtime.branch}',
+        ],
+      ]),
+    );
+
+    Future<String> captureStatusOutput(Future<void> Function() action) async {
+      final lines = <String>[];
+      await runZoned(
+        action,
+        zoneSpecification: ZoneSpecification(
+          print: (_, _, _, line) => lines.add(line),
+        ),
+      );
+      return lines.join('\n');
+    }
+
+    test('status reports alive, did not answer in time for busy matching Agent', () async {
+      final (home, runtime, record) = await prepareRuntime(agentPort: 58170);
+      final client = ownedClient(
+        runtime: runtime,
+        sanadHome: home.path,
+        agentPort: record.agentPort,
+      );
+      final output = await captureStatusOutput(
+        () => sanad_dev.handleRuntimeStatus(
+          sanadHomePath: home.path,
+          discoverAgents: ({
+            String? sanadHomeOverride,
+            runtime_context.SanadDevRuntime? runtime,
+            Set<int>? timedOutPorts,
+          }) async {
+            timedOutPorts?.add(record.agentPort);
+            return const [];
+          },
+          discoverClients: ({runtime_context.SanadDevRuntime? runtime}) async =>
+              [client],
+          processRunning: (pid) async => pid == 4242 || pid == 9991,
+          processIdentity: (pid) async => pid == 4242
+              ? 'dart bin/sanad_agent.dart daemon --child-process'
+              : 'sanad-dev-launcher',
+        ),
+      );
+      expect(output, contains('Status: alive, did not answer in time'));
+      expect(
+        output,
+        contains('Agent PID: 4242 (alive, did not answer in time)'),
+      );
+      expect(output, isNot(contains('Runtime class: stopped')));
+      expect(output, isNot(contains('(stopped)')));
+      expect(output, isNot(contains('ownership conflict')));
+    });
+
+    test('status still reports stopped for gone, reused, or foreign PID', () async {
+      const cases = [
+        (
+          name: 'gone PID',
+          ownerAlive: false,
+          ownerIdentity: 'dart bin/sanad_agent.dart daemon',
+          ownerLauncherId: 'launcher-busy',
+        ),
+        (
+          name: 'reused foreign PID',
+          ownerAlive: true,
+          ownerIdentity: '/usr/bin/sleep 60',
+          ownerLauncherId: 'launcher-busy',
+        ),
+        (
+          name: 'foreign launcher identity',
+          ownerAlive: true,
+          ownerIdentity: 'dart bin/sanad_agent.dart daemon',
+          ownerLauncherId: 'launcher-foreign',
+        ),
+      ];
+      for (final c in cases) {
+        final (home, _, record) = await prepareRuntime(
+          agentPort: 58171,
+          ownerLauncherId: c.ownerLauncherId,
+        );
+        final output = await captureStatusOutput(
+          () => sanad_dev.handleRuntimeStatus(
+            sanadHomePath: home.path,
+            discoverAgents: ({
+              String? sanadHomeOverride,
+              runtime_context.SanadDevRuntime? runtime,
+              Set<int>? timedOutPorts,
+            }) async {
+              timedOutPorts?.add(record.agentPort);
+              return const [];
+            },
+            discoverClients:
+                ({runtime_context.SanadDevRuntime? runtime}) async => const [],
+            processRunning: (pid) async =>
+                (pid == 4242 && c.ownerAlive) || pid == 9991,
+            processIdentity: (pid) async =>
+                pid == 4242 ? c.ownerIdentity : 'sanad-dev-launcher',
+          ),
+        );
+        expect(output, contains('Agent PID: - (stopped)'), reason: c.name);
+        expect(
+          output,
+          isNot(contains('alive, did not answer in time')),
+          reason: c.name,
+        );
+      }
+    });
+
+    test('status keeps ownership conflict beside cross-owned client', () async {
+      final (home, runtime, record) = await prepareRuntime(agentPort: 58172);
+      final foreignClient = ownedClient(
+        runtime: runtime,
+        sanadHome: home.path,
+        agentPort: 58085,
+      );
+      final output = await captureStatusOutput(
+        () => sanad_dev.handleRuntimeStatus(
+          sanadHomePath: home.path,
+          discoverAgents: ({
+            String? sanadHomeOverride,
+            runtime_context.SanadDevRuntime? runtime,
+            Set<int>? timedOutPorts,
+          }) async {
+            timedOutPorts?.add(record.agentPort);
+            return [
+              sanad_dev.AgentInstance(58085, 'other-workspace', 'default'),
+            ];
+          },
+          discoverClients: ({runtime_context.SanadDevRuntime? runtime}) async =>
+              [foreignClient],
+          processRunning: (pid) async => pid == 4242 || pid == 9991,
+          processIdentity: (pid) async => pid == 4242
+              ? 'dart bin/sanad_agent.dart daemon'
+              : 'sanad-dev-launcher',
+        ),
+      );
+      expect(output, contains('Status: ownership conflict (stop refused)'));
+      expect(
+        output,
+        contains('Agent PID: 4242 (alive, did not answer in time)'),
+      );
+    });
+
+    test('stop client succeeds on first try against a slow fake Agent', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final (home, runtime, record) = await prepareRuntime(
+        agentPort: server.port,
+      );
+      await secure_runtime_file.secureRuntimeAtomicWrite(
+        home.path,
+        path.join(home.path, '.local_token'),
+        'slow-stop-token\n',
+      );
+      server.listen((request) async {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode({
+              'status': 'ok',
+              'workspace_hash': runtime.worktreeId.split('-').last,
+              'state_mode': 'worktree',
+              'dev_launcher_id': record.launcherId,
+              'dev_runtime_nonce': record.runtimeNonce,
+            }),
+          );
+        await request.response.close();
+      });
+      final client = ownedClient(
+        runtime: runtime,
+        sanadHome: home.path,
+        agentPort: record.agentPort,
+      );
+      final controlPath = component_control.runtimeComponentControlPath(
+        home.path,
+        record.agentPort,
+      );
+      final responder = Timer.periodic(const Duration(milliseconds: 25), (
+        timer,
+      ) async {
+        final req = await component_control.readRuntimeComponentControl(
+          controlPath,
+        );
+        if (req == null || req.isTerminal) return;
+        await component_control.writeRuntimeComponentControl(
+          controlPath,
+          req.copyWith(status: 'complete'),
+        );
+        timer.cancel();
+      });
+      addTearDown(responder.cancel);
+
+      await sanad_dev.handleRuntimeStop(
+        target: SanadDevComponentTarget.client,
+        vmServicePort: client.port,
+        sanadHomePath: home.path,
+        processRunning: (pid) async => pid == 9991,
+        processIdentity: (pid) async =>
+            pid == 9991 ? 'sanad-dev-launcher' : null,
+        discoverAgents: ({sanadHomeOverride}) =>
+            sanad_dev.discoverAgentInstances(
+              sanadHomeOverride: sanadHomeOverride,
+              runtime: runtime,
+              candidatePorts: [server.port],
+              retryWait: sanad_dev.sanadDevAgentBusyWait,
+            ),
+        discoverClients: () async => [client],
+      );
+
+      expect(exitCode, 0);
+    });
   });
 }

@@ -33,9 +33,18 @@ Map<String, dynamic> _envelope({
 
 void main() {
   group('MobilePushMessage', () {
-    test('rebuilds the canonical payload from a provider data map', () {
+    test('rebuilds the canonical payload from a §7.11 provider data map', () {
       final message = MobilePushMessage.fromData(<String, Object?>{
-        MobilePushMessage.envelopeKey: jsonEncode(_envelope()),
+        MobilePushMessage.envelopeKey: jsonEncode(<String, dynamic>{
+          ..._envelope(),
+          'payload': <String, dynamic>{
+            ...(_envelope()['payload'] as Map<String, dynamic>),
+            'platform_hints': <String, dynamic>{
+              'android_channel_id': 'sanad_permission_request_high',
+            },
+          },
+        }),
+        'session_id': 's1',
       });
 
       final payload = message.payload;
@@ -46,26 +55,25 @@ void main() {
       expect(payload.requestId, 'r1');
       expect(payload.title, 'Fix the login redirect');
       expect(payload.body, 'Approve the command?');
+      expect(payload.androidChannelId, 'sanad_permission_request_high');
       expect(payload.actions.map((action) => action.id), containsAll(<String>['allow_once', 'deny']));
     });
 
-    test('reads the flat fallback so a flattening provider still delivers', () {
+    test('ignores flat FCM routing keys when sanad_envelope is absent', () {
       final message = MobilePushMessage.fromData(<String, Object?>{
+        'event_id': 'evt-relay-1',
+        'request_id': 'req-relay-1',
+        'session_id': 'sess-relay-1',
         'kind': 'permission_request',
-        'session_id': 's2',
-        'request_id': 'r9',
-        'title': 'Session title',
-        'body': 'Approve?',
+        'urgency': 'high',
+        'title': 'Approval requested',
+        'body': 'Approve the command?',
         'actions': 'allow_once,deny',
       });
 
-      final payload = message.payload;
-      expect(payload, isNotNull);
-      expect(payload!.sessionId, 's2');
-      expect(payload.requestId, 'r9');
-      expect(payload.actions.length, 2);
-      // The canonical event it rebuilds is one the socket parser accepts.
-      expect(message.canonicalEvent?['event'], 'notification.dispatch');
+      expect(message.canonicalEvent, isNull);
+      expect(message.payload, isNull);
+      expect(message.eventId, isNull);
     });
 
     test('drops a message with no kind or no session identity', () {

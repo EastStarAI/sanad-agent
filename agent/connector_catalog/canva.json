@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "canva",
+  "name": "Canva",
+  "description": "Create, search, and manage Canva designs.",
+  "category": "documentation",
+  "rank": 10,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.canva.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad to search, create, or update a Canva design to see which tools this connection exposes.",
+  "source": "https://www.canva.dev/docs/mcp/"
+}

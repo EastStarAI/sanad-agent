@@ -25,6 +25,37 @@ String runtimeWorktreeLabel(String? marker, {required bool isLinkedWorktree}) {
   return isLinkedWorktree ? 'main' : 'primary';
 }
 
+/// Returns the recorded Agent PID only when its port timed out, the Home
+/// owner record matches the launcher lease, the PID is alive, and its command
+/// is an Agent daemon. A gone, reused, or foreign process returns null.
+Future<int?> readUnansweredRecordedAgentPid({
+  required String sanadHome,
+  required Iterable<int> candidatePorts,
+  Future<bool> Function(int? pid) processRunning = isProcessRunning,
+  Future<String?> Function(int pid) processIdentity = readProcessIdentity,
+}) async {
+  final holder = await readAgentOwnershipSnapshot(sanadHome);
+  final holderPid = holder?.pid;
+  if (holder == null || holderPid == null || !holder.isManaged) return null;
+  for (final port in candidatePorts.toSet()) {
+    if (port <= 0) continue;
+    final record = await _readRuntimeLauncherRecordSafely(sanadHome, port);
+    if (record == null ||
+        record.agentPort != port ||
+        !equivalentPaths(record.sanadHome, sanadHome)) {
+      continue;
+    }
+    if (holder.launcherId != record.launcherId ||
+        holder.runtimeNonce != record.runtimeNonce) {
+      continue;
+    }
+    if (!await processRunning(holderPid)) return null;
+    if (!isAgentRuntimeCommand(await processIdentity(holderPid))) return null;
+    return holderPid;
+  }
+  return null;
+}
+
 /// `sanad-dev status` is strictly read-only.
 ///
 /// It performs discovery, reads the launcher lease, and prints the runtime
@@ -34,16 +65,36 @@ String runtimeWorktreeLabel(String? marker, {required bool isLinkedWorktree}) {
 Future<void> handleRuntimeStatus({
   int? portOverride,
   String? sanadHomePath,
+  Future<List<AgentInstance>> Function({
+    String? sanadHomeOverride,
+    SanadDevRuntime? runtime,
+    Set<int>? timedOutPorts,
+  })?
+  discoverAgents,
+  Future<List<ClientInstance>> Function({SanadDevRuntime? runtime})?
+  discoverClients,
+  Future<bool> Function(int? pid) processRunning = isProcessRunning,
+  Future<String?> Function(int pid) processIdentity = readProcessIdentity,
 }) async {
   final runtime = await discoverSanadDevRuntime(
     callerDirectory: _callerDirectory,
     sanadHomeOverride: sanadHomePath,
   );
-  final agentsFuture = discoverAgentInstances(
-    sanadHomeOverride: sanadHomePath,
-    runtime: runtime,
-  );
-  final clientsFuture = discoverClientInstances(runtime: runtime);
+  final timedOutPorts = <int>{};
+  final agentsFuture = discoverAgents != null
+      ? discoverAgents(
+          sanadHomeOverride: sanadHomePath,
+          runtime: runtime,
+          timedOutPorts: timedOutPorts,
+        )
+      : discoverAgentInstances(
+          sanadHomeOverride: sanadHomePath,
+          runtime: runtime,
+          timedOutPorts: timedOutPorts,
+        );
+  final clientsFuture = discoverClients != null
+      ? discoverClients(runtime: runtime)
+      : discoverClientInstances(runtime: runtime);
   final activeAgents = await agentsFuture;
   final activeClients = await clientsFuture;
   final processState = selectRuntimeProcessState(
@@ -60,6 +111,8 @@ Future<void> handleRuntimeStatus({
     runtime: runtime,
     state: processState,
     sanadHome: activeSanadHome,
+    processRunning: processRunning,
+    processIdentity: processIdentity,
   );
   final sourcePaths =
       visibleClients
@@ -129,14 +182,35 @@ Future<void> handleRuntimeStatus({
     print('Startup attempt: invalid ($error)');
   }
   final startupInProgress = isSanadDevStartupAttemptInProgress(startupAttempt);
+  int? unansweredAgentPid;
+  if (matchingAgent == null && !startupInProgress && timedOutPorts.isNotEmpty) {
+    final answeredPorts = activeAgents.map((agent) => agent.port).toSet();
+    final candidatePorts = timedOutPorts.where(
+      (port) =>
+          !answeredPorts.contains(port) &&
+          (portOverride == null || port == portOverride),
+    );
+    unansweredAgentPid = await readUnansweredRecordedAgentPid(
+      sanadHome: activeSanadHome,
+      candidatePorts: candidatePorts,
+      processRunning: processRunning,
+      processIdentity: processIdentity,
+    );
+  }
+  final runtimeClassLabel = startupInProgress
+      ? 'starting'
+      : unansweredAgentPid != null &&
+            ownership.classification == RuntimeOwnershipClass.stopped
+      ? RuntimeOwnershipClass.unverifiable.name
+      : ownership.classification.name;
   print(
     startupInProgress
         ? 'Status: starting (stage=${startupAttempt!.stage.name})'
+        : unansweredAgentPid != null && processState.crossOwnedClients.isEmpty
+        ? 'Status: alive, did not answer in time'
         : 'Status: ${runtimeStatusLabel(ownership.isManaged ? ownership.state : processState)}',
   );
-  print(
-    'Runtime class: ${startupInProgress ? 'starting' : ownership.classification.name}',
-  );
+  print('Runtime class: $runtimeClassLabel');
   if (!startupInProgress && ownership.reason != null) {
     print('Ownership detail: ${ownership.reason}');
   }
@@ -148,7 +222,11 @@ Future<void> handleRuntimeStatus({
   }
 
   if (matchingAgent == null) {
-    print('Agent PID: - (stopped)');
+    print(
+      unansweredAgentPid == null
+          ? 'Agent PID: - (stopped)'
+          : 'Agent PID: $unansweredAgentPid (alive, did not answer in time)',
+    );
   } else {
     print('Agent (external): running on port ${matchingAgent.port}');
   }

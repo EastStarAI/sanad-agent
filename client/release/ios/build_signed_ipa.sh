@@ -11,7 +11,8 @@
 # Signature and entitlement authority:
 #   release/ios/ExportOptions.plist  owns the reviewed provisioning profile name
 #                                    and the signing style
-#   ios/Runner/Runner.entitlements   owns the Associated Domains the app claims
+#   ios/Runner/Runner.entitlements   owns the Associated Domains and the Push
+#                                    environment the app claims
 #
 # Both the Internal TestFlight workflow and the private release workflow call
 # this script so a single place decides how an iOS binary is produced. Never
@@ -152,7 +153,8 @@ def load(path):
         return plistlib.load(handle)
 
 
-claimed = set(load(signed_path).get("com.apple.developer.associated-domains") or [])
+signed = load(signed_path)
+claimed = set(signed.get("com.apple.developer.associated-domains") or [])
 requested = set(
     load(requested_path).get("com.apple.developer.associated-domains") or []
 )
@@ -180,6 +182,18 @@ if granted is None:
     failures.append(
         "the embedded provisioning profile grants no Associated Domains;"
         " regenerate it after enabling the App ID capability"
+    )
+
+if signed.get("aps-environment") != "production":
+    failures.append(
+        "the signed app must claim aps-environment=production; enable Push"
+        " Notifications on the App ID and export with the App Store profile"
+    )
+
+if embedded.get("Entitlements", {}).get("aps-environment") != "production":
+    failures.append(
+        "the embedded provisioning profile must grant aps-environment=production;"
+        " regenerate the App Store profile after enabling Push Notifications"
     )
 
 embedded_name = embedded.get("Name")
