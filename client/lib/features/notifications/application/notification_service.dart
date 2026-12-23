@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_collapse_key.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_copy.dart';
@@ -101,6 +102,7 @@ class NotificationService {
   final List<StreamSubscription<Map<String, dynamic>>> _subscriptions = [];
   final Set<String> _presented = <String>{};
   final Map<String, String> _presentedEventIds = <String, String>{};
+  final Map<String, String> _presentedTags = <String, String>{};
 
   /// The identity `session_id` of the user's test notification.
   ///
@@ -296,6 +298,17 @@ class NotificationService {
     // The device's own ceiling is applied here, not by the Agent: a preference
     // belongs to this device, and every route — local socket, cloud socket, or
     // a future push — converges on this one presentation call.
+    // The Android tray identity is the ask's own tag. Posting it here is what
+    // lets a withdrawal or visible-conversation removal find a locally
+    // presented ask by ask identity instead of the shared session-and-kind
+    // prefix.
+    final tag = payload.kind.isAsk
+        ? DeliveredPushAsk.tagFor(
+            sessionId: payload.sessionId,
+            kind: payload.kind.wire,
+            requestId: payload.requestId ?? '',
+          )
+        : null;
     final request = NotificationPresentationRequest(
       id: payload.notificationId,
       title: payload.title.isNotEmpty ? payload.title : copy.title,
@@ -310,10 +323,12 @@ class NotificationService {
       threadId: payload.sessionId,
       androidChannelId: MobileNotificationCatalog.channelIdFor(payload),
       iosCategoryId: MobileNotificationCatalog.categoryIdFor(payload),
+      tag: tag,
     );
     try {
       await _adapter.show(request);
       _presented.add(payload.collapseKey);
+      if (tag != null) _presentedTags[payload.collapseKey] = tag;
       if (payload.eventId.isNotEmpty) {
         _presentedEventIds[payload.collapseKey] = payload.eventId;
       }
@@ -468,8 +483,9 @@ class NotificationService {
     for (final key in keys) {
       _presented.remove(key);
       _presentedEventIds.remove(key);
+      final tag = _presentedTags.remove(key);
       try {
-        await _adapter.cancel(NotificationCollapseKey.notificationId(key));
+        await _adapter.cancel(NotificationCollapseKey.notificationId(key), tag: tag);
         _logger.fine('withdrew resolved ask notification');
       } catch (error) {
         _logger.fine('could not withdraw resolved ask notification: $error');

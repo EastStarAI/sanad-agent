@@ -303,6 +303,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       appInForeground: presence.windowVisible,
     );
     unawaited(transport.reportVisibleSession(sessionId));
+    unawaited(_mobilePushService?.removeDeliveredAsksForVisibleConversation());
   }
 
   bool _isAuthPending() {
@@ -362,6 +363,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     await settings.refreshPermission();
     if (!mounted) return;
     await _promptMobilePermissionIfEligible(settings, isForeground: true);
+    // A conversation already open when the app resumes is visible again.
+    await _mobilePushService?.removeDeliveredAsksForVisibleConversation();
   }
 
   Future<void> _promptMobilePermissionIfEligible(
@@ -559,8 +562,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
 
   NotificationCopy _resolveCopy(NotificationKind kind) => _copy.copyFor(kind);
 
-  Map<NotificationActionIntent, String> _resolveApprovalLabels() =>
-      _copy.approvalActionLabels;
+  Map<NotificationActionIntent, String> _resolveApprovalLabels() => _copy.approvalActionLabels;
 
   Map<NotificationKind, String> _resolveKindLabels() => _copy.kindLabels;
 
@@ -604,17 +606,15 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       agent,
       request,
       allow: allow,
-      scope: allow
-          ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once')
-          : request.scope,
+      scope: allow ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once') : request.scope,
     );
   }
 
   @override
   Widget build(BuildContext context) => NotificationWindowPresenceReporter(
-        lifecycleManager: AppPlatform.isDesktop ? getIt<DesktopLifecycleManager>() : null,
-        child: widget.child,
-      );
+    lifecycleManager: AppPlatform.isDesktop ? getIt<DesktopLifecycleManager>() : null,
+    child: widget.child,
+  );
 }
 
 class _PendingOpen {

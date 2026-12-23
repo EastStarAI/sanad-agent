@@ -76,6 +76,40 @@ import UserNotifications
         SanadPushBridge.handleRegistrationFailure(error)
         super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
     }
+
+    /// UIKit asks this before calling the background handler. The engine
+    /// answers NO unless a plugin implements the selector, and a silent push
+    /// can start the process with no engine or plugin at all, so this one
+    /// selector is answered here. Every other selector keeps the engine's
+    /// answer.
+    override func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(
+            UIApplicationDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)
+        ) {
+            return true
+        }
+        return super.responds(to: aSelector)
+    }
+
+    /// A silent (`content-available`) push may arrive with no engine at all, so
+    /// the bridge answers a withdrawal natively: it removes the delivered
+    /// notification the identity names.
+    ///
+    /// The completion is answered exactly once either way.
+    override func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        let once = CompletionOnce(completionHandler)
+        if SanadPushBridge.handleBackgroundArrival(userInfo, completion: { once.call($0) }) {
+            return
+        }
+        // Nothing is forwarded: no plugin implements this callback, and the
+        // engine never reports that none took it. A plugin that starts using
+        // silent pushes needs its own forwarding here.
+        once.call(.noData)
+    }
 }
 
 /// The iOS half of the mobile push boundary.
@@ -164,6 +198,33 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
             // Dart decides foreground presentation; the mirror is accepted so
             // both platforms answer the same channel contract.
             result(nil)
+        case "deliveredAsks":
+            // Identity only: the Dart side removes the asks of the
+            // conversation that becomes visible.
+            UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
+                let records: [[String: String]] = delivered.compactMap { entry in
+                    guard
+                        let ask = SanadPushIdentity.ask(
+                            fromUserInfo: SanadPushBridge.flatten(
+                                entry.request.content.userInfo
+                            )
+                        )
+                    else { return nil }
+                    return [
+                        "handle": entry.request.identifier,
+                        "session_id": ask.sessionId,
+                        "kind": ask.kind,
+                        "event_id": ask.eventId,
+                        "request_id": ask.requestId,
+                    ]
+                }
+                DispatchQueue.main.async { result(records) }
+            }
+        case "removeDeliveredAsks":
+            let handles = (call.arguments as? [String: Any])?["handles"] as? [String] ?? []
+            UNUserNotificationCenter.current()
+                .removeDeliveredNotifications(withIdentifiers: handles)
+            result(nil)
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -210,6 +271,49 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
         // Diagnostic only: there is no token to register, and the Dart side
         // keeps reporting that no token exists.
         NSLog("Sanad push registration failed: %@", error.localizedDescription)
+    }
+
+    /// Removes the delivered notification one silent withdrawal names and
+    /// answers the system exactly once.
+    ///
+    /// Runs with no Flutter engine: a background push can start the process.
+    /// Matching is by ask identity, so a withdrawal that arrives first or twice
+    /// removes nothing and a newer ask of the same session survives. Returns
+    /// whether the push was a withdrawal this build understood.
+    @discardableResult
+    static func handleBackgroundArrival(
+        _ userInfo: [AnyHashable: Any],
+        completion: @escaping (UIBackgroundFetchResult) -> Void
+    ) -> Bool {
+        let flat = flatten(userInfo)
+        guard let withdraw = SanadPushIdentity.withdraw(fromUserInfo: flat) else {
+            return false
+        }
+        SanadPushWithdrawal.remove(withdraw, from: SystemDeliveredNotifications()) { removed in
+            completion(removed ? .newData : .noData)
+        }
+        return true
+    }
+
+    /// `UNUserNotificationCenter` as the withdrawal's delivered store.
+    private struct SystemDeliveredNotifications: SanadDeliveredNotifications {
+        func delivered(
+            _ body: @escaping ([(handle: String, userInfo: [String: String])]) -> Void
+        ) {
+            UNUserNotificationCenter.current().getDeliveredNotifications { entries in
+                body(entries.map {
+                    (
+                        handle: $0.request.identifier,
+                        userInfo: SanadPushBridge.flatten($0.request.content.userInfo)
+                    )
+                })
+            }
+        }
+
+        func remove(handles: [String]) {
+            UNUserNotificationCenter.current()
+                .removeDeliveredNotifications(withIdentifiers: handles)
+        }
     }
 
     /// Hands one foreground arrival to Dart, the only presentation owner.

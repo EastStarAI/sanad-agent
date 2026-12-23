@@ -1,3 +1,4 @@
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_token.dart';
 
@@ -53,6 +54,15 @@ abstract class MobilePushTransport {
   /// makes a token available on a device that signed in after the process
   /// started.
   Future<void> ensureRegistration();
+
+  /// Notifications the operating system still shows, as identity records.
+  ///
+  /// Only what can be matched is returned; a platform that cannot enumerate
+  /// them answers empty, and nothing is ever removed on a guess.
+  Future<List<DeliveredPushAsk>> deliveredAsks();
+
+  /// Removes the delivered notifications named by [asks]' handles.
+  Future<void> removeDeliveredAsks(List<DeliveredPushAsk> asks);
 
   /// Mirrors the session that is on screen to the native foreground hook.
   ///

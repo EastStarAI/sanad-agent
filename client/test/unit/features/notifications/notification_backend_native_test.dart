@@ -420,11 +420,12 @@ void main() {
         expect(newerId, isNot(0));
         expect(
           Map<String, Object?>.from(first['platformSpecifics'] as Map)['tag'],
-          isNull,
+          's-old:permission_request@r-s-old',
+          reason: 'a locally presented ask carries its ask identity, not the shared prefix',
         );
         expect(
           Map<String, Object?>.from(second['platformSpecifics'] as Map)['tag'],
-          isNull,
+          's-new:permission_request@r-s-new',
         );
 
         // Tapping older opens older; tapping newer opens newer.
@@ -459,7 +460,7 @@ void main() {
         expect(cancels, hasLength(1));
         final cancelArgs = Map<String, Object?>.from(cancels.single.arguments as Map);
         expect(cancelArgs['id'], olderId);
-        expect(cancelArgs['tag'], isNull);
+        expect(cancelArgs['tag'], 's-old:permission_request@r-s-old');
 
         await service.dispose();
         await adapter.dispose();

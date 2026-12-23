@@ -8,6 +8,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/notifications/application/mobile_push_service.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_token.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
@@ -40,8 +41,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {}
 
@@ -58,11 +58,10 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async => shown.add(request);
 
   @override
-  Future<bool> cancel(int notificationId) async {
+  Future<bool> cancel(int notificationId, {String? tag}) async {
     cancelled.add(notificationId);
     return true;
   }
-
 
   @override
   Future<bool> openSystemSettings() async => false;
@@ -72,10 +71,8 @@ class _FakeAdapter implements NotificationPlatformAdapter {
 }
 
 class _FakeTransport implements MobilePushTransport {
-  final StreamController<MobilePushMessage> displayController =
-      StreamController<MobilePushMessage>.broadcast();
-  final StreamController<MobilePushMessage> interactionController =
-      StreamController<MobilePushMessage>.broadcast();
+  final StreamController<MobilePushMessage> displayController = StreamController<MobilePushMessage>.broadcast();
+  final StreamController<MobilePushMessage> interactionController = StreamController<MobilePushMessage>.broadcast();
   final StreamController<MobilePushToken> tokenController = StreamController<MobilePushToken>.broadcast();
   MobilePushMessage? initial;
   List<MobilePushMessage> pendingInteractions = <MobilePushMessage>[];
@@ -83,6 +80,8 @@ class _FakeTransport implements MobilePushTransport {
   final List<String> ackedTapIds = <String>[];
   final List<String?> visibleSessions = <String?>[];
   final List<String> callOrder = <String>[];
+  List<DeliveredPushAsk> delivered = <DeliveredPushAsk>[];
+  final List<DeliveredPushAsk> removed = <DeliveredPushAsk>[];
 
   @override
   bool get isSupported => true;
@@ -126,6 +125,18 @@ class _FakeTransport implements MobilePushTransport {
 
   @override
   Future<void> reportVisibleSession(String? sessionId) async => visibleSessions.add(sessionId);
+
+  @override
+  Future<List<DeliveredPushAsk>> deliveredAsks() async {
+    callOrder.add('delivered');
+    return List<DeliveredPushAsk>.from(delivered);
+  }
+
+  @override
+  Future<void> removeDeliveredAsks(List<DeliveredPushAsk> asks) async {
+    callOrder.add('remove');
+    removed.addAll(asks);
+  }
 
   @override
   Future<void> dispose() async {}
@@ -249,14 +260,17 @@ void main() {
       readPresence: () => presence,
       isAppInForeground: () => presence.windowVisible,
       isAuthenticated: () => authenticated,
-      awaitReady: () async => <DeviceConfig>[
-        DeviceConfig(
-          id: 'agent-1',
-          name: 'Remote',
-          hardwareId: 'hw-1',
-          metadata: const <String, dynamic>{'cloud_device_id': 'cloud-1'},
-        ),
-      ],
+      awaitReady: () async {
+        transport.callOrder.add('ready');
+        return <DeviceConfig>[
+          DeviceConfig(
+            id: 'agent-1',
+            name: 'Remote',
+            hardwareId: 'hw-1',
+            metadata: const <String, dynamic>{'cloud_device_id': 'cloud-1'},
+          ),
+        ];
+      },
       clock: () => now,
     );
   });
@@ -481,26 +495,25 @@ void main() {
           sessionsForDevice: (id) => sessions[id] ?? const <Session>[],
           refreshSessions: (device) async => sessions[device.id] ?? const <Session>[],
           isStillValid: isStillValid,
-          openDestination: (destination) async =>
-              strictOpened.add('${destination.deviceId}:${destination.sessionId}'),
+          openDestination: (destination) async => strictOpened.add('${destination.deviceId}:${destination.sessionId}'),
         ),
         clock: () => now,
       );
       asks.observe(_request());
 
       Map<String, dynamic> mixedEvent(String kind, String sessionId) => <String, dynamic>{
-            'event': 'notification.dispatch',
-            'event_id': 'mix-$kind-$sessionId',
-            'device_id': 'cloud-1',
-            'session_id': sessionId,
-            'payload': <String, dynamic>{
-              'kind': kind,
-              'urgency': 'high',
-              'title': 'Forged supplied title',
-              'body': 'Forged supplied body',
-              'deep_link': <String, dynamic>{'session_id': sessionId, 'request_id': 'r1'},
-            },
-          };
+        'event': 'notification.dispatch',
+        'event_id': 'mix-$kind-$sessionId',
+        'device_id': 'cloud-1',
+        'session_id': sessionId,
+        'payload': <String, dynamic>{
+          'kind': kind,
+          'urgency': 'high',
+          'title': 'Forged supplied title',
+          'body': 'Forged supplied body',
+          'deep_link': <String, dynamic>{'session_id': sessionId, 'request_id': 'r1'},
+        },
+      };
 
       // Unknown session while signed in -> dropped.
       expect(
@@ -530,103 +543,105 @@ void main() {
       await strictService.dispose();
     });
 
-    test('cold tap waits for delayed auth and inventory, refreshes empty cache, and opens remote session once', () async {
-      final remoteDevice = DeviceConfig(
-        id: 'agent-remote',
-        name: 'Workstation',
-        hardwareId: 'hw-remote',
-        metadata: const <String, dynamic>{'cloud_device_id': 'cloud-remote'},
-      );
-      final remoteSession = Session(
-        id: 'remote-s1',
-        title: 'Remote session',
-        deviceId: 'agent-remote',
-        createdAt: now,
-        updatedAt: now,
-      );
-      Map<String, dynamic> remoteEvent(String sessionId) => <String, dynamic>{
-            'event': 'notification.dispatch',
-            'event_id': 'cold-$sessionId',
-            'device_id': 'cloud-remote',
-            'session_id': sessionId,
-            'payload': <String, dynamic>{
-              'kind': 'permission_request',
-              'urgency': 'high',
-              'title': 'Approve?',
-              'body': 'shell',
-              'deep_link': <String, dynamic>{'session_id': sessionId, 'request_id': 'r1'},
-            },
-          };
-
-      Future<List<String>> runColdTap({
-        required bool switchAccountDuringRefresh,
-        required bool sessionPresentOnRefresh,
-      }) async {
-        final openedDestinations = <String>[];
-        var authPending = true;
-        var authed = false;
-        var sessionKey = 'user-1:1';
-        final readyCompleter = Completer<void>();
-
-        final coldService = MobilePushService(
-          transport: transport,
-          notifications: notifications,
-          actionRouter: NotificationActionRouter(
-            readPendingAsk: asks.pendingFor,
-            openSession: (_) async => openedDestinations.add('legacy-fallback'),
-            respondToAsk: (_, __, ___) async {},
-            clock: () => now,
-          ),
-          readPresence: () => NotificationPresence.none,
-          isAppInForeground: () => false,
-          isAuthenticated: () => authed,
-          isAuthPending: () => authPending,
-          readSessionKey: () => authed ? sessionKey : null,
-          awaitReady: () async {
-            await readyCompleter.future;
-            authPending = false;
-            authed = true;
-            return <DeviceConfig>[remoteDevice];
+    test(
+      'cold tap waits for delayed auth and inventory, refreshes empty cache, and opens remote session once',
+      () async {
+        final remoteDevice = DeviceConfig(
+          id: 'agent-remote',
+          name: 'Workstation',
+          hardwareId: 'hw-remote',
+          metadata: const <String, dynamic>{'cloud_device_id': 'cloud-remote'},
+        );
+        final remoteSession = Session(
+          id: 'remote-s1',
+          title: 'Remote session',
+          deviceId: 'agent-remote',
+          createdAt: now,
+          updatedAt: now,
+        );
+        Map<String, dynamic> remoteEvent(String sessionId) => <String, dynamic>{
+          'event': 'notification.dispatch',
+          'event_id': 'cold-$sessionId',
+          'device_id': 'cloud-remote',
+          'session_id': sessionId,
+          'payload': <String, dynamic>{
+            'kind': 'permission_request',
+            'urgency': 'high',
+            'title': 'Approve?',
+            'body': 'shell',
+            'deep_link': <String, dynamic>{'session_id': sessionId, 'request_id': 'r1'},
           },
-          openPushSession: (payload, inventory, isStillValid) =>
-              MobilePushService.openVerifiedPushSession(
-            payload: payload,
-            readDevices: () => inventory ?? const <DeviceConfig>[],
-            sessionsForDevice: (_) => const <Session>[], // empty cache on cold start
-            refreshSessions: (device) async {
-              expect(device.id, 'agent-remote');
-              if (switchAccountDuringRefresh) sessionKey = 'user-2:2';
-              return sessionPresentOnRefresh ? <Session>[remoteSession] : const <Session>[];
+        };
+
+        Future<List<String>> runColdTap({
+          required bool switchAccountDuringRefresh,
+          required bool sessionPresentOnRefresh,
+        }) async {
+          final openedDestinations = <String>[];
+          var authPending = true;
+          var authed = false;
+          var sessionKey = 'user-1:1';
+          final readyCompleter = Completer<void>();
+
+          final coldService = MobilePushService(
+            transport: transport,
+            notifications: notifications,
+            actionRouter: NotificationActionRouter(
+              readPendingAsk: asks.pendingFor,
+              openSession: (_) async => openedDestinations.add('legacy-fallback'),
+              respondToAsk: (_, __, ___) async {},
+              clock: () => now,
+            ),
+            readPresence: () => NotificationPresence.none,
+            isAppInForeground: () => false,
+            isAuthenticated: () => authed,
+            isAuthPending: () => authPending,
+            readSessionKey: () => authed ? sessionKey : null,
+            awaitReady: () async {
+              await readyCompleter.future;
+              authPending = false;
+              authed = true;
+              return <DeviceConfig>[remoteDevice];
             },
-            isStillValid: isStillValid,
-            openDestination: (destination) async =>
-                openedDestinations.add('${destination.deviceId}:${destination.sessionId}'),
-          ),
-          clock: () => now,
-        );
+            openPushSession: (payload, inventory, isStillValid) => MobilePushService.openVerifiedPushSession(
+              payload: payload,
+              readDevices: () => inventory ?? const <DeviceConfig>[],
+              sessionsForDevice: (_) => const <Session>[], // empty cache on cold start
+              refreshSessions: (device) async {
+                expect(device.id, 'agent-remote');
+                if (switchAccountDuringRefresh) sessionKey = 'user-2:2';
+                return sessionPresentOnRefresh ? <Session>[remoteSession] : const <Session>[];
+              },
+              isStillValid: isStillValid,
+              openDestination: (destination) async =>
+                  openedDestinations.add('${destination.deviceId}:${destination.sessionId}'),
+            ),
+            clock: () => now,
+          );
 
-        final handleFuture = coldService.handleInteraction(
-          _push(remoteEvent('remote-s1'), actionId: 'open'),
-        );
-        readyCompleter.complete();
-        await handleFuture;
-        await coldService.dispose();
-        return openedDestinations;
-      }
+          final handleFuture = coldService.handleInteraction(
+            _push(remoteEvent('remote-s1'), actionId: 'open'),
+          );
+          readyCompleter.complete();
+          await handleFuture;
+          await coldService.dispose();
+          return openedDestinations;
+        }
 
-      expect(
-        await runColdTap(switchAccountDuringRefresh: false, sessionPresentOnRefresh: true),
-        <String>['agent-remote:remote-s1'],
-      );
-      expect(
-        await runColdTap(switchAccountDuringRefresh: true, sessionPresentOnRefresh: true),
-        isEmpty,
-      );
-      expect(
-        await runColdTap(switchAccountDuringRefresh: false, sessionPresentOnRefresh: false),
-        isEmpty,
-      );
-    });
+        expect(
+          await runColdTap(switchAccountDuringRefresh: false, sessionPresentOnRefresh: true),
+          <String>['agent-remote:remote-s1'],
+        );
+        expect(
+          await runColdTap(switchAccountDuringRefresh: true, sessionPresentOnRefresh: true),
+          isEmpty,
+        );
+        expect(
+          await runColdTap(switchAccountDuringRefresh: false, sessionPresentOnRefresh: false),
+          isEmpty,
+        );
+      },
+    );
 
     test('drains queued taps in order, keeps unacked tap on detach, and skips acked replay', () async {
       final order = <String>[];
@@ -654,16 +669,23 @@ void main() {
       );
 
       transport.pendingInteractions = <MobilePushMessage>[
-        _push(_notification(eventId: 'e1', sessionId: 's1'), actionId: 'open', tapId: 'tap-1'),
-        _push(_notification(eventId: 'e2', sessionId: 's2'), actionId: 'open', tapId: 'tap-2'),
+        _push(
+          _notification(eventId: 'e1', sessionId: 's1'),
+          actionId: 'open',
+          tapId: 'tap-1',
+        ),
+        _push(
+          _notification(eventId: 'e2', sessionId: 's2'),
+          actionId: 'open',
+          tapId: 'tap-2',
+        ),
       ];
 
       // Engine 1 takes the pending snapshot before any live tap can enter the
       // lane, starts draining tap-1, then disposes before completion.
       final start1 = fifoService.start();
       await Future<void>.delayed(Duration.zero);
-      expect(transport.callOrder.indexOf('take_pending'),
-          lessThan(transport.callOrder.indexOf('listen_interactions')));
+      expect(transport.callOrder.indexOf('take_pending'), lessThan(transport.callOrder.indexOf('listen_interactions')));
       await fifoService.dispose();
       detachCompleter.complete();
       await start1;
@@ -737,13 +759,21 @@ void main() {
       // The transport records acknowledgements; the serial order is the
       // contract: tap-2 must not be acknowledged while tap-1 is still running.
       transport.pendingInteractions = <MobilePushMessage>[
-        _push(_notification(eventId: 'e1', sessionId: 's1'), actionId: 'open', tapId: 'tap-1'),
+        _push(
+          _notification(eventId: 'e1', sessionId: 's1'),
+          actionId: 'open',
+          tapId: 'tap-1',
+        ),
       ];
 
       final startFuture = serialService.start();
       await Future<void>.delayed(Duration.zero);
       transport.interactionController.add(
-        _push(_notification(eventId: 'e2', sessionId: 's2'), actionId: 'open', tapId: 'tap-2'),
+        _push(
+          _notification(eventId: 'e2', sessionId: 's2'),
+          actionId: 'open',
+          tapId: 'tap-2',
+        ),
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -761,14 +791,22 @@ void main() {
       final snapshotGate = Completer<void>();
       transport.takePendingGate = snapshotGate;
       transport.pendingInteractions = <MobilePushMessage>[
-        _push(_notification(eventId: 'e1', sessionId: 's1'), actionId: 'open', tapId: 'tap-1'),
+        _push(
+          _notification(eventId: 'e1', sessionId: 's1'),
+          actionId: 'open',
+          tapId: 'tap-1',
+        ),
       ];
 
       final startFuture = service.start();
       await Future<void>.delayed(Duration.zero);
       // The tap arrives while the pending snapshot is still being read.
       transport.interactionController.add(
-        _push(_notification(eventId: 'e2', sessionId: 's2'), actionId: 'open', tapId: 'tap-2'),
+        _push(
+          _notification(eventId: 'e2', sessionId: 's2'),
+          actionId: 'open',
+          tapId: 'tap-2',
+        ),
       );
       await Future<void>.delayed(Duration.zero);
       snapshotGate.complete();
@@ -801,13 +839,21 @@ void main() {
         clock: () => now,
       );
       transport.pendingInteractions = <MobilePushMessage>[
-        _push(_notification(eventId: 'e1', sessionId: 's1'), actionId: 'open', tapId: 'tap-1'),
+        _push(
+          _notification(eventId: 'e1', sessionId: 's1'),
+          actionId: 'open',
+          tapId: 'tap-1',
+        ),
       ];
 
       final startFuture = boundService.start();
       await Future<void>.delayed(Duration.zero);
       transport.interactionController.add(
-        _push(_notification(eventId: 'e2', sessionId: 's2'), actionId: 'open', tapId: 'tap-2'),
+        _push(
+          _notification(eventId: 'e2', sessionId: 's2'),
+          actionId: 'open',
+          tapId: 'tap-2',
+        ),
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -960,8 +1006,7 @@ void main() {
         isAppInForeground: () => false,
         isAuthenticated: () => true,
         awaitReady: () async => <DeviceConfig>[snapshotDevice],
-        openPushSession: (payload, inventory, isStillValid) =>
-            MobilePushService.openVerifiedPushSession(
+        openPushSession: (payload, inventory, isStillValid) => MobilePushService.openVerifiedPushSession(
           payload: payload,
           readDevices: () => inventory ?? const <DeviceConfig>[],
           sessionsForDevice: (_) => <Session>[
@@ -985,6 +1030,51 @@ void main() {
       expect(outcome, NotificationActionOutcome.opened);
       expect(opened, <String>['remote-s1']);
       await snapshotService.dispose();
+    });
+  });
+
+  group('MobilePushService visible conversation removal', () {
+    DeliveredPushAsk ask(String sessionId, String requestId, {String kind = 'permission_request'}) =>
+        DeliveredPushAsk(
+          handle: '$sessionId:$requestId',
+          sessionId: sessionId,
+          kind: kind,
+          requestId: requestId,
+        );
+
+    test("opening A removes A's ask and keeps B's", () async {
+      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1', sessionId: 'A');
+      transport.delivered = <DeliveredPushAsk>[
+        ask('A', 'a1'),
+        ask('B', 'b1'),
+        ask('A', 'result', kind: 'completed'),
+      ];
+
+      await service.removeDeliveredAsksForVisibleConversation();
+
+      expect(transport.removed.map((entry) => entry.handle), <String>['A:a1']);
+    });
+
+    test('resuming on open A removes its ask again', () async {
+      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1', sessionId: 'A');
+      transport.delivered = <DeliveredPushAsk>[ask('A', 'a1')];
+      // The conversation is opened, then the app resumes on it.
+      await service.removeDeliveredAsksForVisibleConversation();
+      transport.removed.clear();
+
+      await service.removeDeliveredAsksForVisibleConversation();
+
+      expect(transport.removed.map((entry) => entry.handle), <String>['A:a1']);
+    });
+
+    test('resuming on the list removes nothing', () async {
+      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1');
+      transport.delivered = <DeliveredPushAsk>[ask('A', 'a1')];
+
+      await service.removeDeliveredAsksForVisibleConversation();
+
+      expect(transport.removed, isEmpty);
+      expect(transport.callOrder, isEmpty);
     });
   });
 }

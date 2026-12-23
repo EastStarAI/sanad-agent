@@ -34,8 +34,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {}
 
@@ -56,8 +55,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async {}
 
   @override
-  Future<bool> cancel(int notificationId) async => true;
-
+  Future<bool> cancel(int notificationId, {String? tag}) async => true;
 
   @override
   Future<bool> openSystemSettings() async {
@@ -129,9 +127,7 @@ void main() {
       final store = NotificationPreferencesStore(preferences);
 
       await store.write(
-        const NotificationPreferences()
-            .withEnabled(false)
-            .withKind(NotificationKind.blocked, false),
+        const NotificationPreferences().withEnabled(false).withKind(NotificationKind.blocked, false),
       );
       await store.markPermissionRequested();
 
@@ -174,12 +170,14 @@ void main() {
       expect(cubit.state.loading, isFalse);
       expect(adapter.requests, 0, reason: 'reading permission must never prompt');
       expect(cubit.state.permissionDenied, isTrue);
-      expect(cubit.state.needsPermissionRequest, isFalse,
-          reason: 'a refusal with empty preferences is still a refusal');
+      expect(
+        cubit.state.needsPermissionRequest,
+        isFalse,
+        reason: 'a refusal with empty preferences is still a refusal',
+      );
     });
 
-    testWidgets('a refusal reads the same in a Home that already recorded the ask',
-        (tester) async {
+    testWidgets('a refusal reads the same in a Home that already recorded the ask', (tester) async {
       final adapter = _FakeAdapter(permission: NotificationPermissionStatus.denied);
       final cubit = await make(
         tester,
@@ -318,8 +316,7 @@ void main() {
       },
     );
 
-    testWidgets('a failed iOS question stays askable in Settings while the OS is undecided',
-        (tester) async {
+    testWidgets('a failed iOS question stays askable in Settings while the OS is undecided', (tester) async {
       final adapter = _FakeAdapter(requestResult: NotificationPermissionStatus.unavailable);
       final cubit = await make(tester, adapter, platform: TargetPlatform.iOS);
       await cubit.load();
