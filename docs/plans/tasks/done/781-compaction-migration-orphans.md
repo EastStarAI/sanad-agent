@@ -43,5 +43,14 @@ A legacy database whose compaction status CHECK predates `cancelled` opens again
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 7.7 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 4.5 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 2.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-781-compaction-migration-orphans] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.7 | 2.3 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-781-compaction-migration-orphans] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.0 | 1.8 | provider limit or slowness, rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only; provider limit or slowness 1.7m; rework round 0.1m |
+| reviewer r3 [review-781-compaction-migration-orphans] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 2.6 | 0.1 | rework round | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only |
+| reviewer r1 [review-781-compaction-migration-orphans-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 2.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-781-compaction-migration-orphans-r3] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 3.1 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-781-compaction-migration-orphans-r4] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 1.8 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 51.5m wall; lines 70 vs 544; weight 2 vs -; review rounds 6
