@@ -764,6 +764,85 @@ void main() {
       expect(sessions.getSessionMetadata('run-session')!['allow_all_tools'],
           isFalse);
     });
+
+    CanonicalEvent notificationsCommand(bool enabled) => CanonicalEvent(
+      type: CanonicalEventTypes.updateSessionPreferences,
+      sessionId: 'run-session',
+      payload: {
+        'request_id': 'req-notify',
+        'session_id': 'run-session',
+        'notifications_enabled': enabled,
+      },
+    );
+
+    NotificationAsk askFor(String requestId) => NotificationAsk(
+      sessionId: 'run-session',
+      requestId: requestId,
+      eventId: 'evt-$requestId',
+      kind: NotificationKind.permissionRequest,
+      excerpt: 'shell_execute: git status',
+    );
+
+    int instructionCount(String type) => notifications
+        .where((instruction) => instruction.eventType == type)
+        .length;
+
+    test(
+      'a notifications-only update persists the switch and answers session_updated',
+      () {
+        final envelope = handler.buildSessionPreferencesEnvelope(
+          notificationsCommand(false),
+        );
+
+        expect(envelope, isNotNull);
+        expect(
+          envelope!['event'] ?? envelope['type'],
+          CanonicalEventTypes.sessionUpdated,
+        );
+        final payload = Map<String, dynamic>.from(envelope['payload'] as Map);
+        expect(payload['request_id'], 'req-notify');
+        final metadata = Map<String, dynamic>.from(payload['metadata'] as Map);
+        expect(metadata['notifications_enabled'], isFalse);
+        expect(
+          sessions.getSessionMetadata('run-session')!['notifications_enabled'],
+          isFalse,
+        );
+      },
+    );
+
+    test('switching off withdraws the shown ask and switching on sends nothing',
+        () {
+      dispatcher.onAskCreated(ask: askFor('ask-1'));
+      expect(instructionCount(CanonicalEventTypes.notificationDispatch), 1);
+
+      handler.buildSessionPreferencesEnvelope(notificationsCommand(false));
+      expect(instructionCount(CanonicalEventTypes.notificationWithdraw), 1);
+
+      handler.buildSessionPreferencesEnvelope(notificationsCommand(true));
+      expect(
+        instructionCount(CanonicalEventTypes.notificationDispatch),
+        1,
+        reason: 'turning the switch on never sends an old ask again',
+      );
+      expect(instructionCount(CanonicalEventTypes.notificationWithdraw), 1);
+    });
+
+    test('a restarted dispatcher reads the durable switch and stays silent', () {
+      handler.buildSessionPreferencesEnvelope(notificationsCommand(false));
+      final afterRestart = <NotificationInstructionMessage>[];
+      final restarted = NotificationDispatcher(
+        sink: afterRestart.add,
+        presence: _NoPresence(),
+        profiles: ClientInstanceProfiles(),
+        notificationsEnabled: (sessionId) => sessionNotificationsEnabled(
+          sessions.getSessionMetadata(sessionId),
+        ),
+      );
+
+      restarted.onAskCreated(ask: askFor('ask-after-restart'));
+
+      expect(afterRestart, isEmpty);
+    });
   });
 
   /// A stale session copy is worse than a missing one: the Client shows a mode
@@ -925,84 +1004,7 @@ void main() {
       expect(payload['permission_mode'], 'default_mode');
     });
 
-    CanonicalEvent notificationsCommand(bool enabled) => CanonicalEvent(
-      type: CanonicalEventTypes.updateSessionPreferences,
-      sessionId: 'run-session',
-      payload: {
-        'request_id': 'req-notify',
-        'session_id': 'run-session',
-        'notifications_enabled': enabled,
-      },
-    );
 
-    NotificationAsk askFor(String requestId) => NotificationAsk(
-      sessionId: 'run-session',
-      requestId: requestId,
-      eventId: 'evt-$requestId',
-      kind: NotificationKind.permissionRequest,
-      excerpt: 'shell_execute: git status',
-    );
-
-    int instructionCount(String type) => notifications
-        .where((instruction) => instruction.eventType == type)
-        .length;
-
-    test(
-      'a notifications-only update persists the switch and answers session_updated',
-      () {
-        final envelope = handler.buildSessionPreferencesEnvelope(
-          notificationsCommand(false),
-        );
-
-        expect(envelope, isNotNull);
-        expect(
-          envelope!['event'] ?? envelope['type'],
-          CanonicalEventTypes.sessionUpdated,
-        );
-        final payload = payloadOf(envelope);
-        expect(payload['request_id'], 'req-notify');
-        final metadata = Map<String, dynamic>.from(payload['metadata'] as Map);
-        expect(metadata['notifications_enabled'], isFalse);
-        expect(
-          sessions.getSessionMetadata('run-session')!['notifications_enabled'],
-          isFalse,
-        );
-      },
-    );
-
-    test('switching off withdraws the shown ask and switching on sends nothing',
-        () {
-      dispatcher.onAskCreated(ask: askFor('ask-1'));
-      expect(instructionCount(CanonicalEventTypes.notificationDispatch), 1);
-
-      handler.buildSessionPreferencesEnvelope(notificationsCommand(false));
-      expect(instructionCount(CanonicalEventTypes.notificationWithdraw), 1);
-
-      handler.buildSessionPreferencesEnvelope(notificationsCommand(true));
-      expect(
-        instructionCount(CanonicalEventTypes.notificationDispatch),
-        1,
-        reason: 'turning the switch on never sends an old ask again',
-      );
-      expect(instructionCount(CanonicalEventTypes.notificationWithdraw), 1);
-    });
-
-    test('a restarted dispatcher reads the durable switch and stays silent', () {
-      handler.buildSessionPreferencesEnvelope(notificationsCommand(false));
-      final afterRestart = <NotificationInstructionMessage>[];
-      final restarted = NotificationDispatcher(
-        sink: afterRestart.add,
-        presence: _NoPresence(),
-        profiles: ClientInstanceProfiles(),
-        notificationsEnabled: (sessionId) => sessionNotificationsEnabled(
-          sessions.getSessionMetadata(sessionId),
-        ),
-      );
-
-      restarted.onAskCreated(ask: askFor('ask-after-restart'));
-
-      expect(afterRestart, isEmpty);
-    });
   });
 }
 
