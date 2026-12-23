@@ -91,6 +91,14 @@ abstract class ConversationClient {
     required String messageId,
     required String requestId,
   });
+  Future<String?> requestToolBackground({
+    required String sessionId,
+    required String toolCallId,
+  });
+  Future<String?> cancelToolCall({
+    required String sessionId,
+    required String toolCallId,
+  });
   Future<String?> stop({
     String? sessionId,
     String? requestId,

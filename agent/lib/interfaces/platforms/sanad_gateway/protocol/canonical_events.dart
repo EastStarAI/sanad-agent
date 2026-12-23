@@ -255,6 +255,14 @@ class CanonicalEventTypes {
   static const String platformToolCall = 'platform_tool_call';
   static const String platformToolResult = 'platform_tool_result';
 
+  // ── Plan 252: background tools ──────────────────────────────────────────
+  /// Asks the Agent to move one still-running tool call to the background.
+  static const String toolBackgroundRequest = 'tool_background_request';
+
+  /// Asks the Agent to cancel exactly one live tool call, foreground or
+  /// background.
+  static const String toolCancelRequest = 'tool_cancel_request';
+
   // ── Plan 174: Agent-owned notification delivery ────────────────────────
   /// One dispatch step of the notification policy, addressed to one target.
   static const String notificationDispatch = 'notification.dispatch';
@@ -487,4 +495,25 @@ class CanonicalEventTypes {
   static const String scheduleRunsResult = 'schedule.runs_result';
   static const String scheduleChanged = 'schedule.changed';
   static const String scheduleRunFailed = 'schedule.run_failed';
+}
+
+/// Additive `background` block carried on an existing tool event (Plan 252).
+///
+/// It says the call outlived its turn: [state] is the durable task status name,
+/// [taskId] is the globally unique task id, and the two timestamps are
+/// optional. The block sits inside the open tool payload, so an older reader
+/// ignores the whole key: no event type, no terminal status and no field an
+/// older reader resolves changes.
+abstract final class BackgroundToolWire {
+  static const String key = 'background';
+  static const String state = 'state';
+  static const String taskId = 'task_id';
+  static const String movedAt = 'moved_at';
+  static const String deadlineAt = 'deadline_at';
+
+  /// The block shape, pinned by a spec test and documented in
+  /// `docs/technical/communication_protocols.md`.
+  static const Set<String> requiredKeys = {state, taskId};
+  static const Set<String> optionalKeys = {movedAt, deadlineAt};
+  static const Set<String> keys = {...requiredKeys, ...optionalKeys};
 }

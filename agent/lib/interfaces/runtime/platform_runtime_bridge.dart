@@ -5,6 +5,7 @@ import 'package:meta/meta.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
@@ -81,10 +82,18 @@ class PlatformRuntimeBridge {
   PlatformRuntimeBridge({
     SecretAcquisition? secretAcquisition,
     NotificationDispatcher? notifications,
+    ToolBackgroundRegistry? backgroundTasks,
   }) : _secretAcquisitionProvided = secretAcquisition,
-       _notifications = notifications;
+       _notifications = notifications,
+       _backgroundTasks = backgroundTasks;
 
   final SecretAcquisition? _secretAcquisitionProvided;
+
+  /// The daemon-wide owner of live background tool tasks.
+  ///
+  /// Optional so a bridge built without one (unit tests, an embedded runtime)
+  /// still answers the two background commands as a no-op instead of failing.
+  final ToolBackgroundRegistry? _backgroundTasks;
 
   /// The Agent's notification owner.
   ///
@@ -297,6 +306,12 @@ class PlatformRuntimeBridge {
 
   bool handleProtocolEvent(CanonicalEvent event) {
     switch (event.type) {
+      case CanonicalEventTypes.toolBackgroundRequest:
+        _handleToolBackgroundRequest(event);
+        return true;
+      case CanonicalEventTypes.toolCancelRequest:
+        unawaited(_handleToolCancelRequest(event));
+        return true;
       case CanonicalEventTypes.toolPermissionResponse:
         unawaited(handlePermissionResponse(event));
         return true;
@@ -309,6 +324,52 @@ class PlatformRuntimeBridge {
         return true;
       default:
         return false;
+    }
+  }
+
+  /// The session and call a background command names, or null when the
+  /// payload is incomplete. A malformed request changes nothing.
+  ({String sessionId, String toolCallId})? _backgroundTarget(
+    CanonicalEvent event,
+  ) {
+    final sessionId =
+        event.sessionId ?? event.payload['session_id']?.toString();
+    final toolCallId = event.payload['tool_call_id']?.toString();
+    if (sessionId == null ||
+        sessionId.isEmpty ||
+        toolCallId == null ||
+        toolCallId.isEmpty) {
+      return null;
+    }
+    return (sessionId: sessionId, toolCallId: toolCallId);
+  }
+
+  /// Moves one running call now; unknown or terminal ids change nothing.
+  void _handleToolBackgroundRequest(CanonicalEvent event) {
+    final target = _backgroundTarget(event);
+    if (target == null) return;
+    try {
+      _backgroundTasks?.requestMove(target.sessionId, target.toolCallId);
+    } catch (error) {
+      _logger.warning(
+        'Background move request failed: ${error.runtimeType}',
+      );
+    }
+  }
+
+  /// Cancels exactly one live call; unknown or terminal ids change nothing.
+  Future<void> _handleToolCancelRequest(CanonicalEvent event) async {
+    final target = _backgroundTarget(event);
+    if (target == null) return;
+    try {
+      await _backgroundTasks?.cancelToolCall(
+        target.sessionId,
+        target.toolCallId,
+      );
+    } catch (error) {
+      _logger.warning(
+        'Background cancel request failed: ${error.runtimeType}',
+      );
     }
   }
 

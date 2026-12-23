@@ -643,6 +643,7 @@ void setupDI() {
         metadata: getIt<UserSecretMetadataRepository>(),
       ),
       notifications: getIt<NotificationDispatcher>(),
+      backgroundTasks: getIt<ToolBackgroundRegistry>(),
     ),
   );
   getIt.registerLazySingleton<SuspendedCheckpointStore>(

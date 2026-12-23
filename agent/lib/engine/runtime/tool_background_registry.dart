@@ -30,6 +30,9 @@ class BackgroundToolTask {
   /// The call's input arguments, for the second entry's command line.
   final Map<String, dynamic> arguments;
   final Completer<void> settled = Completer<void>();
+
+  /// Completed when a Client asks this still-foreground call to move now.
+  final Completer<void> moveRequested = Completer<void>();
   DateTime? movedAt;
   DateTime? deadlineAt;
   Future<ToolExecutionResult>? future;
@@ -61,6 +64,14 @@ class BackgroundToolTask {
   }) : holdsQueue = !startedInBackground;
 
   bool get isMoved => movedAt != null;
+
+  /// Asks the still-foreground call to move now. Returns false once it already
+  /// moved (or the request was made), so a repeated request is a no-op.
+  bool requestMove() {
+    if (isMoved || moveRequested.isCompleted) return false;
+    moveRequested.complete();
+    return true;
+  }
 
   /// The process fingerprint the last progress report carried, in the exact
   /// shape `ProcessFingerprint.toJson` writes.
@@ -167,6 +178,40 @@ class ToolBackgroundRegistry {
 
   BackgroundToolTask? task(String taskId) => _tasks[taskId];
 
+  /// The live task of one tool call, if any.
+  ///
+  /// A provider tool-call id is the identity the Client knows; the registry
+  /// indexes its live tasks by it without a second index to keep in sync.
+  BackgroundToolTask? taskForToolCall(String sessionId, String toolCallId) {
+    for (final task in _tasks.values) {
+      if (task.sessionId == sessionId && task.toolCallId == toolCallId) {
+        return task;
+      }
+    }
+    return null;
+  }
+
+  /// Asks one still-foreground call to move now (the tool-row button).
+  ///
+  /// Returns false for an unknown, terminal or already moved call: the request
+  /// then changes nothing.
+  bool requestMove(String sessionId, String toolCallId) {
+    final task = taskForToolCall(sessionId, toolCallId);
+    if (task == null || task.isMoved) return false;
+    return task.requestMove();
+  }
+
+  /// Cancels exactly one live call by its tool-call id (the tool-row x).
+  ///
+  /// Returns false for an unknown or terminal call. It never stops the turn or
+  /// a sibling task: only the matching task's own scope is cancelled.
+  Future<bool> cancelToolCall(String sessionId, String toolCallId) async {
+    final task = taskForToolCall(sessionId, toolCallId);
+    if (task == null) return false;
+    await cancel(task.taskId);
+    return true;
+  }
+
   bool hasRunningTasksFor(String sessionId) =>
       _busySessions.hasTaskHold(sessionId);
 
@@ -250,9 +295,10 @@ class ToolBackgroundRegistry {
     try {
       final winner = await Future.any<Object?>([
         toolFuture,
-        moveGate.future.then((_) => const _MovedByTimer()),
+        moveGate.future.then((_) => const _MovedByRequest()),
+        task.moveRequested.future.then((_) => const _MovedByRequest()),
       ]);
-      if (winner is! _MovedByTimer) {
+      if (winner is! _MovedByRequest) {
         return (result: winner as ToolExecutionResult, moved: null);
       }
       if (!runScope.isPublicationOpen) {
@@ -482,7 +528,7 @@ class _PendingTerminalWrite {
   final Map<String, dynamic>? processFingerprint;
 }
 
-/// Marker that the move timer, not the tool, won the race.
-class _MovedByTimer {
-  const _MovedByTimer();
+/// Marker that a move request (the timer or the Client) won the race.
+class _MovedByRequest {
+  const _MovedByRequest();
 }

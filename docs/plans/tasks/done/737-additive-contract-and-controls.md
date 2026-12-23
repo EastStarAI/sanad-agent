@@ -1,8 +1,8 @@
 ---
 title: "252gj: additive background contract, capability, two requests and the Client controls"
-status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+status: "done"
+current_gate: "done"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -56,35 +56,44 @@ requests `tool_background_request` and `tool_cancel_request`, with the tool-row
 ## Gates
 
 ### G1 - Contract and capability
-- [ ] **Red:** the capability is advertised by a new Agent and absent from an old one; the protocol doc test or sample covers the block shape.
-- [ ] **Implement:** the two request names, the `background` block shape, the capability, the doc section.
-- [ ] **Green:** the capability test and the protocol sample.
-- [ ] **Commit:** `feat(252gj): define the background tool contract`.
+- [x] **Red:** the capability is advertised by a new Agent and absent from an old one; the protocol doc test or sample covers the block shape.
+- [x] **Implement:** the two request names, the `background` block shape, the capability, the doc section.
+- [x] **Green:** the capability test and the protocol sample.
+- [x] **Commit:** `feat(252gj): define the background tool contract`.
 
 ### G2 - Agent dispatch
-- [ ] **Red:** each request reaches the bridge for a supported Agent; an unknown command is ignored without an error event; a request for an unknown or terminal call id changes nothing.
-- [ ] **Implement:** dispatch in the gateway behaviour and the bridge handler.
-- [ ] **Green:** the gateway command test and the bridge test.
-- [ ] **Commit:** `feat(252gj): dispatch background and cancel requests`.
+- [x] **Red:** each request reaches the bridge for a supported Agent; an unknown command is ignored without an error event; a request for an unknown or terminal call id changes nothing.
+- [x] **Implement:** dispatch in the gateway behaviour and the bridge handler.
+- [x] **Green:** the gateway command test and the bridge test.
+- [x] **Commit:** `feat(252gj): dispatch background and cancel requests`.
 
 ### G3 - Client senders and controls
-- [ ] **Red:** the controls appear only for a supported Agent on a running call; the button sends one background request; the x sends one cancel request; the row shows no terminal state before the Agent's event.
-- [ ] **Implement:** the senders and the row controls.
-- [ ] **Green:** the command test and the tool-row widget test.
-- [ ] **Commit:** `feat(252gj): add the tool row controls`.
+- [x] **Red:** the controls appear only for a supported Agent on a running call; the button sends one background request; the x sends one cancel request; the row shows no terminal state before the Agent's event.
+- [x] **Implement:** the senders and the row controls.
+- [x] **Green:** the command test and the tool-row widget test.
+- [x] **Commit:** `feat(252gj): add the tool row controls`.
 
 ### G4 - Joint skew
-- [ ] **Red/Green:** the real Agent output is decoded by the real Client mapper for both directions; an old Client parser ignores the block.
-- [ ] **Commit:** `test(252gj): prove the background wire in both directions`.
+- [x] **Red/Green:** the real Agent output is decoded by the real Client mapper for both directions; an old Client parser ignores the block.
+- [x] **Commit:** `test(252gj): prove the background wire in both directions`.
 
 ### G5 - Verification and archive
-- [ ] Analyzers pass; every focused file runs through `sanad-dev test`.
-- [ ] Archive this file and add its entry to the plan index.
-- [ ] **Commit:** `docs(252gj): archive the task`.
+- [x] Analyzers pass; every focused file runs through `sanad-dev test`.
+- [x] Archive this file and add its entry to the plan index.
+- [x] **Commit:** `docs(252gj): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] Old Client/new Agent: the tool renders normally, the block is ignored.
-- [ ] New Client/old Agent: no controls, no unknown request sent.
-- [ ] Each control sends exactly one request.
-- [ ] The x matches the copy button's size and design.
+- [x] Old Client/new Agent: the tool renders normally, the block is ignored.
+- [x] New Client/old Agent: no controls, no unknown request sent.
+- [x] Each control sends exactly one request.
+- [x] The x matches the copy button's size and design.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 75.0 | 7.3 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 4.1m; unclassified 3.3m |
+| reviewer r1 [review-737-background-contract] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 21.7 | 1.6 | provider limit or slowness, resources or environment, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1.1m; resources or environment 0.3m; unclassified 0.3m |
+
+Estimate vs actual: time 180m vs 106.3m wall; lines 300 vs -; weight 5 vs -; review rounds 1

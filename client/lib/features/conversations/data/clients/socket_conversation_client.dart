@@ -284,6 +284,18 @@ class SocketConversationClient
   }) => _commands!.sendPendingSteerNow(sessionId: sessionId, messageId: messageId, requestId: requestId);
 
   @override
+  Future<String?> requestToolBackground({
+    required String sessionId,
+    required String toolCallId,
+  }) => _commands!.requestToolBackground(sessionId: sessionId, toolCallId: toolCallId);
+
+  @override
+  Future<String?> cancelToolCall({
+    required String sessionId,
+    required String toolCallId,
+  }) => _commands!.cancelToolCall(sessionId: sessionId, toolCallId: toolCallId);
+
+  @override
   Future<String?> stop({
     String? sessionId,
     String? requestId,

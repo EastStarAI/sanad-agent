@@ -80,6 +80,8 @@
   "composerStopTooltip": "Stop response",
   "composerStoppingTooltip": "Stopping response",
   "stop": "Stop",
+  "sendToBackground": "Send to background",
+  "cancelToolCall": "Cancel this tool call",
   "stopGenerating": "Stop generating",
   "typeMessage": "Type a message…",
   "conversations": "Conversations",

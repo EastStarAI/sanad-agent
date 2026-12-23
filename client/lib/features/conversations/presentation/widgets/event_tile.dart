@@ -22,6 +22,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/f
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/web_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/ask_user_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/generic_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
@@ -596,6 +597,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
                       ),
                     ],
                     _buildToolHeaderTimer(context),
+                    BackgroundToolControls(event: widget.event),
                     if (isError) ...[
                       const SizedBox(width: 6),
                       Icon(

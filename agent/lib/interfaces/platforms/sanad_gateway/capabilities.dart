@@ -187,6 +187,14 @@ class AgentCapabilities {
   /// validates it strictly; unknown additive keys never fail registration.
   final Map<String, dynamic>? dictationRelay;
 
+  /// Additive capability: this Agent accepts `tool_background_request` and
+  /// `tool_cancel_request` for the tools it lists.
+  ///
+  /// Shape: `{'version': 1, 'tools': ['shell_execute', ...]}`. An older Agent
+  /// omits the key, so a Client that sees no list shows no background control
+  /// and never sends a request the peer would ignore.
+  final Map<String, dynamic>? backgroundTools;
+
   /// Additive flag: this Agent produces origin-correlated voice output, so the
   /// Gateway may relay its voice audio, transcript, and interruption events.
   final bool voiceOrigin;
@@ -251,6 +259,7 @@ class AgentCapabilities {
     this.supportsDictation = false,
     this.dictationUnavailableReason,
     this.dictationRelay,
+    this.backgroundTools,
     this.voiceOrigin = true,
     this.modelSelectionScope = 'session',
     this.thinkingModeScope = 'session',
@@ -288,6 +297,7 @@ class AgentCapabilities {
       if (_advertisedDictationReason != null)
         'dictation_unavailable_reason': _advertisedDictationReason,
       if (dictationRelay != null) 'dictation_relay_v1': dictationRelay,
+      if (backgroundTools != null) 'background_tools_v1': backgroundTools,
       'voice_origin_v1': voiceOrigin,
       // Plan 566: build-static support for atomic pending-steer send-now.
       'pending_steer_send_now_v1': true,
