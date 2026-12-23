@@ -898,6 +898,44 @@ void main() {
     );
   });
 
+  test('a wrong-typed reserved argument is noted on a foreground result',
+      () async {
+    final tool = _BackgroundTestTool(
+      'notes_252e',
+      run: (_) async => ToolExecutionResult.text('instant'),
+    );
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final callbacks = _RecordingCallbacks();
+
+    await coordinatorUnderTest.executeToolCalls(
+      [
+        ToolCall(
+          id: 'call-notes',
+          name: 'notes_252e',
+          arguments: const {'background_after_ms': 'abc', 'timeout_ms': 'soon'},
+        ),
+      ],
+      parallel: false,
+      callbacks: callbacks,
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      cancellationScope: runScope(),
+    );
+
+    final result = callbacks.results['call-notes']!;
+    expect(result, startsWith('background_after_ms must be an integer'));
+    expect(result, contains('timeout_ms must be an integer'));
+    expect(result, endsWith('instant'));
+  });
+
   test('the coordinator applies the call\'s timeout_ms to its deadline',
       () async {
     final slow = ToolBackgroundRegistry(

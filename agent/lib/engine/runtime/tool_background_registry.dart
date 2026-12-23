@@ -457,7 +457,7 @@ class ToolBackgroundRegistry {
       if (effectiveOptions.startsInBackground) {
         // background: true starts at once; background_after_ms is ignored.
         if (!runScope.isPublicationOpen) {
-          return (result: await toolFuture, moved: null);
+          return (result: _withNotes(task, await toolFuture), moved: null);
         }
         try {
           move(task, future: toolFuture, deadlineAt: task.deadlineAt);
@@ -465,7 +465,7 @@ class ToolBackgroundRegistry {
           Logger('ToolBackgroundRegistry').warning(
             'Could not persist background handoff; keeping the tool in the foreground.',
           );
-          return (result: await toolFuture, moved: null);
+          return (result: _withNotes(task, await toolFuture), moved: null);
         }
         return (
           result: ToolExecutionResult.text(task.firstEntryText()),
@@ -478,10 +478,13 @@ class ToolBackgroundRegistry {
         task.moveRequested.future.then((_) => const _MovedByRequest()),
       ]);
       if (winner is! _MovedByRequest) {
-        return (result: winner as ToolExecutionResult, moved: null);
+        return (
+          result: _withNotes(task, winner as ToolExecutionResult),
+          moved: null,
+        );
       }
       if (!runScope.isPublicationOpen) {
-        return (result: await toolFuture, moved: null);
+        return (result: _withNotes(task, await toolFuture), moved: null);
       }
       try {
         move(task, future: toolFuture, deadlineAt: task.deadlineAt);
@@ -489,7 +492,7 @@ class ToolBackgroundRegistry {
         Logger('ToolBackgroundRegistry').warning(
           'Could not persist background handoff; keeping the tool in the foreground.',
         );
-        return (result: await toolFuture, moved: null);
+        return (result: _withNotes(task, await toolFuture), moved: null);
       }
       return (
         result: ToolExecutionResult.text(task.firstEntryText()),
@@ -500,6 +503,24 @@ class ToolBackgroundRegistry {
       runHandle.release();
       release(task);
     }
+  }
+
+  /// The foreground result with the notes prepended: the model hears about a
+  /// clamped or unreadable reserved argument even when nothing moved. A moved
+  /// call already carries them in its first entry.
+  ToolExecutionResult _withNotes(
+    BackgroundToolTask task,
+    ToolExecutionResult result,
+  ) {
+    if (task.notes.isEmpty) return result;
+    return ToolExecutionResult(
+      blocks: [
+        ToolTextBlock(text: task.notes.join(' ')),
+        ...result.blocks,
+      ],
+      isError: result.isError,
+      errorCode: result.errorCode,
+    );
   }
 
   /// Keeps the latest progress (and so the fingerprint) of a running call.
