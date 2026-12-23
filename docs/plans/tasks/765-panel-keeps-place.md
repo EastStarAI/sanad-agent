@@ -1,7 +1,7 @@
 ---
 title: "765: right panel keeps scroll position and tabs"
 status: "in_progress"
-current_gate: "G0"
+current_gate: "G1"
 remaining_estimate: "1h"
 priority: "normal"
 parent_plan: "../done/308-right-panel.md"
@@ -43,14 +43,14 @@ parent 308):
 ## Gates
 
 ### G0 - Task plan
-- [ ] Write `docs/plans/tasks/765-panel-keeps-place.md` and commit.
+- [x] Write `docs/plans/tasks/765-panel-keeps-place.md` and commit.
 
 ### G1 - Red tests
-- [ ] Defect 1 red test: horizontal scroll offset of a long-line code file
+- [x] Defect 1 red test: horizontal scroll offset of a long-line code file
   survives tab switch away and back (dock and phone sheet; Arabic once).
-- [ ] Defect 2 red test: Settings round trip with and without a language change
+- [x] Defect 2 red test: Settings round trip with and without a language change
   to prove exact cause.
-- [ ] Conversation switch red test: switching from conversation A to B and back
+- [x] Conversation switch red test: switching from conversation A to B and back
   keeps each conversation's own tabs (and open state).
 
 ### G2 - Implementation

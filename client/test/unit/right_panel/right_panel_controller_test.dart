@@ -74,6 +74,42 @@ void main() {
       expect(controller.activeTab, isNull);
     });
 
+    test('switching conversations and transient null bind keep each conversation tabs until restart', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      final tabA = RightPanelTab.file('a.dart');
+      final tabB = RightPanelTab.file('b.dart');
+
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      controller.open(tabA);
+
+      controller.bind(deviceId: 'd1', sessionId: 's2');
+      expect(controller.tabs, isEmpty);
+      controller.open(tabB);
+
+      // Transient empty bind (e.g. during a route reload) must not wipe either conversation.
+      controller.bind(deviceId: null, sessionId: null);
+      expect(controller.tabs, isEmpty);
+      expect(controller.isOpen, isFalse);
+
+      expect(controller.bind(deviceId: 'd1', sessionId: 's1'), isTrue);
+      expect(controller.tabs, [tabA]);
+      expect(controller.activeTab, tabA);
+      expect(controller.isOpen, isTrue);
+
+      expect(controller.bind(deviceId: 'd1', sessionId: 's2'), isTrue);
+      expect(controller.tabs, [tabB]);
+      expect(controller.activeTab, tabB);
+      expect(controller.isOpen, isTrue);
+
+      // Only a fresh controller (app restart) starts empty and closed.
+      final restarted = RightPanelController();
+      addTearDown(restarted.dispose);
+      restarted.bind(deviceId: 'd1', sessionId: 's1');
+      expect(restarted.tabs, isEmpty);
+      expect(restarted.isOpen, isFalse);
+    });
+
     test('the docked width survives a conversation switch and resets on restart', () {
       final controller = RightPanelController();
       addTearDown(controller.dispose);
