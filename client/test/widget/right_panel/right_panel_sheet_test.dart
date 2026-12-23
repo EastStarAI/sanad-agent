@@ -577,7 +577,7 @@ void main() {
       (
         'file tree',
         const RightPanelTab.files(),
-        () => find.text('file_2.dart'),
+        () => find.descendant(of: find.byType(FilesTab), matching: find.byType(ListView)),
         () => find.descendant(of: find.byType(FilesTab), matching: find.byType(Scrollable)).first,
         true,
         false,
@@ -639,6 +639,9 @@ void main() {
         await tester.drag(spec.$3(), const Offset(0, -320));
         await tester.pumpAndSettle();
         expect(tester.getRect(sheet).height, closeTo(844, 2), reason: '${spec.$1} drag up at 2/3 -> full');
+        if (spec.$1 == 'code') {
+          expect(find.byKey(const Key('right_panel_file_code_horizontal')), findsOneWidget);
+        }
 
         if (spec.$5) {
           // Scroll down into the list at full height, then drag down: only scrolls list.
@@ -686,7 +689,9 @@ void main() {
     await pumpSheetHost(tester, controller: ctx.panel, registry: ctx.registry, platform: TargetPlatform.iOS);
 
     final filesScroll = find.descendant(of: find.byType(FilesTab), matching: find.byType(Scrollable)).first;
-    await tester.drag(filesScroll, const Offset(0, -520));
+    await tester.drag(filesScroll, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    await tester.drag(filesScroll, const Offset(0, -240));
     await tester.pumpAndSettle();
     final savedFilesOffset = ctx.filesController.scrollOffset;
     expect(savedFilesOffset, greaterThan(0));
