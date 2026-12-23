@@ -173,10 +173,15 @@ class McpRuntimeManager {
     }
   }
 
-  /// Fences a listing already running for [serverName] without dropping the
-  /// cached answers of its other configurations.
-  void fenceToolSpecs(String serverName) =>
-      _toolSpecsListing.fenceServer(serverName);
+  /// Fences a listing already running for [serverName] and closes its session,
+  /// without dropping the cached answers of its other configurations.
+  Future<void> fenceToolSpecs(String serverName) async {
+    _toolSpecsListing.fenceServer(serverName);
+    // Closing advances the pool generation the listing retry gate reads, so
+    // the in-flight attempt neither retries nor stores a client for the
+    // replaced configuration and leaves no live session behind.
+    await _closeConnection(serverName);
+  }
 
   /// The tools already discovered for [server], or `null` when unknown or the
   /// cached listing was recorded for a different configuration.

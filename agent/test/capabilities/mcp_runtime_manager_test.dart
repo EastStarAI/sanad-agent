@@ -479,6 +479,37 @@ void main() {
       expect(manager.cachedToolSpecsFor(config), isNull);
     });
 
+    test('a reconfigured connector is not retried by its running listing',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.listGate = Completer<void>();
+      manager.listError = StateError('connection lost');
+
+      final listing = manager.listToolSpecs();
+      // The first connect is pending on its failing tool list.
+      await Future<void>.delayed(Duration.zero);
+      await manager.fenceToolSpecs('test-server');
+      manager.listGate!.complete();
+      final specs = await listing;
+
+      // The old configuration is never reconnected and keeps no live session.
+      expect(specs, isEmpty);
+      expect(manager.connectCallCount, 1);
+      expect(manager.createdClients, hasLength(1));
+      expect(
+        manager.createdClients.where((client) => !client.isDisconnected),
+        isEmpty,
+      );
+      expect(manager.cachedToolSpecsFor(config), isNull);
+    });
+
     test('an inspection records its tools for a cache-only settings read', () async {
       final server = McpServerConfig(
         name: 'demo-server',

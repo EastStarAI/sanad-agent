@@ -111,7 +111,7 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
 ### G2 - Implementation
 - [x] `McpToolSpecsListing`: shared configuration-keyed cache, in-flight
       coalescing, concurrent listing with ordered assembly, no connection
-      teardown, per-connector trace durations. (Round 2, card 381: a per-name fence checked before storing and before the retry connects; the save path closes a disabled or removed connector's session.)
+      teardown, per-connector trace durations. (Round 2, card 381: a per-name fence checked before storing and before the retry connects; the save path closes a disabled or removed connector's session. Round 3: a reconfigured connector's fence also closes its session, so the retry gate reads the advanced generation, the old configuration is never reconnected, no session stays live, and nothing is cached.)
 - [x] `McpToolSpecsListing.warmUp`: enabled connectors only, successes only,
       never throws. (Round 2, card 381: one pass attempts each name+configuration once, failed ones included.)
 - [x] `McpRuntimeManager`: expose `warmUpToolSpecs`, drop the unused
