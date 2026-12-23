@@ -9,7 +9,16 @@ import 'permission_request_presentation.dart';
 /// timeline scrolling and announced via a semantics live region.
 class PendingInteractiveCards extends StatefulWidget {
   final List<DeviceSuspendedRequest> requests;
-  const PendingInteractiveCards({super.key, required this.requests});
+
+  /// The tool call whose card the Background tasks tab asked for; its card is
+  /// outlined so a tail with several cards is unambiguous.
+  final String? highlightedToolCallId;
+
+  const PendingInteractiveCards({
+    super.key,
+    required this.requests,
+    this.highlightedToolCallId,
+  });
 
   @override
   State<PendingInteractiveCards> createState() => _PendingInteractiveCardsState();
@@ -46,9 +55,15 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
               margin: const EdgeInsets.only(top: 8),
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: scheme.surface,
+                color: request.toolCallId == widget.highlightedToolCallId
+                    ? scheme.primary.withValues(alpha: 0.06)
+                    : scheme.surface,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: scheme.outline.withValues(alpha: 0.30)),
+                border: Border.all(
+                  color: request.toolCallId == widget.highlightedToolCallId
+                      ? scheme.primary
+                      : scheme.outline.withValues(alpha: 0.30),
+                ),
               ),
               child: ConversationPermissionCard(key: ValueKey('${request.sessionId}:${request.requestId}'), request: request, borderColor: scheme.outline.withValues(alpha: 0.20)),
             ),

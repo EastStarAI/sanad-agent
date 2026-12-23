@@ -36,6 +36,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/manual_scroll_anchor_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchors.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_scroll_metrics_tracker.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_visible_anchor.dart';
@@ -86,6 +87,11 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   final Future<void> Function(String eventId)? onLoadAnchoredHistory;
   final Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles;
 
+  /// Brings a waiting card into view when the Background tasks tab asks for
+  /// one; the card stays the tail item, so the request is a scroll plus a
+  /// highlight, never a second copy of the card.
+  final PendingCardRevealController? pendingCardReveal;
+
   /// The presented device's attachment capability, read when an inline-edit
   /// attachment is validated so it enforces the same limits as the composer.
   /// `null` applies the canonical default limits.
@@ -120,6 +126,7 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.onLoadNewerHistory,
     this.onLoadAnchoredHistory,
     this.pickEditAttachmentFiles,
+    this.pendingCardReveal,
     this.attachmentCapability,
     this.viewImageMediaLoader,
     this.userAttachmentMediaLoader,
@@ -147,6 +154,8 @@ class _BrainActivityViewState extends State<BrainActivityView>
   final GlobalKey _pendingCardsKey = GlobalKey();
   bool _hasPendingCards = false;
   bool _syncedInitialPending = false;
+  String? _revealedCardToolCallId;
+  int _lastRevealRevision = 0;
   final Map<String, GlobalKey> _eventViewportKeys = {};
   double _composerHeight = ConversationTimelineGeometry.defaultComposerHeight;
   bool _hasMeasuredComposer = false;
@@ -207,6 +216,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     _prepareInitialSessionPosition();
     _isOpeningSession = _timelineItems.isEmpty;
     _subscribeToMessages();
+    widget.pendingCardReveal?.addListener(_handlePendingCardReveal);
     _syncClockTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _updateComposerHeight();
@@ -230,6 +240,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.pendingCardReveal?.removeListener(_handlePendingCardReveal);
     _clockTimer?.cancel();
     _clockNotifier.dispose();
     unawaited(_messagesSubscription?.cancel());
@@ -240,6 +251,17 @@ class _BrainActivityViewState extends State<BrainActivityView>
 
   List<DeviceSuspendedRequest> _pendingRequestsFor(ConversationInputState s) =>
       widget.sessionId == null ? const [] : s.effectivePendingSuspendedRequests.where((r) => r.sessionId == widget.sessionId).toList(growable: false);
+
+  /// Scrolls the waiting cards into view and marks the requested one.
+  void _handlePendingCardReveal() {
+    final controller = widget.pendingCardReveal;
+    if (controller == null || !mounted || controller.revision == _lastRevealRevision) return;
+    _lastRevealRevision = controller.revision;
+    final toolCallId = controller.toolCallId;
+    if (toolCallId == null) return;
+    setState(() => _revealedCardToolCallId = toolCallId);
+    _reveal.scrollToBottom();
+  }
 
   bool _pendingChanged(ConversationInputState p, ConversationInputState c) =>
       !listEquals(_pendingRequestsFor(p), _pendingRequestsFor(c));
@@ -252,7 +274,11 @@ class _BrainActivityViewState extends State<BrainActivityView>
     child: SizeChangedLayoutNotifier(
       child: BlocBuilder<ConversationInputCubit, ConversationInputState>(
         buildWhen: _pendingChanged,
-        builder: (context, state) => PendingInteractiveCards(key: _pendingCardsKey, requests: _pendingRequestsFor(state)),
+        builder: (context, state) => PendingInteractiveCards(
+          key: _pendingCardsKey,
+          requests: _pendingRequestsFor(state),
+          highlightedToolCallId: _revealedCardToolCallId,
+        ),
       ),
     ),
   );

@@ -23,7 +23,20 @@ class BackgroundTasksTab extends StatefulWidget {
   /// Cancels one task by the tool call id its row already targets.
   final ValueChanged<String>? onCancelTask;
 
-  const BackgroundTasksTab({super.key, required this.view, this.onCancelTask});
+  /// Reveals the waiting card of one task in the conversation, by tool call id.
+  final ValueChanged<String>? onOpenCard;
+
+  /// Closes the sheet presentation before the card is revealed; null when the
+  /// tab is docked and the panel stays open.
+  final VoidCallback? onDismissSheet;
+
+  const BackgroundTasksTab({
+    super.key,
+    required this.view,
+    this.onCancelTask,
+    this.onOpenCard,
+    this.onDismissSheet,
+  });
 
   @override
   State<BackgroundTasksTab> createState() => _BackgroundTasksTabState();
@@ -81,6 +94,8 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
             () => _expandedTaskId = _expandedTaskId == task.taskId ? null : task.taskId,
           ),
           onCancelTask: widget.onCancelTask,
+          onOpenCard: widget.onOpenCard,
+          onDismissSheet: widget.onDismissSheet,
         );
       },
     );
@@ -92,12 +107,16 @@ class _BackgroundTaskTile extends StatelessWidget {
   final bool expanded;
   final VoidCallback onTap;
   final ValueChanged<String>? onCancelTask;
+  final ValueChanged<String>? onOpenCard;
+  final VoidCallback? onDismissSheet;
 
   const _BackgroundTaskTile({
     required this.task,
     required this.expanded,
     required this.onTap,
     required this.onCancelTask,
+    required this.onOpenCard,
+    required this.onDismissSheet,
   });
 
   @override
@@ -106,13 +125,22 @@ class _BackgroundTaskTile extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final toolCallId = task.toolCallId;
     final canStop = task.isLive && toolCallId != null && onCancelTask != null;
+    // The waiting row's job is to lead to its card; a row with no card in this
+    // Client keeps the ordinary details toggle.
+    final canOpenCard = task.hasPendingCard && toolCallId != null && onOpenCard != null;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         InkWell(
           key: Key('background_task_${task.taskId}'),
-          onTap: onTap,
+          onTap: canOpenCard
+              ? () {
+                  // A sheet covers the conversation, so it closes first.
+                  if (RightPanelSheet.isInSheet(context)) onDismissSheet?.call();
+                  onOpenCard!(toolCallId);
+                }
+              : onTap,
           child: Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 6, 6),
             child: Row(
@@ -178,9 +206,13 @@ class _BackgroundTaskTile extends StatelessWidget {
                     constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                   ),
                 Icon(
-                  expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                  canOpenCard
+                      ? Icons.front_hand_outlined
+                      : expanded
+                      ? Icons.expand_less_rounded
+                      : Icons.expand_more_rounded,
                   size: 18,
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: canOpenCard ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
                 ),
               ],
             ),

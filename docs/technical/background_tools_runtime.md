@@ -84,6 +84,12 @@ request, or the task's durable settled entry, ends it. The rule lives once in
 hands them to `PendingSuspendedRequestRegistry.reconcileSnapshot` as protected
 ids.
 
+The Background tasks tab rows of a waiting task lead back to that card: the
+row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
+card's tool call, the conversation scrolls to its trailing card and highlights
+it, and on the phone sheet the tab dismisses the sheet first. A row whose card
+the Client does not hold still expands its details instead.
+
 ## Stop
 
 Stop ends the session's interactive waits but not a call the background still

@@ -79,12 +79,16 @@ void main() {
   late RightPanelController panel;
   late RightPanelTabRegistry registry;
   late List<String> cancelled;
+  late List<String> openedCards;
+  late List<String> order;
   var currentEvents = const <CanonicalEvent>[];
   var currentPending = const <DeviceSuspendedRequest>[];
 
   setUp(() {
     panel = RightPanelController();
     cancelled = <String>[];
+    openedCards = <String>[];
+    order = <String>[];
     registry = RightPanelTabRegistry()
       ..register(
         RightPanelTabKind.backgroundTasks,
@@ -94,6 +98,11 @@ void main() {
             pendingRequests: currentPending,
           ),
           onCancelTask: cancelled.add,
+          onOpenCard: (toolCallId) {
+            order.add('open:$toolCallId');
+            openedCards.add(toolCallId);
+          },
+          onDismissSheet: () => order.add('dismiss'),
         ),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
       );
@@ -242,6 +251,33 @@ void main() {
     await pumpSheet(tester, events: [moved]);
     expect(find.text('Running'), findsOneWidget);
     expect(find.text('Waiting for you'), findsNothing);
+  });
+
+  testWidgets('the row of a waiting task opens its card and closes the sheet first', (tester) async {
+    await pumpSheet(
+      tester,
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
+      pending: [pendingAskUser('call-a')],
+    );
+
+    await tester.tap(find.byKey(const Key('background_task_task-a')));
+    await tester.pump();
+
+    expect(openedCards, ['call-a']);
+    expect(order, ['dismiss', 'open:call-a'], reason: 'the sheet closes before the card is revealed');
+  });
+
+  testWidgets('a row with no waiting card still expands its details', (tester) async {
+    await pumpSheet(
+      tester,
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a', state: 'awaiting_user')],
+    );
+
+    await tester.tap(find.byKey(const Key('background_task_task-a')));
+    await tester.pumpAndSettle();
+
+    expect(openedCards, isEmpty);
+    expect(find.byKey(const Key('background_task_details_task-a')), findsOneWidget);
   });
 
   testWidgets('360-wide Arabic RTL sheet keeps touch targets and never overflows', (tester) async {

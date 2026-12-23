@@ -21,6 +21,7 @@ class BackgroundTaskEntry {
     required this.finishedAt,
     required this.resultText,
     required this.partialOutput,
+    required this.hasPendingCard,
   });
 
   /// The globally unique task id the Agent names in both entries.
@@ -39,6 +40,11 @@ class BackgroundTaskEntry {
 
   /// The first entry's partial tool output, if it had one.
   final String? partialOutput;
+
+  /// Whether this Client holds the waiting card of the call: the row can then
+  /// lead to it. A durable `awaiting_user` row without a card has nothing to
+  /// open (the card was answered elsewhere or has not been hydrated yet).
+  final bool hasPendingCard;
 
   /// Whether the task still owns live work and can be stopped.
   bool get isLive =>
@@ -61,7 +67,8 @@ class BackgroundTaskEntry {
         other.deadlineAt == deadlineAt &&
         other.finishedAt == finishedAt &&
         other.resultText == resultText &&
-        other.partialOutput == partialOutput;
+        other.partialOutput == partialOutput &&
+        other.hasPendingCard == hasPendingCard;
   }
 
   @override
@@ -75,6 +82,7 @@ class BackgroundTaskEntry {
     finishedAt,
     resultText,
     partialOutput,
+    hasPendingCard,
   );
 }
 
@@ -125,6 +133,9 @@ List<BackgroundTaskEntry> projectBackgroundTasks(
       task.deadlineAt ??= background.deadlineAt;
       if (task.toolName.isEmpty) task.toolName = event.toolName ?? '';
       task.toolCallId ??= event.toolCallId;
+      if (task.toolCallId case final callId?) {
+        task.hasPendingCard = awaitingToolCallIds.contains(callId);
+      }
       // The first entry is never rewritten; a terminal second entry wins.
       if (task.finishedAt == null) {
         final state = backgroundTaskStateFromToken(background.state);
@@ -243,6 +254,7 @@ class _TaskAccumulator {
   DateTime? finishedAt;
   String? resultText;
   String? partialOutput;
+  bool hasPendingCard = false;
 
   BackgroundTaskEntry toEntry() => BackgroundTaskEntry(
     taskId: taskId,
@@ -254,5 +266,6 @@ class _TaskAccumulator {
     finishedAt: finishedAt,
     resultText: resultText,
     partialOutput: partialOutput,
+    hasPendingCard: hasPendingCard,
   );
 }

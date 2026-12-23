@@ -16,7 +16,18 @@ class BackgroundTasksTabHost extends StatelessWidget {
   /// Cancels one task by the tool call id its row already targets.
   final ValueChanged<String>? onCancelTask;
 
-  const BackgroundTasksTabHost({super.key, this.onCancelTask});
+  /// Reveals the waiting card of one task in the conversation.
+  final ValueChanged<String>? onOpenCard;
+
+  /// Closes the sheet presentation before the card is revealed.
+  final VoidCallback? onDismissSheet;
+
+  const BackgroundTasksTabHost({
+    super.key,
+    this.onCancelTask,
+    this.onOpenCard,
+    this.onDismissSheet,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +39,8 @@ class BackgroundTasksTabHost extends StatelessWidget {
       builder: (context, view) => BackgroundTasksTab(
         view: view,
         onCancelTask: onCancelTask,
+        onOpenCard: onOpenCard,
+        onDismissSheet: onDismissSheet,
       ),
     );
   }

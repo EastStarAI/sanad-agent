@@ -21,6 +21,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_cu
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_app_bar.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
@@ -264,6 +265,9 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   late final FilesTreeController _filesTreeController;
   late final FileViewerStore _fileViewerStore;
 
+  /// One reveal intent from the Background tasks tab to the conversation.
+  final PendingCardRevealController _pendingCardReveal = PendingCardRevealController();
+
   void _syncOpenFileTabs() {
     _fileViewerStore.syncOpenPaths(
       _rightPanelController.tabs.where((tab) => tab.kind == RightPanelTabKind.file).map((tab) => tab.id),
@@ -301,6 +305,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       filesTreeController: _filesTreeController,
       fileViewerStore: _fileViewerStore,
       onCancelBackgroundTask: _cancelBackgroundTask,
+      onOpenPendingCard: _pendingCardReveal.reveal,
     );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -326,6 +331,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     if (_ownsRightPanelController) _rightPanelController.dispose();
     _filesTreeController.dispose();
     _fileViewerStore.dispose();
+    _pendingCardReveal.dispose();
     super.dispose();
   }
 
@@ -667,6 +673,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                         isMobile: !isDesktop,
                         rightPanelController: _rightPanelController,
                         onOpenFile: _openFileInRightPanel,
+                        pendingCardReveal: _pendingCardReveal,
                       ),
                 );
                 return SchedulesChromeScope(
@@ -707,9 +714,11 @@ class _MainContent extends StatelessWidget {
   final bool isMobile;
   final RightPanelController? rightPanelController;
   final ValueChanged<String>? onOpenFile;
+  final PendingCardRevealController pendingCardReveal;
 
   const _MainContent({
     required this.isMobile,
+    required this.pendingCardReveal,
     this.rightPanelController,
     this.onOpenFile,
   });
@@ -886,6 +895,7 @@ class _MainContent extends StatelessWidget {
         initialMessages: messagesState.messages,
         sessionId: sessionId,
         composerSessionId: composerSessionId,
+        pendingCardReveal: pendingCardReveal,
         viewImageMediaLoader: mediaLoaders.viewImage,
         userAttachmentMediaLoader: mediaLoaders.attachment,
         attachmentCapability: () => context.read<DeviceCapabilitiesCubit>().state.getForAgent(presentedDeviceId ?? ''),
