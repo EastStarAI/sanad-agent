@@ -111,4 +111,9 @@ append extends the measurement, but every turn can change the volatile tail.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 87.0 | 20.9 | provider limit or slowness, resources or environment, rework round, unclassified | 2 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 6.6m; resources or environment 0.3m; rework round 9m; unclassified 5.1m |
+| reviewer r1 [review-339-pressure] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.8 | 0.7 | provider limit or slowness, resources or environment, unclassified | cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.3m; resources or environment 0.3m; unclassified 0.2m |
+| reviewer r1 [review-339-pressure-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.4 | 0.0 | - | route terminal-only |
+
+Estimate vs actual: time 180m vs 114.6m wall; lines 110 vs 573; weight 4 vs -; review rounds 2
