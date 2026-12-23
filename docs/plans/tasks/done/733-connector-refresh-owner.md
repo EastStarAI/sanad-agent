@@ -93,11 +93,13 @@ runtime manager restored, so that failure is pre-existing and unrelated.
 
 - [x] Focused tests and analyzer pass with recorded durations.
 - [x] `agent/lib/capabilities/mcp/AGENTS.md` states the single owner.
-- [x] Task plan stays in `docs/plans/tasks/` for coordinator landing/move.
+- [x] Task plan moved to `docs/plans/tasks/done/` at landing.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 23.7 | 6.2 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 3.5m; unclassified 2.6m |
+| reviewer r1 [review-335-refresh-owner] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 4.8 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 40.7m wall; lines 150 vs 432; weight 3 vs -; review rounds 1
