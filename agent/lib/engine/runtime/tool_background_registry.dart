@@ -383,30 +383,31 @@ class ToolBackgroundRegistry {
       task.deadlineAt = task.startedAt.add(timeout);
       _armDeadline(task, task.deadlineAt!.difference(DateTime.now().toUtc()));
     }
-    if (effectiveOptions.startsInBackground) {
-      // background: true starts at once; background_after_ms is ignored.
-      if (!runScope.isPublicationOpen) {
-        return (result: await toolFuture, moved: null);
-      }
-      try {
-        move(task, future: toolFuture, deadlineAt: task.deadlineAt);
-      } on SqliteException {
-        Logger('ToolBackgroundRegistry').warning(
-          'Could not persist background handoff; keeping the tool in the foreground.',
-        );
-        return (result: await toolFuture, moved: null);
-      }
-      return (
-        result: ToolExecutionResult.text(task.firstEntryText()),
-        moved: task,
-      );
-    }
-    if (timeout == null || timeout > moveAfterForCall) {
+    if (!effectiveOptions.startsInBackground &&
+        (timeout == null || timeout > moveAfterForCall)) {
       timer = Timer(moveAfterForCall, () {
         if (!moveGate.isCompleted) moveGate.complete();
       });
     }
     try {
+      if (effectiveOptions.startsInBackground) {
+        // background: true starts at once; background_after_ms is ignored.
+        if (!runScope.isPublicationOpen) {
+          return (result: await toolFuture, moved: null);
+        }
+        try {
+          move(task, future: toolFuture, deadlineAt: task.deadlineAt);
+        } on SqliteException {
+          Logger('ToolBackgroundRegistry').warning(
+            'Could not persist background handoff; keeping the tool in the foreground.',
+          );
+          return (result: await toolFuture, moved: null);
+        }
+        return (
+          result: ToolExecutionResult.text(task.firstEntryText()),
+          moved: task,
+        );
+      }
       final winner = await Future.any<Object?>([
         toolFuture,
         moveGate.future.then((_) => const _MovedByRequest()),
@@ -514,7 +515,9 @@ class ToolBackgroundRegistry {
       release(task);
       return;
     }
-    await task.future;
+    // A cancelled call may end its future with an error (a cancelled card
+    // throws); settling owns that outcome, so wait only for the terminal
+    // record instead of rethrowing the tool's error here.
     await task.settled.future;
   }
 

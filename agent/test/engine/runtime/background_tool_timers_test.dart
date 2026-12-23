@@ -250,4 +250,54 @@ void main() {
     expect(scope.reason, RunCancellationReason.timeout);
     await execution;
   });
+
+  test('a background:true call on a closed run scope releases its task',
+      () async {
+    final registry = registryWith(const Duration(minutes: 10));
+    final scope = runScope();
+    await scope.cancel();
+
+    final outcome = await registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-closed-scope'),
+      runScope: scope,
+      options: const BackgroundCallArguments(
+        startsInBackground: true,
+        timeout: Duration(seconds: 30),
+      ),
+      run: (_, _) async => ToolExecutionResult.text('late'),
+      onForegroundProgress: (_) {},
+    );
+
+    expect(outcome.moved, isNull);
+    expect(registry.tasksFor(sessionId), isEmpty);
+  });
+
+  test('cancelling a moved task whose call throws still settles cancelled',
+      () async {
+    final registry = registryWith(const Duration(milliseconds: 10));
+    final gate = Completer<ToolExecutionResult>();
+    final outcome = await registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-throwing-card'),
+      runScope: runScope(),
+      run: (scope, _) {
+        scope.register('card', () async {
+          if (!gate.isCompleted) {
+            gate.completeError(StateError('The request was cancelled.'));
+          }
+        });
+        return gate.future;
+      },
+      onForegroundProgress: (_) {},
+    );
+    final task = outcome.moved!;
+
+    await registry.cancel(task.taskId).timeout(const Duration(seconds: 2));
+
+    expect(
+      records.findTask(task.taskId)!.status,
+      BackgroundToolTaskStatus.cancelled,
+    );
+  });
 }
