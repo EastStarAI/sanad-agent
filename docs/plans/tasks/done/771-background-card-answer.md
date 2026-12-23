@@ -1,9 +1,9 @@
 ---
 title: "771: Keep a moved card answerable and reachable"
 description: "Fix the live card defects from rows A7/A10/A11/A14: a card owned by a live background task survives every implicit clear, the Background tasks row opens it (phone: sheet first), and the tool-row x disappears once its task settles."
-status: in-progress
-current_gate: R2
-remaining_estimate: "4 review findings"
+status: done
+current_gate: G4
+remaining_estimate: "0"
 base_branch: plan/252-background-tools
 merge_into: plan/252-background-tools
 size_class: M
