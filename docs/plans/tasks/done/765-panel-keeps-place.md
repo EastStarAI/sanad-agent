@@ -68,9 +68,9 @@ parent 308):
   `right_panel_keeps_place_test.dart` (37/37 passed in 16.3s, wait 68ms).
 - [x] Merge latest `main` (`b13343a86`, already ancestor of `HEAD`), archive
   this task file to `docs/plans/tasks/done/`, update `docs/llms.txt`.
-- [ ] Run `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and
+- [x] Run `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and
   `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Write `REPORT.md` (<= 12 lines) with cause of defect 2, head commit,
+- [x] Write `REPORT.md` (<= 12 lines) with cause of defect 2, head commit,
   loaded skills, and live-test list.
 
 ## Acceptance Criteria
@@ -89,7 +89,7 @@ parent 308):
 
 - [x] `fvm flutter analyze` clean in `client/`.
 - [x] Focused tests and `client/test/guards` pass.
-- [ ] Plan-number and done-gate checks pass.
+- [x] Plan-number and done-gate checks pass.
 - [x] No runtime started; live-only checks listed in report.
 - [x] Task plan moved to `docs/plans/tasks/done/765-panel-keeps-place.md` and
   `docs/llms.txt` updated.
