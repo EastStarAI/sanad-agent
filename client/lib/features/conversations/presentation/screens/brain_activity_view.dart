@@ -252,6 +252,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     cardsKey: _pendingCardsKey,
     sessionId: widget.sessionId,
     reveal: widget.pendingCardReveal,
+    onRevealCard: _reveal.revealCardInView,
     onLayoutChanged: _reveal.scheduleFollowAfterFrame,
   );
 
@@ -289,6 +290,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     viewportBox: () =>
         _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
     latestEventBox: () => _latestTailBox,
+    visibleContentTopInset: () => _visibleContentTopInset,
     visibleContentBottomInset: () => _visibleContentBottomInset,
     onActivateAtBoundary: () {
       if (_reveal.usesContinuousAssistantFollow) {

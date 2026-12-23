@@ -483,6 +483,47 @@ void main() {
     expect((targetDecoration.border! as Border).top.color, scheme.primary);
   });
 
+  testWidgets('a reveal fits a shorter card completely above the composer and aligns a taller card to its top', (
+    tester,
+  ) async {
+    final reveal = PendingCardRevealController();
+    addTearDown(reveal.dispose);
+    await pumpView(
+      tester,
+      initialMessages: longMessages(),
+      pending: [
+        secretRequest(id: 'sec-fit', fieldCount: 2),
+        secretRequest(id: 'sec-tall', fieldCount: 8),
+      ],
+      size: const Size(800, 600),
+      pendingCardReveal: reveal,
+    );
+    await tester.pumpAndSettle();
+
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
+    scroll.jumpTo(scroll.position.minScrollExtent);
+    await tester.pumpAndSettle();
+
+    // Shorter card: entire card fits between top inset (48) and composer top.
+    final fitCard = find.byKey(const ValueKey('pending_card:sec-fit'));
+    reveal.reveal('session-1', 'sec-fit');
+    await tester.pumpAndSettle();
+    final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
+    final fitRect = tester.getRect(fitCard);
+    expect(fitRect.top, greaterThanOrEqualTo(47.5));
+    expect(fitRect.bottom, lessThanOrEqualTo(composerTop + 0.5));
+
+    // Taller card: height exceeds visible band, so its top aligns to visibleTop (48).
+    final tallCard = find.byKey(const ValueKey('pending_card:sec-tall'));
+    reveal.reveal('session-1', 'sec-tall');
+    await tester.pumpAndSettle();
+    final tallRect = tester.getRect(tallCard);
+    expect(tallRect.height, greaterThan(composerTop - 48));
+    expect(tallRect.top, closeTo(48, 2));
+  });
+
   testWidgets('keeps an unfocused secret draft while scrolling and discards it on resolution', (tester) async {
     final many = longMessages();
     await pumpView(tester, initialMessages: many, pending: [secretRequest()]);
