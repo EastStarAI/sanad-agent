@@ -56,13 +56,13 @@ After a daemon restart every background record settles honestly: process tasks a
 - [x] **Commit:** `feat(252f): settle every tool kind`.
 
 ### G3 - No duplicate delivery
-- [ ] **Red:** a crash after append but before delivered delivers once; a delivered record is skipped.
-- [ ] **Implement:** the idempotent delivery check.
-- [ ] **Green:** the crash test.
+- [x] **Red:** a crash after append but before delivered delivers once; a delivered record is skipped.
+- [x] **Implement:** the idempotent delivery check.
+- [x] **Green:** the crash test.
 - [x] **Commit:** `fix(252f): deliver undelivered results once` (reopened by review round 1).
 
 ### G4 - Verification and archive
-- [ ] Analyzer and focused files through `sanad-dev test`; archive.
+- [x] Analyzer and focused files through `sanad-dev test`; archive.
 - [x] **Commit:** `docs(252f): archive the task` (reopened by review round 1).
 
 ## Review round 1 (card 274)
@@ -105,9 +105,38 @@ built.
 Repair commits are not made yet: this round's changes are uncommitted in the
 worktree.
 
+## Review round 2 (card 274, plan merge with 252e)
+
+- **Finding 3 - an unanswerable preserved card.** Task 738 landed the
+per-call approval owner, so the bridge now answers a preserved card through
+`SuspendedResumeService.resumeBackgroundDecision` when a non-terminal
+`background_tool_tasks` record owns the checkpoint's call, and keeps
+`resumeFromDecision` for every foreground card. After a successful resume the
+record is superseded (`BackgroundCardAnswerCoordinator.settleAnswered`), the
+same policy startup reconciliation applies to a record whose outcome is
+already in history; it is not marked terminal, because a terminal record
+without its machine entry would receive a synthetic second entry. Covered by
+`agent/test/interfaces/runtime/background_card_answer_restart_test.dart`:
+allow, deny, a question's answer, two devices answering (one claim), and a
+foreground card keeping the work-item route.
+- **Finding 4 - Stop dropped a background card.** Stop now computes the
+request ids owned by non-terminal background records and keeps them: the
+durable checkpoint survives (`deleteSuspendedCheckpointsForSession` gained
+`keptRequestIds`), and the `stopped` payload carries `kept_request_ids` so the
+Client keeps exactly those cards (absent field keeps the old clear-all).
+Covered by `agent/test/interfaces/runtime/background_card_stop_restart_test.dart`
+(Keep, old payload shape, restart after Stop) and the Client handler tests.
+- **Point 5 - the preserved card's deadline.** Not this task's. Plan 252 says a
+waiting card has no automatic end (it waits until answered, closed or stopped)
+and that waiting for approval is never counted in `timeout_ms`. The stored
+`deadline_at` is the pre-pause deadline (the pause lives only in the live
+registry), so re-arming it after a restart would expire the call earlier than
+live semantics allow and would attach a live timer to a durable record, which
+rule 9 ("Restart interrupts, never adopts") forbids. No re-arm is built.
+
 ## Acceptance criteria
 
 - [x] After a restart no background process survives.
-- [ ] A card pending before the restart is still answerable after it - STOP: needs task 738's per-call approval owner (see Review round 1).
+- [x] A card pending before the restart is still answerable after it.
 - [x] No result is delivered twice.
 - [x] No process is adopted.

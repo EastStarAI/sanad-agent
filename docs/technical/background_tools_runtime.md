@@ -27,8 +27,11 @@ The registry is empty after a restart; the durable records are the only truth.
 `BackgroundTaskRestartReconciler` runs in two phases around session recovery:
 
 1. Before recovery it settles every unsettled record:
-   - a card owned by a preserved suspended checkpoint keeps its record (and
-     its deadline) so the wait stays answerable;
+   - a card owned by a preserved suspended checkpoint keeps its record so
+     the wait stays answerable. Its stored deadline is neither re-armed nor
+     extended: a waiting card has no automatic end, and waiting for approval
+     is never counted in `timeout_ms`, so the pre-pause deadline in the record
+     is not a live timer a restart may adopt;
    - a call still executing in a restored work item is left to that recovery
      path - replay for a replay-safe tool, interrupted terminalization for a
      shell - and its record is removed rather than delivered twice;
@@ -51,3 +54,29 @@ The registry is empty after a restart; the durable records are the only truth.
 Nothing is adopted or reattached: no PID is revived, no command is re-run from
 a record, and no process is signalled without the fingerprint's start
 identity.
+
+## Answering a preserved card
+
+After a restart the Client card is projected from its checkpoint. The answer
+is claimed by `SessionExecutionStateCoordinator.claimBackgroundSuspendedDecision`
+when a non-terminal `background_tool_tasks` record owns the checkpoint's call
+(matched by session and tool-call id), and consumed by
+`SuspendedResumeService.resumeBackgroundDecision`; every foreground card keeps
+the work-item route. The claim is atomic, so two devices answering produce one
+resume and the other gets `already_resolved`. The resumed call executes the
+tool once, appends its real tool row, and continues the turn; after that the
+record is superseded by `BackgroundCardAnswerCoordinator`, which is the same
+settlement startup reconciliation applies to a record whose outcome is already
+in history (marking it terminal instead would give it a synthetic second entry
+at the next startup). No card and no checkpoint remain.
+
+## Stop
+
+Stop ends the session's interactive waits but not a call the background still
+owns. `SessionStopCoordinator` keeps the checkpoint of every card whose call
+has a non-terminal background record, deletes the rest, and the `stopped`
+payload carries the kept request ids as `kept_request_ids` (omitted when
+empty, so an ordinary stop is unchanged). The Client clears every pending card
+of the session except the named ones; without the field it clears all, as
+before. A restart after such a Stop finds the record still `awaiting_user`
+with its checkpoint, so the card remains answerable.

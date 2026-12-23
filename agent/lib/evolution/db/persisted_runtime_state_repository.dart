@@ -320,9 +320,15 @@ class PersistedRuntimeStateRepository {
   /// An explicit Stop terminalizes the session's interactive waits, so a
   /// leftover `awaiting_permission` row must not outlive it: the history
   /// projection would keep reporting `pending_permission_request` for a
-  /// session that is already stopped.
-  void deleteSuspendedCheckpointsForSession(String sessionId) =>
-      _suspendedCheckpoints.deleteSuspendedCheckpointsForSession(sessionId);
+  /// session that is already stopped. The checkpoints of [keptRequestIds] are
+  /// cards the background still owns, so Stop keeps them.
+  void deleteSuspendedCheckpointsForSession(
+    String sessionId, {
+    Set<String> keptRequestIds = const {},
+  }) => _suspendedCheckpoints.deleteSuspendedCheckpointsForSession(
+    sessionId,
+    keptRequestIds: keptRequestIds,
+  );
 
   // ── Work Items (Gate C.1) — facade delegation ───────────────────────────
 

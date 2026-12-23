@@ -135,17 +135,31 @@ class SuspendedCheckpointRepository {
     });
   }
 
-  /// Deletes every checkpoint of [sessionId].
+  /// Deletes the checkpoints of [sessionId] that no preserved card needs.
   ///
   /// An explicit Stop terminalizes the session's interactive waits, so a
   /// leftover `awaiting_permission` row must not outlive it: the history
   /// projection would keep reporting `pending_permission_request` for a
-  /// session that is already stopped.
-  void deleteSuspendedCheckpointsForSession(String sessionId) {
+  /// session that is already stopped. A card whose call moved to the
+  /// background is not a wait Stop ends - the background record still owns it
+  /// and its live wait survives - so [keptRequestIds] stay.
+  void deleteSuspendedCheckpointsForSession(
+    String sessionId, {
+    Set<String> keptRequestIds = const {},
+  }) {
     SqliteTransaction.joinOrRun(_db, () {
-      _db.execute('DELETE FROM suspended_checkpoints WHERE session_id = ?', [
-        sessionId,
-      ]);
+      if (keptRequestIds.isEmpty) {
+        _db.execute('DELETE FROM suspended_checkpoints WHERE session_id = ?', [
+          sessionId,
+        ]);
+        return;
+      }
+      final placeholders = List.filled(keptRequestIds.length, '?').join(', ');
+      _db.execute(
+        'DELETE FROM suspended_checkpoints WHERE session_id = ? '
+        'AND request_id NOT IN ($placeholders)',
+        [sessionId, ...keptRequestIds],
+      );
     });
   }
 }
