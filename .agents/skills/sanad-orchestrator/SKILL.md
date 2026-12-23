@@ -37,7 +37,7 @@ Statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Blocked`, `Agentic Rev
 
 1. **Delegate task work.** Delegate every task (incl. tracker setup). Only two allowances exist (`references/review-acceptance-merge.md`).
 2. **Independent review.** Separate session, fresh context (D51); fail closed if unavailable and report the gap. Cards always require it regardless of size.
-3. **Review rounds & findings.** Reviewer sorts every finding: `"Blocks the merge"` (returns to writer) or `"After the merge"` (own card; never holds merge). Max 2 rounds over the whole card, all tasks, and live repairs; round 2 checks only round 1's fixes in the reviewer's same session (role change starts a new session). Second rejection → stop card and ask owner through a Decision card (§2); opening it alone is not the handoff.
+3. **Review rounds & findings.** Reviewer sorts findings: `"Blocks the merge"` or `"After the merge"` (own card; never holds merge). Route blockers and rounds by the reviewer's weight (`references/review-acceptance-merge.md` "Reviews"); a stop asks the owner through a Decision card (§2; opening it alone is not the handoff). Re-reviews stay in session and check only whether prior blockers were fixed and what changed in the fixes (role change starts a new session).
 4. **Never merge without reviewer approval.** Merging without asking only under a decision in force and its written conditions.
 5. **Never idle while startable work exists.** Enqueue every unblocked task in priority order (studies first, non-overlapping writers); empty seat only when all remaining work is blocked — state why.
 6. **Own tag only.** See §1.

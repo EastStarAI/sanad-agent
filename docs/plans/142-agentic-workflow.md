@@ -362,10 +362,9 @@ holds cards, decisions and status; each machine holds only its own disposable st
   skill or to project documents it points to, read only when needed. First targets:
   `delegate-task-supervisor` (48 KB) and `sanad-delegate` (27 KB), each to about 10–15 KB in its
   main file. (T35)
-- **D56 — Reviewer repair by weight.** A reviewer may fix a finding itself when the fix weighs 1 or
-  2 on the D44 scale (Fibonacci points 1, 2, 3, 5, 8, 13 for relative effort, complexity, uncertainty
-  and risk; 1–2 means a small, clear, low-risk fix), needs no design or owner decision, and comes with a failing-then-passing test
-  where code changes; anything larger returns to the writer. (T30 fixes)
+- **D56 — Reviewer repair by weight.** The owner decision of 2026-12-24 supersedes the original
+  optional repair rule; see [Task 780 (card 446)](tasks/done/780-review-weight.md) for the decision
+  and the owning `sanad-pull-request-review` skill for the procedure.
 - **D57 — Split tasks that share a contract test it jointly.** When one piece of work is split
   into tasks that share an interface (a wire protocol, a file format, an API), the task files name
   one contract owner, and a joint contract test runs one side against the real other side before
