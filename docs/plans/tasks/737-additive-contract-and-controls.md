@@ -1,8 +1,8 @@
 ---
 title: "252gj: additive background contract, capability, two requests and the Client controls"
 status: "todo"
-current_gate: "G4"
-remaining_estimate: "40%"
+current_gate: "G5"
+remaining_estimate: "20%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -74,8 +74,8 @@ requests `tool_background_request` and `tool_cancel_request`, with the tool-row
 - [x] **Commit:** `feat(252gj): add the tool row controls`.
 
 ### G4 - Joint skew
-- [ ] **Red/Green:** the real Agent output is decoded by the real Client mapper for both directions; an old Client parser ignores the block.
-- [ ] **Commit:** `test(252gj): prove the background wire in both directions`.
+- [x] **Red/Green:** the real Agent output is decoded by the real Client mapper for both directions; an old Client parser ignores the block.
+- [x] **Commit:** `test(252gj): prove the background wire in both directions`.
 
 ### G5 - Verification and archive
 - [ ] Analyzers pass; every focused file runs through `sanad-dev test`.
