@@ -88,12 +88,12 @@ class NotificationSettingsState extends Equatable {
   final NotificationTestOutcome? testOutcome;
 
   /// The OS has not been asked yet, so Settings offers the ask instead of
-  /// claiming a refusal. On macOS an earlier Home-local ask must not hide
-  /// Enable while the system explicitly says it is undecided.
+  /// claiming a refusal. On macOS and iOS an earlier Home-local ask must not
+  /// hide Enable while the system explicitly says it is undecided.
   bool get needsPermissionRequest =>
       platformSupported &&
       permission == NotificationPermissionStatus.unknown &&
-      (AppPlatform.isMacOS || !permissionRequested);
+      (AppPlatform.isMacOS || AppPlatform.isIOS || !permissionRequested);
 
   /// The ask was made and the OS refused; Settings explains it and offers the
   /// system pane instead of prompting again.

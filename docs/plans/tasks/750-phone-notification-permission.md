@@ -32,9 +32,9 @@ Report undecided notification permission honestly on iOS and Android 13+, and as
 - [x] Share `_readNativeAuthorization()` with its 5 s timeout across macOS, iOS, and Android in `client/lib/features/notifications/infrastructure/notification_backend_native.dart`, keeping plugin fallbacks and returning Android's direct boolean request result; update stale iOS comment.
 
 ### G2 — Automatic once-only mobile ask
-- [ ] Keep iOS `needsPermissionRequest` truthful while native status is `unknown` in `client/lib/features/notifications/presentation/bloc/notification_settings_state.dart`.
-- [ ] Add `ensureMobilePermissionPrompted` and Android 13+ `wasPermissionRequested` normalization in `client/lib/features/notifications/presentation/bloc/notification_settings_cubit.dart`.
-- [ ] Wire `ensureMobilePermissionPrompted` in `client/lib/features/notifications/presentation/notification_bridge.dart` after pipeline load, on sign-in, and on foreground resume, guarded so failures never disturb start or sign-in.
+- [x] Keep iOS `needsPermissionRequest` truthful while native status is `unknown` in `client/lib/features/notifications/presentation/bloc/notification_settings_state.dart`.
+- [x] Add `ensureMobilePermissionPrompted` and Android 13+ `wasPermissionRequested` normalization in `client/lib/features/notifications/presentation/bloc/notification_settings_cubit.dart`.
+- [x] Wire `ensureMobilePermissionPrompted` in `client/lib/features/notifications/presentation/notification_bridge.dart` after pipeline load, on sign-in, and on foreground resume, guarded so failures never disturb start or sign-in.
 
 ### G3 — Tests and docs
 - [ ] Extend `client/test/unit/features/notifications/notification_backend_native_test.dart` for iOS (`notDetermined`, `denied`, `granted`, fallback) and Android (API 33+ `notDetermined`, `granted`, fallback, direct request result).
