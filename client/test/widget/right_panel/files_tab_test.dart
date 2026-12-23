@@ -11,6 +11,7 @@ import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -159,6 +160,102 @@ void main() {
 
     completer.complete(snapshot('/repo/lib', const []));
     expect(await first, same(await second));
+  });
+
+  test('a late answer after a device or workspace switch never replaces the new tree', () async {
+    final oldAnswer = Completer<WorkspaceTreeSnapshot>();
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) =>
+        workspaceId == 'ws-old' ? oldAnswer.future : Future.value(snapshot('/repo', const []));
+
+    controller.bind(device: device, workspaceId: 'ws-old');
+    controller.ensureRootLoaded(notifyStart: false);
+    final otherDevice = DeviceConfig(id: 'd2', name: 'Phone', isOnline: true);
+    controller.bind(device: otherDevice, workspaceId: 'ws-new');
+    controller.ensureRootLoaded(notifyStart: false);
+    expect(transport.browseWorkspaceTreeRequests, [
+      {'device_id': 'd1', 'workspace_id': 'ws-old', 'path': null},
+      {'device_id': 'd2', 'workspace_id': 'ws-new', 'path': null},
+    ]);
+
+    await Future<void>.delayed(Duration.zero);
+    oldAnswer.complete(
+      snapshot('/repo', [
+        const WorkspaceTreeEntry(name: 'old.dart', path: '/repo/old.dart', relativePath: 'old.dart', isDirectory: false),
+      ]),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.snapshotFor('')!.entries, isEmpty);
+  });
+
+  testWidgets('an expanded folder shows loading, then its children', (tester) async {
+    final pending = Completer<WorkspaceTreeSnapshot>();
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) {
+      if (path == '/repo/dir') return pending.future;
+      return Future.value(
+        snapshot('/repo', [
+          const WorkspaceTreeEntry(name: 'dir', path: '/repo/dir', relativePath: 'dir', isDirectory: true),
+        ]),
+      );
+    };
+
+    await pumpTab(tester);
+    await tester.tap(find.text('dir'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('right_panel_tree_status_/repo/dir')), findsOneWidget);
+
+    pending.complete(
+      snapshot('/repo/dir', [
+        const WorkspaceTreeEntry(name: 'child.dart', path: '/repo/dir/child.dart', relativePath: 'dir/child.dart', isDirectory: false),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('child.dart'), findsOneWidget);
+    expect(find.byKey(const ValueKey('right_panel_tree_status_/repo/dir')), findsNothing);
+  });
+
+  testWidgets('an expanded folder shows error+retry and then empty', (tester) async {
+    var mode = 'error';
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async {
+      if (path == '/repo/dir') {
+        if (mode == 'error') throw StateError('boom');
+        return snapshot('/repo/dir', const []);
+      }
+      return snapshot('/repo', [
+        const WorkspaceTreeEntry(name: 'dir', path: '/repo/dir', relativePath: 'dir', isDirectory: true),
+      ]);
+    };
+
+    await pumpTab(tester);
+    await tester.tap(find.text('dir'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('right_panel_tree_status_/repo/dir')), findsOneWidget);
+    expect(find.text('Could not load files.'), findsOneWidget);
+
+    mode = 'empty';
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('This folder is empty.'), findsOneWidget);
+    expect(
+      transport.browseWorkspaceTreeRequests.where((request) => request['path'] == '/repo/dir'),
+      hasLength(2),
+    );
+  });
+
+  testWidgets('the app bar action opens Files beside Details with Details active', (tester) async {
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: RightPanelAppBarAction(controller: panel)),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('right_panel_open_btn')));
+    await tester.pump();
+
+    expect(panel.tabs, [const RightPanelTab.conversationDetails(), const RightPanelTab.files()]);
+    expect(panel.activeTab, const RightPanelTab.conversationDetails());
   });
 
   testWidgets('handles empty, truncated+refresh, error+retry, and missing/exec_root workspace', (tester) async {
