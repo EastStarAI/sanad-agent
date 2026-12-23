@@ -325,6 +325,61 @@ void main() {
       expect(canonical, isNull);
     });
 
+    test('background_result maps to one informational machine row', () {
+      final event = agentEvent('background_result', {
+        'content': 'Background task task-1 finished.',
+        'status': 'done',
+        'timestamp': '2026-12-23T10:01:00.000Z',
+        'session_id': 'session-1',
+        'message_id': 'background:task-1',
+        'history_status': 'active',
+        'replay_eligible': false,
+        'origin_kind': 'background_result',
+        'background_task_id': 'task-1',
+        'background_task_status': 'done',
+        'metadata': {
+          'message_id': 'background:task-1',
+          'origin_kind': 'background_result',
+          'background_task_id': 'task-1',
+          'background_task_status': 'done',
+        },
+      });
+
+      final canonical = mapper.mapLiveEvent(event);
+
+      expect(canonical, isNotNull);
+      expect(canonical!.kind, EventKind.informational);
+      // The durable message id is the row identity on both the live and the
+      // history path, so a reconnect can never duplicate the entry.
+      expect(canonical.id, 'background:task-1');
+      expect(canonical.isBackgroundResult, isTrue);
+      expect(canonical.backgroundTaskId, 'task-1');
+      expect(canonical.backgroundTaskStatus, 'done');
+    });
+
+    test('background_result terminal tokens keep their status', () {
+      final cases = <String, EventStatus>{
+        'cancelled': EventStatus.cancelled,
+        'interrupted': EventStatus.error,
+        'timedOut': EventStatus.error,
+      };
+      for (final entry in cases.entries) {
+        final canonical = mapper.mapLiveEvent(
+          agentEvent('background_result', {
+            'content': 'Background task task-1 ended.',
+            'session_id': 'session-1',
+            'message_id': 'background:task-1',
+            'origin_kind': 'background_result',
+            'background_task_id': 'task-1',
+            'background_task_status': entry.key,
+          }),
+        );
+
+        expect(canonical, isNotNull, reason: entry.key);
+        expect(canonical!.status, entry.value, reason: entry.key);
+      }
+    });
+
     test('tool_use and tool_result produce same id for merging', () {
       final toolUseEvent = agentEvent('tool_use', {
         'tool': 'calculator',
@@ -835,6 +890,71 @@ void main() {
       expect(state.events.length, 1);
       expect(state.events.first.text, contains('A'));
       expect(state.events.first.text, contains('B'));
+    });
+
+    test('the second entry settles the moved row in place and folds once', () {
+      final movedAt = DateTime.utc(2026, 12, 23, 10);
+      state.apply(
+        CanonicalEvent(
+          id: 'tool_call-1',
+          kind: EventKind.toolCall,
+          status: EventStatus.running,
+          text: '',
+          timestamp: movedAt,
+          toolCallId: 'call-1',
+          tool: {
+            'name': 'shell_execute',
+            'input': {'command': 'sleep 5'},
+          },
+        ),
+      );
+      state.apply(
+        CanonicalEvent(
+          id: 'tool_call-1',
+          kind: EventKind.toolCall,
+          status: EventStatus.done,
+          text: 'Still running in the background as task task-1.',
+          timestamp: movedAt,
+          toolCallId: 'call-1',
+          tool: {
+            'name': 'shell_execute',
+            'output': 'Still running in the background as task task-1.',
+            'isError': false,
+          },
+          metadata: {
+            'background': {
+              'state': 'running',
+              'task_id': 'task-1',
+              'moved_at': movedAt.toIso8601String(),
+            },
+          },
+        ),
+      );
+      final before = state.events.single;
+      expect(before.background!.isRunning, isTrue);
+
+      state.apply(
+        CanonicalEvent(
+          id: 'background:task-1',
+          kind: EventKind.informational,
+          status: EventStatus.done,
+          text: 'Background task task-1 finished.',
+          timestamp: movedAt.add(const Duration(minutes: 1)),
+          metadata: {
+            'message_id': 'background:task-1',
+            'origin_kind': 'background_result',
+            'background_task_id': 'task-1',
+            'background_task_status': 'done',
+          },
+        ),
+      );
+
+      final row = state.events.where((event) => event.kind == EventKind.toolCall).single;
+      expect(state.events.first, same(row));
+      expect(row.text, before.text);
+      expect(row.background!.taskId, 'task-1');
+      expect(row.background!.isRunning, isFalse);
+      expect(state.events.where((event) => event.isBackgroundResult), hasLength(1));
     });
 
     test('new running reasoning replaces a stale concurrent reasoning stream', () {

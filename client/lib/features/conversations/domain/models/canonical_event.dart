@@ -73,6 +73,17 @@ class CanonicalEvent {
   BackgroundToolState? get background =>
       BackgroundToolState.fromJson(metadata?['background']);
 
+  /// Whether this is the machine-origin second entry of a background tool call.
+  bool get isBackgroundResult =>
+      metadata?['origin_kind']?.toString().trim() == 'background_result';
+
+  /// The task id of a [isBackgroundResult] entry, or the moved call's id.
+  String? get backgroundTaskId =>
+      _metadataText('background_task_id') ?? background?.taskId;
+
+  /// The terminal status token of a [isBackgroundResult] entry, if present.
+  String? get backgroundTaskStatus => _metadataText('background_task_status');
+
   String? get messageId {
     final value = metadata?['message_id']?.toString().trim();
     return value == null || value.isEmpty ? null : value;

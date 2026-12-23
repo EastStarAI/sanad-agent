@@ -440,6 +440,7 @@ requires transport-derived device-owner authority, and a Client-created schedule
     - `tool_use`: Details of the tool being called.
     - `execute_tool`: Requests local agent command line / browser execution.
     - `tool_result`: The output of a tool run.
+    - `background_result`: The machine-origin second entry of a finished background task (see the Background Tools wire contract).
     - `final_answer`: The final response text.
     - `session_title`: Updates the session's chat title.
     - `workspace.policy_changed`: Emitted when a workspace permission policy changes (payload: `{ "workspace_id": "id", "permissionMode": "default" | "full_access" }`).
@@ -1353,12 +1354,36 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
   {"state": "running", "task_id": "uuid", "moved_at": "...", "deadline_at": "..."}
   ```
   - `state` is the durable task status: `running`, `awaiting_user`, `done`,
-    `error`, `cancelled`, `timed_out`, `interrupted`, `delivered`.
+    `error`, `cancelled`, `timedOut`, `interrupted`, `delivered`.
   - `task_id` is the globally unique task id; the first entry the model reads
     names the same id.
   - `moved_at` and `deadline_at` are optional ISO-8601 instants.
   - The event type and its terminal `status` keep their existing meaning: the
     block is metadata and no new status value is introduced.
+  - A terminal `state` (anything but `running` or `awaiting_user`) means the
+    call is no longer controllable: the first row keeps its place and text but
+    loses its stop control, live exactly as after a reload.
+- **Event: `background_result` (Agent → Client, one per finished background
+  task):** the second appearance, published once the machine entry's history row
+  is committed. It travels on the same canonical event channel as a
+  conversation's other events, never through a plugin hook.
+  ```json
+  {"content": "...", "status": "done", "timestamp": "...",
+   "message_id": "background:<taskId>", "history_status": "active",
+   "replay_eligible": false, "origin_kind": "background_result",
+   "background_task_id": "uuid", "background_task_status": "done",
+   "metadata": {"message_id": "background:<taskId>", "origin_kind": "background_result", "...": "..."}}
+  ```
+  - `message_id` and `background_task_status` are the same identity and the
+    same durable status token the `get_session_history` row carries, so a live
+    arrival, a reload, a reconnect, and a second device fold into exactly one
+    entry (`background_task_status` uses the enum spelling, for example
+    `timedOut`).
+  - It is a machine-origin entry, never a `user_message`: a reader that does
+    not know the event type ignores it, so an older Client shows no user bubble
+    and does not break.
+  - A running turn takes it after its safe point; an idle conversation is woken
+    by the same event.
 
 ## 5. Runtime-Owned Suspension Flow (Permissions & Ask User)
 

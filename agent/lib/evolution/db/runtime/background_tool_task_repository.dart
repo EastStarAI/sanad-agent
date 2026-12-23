@@ -80,6 +80,15 @@ class BackgroundToolTaskRecord {
     required this.updatedAt,
   });
 
+  /// The additive `background` wire block for this durable task record.
+  Map<String, dynamic> toEventBlock() => {
+    'state': status.storageName,
+    'task_id': taskId,
+    if (movedAt != null) 'moved_at': movedAt!.toUtc().toIso8601String(),
+    if (deadlineAt != null)
+      'deadline_at': deadlineAt!.toUtc().toIso8601String(),
+  };
+
   factory BackgroundToolTaskRecord.fromRow(Map<String, dynamic> row) {
     final fingerprint = row['process_fingerprint']?.toString();
     return BackgroundToolTaskRecord(
