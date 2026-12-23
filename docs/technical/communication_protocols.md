@@ -288,6 +288,60 @@ requires transport-derived device-owner authority, and a Client-created schedule
     and applying both copies is idempotent for the requesting Client.
 
 
+#### B.6. Workspace File Read Command (Task 727)
+- **Command: `read_workspace_file`** (Client → Agent)
+  - Reads one bounded page of a file inside a registered, trusted workspace on behalf of the
+    authenticated transport. The caller is the stamped `CommandAuthority`, the envelope's
+    `device_id` (accepted only when it is one of the daemon's admitted device ids) and the
+    envelope's `session_id`; the model's permission mode is never consulted, and the command
+    creates no session, turn or approval. `request_id` is required so the reply stays correlated.
+    A signed-in owner's cloud Client may read too: the cloud admission the other workspace commands
+    use must pass (device, correlated request id), the session must exist on this Agent and be bound
+    to the registered workspace the request names, and the reader's confinement applies unchanged.
+  - Request Payload:
+    ```json
+    {
+      "request_id": "uuid",
+      "session_id": "uuid",
+      "workspace_id": "workspace-id",
+      "path": "relative/path.txt",
+      "offset": 0,
+      "limit": 2000,
+      "expected_revision": "opaque"
+    }
+    ```
+    `path` is workspace-relative; `offset` is a zero-based line offset and `limit` an optional line
+    count; `expected_revision` is optional and refuses a page from a changed file.
+  - Response Event: `workspace_file_content`
+    ```json
+    {
+      "request_id": "uuid",
+      "content": "text",
+      "size": 12,
+      "modified_at": "2026-01-02T03:04:05.000Z",
+      "binary": false,
+      "redacted": false,
+      "truncated": true,
+      "next_offset": 1,
+      "revision": "opaque"
+    }
+    ```
+    `binary` is a result with empty content. `truncated` means more lines exist and `next_offset`
+    continues the read. The JSON-encoded reply text is capped at 128 KiB of UTF-8, trimming trailing
+    whole lines, so an escaped or multibyte page stays inside one frame.
+  - Refusals are `error` events carrying `request_id`, one typed `code` and a generic message, with no
+    content or file metadata: `caller_not_authorized`, `wrong_device`, `wrong_session`,
+    `ambiguous_caller`, `workspace_unavailable`, `invalid_path`, `outside_workspace`,
+    `symlink_refused`, `not_a_regular_file`, `protected_path`, `credential_file`, `not_found`,
+    `too_large`, `stale_revision`, `file_changed`, `io_error`, `busy`, `timeout`.
+  - Negotiation is additive: the Agent advertises `workspace_file_read_v1` in its capabilities. An
+    older Agent omits it and silently ignores the unknown command, so the Client resolves one
+    unsupported state without sending anything; it never starts a model turn or reads a file
+    locally. An Agent that accepts the command but has no reader replies `workspace_unavailable`.
+  - Caller model, confinement, paging, redaction and the written limits:
+    [Workspace File Content Reading](workspace_file_content_reading.md).
+
+
 #### C. Reverse Tool Result
 - **Event: `tool_result` (Client → Backend)**
   - Dispatches execution output of client-side tools back to the backend.
@@ -714,6 +768,7 @@ projection when one is persisted. The client displays `cached_tokens` as
 - A live in-memory pending elicitation is projected in the pending-permission request shape for `get_session_history` (text and JSON) and `sessions_list` (pending indicator and live session union) even when no durable awaiting-permission checkpoint exists yet; the live request takes precedence over a stale durable checkpoint and clears when answered, declined, cancelled, or stopped.
 - Canonical `tool_use` events place their body only in `input`, and canonical `tool_result` events place their body only in `output`. This applies to live events and reconstructed history on both transports. The client mapper consumes those structured fields; duplicating either body in `content` unnecessarily inflates payloads.
 - Reconstructed history `tool_use` rows carry `status: running|done` from the active checkpoint; a call missing from `currently_executing_tools` is `done` even before any `tool_result` row exists. Clients must honor it and keep `running` as the absent-status fallback; a completed `tool_result` enriches an already-done `tool_use` without lowering terminal status.
+- A `file_read`, `file_write`, or `file_edit` `tool_use` may carry the additive `workspace_relative_path` field on live events and reconstructed history. The Agent resolves the tool `path` against the workspace's canonical root, so a workspace registered through a symlinked alias and the same file named by its canonical absolute path share one identity. The Agent stores that identity with the tool result, bound to the workspace id that was active when the tool ran; reopening history replays it without consulting today's links, so a moved, deleted, or re-pointed workspace cannot change an old row. A row without that provenance keeps the legacy resolution. Clients prefer a non-empty, non-absolute value without `..` path segments and otherwise keep their previous text fallback; an older Client ignores the unknown key, and an older Agent sends no field. A path outside the workspace carries no field, so the existing reader boundary still refuses it. Only the Agent owns this resolution.
 - Route fields (`route_revision`, `route_updated_at`) and `provider_instance_id`/`model_provider` are **conditionally emitted** per session row (and in `get_session_history`): they appear together only when the session has a resolved `providerId`. A legacy session with no `provider_id` (e.g. created before routing existed) is returned without any route keys, so legacy clients never receive a partial route snapshot that would force the client to raise a `FormatException`.
 
 ---

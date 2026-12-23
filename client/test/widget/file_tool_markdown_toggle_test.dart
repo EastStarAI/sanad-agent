@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/file_tool_tile.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/code_content_view.dart';
 
 void main() {
   testWidgets('Markdown file reads default to rendered MD and switch to Raw', (
@@ -73,12 +74,27 @@ void main() {
   ) async {
     await _pumpTile(
       tester,
-      _event(path: 'lib/example.dart', content: 'void main() {}'),
+      _event(path: 'lib/example.dart', content: 'void main() {}\n// end'),
     );
 
     expect(find.byType(SegmentedButton<bool>), findsNothing);
     expect(find.byKey(const Key('file_read_markdown_body')), findsNothing);
     expect(find.byKey(const Key('file_read_raw_body')), findsOneWidget);
+    expect(find.byType(CodeContentView), findsOneWidget);
+    expect(find.text('1\n2'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(CodeContentView), matching: find.byType(SelectableText)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(CodeContentView),
+        matching: find.byWidgetPredicate(
+          (w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal,
+        ),
+      ),
+      findsOneWidget,
+    );
   });
 }
 

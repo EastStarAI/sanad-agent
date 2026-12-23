@@ -1,0 +1,497 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/file_content_view.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_tab_strip.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/code_content_view.dart';
+
+import '../../helpers/fake_conversation_repository.dart';
+
+class _QueuedFileTransport extends FakeConversationRepository {
+  Future<WorkspaceFileContent> Function(String path, int offset, String? expectedRevision)? onRead;
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    DeviceConfig agent,
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) async {
+    workspaceFileReadRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'workspace_id': workspaceId,
+      'path': path,
+      'offset': '$offset',
+      'limit': limit?.toString(),
+      'expected_revision': expectedRevision,
+    });
+    final handler = onRead;
+    if (handler != null) return handler(path, offset, expectedRevision);
+    return workspaceFileReadResult ?? WorkspaceFileContent.unsupported(path);
+  }
+}
+
+void main() {
+  final device = DeviceConfig(id: 'd1', name: 'MacBook', isOnline: true);
+
+  late _QueuedFileTransport transport;
+  late ConversationCacheRepository repository;
+  late FileViewerStore store;
+
+  setUp(() {
+    transport = _QueuedFileTransport();
+    repository = ConversationCacheRepository(cache: ConversationCacheStore(), transport: transport);
+    store = FileViewerStore(repository: repository);
+  });
+
+  tearDown(() => store.dispose());
+
+  Future<void> pumpViewer(
+    WidgetTester tester, {
+    required String path,
+    String? workspaceId = 'ws-1',
+    Locale locale = const Locale('en'),
+    Size size = const Size(380, 600),
+    VoidCallback? onClose,
+  }) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: FileViewerTab(
+            store: store,
+            device: device,
+            sessionId: 's1',
+            workspaceId: workspaceId,
+            path: path,
+            onClose: onClose ?? () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  testWidgets('small known-language file uses shared CodeContentView', (tester) async {
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: 'lib/a.dart',
+      content: 'void main() {}\n// ok',
+      size: 20,
+      revision: 'r1',
+    );
+    await pumpViewer(tester, path: 'lib/a.dart');
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CodeContentView), findsOneWidget);
+    expect(find.text('1\n2'), findsOneWidget);
+    expect(find.byType(SelectableText), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_file_header_path')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
+    expect(find.byKey(const Key('right_panel_file_retry_btn')), findsNothing);
+  });
+
+  testWidgets('renders each non-text state without leaking other actions', (tester) async {
+    final cases = <(WorkspaceFileContent, Key, bool)>[
+      (
+        const WorkspaceFileContent(state: WorkspaceFileReadState.content, path: 'empty.txt', content: '', size: 0),
+        const Key('right_panel_file_empty'),
+        false,
+      ),
+      (
+        const WorkspaceFileContent(state: WorkspaceFileReadState.binary, path: 'logo.png', size: 2048),
+        const Key('right_panel_file_binary'),
+        false,
+      ),
+      (
+        const WorkspaceFileContent(state: WorkspaceFileReadState.outsideWorkspace, path: '../x'),
+        const Key('right_panel_file_outside_workspace'),
+        false,
+      ),
+      (
+        const WorkspaceFileContent(state: WorkspaceFileReadState.missing, path: 'gone.dart'),
+        const Key('right_panel_file_missing'),
+        false,
+      ),
+      (
+        const WorkspaceFileContent(state: WorkspaceFileReadState.tooLarge, path: 'big.log'),
+        const Key('right_panel_file_too_large'),
+        false,
+      ),
+      (
+        const WorkspaceFileContent.unsupported('a.dart'),
+        const Key('right_panel_file_unsupported'),
+        false,
+      ),
+      (
+        const WorkspaceFileContent(state: WorkspaceFileReadState.refused, path: '.env', code: 'credential_file'),
+        const Key('right_panel_file_refused'),
+        false,
+      ),
+      (
+        const WorkspaceFileContent(state: WorkspaceFileReadState.failed, path: 'err.dart'),
+        const Key('right_panel_file_error'),
+        true,
+      ),
+    ];
+
+    for (final (reply, expectedKey, hasRetry) in cases) {
+      transport.workspaceFileReadResult = reply;
+      await pumpViewer(tester, path: reply.path);
+      await tester.pumpAndSettle();
+      expect(find.byKey(expectedKey), findsOneWidget, reason: reply.state.name);
+      expect(
+        find.byKey(const Key('right_panel_file_retry_btn')),
+        hasRetry ? findsOneWidget : findsNothing,
+        reason: reply.state.name,
+      );
+      expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
+      if (reply.state == WorkspaceFileReadState.binary) {
+        expect(find.text('logo.png'), findsWidgets);
+        expect(find.text('2.0 KB'), findsOneWidget);
+      }
+    }
+
+    // Retry re-reads on error; unscoped workspace sends no request.
+    final before = transport.workspaceFileReadRequests.length;
+    await tester.tap(find.byKey(const Key('right_panel_file_retry_btn')));
+    await tester.pumpAndSettle();
+    expect(transport.workspaceFileReadRequests.length, before + 1);
+
+    await pumpViewer(tester, path: 'unscoped.dart', workspaceId: null);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_file_unavailable')), findsOneWidget);
+    expect(transport.workspaceFileReadRequests.length, before + 1);
+  });
+
+  testWidgets('Markdown uses safe mode with no image loads and no link opens', (tester) async {
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: 'README.md',
+      content: '![banner](https://example.com/x.png)\n\n[click](https://example.com)',
+      size: 72,
+      redacted: true,
+      revision: 'r1',
+    );
+    await pumpViewer(tester, path: 'README.md');
+    await tester.pumpAndSettle();
+
+    final renderer = tester.widget<AppMarkdownRenderer>(find.byType(AppMarkdownRenderer));
+    expect(renderer.safeMode, isTrue);
+    expect(find.byType(Image), findsNothing);
+    expect(find.text('banner'), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_file_redacted')), findsOneWidget);
+  });
+
+  testWidgets('loads pages once, drops stale replies, stops at display cap, and refreshes from zero', (tester) async {
+    final first = Completer<WorkspaceFileContent>();
+    var call = 0;
+    transport.onRead = (path, offset, expectedRevision) {
+      call++;
+      if (call == 1) return first.future;
+      if (call == 2) {
+        return Future.value(
+          const WorkspaceFileContent(
+            state: WorkspaceFileReadState.content,
+            path: 'notes.txt',
+            content: 'line1\nline2',
+            size: 30,
+            truncated: true,
+            nextOffset: 2,
+            revision: 'rev1',
+          ),
+        );
+      }
+      if (call == 3) {
+        return Future.value(
+          const WorkspaceFileContent(
+            state: WorkspaceFileReadState.content,
+            path: 'notes.txt',
+            content: 'line3',
+            size: 30,
+            revision: 'rev1',
+          ),
+        );
+      }
+      return Future.value(
+        const WorkspaceFileContent(
+          state: WorkspaceFileReadState.content,
+          path: 'notes.txt',
+          content: 'fresh',
+          size: 5,
+          revision: 'rev2',
+        ),
+      );
+    };
+
+    await pumpViewer(tester, path: 'notes.txt');
+    expect(find.byKey(const Key('right_panel_file_loading')), findsOneWidget);
+
+    // Trigger refresh before first request resolves; old reply must be dropped.
+    store.refresh('notes.txt');
+    await tester.pumpAndSettle();
+    first.complete(
+      const WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: 'notes.txt',
+        content: 'STALE',
+        size: 5,
+        revision: 'old',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('STALE'), findsNothing);
+    expect(find.text('line1'), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
+    await tester.pumpAndSettle();
+    expect(transport.workspaceFileReadRequests.last['offset'], '2');
+    expect(transport.workspaceFileReadRequests.last['expected_revision'], 'rev1');
+    expect(store.entryFor('notes.txt').lines, ['line1', 'line2', 'line3']);
+    expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('right_panel_file_refresh_btn')));
+    await tester.pumpAndSettle();
+    expect(transport.workspaceFileReadRequests.last['offset'], '0');
+    expect(find.text('fresh'), findsOneWidget);
+    expect(find.text('line1'), findsNothing);
+
+    // Reaching cumulative display cap stops paging with a visible notice.
+    final entry = store.entryFor('cap.txt');
+    entry.appendPage(
+      WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: 'cap.txt',
+        content: 'x' * kMaxDisplayChars,
+        size: kMaxDisplayChars + 10,
+        truncated: true,
+        nextOffset: 1,
+        revision: 'r1',
+      ),
+    );
+    expect(entry.displayCapReached, isTrue);
+    expect(entry.truncated, isFalse);
+  });
+
+  testWidgets('a page from a changed file shows the changed state and keeps earlier pages', (tester) async {
+    var call = 0;
+    transport.onRead = (path, offset, expectedRevision) async {
+      call++;
+      if (call == 1) {
+        return const WorkspaceFileContent(
+          state: WorkspaceFileReadState.content,
+          path: 'notes.txt',
+          content: 'line1',
+          size: 40,
+          truncated: true,
+          nextOffset: 1,
+          revision: 'rev1',
+        );
+      }
+      return const WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: 'notes.txt',
+        content: 'line2-from-new-revision',
+        size: 40,
+        revision: 'rev2',
+      );
+    };
+    await pumpViewer(tester, path: 'notes.txt');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_file_changed')), findsOneWidget);
+    expect(store.entryFor('notes.txt').lines, ['line1']);
+  });
+
+  testWidgets('control and bidi characters are stripped from the displayed name and path', (tester) async {
+    const hostile = 'lib/\u202Egnp.exe\u0007.txt';
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: hostile,
+      content: 'x',
+      size: 1,
+      revision: 'r1',
+    );
+    await pumpViewer(tester, path: hostile);
+    await tester.pumpAndSettle();
+    expect(fileTabLabel(hostile), 'gnp.exe.txt');
+    expect(
+      tester.widget<Text>(find.byKey(const Key('right_panel_file_header_path'))).data,
+      'lib/gnp.exe.txt',
+    );
+    expect(find.text('gnp.exe.txt'), findsOneWidget);
+  });
+
+  test('a late page never lands after the scope changes', () async {
+    final first = Completer<WorkspaceFileContent>();
+    transport.onRead = (path, offset, expectedRevision) => first.future;
+    store.bind(device: device, sessionId: 's1', workspaceId: 'ws-1');
+    store.ensureLoaded('a.txt');
+    expect(store.entryFor('a.txt').status, FileViewerStatus.loading);
+
+    final otherDevice = DeviceConfig(id: 'd2', name: 'Other', isOnline: true);
+    store.bind(device: otherDevice, sessionId: 's2', workspaceId: 'ws-2');
+    first.complete(
+      const WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: 'a.txt',
+        content: 'OLD',
+        size: 3,
+        revision: 'r1',
+      ),
+    );
+    await pumpEventQueue();
+    expect(store.entryFor('a.txt').status, FileViewerStatus.loading);
+    expect(store.entryFor('a.txt').lines, isEmpty);
+  });
+
+  testWidgets('opening the same path activates one tab and closing last removes strip', (tester) async {
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.file,
+        builder: (context, tab) => Text('body ${tab.id}'),
+        label: (context, tab) => fileTabLabel(tab.id),
+      );
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: AnimatedBuilder(
+            animation: panel,
+            builder: (context, _) => RightPanelTabStrip(controller: panel, registry: registry),
+          ),
+        ),
+      ),
+    );
+    panel.open(RightPanelTab.file('lib/a.dart'));
+    panel.open(RightPanelTab.file('lib/a.dart'));
+    await tester.pump();
+    expect(panel.tabs, hasLength(1));
+    expect(find.byKey(const Key('right_panel_tab_strip')), findsOneWidget);
+
+    panel.close(RightPanelTab.file('lib/a.dart'));
+    await tester.pump();
+    expect(find.byKey(const Key('right_panel_tab_strip')), findsNothing);
+  });
+
+  testWidgets('390x844 phone sheet opens full height, Arabic MD is RTL, code/paths stay LTR, scroll persists', (
+    tester,
+  ) async {
+    final longLines = List.generate(80, (i) => 'line_$i ${'a' * 200}').join('\n');
+    transport.onRead = (path, offset, _) async {
+      if (path.endsWith('.md')) {
+        return const WorkspaceFileContent(
+          state: WorkspaceFileReadState.content,
+          path: 'docs/ar.md',
+          content: '# مرحبا بالعالم\n\nنص عربي طويل',
+          size: 40,
+          revision: 'r1',
+        );
+      }
+      return WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: path,
+        content: longLines,
+        size: longLines.length,
+        revision: 'r1',
+      );
+    };
+
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.file,
+        builder: (context, tab) => FileViewerTab(
+          store: store,
+          device: device,
+          sessionId: 's1',
+          workspaceId: 'ws-1',
+          path: tab.id,
+          onClose: () => panel.close(tab),
+        ),
+        label: (context, tab) => fileTabLabel(tab.id),
+      );
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: RightPanelSheetHost(
+          controller: panel,
+          registry: registry,
+          enabled: true,
+          child: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    panel.open(RightPanelTab.file('docs/ar.md'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final sheetRect = tester.getRect(find.byKey(const Key('right_panel_sheet')));
+    expect(sheetRect.height, greaterThan(844 * 0.76 + 1));
+    expect(Directionality.of(tester.element(find.byType(AppMarkdownRenderer))), TextDirection.rtl);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('right_panel_file_header_path'))).textDirection,
+      TextDirection.ltr,
+    );
+
+    panel.open(RightPanelTab.file('lib/wide.dart'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      Directionality.of(
+        tester.element(find.descendant(of: find.byType(CodeContentView), matching: find.byType(SelectableText))),
+      ),
+      TextDirection.ltr,
+    );
+
+    final list = find.descendant(
+      of: find.byType(CodeContentView),
+      matching: find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical),
+    );
+    await tester.drag(list, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    final savedOffset = store.entryFor('lib/wide.dart').scrollOffset;
+    expect(savedOffset, greaterThan(0));
+
+    final readsBefore = transport.workspaceFileReadRequests.length;
+    panel.activate(RightPanelTab.file('docs/ar.md'));
+    await tester.pumpAndSettle();
+    panel.activate(RightPanelTab.file('lib/wide.dart'));
+    await tester.pumpAndSettle();
+    expect(store.entryFor('lib/wide.dart').scrollOffset, savedOffset);
+    expect(transport.workspaceFileReadRequests.length, readsBefore);
+  });
+}

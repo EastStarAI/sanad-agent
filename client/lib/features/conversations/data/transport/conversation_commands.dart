@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/compaction_command_rejection.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
@@ -718,7 +719,27 @@ class ConversationCommands {
   Future<WorkspaceTreeSnapshot> browseWorkspaceTree({
     String? workspaceId,
     String? path,
-  }) => _workspace.browseWorkspaceTree(workspaceId: workspaceId, path: path);
+  }) => _workspace.browseWorkspaceTree(
+    workspaceId: workspaceId,
+    path: path,
+    sessionId: _conversationStore.currentSessionId,
+  );
+
+  Future<WorkspaceFileContent> readWorkspaceFile({
+    required String sessionId,
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) => _workspace.readWorkspaceFile(
+    sessionId: sessionId,
+    workspaceId: workspaceId,
+    path: path,
+    offset: offset,
+    limit: limit,
+    expectedRevision: expectedRevision,
+  );
 
   Future<DeviceWorkspace> createWorkspace({
     String? path,

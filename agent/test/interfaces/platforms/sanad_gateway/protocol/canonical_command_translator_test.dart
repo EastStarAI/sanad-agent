@@ -69,6 +69,26 @@ void main() {
       });
     });
 
+    test('translates read_workspace_file as device-directed with its session', () {
+      final event = CanonicalCommandTranslator.translate({
+        'command': CanonicalEventTypes.readWorkspaceFile,
+        'device_id': 'device-1',
+        'request_id': 'req-1',
+        'payload': {
+          'session_id': 'session-1',
+          'workspace_id': 'ws-1',
+          'path': 'notes.txt',
+        },
+      });
+
+      expect(event, isNotNull);
+      expect(event!.type, CanonicalEventTypes.readWorkspaceFile);
+      expect(event.sessionId, 'session-1');
+      expect(event.payload['device_id'], 'device-1');
+      expect(event.payload['request_id'], 'req-1');
+      expect(event.payload['path'], 'notes.txt');
+    });
+
     test('returns null for unhandled commands', () {
       final event = CanonicalCommandTranslator.translate({
         'command': 'secret.get',

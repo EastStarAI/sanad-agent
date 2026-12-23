@@ -251,24 +251,13 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
   }
 
   String _currentModelLabel(Map<String, String> providerDisplayNames) {
-    final activeProviderId = widget.providerId?.trim();
-    final activeModelId = widget.modelId?.trim();
-    if (activeModelId == null || activeModelId.isEmpty) return 'Select model';
-    var cleanModelName = activeModelId;
-    if (activeProviderId != null && activeProviderId.isNotEmpty) {
-      final prefix = '${activeProviderId.toLowerCase()}/';
-      if (cleanModelName.toLowerCase().startsWith(prefix)) cleanModelName = cleanModelName.substring(prefix.length);
-    }
-    if (cleanModelName.contains('/')) cleanModelName = cleanModelName.split('/').last;
-    final providerDisplayName = resolveProviderDisplayName(
-      session: widget.session,
-      providerId: activeProviderId,
-      providerDisplayNames: providerDisplayNames,
-    );
-    if (providerDisplayName != null && providerDisplayName.isNotEmpty) {
-      return '$providerDisplayName | $cleanModelName';
-    }
-    return cleanModelName;
+    return modelRouteLabel(
+          session: widget.session,
+          providerId: widget.providerId,
+          modelId: widget.modelId,
+          providerDisplayNames: providerDisplayNames,
+        ) ??
+        'Select model';
   }
 
   Widget _buildModelChip(

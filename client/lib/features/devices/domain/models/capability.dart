@@ -80,6 +80,12 @@ class Capability {
   /// The declaration is what lets the Client ask for a repair snapshot instead
   /// of guessing that the peer supports the query.
   final bool supportsStreamSequence;
+
+  /// This Agent serves `read_workspace_file` (`workspace_file_read_v1`).
+  ///
+  /// Absent on older daemons: the Client resolves one unsupported state and
+  /// never sends the command or reads a file locally.
+  final bool supportsWorkspaceFileRead;
   final bool supportsStop;
   final bool supportsWorkplace;
   final bool supportsAttachments;
@@ -133,6 +139,7 @@ class Capability {
     this.supportsPendingSteerSendNow = false,
     this.backgroundCapableTools = const {},
     this.supportsStreamSequence = false,
+    this.supportsWorkspaceFileRead = false,
     this.supportsStop = false,
     this.supportsWorkplace = false,
     this.supportsAttachments = false,
@@ -216,6 +223,9 @@ class Capability {
         caps['background_tools_v1'],
       ),
       supportsStreamSequence: _parseStreamSequence(caps['stream_sequence_v1']),
+      supportsWorkspaceFileRead: _parseWorkspaceFileRead(
+        caps['workspace_file_read_v1'],
+      ),
       supportsStop: caps['supports_stop'] ?? false,
       supportsWorkplace: caps['supports_workplace'] ?? false,
       supportsAttachments: supportsAttachmentMedia,
@@ -280,6 +290,7 @@ class Capability {
         other.supportsPendingSteerSendNow == supportsPendingSteerSendNow &&
         _setEquals(other.backgroundCapableTools, backgroundCapableTools) &&
         other.supportsStreamSequence == supportsStreamSequence &&
+        other.supportsWorkspaceFileRead == supportsWorkspaceFileRead &&
         other.supportsStop == supportsStop &&
         other.supportsWorkplace == supportsWorkplace &&
         other.supportsAttachments == supportsAttachments &&
@@ -327,6 +338,7 @@ class Capability {
     supportsPendingSteerSendNow,
     Object.hashAll(backgroundCapableTools),
     supportsStreamSequence,
+    supportsWorkspaceFileRead,
     supportsStop,
     supportsWorkplace,
     supportsAttachments,
@@ -531,5 +543,17 @@ class Capability {
     final version = raw['version'];
     if (version is num) return version.toInt() >= 1;
     return true;
+  }
+
+  /// Reads the `workspace_file_read_v1` declaration.
+  ///
+  /// `true` or a map with version at least 1 advertises the command. Anything
+  /// else is unsupported: an old Agent silently ignores it and the Client must
+  /// never assume support from a version number.
+  static bool _parseWorkspaceFileRead(dynamic raw) {
+    if (raw == true) return true;
+    if (raw is! Map) return false;
+    final version = raw['version'];
+    return version is num && version.toInt() >= 1;
   }
 }

@@ -39,6 +39,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_fork_r
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
@@ -3397,6 +3398,18 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
       entries: [],
       truncated: false,
     );
+  }
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) async {
+    return WorkspaceFileContent.unsupported(path);
   }
 
   @override

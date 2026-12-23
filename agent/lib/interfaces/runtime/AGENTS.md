@@ -179,6 +179,7 @@ This contract applies to `agent/lib/interfaces/runtime/`.
 - Managed `create_workspace` takes exactly one of `name` or `path`, and never registers the root itself.
 - Rename and delete refuse a folder that is, or contains, a registered workspace with `workspace_in_use`; they never rewrite workspace paths.
 - Managed listings omit symbolic links and build entry paths lexically. Every mutation, including managed create, revalidates on the serialized mutation queue immediately before the filesystem call.
+- The local workspace tree names entries relative to the workspace's canonical root, whatever form the workspace was registered under, and never emits an escaping `..` relative path: a tree row, the file reader, and a conversation tool row name one file by the same workspace-relative string. An entry that resolves outside the root is omitted.
 - Rename and delete reject filesystem roots, symbolic links, non-directories, missing paths, traversal names, and occupied rename destinations.
 - Recursive delete requires an explicit client confirmation, but daemon validation remains authoritative regardless of client behavior.
 - Workspace-record removal is metadata-only: it deletes the registered

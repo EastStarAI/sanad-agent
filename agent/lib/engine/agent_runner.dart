@@ -9,6 +9,7 @@ import '../core/models/user_attachment.dart';
 import '../core/models/tool_execution_result.dart';
 import '../core/models/agent_response.dart';
 import '../core/models/llm_usage_snapshot.dart';
+import 'runtime/tool_result_message.dart';
 import '../capabilities/registry/tools_registry.dart';
 import '../capabilities/models/tool_schema.dart';
 import '../capabilities/tools/memory_tool.dart';
@@ -1821,21 +1822,16 @@ class _RunnerToolCallbacks
     DateTime? terminalAt,
     int? runtimeMs,
   }) async {
-    final toolMessage = Message(
-      role: MessageRole.tool,
-      toolResult: result,
-      toolCallId: toolCall.id,
-      metadata: {
-        if (_runner._authoritativeRunId != null)
-          'run_id': _runner._authoritativeRunId,
-        'tool_call_id': toolCall.id,
-        if (_runner.currentModelStepId != null)
-          'model_step_id': _runner.currentModelStepId,
-        'is_error': result.isError,
-        'started_at': ?startedAt?.toIso8601String(),
-        'terminal_at': ?terminalAt?.toIso8601String(),
-        'runtime_ms': ?runtimeMs,
-      },
+    final toolMessage = buildToolResultMessage(
+      sessionManager: _runner.sessionManager,
+      sessionId: _runner.sessionId,
+      toolCall: toolCall,
+      result: result,
+      runId: _runner._authoritativeRunId,
+      modelStepId: _runner.currentModelStepId,
+      startedAt: startedAt,
+      terminalAt: terminalAt,
+      runtimeMs: runtimeMs,
     );
     _runner.history.add(toolMessage);
     await _runner.pluginManager.notifyMessage(
