@@ -240,11 +240,18 @@ Future<int> runSharedTestRunnerHolderCommand(
     );
 
     final marker = '${request.runId}-$pid';
-    final unpreparedHome = selectUnpreparedTestSanadHome(Platform.environment, marker: marker);
+    Directory? homeParent;
     var exit = sharedTestRunnerStateErrorExit;
     String? failure;
     try {
-      exit = await _runSharedTestRunnerWorkload(request, root, marker, unpreparedHomePath: unpreparedHome);
+      final home = await createUnpreparedTestSanadHome(Platform.environment);
+      homeParent = home?.parent;
+      exit = await _runSharedTestRunnerWorkload(
+        request,
+        root,
+        marker,
+        unpreparedHomePath: home?.path,
+      );
     } on SharedTestRunnerException catch (error) {
       failure = error.message;
       exit = error.exitStatus;
@@ -257,7 +264,7 @@ Future<int> runSharedTestRunnerHolderCommand(
     // proves no marked descendant remains; a failed or unprovable probe never
     // completes.
     await _waitForSharedTestRunnerTreeGone(marker);
-    if (unpreparedHome != null) await removeUnpreparedTestSanadHome(unpreparedHome);
+    await removeUnpreparedTestSanadHome(homeParent);
     if (lease != null) {
       await lease.release();
       lease = null;

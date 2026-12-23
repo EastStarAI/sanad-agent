@@ -287,23 +287,6 @@ Future<void> removeDeadTestQueueJobTempDirs(TestQueueContext context) async {
   }
 }
 
-/// Child-process environment for one job; every lane process inherits it.
-Map<String, String> testQueueJobTempEnvironment(
-  String tmpRoot,
-  int jobId, [
-  Map<String, String>? environment,
-]) {
-  final jobTmp = testQueueJobTempDir(tmpRoot, jobId);
-  return withUnpreparedTestSanadHome(
-    {
-      ...?environment,
-      'TMPDIR': jobTmp,
-    },
-    unpreparedHomePath: p.join(jobTmp, 'sanad-test-home'),
-    inheritedEnvironment: Platform.environment,
-  );
-}
-
 Future<int> runTestQueueJobProcess({
   required TestQueueContext context,
   required int jobId,
@@ -316,12 +299,19 @@ Future<int> runTestQueueJobProcess({
   required void Function(String message) log,
 }) async {
   await prepareTestQueueJobTempDir(tmpRoot, jobId);
-  return runTestQueueProcess(
-    command: command,
-    workingDirectory: workingDirectory,
-    nice: nice,
-    log: log,
-    environment: testQueueJobTempEnvironment(tmpRoot, jobId, environment),
-    onOutput: onOutput,
-  );
+  final env = {...?environment, 'TMPDIR': testQueueJobTempDir(tmpRoot, jobId)};
+  final home = await createUnpreparedTestSanadHome(env);
+  if (home != null) env['SANAD_HOME'] = home.path;
+  try {
+    return await runTestQueueProcess(
+      command: command,
+      workingDirectory: workingDirectory,
+      nice: nice,
+      log: log,
+      environment: env,
+      onOutput: onOutput,
+    );
+  } finally {
+    await removeUnpreparedTestSanadHome(home?.parent);
+  }
 }

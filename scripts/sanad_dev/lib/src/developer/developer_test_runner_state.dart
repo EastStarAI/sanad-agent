@@ -553,63 +553,24 @@ Map<String, Object?> sharedTestRunnerCapacityRecord(
   };
 }
 
-/// Resolves a unique unprepared `SANAD_HOME` path under `TMPDIR` (or temp).
-String resolveSharedTestUnpreparedHomePath(
+/// Own a fresh private parent while leaving the child's Home absent, as in CI.
+Future<({Directory parent, String path})?> createUnpreparedTestSanadHome(
   Map<String, String> environment,
-  String marker,
-) {
-  final raw = environment['TMPDIR']?.trim();
-  final base = raw != null && raw.isNotEmpty ? raw : Directory.systemTemp.path;
-  return p.join(p.normalize(p.absolute(base)), 'sanad-test-home-$marker');
-}
-
-/// Returns the unprepared `SANAD_HOME` under `TMPDIR`, or null when the caller set one.
-String? selectUnpreparedTestSanadHome(
-  Map<String, String> environment, {
-  required String marker,
-  String? unpreparedHomePath,
-  Map<String, String>? inheritedEnvironment,
-}) {
+) async {
   final callerHome =
-      (environment.containsKey('SANAD_HOME')
-              ? environment['SANAD_HOME']
-              : inheritedEnvironment?['SANAD_HOME'])
-          ?.trim();
-  if (callerHome != null && callerHome.isNotEmpty) return null;
-  return unpreparedHomePath ??
-      resolveSharedTestUnpreparedHomePath(environment, marker);
+      environment['SANAD_HOME'] ?? Platform.environment['SANAD_HOME'];
+  if (callerHome != null && callerHome.trim().isNotEmpty) return null;
+  final tmp = (environment['TMPDIR'] ?? Platform.environment['TMPDIR'])?.trim();
+  final base = tmp == null || tmp.isEmpty ? Directory.systemTemp.path : tmp;
+  final parent = await Directory(
+    p.absolute(base),
+  ).createTemp('sanad-test-home-');
+  return (parent: parent, path: p.join(parent.path, 'home'));
 }
 
-/// Injects an unprepared `SANAD_HOME` when the caller did not set one.
-///
-/// `SANAD_STATE_HOME` is intentionally not injected: Agent tests treat a
-/// non-empty `SANAD_STATE_HOME` as explicit isolation, so leaving it unset
-/// lets both `home_unprepared` and unisolated-state guards fail as on CI.
-Map<String, String> withUnpreparedTestSanadHome(
-  Map<String, String> environment, {
-  required String unpreparedHomePath,
-  Map<String, String>? inheritedEnvironment,
-}) {
-  final injected = selectUnpreparedTestSanadHome(
-    environment,
-    marker: '',
-    unpreparedHomePath: unpreparedHomePath,
-    inheritedEnvironment: inheritedEnvironment,
-  );
-  if (injected == null) return environment;
-  return {...environment, 'SANAD_HOME': injected};
-}
-
-/// Best-effort cleanup of anything a test run left under its unprepared Home.
-Future<void> removeUnpreparedTestSanadHome(String path) async {
+Future<void> removeUnpreparedTestSanadHome(Directory? parent) async {
   try {
-    final type = await FileSystemEntity.type(path, followLinks: false);
-    if (type == FileSystemEntityType.notFound) return;
-    if (type == FileSystemEntityType.directory) {
-      await Directory(path).delete(recursive: true);
-    } else {
-      await File(path).delete();
-    }
+    await parent?.delete(recursive: true);
   } on FileSystemException {
     // Cleanup must never mask the test's exit status.
   }

@@ -222,11 +222,12 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   exit `75`; nested `client/` and `agent/` wrapper smoke from a linked worktree
   proves working directory, FVM product selection, literal arguments after
   `--`, bounded output, and exit code. When `SANAD_HOME` is unset, both
-  `sanad-dev test` and `sanad-dev test-queue` pass a unique unprepared
-  `SANAD_HOME` path under `TMPDIR` (without injecting `SANAD_STATE_HOME`),
-  preserve an explicit caller `SANAD_HOME`, and remove anything left there
-  after the run finishes. Tests use a temporary HOME, fake FVM
-  script, and no real test suites or network. The G2 ledger probes are listed
+  `sanad-dev test` and `sanad-dev test-queue` give each launch, including
+  retries, an absent `SANAD_HOME` inside a fresh private directory under
+  `TMPDIR` (without injecting `SANAD_STATE_HOME`). They remove that directory
+  after the launch finishes and leave an explicit caller `SANAD_HOME` alone.
+  Tests use a temporary HOME, fake FVM script, and no real test suites or
+  network. The G2 ledger probes are listed
   in Runner and Queue Ledger Cutover QA below.
 - Open milestone: the one-day trial (baseline, queue on at limit 2 fixed for the
   day, report, owner default decision) is run by the coordinator with the owner
