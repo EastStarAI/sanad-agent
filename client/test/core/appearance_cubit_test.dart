@@ -59,7 +59,7 @@ void main() {
     test('initializes with default values', () {
       final cubit = AppearanceCubit(const AppearanceState());
       expect(cubit.state.themeStyle, AppThemeStyle.dark);
-      expect(cubit.state.primaryColor, AppPrimaryColor.blue);
+      expect(cubit.state.primaryColor, AppPrimaryColor.neutral);
       expect(cubit.state.fontFamily, AppFontFamily.defaultFamily);
       expect(cubit.state.fontFamily, AppFontFamily.cairo);
       expect(cubit.state.fontSizeScale, AppFontSizeScale.normal);
@@ -125,7 +125,7 @@ void main() {
 
       final loaded = await AppearanceCubit.getSavedAppearance();
       expect(loaded.themeStyle, AppThemeStyle.sepia);
-      expect(loaded.primaryColor, AppPrimaryColor.blue);
+      expect(loaded.primaryColor, AppPrimaryColor.neutral);
       expect(loaded.fontFamily, AppFontFamily.cairo);
       expect(loaded.fontSizeScale, AppFontSizeScale.extraLarge);
       expect(loaded.backgroundOption, AppBackgroundOption.natureMountain);
@@ -148,7 +148,7 @@ void main() {
 
       final loaded = await AppearanceCubit.getSavedAppearance();
       expect(loaded.themeStyle, AppThemeStyle.dark);
-      expect(loaded.primaryColor, AppPrimaryColor.blue);
+      expect(loaded.primaryColor, AppPrimaryColor.neutral);
       expect(loaded.fontFamily, AppFontFamily.defaultFamily);
       expect(loaded.fontFamily, AppFontFamily.cairo);
     });
@@ -192,7 +192,7 @@ void main() {
       // Switch to legacy device with no saved preferences and no remote appearance
       await cubit.setActiveAgent(legacyAgent);
       expect(cubit.state.themeStyle, AppThemeStyle.dark);
-      expect(cubit.state.primaryColor, AppPrimaryColor.blue);
+      expect(cubit.state.primaryColor, AppPrimaryColor.neutral);
       expect(cubit.state.fontFamily, AppFontFamily.defaultFamily);
       expect(cubit.state.fontFamily, AppFontFamily.cairo);
       expect(cubit.state.fontSizeScale, AppFontSizeScale.normal);
@@ -218,7 +218,7 @@ void main() {
       // When querying for an unconfigured device, strictly return defaults instead of last active keys
       final deviceAppearance = await AppearanceCubit.getSavedAppearance(deviceId: 'unconfigured-device');
       expect(deviceAppearance.themeStyle, AppThemeStyle.dark);
-      expect(deviceAppearance.primaryColor, AppPrimaryColor.blue);
+      expect(deviceAppearance.primaryColor, AppPrimaryColor.neutral);
     });
 
     test('onCapabilitiesReceived updates active device appearance', () async {

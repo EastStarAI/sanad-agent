@@ -55,7 +55,7 @@ class RecordingRuntimeContextBuilder extends RuntimeContextBuilder {
 }
 
 void main() {
-  useIsolatedSanadStateRoot();
+  useIsolatedSanadTestHome();
   group('Workspace and temporary execution targeting', () {
     late Directory tempDir;
     late Directory logicalWorkspaceDir;

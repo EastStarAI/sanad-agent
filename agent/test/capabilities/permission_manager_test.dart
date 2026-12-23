@@ -182,6 +182,7 @@ void main() {
         final policy = await store.readPolicy(workspaceDir.path);
         expect(policy.permissions.allow, contains('shell_execute::ls -la'));
         expect(bridge.requestCount, equals(1));
+        expect(bridge.lastPermissionPayload?['tool_call_id'], 'call-1');
         expect(checkpointStore.byRequestId.values, isNotEmpty);
         expect(
           checkpointStore.byRequestId.values.single.status,

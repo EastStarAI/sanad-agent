@@ -314,6 +314,9 @@ class SecretsClient {
         payload: payload,
       );
     } on DeviceCommandException catch (error) {
+      if (error.code == 'timeout') {
+        throw SecretsException(SecretsErrorCode.deviceUnavailable, name: name);
+      }
       final code = SecretsErrorCode.fromWireCode(error.code);
       throw SecretsException(
         code,

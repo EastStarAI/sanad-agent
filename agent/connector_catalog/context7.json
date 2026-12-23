@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "context7",
+  "name": "Context7",
+  "description": "Up-to-date, version-specific library docs and code examples.",
+  "category": "documentation",
+  "rank": 55,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.context7.com/mcp"
+  },
+  "authorization": {
+    "kind": "none"
+  },
+  "post_connect": "No account is needed; it works anonymously with rate limits. Ask about a library's current API or version-specific docs to see the tools.",
+  "source": "https://context7.com/docs/resources/all-clients"
+}

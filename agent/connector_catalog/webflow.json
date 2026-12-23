@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "webflow",
+  "name": "Webflow",
+  "description": "Sites, CMS collections, and pages via Webflow's hosted MCP.",
+  "category": "documentation",
+  "rank": 51,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.webflow.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about Webflow sites, CMS collections, or pages to see which tools this connection exposes.",
+  "source": "https://developers.webflow.com/mcp/reference/getting-started"
+}

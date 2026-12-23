@@ -71,6 +71,19 @@ class MockWebSocket implements WebSocket {
     return completer.future.timeout(timeout);
   }
 
+  /// Waits until at least [count] messages were sent instead of racing a
+  /// fixed delay on a slow machine; the bound only turns a hung run into an
+  /// actionable failure and reads no message.
+  Future<void> waitForSentMessages([int count = 1]) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (sentMessages.length < count) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail('Expected $count sent message(s), got ${sentMessages.length}.');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+  }
+
   @override
   Future close([int? code, String? reason]) async {
     simulateClose(code, reason);
@@ -148,6 +161,8 @@ class FakeInProcessTurnClient extends CliTurnClientBase {
     String? decision,
     String? answer,
     String? comment,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
     String? sessionId,
   }) async {}
 
@@ -337,7 +352,7 @@ void main() {
       ]);
 
       // Wait for think command to be sent over mock socket
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       expect(mockSocket.sentMessages.length, 1);
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
@@ -411,7 +426,7 @@ void main() {
         'medium',
       ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -442,7 +457,7 @@ void main() {
 
       final runFuture = _runTargeted(runner, ['-p', 'List active tasks']);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       expect(mockSocket.sentMessages.length, 1);
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
@@ -482,7 +497,7 @@ void main() {
         'custom-sess-777',
       ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -542,7 +557,7 @@ void main() {
         outDir.path,
       ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -583,7 +598,7 @@ void main() {
         'override-model',
       ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages(2);
       final overrideEnvelope =
           jsonDecode(mockSocket.sentMessages[1]) as Map<String, dynamic>;
       final overridePayload =
@@ -712,7 +727,7 @@ void main() {
           'Find root cause of these errors:',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -760,7 +775,7 @@ void main() {
           'Loop safe turn',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -799,7 +814,7 @@ void main() {
 
         final runFuture = _runTargeted(runner, ['run']);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -864,7 +879,7 @@ void main() {
           '--quiet',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -953,7 +968,7 @@ void main() {
           'gpt-4o',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1266,6 +1281,363 @@ void main() {
         expect(exitCode, 0);
       },
     );
+    test(
+      'leaves valid elicitation pending without --allow-all-tools and prints actionable notice',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Confirm custom action',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-run-1',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'gmail',
+                'elicitation': {
+                  'server_name': 'gmail',
+                  'message': 'Proceed with the prepared action?',
+                  'fields': <Map<String, dynamic>>[
+                    {
+                      'name': 'approval_choice',
+                      'type': 'string',
+                      'title': 'Approval choice',
+                      'description': '',
+                      'required': true,
+                      'masked': false,
+                      'options': [
+                        {'value': 'allow_once', 'label': 'Allow once'},
+                        {'value': 'allow_always', 'label': 'Allow always'},
+                        {'value': 'deny', 'label': 'Deny'},
+                      ],
+                    },
+                    {
+                      'name': 'recipient',
+                      'type': 'string',
+                      'title': 'Recipient',
+                      'description': '',
+                      'required': true,
+                      'masked': false,
+                      'format': 'email',
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        await pumpEventQueue();
+
+        expect(mockSocket.sentMessages.length, 1);
+        final notice = stderrBuffer.toString();
+        expect(notice, contains('Elicitation request elicit-run-1'));
+        expect(notice, contains('gmail'));
+        expect(notice, contains('sanad session permission $sessionId'));
+        expect(notice, contains('--elicitation-action accept|decline|cancel'));
+        expect(notice, contains('--elicitation-content'));
+        // The field form stays pending: no permission response was sent.
+        expect(mockSocket.sentMessages.length, 1);
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Awaiting elicitation.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
+      },
+    );
+
+    test(
+      '--json prints the pending elicitation notice on stderr without corrupting stdout JSON',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Confirm custom action',
+          '--json',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-json-1',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'gmail',
+                'elicitation': {
+                  'server_name': 'gmail',
+                  'message': 'Proceed with the prepared action?',
+                  'fields': [
+                    {
+                      'name': 'recipient',
+                      'type': 'string',
+                      'title': 'Recipient',
+                      'description': '',
+                      'required': true,
+                      'masked': false,
+                      'format': 'email',
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        await pumpEventQueue();
+
+        expect(mockSocket.sentMessages.length, 1);
+        final notice = stderrBuffer.toString();
+        expect(notice, contains('Elicitation request elicit-json-1'));
+        expect(notice, contains('connector "gmail"'));
+        expect(notice, contains('sanad session permission $sessionId'));
+        expect(stdoutBuffer.toString(), isNot(contains('Notice:')));
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Awaiting elicitation.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
+        final parsed = jsonDecode(stdoutBuffer.toString().trim())
+            as Map<String, dynamic>;
+        expect(parsed['exit_code'], 0);
+        expect(parsed['text'], 'Awaiting elicitation.');
+      },
+    );
+
+    test(
+      '--allow-all-tools accepts zero-field elicitation confirmation with empty content',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Confirm custom action',
+          '--allow-all-tools',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-run-2',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'custom_server',
+                'elicitation': {
+                  'server_name': 'custom_server',
+                  'message': 'Proceed with the prepared action?',
+                  'fields': <Map<String, dynamic>>[],
+                },
+              },
+            },
+          }),
+        );
+
+        final responseMsg =
+            jsonDecode(await mockSocket.nextSentMessage())
+                as Map<String, dynamic>;
+        expect(responseMsg['command'], 'tool_permission_response');
+        final respPayload = responseMsg['payload'] as Map<String, dynamic>;
+        expect(respPayload['request_id'], 'elicit-run-2');
+        expect(respPayload['allowed'], isTrue);
+        expect(respPayload['elicitation_action'], 'accept');
+        expect(respPayload['elicitation_content'], <String, dynamic>{});
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Accepted.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
+      },
+    );
+
+    test(
+      '--allow-all-tools leaves valid field elicitation pending instead of auto-accepting',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Collect details',
+          '--allow-all-tools',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-run-3',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'custom_server',
+                'elicitation': {
+                  'server_name': 'custom_server',
+                  'message': 'Provide the requested details?',
+                  'fields': [
+                    {
+                      'name': 'recipient',
+                      'type': 'string',
+                      'title': 'Recipient',
+                      'description': '',
+                      'required': true,
+                      'masked': false,
+                      'format': 'email',
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        await pumpEventQueue();
+
+        expect(mockSocket.sentMessages.length, 1);
+        expect(stderrBuffer.toString(), contains('Elicitation request elicit-run-3'));
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Awaiting details.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
+      },
+    );
+
+    test(
+      'malformed elicitation is declined fail-closed with no raw values echoed',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Malformed confirmation',
+          '--allow-all-tools',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-run-4',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'custom_server',
+                'elicitation': {
+                  'server_name': 'custom_server',
+                  'message': '',
+                  'fields': <Map<String, dynamic>>[],
+                },
+              },
+            },
+          }),
+        );
+
+        final responseMsg =
+            jsonDecode(await mockSocket.nextSentMessage())
+                as Map<String, dynamic>;
+        final respPayload = responseMsg['payload'] as Map<String, dynamic>;
+        expect(respPayload['request_id'], 'elicit-run-4');
+        expect(respPayload['allowed'], isFalse);
+        expect(respPayload['elicitation_action'], 'decline');
+        expect(stderrBuffer.toString(), contains('malformed and was declined'));
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Declined.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
+      },
+    );
   });
 
   group('Exit Codes & Error Handling', () {
@@ -1326,7 +1698,7 @@ void main() {
           'Continue after provider recovery',
         ]).whenComplete(() => completed = true);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1397,7 +1769,7 @@ void main() {
           '300',
           'Blocked provider turn',
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1458,7 +1830,7 @@ void main() {
           '300',
           'Rejected provider turn',
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1515,7 +1887,8 @@ void main() {
             '300',
             'Refused provider turn',
           ]);
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+          final sentBefore = mockSocket.sentMessages.length;
+          await mockSocket.waitForSentMessages(sentBefore + 1);
           final sentEnvelope =
               jsonDecode(mockSocket.sentMessages.last) as Map<String, dynamic>;
           final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1583,6 +1956,65 @@ void main() {
     );
 
     test(
+      'a turn_not_admitted refusal exits 1 and records a failed result file',
+      () async {
+        final outDir = Directory.systemTemp.createTempSync(
+          'sanad-run-not-admitted-',
+        );
+        addTearDown(() {
+          if (outDir.existsSync()) outDir.deleteSync(recursive: true);
+        });
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+
+        final runFuture = _runTargeted(runner, [
+          'run',
+          '--timeout',
+          '300',
+          '--out-dir',
+          outDir.path,
+          'Never admitted turn',
+        ]);
+        final sentBefore = mockSocket.sentMessages.length;
+        await mockSocket.waitForSentMessages(sentBefore + 1);
+        final sentEnvelope =
+            jsonDecode(mockSocket.sentMessages.last) as Map<String, dynamic>;
+        final sessionId = sentEnvelope['payload']['session_id'] as String;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'final_answer',
+              'session_id': sessionId,
+              'payload': {
+                'content': 'Error: The command could not be processed.',
+                'status': 'done',
+                'error_code': 'turn_not_admitted',
+              },
+            },
+          }),
+        );
+
+        expect(await runFuture.timeout(const Duration(seconds: 5)), 1);
+        final result =
+            jsonDecode(File('${outDir.path}/result.json').readAsStringSync())
+                as Map<String, dynamic>;
+        expect(result['status'], 'failed');
+        expect(result['exit_code'], 1);
+        expect(
+          result['cause'],
+          'turn_not_admitted',
+          reason: 'the supervisor branches on this machine-readable reason',
+        );
+      },
+    );
+
+    test(
       'exits 1 at once on a failed_turn with one bounded provider-primary '
       'reason line',
       () async {
@@ -1599,7 +2031,7 @@ void main() {
           '300',
           'Fail the provider turn',
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1668,7 +2100,7 @@ void main() {
       );
 
       final runFuture = _runTargeted(runner, ['run', 'Blocked provider turn']);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1704,7 +2136,7 @@ void main() {
 
       final runFuture = _runTargeted(runner, ['run', 'Query failed model']);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1748,7 +2180,7 @@ void main() {
           '--json',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1794,7 +2226,7 @@ void main() {
           'Will disconnect mid-flight',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         // Simulate socket closure
         mockSocket.simulateClose();
 

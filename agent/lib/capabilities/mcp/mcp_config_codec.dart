@@ -63,6 +63,8 @@ class McpConfigCodec {
     'authType',
     'disabled',
     'disabledTools',
+    'toolSelection',
+    'protocolEra',
     'oauth',
     'bearerConfigured',
   };
@@ -121,6 +123,12 @@ class McpConfigCodec {
           .where((key) => !_supportedFields.contains(key))
           .toList();
       unsupported.addAll(unknown.map((field) => '$name.$field'));
+      if (json.containsKey('protocolEra') &&
+          !McpProtocolEra.isValid(json['protocolEra'])) {
+        throw FormatException(
+          '$name.protocolEra must be auto, legacy, or modern.',
+        );
+      }
       if (json.remove('type') case final alias?
           when json['transport'] == null) {
         json['transport'] = alias;

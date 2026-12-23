@@ -618,6 +618,7 @@ class ConversationCommands {
 
   Future<SessionQueryResult> getSessions({SessionQueryRequest? query}) async {
     final requestId = generateConversationRequestId();
+    final pendingStateSeq = _conversationStore.pendingRequestSeq;
     final result = await _gateway.request(
       command: 'get_sessions',
       payload: {'request_id': requestId, ...?query?.toJson()},
@@ -640,6 +641,7 @@ class ConversationCommands {
             sessionMap,
             sessionId: sessionId,
             source: ExecutionApplySource.reconciliation,
+            pendingStateSeq: pendingStateSeq,
           );
         }
         return Session.fromJson(sessionMap);
@@ -880,6 +882,8 @@ class ConversationCommands {
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) async {
     if (!_gateway.isConnected) return;
 
@@ -895,6 +899,14 @@ class ConversationCommands {
         // Secret values are sent exactly as typed and only in this field;
         // they are never logged, cached or projected into the timeline.
         if (secretValues != null && secretValues.isNotEmpty) 'secret_values': secretValues,
+        // Elicitation answers travel only with this response command. Submitted
+        // values are included only for an explicit accept, never on dismiss.
+        if (elicitationAction != null && elicitationAction.isNotEmpty)
+          'elicitation_action': elicitationAction,
+        if (elicitationAction == 'accept' &&
+            elicitationContent != null &&
+            elicitationContent.isNotEmpty)
+          'elicitation_content': elicitationContent,
       },
     );
   }

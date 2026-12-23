@@ -148,7 +148,9 @@ void main() {
     expect(find.text('Device Settings'), findsNothing);
   });
 
-  testWidgets('the device section title localizes the synthesized name', (tester) async {
+  testWidgets('the device section title stays generic in Arabic', (
+    tester,
+  ) async {
     final arabic = lookupAppLocalizations(const Locale('ar'));
     final device = _localDevice();
 
@@ -173,8 +175,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text(arabic.deviceSettings(arabic.devicesThisDevice)), findsOneWidget);
-    expect(find.text(arabic.deviceSettings('This device')), findsNothing);
+    expect(find.text(arabic.deviceSettings), findsOneWidget);
+    expect(
+      find.text('${arabic.devicesThisDevice} Settings'),
+      findsNothing,
+      reason: 'the heading names the group, never the device',
+    );
   });
 
   test('the synthesized name resolves through the localization system', () {

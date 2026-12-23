@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import '../../core/constants.dart';
 import 'skill_definition.dart';
 import 'skill_frontmatter.dart';
+import 'skill_identity.dart';
 import 'skill_inventory.dart';
 
 class SkillRegistry {
@@ -18,10 +19,15 @@ class SkillRegistry {
   Future<SkillDefinition?> resolve({
     required String skill,
     String? workspacePath,
+    bool skillsEnabled = true,
+    Set<String> disabledSkills = const <String>{},
   }) async {
     final requested = _normalizeRequestedSkill(skill);
     if (requested.isEmpty) {
       throw const FormatException('skill is required.');
+    }
+    if (!skillsEnabled || _isDisabled(requested, disabledSkills)) {
+      return null;
     }
 
     final matches = await _discoverMatches(
@@ -42,6 +48,8 @@ class SkillRegistry {
   Future<SkillInventoryReport> list({
     String? workspacePath,
     bool includeShadowed = true,
+    bool skillsEnabled = true,
+    Set<String> disabledSkills = const <String>{},
   }) async {
     final roots = _lookupRoots(workspacePath: workspacePath);
     final entries = <SkillInventoryEntry>[];
@@ -59,6 +67,8 @@ class SkillRegistry {
         final entryName =
             entry.name ?? p.basenameWithoutExtension(entry.sourcePath);
         final key = entryName.toLowerCase();
+        final available =
+            skillsEnabled && !_isDisabled(entryName, disabledSkills);
         final activeEntry = activeByName[key];
         if (activeEntry == null) {
           final active = SkillInventoryEntry(
@@ -68,6 +78,7 @@ class SkillRegistry {
             origin: entry.origin,
             metadata: entry.metadata.toMetadata(),
             active: true,
+            available: available,
           );
           activeByName[key] = active;
           entries.add(active);
@@ -82,6 +93,7 @@ class SkillRegistry {
             origin: entry.origin,
             metadata: entry.metadata.toMetadata(),
             active: false,
+            available: available,
             shadowedBy: SkillShadowedBy(
               name: activeEntry.name,
               path: activeEntry.path,
@@ -101,6 +113,23 @@ class SkillRegistry {
       includeShadowed: includeShadowed,
       workspacePath: _normalizeExistingDirectory(workspacePath),
     );
+  }
+
+  /// Canonical identity of a requested skill.
+  ///
+  /// Kept as the registry-facing entry point; [SkillIdentity] owns the rule so
+  /// enforcement and policy projection cannot drift apart.
+  static String canonicalSkillName(String value) => SkillIdentity.canonical(value);
+
+  /// Whether [name] is switched off by a key naming the same canonical skill.
+  static bool _isDisabled(String name, Set<String> disabledSkills) {
+    if (disabledSkills.isEmpty) return false;
+    final key = SkillIdentity.canonical(name);
+    if (key.isEmpty) return false;
+    for (final disabled in disabledSkills) {
+      if (SkillIdentity.canonical(disabled) == key) return true;
+    }
+    return false;
   }
 
   Future<List<SkillMatch>> _discoverMatches({

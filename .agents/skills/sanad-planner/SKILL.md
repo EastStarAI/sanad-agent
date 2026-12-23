@@ -123,7 +123,7 @@ sub-agents need to start.
 - **Impact** — design, user experience, performance, security, developer and agent experience; say
   "none" where it does not apply.
 - **Roles involved** — the roles the work needs; extend them during the work if it grows.
-- **Owner Review** — flag a card whose result the owner must review before it closes.
+- **Owner Review** — flag a card the owner created, or whose result the owner can see or try; `sanad-orchestrator` §2 owns the rule and its closing effect.
 - **Links** — issue URL, task file, branch, pull request; add each as it exists.
 - **Screenshot** — a card that affects the UI gets a screenshot attached before `Owner Review`.
 

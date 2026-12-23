@@ -267,5 +267,65 @@ void main() {
       expect(stale.existsSync(), isFalse);
       expect(keep.existsSync(), isTrue);
     });
+
+    test(
+      'each launch gets a fresh unprepared Home and removes its parent',
+      () async {
+        final tmpRoot = await _externalTempRoot();
+        addTearDown(() => Directory(tmpRoot).delete(recursive: true));
+        final context = TestQueueContext(
+          workspaceRoot: tmpRoot,
+          primaryRoot: tmpRoot,
+          commonDir: p.join(tmpRoot, '.git'),
+        );
+        final homes = <String>[];
+        Future<int> launch(
+          String home,
+          String script, [
+          List<String> args = const [],
+        ]) => runTestQueueJobProcess(
+          context: context,
+          jobId: 7,
+          tmpRoot: tmpRoot,
+          command: ['/bin/sh', '-c', script, 'probe', ...args],
+          workingDirectory: tmpRoot,
+          environment: {'SANAD_HOME': home},
+          log: (_) {},
+          onOutput: homes.add,
+        );
+
+        const probe = r'''
+test -n "$SANAD_HOME" && test ! -e "$SANAD_HOME" || exit 77
+mkdir "$SANAD_HOME" || exit 78
+printf '%s' "$SANAD_HOME"
+exit "$1"
+''';
+        expect(await launch('', probe, ['0']), 0);
+        expect(
+          await launch('', probe, ['9']),
+          9,
+          reason: 'the second launch must also start without a Home',
+        );
+        expect(homes, hasLength(2));
+        expect(homes.first, isNot(homes.last));
+        final jobTmp = testQueueJobTempDir(tmpRoot, 7);
+        for (final home in homes) {
+          expect(p.isWithin(jobTmp, home), isTrue);
+          expect(
+            FileSystemEntity.typeSync(p.dirname(home)),
+            FileSystemEntityType.notFound,
+          );
+        }
+        final callerHome = await Directory(tmpRoot).createTemp('caller-');
+        expect(
+          await launch(callerHome.path, r'test "$SANAD_HOME" = "$1"', [
+            callerHome.path,
+          ]),
+          0,
+        );
+        expect(callerHome.existsSync(), isTrue);
+      },
+      skip: Platform.isWindows,
+    );
   });
 }

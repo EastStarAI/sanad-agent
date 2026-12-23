@@ -16,6 +16,27 @@ const int defaultActionTimeoutSeconds = 30;
 /// instead of being charged to every call.
 const String driverBuildMsEnvVar = 'SANAD_DEV_UI_BUILD_MS';
 
+/// Longest text field a human-readable `snapshot` or `find` prints.
+///
+/// A message body can be hundreds of thousands of characters, which buries the
+/// keys that make a snapshot useful. Machine JSON keeps the full value; this
+/// bound applies only to the printed form.
+const int maxSnapshotTextLength = 200;
+
+/// Environment variable carrying the active Home's local gateway endpoint
+/// record, so a batch can notice an agent restart between two steps.
+const String driverEndpointRecordEnvVar = 'SANAD_DEV_ENDPOINT_RECORD';
+
+/// Bounds one text field for human-readable output.
+///
+/// The suffix states the omitted length and the option that restores it, so a
+/// shortened read is never mistaken for the whole value.
+String projectSnapshotText(String text, {int maxLength = maxSnapshotTextLength}) {
+  if (text.length <= maxLength) return text;
+  return '${text.substring(0, maxLength)}… '
+      '(+${text.length - maxLength} chars; --full-text for the full value)';
+}
+
 class CliRunner {
   final List<String> args;
 
@@ -28,9 +49,17 @@ class CliRunner {
   /// Artifact build cost to report, when this process was told about one.
   final int? buildMs;
 
-  CliRunner(this.args, {this.generationStore, this.generationRoot, int? buildMs})
-    : buildMs =
-          buildMs ?? _parseBuildMs(Platform.environment[driverBuildMsEnvVar]);
+  /// Endpoint record of the active Home, or null when this process is not
+  /// managed by `sanad-dev`.
+  ///
+  /// A batch uses the daemon pid it names to refuse a step that was built on a
+  /// screen read from before an agent restart. The path is injected by tests;
+  /// `sanad-dev ui` exports it for the runtime it already resolved.
+  final String? agentEndpointRecordPath;
+
+  CliRunner(this.args, {this.generationStore, this.generationRoot, int? buildMs, String? agentEndpointRecordPath})
+      : buildMs = buildMs ?? _parseBuildMs(Platform.environment[driverBuildMsEnvVar]),
+        agentEndpointRecordPath = agentEndpointRecordPath ?? Platform.environment[driverEndpointRecordEnvVar];
 
   static int? _parseBuildMs(String? raw) {
     final value = int.tryParse(raw ?? '');
@@ -196,8 +225,8 @@ class CliRunner {
     final filter = _getOption(cmdArgs, '--filter') ?? _getOption(cmdArgs, '-f');
     final within = _getOption(cmdArgs, '--within') ?? _getOption(cmdArgs, '-w');
     final onlyWithKeys = _hasFlag(cmdArgs, '--only-keys');
-    final interactive =
-        _hasFlag(cmdArgs, '--interactive') || _hasFlag(cmdArgs, '-i');
+    final fullText = _hasFlag(cmdArgs, '--full-text');
+    final interactive = _hasFlag(cmdArgs, '--interactive') || _hasFlag(cmdArgs, '-i');
     final compact = _hasFlag(cmdArgs, '--compact') || _hasFlag(cmdArgs, '-c');
     final noBounds = _hasFlag(cmdArgs, '--no-bounds') || compact;
     final fresh = _hasFlag(cmdArgs, '--fresh');
@@ -244,7 +273,7 @@ class CliRunner {
           'elements': elements.map((e) => e.toJson()).toList(),
         });
       } else {
-        _printElementsFormatted(elements, compact: compact);
+        _printElementsFormatted(elements, compact: compact, fullText: fullText);
         print(
           'generation: $generation'
           '${fresh ? (capture.settled ? ' (fresh)' : ' (fresh, unsettled)') : ''}',
@@ -266,14 +295,10 @@ class CliRunner {
     final type = _getOption(cmdArgs, '--type');
     final query = _getOption(cmdArgs, '--query') ?? _getOption(cmdArgs, '-q');
     final within = _getOption(cmdArgs, '--within') ?? _getOption(cmdArgs, '-w');
-    final interactive =
-        _hasFlag(cmdArgs, '--interactive') || _hasFlag(cmdArgs, '-i');
+    final interactive = _hasFlag(cmdArgs, '--interactive') || _hasFlag(cmdArgs, '-i');
     final compact = _hasFlag(cmdArgs, '--compact') || _hasFlag(cmdArgs, '-c');
-    final timeoutSec = _getIntOption(
-      cmdArgs,
-      '--timeout',
-      defaultVal: defaultActionTimeoutSeconds,
-    );
+    final fullText = _hasFlag(cmdArgs, '--full-text');
+    final timeoutSec = _getIntOption(cmdArgs, '--timeout', defaultVal: defaultActionTimeoutSeconds);
 
     if (key == null && text == null && type == null && query == null) {
       print(
@@ -311,10 +336,8 @@ class CliRunner {
             '⚠️ No matching elements found${within != null ? " within '$within'" : ""}.',
           );
         } else {
-          print(
-            '🔍 Found ${matches.length} matching element(s)${within != null ? " within '$within'" : ""}:',
-          );
-          _printElementsFormatted(matches, compact: compact);
+          print('🔍 Found ${matches.length} matching element(s)${within != null ? " within '$within'" : ""}:');
+          _printElementsFormatted(matches, compact: compact, fullText: fullText);
         }
       }
       return matches.isNotEmpty ? 0 : 1;
@@ -805,17 +828,51 @@ class CliRunner {
     }
 
     if (content.trim().isEmpty) {
-      print('❌ No batch steps provided.');
+      if (isJson) {
+        _printJson({'status': 'error', 'error': 'No batch steps provided.'});
+      } else {
+        print('❌ No batch steps provided.');
+      }
       return 1;
     }
+
+    final parsedVars = _parseBatchVars(cmdArgs);
+    if (parsedVars.error != null) {
+      if (isJson) {
+        _printJson({'status': 'error', 'error': parsedVars.error});
+      } else {
+        print('❌ ${parsedVars.error}');
+      }
+      return 1;
+    }
+    final substituted = _substituteRecipeVars(content, parsedVars.vars);
+    if (substituted.error != null) {
+      if (isJson) {
+        _printJson({'status': 'error', 'error': substituted.error});
+      } else {
+        print('❌ ${substituted.error}');
+      }
+      return 1;
+    }
+    content = substituted.content;
 
     final decoded = json.decode(content);
     final List list = decoded is List
         ? decoded
         : (decoded['steps'] as List? ?? []);
-    final steps = list
-        .map((s) => BatchStep.fromJson(Map<String, dynamic>.from(s as Map)))
-        .toList();
+    final steps = <BatchStep>[];
+    for (final (index, rawStep) in list.indexed) {
+      if (rawStep is! Map<String, dynamic>) {
+        throw FormatException('Step ${index + 1} must be a JSON object.');
+      }
+      try {
+        steps.add(BatchStep.fromJson(rawStep));
+      } on FormatException catch (error) {
+        final action = rawStep['action'];
+        final name = action is String ? action : 'snapshot';
+        throw FormatException('Step ${index + 1} ($name): ${error.message}');
+      }
+    }
 
     if (!isJson) {
       print('🚀 Running batch with ${steps.length} steps...');
@@ -858,6 +915,7 @@ class CliRunner {
       final results = await controller.runBatch(
         steps,
         defaultStepTimeout: defaultStepTimeout,
+        agentEndpointRecordPath: agentEndpointRecordPath,
         onProgress: (soFar) {
           persist(soFar);
           if (!isJson) print('${soFar.length}. ${soFar.last}');
@@ -865,27 +923,52 @@ class CliRunner {
       );
       persist(results);
       final allSuccess = results.every((r) => r.success);
+      final skippedCount = results.where((r) => r.skipped).length;
+      final passedCount = results.where((r) => r.success && !r.skipped).length;
 
       if (isJson) {
         _printJson({
           'status': allSuccess ? 'ok' : 'failed',
           'total': results.length,
           'steps_total': steps.length,
-          'passed': results.where((r) => r.success).length,
+          'passed': passedCount,
+          if (skippedCount > 0) 'skipped': skippedCount,
           'generation': controller.generationStore?.peek(),
           'results': results.map((r) => r.toJson()).toList(),
         });
       } else {
         print('\n--- Batch Execution Summary ---');
         print(
-          '${results.where((r) => r.success).length}/${results.length} '
-          'completed steps succeeded out of ${steps.length} requested.',
+          '$passedCount/${results.length} '
+          'completed steps succeeded'
+          '${skippedCount > 0 ? ', $skippedCount skipped' : ''}'
+          ' out of ${steps.length} requested.',
         );
+        DriverActionResult? rejected;
+        var rejectedIndex = 0;
+        for (var index = 0; index < results.length; index++) {
+          if (!results[index].success) {
+            rejected = results[index];
+            rejectedIndex = index + 1;
+            break;
+          }
+        }
+        final remaining = steps.length - results.length;
+        if (rejected == null && remaining == 0) {
+          print('✅ All batch steps succeeded!');
+        } else {
+          final remainder = remaining > 0
+              ? '; $remaining later step${remaining == 1 ? '' : 's'} '
+                  'did not run.'
+              : '.';
         print(
-          allSuccess && results.length == steps.length
-              ? '✅ All batch steps succeeded!'
-              : '❌ Some batch steps did not run or failed.',
+            rejected != null
+                ? '❌ Step $rejectedIndex (${rejected.action}) was rejected: '
+                    '${rejected.message}$remainder'
+                : '❌ $remaining requested step'
+                    '${remaining == 1 ? '' : 's'} did not run.',
         );
+      }
       }
       return allSuccess ? 0 : 1;
     } finally {
@@ -951,10 +1034,7 @@ class CliRunner {
     }
   }
 
-  void _printElementsFormatted(
-    List<UiElement> elements, {
-    bool compact = false,
-  }) {
+  void _printElementsFormatted(List<UiElement> elements, {bool compact = false, bool fullText = false}) {
     if (elements.isEmpty) {
       print('(No matching UI elements)');
       return;
@@ -962,13 +1042,11 @@ class CliRunner {
     print('Total Elements: ${elements.length}');
     for (final el in elements) {
       final keyStr = el.key != null ? ' [key: ${el.key}]' : '';
-      final textStr = el.text != null ? ' text: "${el.text}"' : '';
+      final textStr = el.text != null ? ' text: "${fullText ? el.text : projectSnapshotText(el.text!)}"' : '';
       final hintStr = el.hint != null ? ' hint: "${el.hint}"' : '';
       final tipStr = el.tooltip != null ? ' tip: "${el.tooltip}"' : '';
       final stateStr = el.enabled == false ? ' (disabled)' : '';
-      final boundsStr = (!compact && el.bounds != null)
-          ? ' @ ${el.bounds}'
-          : '';
+      final boundsStr = (!compact && el.bounds != null) ? ' @ ${el.bounds}' : '';
       print('• ${el.type}$keyStr$textStr$hintStr$tipStr$stateStr$boundsStr');
     }
   }
@@ -983,11 +1061,13 @@ Usage:
 
 Commands:
   snapshot       Inspect and dump visible UI widget tree
-                 Options: --filter <query>, --within <scope>, --interactive, --compact, --only-keys, --no-bounds, --fresh, --timeout <sec>, --json
+                 Options: --filter <query>, --within <scope>, --interactive, --compact, --only-keys, --no-bounds, --fresh, --full-text, --timeout <sec>, --json
                  JSON includes a monotonic `generation`; --fresh waits for a quiesced tree.
+                 Printed text is bounded to $maxSnapshotTextLength characters; --full-text prints it whole (JSON always keeps it whole).
 
   find           Find element by key, text, type, or query
-                 Options: --key <k>, --text <t>, --type <type>, --query <q>, --within <scope>, --interactive, --compact, --json
+                 Options: --key <k>, --text <t>, --type <type>, --query <q>, --within <scope>, --interactive, --compact, --full-text, --json
+                 Printed text is bounded like `snapshot`; --full-text prints it whole.
 
   auth-url       Print the active browser authentication URL for the selected Client
                  Options: --json
@@ -1047,12 +1127,21 @@ Commands:
                  Options: --out <path>, --json
 
   batch          Execute a sequence of actions from a JSON recipe file
-                 Options: --file <path>, --json-steps '<json>', --report-file <path>, --json, --timeout <sec> (default per-step deadline)
-                 Steps: tap, hover, enter_text, scroll, wait_for, snapshot, screenshot, message_bodies, sleep.
+                 Options: --file <path>, --json-steps '<json>', --var <name=value> (repeatable),
+                          --report-file <path>, --json, --timeout <sec> (default per-step deadline)
+                 Steps: tap, hover, enter_text, press_key, scroll, wait_for, snapshot, screenshot, message_bodies, sleep.
+                 press_key takes "key" (enter, escape, tab, space, backspace, arrows) and "modifiers" (shift, control, alt, meta).
                  A step's own timeout_seconds replaces the batch --timeout for that step.
+                 A step may set "optional": true to skip (instead of failing) when its target is absent.
                  A tap step accepts `hold_ms` for a long press; a hover step accepts
-                 `hover_ms` for its dwell.
+                 `hover_ms` for its dwell. A step that changes the page settles the tree before the next step.
+                 --var replaces {{name}} placeholders before parsing; unknown names, missing values, and malformed flags fail first.
                  --report-file receives each completed step before the next starts.
+                 Example:
+                   sanad-dev ui batch --file client/test/interactive/recipes/conversation-send.json \
+                     --var workspace_id=ws1 --var model_option_key=model_option_foo --var message=hello
+                   Recipe JSON:
+                     {"steps":[{"action":"snapshot","fresh":true},{"action":"tap","key":"settings_back_to_conversations_btn","optional":true},{"action":"enter_text","key":"chat_input","text":"{{message}}"},{"action":"tap","key":"send_message_btn"},{"action":"wait_for","key":"stop_message_btn","absent":true,"timeout_seconds":60}]}
 
   ext            Call one allowlisted Sanad Client extension and print its JSON
                  Options: --name $sanadClientExtensionPrefix<name>, --args '<json object>', --timeout <sec>
@@ -1170,5 +1259,63 @@ JSON Contract:
   String? _getLeadingPositional(List<String> args) {
     if (args.isEmpty || args.first.startsWith('-')) return null;
     return args.first;
+  }
+
+  /// Parses repeatable `--var name=value` (or `--var=name=value`) flags.
+  ({Map<String, String> vars, String? error}) _parseBatchVars(List<String> args) {
+    final vars = <String, String>{};
+    for (var i = 0; i < args.length; i++) {
+      final arg = args[i];
+      String? raw;
+      if (arg == '--var') {
+        if (i + 1 >= args.length) {
+          return (
+            vars: const {},
+            error: 'Missing value for --var (expected name=value).',
+          );
+        }
+        raw = args[++i];
+      } else if (arg.startsWith('--var=')) {
+        raw = arg.substring('--var='.length);
+      }
+      if (raw == null) continue;
+      final sep = raw.indexOf('=');
+      if (sep <= 0) {
+        return (
+          vars: const {},
+          error: 'Invalid --var "$raw" (expected name=value).',
+        );
+      }
+      final name = raw.substring(0, sep).trim();
+      if (!RegExp(r'^\w+$').hasMatch(name)) {
+        return (vars: const {}, error: 'Invalid --var name "$name".');
+      }
+      vars[name] = raw.substring(sep + 1);
+    }
+    return (vars: vars, error: null);
+  }
+
+  /// Replaces `{{name}}` placeholders with JSON-string-escaped values.
+  ({String content, String? error}) _substituteRecipeVars(
+    String raw,
+    Map<String, String> vars,
+  ) {
+    final pattern = RegExp(r'\{\{(\w+)\}\}');
+    final names = pattern.allMatches(raw).map((match) => match.group(1)!).toSet();
+    final supplied = vars.keys.toSet();
+    final unknown = supplied.difference(names).toList()..sort();
+    if (unknown.isNotEmpty) {
+      return (content: '', error: 'Unknown --var: ${unknown.join(', ')}');
+    }
+    final missing = names.difference(supplied).toList()..sort();
+    if (missing.isNotEmpty) {
+      return (content: '', error: 'Missing values for: ${missing.join(', ')}');
+    }
+    final replaced = raw.replaceAllMapped(pattern, (match) {
+      final value = vars[match.group(1)!]!;
+      final encoded = json.encode(value);
+      return encoded.substring(1, encoded.length - 1);
+    });
+    return (content: replaced, error: null);
   }
 }

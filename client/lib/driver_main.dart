@@ -11,6 +11,7 @@ import 'package:sanad_client/driver/dictation_driver_extensions.dart';
 import 'package:sanad_client/driver/frame_stats_extension.dart';
 import 'package:sanad_client/driver/inspect_ui_extension.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
+import 'package:sanad_client/driver/key_press_extension.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
 
 /// Registers the authentication challenge retrieval service extension (`ext.sanad_client.auth_url`).
@@ -63,15 +64,23 @@ void main() {
   // Register development service extensions in documented order:
   // 1. ext.sanad_client.auth_url
   // 2. ext.sanad_client.inspect_ui
-  // 3. the interaction group: ext.sanad_client.enter_text,
-  //    ext.sanad_client.scroll, ext.sanad_client.tap, ext.sanad_client.reveal,
-  //    ext.sanad_client.hover, ext.sanad_client.press_key
-  // 4. ext.sanad_client.attach
-  // 5. the dictation capture/probe/control group
-  // 6. ext.sanad_client.frame_stats
+  // 3. ext.sanad_client.enter_text
+  // 4. ext.sanad_client.scroll
+  // 5. ext.sanad_client.tap
+  // 6. ext.sanad_client.reveal
+  // 7. ext.sanad_client.hover
+  // 8. ext.sanad_client.press_key
+  // 9. ext.sanad_client.attach
+  // 10. the dictation capture/probe/control group
+  // 11. ext.sanad_client.frame_stats
   registerAuthUrlExtension();
   registerInspectUiExtension();
-  registerInteractionExtensions();
+  registerEnterTextExtension();
+  registerScrollExtension();
+  registerTapExtension();
+  registerRevealExtension();
+  registerHoverExtension();
+  registerPressKeyExtension();
   registerAttachExtension();
   registerDictationDriverExtensions();
   registerFrameStatsExtension();

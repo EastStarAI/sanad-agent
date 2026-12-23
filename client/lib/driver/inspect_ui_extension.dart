@@ -158,24 +158,11 @@ void registerInspectUiExtension() {
       }
 
       String? hintValue;
-      if (widget is TextField) {
-        hintValue = widget.decoration?.hintText;
-        if (!widget.obscureText) {
-          textValue ??= widget.controller?.text;
-        }
-        if (!widget.obscureText && textValue == null) {
-          void findEditableText(Element child) {
-            if (textValue != null) return;
-            final childWidget = child.widget;
-            if (childWidget is EditableText) {
-              textValue = childWidget.controller.text;
-              return;
-            }
-            child.visitChildren(findEditableText);
-          }
-
-          element.visitChildren(findEditableText);
-        }
+      final isTextField = widget is TextField || widget is TextFormField;
+      if (isTextField) {
+        final details = inspectableTextFieldDetails(element);
+        hintValue = details.hint;
+        textValue ??= details.text;
       }
 
       var tooltipValue = inheritedTooltip;
@@ -184,7 +171,6 @@ void registerInspectUiExtension() {
       }
 
       final effectiveText = textValue;
-      final isTextField = widget is TextField;
       final hasKey = keyString != null;
       final isText = effectiveText?.trim().isNotEmpty ?? false;
       final isButton =

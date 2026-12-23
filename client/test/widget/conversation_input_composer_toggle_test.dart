@@ -723,6 +723,7 @@ void main() {
         status: 'waiting',
         reason: 'provider_rate_limit',
         title: 'NVIDIA NIM rate limit reached',
+        providerMessage: 'Rate limited by the provider.',
         retryAfterMs: 24000,
         requestsPerMinuteLimit: 38,
         actions: ['stop', 'continue_with_provider'],
@@ -752,7 +753,7 @@ void main() {
     expect(find.text('Change Provider'), findsOneWidget);
   });
 
-  testWidgets('formats long runtime recovery countdowns with days and hours', (tester) async {
+  testWidgets('formats long runtime recovery countdowns in localized units', (tester) async {
     final longWaitSlice = ConversationInputSlice(
       isProcessing: false,
       nextMessageModel: null,
@@ -771,6 +772,7 @@ void main() {
         status: 'waiting',
         reason: 'usage_limit',
         title: 'Usage limit reached',
+        providerMessage: 'Usage limit reached.',
         retryAfterMs: const Duration(days: 1, hours: 5, minutes: 10).inMilliseconds,
         actions: const ['stop'],
       ),
@@ -785,7 +787,10 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.textContaining('Continuing automatically in 1d 5h.'), findsOneWidget);
+    expect(
+      find.textContaining('Continuing automatically in 29h 10m.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('shows the stop affordance while a runtime notice is waiting even when processing is false', (

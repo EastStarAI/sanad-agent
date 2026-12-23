@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/navigation/device_product_surface.dart';
 import 'package:sanad_client/core/presentation/activity/activity_pulse_clock.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -81,7 +82,13 @@ class _SidebarConversationRowState extends State<SidebarConversationRow> {
           SidebarConversationRow.debugOnSessionRowBuild?.call(widget.device.id, widget.session.id);
           return true;
         }());
-        final isSelected = _isSelected(state);
+        // A product surface (Schedules, Capabilities) owns the main pane, so
+        // the conversation keeps its state but must not read as selected. The
+        // route restores the highlight when a conversation is shown again.
+        final productSurfaceActive =
+            DeviceProductSurfaceScope.of(context) !=
+            DeviceProductSurface.conversation;
+        final isSelected = !productSurfaceActive && _isSelected(state);
         final attention = _attention(state);
         final theme = Theme.of(context);
 

@@ -25,16 +25,25 @@ class UiDriverSpawnedProcess implements UiDriverChildProcess {
 /// driver CLI, so the first JSON result can report `build_ms`.
 const String uiDriverBuildMsEnvVar = 'SANAD_DEV_UI_BUILD_MS';
 
+/// Environment variable that names the active Home's endpoint record.
+///
+/// The driver reads the daemon pid from this record when a batch snapshot runs,
+/// so a later step can be refused after an agent restart. A missing record
+/// leaves the guard inert instead of guessing an identity.
+const String uiDriverEndpointRecordEnvVar = 'SANAD_DEV_ENDPOINT_RECORD';
+
 /// Environment for the driver child process.
 ///
 /// The caller directory lets a batch `--file` resolve against the invoking
-/// worktree, and [artifactBuild] carries the compile cost of a cold artifact so
-/// the driver can report it as `build_ms` in that one JSON result. The value is
-/// always replaced or removed: a stale cost inherited from a parent process must
-/// never be reported for a cached artifact.
+/// worktree, [artifactBuild] carries the compile cost of a cold artifact so
+/// the driver can report it as `build_ms` in that one JSON result, and
+/// [endpointRecord] points at the active Home's local gateway endpoint record.
+/// The values are always replaced or removed: a stale cost or endpoint path
+/// inherited from a parent process must never be used.
 Map<String, String> uiDriverChildEnvironment({
   required String callerDir,
   Duration? artifactBuild,
+  String? endpointRecord,
   Map<String, String>? base,
 }) {
   final environment = {...?base, 'SANAD_DEV_CALLER_DIR': callerDir};
@@ -43,6 +52,12 @@ Map<String, String> uiDriverChildEnvironment({
     environment[uiDriverBuildMsEnvVar] = '$buildMs';
   } else {
     environment.remove(uiDriverBuildMsEnvVar);
+  }
+  final endpoint = endpointRecord?.trim() ?? '';
+  if (endpoint.isNotEmpty) {
+    environment[uiDriverEndpointRecordEnvVar] = endpoint;
+  } else {
+    environment.remove(uiDriverEndpointRecordEnvVar);
   }
   return environment;
 }

@@ -54,6 +54,7 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/settings/data/account_lifecycle_repository.dart';
 import 'package:sanad_client/features/settings/domain/account_lifecycle.dart';
+import 'package:sanad_client/features/settings/domain/capabilities_tab.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
@@ -124,6 +125,7 @@ void main() {
       ..registerSingleton<WorkspaceToolRuntimeContext>(WorkspaceToolRuntimeContext())
       ..registerSingleton<ProviderSetupClient>(providerClient)
       ..registerSingleton<AccountLifecycleRepository>(_FakeAccountLifecycleRepository())
+      ..registerSingleton<CapabilitiesTabMemory>(CapabilitiesTabMemory())
       ..registerSingleton<ConversationMediaLoaderResolver>(
         ConversationMediaLoaderResolver(cloudSocketService: socket, hardwareId: 'device-a'),
       );

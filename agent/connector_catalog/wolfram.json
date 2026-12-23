@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "wolfram",
+  "name": "Wolfram|Alpha",
+  "description": "Wolfram|Alpha computation, math, and curated knowledge.",
+  "category": "data",
+  "rank": 59,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://agenttools.wolfram.com/mcp"
+  },
+  "authorization": {
+    "kind": "none"
+  },
+  "post_connect": "No account is needed. Ask a computation, math, or knowledge question to see the tools.",
+  "source": "https://www.wolfram.com/agent-tools/"
+}

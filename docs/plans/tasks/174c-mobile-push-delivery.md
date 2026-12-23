@@ -173,9 +173,12 @@ What the code guarantees now, and what it no longer claims:
       dedicated `UNUserNotificationCenterDelegate` installed after plugin
       registration that answers per event and preserves the previous chain.
 - [x] Android 13 runtime permission is handled through the notification plugin
-      (`requestNotificationsPermission`, `areNotificationsEnabled`) and is
-      requested only from Settings. Channel inventory before this task was empty;
-      it is now one high-importance channel per kind, created at initialization.
+      (`requestNotificationsPermission`, `areNotificationsEnabled`) plus the
+      shared `checkNotificationAuthorization` channel; iOS and Android ask once
+      automatically after sign-in in the foreground when never asked, and
+      Settings stays the way to change it afterwards. Channel inventory before
+      this task was empty; it is now one high-importance channel per kind,
+      created at initialization.
 - [x] Mobile lifecycle: sockets die in the background and reconnect on resume;
       `AppShell` already calls `appCtrl.onAppResumed()` for mobile and web, and the
       bridge mirrors the foreground state so a backgrounded app is never treated
@@ -331,10 +334,13 @@ Run from the repository root with `fvm` on `PATH`:
 
 ## Open items
 
-1. **Android provider module.** The platform build must add `firebase-messaging`
-   and a `FirebaseMessagingService` that calls `SanadPushBridge.onToken`,
-   `onDisplay`, and `onInteraction`. Until then Android registers no token and the
-   Client reports no registered device, which is the honest state of the build.
+1. **Android provider module.** Wired in
+   [719-android-push-receive.md](done/719-android-push-receive.md): `firebase-messaging`
+   and `SanadFirebaseMessagingService` call `SanadPushBridge.onToken`,
+   `onDisplay`, and `onInteraction` (via `MainActivity.handleIntent`).
+   `client/android/app/google-services.json` stays uncommitted and ignored;
+   without it Firebase stays uninitialized and Android reports no registered
+   device. Real Firebase project + emulator verification remains open.
 2. **iOS App ID Push capability and signing profile.** `aps-environment` was
    temporarily removed from `client/ios/Runner/Runner.entitlements` so store
    and TestFlight builds can be signed before the Apple App ID enables Push

@@ -57,6 +57,12 @@ class _FakeTransport implements MobilePushTransport {
   Future<MobilePushMessage?> takeInitialMessage() async => null;
 
   @override
+  Future<List<MobilePushMessage>> takePendingInteractions() async => const <MobilePushMessage>[];
+
+  @override
+  Future<void> ackInteraction(String tapId) async {}
+
+  @override
   Future<MobilePushToken?> currentToken() async {
     final gate = _tokenGate;
     if (gate != null) {
@@ -462,7 +468,11 @@ void main() {
         isEmpty,
         reason: 'withdrawing the accepted binding would silently kill push',
       );
-      expect(relay.registered, hasLength(1));
+      expect(
+        relay.registered,
+        hasLength(2),
+        reason: 'the readiness signal re-announces a token the relay may have dropped',
+      );
       expect(store.records, isEmpty, reason: 'the superseded record is settled, not retried');
       expect(registrar.state, MobilePushRegistrationState.registered);
     });
@@ -666,6 +676,23 @@ void main() {
       await registrar.onAuthenticated();
 
       expect(relay.registered.length, 2);
+    });
+
+    test('a reconnect announces an unchanged acknowledged token again', () async {
+      final transport = _FakeTransport();
+      final relay = _FakeRelay();
+      final registrar = _registrar(transport, relay);
+
+      await registrar.onAuthenticated();
+      expect(relay.registered, hasLength(1));
+
+      // The relay may have dropped the binding while the device was away, so
+      // the same token is announced again on the next authenticated socket.
+      relay.disconnect();
+      relay.connect();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(relay.registered, hasLength(2));
     });
 
     test('a provider that has no token yet registers nothing', () async {

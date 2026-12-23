@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "paypal",
+  "name": "PayPal",
+  "description": "Payments, invoices, and subscriptions via PayPal's hosted MCP.",
+  "category": "data",
+  "rank": 45,
+  "transport": {
+    "kind": "sse",
+    "url": "https://mcp.paypal.com/sse"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about PayPal payments, invoices, or subscriptions to see which tools this connection exposes.",
+  "source": "https://developer.paypal.com/tools/mcp-server/"
+}
