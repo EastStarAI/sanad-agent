@@ -144,7 +144,7 @@ void main() {
     );
 
     expect(
-      find.text('This device is offline. Reconnect to manage MCP servers.'),
+      find.text('This device is offline. Reconnect to manage custom servers.'),
       findsOneWidget,
     );
     final addButton = find.byKey(const ValueKey('add-mcp-server'));
@@ -268,6 +268,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('mounting does not inspect every enabled server', (
+    tester,
+  ) async {
+    await pumpManagement(tester);
+
+    expect(localSocket.commandsNamed('inspect_mcp_server'), isEmpty);
+
+    await expandServer(tester);
+    expect(localSocket.commandsNamed('inspect_mcp_server'), hasLength(1));
+  });
+
+  testWidgets('a tool toggle keeps the expanded card inspected', (
+    tester,
+  ) async {
+    await pumpManagement(tester);
+    await expandServer(tester);
+    expect(localSocket.commandsNamed('inspect_mcp_server'), hasLength(1));
+    expect(find.text('search'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('Disable tool search'));
+    await _pumpFrames(tester);
+
+    expect(localSocket.commandsNamed('save_mcp_server'), hasLength(1));
+    expect(localSocket.commandsNamed('inspect_mcp_server'), hasLength(2));
+    expect(find.text('search'), findsOneWidget);
+    expect(find.text('Search indexed documents'), findsOneWidget);
+  });
+
   testWidgets('card, expansion, server toggle, and tools expose semantics', (
     tester,
   ) async {
@@ -275,7 +303,7 @@ void main() {
     await pumpManagement(tester);
 
     expect(
-      find.bySemanticsLabel('demo-server, Enabled, 1 tools'),
+      find.bySemanticsLabel('demo-server, Enabled, 0 tools'),
       findsOneWidget,
     );
     expect(
@@ -288,7 +316,12 @@ void main() {
     );
 
     await expandServer(tester);
+    await _pumpFrames(tester);
 
+    expect(
+      find.bySemanticsLabel('demo-server, Enabled, 1 tools'),
+      findsOneWidget,
+    );
     expect(
       find.bySemanticsLabel('Collapse demo-server details'),
       findsOneWidget,

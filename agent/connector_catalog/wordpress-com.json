@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "wordpress-com",
+  "name": "WordPress.com",
+  "description": "WordPress.com: posts, pages, drafts, stats, and comments.",
+  "category": "documentation",
+  "rank": 52,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://public-api.wordpress.com/wpcom/v2/mcp/v1"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about WordPress.com posts, pages, drafts, stats, or comments to see which tools this connection exposes.",
+  "source": "https://developer.wordpress.com/docs/mcp/"
+}

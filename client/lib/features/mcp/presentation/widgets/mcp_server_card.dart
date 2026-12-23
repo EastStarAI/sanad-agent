@@ -22,6 +22,7 @@ class McpServerCard extends StatelessWidget {
     required this.isConnected,
     required this.isConnecting,
     required this.error,
+    required this.inspected,
     required this.tools,
     required this.isExpanded,
     required this.originLabel,
@@ -43,6 +44,12 @@ class McpServerCard extends StatelessWidget {
   final bool isConnected;
   final bool isConnecting;
   final String? error;
+
+  /// Whether this card has a daemon inspection result to present.
+  ///
+  /// Management inspects a server on demand (expand or Test), so a card that
+  /// has not been inspected yet states that instead of claiming Disconnected.
+  final bool inspected;
   final List<McpRuntimeTool> tools;
   final bool isExpanded;
 
@@ -71,7 +78,12 @@ class McpServerCard extends StatelessWidget {
         ? AppLocalizations.of(context)!.mcpDisabled
         : isConnecting
         ? AppLocalizations.of(context)!.mcpConnecting
-        : error ?? (isConnected ? '${tools.length} tools' : 'Disconnected');
+        : error ??
+            (isConnected
+                ? '${tools.length} tools'
+                : inspected
+                ? 'Disconnected'
+                : AppLocalizations.of(context)!.mcpNoInspectionResults);
 
     final appearance = context.watch<AppearanceCubit?>()?.state;
     final isCustomBg = appearance != null && appearance.backgroundOption != AppBackgroundOption.defaultTheme;
@@ -266,12 +278,14 @@ class McpServerCard extends StatelessWidget {
                       runSpacing: 8,
                       children: [
                         OutlinedButton.icon(
+                          key: ValueKey('mcp_server_test_${server.name}'),
                           onPressed: canTestOrEdit ? onTest : null,
                           icon: const Icon(Icons.wifi_find),
                           label: Text(AppLocalizations.of(context)!.mcpTest),
                         ),
                         if (showEdit)
                           OutlinedButton.icon(
+                            key: ValueKey('mcp_server_edit_${server.name}'),
                             onPressed: canTestOrEdit ? onEdit : null,
                             icon: Icon(Icons.edit_outlined),
                             label: Text(AppLocalizations.of(context)!.mcpEdit),

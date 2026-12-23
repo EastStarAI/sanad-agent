@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/core/di.dart';
-import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
@@ -12,8 +12,13 @@ import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dar
 import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_session_channel.dart';
+import 'package:sanad_agent/interfaces/runtime/runtime_event_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
+
+import 'pending_permission_entry.dart';
+
+export 'pending_permission_entry.dart';
 
 typedef PermissionRequestHandler =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> payload);
@@ -22,30 +27,6 @@ typedef PlatformToolExecutionHandler =
 typedef SessionResponseEmitter =
     Future<void> Function(GatewayResponse response);
 typedef RuntimeResponseSink = void Function(GatewayResponse response);
-
-class PendingPermissionEntry {
-  final Completer<Map<String, dynamic>> completer;
-  final String sessionId;
-  final String requestId;
-  final String toolName;
-  final Map<String, dynamic> payload;
-
-  const PendingPermissionEntry({
-    required this.completer,
-    required this.sessionId,
-    required this.requestId,
-    required this.toolName,
-    required this.payload,
-  });
-
-  bool get isSecretRequest => toolName == SecretToolNames.request;
-
-  bool get isUserQuestion =>
-      !isSecretRequest &&
-      (toolName == 'system_ask_user' ||
-          (payload['questions'] is List &&
-              (payload['questions'] as List).isNotEmpty));
-}
 
 class PermissionDecisionOutcome {
   final bool isSuccess;
@@ -110,14 +91,18 @@ class PlatformRuntimeBridge {
   final Map<String, ResolvedPermissionRecord> _resolvedPermissionRequests = {};
   final Map<String, Completer<Map<String, dynamic>>> _pendingToolCalls = {};
   final Map<String, OriginContext> _sessionOrigins = {};
-  RuntimeResponseSink? _responseSink;
+  late final RuntimeEventChannel _events = RuntimeEventChannel(
+    sessionEmitters: _sessionResponseEmitters,
+    sessionChannels: _sessionChannels,
+    sessionDeviceIds: _sessionDeviceIds,
+  );
 
   void attachResponseSink(RuntimeResponseSink sink) {
-    _responseSink = sink;
+    _events.responseSink = sink;
   }
 
   void detachResponseSink() {
-    _responseSink = null;
+    _events.responseSink = null;
   }
 
   void registerSessionOrigin(String sessionId, OriginContext origin) {
@@ -200,14 +185,140 @@ class PlatformRuntimeBridge {
     required String sessionId,
     required Map<String, dynamic> payload,
     Duration timeout = const Duration(seconds: 60),
+  }) => _requestPermission(
+    sessionId: sessionId,
+    payload: payload,
+    timeout: timeout,
+    requireElicitation: false,
+    enforceTimeout: false,
+  );
+
+  /// Presents one server-initiated MCP elicitation to the client that owns
+  /// [sessionId]. When a [timeout] is supplied it is enforced here and emits
+  /// a resolution so a timed-out card is cleared; the caller declines the
+  /// server request. With no timeout the request waits like ordinary approvals.
+  Future<Map<String, dynamic>> requestElicitationPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    Duration? timeout,
+  }) => _requestPermission(
+    sessionId: sessionId,
+    payload: payload,
+    timeout: timeout,
+    requireElicitation: true,
+    enforceTimeout: true,
+  );
+
+  /// The live pending permission or elicitation payload for [sessionId], if
+  /// a waiter is still blocked in this process. Shaped like a durable
+  /// checkpoint payload so history and session list can project live waits.
+  Map<String, dynamic>? pendingPermissionRequestForSession(String sessionId) {
+    for (final pending in _pendingPermissionRequests.values) {
+      if (pending.sessionId == sessionId && !pending.cancelledByOwner) {
+        return {
+          ...pending.payload,
+          'request_id': pending.requestId,
+          'session_id': pending.sessionId,
+        };
+      }
+    }
+    return null;
+  }
+
+  /// Session ids with any live pending permission, elicitation, secret, or
+  /// clarification wait in this process.
+  Set<String> get pendingPermissionSessionIds => {
+    for (final pending in _pendingPermissionRequests.values)
+      if (!pending.cancelledByOwner) pending.sessionId,
+  };
+
+  /// Ends a cancelled MCP call's live elicitation card for [sessionId].
+  Future<void> cancelPendingElicitationPermissions({
+    required String sessionId,
+  }) => _cancelPendingPermissions(sessionId: sessionId, elicitationsOnly: true);
+
+  /// Ends all live interactive waits owned by a stopped [sessionId].
+  Future<void> cancelPendingPermissionRequests({
+    required String sessionId,
+  }) async => _cancelPendingPermissions(
+    sessionId: sessionId,
+    elicitationsOnly: false,
+  );
+
+  Future<void> _cancelPendingPermissions({
+    required String sessionId,
+    required bool elicitationsOnly,
   }) async {
+    final matches = _pendingPermissionRequests.values
+        .where(
+          (pending) =>
+              pending.sessionId == sessionId &&
+              !pending.cancelledByOwner &&
+              (!elicitationsOnly || pending.isElicitationRequest),
+        )
+        .toList(growable: false);
+    if (matches.isEmpty) return;
+    for (final pending in matches) {
+      if (!identical(_pendingPermissionRequests[pending.requestId], pending)) {
+        continue;
+      }
+      _pendingPermissionRequests.remove(pending.requestId);
+      if (pending.completer.isCompleted) continue;
+      pending.cancelledByOwner = true;
+      final decision = _cancelledDecisionFor(pending);
+      _rememberPermissionResolution(
+        pending.requestId,
+        decision,
+        sessionId: pending.sessionId,
+      );
+      pending.completer.complete(decision);
+    }
+    _logger.info(
+      'Cancelled ${matches.length} pending interactive wait(s) for session '
+      '$sessionId',
+    );
+  }
+
+  Map<String, dynamic> _cancelledDecisionFor(PendingPermissionEntry pending) {
+    if (pending.isElicitationRequest) {
+      return {'elicitation_action': 'decline'};
+    }
+    if (pending.isSecretRequest) {
+      return {'allowed': false, SecretAcquisition.outcomeKey: 'skipped'};
+    }
+    if (pending.isUserQuestion) {
+      return {'answer': '', 'cancelled': true};
+    }
+    return {
+      'allowed': false,
+      'decision': 'deny',
+      'scope': 'once',
+      'cancelled': true,
+    };
+  }
+
+  Future<Map<String, dynamic>> _requestPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    required Duration? timeout,
+    required bool requireElicitation,
+    required bool enforceTimeout,
+  }) async {
+    final elicitationRequest = requireElicitation
+        ? McpElicitationRequest.fromPayload(payload)
+        : null;
+    if (requireElicitation && elicitationRequest == null) {
+      throw StateError('Invalid MCP elicitation request payload.');
+    }
+
     final localHandler = _permissionHandlers[sessionId];
     if (localHandler != null && !_sessionChannels.containsKey(sessionId)) {
       return localHandler(payload);
     }
 
     final requestId =
-        payload['request_id']?.toString() ?? _nextRequestId('permission');
+        payload['request_id']?.toString() ??
+        _nextRequestId(requireElicitation ? 'elicitation' : 'permission');
     final completer = Completer<Map<String, dynamic>>();
     final pending = PendingPermissionEntry(
       completer: completer,
@@ -215,13 +326,15 @@ class PlatformRuntimeBridge {
       requestId: requestId,
       toolName: payload['tool_name']?.toString() ?? '',
       payload: Map<String, dynamic>.from(payload),
+      elicitationRequest: elicitationRequest,
     );
     _pendingPermissionRequests[requestId] = pending;
 
     final origin = _sessionOrigins[sessionId];
     final delivery = _deliveryForOrigin(origin, requestId: requestId);
+    final clock = Stopwatch()..start();
     final eventId = NotificationAsk.eventIdFor(sessionId, requestId);
-    await _emitRuntimeEvent(
+    await _events.emit(
       sessionId: sessionId,
       eventType: CanonicalEventTypes.toolPermissionRequest,
       payload: {...payload, 'request_id': requestId, 'session_id': sessionId},
@@ -232,15 +345,33 @@ class PlatformRuntimeBridge {
     _notifyAskCreated(pending: pending, eventId: eventId, origin: origin);
 
     try {
-      final decision = await completer.future;
+      final future = completer.future;
+      final remaining = timeout == null
+          ? null
+          : timeout - clock.elapsed;
+      final decision = enforceTimeout && remaining != null
+          ? await future.timeout(
+              remaining.isNegative ? Duration.zero : remaining,
+            )
+          : await future;
       await _emitPermissionResolution(
         sessionId: sessionId,
         requestId: requestId,
-        outcome: 'resolved',
+        outcome: pending.cancelledByOwner ? 'cancelled' : 'resolved',
         delivery: delivery,
         origin: origin,
       );
       return decision;
+    } on TimeoutException {
+      _pendingPermissionRequests.remove(requestId);
+      await _emitPermissionResolution(
+        sessionId: sessionId,
+        requestId: requestId,
+        outcome: 'timed_out',
+        delivery: delivery,
+        origin: origin,
+      );
+      rethrow;
     } finally {
       _pendingPermissionRequests.remove(requestId);
     }
@@ -268,7 +399,7 @@ class PlatformRuntimeBridge {
         ? const DeliveryPolicy.platformFamily(PlatformFamily.sanadClient)
         : DeliveryPolicy.hardware(targetHardwareId: targetHardwareId);
 
-    await _sendProtocolEvent(
+    await _events.sendProtocolEvent(
       sessionId: sessionId,
       eventType: CanonicalEventTypes.platformToolCall,
       payload: {
@@ -498,6 +629,42 @@ class PlatformRuntimeBridge {
       }
 
       // 2. Kind and consistency validation
+      if (pending.isElicitationRequest) {
+        final request = pending.elicitationRequest;
+        if (request == null) {
+          return const PermissionDecisionOutcome.failure(
+            outcome: 'invalid_request',
+            errorCode: 'INVALID_ELICITATION_REQUEST',
+            errorMessage: 'The elicitation request could not be validated.',
+          );
+        }
+        final decision = McpElicitationDecision.validate(
+          request,
+          event.payload,
+        );
+        if (decision.failure != null) {
+          _logger.warning(
+            'Validation failed for request $requestId: '
+            '${decision.failure!.code}',
+          );
+          return PermissionDecisionOutcome.failure(
+            outcome: 'invalid_decision',
+            errorCode: decision.failure!.code,
+            errorMessage: decision.failure!.message,
+          );
+        }
+        _pendingPermissionRequests.remove(requestId);
+        _rememberPermissionResolution(
+          requestId,
+          {'elicitation_action': decision.action},
+          sessionId: sessionId,
+        );
+        pending.completer.complete({
+          'elicitation_action': decision.action,
+          if (decision.content != null) 'elicitation_content': decision.content,
+        });
+        return const PermissionDecisionOutcome.success();
+      }
       if (pending.isSecretRequest) {
         return _resolvePendingSecret(pending, event.payload);
       }
@@ -619,12 +786,7 @@ class PlatformRuntimeBridge {
       }
     }
 
-    final sink = _responseSink;
-    final emitter =
-        _sessionResponseEmitters[sessionId] ??
-        (sink == null
-            ? null
-            : (GatewayResponse response) async => sink(response));
+    final emitter = _events.emitterFor(sessionId);
 
     if (resumeService != null && emitter != null) {
       final claimCompleter = Completer<PermissionDecisionOutcome>();
@@ -740,7 +902,7 @@ class PlatformRuntimeBridge {
     required OriginContext? origin,
   }) async {
     try {
-      await _emitRuntimeEvent(
+      await _events.emit(
         sessionId: sessionId,
         eventType: CanonicalEventTypes.toolPermissionResolved,
         payload: {
@@ -808,71 +970,6 @@ class PlatformRuntimeBridge {
         _resolvedPermissionRequests.keys.first,
       );
     }
-  }
-
-  Future<void> _emitRuntimeEvent({
-    required String sessionId,
-    required String eventType,
-    required Map<String, dynamic> payload,
-    required DeliveryPolicy delivery,
-    required OriginContext? origin,
-    String? eventId,
-  }) async {
-    final resolvedEventId = eventId ?? EventId.generate();
-    final response = GatewayResponse(
-      sessionId: sessionId,
-      platformId: origin?.platformId,
-      eventId: resolvedEventId,
-      origin: origin,
-      delivery: delivery,
-      message: Message(
-        role: MessageRole.assistant,
-        metadata: {
-          'canonical_event_type': eventType,
-          'canonical_payload': payload,
-        },
-      ),
-    );
-    final sink = _responseSink;
-    if (sink != null) {
-      sink(response);
-      return;
-    }
-    final emitter = _sessionResponseEmitters[sessionId];
-    if (emitter != null) {
-      await emitter(response);
-      return;
-    }
-
-    await _sendProtocolEvent(
-      sessionId: sessionId,
-      eventType: eventType,
-      payload: {
-        ...payload,
-        'event_id': resolvedEventId,
-        'delivery': delivery.toJson(),
-      },
-    );
-  }
-
-  Future<void> _sendProtocolEvent({
-    required String sessionId,
-    required String eventType,
-    required Map<String, dynamic> payload,
-  }) async {
-    final channel = _sessionChannels[sessionId];
-    if (channel == null) {
-      throw StateError(
-        'No local platform client is attached to session $sessionId.',
-      );
-    }
-
-    await channel.sendProtocolEvent(eventType, {
-      ...payload,
-      if (_sessionDeviceIds[sessionId] != null)
-        'device_id': _sessionDeviceIds[sessionId],
-      'session_id': sessionId,
-    });
   }
 
   String _nextRequestId(String prefix) {

@@ -5,15 +5,21 @@ import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
+import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
+import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
 import 'package:sanad_windows_path/windows_path.dart';
 
 class TestableMcpRuntimeManager extends McpRuntimeManager {
-  TestableMcpRuntimeManager({required SanadSettingsStore settingsStore})
-    : super(settingsStore: settingsStore);
+  TestableMcpRuntimeManager({
+    required super.settingsStore,
+    super.toolGroupStore,
+  });
 
   int connectCallCount = 0;
   int disconnectCallCount = 0;
   List<McpServerConfig> mockServers = [];
+  List<Tool>? mockTools;
 
   @override
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {
@@ -27,7 +33,7 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
     Map<String, String>? resolvedEnvironment,
   }) async {
     connectCallCount++;
-    return (client: FakeMcpClient(config), error: null);
+    return (client: FakeMcpClient(config, tools: mockTools), error: null);
   }
 
   @override
@@ -40,13 +46,16 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
 }
 
 class FakeMcpClient {
-  FakeMcpClient(this.config);
+  FakeMcpClient(this.config, {this.tools});
   final McpServerConfig config;
+  final List<Tool>? tools;
   bool isDisconnected = false;
 
   Future<List<Tool>> listTools() async {
+    final override = tools;
+    if (override != null) return override;
     return [
-      const Tool(
+      Tool(
         name: 'hello',
         description: 'Mock Hello',
         inputSchema: {'type': 'object'},
@@ -232,5 +241,254 @@ void main() {
         expect(environment, {'PATH': r'C:\server\bin'});
       },
     );
+
+    test('a managed connection negotiates the era and keeps call semantics', () {
+      final config = McpRuntimeManager.managedClientConfig();
+      // Default `auto`: probe with `server/discover` first and fall back to
+      // the `initialize` handshake for legacy servers.
+      expect(config.era, ProtocolEra.auto);
+      final client = McpClient.createClient(config);
+      // 3.x validates `structuredContent` by default while a Sanad call reads
+      // only the text content, so the managed policy turns the check off.
+      expect(client.validateToolOutput, isTrue);
+      McpRuntimeManager.applyManagedClientPolicy(client);
+      expect(client.validateToolOutput, isFalse);
+
+      expect(
+        McpRuntimeManager.managedClientConfig(
+          protocolEra: McpProtocolEra.legacy,
+        ).era,
+        ProtocolEra.legacy,
+      );
+      expect(
+        McpRuntimeManager.managedClientConfig(
+          protocolEra: McpProtocolEra.modern,
+        ).era,
+        ProtocolEra.modern,
+      );
+    });
+
+    test(
+      'a tool the server leaves undescribed is catalogued with an empty description',
+      () async {
+        manager.mockServers = [
+          McpServerConfig(
+            name: 'bare-server',
+            enabled: true,
+            command: 'node',
+            authType: McpAuthType.none,
+            transport: McpTransportType.stdio,
+          ),
+        ];
+        // 3.x makes `description` optional on the wire; the catalog field and
+        // the inspection payload stay a string, so an absent one is empty.
+        manager.mockTools = [
+          Tool(name: 'bare', inputSchema: const {'type': 'object'}),
+        ];
+
+        final specs = await manager.listToolSpecs(workspacePath: 'workspace-d');
+
+        expect(specs, hasLength(1));
+        expect(specs.single.name, equals('mcp__bare-server__bare'));
+        expect(specs.single.description, isEmpty);
+      },
+    );
+
+    test(
+      'a disabled connector tool stays disabled across a reconnect',
+      () async {
+        // The per-server disable is the connector group state: it is written in
+        // the connector document, so a reconnecting server reads its own disable
+        // back instead of offering the tool again.
+        await settingsStore.saveUserMcpConfigDocument({
+          'mcpServers': {
+            'demo-server': {
+              'name': 'demo-server',
+              'command': 'node',
+              'transport': 'stdio',
+              'enabled': true,
+              'disabledTools': ['hello'],
+            },
+          },
+        });
+
+        // A restarted manager reads the document, not a session-scoped cache.
+        final restarted = TestableMcpRuntimeManager(
+          settingsStore: settingsStore,
+        );
+        restarted.mockServers = await settingsStore.readUserMcpServers();
+
+        final specs = await restarted.listToolSpecs(workspacePath: null);
+        expect(specs, isEmpty);
+        await expectLater(
+          restarted.executeTool('mcp__demo-server__hello', const {}),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              contains('disabled'),
+            ),
+          ),
+        );
+      },
+    );
+
+    test('a connector tool narrowed off by tool control never executes', () async {
+      await settingsStore.saveUserMcpConfigDocument({
+        'mcpServers': {
+          'demo-server': {
+            'name': 'demo-server',
+            'command': 'node',
+            'transport': 'stdio',
+            'enabled': true,
+          },
+        },
+      });
+      await settingsStore.saveAgentSettingsDocument({
+        ToolGroupPolicy.documentKey: {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connector_tools': {
+            'demo-server': ['hello'],
+          },
+        },
+      });
+      final controlled = TestableMcpRuntimeManager(
+        settingsStore: settingsStore,
+        toolGroupStore: ToolGroupStore(settings: settingsStore),
+      );
+      controlled.mockServers = await settingsStore.readUserMcpServers();
+
+      await expectLater(
+        controlled.executeTool('mcp__demo-server__hello', const {}),
+        throwsA(
+          isA<ToolPermissionDeniedException>().having(
+            (error) => error.message,
+            'message',
+            allOf(contains("'hello'"), contains('demo-server')),
+          ),
+        ),
+      );
+      // The refusal happens before any connection is opened.
+      expect(controlled.connectCallCount, 0);
+      // Connector configuration is a separate owner and was not rewritten.
+      final config = (await settingsStore.readUserMcpServers()).single;
+      expect(config.enabled, isTrue);
+      expect(config.disabledTools, isEmpty);
+
+      // Removing the narrowing restores exactly this tool.
+      await settingsStore.saveAgentSettingsDocument({
+        ToolGroupPolicy.documentKey: {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+        },
+      });
+      final specs = await controlled.listToolSpecs(workspacePath: null);
+      expect(
+        specs.map((spec) => spec.name),
+        contains('mcp__demo-server__hello'),
+      );
+    });
+
+    test('a connector narrowed off by tool control is a permission refusal', () async {
+      await settingsStore.saveUserMcpConfigDocument({
+        'mcpServers': {
+          'demo-server': {
+            'name': 'demo-server',
+            'command': 'node',
+            'transport': 'stdio',
+            'enabled': true,
+          },
+        },
+      });
+      await settingsStore.saveAgentSettingsDocument({
+        ToolGroupPolicy.documentKey: {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connectors': ['demo-server'],
+        },
+      });
+      final controlled = TestableMcpRuntimeManager(
+        settingsStore: settingsStore,
+        toolGroupStore: ToolGroupStore(settings: settingsStore),
+      );
+      controlled.mockServers = await settingsStore.readUserMcpServers();
+
+      await expectLater(
+        controlled.executeTool('mcp__demo-server__hello', const {}),
+        throwsA(
+          isA<ToolPermissionDeniedException>().having(
+            (error) => error.message,
+            'message',
+            contains('demo-server'),
+          ),
+        ),
+      );
+      expect(controlled.connectCallCount, 0);
+    });
+
+    test('an inspection records its tools for a cache-only settings read', () async {
+      final server = McpServerConfig(
+        name: 'demo-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [server];
+      // Nothing connects just because a settings read asks.
+      expect(manager.cachedToolSpecsFor(server), isNull);
+
+      final result = await manager.verifyMcpConnection(
+        server,
+        workspacePath: 'workspace-w',
+      );
+      expect(result.success, isTrue);
+      expect(
+        manager
+            .cachedToolSpecsFor(server, workspacePath: 'workspace-w')
+            ?.map((spec) => spec.name),
+        contains('mcp__demo-server__hello'),
+      );
+      // The cache is per workspace: another one learns nothing from it.
+      expect(
+        manager.cachedToolSpecsFor(server, workspacePath: 'workspace-x'),
+        isNull,
+      );
+    });
+
+    test('a draft or stale inspection is never served as the connector cache', () async {
+      final server = McpServerConfig(
+        name: 'demo-server',
+        enabled: true,
+        command: 'node',
+        args: const ['server.js'],
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [server];
+      expect((await manager.verifyMcpConnection(server)).success, isTrue);
+
+      // A draft test with the same name but another configuration lists a
+      // different tool set: it must neither be served nor overwrite the
+      // connector's effective listing.
+      manager.mockTools = [
+        Tool(name: 'draft_tool', inputSchema: const {'type': 'object'}),
+      ];
+      final draft = server.copyWith(command: 'node-draft');
+      expect((await manager.verifyMcpConnection(draft)).success, isTrue);
+      expect(manager.cachedToolSpecsFor(draft), isNull);
+      final served = manager
+          .cachedToolSpecsFor(server)
+          ?.map((spec) => spec.name)
+          .toList();
+      expect(served, contains('mcp__demo-server__hello'));
+      expect(served, isNot(contains('mcp__demo-server__draft_tool')));
+
+      // Changing the effective configuration makes the recorded entry stale.
+      final changed = server.copyWith(args: const ['other.js']);
+      manager.mockServers = [changed];
+      expect(manager.cachedToolSpecsFor(changed), isNull);
+    });
   });
 }

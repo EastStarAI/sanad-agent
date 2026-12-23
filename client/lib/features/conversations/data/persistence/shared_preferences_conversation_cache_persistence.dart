@@ -90,6 +90,9 @@ class SharedPreferencesConversationCachePersistence implements ConversationCache
         workspaceId: destination.workspaceId,
       ),
       ConversationDestinationKind.conversationsList => ConversationDestination.conversationsList(deviceId: deviceId),
+      // A device surface is transient: a restart reopens the device's
+      // conversation surface instead of restoring a page beside it.
+      ConversationDestinationKind.capabilities => ConversationDestination.conversationsList(deviceId: deviceId),
     };
     return context.copyWith(lastDestination: rebound);
   }

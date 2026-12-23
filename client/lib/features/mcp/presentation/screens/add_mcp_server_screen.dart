@@ -72,6 +72,18 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
 
   bool get _isEditing => widget.initialConfig != null;
 
+  /// Whether the draft names an address other than the saved connector's.
+  ///
+  /// A sign-in belongs to one resource address, so after an address edit the
+  /// saved client identity, endpoints and grant no longer apply.
+  bool get _addressChanged =>
+      widget.initialConfig != null &&
+      widget.initialConfig!.serverUrl.trim() != _url.text.trim();
+
+  /// Whether the saved sign-in may be offered to the draft's address.
+  bool get _savedSignInMatchesAddress =>
+      widget.initialConfig?.oauthConfigured == true && !_addressChanged;
+
   @override
   void initState() {
     super.initState();
@@ -147,10 +159,22 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       secretHeadersConfigured: widget.initialConfig?.secretHeadersConfigured ?? const {},
       bearerConfigured: widget.initialConfig?.bearerConfigured ?? false,
       oauthConfigured: widget.initialConfig?.oauthConfigured ?? false,
-      oauthClientId: remote && _authType == McpAuthType.oauth ? _trimOrNull(_oauthClientId.text) : null,
-      oauthAuthUrl: widget.initialConfig?.oauthAuthUrl,
-      oauthTokenUrl: widget.initialConfig?.oauthTokenUrl,
+      oauthClientId: _draftOAuthClientId(),
+      oauthAuthUrl: _savedSignInMatchesAddress ? widget.initialConfig?.oauthAuthUrl : null,
+      oauthTokenUrl: _savedSignInMatchesAddress ? widget.initialConfig?.oauthTokenUrl : null,
     );
+  }
+
+  /// The OAuth client id the draft may carry.
+  ///
+  /// The seeded saved id belongs to the saved address, so it is dropped for
+  /// another one; a value the owner typed for the new address is kept.
+  String? _draftOAuthClientId() {
+    if (_serverType != McpServerFormType.remote || _authType != McpAuthType.oauth) return null;
+    final value = _trimOrNull(_oauthClientId.text);
+    if (value == null) return null;
+    if (_addressChanged && value == widget.initialConfig?.oauthClientId) return null;
+    return value;
   }
 
   Map<String, dynamic> _secretMutations() {
@@ -175,7 +199,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
 
   Future<void> _test() async {
     if (!_validate()) return;
-    if (_authType == McpAuthType.oauth && widget.initialConfig?.oauthConfigured != true) {
+    if (_authType == McpAuthType.oauth && !_savedSignInMatchesAddress) {
       await _authorizeOAuth();
       return;
     }
@@ -201,21 +225,52 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
   }
 
   Future<void> _authorizeOAuth() async {
-    setState(() => _isTesting = true);
+    setState(() {
+      _isTesting = true;
+      _inspection = null;
+      _oauthFlow = null;
+    });
     try {
-      var flow = await context.read<McpRuntimeClient>().startOAuth(
-        device: widget.device,
-        draft: _draft(),
-        secrets: _secretMutations(),
-      );
+      final McpOAuthFlow started;
+      try {
+        started = await context.read<McpRuntimeClient>().startOAuth(
+          device: widget.device,
+          draft: _draft(),
+          secrets: _secretMutations(),
+        );
+      } catch (_) {
+        // A refused start is a failed test, not a transient notice: render it
+        // in the inspection area in the user's language instead of a toast
+        // that disappears before it can be read.
+        if (mounted) {
+          setState(
+            () => _inspection = McpServerInspection(
+              name: _name.text.trim(),
+              success: false,
+              tools: const [],
+              scope: widget.scope,
+              error: AppLocalizations.of(
+                context,
+              )!.connectorsErrorAuthorizationUnavailable,
+            ),
+          );
+        }
+        return;
+      }
+      var flow = started;
       if (!mounted) return;
       setState(() => _oauthFlow = flow);
       final authorizationUrl = flow.authorizationUrl;
       if (authorizationUrl != null) {
-        final launched = await launchUrl(
-          authorizationUrl,
-          mode: LaunchMode.externalApplication,
-        );
+        // Only a web address reaches the platform handler, exactly as the
+        // connectors tab already decides for its launcher.
+        final launched =
+            (authorizationUrl.scheme == 'http' ||
+                authorizationUrl.scheme == 'https') &&
+            await launchUrl(
+              authorizationUrl,
+              mode: LaunchMode.externalApplication,
+            );
         if (!launched) throw StateError(AppLocalizations.of(context)!.mcpCouldNotOpenAuthUrl);
       }
       while (mounted && !flow.isTerminal) {
@@ -591,7 +646,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       transport: _transport,
       isEditing: _isEditing,
       bearerConfigured: widget.initialConfig?.bearerConfigured == true,
-      oauthConfigured: widget.initialConfig?.oauthConfigured == true,
+      oauthConfigured: _savedSignInMatchesAddress,
       removeBearer: _removeBearer,
       obscureBearer: _obscureBearer,
       obscureOAuthSecret: _obscureOAuthSecret,
@@ -620,7 +675,8 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       onAddHeaderRow: () => setState(() => _headers.add(McpKeyValueRowState())),
       onRowSecretToggled: (row) => setState(() => row.secret = !row.secret),
       onRowRemoved: (row) => setState(() => row.removed = true),
-      onFieldChanged: () => _inspection = null,
+      // Rebuild so an address edit updates the sign-in controls at once.
+      onFieldChanged: () => setState(() => _inspection = null),
     );
   }
 
@@ -648,7 +704,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
               label: Text(
                 _isTesting
                     ? AppLocalizations.of(context)!.mcpWorking
-                    : _authType == McpAuthType.oauth && widget.initialConfig?.oauthConfigured != true
+                    : _authType == McpAuthType.oauth && !_savedSignInMatchesAddress
                     ? AppLocalizations.of(context)!.mcpAuthAndTest
                     : AppLocalizations.of(context)!.mcpTestConnection,
               ),
@@ -716,6 +772,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
     final barColor = isCustomBg
         ? (theme.cardTheme.color ?? theme.colorScheme.surface).withValues(alpha: 0.60)
         : theme.colorScheme.surface;
+    final l10n = AppLocalizations.of(context)!;
+    // Why Save changes would do nothing, stated where the button is. Editing an
+    // address clears the inspection, so this is the line the edit form shows.
+    final saveHint = _inspection?.success != true
+        ? l10n.mcpTestSuccessNote
+        : !_acceptedRisks
+        ? l10n.mcpRiskAckSave
+        : null;
 
     final bar = Container(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
@@ -727,9 +791,21 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           ),
         ),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          if (saveHint != null) ...[
+            Text(
+              saveHint,
+              key: const Key('mcp_form_save_hint'),
+              style: TextStyle(fontSize: 12, color: theme.colorScheme.error),
+            ),
+            const SizedBox(height: 6),
+          ],
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
             TextButton(
               onPressed: _isSaving ? null : () => Navigator.pop(context),
               child: Text(AppLocalizations.of(context)!.cancel),
@@ -750,9 +826,11 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                     : AppLocalizations.of(context)!.mcpAddToList,
               ),
             ),
-          ],
-        ),
-      );
+            ],
+          ),
+        ],
+      ),
+    );
 
     final barWidget = SafeArea(
       top: false,

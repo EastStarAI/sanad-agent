@@ -51,6 +51,11 @@ the MCP freeze except `replace_mcp_config`, which remains
 revision fingerprint and one-time confirmation ticket. Nested `secrets` maps
 are redacted in daemon command logs and Client socket diagnostics.
 
+The connector catalog commands (`list_connector_catalog`, `connect_connector`)
+join that same managed set. Listing is a read, and a cloud-origin connect
+answers the reviewed `save_mcp_server` preview ticket, so no remote caller can
+create a connector configuration without one.
+
 The later `workspace.remove` command joins managed-remote admission as a
 metadata-only mutation. It cannot reach filesystem deletion and does not
 cascade into conversations.

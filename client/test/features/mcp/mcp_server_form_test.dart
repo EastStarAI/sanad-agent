@@ -1,12 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/add_mcp_server_screen.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../mocks/mock_socket_service.dart';
 
@@ -46,11 +51,13 @@ void main() {
   Future<void> pumpForm(
     WidgetTester tester, {
     McpServerConfig? initialConfig,
+    Locale locale = const Locale('en'),
   }) async {
     await tester.pumpWidget(
       Provider<McpRuntimeClient>.value(
         value: client,
         child: MaterialApp(
+            locale: locale,
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en'), Locale('ar')],
           home: AddMcpServerScreen(
@@ -102,7 +109,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Edit MCP server'), findsOneWidget);
+    expect(find.text('Edit custom server'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Bearer token configured'),
       160,
@@ -112,6 +119,161 @@ void main() {
     expect(find.text('Replace bearer token'), findsOneWidget);
     expect(find.textContaining('secret-value'), findsNothing);
     expect(find.text('Remove'), findsOneWidget);
+  });
+
+  testWidgets('a blocked save says in one line what is missing', (
+    tester,
+  ) async {
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'oauth74',
+        serverUrl: 'http://127.0.0.1:59080/mcp',
+        authType: McpAuthType.oauth,
+      ),
+    );
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    final hint = find.byKey(const Key('mcp_form_save_hint'));
+    // Editing an address clears the inspection, so the form has to say why
+    // Save changes will not do anything instead of only flashing a toast.
+    expect(hint, findsOneWidget);
+    expect(tester.widget<Text>(hint).data, l10n.mcpTestSuccessNote);
+
+    await tester.tap(find.byKey(const Key('mcp_form_save_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AddMcpServerScreen), findsOneWidget);
+    expect(hint, findsOneWidget);
+  });
+
+  testWidgets('an address change drops the saved sign-in and starts a new one', (
+    tester,
+  ) async {
+    final launches = <Object?>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/url_launcher'),
+          (call) async {
+            launches.add(call.arguments);
+            return true;
+          },
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/url_launcher'),
+            null,
+          ),
+    );
+    final commandClient = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commandClient,
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'oauth74b',
+        serverUrl: 'http://127.0.0.1:59080/mcp',
+        authType: McpAuthType.oauth,
+        oauthConfigured: true,
+        oauthClientId: 'old-client-74',
+        oauthAuthUrl: 'http://127.0.0.1:59080/authorize',
+        oauthTokenUrl: 'http://127.0.0.1:59080/token',
+      ),
+    );
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    Future<void> tapTest() async {
+      await tester.scrollUntilVisible(
+        testButton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(testButton);
+      await tester.pumpAndSettle();
+    }
+
+    // The saved sign-in still belongs to the unchanged address.
+    await tapTest();
+    expect(commandClient.commands, ['inspect_mcp_server']);
+
+    // Editing the address makes it a different connector: Test Connection must
+    // sign in for the new address instead of offering the old sign-in, and the
+    // draft must carry neither the stored client id nor its endpoints.
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_url_input')),
+      'http://127.0.0.1:59082/mcp',
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Authorize & Test'), findsOneWidget);
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+
+    expect(
+      commandClient.commands.last,
+      'start_mcp_oauth',
+      reason: 'the changed address needs its own sign-in, not an inspection',
+    );
+    final start = commandClient.payloads.last;
+    final config = Map<String, dynamic>.from(start['config'] as Map);
+    expect(config['url'], 'http://127.0.0.1:59082/mcp');
+    expect(
+      config['oauth'],
+      isNull,
+      reason: 'no client id or endpoint of the old address reaches the new one',
+    );
+    expect(launches, hasLength(1));
+  });
+
+  testWidgets('a tested connector saves from the add form', (tester) async {
+    final commandClient = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commandClient,
+    );
+    await pumpForm(tester);
+
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_name_input')),
+      'plain74',
+    );
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_url_input')),
+      'http://127.0.0.1:59083/mcp',
+    );
+    await tester.pump();
+
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+
+    final risk = find.byKey(const Key('mcp_form_accept_risks_checkbox'));
+    await tester.scrollUntilVisible(
+      risk,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(risk);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('mcp_form_save_btn')));
+    await tester.pumpAndSettle();
+
+    expect(commandClient.savedName, 'plain74');
+    expect(commandClient.savedUrl, 'http://127.0.0.1:59083/mcp');
+    expect(find.byType(AddMcpServerScreen), findsNothing);
   });
 
   testWidgets('import is secondary and requires preview before draft use', (
@@ -129,4 +291,197 @@ void main() {
     );
     expect(useDraft.onPressed, isNull);
   });
+
+  testWidgets('an older Agent answer with a non-web address is not launched', (
+    tester,
+  ) async {
+    final launches = <Object?>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/url_launcher'),
+          (call) async {
+            launches.add(call.arguments);
+            return true;
+          },
+        );
+    final errors = <String>[];
+    ToastUtils.debugOnShowError = errors.add;
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/url_launcher'),
+            null,
+          );
+      ToastUtils.debugOnShowError = null;
+    });
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: _OAuthAnswerCommandClient(coordinator),
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'legacy',
+        serverUrl: 'https://example.test/mcp',
+        authType: McpAuthType.oauth,
+      ),
+    );
+
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+
+    expect(launches, isEmpty);
+    expect(errors, isNotEmpty);
+  });
+
+  testWidgets('a refused OAuth start is shown where a failed test is shown, '
+      'in both languages', (tester) async {
+    final commandClient = _OAuthRefusedCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commandClient,
+    );
+    final errors = <String>[];
+    ToastUtils.debugOnShowError = errors.add;
+    addTearDown(() => ToastUtils.debugOnShowError = null);
+    final config = McpServerConfig(
+      name: 'oauth74',
+      serverUrl: 'http://127.0.0.1:59076/mcp',
+      authType: McpAuthType.oauth,
+    );
+
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      await pumpForm(tester, initialConfig: config, locale: locale);
+      final l10n = await AppLocalizations.delegate.load(locale);
+      final testButton = find.byKey(const Key('mcp_form_test_btn'));
+      await tester.scrollUntilVisible(
+        testButton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(testButton);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.connectorsErrorAuthorizationUnavailable),
+        findsOneWidget,
+        reason: 'the refusal must render in the inspection area for $locale',
+      );
+      expect(find.textContaining('no-such-host-74.invalid'), findsNothing);
+      expect(find.textContaining('fake-token-74'), findsNothing);
+      expect(find.textContaining('Failed to run MCP command'), findsNothing);
+      expect(errors, isEmpty);
+
+      final retry = Completer<void>();
+      commandClient.beforeRefusal = retry.future;
+      await tester.tap(testButton);
+      await tester.pump();
+      expect(find.text(l10n.connectorsErrorAuthorizationUnavailable), findsNothing);
+      retry.complete();
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.connectorsErrorAuthorizationUnavailable), findsOneWidget);
+      commandClient.beforeRefusal = null;
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+}
+
+/// Answers a successful test and records the save the form sends.
+class _RecordingCommandClient extends DeviceCommandClient {
+  _RecordingCommandClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  String? savedName;
+  String? savedUrl;
+  final commands = <String>[];
+  final payloads = <Map<String, dynamic>>[];
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async {
+    commands.add(command);
+    payloads.add(payload);
+    if (command == 'inspect_mcp_server') {
+      return {
+        'name': payload['server_name'] ?? '',
+        'success': true,
+        'tools': const [],
+        'transport': 'streamableHttp',
+        'auth_state': 'not_required',
+        'scope': 'global',
+      };
+    }
+    if (command == 'start_mcp_oauth') {
+      return {
+        'flow_id': 'flow-1',
+        'status': 'cancelled',
+        'authorization_url': 'https://auth.example/authorize',
+      };
+    }
+    final config = Map<String, dynamic>.from(payload['config'] as Map);
+    savedName = config['name']?.toString();
+    savedUrl = config['url']?.toString();
+    return {'global': const {}, 'workspace': const {}, 'effective': const {}};
+  }
+}
+
+/// Refuses the OAuth start the way the daemon does when discovery is refused.
+class _OAuthRefusedCommandClient extends DeviceCommandClient {
+  _OAuthRefusedCommandClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  Future<void>? beforeRefusal;
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async {
+    await beforeRefusal;
+    throw DeviceCommandException(
+      'Failed to run MCP command: The OAuth metadata endpoint at '
+      'http://no-such-host-74.invalid:59079 must use HTTPS. fake-token-74',
+    );
+  }
+}
+
+/// Answers the OAuth start with an address the platform handler must refuse.
+class _OAuthAnswerCommandClient extends DeviceCommandClient {
+  _OAuthAnswerCommandClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async => {
+    'flow_id': 'flow-1',
+    'status': 'error',
+    'error': 'provider refused',
+    'authorization_url': 'javascript:alert(1)',
+  };
 }

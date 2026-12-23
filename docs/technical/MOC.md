@@ -26,6 +26,7 @@ This directory owns the technical specifications of "HOW" the system is structur
 - **[Client Conversation Navigation Runtime](client_conversation_navigation.md):** Device-scoped sidebar projection, atomic history swaps, and deletion fallback.
 - **[Client Conversation Cache Schema](client_conversation_cache_schema.md):** Device-scoped local cache, drafts, destinations, and recovery data.
 - **[Device Runtime Settings Protocol](device_runtime_settings_protocol.md):** Client/daemon settings commands, ownership, validation, and synchronization.
+- **[Workspace Tool Control](tool_groups.md):** The agent-level baseline and per-workspace narrowing, the versioned document, catalog and executor enforcement, the tool-control protocol, and the device/workspace capability surfaces.
 - **[Web Search Runtime](web_search_runtime.md):** Daemon-owned providers, DuckDuckGo redirect normalization, fallback behavior, and SSRF filtering.
 - **[Message Turn Replay Protocol](message_turn_replay_protocol.md):** Latest-root-turn identity, soft rewind, authoritative idle boundary, steer exclusion, and route payload contract.
 - **[Session Fork Protocol](session_fork_protocol.md):** Daemon-authoritative materialized fork, lineage, atomic prefix copy, and idle child admission.
