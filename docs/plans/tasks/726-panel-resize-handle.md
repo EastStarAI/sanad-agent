@@ -1,8 +1,8 @@
 ---
 title: "726: panel resize handle"
 status: "todo"
-current_gate: "G3"
-remaining_estimate: "33%"
+current_gate: "G4"
+remaining_estimate: "15%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "724"
@@ -55,10 +55,10 @@ preference.
 - [x] **Commit:** `feat(726): make the handle accessible`.
 
 ### G3 - Persistence for the session
-- [ ] **Red:** switching conversation and back keeps the width; an app restart resets it.
-- [ ] **Implement:** session-scoped storage.
-- [ ] **Green:** controller test.
-- [ ] **Commit:** `feat(726): keep the panel width for the session`.
+- [x] **Red:** switching conversation and back keeps the width; an app restart resets it.
+- [x] **Implement:** session-scoped storage.
+- [x] **Green:** controller test.
+- [x] **Commit:** `feat(726): keep the panel width for the session`.
 
 ### G4 - Verification and archive
 - [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
