@@ -1,8 +1,8 @@
 ---
 title: "726: panel resize handle"
 status: "todo"
-current_gate: "G2"
-remaining_estimate: "66%"
+current_gate: "G3"
+remaining_estimate: "33%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "724"
@@ -49,10 +49,10 @@ preference.
 - [x] **Commit:** `feat(726): resize the right panel`.
 
 ### G2 - Keyboard and semantics
-- [ ] **Red:** arrow keys change the width; the semantics node reports the value and min/max; focus is visible.
-- [ ] **Implement:** shortcuts and semantics.
-- [ ] **Green:** accessibility test.
-- [ ] **Commit:** `feat(726): make the handle accessible`.
+- [x] **Red:** arrow keys change the width; the semantics node reports the value and min/max; focus is visible.
+- [x] **Implement:** shortcuts and semantics.
+- [x] **Green:** accessibility test.
+- [x] **Commit:** `feat(726): make the handle accessible`.
 
 ### G3 - Persistence for the session
 - [ ] **Red:** switching conversation and back keeps the width; an app restart resets it.
