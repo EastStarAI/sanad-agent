@@ -73,27 +73,18 @@ class SessionForkCopy {
   }
 
   static List<Message> rewritePrefix(List<Message> prefix) {
-    final messageIds = <String, String>{};
     final turnIds = <String, String>{};
     final toolIds = <String, String>{};
-    return [
-      for (final message in prefix)
-        _rewrite(message, messageIds, turnIds, toolIds),
-    ];
+    return [for (final message in prefix) _rewrite(message, turnIds, toolIds)];
   }
 
   static Message _rewrite(
     Message message,
-    Map<String, String> messageIds,
     Map<String, String> turnIds,
     Map<String, String> toolIds,
   ) {
     final identity = MessageHistoryIdentity.read(message);
     final originId = identity.messageId.isEmpty ? null : identity.messageId;
-    final newMessageId = _mapId(
-      messageIds,
-      identity.messageId.isEmpty ? _uuid.v4() : identity.messageId,
-    );
     final newTurnId = _mapId(
       turnIds,
       identity.turnId.isEmpty ? _uuid.v4() : identity.turnId,
@@ -113,7 +104,8 @@ class SessionForkCopy {
         : _mapId(toolIds, message.toolCallId!);
     final metadata = _rewriteMetadata(
       message.metadata,
-      messageId: newMessageId,
+      // Legacy rows can repeat an ID in metadata despite distinct row IDs.
+      messageId: _uuid.v4(),
       turnId: newTurnId,
       originMessageId: originId,
       toolIds: toolIds,
