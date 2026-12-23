@@ -1,8 +1,8 @@
 ---
 title: "252i: Client timeline - the two appearances of one background call"
 status: "in_progress"
-current_gate: "G2"
-remaining_estimate: "60%"
+current_gate: "G3"
+remaining_estimate: "20%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252gj, 252cd"
@@ -54,10 +54,10 @@ frozen; the second is a machine row, never a user bubble.
 - [x] **Commit:** `feat(252i): project the two appearances`.
 
 ### G2 - Rendering
-- [ ] **Red:** the machine row is not a user bubble, the background row shows the chip and id, and the first row does not change when the second arrives.
-- [ ] **Implement:** the row widgets.
-- [ ] **Green:** the widget tests.
-- [ ] **Commit:** `feat(252i): render the background and result rows`.
+- [x] **Red:** the machine row is not a user bubble, the background row shows the chip and id, and the first row does not change when the second arrives.
+- [x] **Implement:** the row widgets.
+- [x] **Green:** the widget tests.
+- [x] **Commit:** `feat(252i): render the background and result rows`.
 
 ### G3 - Verification and archive
 - [ ] `fvm flutter analyze` and the focused widget tests; archive.
