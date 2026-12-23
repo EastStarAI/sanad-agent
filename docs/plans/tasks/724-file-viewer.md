@@ -1,7 +1,7 @@
 ---
 title: "724: file tabs and the file viewer"
 status: "todo"
-current_gate: "G4"
+current_gate: "G5"
 remaining_estimate: "100%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
@@ -72,10 +72,10 @@ without reprocessing, and explicit about everything that is not simple text.
 - [x] **Commit:** `perf(724): profile the viewer near the caps`.
 
 ### G5 - Phone and RTL
-- [ ] **Red:** at 390x844 the viewer opens full height, a 200-char line scrolls horizontally without overflow, Arabic Markdown is RTL, code and paths are LTR, and tab switching keeps scroll.
-- [ ] **Implement:** phone sizing.
-- [ ] **Green:** phone-width test.
-- [ ] **Commit:** `feat(724): fit the viewer on a phone`.
+- [x] **Red:** at 390x844 the viewer opens full height, a 200-char line scrolls horizontally without overflow, Arabic Markdown is RTL, code and paths are LTR, and tab switching keeps scroll.
+- [x] **Implement:** phone sizing.
+- [x] **Green:** phone-width test.
+- [x] **Commit:** `feat(724): fit the viewer on a phone`.
 
 ### G6 - Verification and archive
 - [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
