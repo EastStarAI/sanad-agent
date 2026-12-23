@@ -150,6 +150,10 @@ class ToolBackgroundRegistry {
   final Uuid _uuid;
   final BackgroundEntryDelivery? _delivery;
   final Map<String, BackgroundToolTask> _tasks = {};
+  static const int _maxFingerprintWriteFailures = 3;
+  final Map<String, Map<String, dynamic>> _persistedFingerprints = {};
+  final Map<String, ({Map<String, dynamic> fingerprint, int count})>
+  _fingerprintWriteFailures = {};
   final Map<String, _PendingTerminalWrite> _pendingTerminalWrites = {};
   final Map<String, int> _approvalPauses = {};
 
@@ -206,6 +210,68 @@ class ToolBackgroundRegistry {
   }
 
   BackgroundToolTask? task(String taskId) => _tasks[taskId];
+
+  /// Reattaches a durable moved task whose process has not spawned yet (for
+  /// example, an approval answered after restart) so its spawn fingerprint and
+  /// cancellation belong to the claimed task id instead of a fresh row.
+  BackgroundToolTask attachClaimed({
+    required BackgroundToolTaskRecord record,
+    Map<String, dynamic> arguments = const {},
+  }) {
+    final existing = _tasks[record.taskId];
+    if (existing != null) return existing;
+    var status = record.status;
+    if (status == BackgroundToolTaskStatus.awaitingUser) {
+      final updated = _repository.transition(
+        taskId: record.taskId,
+        to: BackgroundToolTaskStatus.running,
+      );
+      status = updated?.status ?? BackgroundToolTaskStatus.running;
+    }
+    final task = BackgroundToolTask(
+      taskId: record.taskId,
+      sessionId: record.sessionId,
+      toolCallId: record.toolCallId,
+      toolName: record.toolName,
+      runId: record.runId,
+      generation: record.generation,
+      cancellationScope: RunCancellationScope(
+        sessionId: record.sessionId,
+        runId: record.runId,
+        workItemId: null,
+        generation: record.generation,
+      ),
+      startedAt: record.createdAt,
+      arguments: arguments,
+      // Restored background approvals run detached from any turn work item.
+      startedInBackground: true,
+    )
+      ..movedAt = record.movedAt ?? record.createdAt
+      ..deadlineAt = record.deadlineAt
+      ..status = status;
+    if (record.processFingerprint != null) {
+      task.lastProgress = {'process': record.processFingerprint};
+      _persistedFingerprints[record.taskId] = record.processFingerprint!;
+    }
+    _tasks[task.taskId] = task;
+    return task;
+  }
+
+  /// Detaches a live task attached by [attachClaimed] once its resumed call
+  /// returns, unblocking any concurrent [cancel] waiter.
+  void detachClaimed(String taskId) {
+    final task = _tasks.remove(taskId);
+    if (task == null) return;
+    _persistedFingerprints.remove(taskId);
+    _fingerprintWriteFailures.remove(taskId);
+    task.deadlineTimer?.cancel();
+    task.deadlineTimer = null;
+    task.activeTime.stop();
+    _approvalPauses.remove(taskId);
+    task.cancellationScope.markCompleted();
+    _releaseHold(task);
+    if (!task.settled.isCompleted) task.settled.complete();
+  }
 
   /// Every live task of one session, oldest first.
   List<BackgroundToolTask> tasksFor(String sessionId) => [
@@ -426,8 +492,12 @@ class ToolBackgroundRegistry {
     final toolFuture = run(task.cancellationScope, (progress) {
       task.lastProgress = progress;
       // After the move the call is no longer executing in this turn, so its
-      // progress must never rewrite the turn's checkpoint.
-      if (task.isMoved) return;
+      // progress must never rewrite the turn's checkpoint. A late-starting
+      // process still persists its fingerprint to the task record.
+      if (task.isMoved) {
+        _persistFingerprintIfMoved(task);
+        return;
+      }
       onForegroundProgress(progress);
     });
 
@@ -525,7 +595,82 @@ class ToolBackgroundRegistry {
 
   /// Keeps the latest progress (and so the fingerprint) of a running call.
   void recordProgress(String taskId, Map<String, dynamic> progress) {
-    _tasks[taskId]?.lastProgress = progress;
+    final task = _tasks[taskId];
+    if (task == null) return;
+    task.lastProgress = progress;
+    _persistFingerprintIfMoved(task);
+  }
+
+  /// Writes a newly observed process fingerprint for a moved task so a restart
+  /// can terminate a command that started after the move.
+  void _persistFingerprintIfMoved(BackgroundToolTask task) {
+    if (!task.isMoved || task.status.isTerminal) return;
+    final fingerprint = task.processFingerprint;
+    if (fingerprint == null) return;
+    if (_sameFingerprint(_persistedFingerprints[task.taskId], fingerprint)) {
+      return;
+    }
+    final failures = _fingerprintWriteFailures[task.taskId];
+    if (failures != null &&
+        _sameFingerprint(failures.fingerprint, fingerprint) &&
+        failures.count >= _maxFingerprintWriteFailures) {
+      return;
+    }
+    try {
+      final updated = _repository.transition(
+        taskId: task.taskId,
+        to: task.status,
+        processFingerprint: fingerprint,
+      );
+      if (updated != null) {
+        _persistedFingerprints[task.taskId] = fingerprint;
+        _fingerprintWriteFailures.remove(task.taskId);
+        return;
+      }
+      _recordFingerprintWriteFailure(task.taskId, fingerprint, 'task not found');
+    } catch (error) {
+      _recordFingerprintWriteFailure(task.taskId, fingerprint, error);
+    }
+  }
+
+  void _recordFingerprintWriteFailure(
+    String taskId,
+    Map<String, dynamic> fingerprint,
+    Object error,
+  ) {
+    final prev = _fingerprintWriteFailures[taskId];
+    final count =
+        prev != null && _sameFingerprint(prev.fingerprint, fingerprint)
+        ? prev.count + 1
+        : 1;
+    _fingerprintWriteFailures[taskId] = (
+      fingerprint: fingerprint,
+      count: count,
+    );
+    if (count >= _maxFingerprintWriteFailures) {
+      Logger('ToolBackgroundRegistry').warning(
+        'Could not persist process fingerprint for task $taskId after $count '
+        'attempts ($error); pausing progress retries while keeping the live '
+        'task active.',
+      );
+    } else {
+      Logger('ToolBackgroundRegistry').warning(
+        'Could not persist process fingerprint for task $taskId '
+        '(attempt $count/$_maxFingerprintWriteFailures): $error',
+      );
+    }
+  }
+
+  static bool _sameFingerprint(
+    Map<String, dynamic>? a,
+    Map<String, dynamic>? b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   /// Writes the durable record and takes ownership of the running [future].
@@ -540,6 +685,7 @@ class ToolBackgroundRegistry {
   }) {
     if (task.isMoved) return;
     final movedAt = _clock();
+    final fingerprint = task.processFingerprint;
     _repository.insertTask(
       BackgroundToolTaskRecord(
         taskId: task.taskId,
@@ -551,11 +697,14 @@ class ToolBackgroundRegistry {
         status: task.status,
         movedAt: movedAt,
         deadlineAt: deadlineAt,
-        processFingerprint: task.processFingerprint,
+        processFingerprint: fingerprint,
         createdAt: movedAt,
         updatedAt: movedAt,
       ),
     );
+    if (fingerprint != null) {
+      _persistedFingerprints[task.taskId] = fingerprint;
+    }
     flushPendingTerminalWrites();
     task
       ..movedAt = movedAt
@@ -581,6 +730,8 @@ class ToolBackgroundRegistry {
   void release(BackgroundToolTask task) {
     if (task.isMoved || !identical(_tasks[task.taskId], task)) return;
     _tasks.remove(task.taskId);
+    _persistedFingerprints.remove(task.taskId);
+    _fingerprintWriteFailures.remove(task.taskId);
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
     task.activeTime.stop();
@@ -632,6 +783,8 @@ class ToolBackgroundRegistry {
     _approvalPauses.remove(task.taskId);
     final persisted = _persistTerminal(task, status);
     _tasks.remove(task.taskId);
+    _persistedFingerprints.remove(task.taskId);
+    _fingerprintWriteFailures.remove(task.taskId);
     _releaseHold(task);
     if (!task.settled.isCompleted) task.settled.complete();
     if (persisted) {
@@ -755,6 +908,7 @@ runOrMoveWhenPossible({
   required ToolCall toolCall,
   required RunCancellationScope? runScope,
   BackgroundCallArguments? options,
+  bool adoptClaimedTask = false,
   required Future<ToolExecutionResult> Function(
     RunCancellationScope? scope,
     void Function(Map<String, dynamic> progress) onProgress,
@@ -762,6 +916,18 @@ runOrMoveWhenPossible({
   run,
   required void Function(Map<String, dynamic> progress) onForegroundProgress,
 }) async {
+  if (adoptClaimedTask && registry != null) {
+    final claimed = registry.taskForToolCall(sessionId, toolCall.id);
+    if (claimed != null && claimed.isMoved) {
+      return (
+        result: await run(
+          claimed.cancellationScope,
+          (progress) => registry.recordProgress(claimed.taskId, progress),
+        ),
+        moved: null,
+      );
+    }
+  }
   if (registry == null || runScope == null) {
     return (result: await run(runScope, onForegroundProgress), moved: null);
   }

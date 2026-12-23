@@ -45,6 +45,8 @@ void main() {
   late List<SuspendedCheckpoint> checkpoints;
   late Map<String, List<Message>> histories;
   late Set<int> failingPids;
+  late Set<int> alreadyExitedPids;
+  late Set<int> unverifiedPids;
   late List<String> wakes;
   late bool wakeError;
   late bool sessionBusy;
@@ -65,6 +67,8 @@ void main() {
     // History is the same store the appender writes, as in the real runtime.
     histories = {sessionId: appender.rows};
     failingPids = {};
+    alreadyExitedPids = {};
+    unverifiedPids = {};
     wakes = [];
     wakeError = false;
     sessionBusy = false;
@@ -103,9 +107,17 @@ void main() {
           throw StateError('termination failed');
         }
         terminated.add(fingerprint);
+        final unverified = unverifiedPids.contains(fingerprint.pid);
         return ToolProcessCleanupReport(
-          outcome: ToolProcessCleanupOutcome.exited,
+          outcome: unverified
+              ? ToolProcessCleanupOutcome.failed
+              : ToolProcessCleanupOutcome.exited,
           pid: fingerprint.pid,
+          diagnostics: unverified
+              ? 'restart_cleanup_unverified'
+              : alreadyExitedPids.contains(fingerprint.pid)
+              ? 'already_exited_after_restart'
+              : null,
         );
       },
     );
@@ -170,7 +182,11 @@ void main() {
     expect(entry.metadata?['message_id'], 'background:task-1');
     expect(entry.content, contains('Background task task-1 interrupted'));
     expect(entry.content, contains('interrupted by a restart'));
-    expect(entry.content, contains('Its process tree was terminated.'));
+    expect(
+      entry.content,
+      contains('The restart check did not detect a running process after cleanup.'),
+    );
+    expect(entry.content, isNot(contains('was terminated')));
     final record = persisted.backgroundTasks.findTask('task-1')!;
     expect(record.status, BackgroundToolTaskStatus.delivered);
     expect(record.resultMessageId, 'background:task-1');
@@ -187,12 +203,56 @@ void main() {
     await reconcile();
 
     final entry = appender.rows.single;
-    expect(entry.content, contains('could not be confirmed terminated'));
+    expect(entry.content, contains('could not be confirmed as stopped'));
     expect(entry.content, isNot(contains('was terminated')));
     expect(
       persisted.backgroundTasks.findTask('task-1')!.status,
       BackgroundToolTaskStatus.delivered,
     );
+  });
+
+  test('an unverified cleanup report is not reported as a termination',
+      () async {
+    unverifiedPids.add(4242);
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      processFingerprint: fingerprint(4242),
+    );
+
+    await reconcile();
+
+    final entry = appender.rows.single;
+    expect(entry.content, contains('could not be confirmed as stopped'));
+    expect(entry.content, isNot(contains('no longer running')));
+    expect(entry.content, isNot(contains('was terminated')));
+  });
+
+  test('an already-exited tree and a missing fingerprint do not claim termination', () async {
+    alreadyExitedPids.add(4242);
+    insertTask(
+      'task-exited',
+      toolCallId: 'call-exited',
+      processFingerprint: fingerprint(4242),
+    );
+    insertTask('task-none', toolCallId: 'call-none');
+
+    await reconcile();
+
+    final exited = appender.rows.singleWhere(
+      (row) => row.metadata?['message_id'] == 'background:task-exited',
+    );
+    expect(
+      exited.content,
+      contains('The restart check did not detect a running process before cleanup.'),
+    );
+    expect(exited.content, isNot(contains('was terminated')));
+
+    final missing = appender.rows.singleWhere(
+      (row) => row.metadata?['message_id'] == 'background:task-none',
+    );
+    expect(missing.content, contains('It had no process fingerprint to terminate.'));
+    expect(missing.content, isNot(contains('was terminated')));
   });
 
   test('a second start is a no-op', () async {
@@ -479,5 +539,43 @@ void main() {
 
     expect(terminated, isEmpty);
     expect(appender.rows, isEmpty);
+  });
+
+  test('a decision_ready card whose real result is already in history settles '
+      'from history', () async {
+    insertTask(
+      'task-ready-history',
+      toolCallId: 'call-ready-history',
+      toolName: 'system_ask_user',
+      status: BackgroundToolTaskStatus.awaitingUser,
+    );
+    checkpoints = [
+      SuspendedCheckpoint(
+        checkpointId: 'cp-ready-history',
+        sessionId: sessionId,
+        requestId: 'req-ready-history',
+        toolCallId: 'call-ready-history',
+        toolName: 'system_ask_user',
+        status: 'decision_ready',
+        toolArguments: const {},
+        permissionPayload: const {},
+        resolvedDecision: const {'answer': 'already committed'},
+        createdAt: DateTime.utc(2026, 12, 23),
+        updatedAt: DateTime.utc(2026, 12, 23),
+      ),
+    ];
+    histories[sessionId] = [
+      Message(
+        role: MessageRole.tool,
+        toolCallId: 'call-ready-history',
+        content: 'already committed',
+      ),
+    ];
+
+    await reconcile();
+
+    expect(persisted.backgroundTasks.findTask('task-ready-history'), isNull);
+    expect(appender.rows, isEmpty);
+    expect(terminated, isEmpty);
   });
 }

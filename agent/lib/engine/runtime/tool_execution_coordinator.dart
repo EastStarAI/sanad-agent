@@ -19,8 +19,11 @@ import 'continuation_checkpoint_coordinator.dart';
 import 'deferred_tool_result.dart';
 import 'run_cancellation_scope.dart';
 import 'tool_background_registry.dart';
+import 'tool_execution_callbacks.dart';
 import 'tool_output_guard.dart';
 import 'tool_rejection.dart';
+
+export 'tool_execution_callbacks.dart';
 
 typedef ToolEventCallback =
     Future<void> Function({
@@ -732,6 +735,7 @@ class ToolExecutionCoordinator {
     String? forcedOutput,
     bool forcedIsError = false,
     ToolResultErrorCode? forcedErrorCode,
+    bool adoptClaimedBackgroundTask = false,
   }) async {
     final execution = await _executeSingleToolCall(
       toolCall,
@@ -744,6 +748,7 @@ class ToolExecutionCoordinator {
       forcedErrorCode: forcedErrorCode,
       appendToHistory: true,
       allowBackgroundMove: true,
+      adoptClaimedBackgroundTask: adoptClaimedBackgroundTask,
     );
     return execution.result.displayText;
   }
@@ -761,6 +766,7 @@ class ToolExecutionCoordinator {
     required bool appendToHistory,
     DateTime? startedAtOverride,
     bool allowBackgroundMove = false,
+    bool adoptClaimedBackgroundTask = false,
   }) async {
     // The reserved background arguments are read once and never reach the
     // tool: the shared wrapper owns their defaults and clamping.
@@ -813,14 +819,23 @@ class ToolExecutionCoordinator {
         typedResult = ToolRejection.forCall(registry, toolCall.name);
       } else {
         try {
+          final backgroundRegistry = resolution.tool.backgroundCapable
+              ? _backgroundRegistry
+              : null;
+          final claimedTask = adoptClaimedBackgroundTask
+              ? backgroundRegistry?.taskForToolCall(sessionId, toolCall.id)
+              : null;
           final execution = await runOrMoveWhenPossible(
-            registry: allowBackgroundMove && resolution.tool.backgroundCapable
-                ? _backgroundRegistry
+            registry:
+                (adoptClaimedBackgroundTask && claimedTask?.isMoved == true) ||
+                    allowBackgroundMove
+                ? backgroundRegistry
                 : null,
             sessionId: sessionId,
             toolCall: effectiveToolCall,
             runScope: cancellationScope,
             options: backgroundOptions,
+            adoptClaimedTask: adoptClaimedBackgroundTask,
             run: (scope, onProgress) => resolution.tool.executeResult(
               resolution.arguments,
               context: _toolContextFor(
@@ -833,6 +848,14 @@ class ToolExecutionCoordinator {
             onForegroundProgress: (progress) => checkpointCoordinator
                 .saveExecutingToolProgress(toolCall.id, progress),
           );
+          if (claimedTask != null &&
+              claimedTask.isMoved &&
+              !_canPublishToolEvents(claimedTask.cancellationScope)) {
+            return (
+              result: ToolOutputGuard.guardTypedResult(execution.result),
+              moved: null,
+            );
+          }
           typedResult = checkpointCoordinator.isolateLateResult(
             toolCall.id,
             execution.result,
@@ -970,49 +993,6 @@ class ToolExecutionCoordinator {
     }
     return ToolResultErrorCode.executionFailed;
   }
-}
-
-abstract interface class TypedToolExecutionCallbacks {
-  Future<void> addTypedToolMessage(
-    ToolCall toolCall,
-    ToolExecutionResult result, {
-    DateTime? startedAt,
-    DateTime? terminalAt,
-    int? runtimeMs,
-  });
-}
-
-/// Bridges history mutations from the coordinator back to the runner so the
-/// coordinator never owns a history list.
-abstract class ToolExecutionCallbacks {
-  /// Appends a tool-result [Message] for [toolCall] with [result], notifies
-  /// plugins, saves history, and deletes the suspended checkpoint for the
-  /// tool call id.
-  Future<void> addToolMessage(
-    ToolCall toolCall,
-    String result, {
-    required bool isError,
-    DateTime? startedAt,
-    DateTime? terminalAt,
-    int? runtimeMs,
-  });
-
-  /// Returns true if a tool message with [toolCallId] already exists in
-  /// history (used to avoid duplicate appends after sequential execution).
-  bool isToolMessagePresent(String toolCallId);
-
-  /// Persists the current history to the session manager.
-  void saveHistory();
-
-  /// Returns the current history length.
-  int currentHistoryLength();
-
-  /// Delivers pending steer messages into the last tool-result messages after
-  /// a tool batch completes.
-  void applyPendingSteerToToolResults(int numToolCalls);
-
-  /// Returns the frozen image input support capability of the active turn.
-  RouteImageSupport currentImageSupport() => RouteImageSupport.unknown;
 }
 
 /// Marker that wins the move race when the timer, not the call, completes.
