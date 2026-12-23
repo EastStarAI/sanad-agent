@@ -237,6 +237,7 @@ class TrackingWorkspaceRuntimeService extends LocalWorkspaceRuntimeService {
     String? path,
     int maxEntries = 200,
     bool managedRemote = false,
+    String? remoteWorkspaceRoot,
   }) async {
     lastManagedRemote = managedRemote;
     calls.add(CanonicalEventTypes.browseWorkspaceTree);

@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:get_it/get_it.dart';
+import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/interfaces/models/device_control.dart';
 import 'package:sanad_agent/interfaces/models/workspace_control.dart';
@@ -1051,6 +1053,243 @@ void main() {
         reason:
             'regenerate with UPDATE_CONTRACT=1: the Client reads this file '
             'as the Agent-to-Client read contract.',
+      );
+    });
+  });
+
+  group('browse_workspace_tree managed remote (cloud) caller', () {
+    late Directory outside;
+    late Directory other;
+    late String outsideId;
+    late String otherId;
+    late WorkspaceCommandHandler treeHandler;
+    var sequence = 0;
+
+    setUp(() async {
+      outside = Directory('${tempDir.path}-tree-host')..createSync();
+      other = Directory('${tempDir.path}-tree-other')..createSync();
+      File(p.join(outside.path, 'readme.md')).writeAsStringSync('x');
+      outsideId =
+          (await runtime.createWorkspace(path: outside.path))['id'] as String;
+      otherId =
+          (await runtime.createWorkspace(path: other.path))['id'] as String;
+      treeHandler = WorkspaceCommandHandler(
+        runtimeService: runtime,
+        policyStore: policyStore,
+        admission: admission,
+        fileReader: WorkspaceFileContentReader(
+          resolveTrustedRoot: (id) async => switch (id) {
+            _ when id == outsideId => outside.path,
+            _ when id == otherId => other.path,
+            _ => null,
+          },
+          sessionWorkspaceId: (id) => switch (id) {
+            'session-a' => outsideId,
+            'session-b' => otherId,
+            _ => null,
+          },
+          acceptedDeviceIds: () => {'device-a'},
+          protectedRoots: () => const [],
+        ),
+      );
+    });
+
+    tearDown(() {
+      for (final directory in [outside, other]) {
+        if (directory.existsSync()) directory.deleteSync(recursive: true);
+      }
+    });
+
+    String canonicalOutside() => outside.resolveSymbolicLinksSync();
+
+    Map<String, dynamic> errorOf(Map<String, dynamic> envelope) {
+      expect(envelope['event'], 'error');
+      return Map<String, dynamic>.from(envelope['payload'] as Map);
+    }
+
+    Future<Map<String, dynamic>> tree(
+      Map<String, dynamic> payload, {
+      String envelopeDeviceId = 'device-a',
+    }) {
+      final requestId = 'req-tree-${sequence++}';
+      return treeHandler.buildWorkspaceTreeEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.browseWorkspaceTree,
+          payload: {
+            'device_id': envelopeDeviceId,
+            'managed_remote': true,
+            'request_id': requestId,
+            'session_id': 'session-a',
+            'workspace_id': outsideId,
+            'path': canonicalOutside(),
+            CommandAuthority.payloadKey: CommandAuthority.owner.value,
+            ...payload,
+          },
+        ),
+      );
+    }
+
+    test('lists the bound session workspace outside the managed root', () async {
+      final reply = await tree({});
+      expect(reply['event'], CanonicalEventTypes.workspaceTree);
+      final payload = Map<String, dynamic>.from(reply['payload'] as Map);
+      expect(payload['path'], canonicalOutside());
+      expect(payload['root_path'], canonicalOutside());
+      expect(payload['parent_path'], isNull);
+      final entries = (payload['entries'] as List).cast<Map>();
+      expect(entries.map((entry) => entry['name']), contains('readme.md'));
+      for (final entry in entries) {
+        expect(p.isWithin(canonicalOutside(), entry['path'] as String), isTrue);
+      }
+    });
+
+    test('refuses another device', () async {
+      final reply = await tree({}, envelopeDeviceId: 'device-b');
+      expect(errorOf(reply)['code'], DeviceControlErrorCodes.wrongDevice);
+    });
+
+    test('refuses another session workspace', () async {
+      final reply = await tree({'session_id': 'session-b'});
+      expect(
+        errorOf(reply)['code'],
+        WorkspaceFileReadErrorCode.wrongSession.wireValue,
+      );
+    });
+
+    test('refuses a path outside the registered workspace', () async {
+      final reply = await tree({'path': tempDir.path});
+      expect(
+        errorOf(reply)['code'],
+        WorkspaceCommandErrorCodes.pathNotAllowed,
+      );
+    });
+
+    test('refuses a link that leaves the workspace and hides it', () async {
+      if (Platform.isWindows) return;
+      final secret = Directory('${tempDir.path}-tree-secret')..createSync();
+      addTearDown(() => secret.delete(recursive: true));
+      Link(p.join(outside.path, 'escape')).createSync(secret.path);
+
+      final reply = await tree({
+        'path': p.join(canonicalOutside(), 'escape'),
+      });
+      expect(
+        errorOf(reply)['code'],
+        WorkspaceCommandErrorCodes.pathNotAllowed,
+      );
+
+      final listing = await tree({});
+      final names = ((listing['payload'] as Map)['entries'] as List)
+          .cast<Map>()
+          .map((entry) => entry['name']);
+      expect(names, isNot(contains('escape')));
+    });
+
+    test('refuses a request without a session', () async {
+      final reply = await tree({'session_id': null});
+      expect(
+        errorOf(reply)['code'],
+        WorkspaceFileReadErrorCode.callerNotAuthorized.wireValue,
+      );
+    });
+
+    test('keeps listing a managed workspace without a bound session', () async {
+      final managed = await runtime.describeWorkspace(workspacePath);
+      final managedId = managed!['id'] as String;
+      for (final sessionId in [null, 'session-b']) {
+        final reply = await tree({
+          'workspace_id': managedId,
+          'path': workspacePath,
+          'session_id': sessionId,
+        });
+        expect(reply['event'], CanonicalEventTypes.workspaceTree);
+        final payload = Map<String, dynamic>.from(reply['payload'] as Map);
+        expect(payload['workspace_id'], managedId);
+      }
+    });
+
+    test('keeps the state home closed inside a bound workspace', () async {
+      final parent = Directory('${tempDir.path}-tree-state-parent')
+        ..createSync();
+      final state = Directory(p.join(parent.path, 'state'))..createSync();
+      addTearDown(() => parent.delete(recursive: true));
+      final previousStateHome = getSanadStateHome();
+      setSanadStateHomeOverride(state.path);
+      addTearDown(() => setSanadStateHomeOverride(previousStateHome));
+      File(p.join(parent.path, 'visible.txt')).writeAsStringSync('x');
+      final parentId =
+          (await runtime.createWorkspace(path: parent.path))['id'] as String;
+      final stateId =
+          (await runtime.createWorkspace(path: state.path))['id'] as String;
+      final stateHandler = WorkspaceCommandHandler(
+        runtimeService: runtime,
+        policyStore: policyStore,
+        admission: admission,
+        fileReader: WorkspaceFileContentReader(
+          resolveTrustedRoot: (id) async => switch (id) {
+            _ when id == parentId => parent.path,
+            _ when id == stateId => state.path,
+            _ => null,
+          },
+          sessionWorkspaceId: (id) => switch (id) {
+            'session-parent' => parentId,
+            'session-state' => stateId,
+            _ => null,
+          },
+          acceptedDeviceIds: () => {'device-a'},
+          protectedRoots: () => const [],
+        ),
+      );
+      Future<Map<String, dynamic>> stateTree({
+        required String sessionId,
+        required String workspaceId,
+        required String path,
+      }) => stateHandler.buildWorkspaceTreeEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.browseWorkspaceTree,
+          payload: {
+            'device_id': 'device-a',
+            'managed_remote': true,
+            'request_id': 'req-state-${sequence++}',
+            'session_id': sessionId,
+            'workspace_id': workspaceId,
+            'path': path,
+            CommandAuthority.payloadKey: CommandAuthority.owner.value,
+          },
+        ),
+      );
+
+      final canonicalParent = parent.resolveSymbolicLinksSync();
+      final listing = await stateTree(
+        sessionId: 'session-parent',
+        workspaceId: parentId,
+        path: canonicalParent,
+      );
+      expect(listing['event'], CanonicalEventTypes.workspaceTree);
+      final names = ((listing['payload'] as Map)['entries'] as List)
+          .cast<Map>()
+          .map((entry) => entry['name']);
+      expect(names, contains('visible.txt'));
+      expect(names, isNot(contains('state')));
+
+      final refusedEntry = await stateTree(
+        sessionId: 'session-parent',
+        workspaceId: parentId,
+        path: p.join(canonicalParent, 'state'),
+      );
+      expect(
+        errorOf(refusedEntry)['code'],
+        WorkspaceCommandErrorCodes.pathNotAllowed,
+      );
+
+      final refusedRoot = await stateTree(
+        sessionId: 'session-state',
+        workspaceId: stateId,
+        path: state.resolveSymbolicLinksSync(),
+      );
+      expect(
+        errorOf(refusedRoot)['code'],
+        WorkspaceCommandErrorCodes.pathNotAllowed,
       );
     });
   });

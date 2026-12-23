@@ -35,7 +35,7 @@ only when it:
 Anything else is `path_not_allowed`; a missing folder is a not-found error.
 Registered workspaces outside the root keep working for chat and tools by
 workspace id, but they cannot be browsed, mutated, or relocated to from the
-cloud.
+cloud, except the listing-only bound-session case described under Browse.
 
 ## Create
 
@@ -58,9 +58,23 @@ client opens directly inside the root. A non-empty path must pass the resolver
 above. `parent_path` steps back one folder and is null at the root, so the
 client cannot climb above it.
 
-A non-empty `workspace_id` is resolved strictly as a stored UUID and is
-allowed only when that workspace resolves inside the root. Host paths are
-never accepted as workspace identifiers.
+A non-empty `workspace_id` is resolved strictly as a stored UUID. It is
+allowed when that workspace resolves inside the root, or when the caller is the
+owner's admitted device and the envelope names a session of this Agent bound to
+that same registered workspace. That binding is the `read_workspace_file`
+caller rule (`WorkspaceFileContentReader.authorizedWorkspaceRoot`), not a
+second check: owner authority, an admitted device, the session's workspace, and
+a trusted registered root. The Client sends `session_id` with the command.
+
+For a bound session the registered workspace root replaces the managed root as
+the listing boundary: every requested path must stay inside it (in canonical or
+registered form), no component below it may be a symbolic link, and the state
+home is never listed. A missing session, another device, another session's
+workspace, or an unregistered path is refused with a typed error and no
+listing. Host paths are never accepted as workspace identifiers.
+
+That exception is listing-only: create, rename, delete, and relocate still
+resolve through the managed root resolver above and refuse an outside path.
 
 Listings omit symbolic links entirely and build each entry path lexically
 from the validated listed folder, so no link target or outside path is

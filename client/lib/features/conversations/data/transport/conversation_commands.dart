@@ -699,7 +699,11 @@ class ConversationCommands {
   Future<WorkspaceTreeSnapshot> browseWorkspaceTree({
     String? workspaceId,
     String? path,
-  }) => _workspace.browseWorkspaceTree(workspaceId: workspaceId, path: path);
+  }) => _workspace.browseWorkspaceTree(
+    workspaceId: workspaceId,
+    path: path,
+    sessionId: _conversationStore.currentSessionId,
+  );
 
   Future<WorkspaceFileContent> readWorkspaceFile({
     required String sessionId,
