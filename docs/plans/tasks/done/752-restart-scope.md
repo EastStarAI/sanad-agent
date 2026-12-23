@@ -61,6 +61,10 @@ Scope `sanad-dev` restart build-guard checks so only a build or test owned by th
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 8.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-752-restart-scope] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 15.4 | 1.5 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1.3m; unclassified 0.2m |
+| writer | gemini-helium-high (terminal) | 4.2 | 0.9 | seat wait | route terminal-only |
+| reviewer r1 [review-752-restart-scope-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 7.3 | 0.6 | provider limit or slowness, unclassified | cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.5m; unclassified 0.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 25m vs 41.9m wall; lines 120 vs 747; weight 2 vs -; review rounds 2
