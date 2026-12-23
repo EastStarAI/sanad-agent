@@ -1,7 +1,7 @@
 ---
 title: "777: An unanswered permission card survives an Agent restart"
 status: "completed"
-current_gate: "G4"
+current_gate: "G5"
 remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
@@ -93,6 +93,36 @@ The same raw delete exists at
 - [x] `ruby scripts/ci/check_plan_numbers.rb` and
   `ruby scripts/ci/check_done_gates.rb main` exit 0.
 - [x] Report names what only a live run can prove.
+
+### G5 - Review round 2 (merge blockers)
+
+G4 was reopened by `review-777-permission-survives-restart` round 2; each
+finding below was fixed with a red test first and its own local commit.
+
+- [x] A terminal transition or task deletion leaves no task-owned checkpoint:
+  `BackgroundToolTaskRepository` releases it in the same transaction and
+  keeps it only while the active work item still executes the call; the
+  by-call guard is scoped to the checkpoint's own session so a sibling
+  session's task cannot falsely protect it.
+  `background_tool_task_repository_test.dart` 11 passed (3333ms).
+- [x] The foreground promotion test seeds a checkpoint, asserts its deletion,
+  and includes the same-call-id/different-session case:
+  `session_execution_state_coordinator_test.dart` 13 passed (1574ms).
+- [x] List Cancel ends a restored waiting task with no live entry through one
+  session-scoped terminal write, removes its checkpoint, delivers one result,
+  and a second Cancel is a no-op: `tool_background_registry_test.dart` plus
+  the repository test 34 passed (4708ms).
+- [x] Session deletion removes all its checkpoints in the same transaction on
+  both delete paths, keeps a sibling's, and rolls back on failure:
+  `session_lineage_schema_test.dart` and `attachment_store_test.dart` 21
+  passed (4120ms).
+- [x] Agent analyzer clean; guards 43 passed (11700ms); related checkpoint,
+  restart and delivery files 63 passed (5118ms) and 53 passed (2868ms);
+  related session-deletion files 79 passed (4834ms);
+  `ruby scripts/ci/check_plan_numbers.rb` and
+  `ruby scripts/ci/check_done_gates.rb main` exit 0.
+- [x] Local commits only; the `fix/775-restart-answer-state` merge is left to
+  the user because that round is still open.
 
 ## Acceptance Criteria
 

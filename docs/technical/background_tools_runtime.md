@@ -31,8 +31,12 @@ contract as it is now, with the restart rules in one place.
   card is answered or its task ends. Every delete by tool call id - the
   first-entry promotion, the terminal commit and Stop - goes through
   `SuspendedCheckpointRepository.deleteByToolCallId`, which skips a row a live
-  `background_tool_tasks` record (`running` or `awaiting_user`) owns, so a
-  permission wait survives a restart exactly like a question wait.
+  `background_tool_tasks` record (`running` or `awaiting_user`) owns *in the
+  checkpoint's own session* (a provider call id is unique only there), so a
+  permission wait survives a restart exactly like a question wait. A terminal
+  transition or task deletion releases the task-owned checkpoint in the same
+  transaction, unless the session's active work item still lists the call in
+  `currently_executing_tools`: session recovery owns it then.
 
 ## Restart
 
@@ -110,6 +114,24 @@ after the durable `decision_ready` claim and before execution,
 `resumePersistedBackgroundDecision` (unless the reconciler already settled the
 task from history). An approved command enters `executing_tool` under its
 claimed task id and is never replayed on a subsequent restart.
+
+## Ending a wait without a live task
+
+The registry is empty after a restart, so list Cancel cannot find a live task
+for a restored wait. `ToolBackgroundRegistry.cancelToolCall` then asks
+`BackgroundToolTaskRepository.cancelWaitingTask` for the unfinished record of
+that session and call id: one transaction writes the terminal `cancelled`
+state and removes the checkpoint, and the registry hands the record's carrier
+to the delivery owner, which writes exactly one second entry. A second Cancel
+finds nothing and delivers nothing. The wait has no expiry and its execution
+budget stays paused; only an explicit answer, Cancel or Stop ends it.
+
+Session deletion is the other end without a live task: `suspended_checkpoints`
+has no foreign key to `sessions`, so both delete paths
+(`SessionRepository.deleteSession` and `AttachmentStore.deleteSessionSync`)
+delete every checkpoint of the session right after the session row, in the
+same savepoint or transaction. A failed delete rolls both back, and a sibling
+session's checkpoints are untouched.
 
 ## Client card lifecycle
 
