@@ -419,6 +419,33 @@ void main() {
       );
       expect(cached.containsKey(sanad_dev.uiDriverBuildMsEnvVar), isFalse);
     });
+
+    test('passes the active Home endpoint record and drops a stale one', () {
+      // The driver's stale-screen guard reads the daemon pid from this path; a
+      // path inherited from another Home would judge the wrong agent.
+      final fresh = sanad_dev.uiDriverChildEnvironment(
+        callerDir: '/worktree',
+        endpointRecord: '/homes/current/.local_gateway_endpoint.json',
+        base: const {
+          sanad_dev.uiDriverEndpointRecordEnvVar: '/homes/other/record.json',
+        },
+      );
+      expect(
+        fresh[sanad_dev.uiDriverEndpointRecordEnvVar],
+        '/homes/current/.local_gateway_endpoint.json',
+      );
+
+      final unset = sanad_dev.uiDriverChildEnvironment(
+        callerDir: '/worktree',
+        base: const {
+          sanad_dev.uiDriverEndpointRecordEnvVar: '/homes/other/record.json',
+        },
+      );
+      expect(
+        unset.containsKey(sanad_dev.uiDriverEndpointRecordEnvVar),
+        isFalse,
+      );
+    });
   });
 
   group('sanad-dev ui driver artifact cache', () {

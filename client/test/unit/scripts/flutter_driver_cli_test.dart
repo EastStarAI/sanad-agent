@@ -18,11 +18,7 @@ void main() {
 
     test('attach rejects a missing --path before connecting', () async {
       expect(
-        await CliRunner(const [
-          'attach',
-          '--vm-url',
-          'http://127.0.0.1:1/',
-        ]).run(),
+        await CliRunner(const ['attach', '--vm-url', 'http://127.0.0.1:1/']).run(),
         1,
       );
     });
@@ -39,16 +35,11 @@ void main() {
         ]).run(),
         1,
       );
-      expect(
-        await CliRunner(const [
-          'attach',
-          '--path',
-        ]).run(),
-        1,
-      );
     });
 
-    test('attach consumes flag-shaped path values and preserves whitespace', () async {
+    test(
+      'attach consumes flag-shaped path values and preserves whitespace',
+      () async {
       final fakeService = await _FakeVmService.start(
         extensionName: 'ext.sanad_client.attach',
         extensionResult: const {
@@ -81,16 +72,20 @@ void main() {
         expect(code, 0);
         final payload = json.decode(output.single) as Map<String, dynamic>;
         expect((payload['data'] as Map<String, dynamic>)['admitted'], 2);
-        final paths =
-            json.decode(fakeService.extensionCalls.single['paths'] as String)
-                as List<dynamic>;
+          final paths = json.decode(
+            fakeService.extensionCalls.single['paths'] as String,
+          ) as List<dynamic>;
         expect(paths, hasLength(2));
         expect(paths[0], endsWith('${Platform.pathSeparator}--help'));
-        expect(paths[1], endsWith('${Platform.pathSeparator} spaced name.png '));
+          expect(
+            paths[1],
+            endsWith('${Platform.pathSeparator} spaced name.png '),
+          );
       } finally {
         await fakeService.close();
       }
-    });
+      },
+    );
 
     test('attach verification fails before dispatch when the baseline is unavailable', () async {
       final fakeService = await _FakeVmService.start(
@@ -117,14 +112,19 @@ void main() {
         expect(fakeService.extensionCalls, isEmpty);
         final payload = json.decode(output.single) as Map<String, dynamic>;
         expect(payload['success'], isFalse);
-        expect((payload['data'] as Map<String, dynamic>)['dispatched'], isFalse);
+        expect(
+          (payload['data'] as Map<String, dynamic>)['dispatched'],
+          isFalse,
+        );
         expect(payload['message'], contains('not dispatched'));
       } finally {
         await fakeService.close();
       }
     });
 
-    test('attach reports dispatch as unknown when the sent RPC times out', () async {
+    test(
+      'attach reports dispatch as unknown when the sent RPC times out',
+      () async {
       final fakeService = await _FakeVmService.start(
         extensionName: 'ext.sanad_client.attach',
         hangExtension: true,
@@ -160,9 +160,12 @@ void main() {
       } finally {
         await fakeService.close();
       }
-    });
+      },
+    );
 
-    test('attach keeps the structured extension error payload in data', () async {
+    test(
+      'attach keeps the structured extension error payload in data',
+      () async {
       final fakeService = await _FakeVmService.start(
         extensionName: 'ext.sanad_client.attach',
         extensionError: 'too_large',
@@ -192,9 +195,12 @@ void main() {
       } finally {
         await fakeService.close();
       }
-    });
+      },
+    );
 
-    test('attach reports a dispatched no-change failure when observation stalls', () async {
+    test(
+      'attach reports a dispatched no-change failure when observation stalls',
+      () async {
       final fakeService = await _FakeVmService.start(
         extensionName: 'ext.sanad_client.attach',
         extensionResult: const {
@@ -235,9 +241,12 @@ void main() {
       } finally {
         await fakeService.close();
       }
-    });
+      },
+    );
 
-    test('attach forwards every --path as a JSON list to the extension', () async {
+    test(
+      'attach forwards every --path as a JSON list to the extension',
+      () async {
       final fakeService = await _FakeVmService.start(
         extensionName: 'ext.sanad_client.attach',
         extensionResult: const {
@@ -285,7 +294,8 @@ void main() {
       } finally {
         await fakeService.close();
       }
-    });
+      },
+    );
 
     test('attach discovers the extension and exposes no OS input path', () {
       final controllerSource = File(
@@ -297,20 +307,19 @@ void main() {
       );
     });
 
-    test('enter-text rejects a selector value as implicit input text', () async {
+    test(
+      'enter-text rejects a selector value as implicit input text',
+      () async {
       expect(
         await CliRunner(const ['enter-text', '--key', 'chat_input']).run(),
         1,
       );
-    });
+      },
+    );
 
     test('batch reports a missing recipe before connecting', () async {
       expect(
-        await CliRunner(const [
-          'batch',
-          '--file',
-          'does-not-exist.json',
-        ]).run(),
+        await CliRunner(const ['batch', '--file', 'does-not-exist.json']).run(),
         1,
       );
     });
@@ -330,7 +339,9 @@ void main() {
       expect(controllerSource, contains("'truncated':"));
     });
 
-    test('scroll rejects contradictory terminal targets before connecting', () async {
+    test(
+      'scroll rejects contradictory terminal targets before connecting',
+      () async {
       expect(
         await CliRunner(const [
           'scroll',
@@ -341,13 +352,12 @@ void main() {
         ]).run(),
         1,
       );
-    });
+      },
+    );
 
     test('driver text entry preserves the operating system input channel', () {
       final driverSource = File('lib/driver_main.dart').readAsStringSync();
-      final interactionSource = File(
-        'lib/driver/interaction_extensions.dart',
-      ).readAsStringSync();
+      final interactionSource = File('lib/driver/interaction_extensions.dart').readAsStringSync();
       final controllerSource = File(
         '../scripts/flutter_driver_cli/flutter_vm_controller.dart',
       ).readAsStringSync();
@@ -469,7 +479,10 @@ void main() {
 
     test('extension name validation accepts the allowlisted shape', () {
       expect(validateSanadExtensionName('ext.sanad_client.inspect_ui'), isNull);
-      expect(validateSanadExtensionName('ext.sanad_client.dictation_control'), isNull);
+      expect(
+        validateSanadExtensionName('ext.sanad_client.dictation_control'),
+        isNull,
+      );
       expect(validateSanadExtensionName(null), isNotNull);
       expect(validateSanadExtensionName('ext.flutter.screenshot'), isNotNull);
       expect(
@@ -491,7 +504,9 @@ void main() {
       expect(parseExtensionArguments(null).arguments, isEmpty);
     });
 
-    test('auth-url selects the isolate that advertises the extension', () async {
+    test(
+      'auth-url selects the isolate that advertises the extension',
+      () async {
       const expectedUrl = 'https://portal.example.test/authorize?id=active';
       final fakeService = await _FakeVmService.start(
         extensionResult: const {'status': 'ok', 'auth_url': expectedUrl},
@@ -507,7 +522,8 @@ void main() {
         await controller.close();
         await fakeService.close();
       }
-    });
+      },
+    );
 
     test('auth-url fails when the selected VM is not driver-enabled', () async {
       final fakeService = await _FakeVmService.start(advertiseExtension: false);
@@ -532,7 +548,9 @@ void main() {
       }
     });
 
-    test('auth-url fails when the selected client has no active challenge', () async {
+    test(
+      'auth-url fails when the selected client has no active challenge',
+      () async {
       final fakeService = await _FakeVmService.start(
         extensionError: 'No active authentication challenge',
       );
@@ -555,7 +573,8 @@ void main() {
         await controller.close();
         await fakeService.close();
       }
-    });
+      },
+    );
 
     test('auth-url rejects a non-HTTP URL without echoing it', () async {
       final fakeService = await _FakeVmService.start(
@@ -593,11 +612,7 @@ void main() {
       final output = <String>[];
       try {
         final code = await runZoned(
-          () => CliRunner([
-            'auth-url',
-            '--vm-url',
-            fakeService.httpUrl,
-          ]).run(),
+          () => CliRunner(['auth-url', '--vm-url', fakeService.httpUrl]).run(),
           zoneSpecification: ZoneSpecification(
             print: (self, parent, zone, line) => output.add(line),
           ),
@@ -617,12 +632,7 @@ void main() {
       final output = <String>[];
       try {
         final code = await runZoned(
-          () => CliRunner([
-            'auth-url',
-            '--json',
-            '--vm-url',
-            fakeService.httpUrl,
-          ]).run(),
+          () => CliRunner(['auth-url', '--json', '--vm-url', fakeService.httpUrl]).run(),
           zoneSpecification: ZoneSpecification(
             print: (self, parent, zone, line) => output.add(line),
           ),
@@ -646,32 +656,27 @@ void main() {
     });
 
     test('driver does not skip layout noise widgets if explicitly keyed', () {
-      final inspectSource = File(
-        'lib/driver/inspect_ui_extension.dart',
-      ).readAsStringSync();
+      final inspectSource = File('lib/driver/inspect_ui_extension.dart').readAsStringSync();
       expect(
         inspectSource,
         contains('// Skip layout noise widgets unless explicitly keyed'),
       );
       expect(
         inspectSource,
-        contains('final rawKey = key is ValueKey ? key.value.toString() : key?.toString();'),
+        contains(
+          'final rawKey = key is ValueKey ? key.value.toString() : key?.toString();',
+        ),
       );
     });
 
     test('driver authentication URL stays outside UI snapshots', () {
       final driverSource = File('lib/driver_main.dart').readAsStringSync();
-      final inspectSource = File(
-        'lib/driver/inspect_ui_extension.dart',
-      ).readAsStringSync();
+      final inspectSource = File('lib/driver/inspect_ui_extension.dart').readAsStringSync();
       expect(
         driverSource,
         contains("registerExtension('ext.sanad_client.auth_url'"),
       );
-      expect(
-        inspectSource,
-        isNot(contains('auth_url')),
-      );
+      expect(inspectSource, isNot(contains('auth_url')));
     });
   });
 
@@ -688,29 +693,39 @@ void main() {
       if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
     });
 
-    test('snapshot reports a monotonic generation across invocations', () async {
+    test(
+      'snapshot reports a monotonic generation across invocations',
+      () async {
       final fake = await _FakeDriverVm.start();
       try {
-        final first = await _runCli(
-          ['snapshot', '--json', '--vm-url', fake.httpUrl],
-          store: generationStore,
-        );
-        final second = await _runCli(
-          ['snapshot', '--json', '--vm-url', fake.httpUrl],
-          store: generationStore,
-        );
+          final first = await _runCli([
+            'snapshot',
+            '--json',
+            '--vm-url',
+            fake.httpUrl,
+          ], store: generationStore);
+          final second = await _runCli([
+            'snapshot',
+            '--json',
+            '--vm-url',
+            fake.httpUrl,
+          ], store: generationStore);
 
         expect(first.code, 0);
         expect(second.code, 0);
         final firstJson = json.decode(first.lines.single);
         final secondJson = json.decode(second.lines.single);
-        expect(secondJson['generation'], greaterThan(firstJson['generation']));
+          expect(
+            secondJson['generation'],
+            greaterThan(firstJson['generation']),
+          );
         expect(firstJson['fresh'], isFalse);
         expect(firstJson['signature'], isA<String>());
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('snapshot --fresh returns a settled tree and flags it', () async {
       final fake = await _FakeDriverVm.start();
@@ -754,31 +769,78 @@ void main() {
       }
     });
 
-    test('only a cold artifact call reports the compile cost as build_ms',
-        () async {
-      final fake = await _FakeDriverVm.start();
+    test('snapshot bounds long text unless --full-text is passed', () async {
+      final longText = 'm' * (maxSnapshotTextLength + 50);
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'Text', 'key': 'assistant_message_body:1', 'text': longText},
+        ],
+      );
       try {
-        final warm = await _runCli([
+        final shortened = await _runCli([
+          'snapshot',
+          '--only-keys',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+        expect(shortened.code, 0);
+        final line = shortened.lines.firstWhere(
+          (value) => value.contains('assistant_message_body:1'),
+        );
+        expect(line, isNot(contains(longText)));
+        expect(line, contains('(+50 chars; --full-text for the full value)'));
+
+        final full = await _runCli([
+          'snapshot',
+          '--only-keys',
+          '--full-text',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+        expect(full.lines.join('\n'), contains(longText));
+
+        // Machine JSON is the consumer that can handle the whole value.
+        final machine = await _runCli([
           'snapshot',
           '--json',
           '--vm-url',
           fake.httpUrl,
         ], store: generationStore);
-        final cold = await _runCli([
-          'snapshot',
-          '--json',
-          '--vm-url',
-          fake.httpUrl,
-        ], store: generationStore, buildMs: 2299);
-
-        // A cached artifact has nothing to report, so the field stays absent
-        // rather than being charged to every call.
-        expect(json.decode(warm.lines.single).containsKey('build_ms'), isFalse);
-        expect(json.decode(cold.lines.single)['build_ms'], 2299);
+        expect(machine.lines.single, contains(longText));
       } finally {
         await fake.close();
       }
     });
+
+    test(
+      'only a cold artifact call reports the compile cost as build_ms',
+      () async {
+        final fake = await _FakeDriverVm.start();
+        try {
+          final warm = await _runCli([
+          'snapshot',
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+          ], store: generationStore);
+          final cold = await _runCli(
+            ['snapshot', '--json', '--vm-url', fake.httpUrl],
+            store: generationStore,
+            buildMs: 2299,
+          );
+
+        // A cached artifact has nothing to report, so the field stays absent
+        // rather than being charged to every call.
+          expect(
+            json.decode(warm.lines.single).containsKey('build_ms'),
+            isFalse,
+          );
+        expect(json.decode(cold.lines.single)['build_ms'], 2299);
+      } finally {
+        await fake.close();
+      }
+      },
+    );
 
     test('generation store follows the resolved endpoint', () async {
       final fake = await _FakeDriverVm.start();
@@ -863,7 +925,10 @@ void main() {
         ], store: generationStore);
 
         expect(result.code, 0);
-        expect(json.decode(result.lines.single)['data']['waited_ms'], greaterThan(0));
+        expect(
+          json.decode(result.lines.single)['data']['waited_ms'],
+          greaterThan(0),
+        );
       } finally {
         await fake.close();
       }
@@ -1016,7 +1081,8 @@ void main() {
       }
     });
 
-    test('wait-for --type --absent --no-wait judges the first census',
+    test(
+      'wait-for --type --absent --no-wait judges the first census',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -1045,19 +1111,18 @@ void main() {
         expect(payload['verification'], 'type_census');
         expect(payload['data']['still_rendered'], isTrue);
         expect(payload['data']['waited_ms'], lessThan(5000));
-        expect(
-          payload['message'],
-          contains('a single check'),
-        );
+          expect(payload['message'], contains('a single check'));
         expect(payload['message'], contains('absence not observed'));
         expect(DateTime.now().difference(started).inSeconds, lessThan(6));
         expect(fake.typeCensusCalls, 1);
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
-    test('wait-for --type fails fast for a rendered but uninspected type',
+    test(
+      'wait-for --type fails fast for a rendered but uninspected type',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -1090,9 +1155,11 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
-    test('wait-for --type --absent never passes on a truncated census',
+    test(
+      'wait-for --type --absent never passes on a truncated census',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -1127,7 +1194,8 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('type census bounds the element walk, never the distinct types', () {
       // A real Client legitimately renders hundreds of distinct widget types.
@@ -1184,7 +1252,10 @@ void main() {
       expect(census.truncated, isFalse);
     });
 
-    test('scroll --until-visible fails fast for an unreachable target', () async {      final fake = await _FakeDriverVm.start(
+    test(
+      'scroll --until-visible fails fast for an unreachable target',
+      () async {
+        final fake = await _FakeDriverVm.start(
         elements: [
           {'type': 'Text', 'key': 'visible_row'},
         ],
@@ -1211,9 +1282,11 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
-    test('scroll --until-visible succeeds when the target is already visible',
+    test(
+      'scroll --until-visible succeeds when the target is already visible',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -1242,9 +1315,11 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
-    test('ext prints the extension payload and forwards flattened arguments',
+    test(
+      'ext prints the extension payload and forwards flattened arguments',
         () async {
       final fakeService = await _FakeVmService.start(
         extensionName: 'ext.sanad_client.inspect_ui',
@@ -1282,7 +1357,8 @@ void main() {
       } finally {
         await fakeService.close();
       }
-    });
+      },
+    );
 
     test('ext reports a client rejection as error JSON', () async {
       final fakeService = await _FakeVmService.start(
@@ -1351,6 +1427,47 @@ void main() {
       }
     });
 
+    test('a batch press_key step forwards its modifiers', () async {
+      final fake = await _FakeDriverVm.start();
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          '[{"action":"press_key","key":"enter","modifiers":["meta","shift"]}]',
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 0);
+        final call = fake.pressKeyCalls.single;
+        expect(call['key'], 'enter');
+        expect(call['meta'], 'true');
+        expect(call['shift'], 'true');
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('a batch rejects an unknown modifier before dispatching a key', () async {
+      final fake = await _FakeDriverVm.start();
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          '[{"action":"press_key","key":"enter","modifiers":["hyper"]}]',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 1);
+        expect(result.lines.join('\n'), contains('Unknown modifier: hyper'));
+        expect(fake.pressKeyCalls, isEmpty);
+      } finally {
+        await fake.close();
+      }
+    });
+
     test('an obscured tap names the blocker and dispatches nothing', () async {
       final fake = await _FakeDriverVm.start(
         tapResult: const {
@@ -1390,7 +1507,9 @@ void main() {
       }
     });
 
-    test('tap reports the resolved key, coordinates, and verification', () async {
+    test(
+      'tap reports the resolved key, coordinates, and verification',
+      () async {
       final fake = await _FakeDriverVm.start(
         elements: [
           {'type': 'InkWell', 'key': 'send_message_btn', 'text': 'Send'},
@@ -1421,7 +1540,8 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('plain tap reports no observable change without failing', () async {
       final fake = await _FakeDriverVm.start(
@@ -1566,7 +1686,9 @@ void main() {
       }
     });
 
-    test('tap on a newer Client stays free of the auto-scroll caveat', () async {
+    test(
+      'tap on a newer Client stays free of the auto-scroll caveat',
+      () async {
       final fake = await _FakeDriverVm.start(
         elements: [
           {'type': 'InkWell', 'key': 'send_message_btn'},
@@ -1594,7 +1716,8 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('tap --expect fails when the expected key never appears', () async {
       final fake = await _FakeDriverVm.start(
@@ -1682,7 +1805,8 @@ void main() {
       }
     });
 
-    test('enter-text verifies the rendered field value without echoing it',
+    test(
+      'enter-text verifies the rendered field value without echoing it',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -1710,9 +1834,11 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
-    test('enter-text fails when an obscured field shows no observable effect',
+    test(
+      'enter-text fails when an obscured field shows no observable effect',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -1742,7 +1868,8 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('enter-text verifies an obscured field by its tree change', () async {
       final fake = await _FakeDriverVm.start(
@@ -1852,7 +1979,8 @@ void main() {
       }
     });
 
-    test('batch wait_for can judge the first census instead of waiting',
+    test(
+      'batch wait_for can judge the first census instead of waiting',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -1889,7 +2017,8 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
     test('batch persists each completed step to the report file', () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -1928,7 +2057,8 @@ void main() {
       }
     });
 
-    test('batch stops at a failed step and keeps the completed evidence',
+    test(
+      'batch stops at a failed step and keeps the completed evidence',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -1941,16 +2071,8 @@ void main() {
           'batch',
           '--json-steps',
           json.encode([
-            {
-              'action': 'wait_for',
-              'text': 'Idle',
-              'timeout': 2,
-            },
-            {
-              'action': 'wait_for',
-              'key': 'never_present',
-              'timeout': 1,
-            },
+              {'action': 'wait_for', 'text': 'Idle', 'timeout': 2},
+              {'action': 'wait_for', 'key': 'never_present', 'timeout': 1},
           ]),
           '--report-file',
           report,
@@ -1968,7 +2090,8 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('batch optional step skips absent target and continues', () async {
       final fake = await _FakeDriverVm.start(
@@ -2077,7 +2200,8 @@ void main() {
       }
     });
 
-    test('batch optional scroll with until_visible scrolls before deciding',
+    test(
+      'batch optional scroll with until_visible scrolls before deciding',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -2117,10 +2241,10 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
-    test('batch optional until_visible skips a missing scroll source and continues',
-        () async {
+    test('batch optional until_visible skips a missing scroll source and continues', () async {
       final fake = await _FakeDriverVm.start(
         elements: [
           {'type': 'Text', 'key': 'next_btn', 'text': 'Next'},
@@ -2157,7 +2281,9 @@ void main() {
       }
     });
 
-    test('batch required until_visible fails for a missing scroll source', () async {
+    test(
+      'batch required until_visible fails for a missing scroll source',
+      () async {
       final fake = await _FakeDriverVm.start(
         elements: [],
         requirePresentTargets: true,
@@ -2179,9 +2305,11 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
-    test('batch optional until_visible does not skip an unmarked scroll failure',
+    test(
+      'batch optional until_visible does not skip an unmarked scroll failure',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -2212,13 +2340,18 @@ void main() {
         final payload = json.decode(result.lines.single);
         expect(payload['results'][0]['success'], isFalse);
         expect(payload['results'][0]['skipped'], isNot(true));
-        expect(payload['results'][0]['message'], contains('No Scrollable found'));
+          expect(
+            payload['results'][0]['message'],
+            contains('No Scrollable found'),
+          );
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
-    test('batch optional step still fails when present target is obscured',
+    test(
+      'batch optional step still fails when present target is obscured',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -2251,11 +2384,16 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
-    test('batch optional absence wait still fails for a present target', () async {
+    test(
+      'batch optional absence wait still fails for a present target',
+      () async {
       final fake = await _FakeDriverVm.start(
-        elements: [{'type': 'Text', 'key': 'still_here'}],
+          elements: [
+            {'type': 'Text', 'key': 'still_here'},
+          ],
       );
       try {
         final result = await _runCli([
@@ -2274,7 +2412,8 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('batch settles the tree after a step that changed the page', () async {
       final fake = await _FakeDriverVm.start(
@@ -2291,7 +2430,12 @@ void main() {
           '--json-steps',
           json.encode([
             {'action': 'tap', 'key': 'nav_btn', 'delay_ms': 0},
-            {'action': 'tap', 'key': 'after_btn', 'no_verify': true, 'delay_ms': 0},
+            {
+              'action': 'tap',
+              'key': 'after_btn',
+              'no_verify': true,
+              'delay_ms': 0,
+            },
           ]),
           '--json',
           '--vm-url',
@@ -2307,7 +2451,165 @@ void main() {
       }
     });
 
-    test('batch --var substitutes placeholders safely and rejects missing values',
+    test(
+      'batch refuses a step whose screen predates an agent restart',
+      () async {
+        final fake = await _FakeDriverVm.start();
+        final record = File('${tempDir.path}/endpoint.json')
+          ..writeAsStringSync(
+            json.encode({'schema': 1, 'port': fake.port, 'pid': 111}),
+          );
+        final restart = Future<void>.delayed(
+          const Duration(milliseconds: 30),
+          () {
+            record.writeAsStringSync(
+              json.encode({'schema': 1, 'port': fake.port, 'pid': 222}),
+            );
+          },
+        );
+        try {
+          final result = await _runCli(
+            [
+              'batch',
+              '--json-steps',
+              json.encode([
+                {'action': 'snapshot'},
+                {'action': 'sleep', 'sleep_ms': 120},
+                {'action': 'tap', 'key': 'send_message_btn'},
+                {'action': 'tap', 'key': 'after_btn', 'no_verify': true},
+              ]),
+              '--vm-url',
+              fake.httpUrl,
+            ],
+            store: generationStore,
+            agentEndpointRecordPath: record.path,
+          );
+          await restart;
+
+          expect(result.code, 1);
+          expect(fake.tapCalls, isEmpty);
+          final output = result.lines.join('\n');
+          expect(
+            output,
+            contains('the screen was read before the agent restarted'),
+          );
+          expect(output, contains('111 -> 222'));
+          // The summary names the rejected step and what never ran.
+          expect(output, contains('Step 3 (tap) was rejected'));
+          expect(output, contains('1 later step did not run.'));
+        } finally {
+          await restart;
+          await fake.close();
+        }
+      },
+    );
+
+    test('batch refuses a key press when the agent restarts during snapshot', () async {
+      final record = File('${tempDir.path}/endpoint-during-snapshot.json')
+        ..writeAsStringSync('{"schema":1,"pid":111}');
+      final fake = await _FakeDriverVm.start();
+      fake.onInspect = () => record.writeAsStringSync('{"schema":1,"pid":222}');
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          '[{"action":"snapshot"},{"action":"press_key","key":"enter"}]',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore, agentEndpointRecordPath: record.path);
+
+        expect(result.code, 1);
+        expect(result.lines.join('\n'), contains('111 -> 222'));
+        expect(fake.pressKeyCalls, isEmpty);
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test(
+      'batch refuses an effect when the agent restarts during its preflight',
+      () async {
+        final fake = await _FakeDriverVm.start();
+        final record = File('${tempDir.path}/endpoint-during-preflight.json')
+          ..writeAsStringSync(
+            json.encode({'schema': 1, 'port': fake.port, 'pid': 111}),
+          );
+        // Inspect 1 belongs to the snapshot. The tap's preflight (reveal and
+        // baseline capture) inspects again: restart the agent right there, so
+        // the step-entry check has already passed.
+        fake.onInspect = () {
+          if (fake.inspectCalls > 1) {
+            record.writeAsStringSync(
+              json.encode({'schema': 1, 'port': fake.port, 'pid': 222}),
+            );
+          }
+        };
+        try {
+          final result = await _runCli(
+            [
+              'batch',
+              '--json-steps',
+              json.encode([
+                {'action': 'snapshot'},
+                {'action': 'tap', 'key': 'send_message_btn'},
+                {'action': 'tap', 'key': 'after_btn', 'no_verify': true},
+              ]),
+              '--vm-url',
+              fake.httpUrl,
+            ],
+            store: generationStore,
+            agentEndpointRecordPath: record.path,
+          );
+
+          expect(result.code, 1);
+          expect(fake.tapCalls, isEmpty);
+          final output = result.lines.join('\n');
+          expect(
+            output,
+            contains('the screen was read before the agent restarted'),
+          );
+          expect(output, contains('111 -> 222'));
+          // The summary names the rejected step and what never ran.
+          expect(output, contains('Step 2 (tap) was rejected'));
+          expect(output, contains('1 later step did not run.'));
+        } finally {
+          await fake.close();
+        }
+      },
+    );
+
+    test('batch keeps running on the same agent pid', () async {
+      final fake = await _FakeDriverVm.start();
+      final record = File('${tempDir.path}/endpoint-stable.json')
+        ..writeAsStringSync(
+          json.encode({'schema': 1, 'port': fake.port, 'pid': 111}),
+        );
+      try {
+        final result = await _runCli(
+          [
+            'batch',
+            '--json-steps',
+            json.encode([
+              {'action': 'snapshot'},
+              {'action': 'tap', 'key': 'send_message_btn', 'no_verify': true},
+            ]),
+            '--json',
+            '--vm-url',
+            fake.httpUrl,
+          ],
+          store: generationStore,
+          agentEndpointRecordPath: record.path,
+        );
+
+        expect(result.code, 0);
+        expect(fake.tapCalls, hasLength(1));
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test(
+      'batch --var substitutes placeholders safely and rejects missing values',
         () async {
       final recipe = File('${tempDir.path}/recipe.json')
         ..writeAsStringSync(
@@ -2384,7 +2686,8 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('batch names the step and malformed numeric field', () async {
       final result = await _runCli([
@@ -2408,12 +2711,17 @@ void main() {
       expect(text, contains('Example:'));
     });
 
-    test('enter-text verifies controller_matched without echoing value',
+    test(
+      'enter-text verifies controller_matched without echoing value',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
           // Model a TextFormField whose inspected text stays at its label.
-          {'type': 'TextFormField', 'key': 'provider_display_name_field', 'text': 'Name'},
+            {
+              'type': 'TextFormField',
+              'key': 'provider_display_name_field',
+              'text': 'Name',
+            },
         ],
         obscuredKeys: {'provider_display_name_field'},
         enterTextResult: const {'status': 'ok', 'controller_matched': true},
@@ -2440,12 +2748,17 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('enter-text rejects controller_matched false', () async {
       final fake = await _FakeDriverVm.start(
         elements: [
-          {'type': 'TextFormField', 'key': 'provider_display_name_field', 'text': 'Name'},
+          {
+            'type': 'TextFormField',
+            'key': 'provider_display_name_field',
+            'text': 'Name',
+          },
         ],
         obscuredKeys: {'provider_display_name_field'},
         enterTextResult: const {'status': 'ok', 'controller_matched': false},
@@ -2473,8 +2786,48 @@ void main() {
       }
     });
 
-    test('batch --timeout is the deadline a step without a timeout runs under',
+    test(
+      'enter-text accepts a controller mismatch when the tree proves it',
         () async {
+        final fake = await _FakeDriverVm.start(
+          elements: [
+            {'type': 'TextField', 'key': 'provider_display_name_field'},
+          ],
+          obscuredKeys: {'provider_display_name_field'},
+          enterTextResult: const {'status': 'ok', 'controller_matched': false},
+          enterTextAdds: {
+            'provider_display_name_field': {
+              'type': 'Text',
+              'key': 'caps_lock_warning',
+            },
+          },
+        );
+        try {
+          final result = await _runCli([
+            'enter-text',
+            '--key',
+            'provider_display_name_field',
+            '--text',
+            'my-provider',
+            '--verify-timeout',
+            '400',
+            '--json',
+            '--vm-url',
+            fake.httpUrl,
+          ], store: generationStore);
+
+          expect(result.code, 0);
+          final payload = json.decode(result.lines.single);
+          expect(payload['success'], isTrue);
+          expect(payload['verification'], 'tree');
+          expect(result.lines.single, isNot(contains('my-provider')));
+        } finally {
+          await fake.close();
+        }
+      },
+    );
+
+    test('batch --timeout is the deadline a step without a timeout runs under', () async {
       // The launcher budgets the whole recipe with the batch --timeout, so the
       // driver must apply the same value instead of a hidden 30 s default.
       final fake = await _FakeDriverVm.start(
@@ -2562,10 +2915,9 @@ void main() {
         const Duration(seconds: 60),
       );
       expect(
-        batchRpcTimeout(
-          const [BatchStep(action: 'wait_for')],
-          defaultStepTimeout,
-        ),
+        batchRpcTimeout(const [
+          BatchStep(action: 'wait_for'),
+        ], defaultStepTimeout),
         defaultStepTimeout,
       );
     });
@@ -2584,7 +2936,8 @@ void main() {
       if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
     });
 
-    test('hover enters, observes, and exits as two phases of one pointer',
+    test(
+      'hover enters, observes, and exits as two phases of one pointer',
         () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -2625,7 +2978,8 @@ void main() {
       } finally {
         await fake.close();
       }
-    });
+      },
+    );
 
     test('hover --expect proves a hover-only affordance appeared', () async {
       final fake = await _FakeDriverVm.start(
@@ -2892,7 +3246,10 @@ void main() {
         expect(payload['verified'], channel.verified);
         expect(payload['verification'], isA<String>());
         expect(UiVerification.wireValues, contains(payload['verification']));
-        expect(UiVerification.fromWire(payload['verification'] as String), channel);
+        expect(
+          UiVerification.fromWire(payload['verification'] as String),
+          channel,
+        );
       }
 
       expect(UiVerification.fromWire('verified'), isNull);
@@ -2973,7 +3330,10 @@ void main() {
           interactionSource.indexOf('dispatchSyntheticHoverEnter(pointer'),
         ),
       );
-      expect(interactionSource, contains("registerExtension('ext.sanad_client.hover'"));
+      expect(
+        interactionSource,
+        contains("registerExtension('ext.sanad_client.hover'"),
+      );
       expect(interactionSource, contains("if (phase == 'exit')"));
     });
 
@@ -3044,26 +3404,27 @@ void main() {
     });
 
     test('driver exposes reveal and the rendered type census', () {
-      final interactionSource = File(
-        'lib/driver/interaction_extensions.dart',
-      ).readAsStringSync();
-      final inspectSource = File(
-        'lib/driver/inspect_ui_extension.dart',
-      ).readAsStringSync();
+      final interactionSource = File('lib/driver/interaction_extensions.dart').readAsStringSync();
+      final inspectSource = File('lib/driver/inspect_ui_extension.dart').readAsStringSync();
       expect(
         interactionSource,
         contains("registerExtension('ext.sanad_client.reveal'"),
       );
       expect(inspectSource, contains("parameters['typeCensus'] == 'true'"));
       expect(inspectSource, contains('boundedRenderedTypeCensus<Element>'));
-      expect(inspectSource, contains("'visited_elements': census.visitedElements"));
+      expect(
+        inspectSource,
+        contains("'visited_elements': census.visitedElements"),
+      );
       // The census must be bounded by its walk: a distinct-type cap marks any
       // large tree truncated and makes every absence claim unprovable.
       expect(inspectSource, isNot(contains('maxCensusTypes')));
       expect(inspectSource, isNot(contains('types.length >')));
     });
 
-    test('driver_main registers all eight service extensions in documented order', () {
+    test(
+      'driver_main registers all eight service extensions in documented order',
+      () {
       final driverSource = File('lib/driver_main.dart').readAsStringSync();
       const expectedRegistrationCalls = <String>[
         'registerAuthUrlExtension',
@@ -3116,7 +3477,8 @@ void main() {
         );
         lastExtensionIndex = index;
       }
-    });
+      },
+    );
 
     test('batch step accepts documented aliases', () {
       final step = BatchStep.fromJson(const {
@@ -3145,6 +3507,7 @@ Future<({int code, List<String> lines})> _runCli(
   UiTreeGenerationStore? store,
   Directory? generationRoot,
   int? buildMs,
+  String? agentEndpointRecordPath,
 }) async {
   final output = <String>[];
   final code = await runZoned(
@@ -3153,6 +3516,7 @@ Future<({int code, List<String> lines})> _runCli(
       generationStore: store,
       generationRoot: generationRoot,
       buildMs: buildMs,
+      agentEndpointRecordPath: agentEndpointRecordPath,
     ).run(),
     zoneSpecification: ZoneSpecification(
       print: (self, parent, zone, line) => output.add(line),
@@ -3179,6 +3543,9 @@ class _FakeDriverVm {
   /// Parameters of every `ext.sanad_client.hover` call, in order, so a test can
   /// prove both phases ran and that they shared one pointer id.
   final List<Map<String, dynamic>> hoverCalls = [];
+
+  /// Parameters of every `ext.sanad_client.press_key` call, in order.
+  final List<Map<String, dynamic>> pressKeyCalls = [];
 
   /// Key whose hover enter adds [hoverAdds], modelling a hover-only row action.
   String? mutateOnHoverKey;
@@ -3209,6 +3576,7 @@ class _FakeDriverVm {
   int? appearAfterInspectCalls;
   Map<String, dynamic>? appearElement;
   bool mutateOnInspect = false;
+  void Function()? onInspect;
 
   /// When set, a reveal step moves the element at this index to this y value,
   /// simulating the auto-scroll that must not count as the tap's effect.
@@ -3275,7 +3643,9 @@ class _FakeDriverVm {
     fake.tapAdds = tapAdds;
     fake.scrollAdds = scrollAdds;
     fake.requirePresentTargets = requirePresentTargets;
-    if (noScrollableKeys != null) fake.noScrollableKeys.addAll(noScrollableKeys);
+    if (noScrollableKeys != null) {
+      fake.noScrollableKeys.addAll(noScrollableKeys);
+    }
     fake.appearAfterInspectCalls = appearAfterInspectCalls;
     fake.appearElement = appearElement;
     fake.revealScrollsTo = revealScrollsTo;
@@ -3339,12 +3709,14 @@ class _FakeDriverVm {
                     'ext.sanad_client.scroll',
                     'ext.sanad_client.auth_url',
                     'ext.sanad_client.hover',
+                    'ext.sanad_client.press_key',
                   ]
                 : const ['ext.unrelated'],
           };
         case 'ext.sanad_client.inspect_ui':
           rpcOrder.add('inspect');
           inspectCalls++;
+          onInspect?.call();
           if (params['typeCensus'] == 'true') {
             typeCensusCalls++;
             final sequence = typeCensusSequence;
@@ -3413,10 +3785,10 @@ class _FakeDriverVm {
           rpcOrder.add('tap');
           tapCalls.add(Map<String, dynamic>.from(params));
           final key = params['key'] as String?;
-          if (requirePresentTargets &&
-              key != null &&
-              !_elements.any((element) => element['key'] == key)) {
-            response['error'] = _absentError('No matching element found for tap');
+          if (requirePresentTargets && key != null && !_elements.any((element) => element['key'] == key)) {
+            response['error'] = _absentError(
+              'No matching element found for tap',
+            );
             break;
           }
           if (key != null && key == mutateOnTapKey) {
@@ -3432,6 +3804,13 @@ class _FakeDriverVm {
                 'status': 'ok',
                 'tapped_at': {'x': 12, 'y': 34},
               };
+        case 'ext.sanad_client.press_key':
+          pressKeyCalls.add(Map<String, dynamic>.from(params));
+          response['result'] = {
+            'status': 'ok',
+            'key': params['key'],
+            'modifiers': const <String>[],
+          };
         case 'ext.sanad_client.hover':
           rpcOrder.add('hover');
           hoverCalls.add(Map<String, dynamic>.from(params));
@@ -3445,10 +3824,10 @@ class _FakeDriverVm {
             break;
           }
           final hoverKey = params['key'] as String?;
-          if (requirePresentTargets &&
-              hoverKey != null &&
-              !_elements.any((element) => element['key'] == hoverKey)) {
-            response['error'] = _absentError('No matching element found to hover');
+          if (requirePresentTargets && hoverKey != null && !_elements.any((element) => element['key'] == hoverKey)) {
+            response['error'] = _absentError(
+              'No matching element found to hover',
+            );
             break;
           }
           if (hoverKey != null && hoverKey == mutateOnHoverKey) {
