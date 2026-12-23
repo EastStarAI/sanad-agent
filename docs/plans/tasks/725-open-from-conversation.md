@@ -1,8 +1,8 @@
 ---
 title: "725: open a file from the conversation"
 status: "in_progress"
-current_gate: "G3"
-remaining_estimate: "50%"
+current_gate: "G4"
+remaining_estimate: "25%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "724"
@@ -60,10 +60,10 @@ opens, so the tree is not the only entry point.
 - [x] **Commit:** `feat(725): open file tabs from the conversation`.
 
 ### G3 - Phone and RTL
-- [ ] **Red:** at 390x844 the sheet opens full height with the file tab active and the conversation behind it; the path is LTR inside an RTL row; the action is 48 px; back and dismiss behave.
-- [ ] **Implement:** phone wiring.
-- [ ] **Green:** phone-width test.
-- [ ] **Commit:** `feat(725): open files from the conversation on a phone`.
+- [x] **Red:** at 390x844 the sheet opens full height with the file tab active and the conversation behind it; the path is LTR inside an RTL row; the action is 48 px; back and dismiss behave.
+- [x] **Implement:** phone wiring.
+- [x] **Green:** phone-width test.
+- [x] **Commit:** `feat(725): open files from the conversation on a phone`.
 
 ### G4 - Verification and archive
 - [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.

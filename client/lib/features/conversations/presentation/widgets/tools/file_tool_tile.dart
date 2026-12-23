@@ -803,6 +803,9 @@ class _FileToolTileState extends State<FileToolTile> {
           ),
         ],
       ),
+      // Paths, patterns and arguments are Agent-side text: they stay LTR even
+      // inside an RTL conversation, and the English label follows them.
+      textDirection: TextDirection.ltr,
     );
   }
 
