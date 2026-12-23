@@ -673,4 +673,202 @@ void main() {
     expect(tool.lastArguments, {'own': 2});
     expect(persisted.backgroundTasks.findTasksForSession(sessionId), isEmpty);
   });
+
+  test('the coordinator applies background: true at once, ignoring the wait',
+      () async {
+    final slow = ToolBackgroundRegistry(
+      repository: persisted.backgroundTasks,
+      moveAfter: const Duration(seconds: 5),
+    );
+    getIt.unregister<ToolBackgroundRegistry>();
+    getIt.registerSingleton<ToolBackgroundRegistry>(slow);
+    final gate = Completer<ToolExecutionResult>();
+    final tool = _BackgroundTestTool('start_now_252e', run: (_) => gate.future);
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final callbacks = _RecordingCallbacks();
+
+    await coordinatorUnderTest
+        .executeToolCalls(
+          [
+            ToolCall(
+              id: 'call-start-now-252e',
+              name: 'start_now_252e',
+              arguments: const {
+                'background': true,
+                'background_after_ms': 600000,
+              },
+            ),
+          ],
+          parallel: false,
+          callbacks: callbacks,
+          ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+          cancellationScope: runScope(),
+        )
+        .timeout(
+          const Duration(milliseconds: 500),
+          onTimeout: () => fail('background: true waited for the registry default'),
+        );
+
+    expect(gate.isCompleted, isFalse);
+    expect(
+      callbacks.results['call-start-now-252e'],
+      contains('Still running in the background as task '),
+    );
+    final record = persisted.backgroundTasks
+        .findTasksForSession(sessionId)
+        .single;
+    expect(record.status, BackgroundToolTaskStatus.running);
+
+    gate.complete(ToolExecutionResult.text('done later'));
+    await slow.task(record.taskId)!.settled.future;
+  });
+
+  test('the coordinator applies the call\'s explicit background_after_ms',
+      () async {
+    final slow = ToolBackgroundRegistry(
+      repository: persisted.backgroundTasks,
+      moveAfter: const Duration(seconds: 5),
+    );
+    getIt.unregister<ToolBackgroundRegistry>();
+    getIt.registerSingleton<ToolBackgroundRegistry>(slow);
+    final gate = Completer<ToolExecutionResult>();
+    final tool = _BackgroundTestTool('move_after_252e', run: (_) => gate.future);
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final callbacks = _RecordingCallbacks();
+    final stopwatch = Stopwatch()..start();
+
+    await coordinatorUnderTest
+        .executeToolCalls(
+          [
+            ToolCall(
+              id: 'call-move-after-252e',
+              name: 'move_after_252e',
+              arguments: const {'background_after_ms': 60},
+            ),
+          ],
+          parallel: false,
+          callbacks: callbacks,
+          ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+          cancellationScope: runScope(),
+        )
+        .timeout(
+          const Duration(milliseconds: 1000),
+          onTimeout: () => fail('the call ignored background_after_ms'),
+        );
+
+    expect(stopwatch.elapsedMilliseconds, greaterThanOrEqualTo(40));
+    expect(
+      callbacks.results['call-move-after-252e'],
+      contains('Still running in the background as task '),
+    );
+    final record = persisted.backgroundTasks
+        .findTasksForSession(sessionId)
+        .single;
+    gate.complete(ToolExecutionResult.text('done later'));
+    await slow.task(record.taskId)!.settled.future;
+  });
+
+  test('the coordinator applies the call\'s timeout_ms to its deadline',
+      () async {
+    final slow = ToolBackgroundRegistry(
+      repository: persisted.backgroundTasks,
+      moveAfter: const Duration(seconds: 5),
+    );
+    getIt.unregister<ToolBackgroundRegistry>();
+    getIt.registerSingleton<ToolBackgroundRegistry>(slow);
+    final gate = Completer<ToolExecutionResult>();
+    final tool = _BackgroundTestTool(
+      'deadline_252e',
+      run: (context) {
+        context.cancellationScope!.register('process', () async {
+          if (!gate.isCompleted) {
+            gate.complete(
+              ToolExecutionResult.text(
+                'Command timed out.',
+                isError: true,
+                errorCode: ToolResultErrorCode.timedOut,
+              ),
+            );
+          }
+        });
+        return gate.future;
+      },
+    );
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final callbacks = _RecordingCallbacks();
+    final events = <Map<String, dynamic>>[];
+
+    await coordinatorUnderTest
+        .executeToolCalls(
+          [
+            ToolCall(
+              id: 'call-deadline-252e',
+              name: 'deadline_252e',
+              arguments: const {'timeout_ms': 80},
+            ),
+          ],
+          parallel: false,
+          callbacks: callbacks,
+          ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+          cancellationScope: runScope(),
+          onToolEvent:
+              ({
+                required String toolName,
+                String? input,
+                String? output,
+                ViewImageMediaMetadata? media,
+                required bool isError,
+                required bool isStart,
+                String? toolRunId,
+                DateTime? startedAt,
+                DateTime? terminalAt,
+                int? runtimeMs,
+                String? errorCode,
+                Map<String, dynamic>? background,
+              }) async {
+                events.add({
+                  'is_start': isStart,
+                  'error_code': errorCode,
+                  'background': background,
+                });
+              },
+        )
+        .timeout(
+          const Duration(milliseconds: 1000),
+          onTimeout: () => fail('the call ignored timeout_ms'),
+        );
+
+    final completion = events.singleWhere((e) => e['is_start'] == false);
+    expect(completion['error_code'], 'timed_out');
+    expect(completion['background'], isNull);
+    expect(persisted.backgroundTasks.findTasksForSession(sessionId), isEmpty);
+  });
+
 }

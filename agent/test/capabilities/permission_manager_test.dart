@@ -8,6 +8,7 @@ import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
@@ -76,6 +77,39 @@ class BlockingPlatformRuntimeBridge extends PlatformRuntimeBridge {
   }
 
   Future<void> close() => _requestCounts.close();
+}
+
+class _CancellingBridge extends PlatformRuntimeBridge {
+  final Completer<void> started = Completer<void>();
+  final Completer<Map<String, dynamic>> decision = Completer();
+  final List<String> cancelledRequestIds = [];
+
+  @override
+  Future<Map<String, dynamic>> requestToolPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    Duration timeout = const Duration(seconds: 60),
+  }) {
+    if (!started.isCompleted) started.complete();
+    return decision.future;
+  }
+
+  @override
+  bool cancelPermissionRequest({
+    required String requestId,
+    String? sessionId,
+    String outcome = 'cancelled',
+  }) {
+    cancelledRequestIds.add(requestId);
+    if (!decision.isCompleted) {
+      decision.complete({
+        'cancelled': true,
+        'allowed': false,
+        'outcome': outcome,
+      });
+    }
+    return true;
+  }
 }
 
 class FakeCheckpointStore extends SuspendedCheckpointStore {
@@ -497,6 +531,50 @@ void main() {
           'start:thread-pause:call-pause',
           'end:thread-pause:call-pause',
         ]);
+      },
+    );
+
+    test(
+      'cancelling a waiting call cancels its pending permission card',
+      () async {
+        final cancellingBridge = _CancellingBridge();
+        final cancellingManager = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: cancellingBridge,
+          checkpointStore: FakeCheckpointStore(),
+        );
+        final scope = RunCancellationScope(
+          sessionId: 'thread-cancel-card',
+          runId: 'run-cancel-card',
+          workItemId: null,
+          generation: 1,
+        );
+        final context = ToolContext(
+          sessionId: 'thread-cancel-card',
+          toolCallId: 'call-cancel-card',
+          cancellationScope: scope,
+          metadata: {
+            'workspace': {
+              'id': workspaceDir.path,
+              'name': 'workspace',
+              'path': workspaceDir.path,
+            },
+          },
+        );
+
+        final waiting = cancellingManager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'sleep 30'},
+          context: context,
+        );
+        await cancellingBridge.started.future;
+        await scope.cancel();
+
+        await expectLater(
+          waiting.timeout(const Duration(seconds: 2)),
+          throwsA(isA<ToolPermissionDeniedException>()),
+        );
+        expect(cancellingBridge.cancelledRequestIds, hasLength(1));
       },
     );
 

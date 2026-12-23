@@ -478,7 +478,7 @@ class ToolExecutionCoordinator {
       );
 
       final execution = await _executeSingleToolCall(
-        effectiveCall,
+        toolCall,
         callbacks: callbacks,
         cancellationScope: cancellationScope,
         onToolEvent: onToolEvent,

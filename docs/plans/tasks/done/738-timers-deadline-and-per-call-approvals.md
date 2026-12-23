@@ -65,8 +65,8 @@ call, not per session, with an approved call running exactly once.
 - [x] **Commit:** `feat(252e): let the agent choose background timers`.
 
 ### G2 - Move and end
-- [x] **Red:** T1 moves the call, a given `timeout_ms` ends it with `timedOut`, without it nothing ends the call, a completed call before T1 is unchanged, and a tool-side timeout and the task deadline never both fire.
-- [x] **Implement:** the timers on the task record.
+- [x] **Red:** T1 moves the call, a given `timeout_ms` ends it with `timedOut`, without it nothing ends the call, a completed call before T1 is unchanged, and a tool-side timeout and the task deadline never both fire. Evidence (round 2): a wall-clock step forward, a step back, and a step during an approval pause never move the deadline or the move; four injected-clock tests in `background_tool_timers_test.dart`.
+- [x] **Implement:** the timers on the task record. Each task keeps a monotonic budget (`Stopwatch`, stopped while it waits for an approval) and every timer is armed from it; `deadline_at` stays recorded information for the Client and the durable row.
 - [x] **Green:** the timer test file.
 - [x] **Commit:** `feat(252e): apply background deadlines`.
 
@@ -92,3 +92,13 @@ call, not per session, with an approved call running exactly once.
 - [x] A waiting card moves to the background and never blocks the turn.
 - [x] One backgrounded permission does not block another call.
 - [x] An approved call runs exactly once.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) → 411a17e1-393e-4c59-b1fa-88575db044ed (terminal) | 90.5 | 44.7 | provider limit or slowness, rework round, unclassified | attempt 1: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal); attempt 2: 411a17e1-393e-4c59-b1fa-88575db044ed (terminal); attempt 3: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal); cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; route terminal-only; provider limit or slowness 2.5m; rework round 41.3m; unclassified 0.9m |
+| reviewer r1 [review-738-timers] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 29.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-738-timers-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.4 | 0.3 | unclassified | route terminal-only |
+
+Estimate vs actual: time 180m vs 141.2m wall; lines 260 vs -; weight 5 vs -; review rounds 2

@@ -129,37 +129,49 @@ class SuspendedCheckpointRepository {
 
   void deleteSuspendedCheckpointByToolCallId(String toolCallId) {
     SqliteTransaction.joinOrRun(_db, () {
-      _db.execute('DELETE FROM suspended_checkpoints WHERE tool_call_id = ?', [
+      // A checkpoint owned by a live background task is that task's durable
+      // answer path: the first-entry tool message of a moved call must not
+      // delete the card it is still waiting for. The task's own cleanup, its
+      // final delivery, or an explicit delete removes it later.
+      _db.execute('''
+        DELETE FROM suspended_checkpoints
+        WHERE tool_call_id = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM background_tool_tasks
+            WHERE tool_call_id = ?
+              AND status IN ('running', 'awaiting_user')
+          )
+        ''', [
+        toolCallId,
         toolCallId,
       ]);
     });
   }
 
-  /// Deletes the checkpoints of [sessionId] that no preserved card needs.
+  /// Deletes the checkpoints of [sessionId] that no live background task owns.
   ///
   /// An explicit Stop terminalizes the session's interactive waits, so a
   /// leftover `awaiting_permission` row must not outlive it: the history
   /// projection would keep reporting `pending_permission_request` for a
   /// session that is already stopped. A card whose call moved to the
   /// background is not a wait Stop ends - the background record still owns it
-  /// and its live wait survives - so [keptRequestIds] stay.
-  void deleteSuspendedCheckpointsForSession(
-    String sessionId, {
-    Set<String> keptRequestIds = const {},
-  }) {
+  /// and its live wait survives - so this SQL is the single owner of that rule
+  /// and keeps the checkpoint of every unfinished background task.
+  void deleteSuspendedCheckpointsForSession(String sessionId) {
     SqliteTransaction.joinOrRun(_db, () {
-      if (keptRequestIds.isEmpty) {
-        _db.execute('DELETE FROM suspended_checkpoints WHERE session_id = ?', [
-          sessionId,
-        ]);
-        return;
-      }
-      final placeholders = List.filled(keptRequestIds.length, '?').join(', ');
-      _db.execute(
-        'DELETE FROM suspended_checkpoints WHERE session_id = ? '
-        'AND request_id NOT IN ($placeholders)',
-        [sessionId, ...keptRequestIds],
-      );
+      // A checkpoint owned by a live background task belongs to that task, not
+      // to the stopped turn: Stop leaves background tasks and their pending
+      // cards running.
+      _db.execute('''
+        DELETE FROM suspended_checkpoints
+        WHERE session_id = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM background_tool_tasks
+            WHERE session_id = suspended_checkpoints.session_id
+              AND tool_call_id = suspended_checkpoints.tool_call_id
+              AND status IN ('running', 'awaiting_user')
+          )
+        ''', [sessionId]);
     });
   }
 }

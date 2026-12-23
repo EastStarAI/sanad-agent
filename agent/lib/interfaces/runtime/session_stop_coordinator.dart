@@ -292,10 +292,7 @@ class SessionStopCoordinator {
       }
       store?.deleteNotice(sessionId);
       keptRequestIds = await _backgroundKeptRequestIds(sessionId);
-      store?.deleteSuspendedCheckpointsForSession(
-        sessionId,
-        keptRequestIds: keptRequestIds,
-      );
+      store?.deleteSuspendedCheckpointsForSession(sessionId);
     }
 
     if (manualStopped) {
@@ -540,10 +537,7 @@ class SessionStopCoordinator {
     // (Task 134). A card whose call moved to the background is not one of those
     // waits: its record still owns it, so it keeps its checkpoint and card.
     final keptRequestIds = await _backgroundKeptRequestIds(sessionId);
-    persistedState?.deleteSuspendedCheckpointsForSession(
-      sessionId,
-      keptRequestIds: keptRequestIds,
-    );
+    persistedState?.deleteSuspendedCheckpointsForSession(sessionId);
     // Gate E.1: clear/stop must remove memory and durable state atomically.
     // The recovery service's in-memory notice and cancel token are cleared
     // here so requestStop (whether called from the event path or directly)
@@ -745,13 +739,14 @@ class SessionStopCoordinator {
     return true;
   }
 
-  /// Cards whose call moved to the background and whose durable record still
-  /// owns them, so Stop keeps both the checkpoint and the Client card.
+  /// The cards the `stopped` payload must name so the Client keeps them.
   ///
-  /// A background record is unsettled while its status is `running` or
-  /// `awaiting_user`; a terminal one owes only its second history entry and no
-  /// longer needs the card. Matching is by session and tool-call id because a
-  /// checkpoint is the only durable carrier of the waiting request id.
+  /// Only the wire needs this list: the checkpoint deletion is owned by
+  /// `SuspendedCheckpointRepository`'s SQL, which keeps every checkpoint of an
+  /// unfinished background task for any caller. A background record is
+  /// unsettled while its status is `running` or `awaiting_user`; matching is by
+  /// session and tool-call id because a checkpoint is the only durable carrier
+  /// of the waiting request id.
   Future<Set<String>> _backgroundKeptRequestIds(String sessionId) async {
     final store = _getPersistedState();
     if (store == null) return const {};

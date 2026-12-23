@@ -33,8 +33,14 @@ void main() {
 
   tearDown(() => state.dispose());
 
-  ToolBackgroundRegistry registryWith(Duration moveAfter) =>
-      ToolBackgroundRegistry(repository: records, moveAfter: moveAfter);
+  ToolBackgroundRegistry registryWith(
+    Duration moveAfter, {
+    DateTime Function()? clock,
+  }) => ToolBackgroundRegistry(
+    repository: records,
+    moveAfter: moveAfter,
+    clock: clock,
+  );
 
   RunCancellationScope runScope() => RunCancellationScope(
     sessionId: sessionId,
@@ -249,5 +255,198 @@ void main() {
 
     expect(scope.reason, RunCancellationReason.timeout);
     await execution;
+  });
+
+  test('a background:true call on a closed run scope releases its task',
+      () async {
+    final registry = registryWith(const Duration(minutes: 10));
+    final scope = runScope();
+    await scope.cancel();
+
+    final outcome = await registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-closed-scope'),
+      runScope: scope,
+      options: const BackgroundCallArguments(
+        startsInBackground: true,
+        timeout: Duration(seconds: 30),
+      ),
+      run: (_, _) async => ToolExecutionResult.text('late'),
+      onForegroundProgress: (_) {},
+    );
+
+    expect(outcome.moved, isNull);
+    expect(registry.tasksFor(sessionId), isEmpty);
+  });
+
+  test('cancelling a moved task whose call throws still settles cancelled',
+      () async {
+    final registry = registryWith(const Duration(milliseconds: 10));
+    final gate = Completer<ToolExecutionResult>();
+    final outcome = await registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-throwing-card'),
+      runScope: runScope(),
+      run: (scope, _) {
+        scope.register('card', () async {
+          if (!gate.isCompleted) {
+            gate.completeError(StateError('The request was cancelled.'));
+          }
+        });
+        return gate.future;
+      },
+      onForegroundProgress: (_) {},
+    );
+    final task = outcome.moved!;
+
+    await registry.cancel(task.taskId).timeout(const Duration(seconds: 2));
+
+    expect(
+      records.findTask(task.taskId)!.status,
+      BackgroundToolTaskStatus.cancelled,
+    );
+  });
+
+  test('a wall-clock step forward never shortens the deadline', () async {
+    var wallClock = DateTime.utc(2026, 12, 23, 12);
+    final registry = registryWith(
+      const Duration(minutes: 10),
+      clock: () => wallClock,
+    );
+    final gate = Completer<ToolExecutionResult>();
+
+    final execution = registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-jump-forward'),
+      runScope: runScope(),
+      options: const BackgroundCallArguments(
+        timeout: Duration(milliseconds: 300),
+      ),
+      run: (scope, _) => waitsForCleanup(scope, gate),
+      onForegroundProgress: (_) {},
+    );
+    final task = registry.taskForToolCall(sessionId, 'call-jump-forward')!;
+    addTearDown(() => registry.cancelSession(sessionId));
+
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    // The clock jumps an hour ahead just before the approval starts.
+    wallClock = wallClock.add(const Duration(hours: 1));
+    registry.pauseDeadlineForApproval(sessionId, 'call-jump-forward');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    registry.resumeDeadlineAfterApproval(sessionId, 'call-jump-forward');
+
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      task.cancellationScope.reason,
+      isNull,
+      reason: 'the clock step must not spend the remaining budget',
+    );
+
+    await execution.timeout(const Duration(seconds: 5));
+    expect(task.cancellationScope.reason, RunCancellationReason.timeout);
+    expect(
+      task.deadlineAt,
+      task.startedAt.add(const Duration(milliseconds: 300)),
+      reason: 'deadline_at stays the recorded information',
+    );
+  });
+
+  test('a wall-clock step back never extends the deadline', () async {
+    var wallClock = DateTime.utc(2026, 12, 23, 12);
+    final registry = registryWith(
+      const Duration(minutes: 10),
+      clock: () => wallClock,
+    );
+    final gate = Completer<ToolExecutionResult>();
+
+    final execution = registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-jump-back'),
+      runScope: runScope(),
+      options: const BackgroundCallArguments(
+        timeout: Duration(milliseconds: 200),
+      ),
+      run: (scope, _) => waitsForCleanup(scope, gate),
+      onForegroundProgress: (_) {},
+    );
+    final task = registry.taskForToolCall(sessionId, 'call-jump-back')!;
+    addTearDown(() => registry.cancelSession(sessionId));
+
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    // Two hours back: a wall-clock deadline would now be two hours away.
+    wallClock = wallClock.subtract(const Duration(hours: 2));
+    registry.pauseDeadlineForApproval(sessionId, 'call-jump-back');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    registry.resumeDeadlineAfterApproval(sessionId, 'call-jump-back');
+
+    await execution.timeout(const Duration(seconds: 3));
+    expect(task.cancellationScope.reason, RunCancellationReason.timeout);
+  });
+
+  test('a wall-clock step during an approval pause spends no budget',
+      () async {
+    var wallClock = DateTime.utc(2026, 12, 23, 12);
+    final registry = registryWith(
+      const Duration(minutes: 10),
+      clock: () => wallClock,
+    );
+    final gate = Completer<ToolExecutionResult>();
+
+    final execution = registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-jump-paused'),
+      runScope: runScope(),
+      options: const BackgroundCallArguments(
+        timeout: Duration(milliseconds: 300),
+      ),
+      run: (scope, _) => waitsForCleanup(scope, gate),
+      onForegroundProgress: (_) {},
+    );
+    final task = registry.taskForToolCall(sessionId, 'call-jump-paused')!;
+    addTearDown(() => registry.cancelSession(sessionId));
+
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    registry.pauseDeadlineForApproval(sessionId, 'call-jump-paused');
+    wallClock = wallClock.add(const Duration(hours: 1));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    wallClock = wallClock.subtract(const Duration(hours: 2));
+    registry.resumeDeadlineAfterApproval(sessionId, 'call-jump-paused');
+
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(task.cancellationScope.reason, isNull);
+    await execution.timeout(const Duration(seconds: 3));
+    expect(task.cancellationScope.reason, RunCancellationReason.timeout);
+  });
+
+  test('the move follows the real wait, not the wall clock', () async {
+    var wallClock = DateTime.utc(2026, 12, 23, 12);
+    final registry = registryWith(
+      const Duration(seconds: 30),
+      clock: () => wallClock,
+    );
+    final gate = Completer<ToolExecutionResult>();
+    final stopwatch = Stopwatch()..start();
+
+    final execution = registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-move-jump'),
+      runScope: runScope(),
+      options: const BackgroundCallArguments(
+        moveAfter: Duration(milliseconds: 200),
+        hasExplicitMoveAfter: true,
+      ),
+      run: (scope, _) => waitsForCleanup(scope, gate),
+      onForegroundProgress: (_) {},
+    );
+    // An hour ahead while the move wait is pending.
+    wallClock = wallClock.add(const Duration(hours: 1));
+
+    final outcome = await execution;
+    expect(outcome.moved, isNotNull);
+    expect(
+      stopwatch.elapsed,
+      greaterThanOrEqualTo(const Duration(milliseconds: 150)),
+    );
+    await registry.cancel(outcome.moved!.taskId);
   });
 }

@@ -141,19 +141,6 @@ void main() {
     );
   }
 
-  test('Stop deletes only the checkpoints its kept ids do not name', () {
-    checkpoints.saveSuspendedCheckpoint(checkpoint('perm-bg', 'call-bg'));
-    checkpoints.saveSuspendedCheckpoint(checkpoint('perm-fg', 'call-fg'));
-
-    checkpoints.deleteSuspendedCheckpointsForSession(
-      sessionId,
-      keptRequestIds: {'perm-bg'},
-    );
-
-    expect(checkpoints.getSuspendedCheckpointByRequestId('perm-bg'), isNotNull);
-    expect(checkpoints.getSuspendedCheckpointByRequestId('perm-fg'), isNull);
-  });
-
   test(
     'Stop keeps the card and checkpoint of a background call and names it',
     () async {

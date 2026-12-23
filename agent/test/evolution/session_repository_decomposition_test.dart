@@ -6,6 +6,7 @@ import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/busy_retry_policy.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/scheduled_task_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart' show SessionDB;
 import 'package:sanad_agent/evolution/db/session_fork_commit_repository.dart';
@@ -325,6 +326,33 @@ void main() {
     contend(() => repo.deleteSuspendedCheckpointByToolCallId('call-lock-1'));
     expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
 
+    // A moved call's pending card checkpoint survives its first-entry message
+    // while the background task is live, and is deleted once the task ends.
+    state.db.execute(
+      "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+      "VALUES ('sess-lock-1', 'm', '2026-01-01', '2026-01-01')",
+    );
+    repo.saveSuspendedCheckpoint(checkpoint);
+    state.db.execute('''
+      INSERT INTO background_tool_tasks (
+        task_id, session_id, tool_call_id, tool_name, run_id, generation,
+        status, created_at, updated_at
+      ) VALUES (
+        'task-lock-1', 'sess-lock-1', 'call-lock-1', 'system_ask_user',
+        'run-lock-1', 1, 'awaiting_user', '2026-01-01', '2026-01-01'
+      )
+      ''');
+    repo.deleteSuspendedCheckpointByToolCallId('call-lock-1');
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNotNull);
+    repo.deleteSuspendedCheckpointsForSession('sess-lock-1');
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNotNull);
+    state.db.execute(
+      "UPDATE background_tool_tasks SET status = 'done' "
+      "WHERE task_id = 'task-lock-1'",
+    );
+    repo.deleteSuspendedCheckpointByToolCallId('call-lock-1');
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
+
     repo.saveSuspendedCheckpoint(checkpoint);
     contend(() => repo.deleteSuspendedCheckpointsForSession('sess-lock-1'));
     expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
@@ -348,6 +376,56 @@ void main() {
     expect(waits, List.filled(6, const Duration(milliseconds: 50)));
     expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
   });
+
+  test(
+    'the session checkpoint delete keeps exactly the unfinished background statuses',
+    () {
+      final repo = SuspendedCheckpointRepository(state);
+      for (final status in BackgroundToolTaskStatus.values) {
+        final suffix = status.name;
+        final sessionId = 'sess-status-$suffix';
+        final toolCallId = 'call-status-$suffix';
+        final requestId = 'req-status-$suffix';
+        state.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'm', '2026-01-01', '2026-01-01')",
+        );
+        state.db.execute('''
+          INSERT INTO background_tool_tasks (
+            task_id, session_id, tool_call_id, tool_name, run_id, generation,
+            status, created_at, updated_at
+          ) VALUES (
+            'task-status-$suffix', '$sessionId', '$toolCallId', 'shell_exec',
+            'run-1', 1, '${status.storageName}', '2026-01-01', '2026-01-01'
+          )
+          ''');
+        repo.saveSuspendedCheckpoint(
+          SuspendedCheckpoint(
+            checkpointId: 'ckpt-status-$suffix',
+            sessionId: sessionId,
+            requestId: requestId,
+            toolCallId: toolCallId,
+            toolName: 'shell_exec',
+            status: 'awaiting_permission',
+            toolArguments: const {'command': 'ls'},
+            permissionPayload: const {'type': 'shell'},
+            createdAt: DateTime.utc(2026, 1, 1),
+            updatedAt: DateTime.utc(2026, 1, 1),
+          ),
+        );
+
+        repo.deleteSuspendedCheckpointsForSession(sessionId);
+
+        expect(
+          repo.getSuspendedCheckpointByRequestId(requestId),
+          status.isUnfinished ? isNotNull : isNull,
+          reason:
+              'the SQL status list must name the same states as '
+              'isUnfinished (${status.name})',
+        );
+      }
+    },
+  );
 
   test('the turn-path metadata save retries a busy write under the boundary', () {
     final messages = SessionMessageRepository(state);

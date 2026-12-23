@@ -35,7 +35,18 @@ class BackgroundToolTask {
   /// Completed when a Client asks this still-foreground call to move now.
   final Completer<void> moveRequested = Completer<void>();
   DateTime? movedAt;
+
+  /// The durable deadline, recorded information only: timers are armed from
+  /// [budget] and [activeTime], never from this wall-clock instant.
   DateTime? deadlineAt;
+
+  /// The call's total budget from `timeout_ms`, or null when it has none.
+  Duration? budget;
+
+  /// Monotonic running time of the call, stopped while it waits for an
+  /// approval, so a wall-clock step can neither shorten nor extend the
+  /// deadline.
+  final Stopwatch activeTime = Stopwatch();
 
   /// The armed task deadline, or null while none is armed.
   Timer? deadlineTimer;
@@ -141,7 +152,10 @@ class ToolBackgroundRegistry {
   final Map<String, BackgroundToolTask> _tasks = {};
   final Map<String, _PendingTerminalWrite> _pendingTerminalWrites = {};
   final Map<String, int> _approvalPauses = {};
-  final Map<String, Duration> _pausedDeadlines = {};
+
+  /// The wall clock, injectable so a test can prove that a clock step never
+  /// moves a timer. Only recorded timestamps read it.
+  final DateTime Function() _clock;
 
   ToolBackgroundRegistry({
     required BackgroundToolTaskRepository repository,
@@ -149,10 +163,12 @@ class ToolBackgroundRegistry {
     BackgroundEntryDelivery? delivery,
     this.moveAfter = defaultMoveAfter,
     Uuid uuid = const Uuid(),
+    DateTime Function()? clock,
   }) : _repository = repository,
        _busySessions = busySessions ?? SessionBusyProjection(),
        _delivery = delivery,
-       _uuid = uuid;
+       _uuid = uuid,
+       _clock = clock ?? (() => DateTime.now().toUtc());
 
   /// Creates the live task of one call: its own cancellation scope and its
   /// hold on the session. The record is not durable until it moves.
@@ -179,7 +195,7 @@ class ToolBackgroundRegistry {
         workItemId: workItemId,
         generation: generation,
       ),
-      startedAt: startedAt ?? DateTime.now().toUtc(),
+      startedAt: startedAt ?? _clock(),
       arguments: toolCall.arguments,
       startedInBackground: startedInBackground,
       notes: notes,
@@ -197,11 +213,17 @@ class ToolBackgroundRegistry {
       if (task.sessionId == sessionId) task,
   ]..sort((a, b) => a.startedAt.compareTo(b.startedAt));
 
-  /// Arms the task deadline: on expiry the task's own scope is cancelled with
-  /// [RunCancellationReason.timeout], so the tool's registered cleanup ends
-  /// the work exactly once.
-  void _armDeadline(BackgroundToolTask task, Duration remaining) {
+  /// Arms the task deadline from its monotonic budget: on expiry the task's
+  /// own scope is cancelled with [RunCancellationReason.timeout], so the
+  /// tool's registered cleanup ends the work exactly once.
+  void _armDeadline(BackgroundToolTask task) {
     task.deadlineTimer?.cancel();
+    final budget = task.budget;
+    if (budget == null) {
+      task.deadlineTimer = null;
+      return;
+    }
+    final remaining = budget - task.activeTime.elapsed;
     task.deadlineTimer = Timer(
       remaining.isNegative ? Duration.zero : remaining,
       () {
@@ -216,23 +238,19 @@ class ToolBackgroundRegistry {
 
   /// Suspends a call's deadline while it waits for an approval.
   ///
-  /// Waiting for approval is never counted in `timeout_ms`. Nested waits are
-  /// counted, and the remaining time resumes after the last one.
+  /// Waiting for approval is never counted in `timeout_ms`: the monotonic
+  /// budget stops, so no wall-clock step during the wait can move the
+  /// deadline. Nested waits are counted, and the remaining budget resumes
+  /// after the last one.
   void pauseDeadlineForApproval(String sessionId, String toolCallId) {
     final task = taskForToolCall(sessionId, toolCallId);
     if (task == null) return;
     final pauses = _approvalPauses[task.taskId] ?? 0;
     _approvalPauses[task.taskId] = pauses + 1;
     if (pauses > 0) return;
-    final deadline = task.deadlineAt;
-    final timer = task.deadlineTimer;
-    if (deadline == null || timer == null) return;
-    timer.cancel();
+    task.activeTime.stop();
+    task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
-    final remaining = deadline.difference(DateTime.now().toUtc());
-    _pausedDeadlines[task.taskId] = remaining.isNegative
-        ? Duration.zero
-        : remaining;
   }
 
   /// Resumes the deadline after the approval wait ended.
@@ -245,10 +263,9 @@ class ToolBackgroundRegistry {
       return;
     }
     _approvalPauses.remove(task.taskId);
-    final remaining = _pausedDeadlines.remove(task.taskId);
-    if (remaining == null || task.status.isTerminal) return;
-    task.deadlineAt = DateTime.now().toUtc().add(remaining);
-    _armDeadline(task, remaining);
+    if (task.status.isTerminal) return;
+    task.activeTime.start();
+    _armDeadline(task);
   }
 
   /// The live task of one tool call, if any.
@@ -380,33 +397,38 @@ class ToolBackgroundRegistry {
     // wait means the call simply ends in the foreground, so no move is armed.
     final timeout = effectiveOptions.timeout;
     if (timeout != null) {
+      task.budget = timeout;
+      // Recorded information for the Client and the durable row; the timer
+      // itself is armed from the monotonic budget.
       task.deadlineAt = task.startedAt.add(timeout);
-      _armDeadline(task, task.deadlineAt!.difference(DateTime.now().toUtc()));
+      task.activeTime.start();
+      _armDeadline(task);
     }
-    if (effectiveOptions.startsInBackground) {
-      // background: true starts at once; background_after_ms is ignored.
-      if (!runScope.isPublicationOpen) {
-        return (result: await toolFuture, moved: null);
-      }
-      try {
-        move(task, future: toolFuture, deadlineAt: task.deadlineAt);
-      } on SqliteException {
-        Logger('ToolBackgroundRegistry').warning(
-          'Could not persist background handoff; keeping the tool in the foreground.',
-        );
-        return (result: await toolFuture, moved: null);
-      }
-      return (
-        result: ToolExecutionResult.text(task.firstEntryText()),
-        moved: task,
-      );
-    }
-    if (timeout == null || timeout > moveAfterForCall) {
+    if (!effectiveOptions.startsInBackground &&
+        (timeout == null || timeout > moveAfterForCall)) {
       timer = Timer(moveAfterForCall, () {
         if (!moveGate.isCompleted) moveGate.complete();
       });
     }
     try {
+      if (effectiveOptions.startsInBackground) {
+        // background: true starts at once; background_after_ms is ignored.
+        if (!runScope.isPublicationOpen) {
+          return (result: await toolFuture, moved: null);
+        }
+        try {
+          move(task, future: toolFuture, deadlineAt: task.deadlineAt);
+        } on SqliteException {
+          Logger('ToolBackgroundRegistry').warning(
+            'Could not persist background handoff; keeping the tool in the foreground.',
+          );
+          return (result: await toolFuture, moved: null);
+        }
+        return (
+          result: ToolExecutionResult.text(task.firstEntryText()),
+          moved: task,
+        );
+      }
       final winner = await Future.any<Object?>([
         toolFuture,
         moveGate.future.then((_) => const _MovedByRequest()),
@@ -453,7 +475,7 @@ class ToolBackgroundRegistry {
     DateTime? deadlineAt,
   }) {
     if (task.isMoved) return;
-    final movedAt = DateTime.now().toUtc();
+    final movedAt = _clock();
     _repository.insertTask(
       BackgroundToolTaskRecord(
         taskId: task.taskId,
@@ -497,8 +519,8 @@ class ToolBackgroundRegistry {
     _tasks.remove(task.taskId);
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
+    task.activeTime.stop();
     _approvalPauses.remove(task.taskId);
-    _pausedDeadlines.remove(task.taskId);
     task.cancellationScope.markCompleted();
     _releaseHold(task);
     if (!task.settled.isCompleted) task.settled.complete();
@@ -514,7 +536,9 @@ class ToolBackgroundRegistry {
       release(task);
       return;
     }
-    await task.future;
+    // A cancelled call may end its future with an error (a cancelled card
+    // throws); settling owns that outcome, so wait only for the terminal
+    // record instead of rethrowing the tool's error here.
     await task.settled.future;
   }
 
@@ -540,8 +564,8 @@ class ToolBackgroundRegistry {
     task.status = status;
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
+    task.activeTime.stop();
     _approvalPauses.remove(task.taskId);
-    _pausedDeadlines.remove(task.taskId);
     final persisted = _persistTerminal(task, status);
     _tasks.remove(task.taskId);
     _releaseHold(task);

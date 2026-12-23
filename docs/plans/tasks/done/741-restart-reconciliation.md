@@ -1,6 +1,6 @@
 ---
 title: "252f: restart reconciliation per tool kind"
-status: "in_progress"
+status: "completed"
 current_gate: "G3"
 remaining_estimate: "40%"
 priority: "normal"
