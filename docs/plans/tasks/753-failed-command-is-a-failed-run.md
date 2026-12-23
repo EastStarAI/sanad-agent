@@ -108,14 +108,15 @@ its existing launch-retry owner, instead of recording the task completed.
       `agent/`: no issues.
 
 ### G4 - Documentation
-- [ ] `docs/technical/communication_protocols.md` §4.6: the admission
+- [x] `docs/technical/communication_protocols.md` §4.6: the admission
       distinction of the typed refusal (`turn_not_admitted` vs `turn_failed`).
-- [ ] `docs/technical/sanad_cli_architecture.md`: the typed-refusal sentence
+- [x] `docs/technical/sanad_cli_architecture.md`: the typed-refusal sentence
       names both codes and the retryability rule.
-- [ ] `.agents/skills/delegate-task-supervisor/SKILL.md` (or its retry
-      reference): not-admitted results are relaunched, admitted failures are not.
-- [ ] Regenerate bundled skills in `agent/` if skill content changed
-      (`fvm dart run tool/generate_bundled_skills.dart`).
+- [x] `.agents/skills/delegate-task-supervisor/SKILL.md` and
+      `references/scripts.md`: not-admitted results are relaunched, admitted
+      failures are not.
+- [x] Bundled skills regenerated in `agent/` and `--check` passes
+      (`8 skills, 76 files`).
 
 ### G5 - Verification and delivery
 - [ ] Focused tests and analyzers rerun on the final tree.

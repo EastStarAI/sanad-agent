@@ -214,7 +214,7 @@ node "<skill-dir>/scripts/supervisor.mjs" inspect --run <run-directory> --task <
 
 ## 7. Review every result
 
-A terminal status means the relay exited; it does not prove correctness. Follow the owning delegate skill to inspect the result, diff, touched files, and gates, and surface scope changes and decisions instead of silently absorbing them. Preserve the session/conversation identifier for targeted continuation. For Sanad tasks, inspect `cause` and `error_code` before retrying: `turn_in_flight` (exit 3) means the prior turn is still active; `reconnect_window_expired` means follow failure across a daemon restart.
+A terminal status means the relay exited; it does not prove correctness. Follow the owning delegate skill to inspect the result, diff, touched files, and gates, and surface scope changes and decisions instead of silently absorbing them. Preserve the session/conversation identifier for targeted continuation. For Sanad tasks, inspect `cause` and `error_code` before retrying: `turn_in_flight` (exit 3) means the prior turn is still active; `reconnect_window_expired` means follow failure across a daemon restart. A failed result with `cause: turn_not_admitted` is the one verdict the supervisor relaunches by itself: the daemon never admitted the turn, so nothing ran and the attempt is started again within the existing launch-retry budget. Never relaunch `turn_failed`: that turn was admitted and may already have run.
 
 ## Included scripts
 
