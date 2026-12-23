@@ -1074,10 +1074,25 @@ Agent/Client logs).
 `restart client`, `reload client`, `restart agent`, and the restart actions of
 `apply` first check for a foreign build or test in the same worktree: one `ps`
 (POSIX) or `Get-CimInstance Win32_Process` (Windows) query, filtered for a
-command line that references the worktree root and invokes `flutter test`,
-`dart test`, `flutter build`, `dart build`, `dart compile`, `flutter assemble`,
-`xcodebuild`, `cargokit`, `flutter pub get`, or `dart pub get`. A path match must
-be a real path boundary, and a quoted occurrence (a search pattern) is ignored.
+command line that invokes `flutter test`, `dart test`, `flutter build`,
+`dart build`, `dart compile`, `flutter assemble`, `xcodebuild`, `cargokit`,
+`flutter pub get`, or `dart pub get`. A path match must fall on a real path
+boundary, and a quoted occurrence (a search pattern) is ignored.
+
+To prevent a nested worktree under `.agent/worktrees/` from blocking its parent
+checkout, each matching process's owner is resolved to the most specific known
+worktree root from `git worktree list --porcelain` rather than a raw path
+prefix, resolving symlinked spellings of caller, command, and working-directory
+paths in both directions. A readable process working directory
+(`/proc/<pid>/cwd` on Linux, `lsof` on macOS/other POSIX) is also an owner:
+when a command names one worktree and runs from another, both worktrees are
+blocked. An ambiguous command naming multiple worktrees is settled by the
+working directory when readable; if the working directory cannot settle it, the
+guard fails closed only when the caller's worktree is among the matched owners
+(a command naming only other worktrees does not block the caller). When
+`git worktree list` is unavailable, any process whose command or working
+directory lies under the caller's root fails closed, refuses the restart, and
+marks that PID line with `(worktree owner unknown)`.
 
 When something is running, the command prints `Refusing to restart <worktree>`
 with every matching PID and command line and returns nonzero instead of waiting

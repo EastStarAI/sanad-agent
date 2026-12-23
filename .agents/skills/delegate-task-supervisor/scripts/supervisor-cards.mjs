@@ -13,7 +13,8 @@
 import { spawn } from 'node:child_process';
 
 import { writeTextAtomic } from './supervisor-core.mjs';
-import { TERMINAL_STATUSES } from './supervisor-events.mjs';
+import { TERMINAL_STATUSES, cardHookFailureReason } from './supervisor-events.mjs';
+import { backoffDelay } from './supervisor-retry.mjs';
 
 // The roles a task may declare (joint contract, cards 170/171). The hook, not
 // the supervisor, decides which card status a role means.
@@ -33,6 +34,9 @@ const CARD_ROLE_SET = new Set(CARD_ROLES);
 // The hook finishes within twenty seconds by contract; the bound below is the
 // supervisor's own protection against a hook that does not keep it.
 export const CARD_HOOK_TIMEOUT_MS = 20_000;
+// 5/10/20 s: three background retries after the initial failure, then give up.
+export const CARD_HOOK_RETRY_MAX_ATTEMPTS = 3;
+export const CARD_HOOK_RETRY_BACKOFF_MS = 5_000;
 export const CARD_HOOK_MAX_OUTPUT_BYTES = 8_192;
 export const CARD_HOOK_MAX_LINES = 64;
 // One reported line is a card plus a short reason or status pair, never a
@@ -317,6 +321,164 @@ export function startCardHook({
   }, Math.max(1, Number(timeoutMs) || CARD_HOOK_TIMEOUT_MS));
   if (typeof timer.unref === 'function') timer.unref();
   return { started: true, pid: child.pid ?? null };
+}
+
+function failedCardIds(failed) {
+  const ids = new Set();
+  for (const line of failed ?? []) {
+    const parsed = parseCardHookLine(line);
+    if (parsed && Number.isInteger(parsed.card)) ids.add(parsed.card);
+  }
+  return ids;
+}
+
+// Restricts a hook report's cards and per-card lines to the still-live cards.
+function scopeReport(report, cards, clearExit = false) {
+  const cardSet = new Set(cards);
+  const keep = (lines) => (Array.isArray(lines) ? lines : []).filter((line) => {
+    const parsed = parseCardHookLine(line);
+    return parsed ? cardSet.has(parsed.card) : true;
+  });
+  return {
+    ...report,
+    cards,
+    lines: keep(report.lines),
+    failed: clearExit ? [] : keep(report.failed),
+    ...(clearExit ? { exitCode: 0 } : {}),
+  };
+}
+
+/**
+ * Runs card hooks with bounded exponential-backoff retries in the background.
+ *
+ * At most one hook runs at a time per card so an older in-flight hook never
+ * finishes after a newer move. A newer move for the same card bumps its
+ * generation, voids its pending retry without disturbing sibling cards, and
+ * filters overtaken cards out of any stale report. One event is emitted on the
+ * first failure (unchanged wording) and one on the final outcome (`succeeded`
+ * or `given_up`), with nothing in between. Every retry timer is unref'd so
+ * supervisor exit never waits for a pending retry.
+ */
+export function createCardHookRunner({
+  startHook = startCardHook,
+  timeoutMs = CARD_HOOK_TIMEOUT_MS,
+  maxRetries = CARD_HOOK_RETRY_MAX_ATTEMPTS,
+  backoffMs = CARD_HOOK_RETRY_BACKOFF_MS,
+} = {}) {
+  let nextGeneration = 0;
+  const latestGenByCard = new Map();
+  const pendingByCard = new Map();
+  const inFlightByCard = new Map();
+
+  const cancelCardRetry = (card) => {
+    const entry = pendingByCard.get(card);
+    if (!entry) return;
+    pendingByCard.delete(card);
+    entry.cards.delete(card);
+    if (entry.cards.size === 0 && entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+  };
+
+  function run({ hook, taskId, role, cards, onEvent }) {
+    const initialCards = [...(cards ?? [])];
+    if (initialCards.length === 0) return;
+    const gen = ++nextGeneration;
+    for (const card of initialCards) {
+      latestGenByCard.set(card, gen);
+      cancelCardRetry(card);
+    }
+    const liveCards = (list) => list.filter((card) => latestGenByCard.get(card) === gen);
+    const emit = (report) => {
+      try {
+        onEvent(report);
+      } catch {
+        // The caller's journal writer must never re-enter the launch path.
+      }
+    };
+
+    const scheduleRetry = (retryCards, nextAttempt) => {
+      const delayMs = backoffDelay(nextAttempt - 2, backoffMs);
+      const entry = { cards: new Set(retryCards), timer: null };
+      entry.timer = setTimeout(() => {
+        entry.timer = null;
+        for (const card of entry.cards) {
+          if (pendingByCard.get(card) === entry) pendingByCard.delete(card);
+        }
+        const active = liveCards([...entry.cards]);
+        if (active.length === 0) return;
+        dispatch(active, nextAttempt);
+      }, delayMs);
+      if (typeof entry.timer.unref === 'function') entry.timer.unref();
+      for (const card of retryCards) pendingByCard.set(card, entry);
+    };
+
+    const handleDone = (activeCards, attemptNumber, report) => {
+      const currentCards = liveCards(activeCards);
+      if (currentCards.length === 0) return;
+      const rawFailed = Array.isArray(report.failed) ? report.failed : [];
+      const rawFailedIds = failedCardIds(rawFailed);
+      const currentSet = new Set(currentCards);
+      const overtaken = activeCards.filter((card) => !currentSet.has(card));
+      const perCardFailure = !report.error && !report.timedOut && rawFailed.length > 0;
+      const allFailuresOvertaken = perCardFailure && overtaken.length > 0
+        && currentCards.every((card) => !rawFailedIds.has(card))
+        && overtaken.some((card) => rawFailedIds.has(card));
+      const scoped = overtaken.length > 0 || rawFailedIds.size > 0
+        ? scopeReport(report, currentCards, allFailuresOvertaken)
+        : report;
+      if (cardHookFailureReason({ kind: 'card_hook', ...scoped }) === null) {
+        emit(attemptNumber === 1 ? scoped : { ...scoped, retryOutcome: 'succeeded', tries: attemptNumber });
+        return;
+      }
+      const retryCards = perCardFailure ? currentCards.filter((card) => rawFailedIds.has(card)) : currentCards;
+      if (attemptNumber === 1) emit(scoped);
+      else if (retryCards.length > 0) {
+        // Sibling cards that recovered on this retry get their final outcome now.
+        const retrySet = new Set(retryCards);
+        const recovered = currentCards.filter((card) => !retrySet.has(card));
+        if (recovered.length > 0) {
+          emit({ ...scopeReport(scoped, recovered), exitCode: 0, timedOut: false, failed: [], retryOutcome: 'succeeded', tries: attemptNumber });
+        }
+      }
+      if (retryCards.length === 0 || attemptNumber > maxRetries) {
+        emit({ ...scopeReport(scoped, retryCards.length > 0 ? retryCards : currentCards), retryOutcome: 'given_up', tries: attemptNumber });
+        return;
+      }
+      scheduleRetry(retryCards, attemptNumber + 1);
+    };
+
+    const dispatch = (attemptCards, attemptNumber) => {
+      const prev = [...new Set(attemptCards.map((card) => inFlightByCard.get(card)).filter(Boolean))];
+      const runAttempt = () => new Promise((resolve) => {
+        const active = liveCards(attemptCards);
+        if (active.length === 0) return resolve();
+        let done = false;
+        const finish = (report) => {
+          if (done) return;
+          done = true;
+          try { if (report) handleDone(active, attemptNumber, report); } finally { resolve(); }
+        };
+        try {
+          startHook({ hook, taskId, role, cards: active, timeoutMs, onDone: finish });
+        } catch {
+          finish();
+        }
+      });
+      const gate = prev.length === 0 ? runAttempt() : Promise.all(prev).then(runAttempt);
+      for (const card of attemptCards) inFlightByCard.set(card, gate);
+      gate.then(() => {
+        for (const card of attemptCards) {
+          if (inFlightByCard.get(card) === gate) inFlightByCard.delete(card);
+        }
+      });
+    };
+
+    dispatch(initialCards, 1);
+  }
+
+  return { run };
 }
 
 /**
