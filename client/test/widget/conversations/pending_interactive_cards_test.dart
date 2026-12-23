@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
+import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
+import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
@@ -10,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
+import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
@@ -803,5 +807,177 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('pending_card:shared-req')), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(const Key('secret_input_TOKEN_0'))).controller!.text, isEmpty);
+  });
+
+  testWidgets('permission card survives sibling tool_result and foreign cloud event until resolved', (tester) async {
+    final gateway = SocketConversationCommandGateway(config: agent, controller: socket);
+    final store = DeviceConversationStore()..activateSession('session-1');
+    final handler = ConversationEventHandler(
+      device: agent,
+      gateway: gateway,
+      conversationStore: store,
+      mapper: UnifiedDeviceMapper(),
+    );
+    final msgSub = store.messages.listen((msgs) {
+      messagesController.add(msgs);
+      final attention = store.attentionStateFor('session-1');
+      sessionMessagesCubit.emitState(
+        SessionMessagesState(
+          activeSessionId: 'session-1',
+          messages: msgs,
+          nextMessageProviderId: 'p1',
+          nextMessageModel: 'm1',
+          pendingSuspendedRequest: attention.pendingSuspendedRequest,
+          pendingSuspendedRequests: attention.pendingSuspendedRequests,
+          attentionState: attention,
+        ),
+      );
+    });
+    final attSub = store.attentionStates.listen((states) {
+      final attention = states['session-1'];
+      if (attention == null) return;
+      sessionMessagesCubit.emitState(
+        SessionMessagesState(
+          activeSessionId: 'session-1',
+          messages: store.currentMessages,
+          nextMessageProviderId: 'p1',
+          nextMessageModel: 'm1',
+          pendingSuspendedRequest: attention.pendingSuspendedRequest,
+          pendingSuspendedRequests: attention.pendingSuspendedRequests,
+          attentionState: attention,
+        ),
+      );
+    });
+    addTearDown(() async {
+      await attSub.cancel();
+      await msgSub.cancel();
+      handler.dispose();
+      gateway.dispose();
+      store.dispose();
+    });
+
+    await pumpView(tester, initialMessages: const []);
+
+    socket.eventRouter.routeEvent({
+      'device_id': agent.id,
+      'event': 'user_message',
+      'payload': {'content': 'read workspace file and /etc/hosts', 'session_id': 'session-1', 'status': 'done'},
+    });
+    socket.eventRouter.routeEvent({
+      'device_id': agent.id,
+      'event': 'tool_use',
+      'payload': {
+        'tool': 'read_file',
+        'input': '{"path":"rp-test/fixtures/text.txt"}',
+        'status': 'running',
+        'session_id': 'session-1',
+        'run_id': 'run-hosts',
+        'model_step_id': 'step-1',
+        'tool_call_id': 'call-text',
+      },
+    });
+    socket.eventRouter.routeEvent({
+      'device_id': agent.id,
+      'event': 'tool_use',
+      'payload': {
+        'tool': 'read_file',
+        'input': '{"path":"/etc/hosts"}',
+        'status': 'running',
+        'session_id': 'session-1',
+        'run_id': 'run-hosts',
+        'model_step_id': 'step-1',
+        'tool_call_id': 'call-hosts',
+      },
+    });
+    // Local 10-field envelope.
+    socket.eventRouter.routeEvent({
+      'message_type': 'event',
+      'type': 'device_event',
+      'device_id': agent.id,
+      'hardware_id': agent.id,
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'request_id': 'permission-hosts-1',
+      'event_id': 'evt-perm-hosts-1',
+      'delivery': {'scope': 'platform_family', 'target': 'sanad_client'},
+      'payload': {
+        'request_id': 'permission-hosts-1',
+        'session_id': 'session-1',
+        'tool_name': 'read_file',
+        'permission_class': 'filesystem_read',
+        'scope': 'once',
+        'workspace_id': 'ws-1',
+        'workspace_name': 'corpus-sandbox',
+        'workspace_path': '/repo',
+        'tool_input': {'path': '/etc/hosts'},
+        'tool': {'name': 'read_file'},
+      },
+    });
+    // Cloud copy (9 fields) of another Agent's event.
+    socket.eventRouter.routeEvent({
+      'message_type': 'event',
+      'type': 'device_event',
+      'device_id': 'other-agent',
+      'event': 'tool_result',
+      'session_id': 'other-session',
+      'event_id': 'evt-cloud-other-1',
+      'delivery': {'scope': 'platform_family', 'target': 'sanad_client'},
+      'created_at': '2026-12-23T03:09:09Z',
+      'payload': {
+        'tool': 'read_file',
+        'output': 'ok',
+        'status': 'done',
+        'session_id': 'other-session',
+        'tool_call_id': 'call-other',
+      },
+    });
+    // Sibling tool_result (no request_id, as AgentToCanonical.translate emits).
+    socket.eventRouter.routeEvent({
+      'device_id': agent.id,
+      'event': 'tool_result',
+      'payload': {
+        'tool': 'read_file',
+        'output': 'hello',
+        'isError': false,
+        'status': 'done',
+        'session_id': 'session-1',
+        'run_id': 'run-hosts',
+        'model_step_id': 'step-1',
+        'tool_call_id': 'call-text',
+      },
+    });
+    await tester.runAsync(() async {
+      await Future<void>.delayed(Duration.zero);
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['permission-hosts-1'],
+    );
+    expect(
+      inputCubit.state.effectivePendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['permission-hosts-1'],
+    );
+    expect(find.byKey(const ValueKey('pending_card:permission-hosts-1')), findsOneWidget);
+
+    socket.eventRouter.routeEvent({
+      'device_id': agent.id,
+      'event': 'tool_permission_resolved',
+      'request_id': 'permission-hosts-1',
+      'payload': {
+        'session_id': 'session-1',
+        'request_id': 'permission-hosts-1',
+        'outcome': 'cancelled',
+      },
+    });
+    await tester.runAsync(() async {
+      await Future<void>.delayed(Duration.zero);
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byKey(const ValueKey('pending_card:permission-hosts-1')), findsNothing);
   });
 }
