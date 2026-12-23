@@ -53,19 +53,22 @@ Widget withRightPanelMenuScopes(
   Widget child, {
   required String deviceId,
   required bool backgroundCapable,
+  bool includeSession = true,
+  bool includeCapabilities = true,
 }) {
   final capability = backgroundCapable
       ? const Capability(backgroundCapableTools: {'shell_execute'})
       : const Capability();
-  return MultiBlocProvider(
-    providers: [
+  final providers = <BlocProvider<dynamic>>[
+    if (includeSession)
       BlocProvider<SessionCubit>.value(value: _StubSessionCubit(deviceId)),
+    if (includeCapabilities)
       BlocProvider<DeviceCapabilitiesCubit>.value(
         value: _StaticCapabilitiesCubit({deviceId: capability}),
       ),
-    ],
-    child: child,
-  );
+  ];
+  if (providers.isEmpty) return child;
+  return MultiBlocProvider(providers: providers, child: child);
 }
 
 class _StubSessionCubit extends Cubit<SessionState> implements SessionCubit {
