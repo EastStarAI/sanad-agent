@@ -70,7 +70,7 @@ class WebNotificationAdapter implements NotificationPlatformAdapter {
   }
 
   @override
-  Future<bool> cancel(int notificationId) async {
+  Future<bool> cancel(int notificationId, {String? tag}) async {
     try {
       return await _runtime.cancel(notificationId);
     } catch (error) {

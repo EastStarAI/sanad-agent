@@ -15,6 +15,7 @@ import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 
 import 'local_workspace_runtime_service.dart';
 
@@ -38,10 +39,13 @@ class LocalRuntimeOrchestrator {
   Future<Map<String, dynamic>> buildSessionMetadata(
     AgentTurnRequest request,
   ) async {
-    // The runner consumes the daemon-owned marker; it never persists with the
-    // session's turn metadata.
+    // The runner consumes the daemon-owned markers; they never persist with
+    // the session's turn metadata. The run marker seeds a new conversation's
+    // switch at creation. A turn never rewrites the durable choice of the
+    // conversation it continues.
     final metadata = Map<String, dynamic>.from(request.toMetadata())
-      ..remove(compactionCancelPromotedKey);
+      ..remove(compactionCancelPromotedKey)
+      ..remove(runCommandTurnMetadataKey);
     final existingSessionMetadata = getIt.isRegistered<SessionManager>()
         ? getIt<SessionManager>().getSessionMetadata(request.sessionId)
         : null;

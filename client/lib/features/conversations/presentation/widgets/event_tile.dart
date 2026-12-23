@@ -33,6 +33,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/markdow
 import 'package:sanad_client/features/conversations/presentation/widgets/streamed_markdown_reveal.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
 
@@ -855,6 +856,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           child: FileToolTile(
             event: widget.event,
             isFullyExpanded: _isExpanded && _expansionController.isCompleted,
+            // A tool row's path is untrusted conversation text; the panel's
+            // open intent only forwards it to the viewer's Agent request.
+            onOpenFile: RightPanelOpenIntent.maybeOpenFile(context),
           ),
         );
       case 'Search Web':

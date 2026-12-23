@@ -6,9 +6,11 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_kind.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_payload.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
 import 'package:sanad_client/features/notifications/domain/services/mobile_foreground_policy.dart';
@@ -24,11 +26,12 @@ typedef PushInventoryReader = Future<List<DeviceConfig>?> Function();
 ///
 /// [inventory] is the bootstrap snapshot, or `null` when it could not be read.
 /// [isStillValid] is re-checked by the opener immediately before navigating.
-typedef PushSessionOpener = Future<bool> Function(
-  NotificationPayload payload,
-  List<DeviceConfig>? inventory,
-  bool Function() isStillValid,
-);
+typedef PushSessionOpener =
+    Future<bool> Function(
+      NotificationPayload payload,
+      List<DeviceConfig>? inventory,
+      bool Function() isStillValid,
+    );
 
 /// Turns a push wake-up into the same visible outcome the socket produces.
 ///
@@ -54,18 +57,18 @@ class MobilePushService {
     PushInventoryReader? awaitReady,
     Duration? readinessTimeout,
     DateTime Function()? clock,
-  })  : _transport = transport,
-        _notifications = notifications,
-        _actionRouter = actionRouter,
-        _readPresence = readPresence,
-        _isAppInForeground = isAppInForeground,
-        _isAuthenticated = isAuthenticated ?? _notAuthenticated,
-        _isAuthPending = isAuthPending ?? _notPending,
-        _readSessionKey = readSessionKey,
-        _openPushSession = openPushSession,
-        _awaitReady = awaitReady,
-        _readinessTimeout = readinessTimeout,
-        _clock = clock ?? DateTime.now;
+  }) : _transport = transport,
+       _notifications = notifications,
+       _actionRouter = actionRouter,
+       _readPresence = readPresence,
+       _isAppInForeground = isAppInForeground,
+       _isAuthenticated = isAuthenticated ?? _notAuthenticated,
+       _isAuthPending = isAuthPending ?? _notPending,
+       _readSessionKey = readSessionKey,
+       _openPushSession = openPushSession,
+       _awaitReady = awaitReady,
+       _readinessTimeout = readinessTimeout,
+       _clock = clock ?? DateTime.now;
 
   static bool _notAuthenticated() => false;
   static bool _notPending() => false;
@@ -163,10 +166,12 @@ class MobilePushService {
   Future<void> start() async {
     if (_started || _disposed || !_transport.isSupported) return;
     _started = true;
-    _subscriptions.add(_transport.displays.listen(
-      (message) => unawaited(handleDisplay(message)),
-      onError: (Object error) => _logger.warning('push display stream error', error),
-    ));
+    _subscriptions.add(
+      _transport.displays.listen(
+        (message) => unawaited(handleDisplay(message)),
+        onError: (Object error) => _logger.warning('push display stream error', error),
+      ),
+    );
     // The pending snapshot reserves the lane before any live tap can enter it,
     // so a tap that arrives while the snapshot is still being read is handled
     // after the drained taps and acknowledgements follow the order the user
@@ -179,10 +184,12 @@ class MobilePushService {
         await _handleArrival(_arrivalFor(message, accountKey: pendingAccountKey));
       }
     });
-    _subscriptions.add(_transport.interactions.listen(
-      (message) => unawaited(_enqueueInteraction(message)),
-      onError: (Object error) => _logger.warning('push interaction stream error', error),
-    ));
+    _subscriptions.add(
+      _transport.interactions.listen(
+        (message) => unawaited(_enqueueInteraction(message)),
+        onError: (Object error) => _logger.warning('push interaction stream error', error),
+      ),
+    );
     await pendingBatch;
   }
 
@@ -224,6 +231,12 @@ class MobilePushService {
   /// build understands or it outlived its own expiry.
   Future<MobileForegroundDecision?> handleDisplay(MobilePushMessage message) async {
     if (_disposed) return null;
+    if (message.isWithdraw) {
+      // The native bridge already removed the delivered notification; a
+      // withdrawal must never be raised as a banner here.
+      _logger.fine('ignored a withdrawal push in the display pipeline');
+      return null;
+    }
     final payload = message.payload;
     if (payload == null) {
       _logger.fine('dropped an unreadable push message');
@@ -275,8 +288,7 @@ class MobilePushService {
     if (_disposed) return null;
     final message = arrival.message;
     final tapId = message.tapId;
-    if (tapId != null &&
-        (_inFlightTapIds.contains(tapId) || _completedTapIds.contains(tapId))) {
+    if (tapId != null && (_inFlightTapIds.contains(tapId) || _completedTapIds.contains(tapId))) {
       return null;
     }
     if (tapId != null) _inFlightTapIds.add(tapId);
@@ -316,8 +328,7 @@ class MobilePushService {
       }
 
       final readyAccountKey = _readSessionKey?.call();
-      final intent =
-          NotificationAction.intentForWireId(message.actionId) ?? NotificationActionIntent.open;
+      final intent = NotificationAction.intentForWireId(message.actionId) ?? NotificationActionIntent.open;
       // A decision without a request id cannot name the ask it answers, so it
       // may only open the conversation.
       final isDecision = intent != NotificationActionIntent.open && arrival.requestId != null;
@@ -334,9 +345,7 @@ class MobilePushService {
           if (_disposed) return null;
           outcome = opened
               ? NotificationActionOutcome.opened
-              : (payload.isExpiredAt(_clock())
-                  ? NotificationActionOutcome.stale
-                  : NotificationActionOutcome.dropped);
+              : (payload.isExpiredAt(_clock()) ? NotificationActionOutcome.stale : NotificationActionOutcome.dropped);
         } else {
           outcome = await _actionRouter.handle(payload, message.actionId);
           if (_disposed) return null;
@@ -362,6 +371,30 @@ class MobilePushService {
     } finally {
       if (tapId != null) _inFlightTapIds.remove(tapId);
     }
+  }
+
+  /// Removes the delivered asks of the conversation on screen.
+  ///
+  /// Called when a conversation becomes visible (opened from the list or a tap,
+  /// or already open on resume). The open conversation shows the ask card
+  /// itself, so its notification is redundant; no pending state is compared and
+  /// no request is sent. Another conversation's ask, and a result notification,
+  /// stay.
+  Future<void> removeDeliveredAsksForVisibleConversation() async {
+    if (_disposed || !_transport.isSupported) return;
+    final sessionId = MobileForegroundPolicy.visibleSessionForNative(
+      _readPresence(),
+      appInForeground: _isAppInForeground(),
+    );
+    if (sessionId == null) return;
+    final delivered = await _transport.deliveredAsks();
+    if (_disposed) return;
+    final matching = <DeliveredPushAsk>[
+      for (final ask in delivered)
+        if (ask.sessionId == sessionId && (NotificationKind.fromWire(ask.kind)?.isAsk ?? false)) ask,
+    ];
+    if (matching.isEmpty) return;
+    await _transport.removeDeliveredAsks(matching);
   }
 
   Future<void> _ackIfActive(String? tapId) async {

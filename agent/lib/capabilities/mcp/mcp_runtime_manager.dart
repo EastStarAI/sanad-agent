@@ -141,7 +141,6 @@ class McpRuntimeManager {
     listServers: (workspacePath) => listServers(workspacePath: workspacePath),
     listTools: _listServerTools,
     closeConnection: _closeConnection,
-    activeServerNames: () => _activeClients.keys,
   );
 
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {
@@ -151,27 +150,61 @@ class McpRuntimeManager {
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) =>
       _toolSpecsListing.list(workspacePath: workspacePath);
 
-  /// The tools already discovered for [server] here, or `null` when unknown or
-  /// the cached listing was recorded for a different configuration.
+  /// Starts the connector listing for [workspacePaths] in the background.
+  ///
+  /// The daemon calls this once when it is ready, so the first message after a
+  /// restart finds the answers cached or joins the requests already running.
+  /// Scopes are warmed one at a time: two workspaces resolving different
+  /// configurations of one connector must not replace each other's session in
+  /// the same pass. A caller already listing a configuration shares its
+  /// request, only enabled connectors are opened, and a failure is never
+  /// cached here. Never throws.
+  Future<void> warmUpToolSpecs({
+    Iterable<String?> workspacePaths = const [null],
+  }) async {
+    // One pass: a connector already tried for a configuration is not paid for
+    // again by another scope, failed attempts included.
+    final attempted = <String>{};
+    for (final workspacePath in workspacePaths) {
+      await _toolSpecsListing.warmUp(
+        workspacePath: workspacePath,
+        attempted: attempted,
+      );
+    }
+  }
+
+  /// Fences a running listing of [serverName], keeping its cached answers.
+  void fenceToolSpecs(String serverName) =>
+      _toolSpecsListing.fenceServer(serverName);
+
+  /// The tools already discovered for [server], or `null` when unknown or the
+  /// cached listing was recorded for a different configuration.
   ///
   /// A settings read uses this instead of [listToolSpecs] so it never opens a
   /// connection; an unknown connector is completed by the lazy inspection path.
-  List<LocalToolSpec>? cachedToolSpecsFor(
-    McpServerConfig server, {
-    String? workspacePath,
-  }) => _toolSpecsListing.cachedFor(server, workspacePath: workspacePath);
+  /// The answer is shared by every workspace that resolves the same effective
+  /// configuration.
+  List<LocalToolSpec>? cachedToolSpecsFor(McpServerConfig server) =>
+      _toolSpecsListing.cachedFor(server);
 
   Future<List<Tool>> _listServerTools(McpServerConfig server) async {
+    final name = server.name;
+    // The fence this attempt started from. A save that reconfigured the
+    // connector, or a revocation or deletion, raises it, and then this attempt
+    // must not retry: a retry could open a new session or child process for a
+    // connector the user just changed or removed.
+    final fence = _toolSpecsListing.fenceFor(name);
     var client = await _getOrConnectClient(server);
     try {
       final toolsDynamic = await (client as dynamic).listTools();
       return (toolsDynamic as List).cast<Tool>().toList(growable: false);
     } catch (_) {
+      if (_toolSpecsListing.fenceFor(name) != fence) rethrow;
       // A pooled connection can go stale without its configuration changing,
       // for example when an OAuth access token expires in its headers. Close
       // it and make one fresh attempt before treating the connector as
       // unavailable, so its tools are not withdrawn by a rebuild.
-      await _closeConnection(server.name);
+      await _closeConnection(name);
       client = await _getOrConnectClient(server);
       final toolsDynamic = await (client as dynamic).listTools();
       return (toolsDynamic as List).cast<Tool>().toList(growable: false);
@@ -225,6 +258,7 @@ class McpRuntimeManager {
       );
     }
 
+    final fence = _toolSpecsListing.fenceFor(serverName);
     return _serializeServerExecution(serverName, () async {
       if (!_isExecutionOpen(cancellationScope)) {
         await _handleCancelledExecution(serverName, context);
@@ -285,6 +319,9 @@ class McpRuntimeManager {
           await _closeConnection(serverName);
           throw _postElicitationFailure(toolName, serverName, executionError);
         }
+        // Fenced since the call started (disable/delete/revoke/reconfigure):
+        // never send it again on the old configuration.
+        if (_toolSpecsListing.fenceFor(serverName) != fence) rethrow;
         // Self-healing: if the execution failed, the persistent socket might have closed.
         // Clean up the dead connection, reconnect, and try once more.
         await _closeConnection(serverName);

@@ -278,6 +278,9 @@ class AgentCapabilities {
       'supports_stop': supportsStop,
       'supports_update_session_name': supportsUpdateSessionName,
       'supports_delete_session': supportsDeleteSession,
+      // Task 767: the Client shows the per-conversation notification switch
+      // only when the Agent can persist it.
+      'session_notifications_v1': true,
       'supports_workspaces': supportsWorkspaces,
       'workspace_required': workspaceRequired,
       'supports_workspace_selection': supportsWorkspaceSelection,
@@ -293,6 +296,9 @@ class AgentCapabilities {
       'pending_steer_send_now_v1': true,
       'delivery_presence_v1': true,
       'stream_sequence_v1': streamSequenceCapability,
+      // Task 727: negotiated support for read_workspace_file. An old Agent
+      // omits it and silently ignores the command.
+      'workspace_file_read_v1': true,
       'supports_attachments': true,
       'attachment_media_v1': {
         'version': 1,

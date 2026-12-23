@@ -288,6 +288,60 @@ requires transport-derived device-owner authority, and a Client-created schedule
     and applying both copies is idempotent for the requesting Client.
 
 
+#### B.6. Workspace File Read Command (Task 727)
+- **Command: `read_workspace_file`** (Client → Agent)
+  - Reads one bounded page of a file inside a registered, trusted workspace on behalf of the
+    authenticated transport. The caller is the stamped `CommandAuthority`, the envelope's
+    `device_id` (accepted only when it is one of the daemon's admitted device ids) and the
+    envelope's `session_id`; the model's permission mode is never consulted, and the command
+    creates no session, turn or approval. `request_id` is required so the reply stays correlated.
+    A signed-in owner's cloud Client may read too: the cloud admission the other workspace commands
+    use must pass (device, correlated request id), the session must exist on this Agent and be bound
+    to the registered workspace the request names, and the reader's confinement applies unchanged.
+  - Request Payload:
+    ```json
+    {
+      "request_id": "uuid",
+      "session_id": "uuid",
+      "workspace_id": "workspace-id",
+      "path": "relative/path.txt",
+      "offset": 0,
+      "limit": 2000,
+      "expected_revision": "opaque"
+    }
+    ```
+    `path` is workspace-relative; `offset` is a zero-based line offset and `limit` an optional line
+    count; `expected_revision` is optional and refuses a page from a changed file.
+  - Response Event: `workspace_file_content`
+    ```json
+    {
+      "request_id": "uuid",
+      "content": "text",
+      "size": 12,
+      "modified_at": "2026-01-02T03:04:05.000Z",
+      "binary": false,
+      "redacted": false,
+      "truncated": true,
+      "next_offset": 1,
+      "revision": "opaque"
+    }
+    ```
+    `binary` is a result with empty content. `truncated` means more lines exist and `next_offset`
+    continues the read. The JSON-encoded reply text is capped at 128 KiB of UTF-8, trimming trailing
+    whole lines, so an escaped or multibyte page stays inside one frame.
+  - Refusals are `error` events carrying `request_id`, one typed `code` and a generic message, with no
+    content or file metadata: `caller_not_authorized`, `wrong_device`, `wrong_session`,
+    `ambiguous_caller`, `workspace_unavailable`, `invalid_path`, `outside_workspace`,
+    `symlink_refused`, `not_a_regular_file`, `protected_path`, `credential_file`, `not_found`,
+    `too_large`, `stale_revision`, `file_changed`, `io_error`, `busy`, `timeout`.
+  - Negotiation is additive: the Agent advertises `workspace_file_read_v1` in its capabilities. An
+    older Agent omits it and silently ignores the unknown command, so the Client resolves one
+    unsupported state without sending anything; it never starts a model turn or reads a file
+    locally. An Agent that accepts the command but has no reader replies `workspace_unavailable`.
+  - Caller model, confinement, paging, redaction and the written limits:
+    [Workspace File Content Reading](workspace_file_content_reading.md).
+
+
 #### C. Reverse Tool Result
 - **Event: `tool_result` (Client → Backend)**
   - Dispatches execution output of client-side tools back to the backend.
@@ -713,6 +767,7 @@ projection when one is persisted. The client displays `cached_tokens` as
 - A live in-memory pending elicitation is projected in the pending-permission request shape for `get_session_history` (text and JSON) and `sessions_list` (pending indicator and live session union) even when no durable awaiting-permission checkpoint exists yet; the live request takes precedence over a stale durable checkpoint and clears when answered, declined, cancelled, or stopped.
 - Canonical `tool_use` events place their body only in `input`, and canonical `tool_result` events place their body only in `output`. This applies to live events and reconstructed history on both transports. The client mapper consumes those structured fields; duplicating either body in `content` unnecessarily inflates payloads.
 - Reconstructed history `tool_use` rows carry `status: running|done` from the active checkpoint; a call missing from `currently_executing_tools` is `done` even before any `tool_result` row exists. Clients must honor it and keep `running` as the absent-status fallback; a completed `tool_result` enriches an already-done `tool_use` without lowering terminal status.
+- A `file_read`, `file_write`, or `file_edit` `tool_use` may carry the additive `workspace_relative_path` field on live events and reconstructed history. The Agent resolves the tool `path` against the workspace's canonical root, so a workspace registered through a symlinked alias and the same file named by its canonical absolute path share one identity. The Agent stores that identity with the tool result, bound to the workspace id that was active when the tool ran; reopening history replays it without consulting today's links, so a moved, deleted, or re-pointed workspace cannot change an old row. A row without that provenance keeps the legacy resolution. Clients prefer a non-empty, non-absolute value without `..` path segments and otherwise keep their previous text fallback; an older Client ignores the unknown key, and an older Agent sends no field. A path outside the workspace carries no field, so the existing reader boundary still refuses it. Only the Agent owns this resolution.
 - Route fields (`route_revision`, `route_updated_at`) and `provider_instance_id`/`model_provider` are **conditionally emitted** per session row (and in `get_session_history`): they appear together only when the session has a resolved `providerId`. A legacy session with no `provider_id` (e.g. created before routing existed) is returned without any route keys, so legacy clients never receive a partial route snapshot that would force the client to raise a `FormatException`.
 
 ---
@@ -1211,7 +1266,9 @@ A turn can reach a terminal state without ever accepting the message it was
 sent. Two authoritative shapes carry that outcome:
 
 - a `final_answer` whose payload carries `error_code` (for example
-  `turn_failed`, emitted when a fresh turn fails before dispatch), and
+  `turn_failed`, emitted when a fresh turn fails before dispatch, or
+  `turn_not_admitted`, emitted when the command failed before any turn owned
+  it), and
 - a `session.runtime_notice` in `blocked` status, which waits for a Retry,
   Change Provider or Stop intervention.
 
@@ -1235,6 +1292,17 @@ therefore:
    `user_message` for the same session supersedes it; and
 3. never treats the refusal as a completion: the answer text stays an error,
    not assistant content.
+
+The two error codes state admission, and a consumer retries only on that
+statement: `turn_not_admitted` means nothing was queued, started, or persisted
+for the request, so sending it again cannot duplicate work;
+`turn_failed` means the turn was admitted and may already have run tools or
+provider calls, so it is never retried automatically. A persisted work item
+counts as admission in every state, including `queued` (recovery may still run
+it), and an unidentifiable request or unreadable admission state is never
+reported as not admitted. The codes travel in the same
+`final_answer.error_code` field and the same canonical event; there is no
+second failure shape.
 
 A successful turn is unaffected: its canonical acceptance already removes the
 draft, so the release is a no-op.
@@ -1761,6 +1829,14 @@ bypass the gate; every other event keeps it.
 - A withdrawal is account-scoped because the Agent names targets, not tokens:
   it cannot know which devices the relay reached. A device that never saw the
   notification identity drops the withdrawal.
+- A withdrawal reaches a phone as a **silent** provider message, never as a
+  second alert: APNs uses `apns-push-type: background`, `apns-priority: 5`, and
+  an `aps` object with `content-available` only (no alert or sound); FCM uses a
+  data-only message (no `notification` block). It carries only matching
+  identity (`session_id`, `kind`, and the ask's `event_id`), never copy. The
+  relay keeps no record of what it dispatched, so it forwards a withdrawal even
+  when it cannot know that a dispatch left for that phone; receivers that never
+  showed the identity drop it.
 
 ### 7.7 Redaction, bounds, and expiry
 
@@ -1843,6 +1919,18 @@ transport for a device it cannot reach.
 - Ignore an instruction whose `protocol` or `version` is unknown.
 - Drop a `notification.withdraw` whose identity is not currently shown, and never
   re-raise a notification after it.
+- Match a withdrawal by the ask's `event_id` (falling back to `request_id` only
+  when both sides carry no event id): a newer ask of the same session and kind
+  has a different identity and must survive. A withdrawal that arrives first or
+  twice is harmless. On Android the tray tag is that ask identity
+  (`session_id:kind@request_id`), shared by a pushed and a locally presented
+  ask; a withdrawal naming no request id cancels nothing rather than the shared
+  prefix.
+- When a conversation becomes visible (opened from the list or a tap, or already
+  open on resume), the Client removes that conversation's delivered ask
+  notifications through the existing delivered-ask channel. It compares no
+  pending state, because the open conversation shows the ask card itself;
+  another conversation's ask, and result notifications, stay.
 - Raise the OS notification locally on desktop. Desktop never uses a push
   provider: both the local and the cloud route deliver the event to a running
   Client, which raises the notification itself.
@@ -2021,3 +2109,59 @@ and is never logged. The relay must preserve the instruction envelope's
 contract is the public Client's half of Plan 174e; a deployment that does not
 serve it answers `404`/`405`, which the Client reports as unavailable delivery
 without discarding the browser permission.
+
+### 7.13 Per-conversation notification switch
+
+The switches in §7.10 belong to a device. This one belongs to a conversation,
+so it follows the conversation to every device of the account.
+
+**Storage.** One boolean in the conversation's session metadata under
+`notifications_enabled`. Absent means on. There is no schema migration and no
+new request or event: `update_session_preferences` writes it and
+`session_updated` projects it, because the metadata map is part of that
+projection.
+
+```json
+// update_session_preferences (Client -> Agent)
+"notifications_enabled": false
+```
+
+- The field is optional; a request without it leaves the stored value alone.
+  A value that is not a boolean is ignored as if absent.
+- A request carrying only this field still answers with a normal
+  `session_updated`; its `metadata.notifications_enabled` is the stored value.
+- An Agent that predates the switch does not advertise
+  `session_notifications_v1`, so the Client hides the switch instead of
+  offering a control that cannot persist. A null reply to a preferences
+  request remains an error the Client surfaces; it never assumes the value was
+  stored.
+
+**Effect.** The Agent reads the switch once, in `NotificationDispatcher`:
+
+- off suppresses every notification instruction for that conversation on every
+  route (local, cloud, push) and arms no escalation timer;
+- off also withdraws asks already shown for the conversation through the
+  existing withdrawal instruction, with reason `notifications_disabled`; the
+  Client withdraws by session and event id, so the reason is informational;
+- turning it back on never resends a withdrawn ask;
+- the ask card, the attention mark, and in-app conversation state are not
+  affected: the switch only silences notifications. Per-device preferences
+  (§7.10) still apply above it.
+
+**Seeding and inheritance.**
+
+- A conversation created by `sanad run` starts off. A `sanad run --session`
+  that continues an existing conversation never changes its stored value; a
+  preallocated id that names no session yet counts as new.
+- The interactive CLI/TUI starts on.
+- A fork inherits the parent's value at fork time; later changes to either
+  conversation do not propagate.
+
+**Client surface.** The Agent advertises `session_notifications_v1` in its
+capabilities, and the Client shows the switch in the Conversation details tab
+only when the connected Agent advertises it. The row renders the stored value
+(absent means on; only an explicit boolean `false` turns it off), moves at once
+when toggled, sends only `notifications_enabled`, and restores the exact
+previous value when the request is refused, surfacing the error. A
+`session_updated` from another device moves the same switch because the key is
+Agent-owned metadata. On the phone sheet the whole row is the touch target.

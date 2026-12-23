@@ -39,6 +39,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_fork_r
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
@@ -1567,6 +1568,73 @@ void main() {
     await cubit.close();
   });
 
+  test('session_updated moves the notification switch for every device', () async {
+    final scopedClient = _FakeDeviceClient(
+      config: agent,
+      controller: socket,
+      initialSessions: [session],
+    );
+    agentCubit.registerClient(agent.id, scopedClient);
+    socket.setConnected(true);
+    localSocket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final resolver = DeviceConnectionCoordinator(
+      cloudSocketService: socket,
+      localSocketService: localSocket,
+      currentDeviceId: 'test-device-id',
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      connectionCoordinator: resolver,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      cubit.state.agentSessions[agent.id]?.single.notificationsEnabled,
+      isTrue,
+      reason: 'a conversation that never chose stays notifiable',
+    );
+
+    // Another device turned the conversation off; the Agent projects it.
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': agent.id,
+      'payload': {
+        'session_id': session.id,
+        'metadata': {'notifications_enabled': false},
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      cubit.state.agentSessions[agent.id]?.single.notificationsEnabled,
+      isFalse,
+    );
+
+    // And turning it back on follows the same projection.
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': agent.id,
+      'payload': {
+        'session_id': session.id,
+        'metadata': {'notifications_enabled': true},
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      cubit.state.agentSessions[agent.id]?.single.notificationsEnabled,
+      isTrue,
+    );
+
+    resolver.dispose();
+    await cubit.close();
+  });
+
   test('a partial session_updated keeps the owned workspace and permission keys', () async {
     final runSession = session.copyWith(
       workspaceId: 'exec_root:/worktree',
@@ -1772,6 +1840,50 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(cubit.state.agentSessions[agent.id]?.single.title, 'Renamed locally');
+
+    resolver.dispose();
+    await cubit.close();
+  });
+
+  test('session_updated updates a selected placeholder session even when absent from the list', () async {
+    socket.setConnected(true);
+    localSocket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final resolver = DeviceConnectionCoordinator(
+      cloudSocketService: socket,
+      localSocketService: localSocket,
+      currentDeviceId: 'test-device-id',
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      connectionCoordinator: resolver,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final placeholder = Session(
+      id: 'missing-from-list',
+      deviceId: agent.id,
+      title: 'Loading...',
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    cubit.markSessionSelectedSync(placeholder);
+    expect(cubit.state.selectedSession?.title, 'Loading...');
+
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': agent.id,
+      'payload': {
+        'session_id': placeholder.id,
+        'title': 'Real conversation title',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(cubit.state.selectedSession?.title, 'Real conversation title');
 
     resolver.dispose();
     await cubit.close();
@@ -3270,6 +3382,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) async {}
 
   @override
@@ -3385,6 +3498,18 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
       entries: [],
       truncated: false,
     );
+  }
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) async {
+    return WorkspaceFileContent.unsupported(path);
   }
 
   @override

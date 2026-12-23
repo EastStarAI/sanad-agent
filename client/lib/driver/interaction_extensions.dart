@@ -405,6 +405,23 @@ void registerEnterTextExtension() {
   });
 }
 
+/// Resolves the [ScrollableState] owned by [target], falling back to the
+/// nearest enclosing scrollable when [target] is a descendant inside a list.
+ScrollableState? resolveScrollableForTarget(Element target) {
+  ScrollableState? found;
+  void visit(Element element) {
+    if (found != null) return;
+    if (element is StatefulElement && element.state is ScrollableState) {
+      found = element.state as ScrollableState;
+      return;
+    }
+    element.visitChildren(visit);
+  }
+
+  visit(target);
+  return found ?? Scrollable.maybeOf(target);
+}
+
 /// Registers the scroll extension.
 void registerScrollExtension() {
   developer.registerExtension('ext.sanad_client.scroll', (
@@ -439,15 +456,6 @@ void registerScrollExtension() {
         element.visitChildren(findElement);
       }
 
-      void findScrollable(Element element) {
-        if (scrollableState != null) return;
-        if (element is StatefulElement && element.state is ScrollableState) {
-          scrollableState = element.state as ScrollableState;
-          return;
-        }
-        element.visitChildren(findScrollable);
-      }
-
       if (targetKey != null) {
         findElement(root);
         if (matchedElement == null) {
@@ -456,12 +464,9 @@ void registerScrollExtension() {
             _absentTargetError('Scrollable target key not found: $targetKey'),
           );
         }
-        scrollableState = Scrollable.maybeOf(matchedElement!);
-        if (scrollableState == null) {
-          findScrollable(matchedElement!);
-        }
+        scrollableState = resolveScrollableForTarget(matchedElement!);
       } else {
-        findScrollable(root);
+        scrollableState = resolveScrollableForTarget(root);
       }
 
       if (scrollableState == null) {
@@ -474,7 +479,7 @@ void registerScrollExtension() {
         );
       }
 
-      final position = scrollableState!.position;
+      final position = scrollableState.position;
       double targetOffset = position.pixels;
 
       if (to == 'top') {
@@ -495,9 +500,9 @@ void registerScrollExtension() {
       if (emitsUserIntent) {
         UserScrollNotification(
           metrics: position,
-          context: scrollableState!.context,
+          context: scrollableState.context,
           direction: targetOffset < position.pixels ? ScrollDirection.forward : ScrollDirection.reverse,
-        ).dispatch(scrollableState!.context);
+        ).dispatch(scrollableState.context);
       }
       await position.animateTo(
         targetOffset,
@@ -507,8 +512,8 @@ void registerScrollExtension() {
       if (emitsUserIntent) {
         ScrollEndNotification(
           metrics: position,
-          context: scrollableState!.context,
-        ).dispatch(scrollableState!.context);
+          context: scrollableState.context,
+        ).dispatch(scrollableState.context);
       }
 
       return developer.ServiceExtensionResponse.result(

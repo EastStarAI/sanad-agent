@@ -189,6 +189,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     }
     if (!mounted) return;
     _startMobilePush();
+    unawaited(_promptMobilePermissionIfEligible(settings));
   }
 
   /// Starts the pipeline and publishes the permission it is allowed to read.
@@ -302,6 +303,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       appInForeground: presence.windowVisible,
     );
     unawaited(transport.reportVisibleSession(sessionId));
+    unawaited(_mobilePushService?.removeDeliveredAsksForVisibleConversation());
   }
 
   bool _isAuthPending() {
@@ -353,7 +355,30 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     if (state == AppLifecycleState.resumed) {
       // An OS revocation must reach the display pipeline and Settings without an
       // app restart.
-      unawaited(context.read<NotificationSettingsCubit>().refreshPermission());
+      unawaited(_onAppResumed(context.read<NotificationSettingsCubit>()));
+    }
+  }
+
+  Future<void> _onAppResumed(NotificationSettingsCubit settings) async {
+    await settings.refreshPermission();
+    if (!mounted) return;
+    await _promptMobilePermissionIfEligible(settings, isForeground: true);
+    // A conversation already open when the app resumes is visible again.
+    await _mobilePushService?.removeDeliveredAsksForVisibleConversation();
+  }
+
+  Future<void> _promptMobilePermissionIfEligible(
+    NotificationSettingsCubit settings, {
+    bool? isForeground,
+  }) async {
+    try {
+      await settings.ensureMobilePermissionPrompted(
+        isAuthenticated: _authenticated,
+        isForeground: isForeground ?? _presence.presence.windowVisible,
+      );
+    } catch (error, stack) {
+      // Asking must never disturb start, sign-in, or resume.
+      _logger.warning('automatic notification permission prompt failed', error, stack);
     }
   }
 
@@ -453,6 +478,9 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       if (_authenticated) return;
       _authenticated = true;
       unawaited(_webPush?.synchronize());
+      if (_adapter.isSupported) {
+        unawaited(_promptMobilePermissionIfEligible(context.read<NotificationSettingsCubit>()));
+      }
       return;
     }
     if (!_authenticated) return;
@@ -534,8 +562,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
 
   NotificationCopy _resolveCopy(NotificationKind kind) => _copy.copyFor(kind);
 
-  Map<NotificationActionIntent, String> _resolveApprovalLabels() =>
-      _copy.approvalActionLabels;
+  Map<NotificationActionIntent, String> _resolveApprovalLabels() => _copy.approvalActionLabels;
 
   Map<NotificationKind, String> _resolveKindLabels() => _copy.kindLabels;
 
@@ -579,17 +606,15 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       agent,
       request,
       allow: allow,
-      scope: allow
-          ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once')
-          : request.scope,
+      scope: allow ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once') : request.scope,
     );
   }
 
   @override
   Widget build(BuildContext context) => NotificationWindowPresenceReporter(
-        lifecycleManager: AppPlatform.isDesktop ? getIt<DesktopLifecycleManager>() : null,
-        child: widget.child,
-      );
+    lifecycleManager: AppPlatform.isDesktop ? getIt<DesktopLifecycleManager>() : null,
+    child: widget.child,
+  );
 }
 
 class _PendingOpen {

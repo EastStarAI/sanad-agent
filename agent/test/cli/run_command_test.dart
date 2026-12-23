@@ -14,6 +14,7 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:test/test.dart';
 import '../support/isolated_sanad_test_home.dart';
@@ -1956,6 +1957,65 @@ void main() {
     );
 
     test(
+      'a turn_not_admitted refusal exits 1 and records a failed result file',
+      () async {
+        final outDir = Directory.systemTemp.createTempSync(
+          'sanad-run-not-admitted-',
+        );
+        addTearDown(() {
+          if (outDir.existsSync()) outDir.deleteSync(recursive: true);
+        });
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+
+        final runFuture = _runTargeted(runner, [
+          'run',
+          '--timeout',
+          '300',
+          '--out-dir',
+          outDir.path,
+          'Never admitted turn',
+        ]);
+        final sentBefore = mockSocket.sentMessages.length;
+        await mockSocket.waitForSentMessages(sentBefore + 1);
+        final sentEnvelope =
+            jsonDecode(mockSocket.sentMessages.last) as Map<String, dynamic>;
+        final sessionId = sentEnvelope['payload']['session_id'] as String;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'final_answer',
+              'session_id': sessionId,
+              'payload': {
+                'content': 'Error: The command could not be processed.',
+                'status': 'done',
+                'error_code': 'turn_not_admitted',
+              },
+            },
+          }),
+        );
+
+        expect(await runFuture.timeout(const Duration(seconds: 5)), 1);
+        final result =
+            jsonDecode(File('${outDir.path}/result.json').readAsStringSync())
+                as Map<String, dynamic>;
+        expect(result['status'], 'failed');
+        expect(result['exit_code'], 1);
+        expect(
+          result['cause'],
+          'turn_not_admitted',
+          reason: 'the supervisor branches on this machine-readable reason',
+        );
+      },
+    );
+
+    test(
       'exits 1 at once on a failed_turn with one bounded provider-primary '
       'reason line',
       () async {
@@ -2486,6 +2546,11 @@ void main() {
           expect(exitCode, 0);
           expect(attachedFactoryCalled, isFalse);
           expect(standaloneClient.request?.message, 'answer locally');
+          expect(
+            standaloneClient.request?.metadata[runCommandTurnMetadataKey],
+            isTrue,
+            reason: 'the daemon seeds a new run conversation silent',
+          );
           expect(standaloneClient.disposed, isTrue);
           expect(out.toString(), contains('standalone response'));
           expect(err.toString(), isEmpty);

@@ -72,7 +72,8 @@ loss weigh more), roles needed, and tests. Compare with the anchor tasks first.
 - **Where the values go.** In `tracker` mode the card's `Size` and `Points` fields carry the size
   and weight, `Component` and `Platform` are set too (Platform only when the work is
   platform-specific, otherwise stated as none), and the expected time and rationale go in the
-  card details. Every new card gets those four fields whoever creates it; Decision cards are
+  card details. A card that changes the skills or the tools of the workflow itself takes the
+  workflow component. Every new card gets those four fields whoever creates it; Decision cards are
   exempt. In `local` mode they are
   the task file's frontmatter fields (`size`, `weight`, `estimate_time`, `estimate_lines`,
   `estimate_rationale`), as the mapping above says.
@@ -123,7 +124,7 @@ sub-agents need to start.
 - **Impact** — design, user experience, performance, security, developer and agent experience; say
   "none" where it does not apply.
 - **Roles involved** — the roles the work needs; extend them during the work if it grows.
-- **Owner Review** — flag a card whose result the owner must review before it closes.
+- **Owner Review** — flag a card the owner created, or whose result the owner can see or try; `sanad-orchestrator` §2 owns the rule and its closing effect.
 - **Links** — issue URL, task file, branch, pull request; add each as it exists.
 - **Screenshot** — a card that affects the UI gets a screenshot attached before `Owner Review`.
 

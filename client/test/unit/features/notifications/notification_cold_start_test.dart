@@ -38,8 +38,7 @@ class _LaunchAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {
     calls.add('initialize');
@@ -47,12 +46,10 @@ class _LaunchAdapter implements NotificationPlatformAdapter {
   }
 
   @override
-  Future<NotificationPermissionStatus> checkPermission() async =>
-      NotificationPermissionStatus.granted;
+  Future<NotificationPermissionStatus> checkPermission() async => NotificationPermissionStatus.granted;
 
   @override
-  Future<NotificationPermissionStatus> requestPermission() async =>
-      NotificationPermissionStatus.granted;
+  Future<NotificationPermissionStatus> requestPermission() async => NotificationPermissionStatus.granted;
 
   @override
   Future<NotificationPlatformResponse?> readLaunchResponse() async {
@@ -65,8 +62,7 @@ class _LaunchAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async => shown.add(request);
 
   @override
-  Future<bool> cancel(int notificationId) async => true;
-
+  Future<bool> cancel(int notificationId, {String? tag}) async => true;
 
   @override
   Future<bool> openSystemSettings() async => false;
@@ -115,11 +111,11 @@ class _Recorder {
   final List<NotificationPayload> opened = <NotificationPayload>[];
 
   NotificationActionRouter get router => NotificationActionRouter(
-        readPendingAsk: (String sessionId) => pending?.sessionId == sessionId ? pending : null,
-        openSession: (payload) async => opened.add(payload),
-        respondToAsk: (request, intent, payload) async => responses.add(intent),
-        clock: () => DateTime.utc(2026, 1, 1, 12),
-      );
+    readPendingAsk: (String sessionId) => pending?.sessionId == sessionId ? pending : null,
+    openSession: (payload) async => opened.add(payload),
+    respondToAsk: (request, intent, payload) async => responses.add(intent),
+    clock: () => DateTime.utc(2026, 1, 1, 12),
+  );
 }
 
 NotificationService _service(_LaunchAdapter adapter, _Recorder recorder) {
@@ -159,8 +155,7 @@ void main() {
       expect(service.presentedCount, 0);
     });
 
-    test('a click that started the process does not navigate without replayed state',
-        () async {
+    test('a click that started the process does not navigate without replayed state', () async {
       final adapter = _LaunchAdapter(
         launch: _launchResponse(actionId: NotificationAction.openId),
       );
@@ -213,8 +208,7 @@ void main() {
       expect(recorder.responses, isEmpty);
     });
 
-    test('a live interaction still routes normally after a dropped launch interaction',
-        () async {
+    test('a live interaction still routes normally after a dropped launch interaction', () async {
       final adapter = _LaunchAdapter(launch: _launchResponse());
       final recorder = _Recorder();
       final service = _service(adapter, recorder);

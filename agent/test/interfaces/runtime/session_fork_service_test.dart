@@ -20,6 +20,7 @@ import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/runtime/session_fork_service.dart';
 import 'package:test/test.dart';
 
@@ -138,6 +139,39 @@ void main() {
     );
     expect(childTool.toolCallId, childAsk.toolCalls!.single.id);
     expect(childTool.toolCallId, isNot('call-1'));
+  });
+
+  test('the fork child takes the conversation notification switch', () {
+    final parentId = seedThreeTurns();
+
+    final first = fork.fork(
+      sourceSessionId: parentId,
+      requestId: 'fork-notify-1',
+      targetMessageId: 'm-a2',
+      targetTurnId: 'turn-2',
+    );
+    expect(
+      sessions.getSessionMetadata(first.child!.sessionId),
+      isNull,
+      reason: 'a conversation that never chose stays absent, which is on',
+    );
+
+    sessions.saveSessionMetadata(parentId, const {
+      notificationsEnabledMetadataKey: false,
+    });
+    final second = fork.fork(
+      sourceSessionId: parentId,
+      requestId: 'fork-notify-2',
+      targetMessageId: 'm-a2',
+      targetTurnId: 'turn-2',
+    );
+
+    expect(second.outcome, SessionForkOutcome.accepted);
+    expect(
+      sessions.getSessionMetadata(second.child!.sessionId)?[
+          notificationsEnabledMetadataKey],
+      isFalse,
+    );
   });
 
   test(
