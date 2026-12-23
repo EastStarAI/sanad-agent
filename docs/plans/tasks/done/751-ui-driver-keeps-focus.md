@@ -56,9 +56,13 @@ background driver run gives the front back to the application that had it.
   only.
 
 ### G2 — Driver keeps drawing while covered
-- [x] Install a driver-only binding in `client/lib/driver_main.dart` whose
-  `framesEnabled` stays true while the reported lifecycle is unchanged.
-- [x] Extend the client driver test that guards `driver_main.dart` wiring.
+- [x] Keep the driver drawing while covered with exactly one binding (round 2:
+  the first attempt created a second binding and the driver died before any
+  extension registered): `enableFlutterDriverExtension` owns the binding and
+  `DriverHiddenFrameKeeper` pumps a forced frame on a 250 ms timer while the
+  reported lifecycle is `hidden`, so the app still observes the real state.
+- [x] Extend the client driver tests that guard `driver_main.dart` wiring, and
+  run the real start sequence in debug with assertions on.
 
 ### G3 — Background driver run restores the front once
 - [x] Add AppKit-pid helpers (read frontmost, activate one pid) to
@@ -97,9 +101,10 @@ background driver run gives the front back to the application that had it.
 ## Acceptance Criteria
 
 - [x] A `sanad-dev ui tap` without `--activate` runs no activation command.
-- [x] The driver build keeps scheduling frames after macOS reports `hidden`,
+- [x] The driver build keeps pumping frames after macOS reports `hidden`,
   while `WidgetsBinding.instance.lifecycleState` still reports `hidden`, so
-  presence and notification behavior see the real state.
+  presence and notification behavior see the real state (round 2: the start
+  sequence installs exactly one binding).
 - [x] `sanad-dev run --background --driver` activates the previous frontmost
   app at most once, and only when the Client is frontmost.
 - [x] A hot restart of a driver Client issues no window show/focus on macOS.
@@ -120,6 +125,17 @@ background driver run gives the front back to the application that had it.
   `fvm flutter analyze` in `client/`: no issues (13.1 s).
 - `ruby scripts/ci/check_plan_numbers.rb`: exit 0;
   `ruby scripts/ci/check_done_gates.rb main`: exit 0.
+- Round 2 red: `sanad-dev test -- test/unit/driver/driver_start_sequence_test.dart`
+  failed with `Binding is already initialized to DriverWidgetsBinding`
+  (`foundation/binding.dart:165`).
+- Round 2 green: the driver start sequence and hidden-frame keeper tests plus
+  `flutter_driver_cli_test.dart` and the driver-only guard: 129 passed
+  (duration 50808 ms, wait 21830 ms); `fvm flutter analyze` in `client/`: no
+  issues (8.0 s).
+- Round 2 live (background driver, throwaway Home, cloud off): managed start;
+  `snapshot --compact` returned the tree; `tap --key provider_setup_gate_close`
+  succeeded without `--activate` (462 ms); `restart client` then snapshot
+  returned generation 4; `stop` reported stopped.
 
 ## Definition of Done
 

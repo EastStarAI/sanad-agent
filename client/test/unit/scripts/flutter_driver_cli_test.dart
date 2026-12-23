@@ -3480,23 +3480,19 @@ void main() {
       },
     );
 
-    test('driver_main keeps scheduling frames while the window is hidden', () {
+    test('driver_main installs one binding and keeps frames while hidden', () {
       final driverSource = File('lib/driver_main.dart').readAsStringSync();
-      final bindingIndex = driverSource.indexOf('DriverWidgetsBinding()');
-      expect(bindingIndex, isNonNegative);
+      expect(driverSource, contains('enableTextEntryEmulation: false'));
+      // flutter_driver creates the binding itself; a second one asserts and
+      // kills the driver before any extension is registered.
+      expect(driverSource, isNot(contains('WidgetsFlutterBinding')));
       expect(
-        bindingIndex,
+        driverSource.indexOf('startDriverBinding();'),
         lessThan(driverSource.indexOf('app.main()')),
-        reason: 'the driver binding must own the binding before the app starts',
       );
       expect(
-        driverSource,
-        contains('class DriverWidgetsBinding extends WidgetsFlutterBinding'),
-      );
-      expect(
-        driverSource,
-        contains('bool get framesEnabled => true'),
-        reason: 'a hidden window must not disable frame scheduling',
+        driverSource.indexOf('DriverHiddenFrameKeeper(WidgetsBinding.instance)'),
+        greaterThan(driverSource.indexOf('enableFlutterDriverExtension(')),
       );
     });
 

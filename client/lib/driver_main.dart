@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:sanad_client/main.dart' as app;
 
 import 'dart:developer' as developer;
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:sanad_client/core/di/injection.dart';
@@ -53,27 +54,80 @@ void registerAuthUrlExtension() {
   });
 }
 
-/// Keeps the driver scheduling frames while macOS reports its window hidden.
+/// Keeps the driver drawing and answering while macOS reports its window
+/// hidden.
 ///
 /// A covered window, another Space, or another app in front makes the engine
 /// send [AppLifecycleState.hidden], and [SchedulerBinding] then disables frame
-/// scheduling. A disabled scheduler never completes
-/// [SchedulerBinding.endOfFrame], which hangs every UI action that settles a
-/// frame. The application still observes the real lifecycle state, so presence
-/// and notification behavior stay exactly what the system reports; only frame
-/// scheduling ignores it.
-class DriverWidgetsBinding extends WidgetsFlutterBinding {
+/// scheduling. The application still observes that real state (presence and
+/// notifications depend on it), but pending work stops:
+/// [SchedulerBinding.endOfFrame] never completes and a UI action hangs. While
+/// hidden, this observer pumps a forced frame on a short timer; once the app is
+/// visible the scheduler owns frames again and the timer stops.
+class DriverHiddenFrameKeeper with WidgetsBindingObserver {
+  DriverHiddenFrameKeeper(
+    this._binding, {
+    this.interval = defaultInterval,
+    void Function()? scheduleForcedFrame,
+  }) : _scheduleForcedFrame = scheduleForcedFrame ?? (() => _binding.scheduleForcedFrame()) {
+    _binding.addObserver(this);
+    _sync(_binding.lifecycleState);
+  }
+
+  /// Forced-frame cadence while hidden: enough for a driver action's
+  /// verification window, far below continuous animation.
+  static const Duration defaultInterval = Duration(milliseconds: 250);
+
+  final WidgetsBinding _binding;
+  final Duration interval;
+  final void Function() _scheduleForcedFrame;
+  Timer? _timer;
+
   @override
-  bool get framesEnabled => true;
+  void didChangeAppLifecycleState(AppLifecycleState state) => _sync(state);
+
+  void _sync(AppLifecycleState? state) {
+    final hidden =
+        state == AppLifecycleState.hidden || state == AppLifecycleState.paused || state == AppLifecycleState.detached;
+    if (!hidden) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    _timer ??= Timer.periodic(interval, (_) {
+      if (_binding.framesEnabled) {
+        _timer?.cancel();
+        _timer = null;
+        return;
+      }
+      _scheduleForcedFrame();
+    });
+  }
+
+  /// Stops pumping and observing. The app-scoped keeper lives until exit.
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+    _binding.removeObserver(this);
+  }
+}
+
+/// Installs the driver build's single binding, the Flutter Driver extension,
+/// and the hidden-window frame keeper.
+///
+/// [enableFlutterDriverExtension] creates the binding itself, so this is the
+/// first binding call in the process; anything creating a binding before it
+/// would leave the driver dead with "Binding is already initialized".
+WidgetsBinding startDriverBinding() {
+  enableFlutterDriverExtension(enableTextEntryEmulation: false);
+  DriverHiddenFrameKeeper(WidgetsBinding.instance);
+  return WidgetsBinding.instance;
 }
 
 void main() {
-  DriverWidgetsBinding();
+  startDriverBinding();
   // A hot restart re-runs startup; the driver must never raise the window.
   WindowManagerService.activateWindowAtStartup = false;
-
-  // Enable integration testing with the Flutter Driver extension.
-  enableFlutterDriverExtension(enableTextEntryEmulation: false);
 
   // Install the dictation capture seam before the app builds its providers: a
   // cubit captures its capture instance, so a later swap could never reach it.
