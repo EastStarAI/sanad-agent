@@ -48,6 +48,7 @@ import 'package:sanad_agent/evolution/db/session_history_revision_repository.dar
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/request_dump_retention.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
@@ -178,6 +179,15 @@ void setupDI() {
     () => PersistedRuntimeStateRepository.fromState(
       getIt<AgentStateDatabase>(),
       attachmentStore: getIt<AttachmentStore>(),
+    ),
+  );
+  // One background task owner per daemon. It holds the session in the
+  // orchestrator's existing busy projection while a moved tool runs, so a
+  // queued send, the snapshot and Stop all see the same state.
+  getIt.registerLazySingleton<ToolBackgroundRegistry>(
+    () => ToolBackgroundRegistry(
+      repository: getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      busySessions: getIt<SessionRunOrchestrator>().busySessions,
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(

@@ -66,10 +66,10 @@ Each gate is one commit. Write the named tests first and confirm they fail for
 the expected reason before implementing.
 
 ### G1 - Table, repository, schema snapshot
-- [ ] **Red:** repository round-trip, unique task id, status transitions, and the schema snapshot test extended on purpose.
-- [ ] **Implement:** the table in `runtime_work_schema.dart`, the repository, its registration.
-- [ ] **Green:** the new repository test and `agent/test/evolution/agent_state_schema_snapshot_test.dart`.
-- [ ] **Commit:** `feat(252ab): add the background tool task record`.
+- [x] **Red:** repository round-trip, unique task id, status transitions, and the schema snapshot test extended on purpose.
+- [x] **Implement:** the table in `runtime_work_schema.dart`, the repository, its registration.
+- [x] **Green:** the new repository test and `agent/test/evolution/agent_state_schema_snapshot_test.dart`.
+- [x] **Commit:** `feat(252ab): add the background tool task record`.
 
 ### G2 - Registry and task scope
 - [ ] **Red:** a task can be registered, moved, completed and cancelled; its scope cancel runs the registered cleanup; releasing the handle skips it; the session busy set contains the task while it runs.

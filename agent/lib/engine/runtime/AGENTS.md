@@ -21,6 +21,10 @@ This contract applies to `agent/lib/engine/runtime/`.
 - Preserve typed `isError` classification across completion events, checkpoint output records, and history metadata. Do not parse typed output strings or use implicit `toString()` to infer status; only explicitly normalized legacy recovery records may use their persisted error metadata.
 - Stop-class terminals (`cancelled`/`interrupted`, every tool) project one JSON result envelope `{isError, output, duration_ms, terminal_reason}` from `ToolTerminalRecord.resultContent` with `cancelled_by_user` or `agent_interrupted` and `duration_ms` derived from durable `started_at`; every Stop-class write site (checkpoint output, history/live/recovery messages, late-result isolation) reads that one serializer, `fromCheckpointOutput` restores `output` only for Stop-class statuses, and every other status keeps its plain `message`.
 
+## Background Tools
+- `ToolBackgroundRegistry` is the daemon-wide owner of live background tool tasks, per session. Each moved call's still-running future, its own `RunCancellationScope` (the execution backend registers its process cleanup there), and its hold on the session's one busy projection belong to it. Stop cancels the run scope and therefore leaves tasks running; only the task's own scope (the tool-row x or the panel's stop icon) cancels one.
+- `BackgroundToolTask` is the in-memory task; its durable row in `background_tool_tasks` is written at the move and updated on terminal outcome by the registry through `BackgroundToolTaskRepository`. A call that stays in the foreground writes no record and releases its hold. The first entry the model reads is the task's partial output followed by the move notice naming its task id.
+
 ## Continuation Checkpoints
 - `ContinuationCheckpointCoordinator` owns checkpoint schema and read/write orchestration for the active work item.
 - Receive history/current-turn values through an immutable context and return restored values; do not own them.

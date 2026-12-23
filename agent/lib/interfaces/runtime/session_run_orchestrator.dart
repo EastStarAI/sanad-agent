@@ -352,6 +352,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         persistedState?.findActiveWorkItem(sessionId) != null;
   }
 
+  /// The one busy projection. Background tasks hold their session here while
+  /// they run, so no second busy flag exists.
+  Set<String> get busySessions => _busySessions;
+
   /// Whether deferred database maintenance must pause before its next batch.
   /// This projection is checked only after durable startup restoration.
   bool get hasMaintenanceBlockingActivity =>
