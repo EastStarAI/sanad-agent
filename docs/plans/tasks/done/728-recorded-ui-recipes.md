@@ -46,20 +46,28 @@ Make live UI verification fast and resilient by adding recorded JSON recipes wit
 - [x] Local commits only, no push, no attribution lines.
 
 ## Acceptance Criteria
-- [ ] Given a batch step with `"optional": true` whose target is absent, when `runBatch` runs, then the step reports `success: true`, `skipped: true`, and subsequent steps still execute.
-- [ ] Given a target wrapped in a gesture detector with `HitTestBehavior.opaque`, when `describeObstruction` runs, then it returns `null`; given a real overlay or route above the target, it returns `obscured: true` naming the covering element or page.
-- [ ] Given a `TextFormField` or `TextField` backed by a controller, when `enter_text` runs, then controller text is verified without echoing the entered value.
-- [ ] Given a batch step that changes the page followed by another step, when `runBatch` runs, then it settles the tree before running the next step.
-- [ ] Given a recipe containing `{{placeholders}}`, when `batch --file ... --var name=value` runs, then values are substituted safely before parsing, and missing values fail before connecting.
-- [ ] Every fixed key in `client/test/interactive/recipes/*.json` is verified present in `client/lib/` by a unit test.
+- [x] Given a batch step with `"optional": true` whose target is absent, when `runBatch` runs, then the step reports `success: true`, `skipped: true`, and subsequent steps still execute.
+- [x] Given a target wrapped in a gesture detector with `HitTestBehavior.opaque`, when `describeObstruction` runs, then it returns `null`; given a real overlay or route above the target, it returns `obscured: true` naming the covering element or page.
+- [x] Given a `TextFormField` or `TextField` backed by a controller, when `enter_text` runs, then controller text is verified without echoing the entered value.
+- [x] Given a batch step that changes the page followed by another step, when `runBatch` runs, then it settles the tree before running the next step.
+- [x] Given a recipe containing `{{placeholders}}`, when `batch --file ... --var name=value` runs, then values are substituted safely before parsing, and missing values fail before connecting.
+- [x] Every fixed key in `client/test/interactive/recipes/*.json` is verified present in `client/lib/` by a unit test.
 
 ## Definition of Done
-- [ ] All gates G0–G4 checked and verified.
-- [ ] Updated docs (`scripts/flutter_driver_cli/AGENTS.md` if contract changed) and regenerated bundled skills committed.
+- [x] All gates G0–G4 checked and verified.
+- [x] Updated docs (`scripts/flutter_driver_cli/AGENTS.md` if contract changed) and regenerated bundled skills committed.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 9.0 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 12.5 | 0.0 | - | route terminal-only |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 19.6 | 2.7 | provider limit or slowness, seat wait, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1m; seat wait 1.4m; unclassified 0.3m |
+| writer | gemini-helium-high (terminal) | 29.9 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-316-ui-recipes] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 19.9 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-316-ui-recipes] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.0 | 26.3 | rework round, unclassified | route terminal-only; rework round 22.7m; unclassified 3.6m |
+| reviewer r3 [review-316-ui-recipes] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.7 | 35.9 | rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only |
+| reviewer r1 [review-316-visible-icon] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 11.7 | 2.7 | provider limit or slowness, seat wait, unclassified | cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.5m; seat wait 2.1m; unclassified 0.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 184m wall; lines 260 vs 2393; weight 3 vs -; review rounds 4
