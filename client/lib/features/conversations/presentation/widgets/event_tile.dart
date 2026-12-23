@@ -575,43 +575,66 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
               _buildStatusIndicator(context),
               const SizedBox(width: 8),
               Flexible(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: ToolPresentationHelper.buildTitleWidget(
-                        context: context,
-                        event: widget.event,
-                        titleColor: _getTitleColor(context),
-                        textDirection: textDirection,
-                        isArabic: isArabic,
-                      ),
-                    ),
-                    if (canExpand) ...[
-                      const SizedBox(width: 4),
-                      RotationTransition(
-                        turns: _expansionAnimation.drive(
-                          Tween<double>(begin: 0.0, end: 0.25),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    const double narrowHeaderWidth = 600.0;
+                    final titleGroup = Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: ToolPresentationHelper.buildTitleWidget(
+                            context: context,
+                            event: widget.event,
+                            titleColor: _getTitleColor(context),
+                            textDirection: textDirection,
+                            isArabic: isArabic,
+                          ),
                         ),
-                        child: Icon(
-                          Icons.chevron_right,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          size: 20,
-                        ),
-                      ),
-                    ],
-                    _buildToolHeaderTimer(context),
-                    BackgroundToolBadge(event: widget.event),
-                    BackgroundToolControls(event: widget.event),
-                    if (isError) ...[
-                      const SizedBox(width: 6),
-                      Icon(
-                        Icons.error_outline_rounded,
-                        size: 14,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ],
-                  ],
+                        if (canExpand) ...[
+                          const SizedBox(width: 4),
+                          RotationTransition(
+                            turns: _expansionAnimation.drive(
+                              Tween<double>(begin: 0.0, end: 0.25),
+                            ),
+                            child: Icon(
+                              Icons.chevron_right,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              size: 20,
+                            ),
+                          ),
+                        ],
+                        _buildToolHeaderTimer(context),
+                        if (isError) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.error_outline_rounded,
+                            size: 14,
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ],
+                      ],
+                    );
+                    final badge = BackgroundToolBadge(event: widget.event);
+                    final controls = BackgroundToolControls(event: widget.event);
+                    if (constraints.maxWidth < narrowHeaderWidth) {
+                      // Wraps background badge and controls onto the next line
+                      // on narrow rows so the open and cancel icons stay inside
+                      // the viewport and tappable instead of overflowing right.
+                      return Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        runSpacing: 2,
+                        children: [titleGroup, badge, controls],
+                      );
+                    }
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(child: titleGroup),
+                        badge,
+                        controls,
+                      ],
+                    );
+                  },
                 ),
               ),
             ],
