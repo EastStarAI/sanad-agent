@@ -45,6 +45,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
     CanonicalEventTypes.removeWorkspace,
     CanonicalEventTypes.relocateWorkspace,
     CanonicalEventTypes.browseWorkspaceTree,
+    CanonicalEventTypes.readWorkspaceFile,
     CanonicalEventTypes.createFolder,
     CanonicalEventTypes.renameFolder,
     CanonicalEventTypes.deleteFolder,

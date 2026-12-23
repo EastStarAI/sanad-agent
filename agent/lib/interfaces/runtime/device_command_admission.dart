@@ -186,6 +186,10 @@ class DeviceCommandAdmission {
   static bool isDeviceControlCommand(String? command) =>
       command != null && DeviceControlCommands.all.contains(command);
 
+  /// The device ids this daemon admits: the registered device plus every
+  /// additional identity (for example the local hardware id).
+  Set<String> get acceptedDeviceIds => _acceptedDeviceIds();
+
   static int? _readTimeoutSeconds(Object? raw) {
     if (raw == null) return null;
     if (raw is int) return raw;

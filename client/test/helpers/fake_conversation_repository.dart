@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
@@ -124,6 +125,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final List<String> removedWorkspaceIds = [];
   final List<Map<String, String?>> slashCommandSearchRequests = [];
   final List<Map<String, String?>> browseWorkspaceTreeRequests = [];
+  final List<Map<String, String?>> workspaceFileReadRequests = [];
+  WorkspaceFileContent? workspaceFileReadResult;
   final List<Map<String, String>> folderMutations = [];
   final List<Map<String, String?>> permissionResponses = [];
   final List<Map<String, String>> relocateRequests = [];
@@ -800,6 +803,28 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
           entries: [],
           truncated: false,
         );
+  }
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    DeviceConfig agent,
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) async {
+    workspaceFileReadRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'workspace_id': workspaceId,
+      'path': path,
+      'offset': '$offset',
+      'limit': limit?.toString(),
+      'expected_revision': expectedRevision,
+    });
+    return workspaceFileReadResult ?? WorkspaceFileContent.unsupported(path);
   }
 
   @override

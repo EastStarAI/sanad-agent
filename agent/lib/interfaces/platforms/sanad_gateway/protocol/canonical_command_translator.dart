@@ -132,6 +132,9 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.deviceRuntimeRestart,
     CanonicalEventTypes.deviceCliExecute,
     CanonicalEventTypes.deviceCliCancel,
+    // The read is bound to the device and session of the authenticated
+    // transport; the reader re-checks both against daemon-owned state.
+    CanonicalEventTypes.readWorkspaceFile,
   };
 
   /// Translates a gateway command envelope into the canonical event to

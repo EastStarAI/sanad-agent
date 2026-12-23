@@ -17,12 +17,18 @@ gateway command that carries it is owned by task 727.
 ## Caller authority
 
 A read is authorized from the transport identity only - the stamped
-`CommandAuthority`, the device bound to the connection and the session named by
-the envelope:
+`CommandAuthority`, the envelope's device id and the session named by the
+envelope:
 
-1. the authority must be `owner`; an unverified transport is refused;
-2. the caller device must be present and belong to the daemon's accepted device
-   ids, otherwise the read is refused as absent or wrong-device;
+1. the authority must be `owner`; an unverified transport is refused; a missing
+   `request_id` is refused so the reply stays correlated; a managed or remote
+   (cloud) caller must also pass the cloud admission the other workspace
+   commands use (device, correlated request id), then the same checks below;
+   the signed-in owner's phone Client can already run a turn on the session,
+   so this opens no new authority;
+2. the envelope's device id must be present and belong to the daemon's accepted
+   device ids (the device is not bound to the connection, so any admitted id of
+   this daemon passes), otherwise the read is refused as absent or wrong-device;
 3. the caller session must exist and be bound to a registered workspace id -
    the same id the request names. An execution-root identity (`exec_root:<path>`)
    is refused as ambiguous because it is a path identity, not a registered
@@ -86,6 +92,7 @@ expose a code only; the transport owns any user-facing wording.
 | Page output | 50000 characters | `WorkspaceFileContentPolicy.maxOutputChars` |
 | Deadline | 10 s per read (constructor default) | `WorkspaceFileContentReader.deadline` |
 | Concurrency | 4 reads (constructor default) | `WorkspaceFileContentReader.maxConcurrentReads` |
+| Wire reply text | 128 KiB of JSON-encoded UTF-8, trailing lines trimmed | `WorkspaceCommandHandler.maxWireContentBytes` |
 
 ## Paging and revision
 
@@ -127,7 +134,8 @@ so multiline state crosses page boundaries. The admitted input stays capped at
 
 ## Remaining risk
 
-The reader serves the owner on his own Agent. Its protection is static
+The reader serves the owner on his own Agent, locally or from his signed-in
+cloud Client. Its protection is static
 confinement - workspace-relative path, no symlink or reparse component, special
 files and protected Agent roots refused, canonical containment - plus one
 best-effort change check before a page is returned. There is no
