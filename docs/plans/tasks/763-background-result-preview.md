@@ -1,0 +1,128 @@
+---
+title: "763: the sidebar follows a background result in a closed conversation"
+status: "in_progress"
+current_gate: "G1"
+remaining_estimate: "100%"
+priority: "normal"
+parent_plan: "../252-background-tools.md"
+base_branch: "plan/252-background-tools"
+merge_into: "plan/252-background-tools"
+size: S
+weight: 2
+estimate_time: "45m"
+estimate_lines: 60
+estimate_rationale: "S by files (one Cubit branch plus one test); weight 2 because the event routing must not disturb the open conversation or the zero-fetch boundary."
+---
+
+# 763 - The sidebar follows a background result in a closed conversation
+
+## Goal
+
+A background tool that finishes while its conversation is not open updates that
+conversation's sidebar row immediately: its displayed recency and its place in
+the section, without a later refresh and without a new event, request, or state.
+
+## Discovery evidence (G0)
+
+- The Agent already publishes the second entry live, but only as
+  `background_result`: `BackgroundResultDeliveryService._publishEntry` calls
+  `secondEntryEvent` and `publishFamilyEvent`, and the family channel is the
+  same canonical channel a conversation's other events use
+  (`agent/lib/interfaces/runtime/background_result_delivery.dart`,
+  `agent/lib/core/di.dart`).
+- The Agent sends **no** `session_updated` after it writes the second entry.
+  `session_updated` has only three producers: the title refresher
+  (`agent/lib/interfaces/runtime/session_title_refresher.dart`) and the
+  session query handler's command projections
+  (`agent/lib/interfaces/platforms/sanad_gateway/handlers/session_query_handler.dart`),
+  none of which the background delivery calls. The wake turn of an idle session
+  (`SessionBackgroundWake.startBackgroundWake`) commits no user root either, so
+  it produces no canonical `user_message` acceptance.
+- Therefore the Client misses it: `background_result` is listed in
+  `_streamingEvents` and dropped by the open-conversation gate
+  (`client/lib/features/conversations/data/transport/conversation_event_handler.dart`),
+  which is correct for the open timeline, and `SessionCubit` refreshes the
+  sidebar only for `user_message` (`session_cubit.dart`).
+- The one existing live path that keeps a **closed** conversation current is
+  the canonical acceptance bump:
+  `ConversationCacheRepository.applyUserMessageAccepted` ->
+  `SessionSectionCache.applyUserMessageAccepted` updates `lastMessageAt` /
+  `updatedAt` and re-sorts the section (the row's recency text and its place).
+  A session absent from the loaded page is additionally revalidated, but only
+  for a live `user_message` (plan `session-list-resumed-session`).
+
+## Locked decisions and scope
+
+- **No defect on the Agent side; fix is Client-only.** The missing piece is the
+  Client's sidebar routing of the already-published `background_result`.
+- **Reuse the existing acceptance bump.** `SessionCubit` routes
+  `background_result` through the same `applyUserMessageAccepted` call that a
+  new entry of a closed conversation already uses, with the event timestamp and
+  without the live-user-message revalidation (`liveUserMessage: false`): no new
+  event, no new request, no new state.
+- **The open conversation is unchanged.** `ConversationEventHandler` keeps its
+  open-conversation gate, so the timeline still receives exactly one row from
+  the live event and no duplicate row is introduced.
+- **Out of scope:** extending the resumed-session revalidation trigger to
+  background results (that would add a request), Agent emission of
+  `session_updated` for background entries, and any UI redesign.
+
+## Gates
+
+### G0 - Discovery
+- [x] Confirm the Agent publishes no `session_updated` after the second entry
+      and that `background_result` is the only live copy.
+- [x] Identify the Client's existing closed-conversation path (acceptance bump)
+      and the open-conversation gate that must stay.
+
+### G1 - Red test
+- [ ] One red test proves that a `background_result` for a session that is not
+      open bumps its row timestamp and moves it to the top of its sidebar
+      section.
+
+### G2 - Implementation
+- [ ] `SessionCubit` routes `background_result` through the existing
+      `applyUserMessageAccepted` bump with `liveUserMessage: false`.
+- [ ] `ConversationEventHandler` is unchanged (open conversation identical, no
+      duplicate row).
+
+### G3 - Verification
+- [ ] The red test is green; the focused session/sidebar suites stay green.
+- [ ] `fvm flutter analyze` is clean in `client/`.
+- [ ] `client/test/guards` passes with durations.
+
+### G4 - Delivery
+- [ ] Latest `plan/252-background-tools` merged in and checks re-run.
+- [ ] Task file moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line.
+- [ ] Commit made; no push, no PR, no tracker update, no attribution lines, no
+      runtime started.
+
+## Acceptance criteria
+
+- [ ] Given a session in the loaded sidebar section that is not the open
+  conversation, when its background task settles and the live
+  `background_result` arrives, then the row's recency reflects the event and
+  the row moves to the top of its section without any list request.
+- [ ] Given the same event for the open conversation, then the timeline shows
+  exactly the one row it shows today and the sidebar row is bumped once.
+- [ ] Given a `background_result` for a session absent from the loaded page,
+  then no session-list request is issued (the existing `user_message`-only
+  revalidation boundary is unchanged).
+- [ ] Automated coverage proves the first two through the real
+  fake-socket -> `SessionCubit` -> cache path.
+- [ ] `fvm flutter analyze` and the focused suites pass.
+
+## Definition of Done
+
+- [ ] `fvm flutter analyze` clean in `client/`.
+- [ ] Focused tests pass with `TMPDIR=/Volumes/Storage/development/.tmp-tests`.
+- [ ] Owning docs updated in the same change.
+- [ ] Task file archived with `docs/llms.txt` updated.
+- [ ] Commit text has no AI attribution lines.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
