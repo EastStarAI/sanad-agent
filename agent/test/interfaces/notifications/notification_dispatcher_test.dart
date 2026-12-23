@@ -602,6 +602,22 @@ void main() {
       expect(harness.withdrawals, hasLength(1));
     });
 
+    test('a failing switch read never reaches the ask flow', () {
+      final instructions = <NotificationInstructionMessage>[];
+      final dispatcher = NotificationDispatcher(
+        sink: instructions.add,
+        presence: _Presence({_desktopInstance}),
+        profiles: ClientInstanceProfiles(),
+        timerFactory: _Timers().create,
+        notificationsEnabled: (sessionId) => throw StateError('metadata read'),
+      );
+
+      dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+
+      expect(instructions, isEmpty);
+      expect(dispatcher.pendingCount, 0);
+    });
+
     test('off in one conversation leaves another conversation notifying', () {
       final harness = _Harness(notificationsOff: {'session-1'});
 

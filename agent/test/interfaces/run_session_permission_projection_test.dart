@@ -810,6 +810,30 @@ void main() {
       },
     );
 
+    test('a wrong switch type is refused and stored nowhere', () {
+      const storedBefore = {'execution_root': '/work/root'};
+      sessions.saveSessionMetadata('run-session', storedBefore);
+
+      final envelope = handler.buildSessionPreferencesEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.updateSessionPreferences,
+          sessionId: 'run-session',
+          payload: const {
+            'request_id': 'req-notify',
+            'session_id': 'run-session',
+            'notifications_enabled': 'false',
+          },
+        ),
+      );
+
+      expect(envelope, isNull);
+      expect(
+        sessions.getSessionMetadata('run-session'),
+        storedBefore,
+        reason: 'a non-boolean switch value is ignored as if absent',
+      );
+    });
+
     test('switching off withdraws the shown ask and switching on sends nothing',
         () {
       dispatcher.onAskCreated(ask: askFor('ask-1'));

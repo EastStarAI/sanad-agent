@@ -139,15 +139,16 @@ class NotificationDispatcher {
     }
     final key = _key(ask.sessionId, ask.requestId);
     if (_retired.containsKey(key) || _pending.containsKey(key)) return;
-    if (!_notificationsEnabled(ask.sessionId)) {
-      // Off is silent on every path: no dispatch and no escalation timer. The
-      // key is retired so a late duplicate cannot notify after the switch is
-      // turned back on.
-      _retire(key);
-      return;
-    }
 
     try {
+      // Inside the try: a failing metadata read must never reach the ask flow.
+      if (!_notificationsEnabled(ask.sessionId)) {
+        // Off is silent on every path: no dispatch and no escalation timer.
+        // The key is retired so a late duplicate cannot notify after the
+        // switch is turned back on.
+        _retire(key);
+        return;
+      }
       final titledAsk = ask.sessionTitle == null
           ? ask.withSessionTitle(_sessionTitle?.call(ask.sessionId))
           : ask;
