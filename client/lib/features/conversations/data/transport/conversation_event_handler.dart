@@ -47,6 +47,9 @@ class ConversationEventHandler {
   final DeviceEventMapper _mapper;
   final ConversationLatencyTrace _latencyTrace;
   final Future<void> Function(String sessionId)? _onReplayTailHydrationRequired;
+  final Future<void> Function(String sessionId)? _onPendingPermissionsRefreshRequired;
+  final Set<String> _pendingPermissionRefreshesInFlight = {};
+  bool _sawToolPermissionResolved = false;
   late final StreamSubscription<Map<String, dynamic>> _eventSubscription;
 
   ConversationEventHandler({
@@ -55,13 +58,15 @@ class ConversationEventHandler {
     required DeviceConversationStore conversationStore,
     required DeviceEventMapper mapper,
     Future<void> Function(String sessionId)? onReplayTailHydrationRequired,
+    Future<void> Function(String sessionId)? onPendingPermissionsRefreshRequired,
     ConversationLatencyTrace? latencyTrace,
   }) : _device = device,
        _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
        _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
-       _onReplayTailHydrationRequired = onReplayTailHydrationRequired {
+       _onReplayTailHydrationRequired = onReplayTailHydrationRequired,
+       _onPendingPermissionsRefreshRequired = onPendingPermissionsRefreshRequired {
     _eventSubscription = _gateway.events.listen(handleIncomingEvent);
   }
 
@@ -271,6 +276,7 @@ class ConversationEventHandler {
     }
 
     if (eventType == 'tool_permission_resolved') {
+      _sawToolPermissionResolved = true;
       if (eventSessionId != null) {
         _conversationStore.clearPendingSuspendedRequestForSession(
           eventSessionId,
@@ -373,6 +379,11 @@ class ConversationEventHandler {
             requestId: eventType == 'final_answer' ? explicitRequestId : requestId,
           );
         }
+      } else if (eventType == 'tool_result' &&
+          !_sawToolPermissionResolved &&
+          eventSessionId != null &&
+          _conversationStore.attentionStateFor(eventSessionId).pendingSuspendedRequests.isNotEmpty) {
+        _requestPendingPermissionsRefresh(eventSessionId);
       }
     } else if (eventType == 'stopped' || eventType == 'error') {
       if (eventType == 'error') {
@@ -397,6 +408,24 @@ class ConversationEventHandler {
         }
       }
     }
+  }
+
+  void _requestPendingPermissionsRefresh(String sessionId) {
+    final refresh = _onPendingPermissionsRefreshRequired;
+    if (refresh == null || !_pendingPermissionRefreshesInFlight.add(sessionId)) {
+      return;
+    }
+    unawaited(
+      () async {
+        try {
+          await refresh(sessionId);
+        } catch (_) {
+          // Best-effort refresh: never clear pending cards on failure.
+        } finally {
+          _pendingPermissionRefreshesInFlight.remove(sessionId);
+        }
+      }(),
+    );
   }
 
   void dispose() {

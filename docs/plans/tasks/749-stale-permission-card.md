@@ -30,8 +30,8 @@ Clear stale answered or timed-out permission cards on reconnect and on older Age
 - [x] Agent and Client tests pass for (a).
 
 ### G3 — Coalesced refresh for older Agents (b)
-- [ ] `ConversationEventHandler` triggers one coalesced `onPendingPermissionsRefreshRequired` callback on `tool_result` when pending requests exist and no `tool_permission_resolved` has been observed; `SocketConversationClient` wires it to `loadSessionHistory(sessionId, intent: HistoryHydrationIntent.reconcileTail)`.
-- [ ] Client tests pass for (b) (coalescing, clears when legacy Agent returns null, keeps live card when Agent returns it, stops refreshing after `tool_permission_resolved`).
+- [x] `ConversationEventHandler` triggers one coalesced `onPendingPermissionsRefreshRequired` callback on `tool_result` when pending requests exist and no `tool_permission_resolved` has been observed; `SocketConversationClient` wires it to `loadSessionHistory(sessionId, intent: HistoryHydrationIntent.reconcileTail)`.
+- [x] Client tests pass for (b) (coalescing, clears when legacy Agent returns null, keeps live card when Agent returns it, stops refreshing after `tool_permission_resolved`).
 
 ### G4 — Isolation test, docs, verification, and archive
 - [ ] Tighten the foreign-Agent event in `client/test/unit/services/device_conversation_event_handler_test.dart:615` to use the same `session_id` (`session-1`) and verify rejection separately.
