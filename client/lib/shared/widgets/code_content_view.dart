@@ -12,6 +12,7 @@ class CodeContentView extends StatelessWidget {
     this.startLine = 1,
     this.scrollController,
     this.horizontalScrollKey,
+    this.horizontalScrollStorageKey,
     this.height,
     this.decorated = true,
   });
@@ -21,6 +22,7 @@ class CodeContentView extends StatelessWidget {
   final int startLine;
   final ScrollController? scrollController;
   final Key? horizontalScrollKey;
+  final Key? horizontalScrollStorageKey;
   final double? height;
   final bool decorated;
 
@@ -41,6 +43,17 @@ class CodeContentView extends StatelessWidget {
       height: 1.5,
     );
 
+    Widget horizontalScroll = SingleChildScrollView(
+      key: horizontalScrollKey,
+      scrollDirection: Axis.horizontal,
+      child: SelectableText.rich(
+        highlightedSpan ?? TextSpan(text: code, style: defaultStyle),
+      ),
+    );
+    if (horizontalScrollStorageKey != null) {
+      horizontalScroll = KeyedSubtree(key: horizontalScrollStorageKey, child: horizontalScroll);
+    }
+
     final body = Directionality(
       textDirection: TextDirection.ltr,
       child: SingleChildScrollView(
@@ -55,15 +68,7 @@ class CodeContentView extends StatelessWidget {
               textAlign: TextAlign.right,
             ),
             const SizedBox(width: 12),
-            Expanded(
-              child: SingleChildScrollView(
-                key: horizontalScrollKey,
-                scrollDirection: Axis.horizontal,
-                child: SelectableText.rich(
-                  highlightedSpan ?? TextSpan(text: code, style: defaultStyle),
-                ),
-              ),
-            ),
+            Expanded(child: horizontalScroll),
           ],
         ),
       ),

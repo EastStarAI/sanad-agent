@@ -260,6 +260,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   StreamSubscription<DeletedSessionIdentity>? _deletedSessionSubscription;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late final RightPanelController _rightPanelController;
+  late final bool _ownsRightPanelController;
   late final RightPanelTabRegistry _rightPanelTabRegistry;
   late final FilesTreeController _filesTreeController;
   late final FileViewerStore _fileViewerStore;
@@ -280,7 +281,9 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   @override
   void initState() {
     super.initState();
-    _rightPanelController = RightPanelController()..addListener(_syncOpenFileTabs);
+    final providedController = context.read<RightPanelController?>();
+    _ownsRightPanelController = providedController == null;
+    _rightPanelController = (providedController ?? RightPanelController())..addListener(_syncOpenFileTabs);
     _filesTreeController = FilesTreeController(
       repository: context.read<ConversationCacheRepository>(),
     );
@@ -366,7 +369,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   void dispose() {
     unawaited(_deletedSessionSubscription?.cancel());
     _rightPanelController.removeListener(_syncOpenFileTabs);
-    _rightPanelController.dispose();
+    if (_ownsRightPanelController) _rightPanelController.dispose();
     _filesTreeController.dispose();
     _fileViewerStore.dispose();
     super.dispose();
