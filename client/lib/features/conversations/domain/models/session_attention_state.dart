@@ -20,12 +20,19 @@ class SessionAttentionState extends Equatable {
   final DeviceSuspendedRequest? pendingSuspendedRequest;
   final List<DeviceSuspendedRequest> pendingSuspendedRequests;
 
+  /// Whether [pendingSuspendedRequests] reflects a complete snapshot.
+  ///
+  /// False for a session known only from the list: an empty list then means
+  /// "not loaded", not "nothing pending".
+  final bool pendingStateKnown;
+
   SessionAttentionState({
     required this.sessionId,
     required this.executionSnapshot,
     required this.runtimeNotice,
     DeviceSuspendedRequest? pendingSuspendedRequest,
     List<DeviceSuspendedRequest> pendingSuspendedRequests = const [],
+    this.pendingStateKnown = false,
   }) : pendingSuspendedRequests = pendingSuspendedRequests.isNotEmpty
            ? List.unmodifiable(pendingSuspendedRequests)
            : (pendingSuspendedRequest != null ? List.unmodifiable([pendingSuspendedRequest]) : const []),
@@ -35,6 +42,7 @@ class SessionAttentionState extends Equatable {
     'execution:${executionSnapshot.revision}',
     'notice:${runtimeNotice?.requestId ?? '-'}:${runtimeNotice?.status ?? '-'}',
     'permission:${pendingSuspendedRequests.isEmpty ? '-' : pendingSuspendedRequests.map((r) => r.requestId).join(',')}',
+    'pending-known:${pendingStateKnown ? 1 : 0}',
   ].join('|');
 
   SessionAttentionVisualState get visualState {
@@ -66,5 +74,6 @@ class SessionAttentionState extends Equatable {
     runtimeNotice,
     pendingSuspendedRequest,
     pendingSuspendedRequests,
+    pendingStateKnown,
   ];
 }

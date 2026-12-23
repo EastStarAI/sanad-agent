@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/update/agent_update_service.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/model_options_service.dart';
 import 'package:sanad_agent/core/provider_runtime/model_selection_service.dart';
@@ -174,6 +175,9 @@ class SanadProtocolBridge {
         usageService: getIt.isRegistered<ProviderUsageService>()
             ? getIt<ProviderUsageService>()
             : null,
+        notifications: getIt.isRegistered<NotificationDispatcher>()
+            ? getIt<NotificationDispatcher>()
+            : null,
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,
       );
@@ -190,7 +194,8 @@ class SanadProtocolBridge {
         persistedState: getIt.isRegistered<PersistedRuntimeStateRepository>()
             ? getIt<PersistedRuntimeStateRepository>()
             : null,
-        thinkingSelectionResolver: getIt.isRegistered<ThinkingSelectionResolver>()
+        thinkingSelectionResolver:
+            getIt.isRegistered<ThinkingSelectionResolver>()
             ? getIt<ThinkingSelectionResolver>()
             : null,
         thinkingPreferenceStore:
@@ -223,13 +228,12 @@ class SanadProtocolBridge {
             : null,
       );
 
-  McpCommandHandler get _mcpHandler =>
-      __mcpHandler ??= McpCommandHandler(
-        runtimeService: getIt<LocalWorkspaceRuntimeService>(),
-        admission: getIt.isRegistered<DeviceCommandAdmission>()
-            ? getIt<DeviceCommandAdmission>()
-            : null,
-      );
+  McpCommandHandler get _mcpHandler => __mcpHandler ??= McpCommandHandler(
+    runtimeService: getIt<LocalWorkspaceRuntimeService>(),
+    admission: getIt.isRegistered<DeviceCommandAdmission>()
+        ? getIt<DeviceCommandAdmission>()
+        : null,
+  );
 
   CapabilityDiscoveryCommandHandler get _capabilityDiscoveryHandler =>
       __capabilityDiscoveryHandler ??= CapabilityDiscoveryCommandHandler(
@@ -303,9 +307,7 @@ class SanadProtocolBridge {
                 vault: UserSecretVault(),
                 metadata: getIt.isRegistered<UserSecretMetadataRepository>()
                     ? getIt<UserSecretMetadataRepository>()
-                    : UserSecretMetadataRepository(
-                        getIt<AgentStateDatabase>(),
-                      ),
+                    : UserSecretMetadataRepository(getIt<AgentStateDatabase>()),
               ),
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,
@@ -552,8 +554,8 @@ class SanadProtocolBridge {
         }
         return;
       case CanonicalEventTypes.setSessionPermissionMode:
-        final envelope =
-            _sessionQueryHandler.buildSetSessionPermissionModeEnvelope(event);
+        final envelope = _sessionQueryHandler
+            .buildSetSessionPermissionModeEnvelope(event);
         if (envelope != null) {
           await emitEnvelope(envelope);
         }
@@ -588,14 +590,10 @@ class SanadProtocolBridge {
         );
         return;
       case CanonicalEventTypes.listMcpServers:
-        await emitEnvelope(
-          await _mcpHandler.buildMcpServersEnvelope(event),
-        );
+        await emitEnvelope(await _mcpHandler.buildMcpServersEnvelope(event));
         return;
       case CanonicalEventTypes.saveMcpServer:
-        await emitEnvelope(
-          await _mcpHandler.buildSaveMcpServerEnvelope(event),
-        );
+        await emitEnvelope(await _mcpHandler.buildSaveMcpServerEnvelope(event));
         return;
       case CanonicalEventTypes.deleteMcpServer:
         await emitEnvelope(
@@ -638,9 +636,7 @@ class SanadProtocolBridge {
         );
         return;
       case CanonicalEventTypes.startMcpOAuth:
-        await emitEnvelope(
-          await _mcpHandler.buildStartMcpOAuthEnvelope(event),
-        );
+        await emitEnvelope(await _mcpHandler.buildStartMcpOAuthEnvelope(event));
         return;
       case CanonicalEventTypes.getMcpOAuthStatus:
         await emitEnvelope(
@@ -663,7 +659,9 @@ class SanadProtocolBridge {
         );
         return;
       case CanonicalEventTypes.listSkills:
-        await emitEnvelope(await _capabilityDiscoveryHandler.buildSkillsEnvelope(event));
+        await emitEnvelope(
+          await _capabilityDiscoveryHandler.buildSkillsEnvelope(event),
+        );
         return;
       case CanonicalEventTypes.deviceSettingsGet:
         await emitEnvelope(

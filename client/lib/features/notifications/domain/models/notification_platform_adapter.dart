@@ -34,6 +34,7 @@ class NotificationPresentationRequest extends Equatable {
     this.threadId,
     this.androidChannelId,
     this.iosCategoryId,
+    this.tag,
   });
 
   /// Stable id derived from the collapse key; the platform replaces the banner
@@ -72,20 +73,28 @@ class NotificationPresentationRequest extends Equatable {
   /// The iOS category that fixes the buttons for this notification.
   final String? iosCategoryId;
 
+  /// The Android tray identity for an ask, or `null` for anything else.
+  ///
+  /// It is the same tag the relay posts a pushed ask under, so a withdrawal
+  /// can find a locally presented ask by ask identity instead of by the shared
+  /// `session:kind` prefix. Other platforms ignore it.
+  final String? tag;
+
   @override
   List<Object?> get props => [
-        id,
-        title,
-        body,
-        urgency,
-        payload,
-        actions,
-        offersApprovalActions,
-        openActionLabel,
-        threadId,
-        androidChannelId,
-        iosCategoryId,
-      ];
+    id,
+    title,
+    body,
+    urgency,
+    payload,
+    actions,
+    offersApprovalActions,
+    openActionLabel,
+    threadId,
+    androidChannelId,
+    iosCategoryId,
+    tag,
+  ];
 }
 
 /// A user interaction reported by the platform.
@@ -106,9 +115,10 @@ class NotificationPlatformResponse {
   final Map<String, String> data;
 }
 
-typedef NotificationPlatformResponseCallback = void Function(
-  NotificationPlatformResponse response,
-);
+typedef NotificationPlatformResponseCallback =
+    void Function(
+      NotificationPlatformResponse response,
+    );
 
 /// The one local notification path the desktop Client uses.
 ///
@@ -137,8 +147,7 @@ abstract class NotificationPlatformAdapter {
   /// fixed when the channel is created.
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   });
 
@@ -161,7 +170,9 @@ abstract class NotificationPlatformAdapter {
 
   /// Removes a presented notification. A platform without package identity may
   /// not be able to do this; the implementation reports whether it happened.
-  Future<bool> cancel(int notificationId);
+  /// [tag] is the Android tray identity the notification was posted with, when
+  /// the platform uses one.
+  Future<bool> cancel(int notificationId, {String? tag});
 
   /// Opens the OS notification settings for this app, returning whether the
   /// pane could be opened. Only used after a refusal, where the OS offers no

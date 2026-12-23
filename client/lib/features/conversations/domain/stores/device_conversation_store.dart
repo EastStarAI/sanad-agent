@@ -63,7 +63,8 @@ class DeviceConversationStore {
   final StreamController<StopDraftRecovery> _stopRecoveryController = StreamController<StopDraftRecovery>.broadcast();
   final StreamController<StopRecoveryHistorySnapshot> _stopRecoveryHistoryController =
       StreamController<StopRecoveryHistorySnapshot>.broadcast();
-  final StreamController<PendingSteerSendNowResult> _pendingSteerSendNowResultController = StreamController<PendingSteerSendNowResult>.broadcast();
+  final StreamController<PendingSteerSendNowResult> _pendingSteerSendNowResultController =
+      StreamController<PendingSteerSendNowResult>.broadcast();
 
   String? _currentSessionId;
   bool _isDraftSession = false;
@@ -240,6 +241,7 @@ class DeviceConversationStore {
       runtimeNotice: _runtimeNoticeBySessionId[sessionId],
       pendingSuspendedRequest: pending.firstOrNull,
       pendingSuspendedRequests: pending,
+      pendingStateKnown: _pendingSuspendedRegistry.hasAuthoritativeSnapshot(sessionId),
     );
   }
 
@@ -425,11 +427,9 @@ class DeviceConversationStore {
   /// step is dropped instead of appending after the final answer.
   void _sealClosedStep(CanonicalEvent event) {
     final isStreamTerminal =
-        (event.kind == EventKind.thinking || event.kind == EventKind.reasoning) &&
-        event.status != EventStatus.running;
+        (event.kind == EventKind.thinking || event.kind == EventKind.reasoning) && event.status != EventStatus.running;
     final isTurnTerminal =
-        (event.kind == EventKind.finalAnswer && event.status == EventStatus.done) ||
-        event.kind == EventKind.error;
+        (event.kind == EventKind.finalAnswer && event.status == EventStatus.done) || event.kind == EventKind.error;
     final isToolStep = event.kind == EventKind.toolCall;
     if (!isStreamTerminal && !isTurnTerminal && !isToolStep) return;
     _streamGate.noteTerminal(
@@ -473,8 +473,7 @@ class DeviceConversationStore {
   void _trackRefusedTurn(CanonicalEvent event) {
     final sessionId = event.sessionId;
     if (sessionId == null || sessionId.isEmpty) return;
-    if (event.kind == EventKind.finalAnswer &&
-        event.metadata?['error_code']?.toString().isNotEmpty == true) {
+    if (event.kind == EventKind.finalAnswer && event.metadata?['error_code']?.toString().isNotEmpty == true) {
       _refusedTurnsBySession[sessionId] = event;
       return;
     }
@@ -494,9 +493,7 @@ class DeviceConversationStore {
     if (retained == null) return events;
     final requestId = retained.requestId;
     final represented = events.any(
-      (event) =>
-          event.id == retained.id ||
-          (requestId != null && event.requestId == requestId),
+      (event) => event.id == retained.id || (requestId != null && event.requestId == requestId),
     );
     if (represented) {
       _refusedTurnsBySession.remove(sessionId);
@@ -737,9 +734,11 @@ class DeviceConversationStore {
 
   SessionExecutionApplyResult applyExecutionSnapshot(
     SessionExecutionSnapshot snapshot, {
-    ExecutionApplySource source = ExecutionApplySource.live, int? arrivedAtMicros,
+    ExecutionApplySource source = ExecutionApplySource.live,
+    int? arrivedAtMicros,
   }) {
-    final retained = _executionTrace.enabled && _executionTrace.hadRetainedState(_executionRegistry, snapshot.sessionId);
+    final retained =
+        _executionTrace.enabled && _executionTrace.hadRetainedState(_executionRegistry, snapshot.sessionId);
     final result = _executionRegistry.apply(snapshot);
     if (result.changed) {
       final notice = _runtimeNoticeBySessionId[snapshot.sessionId];
@@ -772,7 +771,8 @@ class DeviceConversationStore {
     required String sessionId,
     ExecutionApplySource source = ExecutionApplySource.hydration,
   }) => applyExecutionSnapshot(
-    SessionExecutionSnapshot.fromNullablePayload(payload, sessionId: sessionId), source: source,
+    SessionExecutionSnapshot.fromNullablePayload(payload, sessionId: sessionId),
+    source: source,
   );
 
   void hydrateSessionState(
@@ -784,7 +784,8 @@ class DeviceConversationStore {
     final executionPayload = payload['execution_snapshot'];
     hydrateExecutionSnapshot(
       executionPayload is Map ? Map<String, dynamic>.from(executionPayload) : null,
-      sessionId: sessionId, source: source,
+      sessionId: sessionId,
+      source: source,
     );
 
     final rawRoute = payload['route_snapshot'];
@@ -803,8 +804,7 @@ class DeviceConversationStore {
     final rawPendingIds = payload.containsKey('pending_permission_request_ids')
         ? payload['pending_permission_request_ids']
         : attention['pending_permission_request_ids'];
-    final hasCompletePendingIds =
-        rawPendingIds is List && rawPendingIds.every((id) => id is String && id.isNotEmpty);
+    final hasCompletePendingIds = rawPendingIds is List && rawPendingIds.every((id) => id is String && id.isNotEmpty);
     final hasSingletonField =
         payload.containsKey('pending_permission_request') || attention.containsKey('pending_permission_request');
     final rawPermission = hasSingletonField

@@ -12,6 +12,8 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -102,6 +104,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<WebPushSubscription>? _rotationSubscription;
   StreamSubscription<AuthState>? _authSubscription;
   StreamSubscription<DeviceState>? _pendingOpenDeviceSubscription;
+  StreamSubscription<DeviceState>? _attentionDeviceSubscription;
+  StreamSubscription<Map<String, SessionAttentionState>>? _attentionSubscription;
+  String? _attentionAgentId;
+  String _attentionPendingFingerprint = '';
 
   String? _lastAccessToken;
   String? _lastAuthUserId;
@@ -249,8 +255,49 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     // A delivered ask may have been answered while the app was closed; the
     // pass waits for the authoritative bootstrap itself.
     unawaited(_mobilePushService!.withdrawAnsweredDelivered());
+    _listenToPendingState();
     _listenToAccountSession();
     _publishVisibleSession(_presence.presence);
+  }
+
+  /// Re-runs the delivered-ask pass when the loaded pending state changes.
+  ///
+  /// A session is first known from the session list alone, with no pending
+  /// snapshot. The pass keeps its notification then, and this listener is what
+  /// applies the snapshot once history or a status reply delivers it.
+  void _listenToPendingState() {
+    final deviceCubit = context.read<DeviceCubit>();
+    _followAttentionDevice(deviceCubit.state);
+    _attentionDeviceSubscription = deviceCubit.stream.listen(_followAttentionDevice);
+  }
+
+  void _followAttentionDevice(DeviceState state) {
+    final agent = switch (state) {
+      DeviceActive(:final activeAgent) => activeAgent,
+      _ => null,
+    };
+    if (agent?.id == _attentionAgentId) return;
+    _attentionAgentId = agent?.id;
+    _attentionPendingFingerprint = '';
+    unawaited(_attentionSubscription?.cancel());
+    _attentionSubscription = agent == null
+        ? null
+        : _conversations.watchAttentionStates(agent).listen(_onAttentionChanged);
+  }
+
+  /// Reruns only when the data the withdrawal decision reads has changed, so
+  /// ordinary turn progress does not relist the tray on every revision.
+  void _onAttentionChanged(Map<String, SessionAttentionState> attention) {
+    final fingerprint = <String>[
+      for (final entry in attention.entries)
+        '${entry.key}:${entry.value.pendingStateKnown ? 1 : 0}:'
+            '${entry.value.executionSnapshot.state.name}:'
+            '${entry.value.pendingSuspendedRequests.map((request) => request.requestId).join(',')}',
+    ]..sort();
+    final joined = fingerprint.join('|');
+    if (joined == _attentionPendingFingerprint) return;
+    _attentionPendingFingerprint = joined;
+    unawaited(_mobilePushService?.withdrawAnsweredDelivered());
   }
 
   /// Registers the device token while an account session exists, and withdraws
@@ -382,12 +429,14 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     };
     if (device == null) return DeliveredAskState.unknown;
     final attention = _conversations.currentAttentionStates(device)[delivered.sessionId];
+    final executionState = attention?.executionSnapshot.state;
     return MobilePushService.askState(
       delivered: delivered,
       sessionKnown: attention != null,
+      pendingStateKnown: attention?.pendingStateKnown ?? false,
+      awaitingAsk: executionState == SessionExecutionState.waiting || executionState == SessionExecutionState.blocked,
       pendingRequestIds: <String>[
-        for (final request
-            in attention?.pendingSuspendedRequests ?? const <DeviceSuspendedRequest>[])
+        for (final request in attention?.pendingSuspendedRequests ?? const <DeviceSuspendedRequest>[])
           request.requestId,
       ],
     );
@@ -425,6 +474,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     unawaited(_rotationSubscription?.cancel());
     unawaited(_authSubscription?.cancel());
     unawaited(_pendingOpenDeviceSubscription?.cancel());
+    unawaited(_attentionDeviceSubscription?.cancel());
+    unawaited(_attentionSubscription?.cancel());
     unawaited(_mobilePushService?.dispose());
     unawaited(_pushRegistrar?.dispose());
     _presence.reset();
@@ -588,8 +639,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
 
   NotificationCopy _resolveCopy(NotificationKind kind) => _copy.copyFor(kind);
 
-  Map<NotificationActionIntent, String> _resolveApprovalLabels() =>
-      _copy.approvalActionLabels;
+  Map<NotificationActionIntent, String> _resolveApprovalLabels() => _copy.approvalActionLabels;
 
   Map<NotificationKind, String> _resolveKindLabels() => _copy.kindLabels;
 
@@ -633,17 +683,15 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       agent,
       request,
       allow: allow,
-      scope: allow
-          ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once')
-          : request.scope,
+      scope: allow ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once') : request.scope,
     );
   }
 
   @override
   Widget build(BuildContext context) => NotificationWindowPresenceReporter(
-        lifecycleManager: AppPlatform.isDesktop ? getIt<DesktopLifecycleManager>() : null,
-        child: widget.child,
-      );
+    lifecycleManager: AppPlatform.isDesktop ? getIt<DesktopLifecycleManager>() : null,
+    child: widget.child,
+  );
 }
 
 class _PendingOpen {

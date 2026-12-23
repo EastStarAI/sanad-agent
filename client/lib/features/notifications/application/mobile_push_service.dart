@@ -35,19 +35,21 @@ enum DeliveredAskState {
 }
 
 /// Decides [DeliveredAskState] for one delivered notification.
-typedef DeliveredAskStateResolver = DeliveredAskState Function(
-  DeliveredPushAsk delivered,
-);
+typedef DeliveredAskStateResolver =
+    DeliveredAskState Function(
+      DeliveredPushAsk delivered,
+    );
 
 /// Opens the session a push interaction names.
 ///
 /// [inventory] is the bootstrap snapshot, or `null` when it could not be read.
 /// [isStillValid] is re-checked by the opener immediately before navigating.
-typedef PushSessionOpener = Future<bool> Function(
-  NotificationPayload payload,
-  List<DeviceConfig>? inventory,
-  bool Function() isStillValid,
-);
+typedef PushSessionOpener =
+    Future<bool> Function(
+      NotificationPayload payload,
+      List<DeviceConfig>? inventory,
+      bool Function() isStillValid,
+    );
 
 /// Turns a push wake-up into the same visible outcome the socket produces.
 ///
@@ -74,19 +76,19 @@ class MobilePushService {
     DeliveredAskStateResolver? resolveDeliveredAsk,
     Duration? readinessTimeout,
     DateTime Function()? clock,
-  })  : _transport = transport,
-        _notifications = notifications,
-        _actionRouter = actionRouter,
-        _readPresence = readPresence,
-        _isAppInForeground = isAppInForeground,
-        _isAuthenticated = isAuthenticated ?? _notAuthenticated,
-        _isAuthPending = isAuthPending ?? _notPending,
-        _readSessionKey = readSessionKey,
-        _openPushSession = openPushSession,
-        _awaitReady = awaitReady,
-        _resolveDeliveredAsk = resolveDeliveredAsk,
-        _readinessTimeout = readinessTimeout,
-        _clock = clock ?? DateTime.now;
+  }) : _transport = transport,
+       _notifications = notifications,
+       _actionRouter = actionRouter,
+       _readPresence = readPresence,
+       _isAppInForeground = isAppInForeground,
+       _isAuthenticated = isAuthenticated ?? _notAuthenticated,
+       _isAuthPending = isAuthPending ?? _notPending,
+       _readSessionKey = readSessionKey,
+       _openPushSession = openPushSession,
+       _awaitReady = awaitReady,
+       _resolveDeliveredAsk = resolveDeliveredAsk,
+       _readinessTimeout = readinessTimeout,
+       _clock = clock ?? DateTime.now;
 
   static bool _notAuthenticated() => false;
   static bool _notPending() => false;
@@ -172,6 +174,9 @@ class MobilePushService {
   /// One resume pass at a time: a second resume joins nothing and starts nothing.
   Future<void>? _deliveredWithdraw;
 
+  /// Pending state arrived while a pass was running; run exactly one more.
+  bool _deliveredWithdrawRerun = false;
+
   static final Logger _logger = Logger('notifications.push.service');
   static const int _maxCompletedTapIds = 64;
 
@@ -190,10 +195,12 @@ class MobilePushService {
   Future<void> start() async {
     if (_started || _disposed || !_transport.isSupported) return;
     _started = true;
-    _subscriptions.add(_transport.displays.listen(
-      (message) => unawaited(handleDisplay(message)),
-      onError: (Object error) => _logger.warning('push display stream error', error),
-    ));
+    _subscriptions.add(
+      _transport.displays.listen(
+        (message) => unawaited(handleDisplay(message)),
+        onError: (Object error) => _logger.warning('push display stream error', error),
+      ),
+    );
     // The pending snapshot reserves the lane before any live tap can enter it,
     // so a tap that arrives while the snapshot is still being read is handled
     // after the drained taps and acknowledgements follow the order the user
@@ -206,10 +213,12 @@ class MobilePushService {
         await _handleArrival(_arrivalFor(message, accountKey: pendingAccountKey));
       }
     });
-    _subscriptions.add(_transport.interactions.listen(
-      (message) => unawaited(_enqueueInteraction(message)),
-      onError: (Object error) => _logger.warning('push interaction stream error', error),
-    ));
+    _subscriptions.add(
+      _transport.interactions.listen(
+        (message) => unawaited(_enqueueInteraction(message)),
+        onError: (Object error) => _logger.warning('push interaction stream error', error),
+      ),
+    );
     await pendingBatch;
   }
 
@@ -308,8 +317,7 @@ class MobilePushService {
     if (_disposed) return null;
     final message = arrival.message;
     final tapId = message.tapId;
-    if (tapId != null &&
-        (_inFlightTapIds.contains(tapId) || _completedTapIds.contains(tapId))) {
+    if (tapId != null && (_inFlightTapIds.contains(tapId) || _completedTapIds.contains(tapId))) {
       return null;
     }
     if (tapId != null) _inFlightTapIds.add(tapId);
@@ -349,8 +357,7 @@ class MobilePushService {
       }
 
       final readyAccountKey = _readSessionKey?.call();
-      final intent =
-          NotificationAction.intentForWireId(message.actionId) ?? NotificationActionIntent.open;
+      final intent = NotificationAction.intentForWireId(message.actionId) ?? NotificationActionIntent.open;
       // A decision without a request id cannot name the ask it answers, so it
       // may only open the conversation.
       final isDecision = intent != NotificationActionIntent.open && arrival.requestId != null;
@@ -367,9 +374,7 @@ class MobilePushService {
           if (_disposed) return null;
           outcome = opened
               ? NotificationActionOutcome.opened
-              : (payload.isExpiredAt(_clock())
-                  ? NotificationActionOutcome.stale
-                  : NotificationActionOutcome.dropped);
+              : (payload.isExpiredAt(_clock()) ? NotificationActionOutcome.stale : NotificationActionOutcome.dropped);
         } else {
           outcome = await _actionRouter.handle(payload, message.actionId);
           if (_disposed) return null;
@@ -401,24 +406,31 @@ class MobilePushService {
   /// the app already holds for that session.
   ///
   /// A session the app does not know is [DeliveredAskState.unknown] and is
-  /// never removed. When the copy names a request, only that request keeps it:
-  /// a different pending ask in the same session is a newer ask. When it names
-  /// none, any pending request keeps it, because the copy cannot be told apart.
+  /// never removed. The same holds while pending state is not known: a session
+  /// that is only listed has no loaded pending snapshot, so an empty list there
+  /// proves nothing. A waiting or blocked snapshot may still be holding the ask
+  /// even before its pending list arrives, so it keeps the notification.
+  ///
+  /// When the copy names a request, only that request keeps it: a different
+  /// pending ask in the same session is a newer ask. When it names none, any
+  /// pending request keeps it, because the copy cannot be told apart.
   static DeliveredAskState askState({
     required DeliveredPushAsk delivered,
     required bool sessionKnown,
     required Iterable<String> pendingRequestIds,
+    bool pendingStateKnown = true,
+    bool awaitingAsk = false,
   }) {
     if (!sessionKnown) return DeliveredAskState.unknown;
+    if (awaitingAsk) return DeliveredAskState.pending;
+    if (!pendingStateKnown) return DeliveredAskState.unknown;
     final pending = <String>{
       for (final id in pendingRequestIds)
         if (id.trim().isNotEmpty) id.trim(),
     };
     if (pending.isEmpty) return DeliveredAskState.answered;
     if (delivered.requestId.isEmpty) return DeliveredAskState.pending;
-    return pending.contains(delivered.requestId)
-        ? DeliveredAskState.pending
-        : DeliveredAskState.answered;
+    return pending.contains(delivered.requestId) ? DeliveredAskState.pending : DeliveredAskState.answered;
   }
 
   /// Removes delivered ask notifications the app already knows are answered.
@@ -432,11 +444,20 @@ class MobilePushService {
     final resolve = _resolveDeliveredAsk;
     if (resolve == null) return Future<void>.value();
     final inFlight = _deliveredWithdraw;
-    if (inFlight != null) return inFlight;
+    if (inFlight != null) {
+      // Pending state that arrives during a pass must still be applied; the
+      // pass reruns once when it finishes instead of being dropped.
+      _deliveredWithdrawRerun = true;
+      return inFlight;
+    }
     final pass = _withdrawAnsweredDelivered(resolve);
     _deliveredWithdraw = pass;
     return pass.whenComplete(() {
-      if (identical(_deliveredWithdraw, pass)) _deliveredWithdraw = null;
+      if (!identical(_deliveredWithdraw, pass)) return;
+      _deliveredWithdraw = null;
+      if (!_deliveredWithdrawRerun) return;
+      _deliveredWithdrawRerun = false;
+      unawaited(withdrawAnsweredDelivered());
     });
   }
 

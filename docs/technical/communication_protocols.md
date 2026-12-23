@@ -1836,10 +1836,15 @@ transport for a device it cannot reach.
 - Match a withdrawal by the ask's `event_id` (falling back to `request_id` only
   when both sides carry no event id): a newer ask of the same session and kind
   has a different identity and must survive. A withdrawal that arrives first or
-  twice is harmless.
+  twice is harmless. On Android the tray tag is that ask identity
+  (`session_id:kind@request_id`), shared by a pushed and a locally presented
+  ask; a withdrawal naming no request id cancels nothing rather than the shared
+  prefix.
 - On open and on resume, also remove delivered ask notifications whose ask is
-  already answered in the state the Client has loaded; an ask whose session is
-  unknown is left in place.
+  already answered, but only when that session's pending state is
+  authoritatively loaded; an ask whose session is unknown, or whose snapshot is
+  waiting or blocked, is left in place, and the pass reruns when pending state
+  arrives.
 - Raise the OS notification locally on desktop. Desktop never uses a push
   provider: both the local and the cloud route deliver the event to a running
   Client, which raises the notification itself.

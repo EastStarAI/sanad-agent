@@ -51,6 +51,24 @@ class DeliveredPushAsk extends Equatable {
   /// The replacement identity shared by every step of one ask.
   String get collapseKey => '$sessionId:$kind';
 
+  /// The Android tray tag one ask is posted under: `session:kind@requestId`.
+  ///
+  /// The prefix keeps one ask's steps replacing each other; the request id
+  /// names the exact ask so a late withdrawal cannot match a newer one. A
+  /// missing request id leaves the shared prefix, which a withdrawal must not
+  /// cancel because it cannot prove which ask it means.
+  static String? tagFor({
+    required String sessionId,
+    required String kind,
+    required String requestId,
+  }) {
+    final session = sessionId.trim();
+    final kindValue = kind.trim();
+    if (session.isEmpty || kindValue.isEmpty) return null;
+    final ask = requestId.trim();
+    return ask.isEmpty ? '$session:$kindValue' : '$session:$kindValue@$ask';
+  }
+
   @override
   List<Object?> get props => [handle, sessionId, kind, eventId, requestId];
 }

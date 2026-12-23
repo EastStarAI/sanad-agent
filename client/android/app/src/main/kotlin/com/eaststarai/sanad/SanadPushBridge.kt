@@ -150,23 +150,47 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any>(
 
         private const val defaultMaxPendingTaps = 16
 
+        /** Separates the ask identity from the `session:kind` replacement prefix. */
+        private const val askSeparator = '@'
+
         fun isWithdraw(data: Map<String, String>): Boolean =
             data[instructionKey] == withdrawInstruction
 
+        /** One ask's tray identity: the replacement prefix plus its request id. */
+        data class AskIdentity(
+            val sessionId: String,
+            val kind: String,
+            val requestId: String,
+        )
+
         /**
-         * The tray tag one ask's notification was posted with, or `null` when
-         * the identity is incomplete.
+         * The tray tag one ask's notification is posted with.
          *
-         * A dispatch is posted with `android.notification.tag` equal to its
-         * collapse key, which is exactly `session_id:kind`; a withdrawal
-         * cancels by that same tag. Deriving it instead of trusting a
-         * payload-supplied tag means both sides can never disagree.
+         * `session:kind` stays the prefix so every step of one ask replaces the
+         * previous one, and the request id names the exact ask so a late
+         * withdrawal cannot match a newer ask of the same session and kind.
+         * Both the relay (system notification) and the Client (local
+         * presentation) post with this tag, so the native bridge can list and
+         * remove either one.
          */
-        fun notificationTag(sessionId: String?, kind: String?): String? {
+        fun notificationTag(sessionId: String?, kind: String?, requestId: String? = null): String? {
             val session = sessionId?.trim().orEmpty()
             val kindValue = kind?.trim().orEmpty()
             if (session.isEmpty() || kindValue.isEmpty()) return null
-            return "$session:$kindValue"
+            val base = "$session:$kindValue"
+            val ask = requestId?.trim().orEmpty()
+            return if (ask.isEmpty()) base else "$base$askSeparator$ask"
+        }
+
+        /**
+         * The tag a withdrawal may cancel, or `null` when it names no ask.
+         *
+         * Without a request id the withdrawal cannot prove which ask it means,
+         * so it cancels nothing instead of the whole `session:kind` prefix.
+         */
+        fun withdrawTag(data: Map<String, String>): String? {
+            if (data["request_id"]?.trim().isNullOrEmpty()) return null
+            return notificationTag(data["session_id"], data["kind"], data["request_id"])
         }
 
         private const val handleSeparator = "\u0000"
@@ -184,9 +208,10 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any>(
         /**
          * Delivered tray entries that carry a Sanad ask identity.
          *
-         * Only tagged entries are listed: a dispatch from the relay is posted
-         * with its collapse-key tag, while a locally presented notification
-         * owns a numeric id and is withdrawn by the Dart socket path instead.
+         * Both a relay dispatch (posted by the system with `android.notification.tag`)
+         * and a locally presented ask (posted by the Client plugin with the same tag
+         * and a numeric id) are listed; the handle keeps the exact tag and id so
+         * removal cancels the entry it read.
          */
         fun deliveredAsks(context: Context): List<Map<String, String>> {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return emptyList()
@@ -197,8 +222,9 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any>(
                 val identity = splitNotificationTag(tag) ?: return@mapNotNull null
                 mapOf(
                     "handle" to deliveredHandle(tag, entry.id),
-                    "session_id" to identity.first,
-                    "kind" to identity.second,
+                    "session_id" to identity.sessionId,
+                    "kind" to identity.kind,
+                    "request_id" to identity.requestId,
                 )
             }
         }
@@ -212,14 +238,17 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any>(
             }
         }
 
-        /** Splits the `session_id:kind` tag a dispatch was posted with. */
-        fun splitNotificationTag(tag: String): Pair<String, String>? {
-            val index = tag.lastIndexOf(':')
-            if (index <= 0 || index == tag.length - 1) return null
-            val session = tag.substring(0, index).trim()
-            val kind = tag.substring(index + 1).trim()
+        /** Splits the `session:kind@request_id` tag an ask was posted with. */
+        fun splitNotificationTag(tag: String): AskIdentity? {
+            val askIndex = tag.lastIndexOf(askSeparator)
+            val prefix = if (askIndex >= 0) tag.substring(0, askIndex) else tag
+            val requestId = if (askIndex >= 0) tag.substring(askIndex + 1).trim() else ""
+            val index = prefix.lastIndexOf(':')
+            if (index <= 0 || index == prefix.length - 1) return null
+            val session = prefix.substring(0, index).trim()
+            val kind = prefix.substring(index + 1).trim()
             if (session.isEmpty() || kind.isEmpty()) return null
-            return session to kind
+            return AskIdentity(session, kind, requestId)
         }
 
         val pluginNotificationActions = setOf(
@@ -347,20 +376,24 @@ class SanadPushBridge private constructor(private val appContext: Context) {
          * Cancels the delivered notification one silent withdrawal names.
          *
          * Runs without an engine: a data message can start the process in the
-         * background. FCM posts a system notification with its tag and id 0,
-         * so cancelling that pair removes it; a withdrawal that arrives first
-         * or twice simply finds nothing. A newer ask of the same session and
-         * kind shares the tag, so only an identical ask identity may be
-         * cancelled - the caller has already checked that.
+         * background. The target tag carries the ask's request id, so a late
+         * withdrawal of an older ask never matches the newer ask displayed for
+         * the same session and kind. Every active entry with that exact tag is
+         * cancelled, which covers both a system-posted dispatch (id 0) and a
+         * locally presented ask (numeric id); a withdrawal that arrives first
+         * or twice simply finds nothing.
          */
         fun handleWithdraw(context: Context, data: Map<String, String>) {
-            val tag = SanadPushBridgeCore.notificationTag(
-                data["session_id"],
-                data["kind"],
-            ) ?: return
+            val target = SanadPushBridgeCore.withdrawTag(data) ?: return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
-            manager.cancel(tag, 0)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                manager.cancel(target, 0)
+                return
+            }
+            for (entry in manager.activeNotifications) {
+                if (entry.tag == target) manager.cancel(entry.tag, entry.id)
+            }
         }
 
         /** Publishes a notification that arrived while the process was alive. */

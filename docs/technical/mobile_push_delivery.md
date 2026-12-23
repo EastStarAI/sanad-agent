@@ -254,17 +254,33 @@ data-only message. It carries only matching identity (`sanad_instruction`,
   declares `remote-notification`, and the handler needs no Flutter engine because
   a background push can start the process without one.
 - Android handles it in `SanadFirebaseMessagingService.onMessageReceived`,
-  cancelling the tray entry by the tag the dispatch was posted with
-  (`session_id:kind`) and forwarding nothing to the display pipeline.
-- Matching is by ask identity: a delivered copy with another `event_id` for the
-  same session and kind is a newer ask and survives, and a withdrawal that
-  arrives first or twice removes nothing.
+  cancelling every tray entry whose tag is the ask's identity
+  (`session_id:kind@request_id`) and forwarding nothing to the display
+  pipeline. The relay uses that tag for a system-posted dispatch and the Client
+  uses it for a locally presented ask, so one withdrawal reaches both even when
+  the app process is closed: the FCM service runs without a Flutter engine. A
+  force-stopped app receives nothing until its next open, which reconciles the
+  delivered notifications then.
+- Matching is by ask identity: a delivered copy of another ask (another
+  `request_id`) for the same session and kind is a newer ask and survives, and a
+  withdrawal that arrives first or twice removes nothing. A withdrawal that
+  names no request id cancels nothing, because the shared `session:kind` prefix
+  cannot prove which ask it means.
+- Every step of one ask shares the tag, so a replacement step overwrites its
+  previous banner. Two different asks of the same session and kind are separate
+  tray entries; each is removed by its own withdrawal or by the resume pass,
+  never by the other's.
+- The FCM withdrawal stays at normal priority. It only retires a notification
+  the user already received, so it never takes a high-priority wake-up; Doze may
+  delay it, and the open/resume pass is the bounded fallback.
 - On open and resume, the Client lists delivered notifications through the same
-  channel (`deliveredAsks`) and removes ask notifications whose request is no
-  longer pending in the loaded conversation state (`removeDeliveredAsks`). A
-  session that is not loaded is kept, a copy naming a different request than
-  the pending one is treated as answered, and nothing is removed without
-  authoritative bootstrap state. Result kinds are never withdrawn.
+  channel (`deliveredAsks`) and removes ask notifications only when that
+  session's pending state is authoritatively loaded (`removeDeliveredAsks`). A
+  session known only from the session list keeps its notification, a snapshot
+  that says waiting or blocked keeps it, and the pass reruns when the pending
+  state arrives. A copy naming a different request than the pending one is
+  treated as answered, and nothing is removed without authoritative bootstrap
+  state. Result kinds are never withdrawn.
 
 ## Actions
 

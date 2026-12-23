@@ -168,6 +168,24 @@ void main() {
     );
   });
 
+  test('an empty pending list is authoritative only after a pending snapshot', () {
+    store.hydrateSessionState({
+      'session_id': 'session-a',
+      'execution_snapshot': _executionPayload('session-a', 'idle', 1),
+    }, sessionId: 'session-a');
+    expect(
+      store.attentionStateFor('session-a').pendingStateKnown,
+      isFalse,
+      reason: 'a listed session has no loaded pending state',
+    );
+
+    store.hydrateSessionState({
+      'session_id': 'session-a',
+      'pending_permission_request_ids': <String>[],
+    }, sessionId: 'session-a');
+    expect(store.attentionStateFor('session-a').pendingStateKnown, isTrue);
+  });
+
   test('hydrates list/history shapes through the same execution reducer', () {
     store.hydrateSessionState({
       'session_id': 'session-a',
