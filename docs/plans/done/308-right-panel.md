@@ -1,8 +1,8 @@
 ---
 title: "Plan 308: Right Panel - Foundation, Conversation Details, Files and File Viewer"
 description: "One right panel for the conversation workspace: a typed tab controller with instance ids, one controller above both presentations, a 380-wide dock that shrinks to 320 while the conversation keeps at least 360 px (otherwise a bottom sheet), and Android/iOS always on the sheet. The first slice carries the phone behavior and short Conversation details; then a Files tree fed by the existing workspace-tree command, a Client-addressable read-file command bounded by caller/device/workspace authorization, file viewer tabs, opening a file from the conversation, and a sidebar-style resize handle. Read-only."
-status: "pending"
-current_gate: "Ready for 721"
+status: "completed"
+current_gate: "Completed 2026-12-23; follow-ups on cards 404 and 405"
 priority: "normal"
 depends_on: "None. Continues the foundation locked in 252k; the Background tasks tab stays in Plan 252."
 related_to: "Plan 252 (right panel foundation); docs/technical/communication_protocols.md; docs/technical/workspace_identity_protocol.md; docs/technical/workspace_folder_mutation_protocol.md"

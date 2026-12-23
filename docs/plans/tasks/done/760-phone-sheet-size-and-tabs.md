@@ -153,13 +153,13 @@ shared with the dock, while repairing the four phone-test defects from
 
 ## Acceptance Criteria
 
-- [ ] Sheet opens at 2/3 for empty, short, and long bodies; drags/flings to 1.0; drags down to 2/3 first, then closes keeping tabs; tab switches keep the stop.
-- [ ] Handle and tab row drag the sheet; horizontal scrolling of tabs and code lines works.
-- [ ] Single compact top row on both sheet (visual chip 32–36 px, touch targets >= 48 px) and dock (36 px), no title, no back chevron.
-- [ ] Plus button at start edge opens registry-driven menu (`Files`, `Conversation details`); selecting an open tab activates it; file tabs absent.
-- [ ] Defects 6a, 6b, 6c, 6d each reproduced red first and fixed green.
-- [ ] All kept and new keys present; unused l10n keys removed; `en` and `ar` updated.
-- [ ] Works at 320 wide, RTL, large text scale, and keyboard open.
+- [x] Sheet opens at 2/3 for empty, short, and long bodies; drags/flings to 1.0; drags down to 2/3 first, then closes keeping tabs; tab switches keep the stop.
+- [x] Handle and tab row drag the sheet; horizontal scrolling of tabs and code lines works.
+- [x] Single compact top row on both sheet (visual chip 32–36 px, touch targets >= 48 px) and dock (36 px), no title, no back chevron.
+- [x] Plus button at start edge opens registry-driven menu (`Files`, `Conversation details`); selecting an open tab activates it; file tabs absent.
+- [x] Defects 6a, 6b, 6c, 6d each reproduced red first and fixed green.
+- [x] All kept and new keys present; unused l10n keys removed; `en` and `ar` updated.
+- [x] Works at 320 wide, RTL, large text scale, and keyboard open.
 
 ## Definition of Done
 
@@ -168,11 +168,18 @@ shared with the dock, while repairing the four phone-test defects from
 - [x] Plan-number and done-gate scripts pass.
 - [x] `docs/plans/308-right-panel.md` updated.
 - [x] No runtime started; live-only checks listed in report.
-- [ ] Note: archiving this task plan to `docs/plans/tasks/done/` happens at PR merge time per coordinator workflow.
+- [x] Archived with the plan landing. Live proof: every stop, drag, tab and Arabic row passed on the iPhone simulator, and the 36 px dock row on macOS (2026-12-23); the closing-height overflow found there is repaired and tested.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 24.4 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 15.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-760-phone-sheet] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 0.1 | 1.2 | unclassified | cause blocked; route terminal-only |
+| reviewer r2 [review-760-phone-sheet] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 22.3 | 0.2 | rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only |
+| reviewer r1 [review-760-phone-sheet-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 15.2 | 0.0 | - | route terminal-only |
+| live | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 19.2 | 0.0 | - | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 11.9 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 81.6m wall; lines 350 vs -; weight 5 vs -; review rounds 3
