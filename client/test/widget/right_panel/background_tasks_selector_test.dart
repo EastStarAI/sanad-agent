@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
-import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab_host.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Holds the state and publishes it on a stream, like the real cubit: the
 /// selector watches the stream, not a parent widget rebuild.
@@ -69,24 +71,21 @@ void main() {
       SessionMessagesState(messages: [movedCall(taskId: 'task-a', toolCallId: 'call-a')]),
     );
     addTearDown(cubit._states.close);
-    var builds = 0;
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: BlocProvider<SessionMessagesCubit>.value(
           value: cubit,
-          child: BlocSelector<SessionMessagesCubit, SessionMessagesState, BackgroundTasksView>(
-            selector: (state) =>
-                BackgroundTasksView.fromState(state.messages),
-            builder: (context, view) {
-              builds++;
-              return Text('${view.tasks.length}');
-            },
-          ),
+          child: const Scaffold(body: BackgroundTasksTabHost()),
         ),
       ),
     );
-    expect(builds, 1);
+    await tester.pumpAndSettle();
+    BackgroundTasksTab tab() =>
+        tester.widget<BackgroundTasksTab>(find.byType(BackgroundTasksTab));
+    final before = tab();
 
     // A streamed delta: the store publishes a new list, the view is equal.
     cubit.publish(
@@ -96,12 +95,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      builds,
-      1,
-      reason: 'a text delta changes no background task, so nothing rebuilds',
+      identical(tab(), before),
+      isTrue,
+      reason: 'a text delta changes no background task, so the tab is not rebuilt',
     );
 
-    // A real background change still rebuilds.
+    // A real background change still rebuilds it.
     cubit.publish(
       cubit.state.copyWith(
         messages: [
@@ -115,6 +114,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(builds, 2);
+    expect(identical(tab(), before), isFalse);
+    expect(find.byKey(const Key('background_task_task-b')), findsOneWidget);
   });
 }

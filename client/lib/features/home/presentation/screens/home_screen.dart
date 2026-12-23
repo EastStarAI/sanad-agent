@@ -50,8 +50,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_contr
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
-import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
-import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab_host.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
@@ -348,19 +347,8 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       )
       ..register(
         RightPanelTabKind.backgroundTasks,
-        // BlocSelector compares the selected view by value, so a streamed text
-        // delta rebuilds neither the tab nor its projection.
         builder: (context, tab) =>
-            BlocSelector<SessionMessagesCubit, SessionMessagesState, BackgroundTasksView>(
-              selector: (state) => BackgroundTasksView.fromState(
-                state.messages,
-                pendingRequests: state.effectivePendingSuspendedRequests,
-              ),
-              builder: (context, view) => BackgroundTasksTab(
-                view: view,
-                onCancelTask: _cancelBackgroundTask,
-              ),
-            ),
+            BackgroundTasksTabHost(onCancelTask: _cancelBackgroundTask),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
       );
     _applyInitialSessionSelection();
