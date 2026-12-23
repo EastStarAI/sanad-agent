@@ -1295,6 +1295,48 @@ void main() {
         expect(orchestrator.isSessionCompacting(sessionId), isTrue);
       },
     );
+
+    test(
+      'a Cmd+Enter Send during a waiting manual compaction stays in the FIFO',
+      () async {
+        await startWaitingCompaction();
+        final acks = <Message>[];
+        final responses = orchestrator.responses.listen(
+          (response) => acks.add(response.message),
+        );
+        addTearDown(responses.cancel);
+
+        await orchestrator.handleEvent(
+          GatewayEvent(
+            sessionId: sessionId,
+            platformId: 'test-platform',
+            message: Message(role: MessageRole.user, content: 'QUEUE_A'),
+            turnRequest: AgentTurnRequest(
+              sessionId: sessionId,
+              message: 'QUEUE_A',
+              requestId: 'queue-a-during-compact',
+              deliveryIntent: MessageDeliveryIntent.queue,
+            ),
+          ),
+        );
+        await pump();
+
+        expect(
+          acks.where((message) => message.metadata?['queued'] == true),
+          hasLength(1),
+          reason: 'the Client learns the queued row from this acknowledgement',
+        );
+        expect(
+          orchestrator.getQueuedEvents(sessionId).map((e) => e.message.content),
+          ['QUEUE_A'],
+        );
+        expect(
+          persisted.pendingInputs.find(sessionId, 'queue-a-during-compact'),
+          isNull,
+          reason: 'an explicit queue intent is never promoted to a steer',
+        );
+      },
+    );
   });
 }
 
