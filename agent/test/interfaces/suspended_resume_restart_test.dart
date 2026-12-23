@@ -19,6 +19,7 @@ import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/core/models/view_image_media_metadata.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -1711,8 +1712,748 @@ void main() {
         }
       },
     );
+
+    test(
+      'a claimed call cancelled while it runs ends once with its cancelled '
+      'state instead of its late output',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-stop-r2';
+        const toolCallId = 'call-bg-stop-r2';
+        const requestId = 'req-bg-stop-r2';
+        const taskId = 'task-bg-stop-r2';
+        const runId = 'run-bg-stop-r2';
+
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final sessionDb = SessionDB.fromState(stateDb);
+        final checkpoint = SuspendedCheckpoint(
+          checkpointId: 'cp-bg-stop-r2',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'sleep 60'},
+          permissionPayload: const {'command': 'sleep 60'},
+          createdAt: now,
+          updatedAt: now,
+        );
+        sessionDb.saveSuspendedCheckpoint(checkpoint);
+        repo.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            runId: runId,
+            generation: 3,
+            status: BackgroundToolTaskStatus.awaitingUser,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        final bgRegistry = ToolBackgroundRegistry(
+          repository: repo.backgroundTasks,
+        );
+        getIt.registerSingleton<ToolBackgroundRegistry>(bgRegistry);
+
+        final spawned = Completer<Process>();
+        final cleanupRan = Completer<void>();
+        final releaseTool = Completer<void>();
+        final liveRegistry = ToolsRegistry()
+          ..registerTool(
+            _BgShellTestTool(
+              onRun: (context) async {
+                final proc = await Process.start('sh', ['-c', 'sleep 60']);
+                final tree = ProcessTreeController.attach(
+                  proc,
+                  usesProcessGroup: false,
+                );
+                context!.cancellationScope?.register(
+                  'shell_execute:$toolCallId',
+                  () async {
+                    await tree.terminate(
+                      gracePeriod: const Duration(milliseconds: 100),
+                    );
+                    if (!cleanupRan.isCompleted) cleanupRan.complete();
+                  },
+                );
+                if (!spawned.isCompleted) spawned.complete(proc);
+                // A tool that ignores the cancellation until it returns: its
+                // late output must never be published as the call's outcome.
+                await releaseTool.future;
+                return ToolExecutionResult.text('late stale output');
+              },
+            ),
+          );
+        final toolCoordinator = ToolExecutionCoordinator(
+          sessionId: sessionId,
+          registry: liveRegistry,
+          sessionManager: mockSessionManager,
+          pluginManager: PluginManager(),
+          checkpointCoordinator: ContinuationCheckpointCoordinator(
+            sessionId: sessionId,
+          ),
+        );
+
+        when(mockSessionManager.getSuspendedCheckpointByRequestId(requestId))
+            .thenAnswer((_) => sessionDb.getSuspendedCheckpointByRequestId(requestId));
+        when(
+          mockSessionManager.updateSuspendedCheckpointStatus(
+            requestId: requestId,
+            status: anyNamed('status'),
+          ),
+        ).thenAnswer((invocation) {
+          sessionDb.updateSuspendedCheckpointStatus(
+            requestId: requestId,
+            status: invocation.namedArguments[#status] as String,
+          );
+        });
+        when(mockSessionManager.listSuspendedCheckpoints()).thenAnswer(
+          (_) => sessionDb.listSuspendedCheckpoints(),
+        );
+        when(mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId))
+            .thenAnswer((_) {
+              sessionDb.deleteSuspendedCheckpointByRequestId(requestId);
+            });
+        when(mockAgentRunner.registry).thenReturn(liveRegistry);
+        when(
+          mockAgentRunner.beginAuthoritativeRun(runId, generation: 3),
+        ).thenReturn(null);
+        when(mockAgentRunner.endAuthoritativeRun(runId)).thenReturn(null);
+        when(
+          mockAgentRunner.resumeAfterToolCall(
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            arguments: checkpoint.toolArguments,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            forcedOutput: null,
+            forcedIsError: false,
+            forcedErrorCode: null,
+            onToolEvent: anyNamed('onToolEvent'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((invocation) async* {
+          await toolCoordinator.executeSingleToolCall(
+            ToolCall(
+              id: toolCallId,
+              name: 'shell_execute',
+              arguments: checkpoint.toolArguments,
+            ),
+            callbacks: _NoopToolCallbacks(),
+            onToolEvent:
+                invocation.namedArguments[#onToolEvent] as ToolEventCallback?,
+            adoptClaimedBackgroundTask: true,
+          );
+          yield 'done';
+        });
+
+        final checkpointStore = SuspendedCheckpointStore(
+          sessionManager: mockSessionManager,
+        );
+        getIt.registerSingleton<SuspendedCheckpointStore>(checkpointStore);
+        final service = SuspendedResumeService(
+          checkpointStore: checkpointStore,
+          sessionManager: mockSessionManager,
+          runtimeCatalog: runtimeCatalog,
+          runtimeContextBuilder: const RuntimeContextBuilder(
+            skillRegistry: SkillRegistry(),
+          ),
+          workspaceRuntimeService: workspaceRuntimeService,
+          permissionManager: getIt<PermissionManager>(),
+          persistedState: repo,
+        );
+
+        final responses = <GatewayResponse>[];
+        final resumeFuture = service.resumeBackgroundDecision(
+          requestId: requestId,
+          decision: const {'allowed': true},
+          emitResponse: (response) async => responses.add(response),
+        );
+
+        Process? child;
+        try {
+          child = await spawned.future.timeout(const Duration(seconds: 5));
+          final cancelFuture = bgRegistry.cancelToolCall(sessionId, toolCallId);
+          await cleanupRan.future.timeout(const Duration(seconds: 5));
+          releaseTool.complete();
+          await resumeFuture.timeout(const Duration(seconds: 5));
+          await cancelFuture.timeout(const Duration(seconds: 5));
+
+          final toolResult = responses
+              .where((response) => response.isToolResult)
+              .single;
+          final background =
+              toolResult.message.metadata?['background'] as Map?;
+          expect(background?['state'], 'cancelled');
+          expect(background?['task_id'], taskId);
+          expect(toolResult.isToolError, isTrue);
+          expect(
+            toolResult.message.content,
+            isNot(contains('late stale output')),
+          );
+        } finally {
+          if (child != null) child.kill(ProcessSignal.sigkill);
+          if (!releaseTool.isCompleted) releaseTool.complete();
+          await resumeFuture.timeout(const Duration(seconds: 5));
+        }
+      },
+      skip: Platform.isWindows,
+    );
+
+    test(
+      'a claimed call re-arms its reserved timeout after restart and ends '
+      'timed out once',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-timeout-r2';
+        const toolCallId = 'call-bg-timeout-r2';
+        const requestId = 'req-bg-timeout-r2';
+        const taskId = 'task-bg-timeout-r2';
+        const runId = 'run-bg-timeout-r2';
+
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final sessionDb = SessionDB.fromState(stateDb);
+        final checkpoint = SuspendedCheckpoint(
+          checkpointId: 'cp-bg-timeout-r2',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'sleep 60', 'timeout_ms': 400},
+          permissionPayload: const {'command': 'sleep 60'},
+          createdAt: now,
+          updatedAt: now,
+        );
+        sessionDb.saveSuspendedCheckpoint(checkpoint);
+        repo.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            runId: runId,
+            generation: 3,
+            status: BackgroundToolTaskStatus.awaitingUser,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        final bgRegistry = ToolBackgroundRegistry(
+          repository: repo.backgroundTasks,
+        );
+        getIt.registerSingleton<ToolBackgroundRegistry>(bgRegistry);
+
+        final spawned = Completer<Process>();
+        final cleanupRan = Completer<void>();
+        final releaseTool = Completer<void>();
+        final liveRegistry = ToolsRegistry()
+          ..registerTool(
+            _BgShellTestTool(
+              onRun: (context) async {
+                final proc = await Process.start('sh', ['-c', 'sleep 60']);
+                final tree = ProcessTreeController.attach(
+                  proc,
+                  usesProcessGroup: false,
+                );
+                context!.cancellationScope?.register(
+                  'shell_execute:$toolCallId',
+                  () async {
+                    await tree.terminate(
+                      gracePeriod: const Duration(milliseconds: 100),
+                    );
+                    if (!cleanupRan.isCompleted) cleanupRan.complete();
+                  },
+                );
+                if (!spawned.isCompleted) spawned.complete(proc);
+                await releaseTool.future;
+                return ToolExecutionResult.text('late stale output');
+              },
+            ),
+          );
+        final toolCoordinator = ToolExecutionCoordinator(
+          sessionId: sessionId,
+          registry: liveRegistry,
+          sessionManager: mockSessionManager,
+          pluginManager: PluginManager(),
+          checkpointCoordinator: ContinuationCheckpointCoordinator(
+            sessionId: sessionId,
+          ),
+        );
+
+        when(mockSessionManager.getSuspendedCheckpointByRequestId(requestId))
+            .thenAnswer((_) => sessionDb.getSuspendedCheckpointByRequestId(requestId));
+        when(
+          mockSessionManager.updateSuspendedCheckpointStatus(
+            requestId: requestId,
+            status: anyNamed('status'),
+          ),
+        ).thenAnswer((invocation) {
+          sessionDb.updateSuspendedCheckpointStatus(
+            requestId: requestId,
+            status: invocation.namedArguments[#status] as String,
+          );
+        });
+        when(mockSessionManager.listSuspendedCheckpoints()).thenAnswer(
+          (_) => sessionDb.listSuspendedCheckpoints(),
+        );
+        when(mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId))
+            .thenAnswer((_) {
+              sessionDb.deleteSuspendedCheckpointByRequestId(requestId);
+            });
+        when(mockAgentRunner.registry).thenReturn(liveRegistry);
+        when(
+          mockAgentRunner.beginAuthoritativeRun(runId, generation: 3),
+        ).thenReturn(null);
+        when(mockAgentRunner.endAuthoritativeRun(runId)).thenReturn(null);
+        when(
+          mockAgentRunner.resumeAfterToolCall(
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            arguments: checkpoint.toolArguments,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            forcedOutput: null,
+            forcedIsError: false,
+            forcedErrorCode: null,
+            onToolEvent: anyNamed('onToolEvent'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((invocation) async* {
+          await toolCoordinator.executeSingleToolCall(
+            ToolCall(
+              id: toolCallId,
+              name: 'shell_execute',
+              arguments: checkpoint.toolArguments,
+            ),
+            callbacks: _NoopToolCallbacks(),
+            onToolEvent:
+                invocation.namedArguments[#onToolEvent] as ToolEventCallback?,
+            adoptClaimedBackgroundTask: true,
+          );
+          yield 'done';
+        });
+
+        final checkpointStore = SuspendedCheckpointStore(
+          sessionManager: mockSessionManager,
+        );
+        getIt.registerSingleton<SuspendedCheckpointStore>(checkpointStore);
+        final service = SuspendedResumeService(
+          checkpointStore: checkpointStore,
+          sessionManager: mockSessionManager,
+          runtimeCatalog: runtimeCatalog,
+          runtimeContextBuilder: const RuntimeContextBuilder(
+            skillRegistry: SkillRegistry(),
+          ),
+          workspaceRuntimeService: workspaceRuntimeService,
+          permissionManager: getIt<PermissionManager>(),
+          persistedState: repo,
+        );
+
+        final responses = <GatewayResponse>[];
+        final resumeFuture = service.resumeBackgroundDecision(
+          requestId: requestId,
+          decision: const {'allowed': true},
+          emitResponse: (response) async => responses.add(response),
+        );
+
+        Process? child;
+        try {
+          child = await spawned.future.timeout(const Duration(seconds: 5));
+          // The reserved timeout is the call's budget: it must expire for
+          // real after the restart, without any wall-clock deadline row.
+          await cleanupRan.future.timeout(const Duration(seconds: 5));
+          expect(
+            bgRegistry.task(taskId)?.cancellationScope.reason,
+            RunCancellationReason.timeout,
+          );
+          releaseTool.complete();
+          await resumeFuture.timeout(const Duration(seconds: 5));
+
+          final toolResult = responses
+              .where((response) => response.isToolResult)
+              .single;
+          final background =
+              toolResult.message.metadata?['background'] as Map?;
+          expect(background?['state'], 'timedOut');
+          expect(background?['task_id'], taskId);
+          expect(
+            toolResult.message.content,
+            isNot(contains('late stale output')),
+          );
+        } finally {
+          if (child != null) child.kill(ProcessSignal.sigkill);
+          if (!releaseTool.isCompleted) releaseTool.complete();
+          await resumeFuture.timeout(const Duration(seconds: 5));
+        }
+      },
+      skip: Platform.isWindows,
+    );
+
+    test(
+      'a late throw after the deadline ends the claimed call once with the '
+      'authoritative result',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-order-r2';
+        const toolCallId = 'call-bg-order-r2';
+        const taskId = 'task-bg-order-r2';
+
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final record = BackgroundToolTaskRecord(
+          taskId: taskId,
+          sessionId: sessionId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          runId: 'run-bg-order-r2',
+          generation: 2,
+          status: BackgroundToolTaskStatus.running,
+          movedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        );
+        repo.backgroundTasks.insertTask(record);
+        final bgRegistry = ToolBackgroundRegistry(
+          repository: repo.backgroundTasks,
+        );
+        getIt.registerSingleton<ToolBackgroundRegistry>(bgRegistry);
+        final task = bgRegistry.attachClaimed(
+          record: record,
+          arguments: const {'command': 'sleep 60'},
+        );
+        bgRegistry.armClaimedDeadline(
+          task,
+          const Duration(milliseconds: 300),
+        );
+
+        final spawned = Completer<Process>();
+        final cleanupRan = Completer<void>();
+        final releaseTool = Completer<void>();
+        final liveRegistry = ToolsRegistry()
+          ..registerTool(
+            _BgShellTestTool(
+              onRun: (context) async {
+                final proc = await Process.start('sh', ['-c', 'sleep 60']);
+                final tree = ProcessTreeController.attach(
+                  proc,
+                  usesProcessGroup: false,
+                );
+                context!.cancellationScope?.register(
+                  'shell_execute:$toolCallId',
+                  () async {
+                    await tree.terminate(
+                      gracePeriod: const Duration(milliseconds: 100),
+                    );
+                    if (!cleanupRan.isCompleted) cleanupRan.complete();
+                  },
+                );
+                if (!spawned.isCompleted) spawned.complete(proc);
+                await releaseTool.future;
+                return ToolExecutionResult.text('late stale output');
+              },
+            ),
+          );
+        final toolCoordinator = ToolExecutionCoordinator(
+          sessionId: sessionId,
+          registry: liveRegistry,
+          sessionManager: mockSessionManager,
+          pluginManager: PluginManager(),
+          checkpointCoordinator: ContinuationCheckpointCoordinator(
+            sessionId: sessionId,
+          ),
+        );
+        final callbacks = _RecordingTypedCallbacks();
+        final events =
+            <
+              ({
+                String? output,
+                bool isError,
+                Map<String, dynamic>? background,
+              })
+            >[];
+
+        Process? child;
+        try {
+          final execution = toolCoordinator.executeSingleToolCall(
+            ToolCall(
+              id: toolCallId,
+              name: 'shell_execute',
+              arguments: const {'command': 'sleep 60'},
+            ),
+            callbacks: callbacks,
+            onToolEvent:
+                ({
+                  required String toolName,
+                  String? input,
+                  String? output,
+                  ViewImageMediaMetadata? media,
+                  required bool isError,
+                  required bool isStart,
+                  String? toolRunId,
+                  DateTime? startedAt,
+                  DateTime? terminalAt,
+                  int? runtimeMs,
+                  String? errorCode,
+                  Map<String, dynamic>? background,
+                }) async {
+                  if (isStart) return;
+                  callbacks.order.add('event');
+                  events.add((
+                    output: output,
+                    isError: isError,
+                    background: background,
+                  ));
+                },
+            adoptClaimedBackgroundTask: true,
+          );
+          child = await spawned.future.timeout(const Duration(seconds: 5));
+          await cleanupRan.future.timeout(const Duration(seconds: 5));
+          releaseTool.completeError(StateError('late stale failure'));
+          await execution.timeout(const Duration(seconds: 5));
+
+          expect(callbacks.order, ['append', 'event']);
+          final row = callbacks.rows.single;
+          final background = row.metadata?['background'] as Map?;
+          expect(background?['state'], 'timedOut');
+          expect(background?['task_id'], taskId);
+          expect(events.single.background?['state'], 'timedOut');
+          expect(events.single.isError, isTrue);
+          expect(
+            events.single.output,
+            contains('Tool execution timed out'),
+          );
+          expect(events.single.output, isNot(contains('late stale failure')));
+        } finally {
+          if (child != null) child.kill(ProcessSignal.sigkill);
+          if (!releaseTool.isCompleted) releaseTool.complete();
+        }
+      },
+      skip: Platform.isWindows,
+    );
+
+    for (final ending in _claimedEndings) {
+      test(
+        'a ${ending.name} resume commits its block before it emits',
+        () async {
+          final now = DateTime.now().toUtc();
+          final sessionId = 'session-ending-${ending.slug}';
+          final toolCallId = 'call-ending-${ending.slug}';
+          final taskId = 'task-ending-${ending.slug}';
+          stateDb.db.execute(
+            "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+            "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+            [now.toIso8601String(), now.toIso8601String()],
+          );
+          final record = BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            toolName: 'shell_execute',
+            runId: 'run-ending-${ending.slug}',
+            generation: 1,
+            status: BackgroundToolTaskStatus.running,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          );
+          repo.backgroundTasks.insertTask(record);
+          final bgRegistry = ToolBackgroundRegistry(
+            repository: repo.backgroundTasks,
+          );
+          getIt.registerSingleton<ToolBackgroundRegistry>(bgRegistry);
+          bgRegistry.attachClaimed(record: record);
+
+          final liveRegistry = ToolsRegistry()
+            ..registerTool(
+              _BgShellTestTool(
+                onRun: (context) async {
+                  final reason = ending.cancelReason;
+                  if (reason != null) {
+                    await context!.cancellationScope!.cancel(reason: reason);
+                  }
+                  if (ending.throws) throw StateError('late failure');
+                  return ToolExecutionResult.text(
+                    ending.isError ? 'command failed' : 'command output',
+                    isError: ending.isError,
+                  );
+                },
+              ),
+            );
+          final toolCoordinator = ToolExecutionCoordinator(
+            sessionId: sessionId,
+            registry: liveRegistry,
+            sessionManager: mockSessionManager,
+            pluginManager: PluginManager(),
+            checkpointCoordinator: ContinuationCheckpointCoordinator(
+              sessionId: sessionId,
+            ),
+          );
+          final callbacks = _RecordingTypedCallbacks();
+          final blocks = <Map<String, dynamic>?>[];
+
+          await toolCoordinator.executeSingleToolCall(
+            ToolCall(id: toolCallId, name: 'shell_execute', arguments: const {}),
+            callbacks: callbacks,
+            onToolEvent:
+                ({
+                  required String toolName,
+                  String? input,
+                  String? output,
+                  ViewImageMediaMetadata? media,
+                  required bool isError,
+                  required bool isStart,
+                  String? toolRunId,
+                  DateTime? startedAt,
+                  DateTime? terminalAt,
+                  int? runtimeMs,
+                  String? errorCode,
+                  Map<String, dynamic>? background,
+                }) async {
+                  if (isStart) return;
+                  callbacks.order.add('event');
+                  blocks.add(background);
+                },
+            forcedOutput: ending.forcedOutput,
+            forcedIsError: ending.isError,
+            adoptClaimedBackgroundTask: true,
+          );
+
+          expect(callbacks.order, ['append', 'event'], reason: ending.name);
+          final row = callbacks.rows.single;
+          expect(
+            (row.metadata?['background'] as Map?)?['state'],
+            ending.state,
+            reason: ending.name,
+          );
+          expect(blocks.single?['state'], ending.state, reason: ending.name);
+        },
+        skip: Platform.isWindows,
+      );
+    }
   });
 }
+
+/// One ending of a background-owned resume: what the call does and the
+/// terminal state its row must record before the event.
+const _claimedEndings =
+    <
+      ({
+        String name,
+        String slug,
+        String? forcedOutput,
+        bool isError,
+        bool throws,
+        RunCancellationReason? cancelReason,
+        String state,
+      })
+    >[
+      (
+        name: 'question answer',
+        slug: 'answer',
+        forcedOutput: 'README.md',
+        isError: false,
+        throws: false,
+        cancelReason: null,
+        state: 'done',
+      ),
+      (
+        name: 'secret skip',
+        slug: 'skip',
+        forcedOutput: 'Secret request skipped.',
+        isError: false,
+        throws: false,
+        cancelReason: null,
+        state: 'done',
+      ),
+      (
+        name: 'secret save',
+        slug: 'save',
+        forcedOutput: 'Secret stored.',
+        isError: false,
+        throws: false,
+        cancelReason: null,
+        state: 'done',
+      ),
+      (
+        name: 'denied permission',
+        slug: 'deny',
+        forcedOutput: 'Error executing tool: User denied permission.',
+        isError: true,
+        throws: false,
+        cancelReason: null,
+        state: 'error',
+      ),
+      (
+        name: 'command success',
+        slug: 'success',
+        forcedOutput: null,
+        isError: false,
+        throws: false,
+        cancelReason: null,
+        state: 'done',
+      ),
+      (
+        name: 'command failure',
+        slug: 'failure',
+        forcedOutput: null,
+        isError: true,
+        throws: false,
+        cancelReason: null,
+        state: 'error',
+      ),
+      (
+        name: 'stop',
+        slug: 'stop',
+        forcedOutput: null,
+        isError: false,
+        throws: false,
+        cancelReason: RunCancellationReason.userStop,
+        state: 'cancelled',
+      ),
+      (
+        name: 'deadline',
+        slug: 'deadline',
+        forcedOutput: null,
+        isError: false,
+        throws: false,
+        cancelReason: RunCancellationReason.timeout,
+        state: 'timedOut',
+      ),
+      (
+        name: 'late return',
+        slug: 'late-return',
+        forcedOutput: null,
+        isError: true,
+        throws: false,
+        cancelReason: RunCancellationReason.userStop,
+        state: 'cancelled',
+      ),
+      (
+        name: 'late throw',
+        slug: 'late-throw',
+        forcedOutput: null,
+        isError: false,
+        throws: true,
+        cancelReason: RunCancellationReason.timeout,
+        state: 'timedOut',
+      ),
+    ];
 
 /// Deterministic MCP facade for suites that resume runtime context without an
 /// ambient prepared Sanad home; the suites under test do not exercise MCP.
@@ -1775,6 +2516,62 @@ class _NoopToolCallbacks extends ToolExecutionCallbacks {
 
   @override
   bool isToolMessagePresent(String toolCallId) => false;
+
+  @override
+  void saveHistory() {}
+}
+
+class _RecordingTypedCallbacks extends ToolExecutionCallbacks
+    implements TypedToolExecutionCallbacks {
+  final List<String> order = [];
+  final List<Message> rows = [];
+
+  @override
+  Future<void> addTypedToolMessage(
+    ToolCall toolCall,
+    ToolExecutionResult result, {
+    DateTime? startedAt,
+    DateTime? terminalAt,
+    int? runtimeMs,
+    Map<String, dynamic>? background,
+  }) async {
+    order.add('append');
+    rows.add(
+      Message(
+        role: MessageRole.tool,
+        toolCallId: toolCall.id,
+        toolResult: result,
+        metadata: {
+          'tool_call_id': toolCall.id,
+          'is_error': result.isError,
+          'started_at': ?startedAt?.toIso8601String(),
+          'terminal_at': ?terminalAt?.toIso8601String(),
+          'runtime_ms': ?runtimeMs,
+          'background': ?background,
+        },
+      ),
+    );
+  }
+
+  @override
+  Future<void> addToolMessage(
+    ToolCall toolCall,
+    String result, {
+    required bool isError,
+    DateTime? startedAt,
+    DateTime? terminalAt,
+    int? runtimeMs,
+  }) async {}
+
+  @override
+  void applyPendingSteerToToolResults(int numToolCalls) {}
+
+  @override
+  int currentHistoryLength() => rows.length;
+
+  @override
+  bool isToolMessagePresent(String toolCallId) =>
+      rows.any((message) => message.toolCallId == toolCallId);
 
   @override
   void saveHistory() {}

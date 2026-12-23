@@ -143,8 +143,13 @@ class BackgroundToolTask {
   }
 
   /// The additive `background` block the live tool event carries.
-  Map<String, dynamic> toEventBlock() => {
-    'state': status.storageName,
+  ///
+  /// [state] reports a terminal state the durable row deliberately does not
+  /// hold yet: a claimed call whose own scope closed while it ran is ended by
+  /// the event's row, not by a terminal record that a restart would deliver
+  /// again.
+  Map<String, dynamic> toEventBlock({BackgroundToolTaskStatus? state}) => {
+    'state': (state ?? status).storageName,
     'task_id': taskId,
     'moved_at': ?movedAt?.toIso8601String(),
     'deadline_at': ?deadlineAt?.toIso8601String(),
@@ -292,6 +297,21 @@ class ToolBackgroundRegistry {
     if (!task.settled.isCompleted) task.settled.complete();
   }
 
+  /// Arms a claimed task's deadline from the timeout restored with its
+  /// approval.
+  ///
+  /// The running time before the restart is not durable, so the whole
+  /// reserved timeout is armed again: the restored call can only end later
+  /// than it really had left, never earlier. The approval wait is not
+  /// counted, because the budget starts now.
+  void armClaimedDeadline(BackgroundToolTask task, Duration? timeout) {
+    if (timeout == null || task.budget != null) return;
+    task.budget = timeout;
+    task.activeTime.start();
+    _refreshDeadline(task);
+    _armDeadline(task);
+  }
+
   /// Every live task of one session, oldest first.
   List<BackgroundToolTask> tasksFor(String sessionId) => [
     for (final task in _tasks.values)
@@ -394,6 +414,35 @@ class ToolBackgroundRegistry {
         to: BackgroundToolTaskStatus.running,
       );
     }
+  }
+
+  /// The outcome of a claimed call whose own scope closed while it ran (Stop
+  /// or its deadline).
+  ///
+  /// Its late output is not publishable, so the task's cancellation is the one
+  /// authoritative result. The block reports the terminal state on the call's
+  /// real history row; no terminal record is written, because a restart would
+  /// deliver that record as a second entry.
+  ({ToolExecutionResult result, Map<String, dynamic> block})
+  claimedCancellationOutcome(BackgroundToolTask task) {
+    final timedOut =
+        task.cancellationScope.reason == RunCancellationReason.timeout;
+    return (
+      result: ToolExecutionResult.text(
+        timedOut
+            ? 'Error: Tool execution timed out.'
+            : 'Error: Tool execution cancelled.',
+        isError: true,
+        errorCode: timedOut
+            ? ToolResultErrorCode.timedOut
+            : ToolResultErrorCode.executionFailed,
+      ),
+      block: task.toEventBlock(
+        state: timedOut
+            ? BackgroundToolTaskStatus.timedOut
+            : BackgroundToolTaskStatus.cancelled,
+      ),
+    );
   }
 
   /// The live task of one tool call, if any.
@@ -953,6 +1002,9 @@ runOrMoveWhenPossible({
   if (adoptClaimedTask && registry != null) {
     final claimed = registry.taskForToolCall(sessionId, toolCall.id);
     if (claimed != null && claimed.isMoved) {
+      // The timeout reserved by the original call is restored with the
+      // approval: the adopted call runs under the same budget as a live one.
+      registry.armClaimedDeadline(claimed, options?.timeout);
       return (
         result: await run(
           claimed.cancellationScope,

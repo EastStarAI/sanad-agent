@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -27,6 +28,7 @@ class StreamRevealTimelineController {
     required bool Function() canActivateTailFollow,
     required RenderBox? Function() viewportBox,
     required RenderBox? Function() latestEventBox,
+    required double Function() visibleContentTopInset,
     required double Function() visibleContentBottomInset,
     required void Function() onActivateAtBoundary,
     required void Function() onChanged,
@@ -42,6 +44,7 @@ class StreamRevealTimelineController {
        _canActivateTailFollow = canActivateTailFollow,
        _viewportBox = viewportBox,
        _latestEventBox = latestEventBox,
+       _visibleContentTopInset = visibleContentTopInset,
        _visibleContentBottomInset = visibleContentBottomInset,
        _onActivateAtBoundary = onActivateAtBoundary,
        _onChanged = onChanged;
@@ -60,6 +63,7 @@ class StreamRevealTimelineController {
   final bool Function() _canActivateTailFollow;
   final RenderBox? Function() _viewportBox;
   final RenderBox? Function() _latestEventBox;
+  final double Function() _visibleContentTopInset;
   final double Function() _visibleContentBottomInset;
   final void Function() _onActivateAtBoundary;
   final void Function() _onChanged;
@@ -235,8 +239,48 @@ class StreamRevealTimelineController {
   /// Mounts the lazy tail when a reveal arrived while it was unmounted: the
   /// tail's own listener applies the intent once it builds.
   void revealPendingCard(PendingCardRevealIntent? intent, String? sessionId, GlobalKey tailKey) {
-    if (intent == null || intent.sessionId != sessionId || tailKey.currentContext != null) return;
+    if (intent == null || intent.sessionId != sessionId) return;
+    final box = tailKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box != null && box.attached && box.hasSize) return;
     jumpToBottomNow();
+  }
+
+  /// Scrolls [cardContext] into the visible band above the composer using
+  /// viewport reveal offsets (valid even for offstage keep-alive cards): a
+  /// card that fits shows in full; a card taller than the band aligns to its
+  /// top.
+  void revealCardInView(BuildContext cardContext, {int remainingFrames = 4}) {
+    if (!_isMounted() || !cardContext.mounted || !scrollController.hasClients) return;
+    // An explicit reveal takes the scroll exactly like a user scroll away:
+    // tail follow, its eligibility, and queued frames end, so the next
+    // streamed layout cannot pull the card back to the tail.
+    tailFollow.releaseFollowForScroll();
+    final cardBox = cardContext.findRenderObject() as RenderBox?;
+    final viewport = cardBox == null ? null : RenderAbstractViewport.maybeOf(cardBox);
+    if (cardBox == null || !cardBox.attached || !cardBox.hasSize || viewport == null) {
+      if (remainingFrames > 1) {
+        jumpToBottomNow();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          revealCardInView(cardContext, remainingFrames: remainingFrames - 1);
+        });
+      }
+      return;
+    }
+    final position = scrollController.position;
+    final topTarget = viewport.getOffsetToReveal(cardBox, 0.0).offset - _visibleContentTopInset();
+    final bottomTarget =
+        viewport.getOffsetToReveal(cardBox, 1.0).offset + _visibleContentBottomInset();
+    final rawTarget = bottomTarget > topTarget
+        ? topTarget
+        : position.pixels > topTarget
+            ? topTarget
+            : position.pixels < bottomTarget
+                ? bottomTarget
+                : position.pixels;
+    final target = rawTarget
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    tailFollow.jumpIfDifferent(target);
   }
 
   void activateTailFollowAtBoundary({int remainingFrames = 2}) {

@@ -8,6 +8,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_capabilit
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 
 /// Supplies the two background tool controls to every tool row in the
@@ -91,7 +92,50 @@ class BackgroundToolControlsHost extends StatelessWidget {
 class BackgroundToolControls extends StatelessWidget {
   const BackgroundToolControls({super.key, required this.event});
 
+  static const double _phoneTouchTarget = 44.0;
+
   final CanonicalEvent event;
+
+  Widget _actionButton(
+    BuildContext context, {
+    required Key key,
+    required String label,
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) {
+    final isMobile = AppPlatform.isMobile;
+    return Semantics(
+      button: true,
+      label: label,
+      child: IconButton(
+        key: key,
+        tooltip: label,
+        style: isMobile
+            ? IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(_phoneTouchTarget, _phoneTouchTarget),
+                maximumSize: const Size(_phoneTouchTarget, _phoneTouchTarget),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.standard,
+              )
+            : ConversationActionStyle.buttonStyle,
+        visualDensity: isMobile ? VisualDensity.standard : VisualDensity.compact,
+        constraints: isMobile
+            ? const BoxConstraints.tightFor(
+                width: _phoneTouchTarget,
+                height: _phoneTouchTarget,
+              )
+            : ConversationActionStyle.constraints,
+        padding: EdgeInsets.zero,
+        onPressed: onPressed,
+        icon: Icon(
+          icon,
+          size: ConversationActionStyle.iconSize,
+          color: ConversationActionStyle.iconColor(context),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -122,23 +166,12 @@ class BackgroundToolControls extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (openBackgroundTasks != null)
-          Semantics(
-            button: true,
+          _actionButton(
+            context,
+            key: Key('tool_open_background_tasks_$toolCallId'),
             label: localizations.openBackgroundTasksTooltip,
-            child: IconButton(
-              key: Key('tool_open_background_tasks_$toolCallId'),
-              tooltip: localizations.openBackgroundTasksTooltip,
-              style: ConversationActionStyle.buttonStyle,
-              visualDensity: VisualDensity.compact,
-              constraints: ConversationActionStyle.constraints,
-              padding: EdgeInsets.zero,
-              onPressed: openBackgroundTasks,
-              icon: Icon(
-                Icons.list_alt_rounded,
-                size: ConversationActionStyle.iconSize,
-                color: ConversationActionStyle.iconColor(context),
-              ),
-            ),
+            icon: Icons.list_alt_rounded,
+            onPressed: openBackgroundTasks,
           ),
         if (isRunning && !taskRunning)
           TextButton(
@@ -159,23 +192,12 @@ class BackgroundToolControls extends StatelessWidget {
             ),
           ),
         if (isRunning || taskRunning)
-          Semantics(
-            button: true,
+          _actionButton(
+            context,
+            key: Key('tool_cancel_call_$toolCallId'),
             label: localizations.cancelToolCall,
-            child: IconButton(
-              key: Key('tool_cancel_call_$toolCallId'),
-              tooltip: localizations.cancelToolCall,
-              style: ConversationActionStyle.buttonStyle,
-              visualDensity: VisualDensity.compact,
-              constraints: ConversationActionStyle.constraints,
-              padding: EdgeInsets.zero,
-              onPressed: () => scope.onCancelToolCall(toolCallId),
-              icon: Icon(
-                Icons.close_rounded,
-                size: ConversationActionStyle.iconSize,
-                color: ConversationActionStyle.iconColor(context),
-              ),
-            ),
+            icon: Icons.close_rounded,
+            onPressed: () => scope.onCancelToolCall(toolCallId),
           ),
       ],
     );
@@ -210,8 +232,10 @@ class BackgroundToolBadge extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsetsDirectional.only(start: 6),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Container(
             key: Key('tool_background_chip_$chipKeyId'),
@@ -232,19 +256,22 @@ class BackgroundToolBadge extends StatelessWidget {
                   color: colorScheme.primary,
                 ),
                 const SizedBox(width: 3),
-                Text(
-                  l10n.backgroundChipLabel,
-                  style: AppTypography.text(
-                    context,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: colorScheme.primary,
+                Flexible(
+                  child: Text(
+                    l10n.backgroundChipLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.text(
+                      context,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: colorScheme.primary,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 6),
           Tooltip(
             message: background.taskId,
             child: Directionality(
@@ -259,8 +286,7 @@ class BackgroundToolBadge extends StatelessWidget {
               ),
             ),
           ),
-          if (movedAt != null && movedAtText.isNotEmpty) ...[
-            const SizedBox(width: 6),
+          if (movedAt != null && movedAtText.isNotEmpty)
             Tooltip(
               message: EventMetadataFormatter.dateTooltip(movedAt, context),
               child: Text(
@@ -273,7 +299,6 @@ class BackgroundToolBadge extends StatelessWidget {
                 ),
               ),
             ),
-          ],
         ],
       ),
     );

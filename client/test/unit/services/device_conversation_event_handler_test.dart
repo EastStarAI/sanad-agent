@@ -915,6 +915,73 @@ void main() {
     expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
   });
 
+  test('resolving one waiting card moves only its awaiting_user row to running until background_result settles it', () async {
+    final movedAt = DateTime.utc(2026, 12, 23, 18, 15).toIso8601String();
+    for (final n in [1, 2]) {
+      socket.eventRouter.routeEvent(
+        _envelope('tool_result', {
+          'session_id': 'session-1',
+          'tool_call_id': 'call-$n',
+          'tool': 'system_ask_user',
+          'output': 'Still running in background as task-$n.',
+          'isError': false,
+          'background': {
+            'state': 'awaiting_user',
+            'task_id': 'task-$n',
+            'moved_at': movedAt,
+          },
+        }),
+      );
+      socket.eventRouter.routeEvent(
+        _envelope('tool_permission_request', {
+          'session_id': 'session-1',
+          'request_id': 'req-$n',
+          'tool_call_id': 'call-$n',
+          'tool_name': 'system_ask_user',
+        }),
+      );
+    }
+    await Future<void>.delayed(Duration.zero);
+
+    String? stateOf(String callId) => store.currentMessages
+        .firstWhere((e) => e.toolCallId == callId)
+        .background
+        ?.state;
+
+    expect(stateOf('call-1'), 'awaiting_user');
+    expect(stateOf('call-2'), 'awaiting_user');
+
+    socket.eventRouter.routeEvent(
+      _envelope('tool_permission_resolved', {
+        'session_id': 'session-1',
+        'request_id': 'req-1',
+        'outcome': 'resolved',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(stateOf('call-1'), 'running');
+    expect(stateOf('call-2'), 'awaiting_user');
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['req-2'],
+    );
+
+    socket.eventRouter.routeEvent({
+      ..._envelope('background_result', {
+        'session_id': 'session-1',
+        'content': 'Background task task-1 finished.',
+      }),
+      'origin_kind': 'background_result',
+      'background_task_id': 'task-1',
+      'background_task_status': 'done',
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(stateOf('call-1'), 'done');
+    expect(stateOf('call-2'), 'awaiting_user');
+  });
+
   test('one authoritative read builds every waiting card of the session', () async {
     store.hydrateSessionState({
       'session_id': 'session-1',

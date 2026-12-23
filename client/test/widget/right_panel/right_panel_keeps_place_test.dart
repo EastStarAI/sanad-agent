@@ -18,8 +18,10 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_media_loader_resolver.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -341,6 +343,71 @@ void main() {
     expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
     expect(find.byKey(const Key('right_panel_tab_a.dart')), findsOneWidget);
   });
+
+  testWidgets('phone sheet plus menu and tool row open Background tasks when background_tools_v1 is advertised', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    socket.autoCapabilitiesPayload = const {
+      'capabilities': {
+        'background_tools_v1': {
+          'version': 1,
+          'tools': ['shell_execute', 'system_ask_user', 'system_request_secret'],
+        },
+      },
+    };
+    conversationRepository.setMessages(device, [
+      CanonicalEvent(
+        id: 'user-1',
+        kind: EventKind.userMessage,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 1, 1, 11, 59),
+        text: 'run sleep',
+      ),
+      CanonicalEvent(
+        id: 'tool-background-1',
+        kind: EventKind.toolCall,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 1, 1, 12),
+        toolCallId: 'call-1',
+        tool: {
+          'name': 'shell_execute',
+          'input': {'command': 'sleep 10'},
+          'output': 'running in background',
+        },
+        metadata: const {
+          'background': {
+            'state': 'running',
+            'task_id': 'task-1',
+            'moved_at': '2026-01-01T12:00:30.000Z',
+          },
+        },
+      ),
+    ]);
+
+    await pumpApp(tester, size: const Size(390, 844));
+    expect(find.byKey(const Key('tool_background_chip_call-1')), findsOneWidget);
+    final openIcon = find.byKey(const Key('tool_open_background_tasks_call-1'));
+    expect(openIcon, findsOneWidget);
+
+    // The tool row icon opens the Background tasks tab in the phone sheet.
+    await tester.tap(openIcon);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_tab_backgroundTasks')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_sheet_body_backgroundTasks')), findsOneWidget);
+
+    // The plus menu lists Background tasks third after Details and Files.
+    await tester.tap(find.byKey(const Key('right_panel_add_tab_btn')));
+    await tester.pumpAndSettle();
+    final details = find.byKey(const Key('right_panel_add_conversationDetails'));
+    final files = find.byKey(const Key('right_panel_add_files'));
+    final background = find.byKey(const Key('right_panel_add_backgroundTasks'));
+    expect(details, findsOneWidget);
+    expect(files, findsOneWidget);
+    expect(background, findsOneWidget);
+    expect(tester.getTopLeft(details).dy, lessThan(tester.getTopLeft(files).dy));
+    expect(tester.getTopLeft(files).dy, lessThan(tester.getTopLeft(background).dy));
+  });
 }
 
 AuthAuthenticated _authenticatedState() => const AuthAuthenticated(
@@ -415,6 +482,13 @@ class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
 }
 
 class _TestConversationRepository extends FakeConversationRepository {
+  @override
+  Future<List<CanonicalEvent>> loadSessionHistory(DeviceConfig agent, String sessionId) async {
+    loadedHistorySessionIds.add(sessionId);
+    await onLoadSessionHistory?.call(agent, sessionId);
+    return currentMessages(agent);
+  }
+
   @override
   Future<WorkspaceFileContent> readWorkspaceFile(
     DeviceConfig device,

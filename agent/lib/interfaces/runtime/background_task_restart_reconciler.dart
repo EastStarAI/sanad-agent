@@ -320,12 +320,22 @@ class BackgroundTaskRestartReconciler {
     );
     final firstEntryMarker =
         'Still running in the background as task ${record.taskId}.';
-    return history.any(
-      (message) =>
-          message.role == MessageRole.tool &&
-          message.toolCallId == record.toolCallId &&
-          !(message.content ?? '').contains(firstEntryMarker),
-    );
+    return history.any((message) {
+      if (message.role != MessageRole.tool ||
+          message.toolCallId != record.toolCallId) {
+        return false;
+      }
+      final background = message.metadata?['background'];
+      if (background is Map) {
+        return background['task_id'] == record.taskId &&
+            BackgroundToolTaskStatus.values.any(
+              (status) =>
+                  status.isTerminal && status.storageName == background['state'],
+            );
+      }
+      // Older result rows lack the block; only those need the text heuristic.
+      return !(message.content ?? '').contains(firstEntryMarker);
+    });
   }
 
   bool _isOwnedBySessionRecovery(BackgroundToolTaskRecord record) {

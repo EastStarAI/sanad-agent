@@ -28,13 +28,11 @@ Future<void> pumpHost(
     ),
   );
   return tester.pumpWidget(
-    backgroundCapable == null
-        ? app
-        : withRightPanelMenuScopes(
-            app,
-            deviceId: 'device-1',
-            backgroundCapable: backgroundCapable,
-          ),
+    withRightPanelMenuScopes(
+      app,
+      deviceId: 'device-1',
+      backgroundCapable: backgroundCapable ?? false,
+    ),
   );
 }
 

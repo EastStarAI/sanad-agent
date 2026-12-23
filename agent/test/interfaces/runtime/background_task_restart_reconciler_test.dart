@@ -380,6 +380,41 @@ void main() {
     expect(terminated, isEmpty);
   });
 
+  test('a non-cancelled terminal result row committed before the crash keeps '
+      'its background block and owes no second entry, delivery or wake', () async {
+    insertTask(
+      'task-terminal',
+      toolCallId: 'call-terminal',
+      processFingerprint: fingerprint(4242),
+    );
+    histories[sessionId] = [
+      Message(
+        role: MessageRole.tool,
+        toolCallId: 'call-terminal',
+        // Real output may quote the placeholder verbatim.
+        content: 'Still running in the background as task task-terminal.',
+        metadata: const {
+          'tool_call_id': 'call-terminal',
+          'is_error': false,
+          'background': {'state': 'done', 'task_id': 'task-terminal'},
+        },
+      ),
+    ];
+
+    await reconcile();
+
+    expect(persisted.backgroundTasks.findTask('task-terminal'), isNull);
+    expect(terminated, isEmpty, reason: 'the call already ended');
+    expect(appender.rows, isEmpty, reason: 'the real row is the outcome');
+    expect(wakes, isEmpty);
+    final row = histories[sessionId]!.single;
+    expect(
+      (row.metadata?['background'] as Map?)?['state'],
+      'done',
+      reason: 'the row itself keeps the terminal identity',
+    );
+  });
+
   test('a crash after the append but before the delivered update keeps the '
       'real entry', () async {
     insertTask(

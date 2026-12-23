@@ -16,6 +16,7 @@ Message buildToolResultMessage({
   DateTime? startedAt,
   DateTime? terminalAt,
   int? runtimeMs,
+  Map<String, dynamic>? background,
 }) {
   // Only a file tool needs workspace metadata, and only once per result.
   final workspaceMetadata =
@@ -34,6 +35,10 @@ Message buildToolResultMessage({
       'started_at': ?startedAt?.toIso8601String(),
       'terminal_at': ?terminalAt?.toIso8601String(),
       'runtime_ms': ?runtimeMs,
+      // The additive background block of a moved call. It rides the result
+      // row itself so a reopened history keeps the task's terminal state even
+      // after the durable task record is gone.
+      'background': ?background,
       ...WorkspaceToolPathIdentity.provenance(
         workspaceId: workspaceMetadata?['workspace_id']?.toString(),
         workspaceRoot: workspaceMetadata?['workspace_path']?.toString(),

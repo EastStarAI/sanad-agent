@@ -23,6 +23,10 @@ contract as it is now, with the restart rules in one place.
   exists the column stays `NULL`. A restored background approval reattaches to
   its claimed durable task id (`attachClaimed` / `detachClaimed`) before
   execution starts so spawn identity and cancellation belong to that task.
+  When the claimed call actually runs, the timeout reserved by the original
+  call is re-armed as its budget (`armClaimedDeadline`); the pre-restart running
+  time is not durable, so the whole reserved timeout is armed again - never
+  shorter than what really remained - and the approval wait is not counted.
 - `BackgroundResultDeliveryService` is the one owner of the second entry. It
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
@@ -104,7 +108,15 @@ every answer kind - question answer, secret skip, allow and deny - so the
 Client ends the row from the event that carries the result. No second history
 entry and no second model message is produced, and an allowed command reports
 the state of its own end (`done`, `error`, `timedOut` or `cancelled`), never a
-terminal state written at the answer. After that the
+terminal state written at the answer. One path derives that block for every
+background-owned resume: the service claims the task for every answer kind, and
+the coordinator states the call's real end once - a scope that closed while it
+ran (Stop or its re-armed deadline) reports its own cancellation for a late
+return and a late throw alike, never their payload. The row is committed with
+the block before the event is published, so a crash between the two leaves the
+outcome in history instead of a Client-shown state no row holds. The row carries
+the block in its own metadata, so a reopened conversation keeps the terminal
+task identity after the record is gone. After that the
 record is superseded by `BackgroundCardAnswerCoordinator`, which is the same
 settlement startup reconciliation applies to a record whose outcome is already
 in history (marking it terminal instead would give it a synthetic second entry
@@ -167,19 +179,41 @@ without a follow-up snapshot.
 The Background tasks tab rows of a waiting task lead back to that card: the
 row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
 session and request id of the card, the conversation scrolls to the tail when
-the lazy tail is unmounted, and the mounted tail highlights that card and
-scrolls exactly it into view; on the phone sheet the tab dismisses the sheet
+the lazy tail is unmounted, and the mounted tail highlights that card once per
+reveal request and reveals it through `StreamRevealTimelineController` using
+viewport reveal offsets (valid even for offstage keep-alive cards) so a card
+that fits shows completely above the composer and a card taller than the visible
+band aligns to its top; on the phone sheet the tab dismisses the sheet
 first. The intent stays in the controller until a destination mounts and
 consumes it, so a request made while the tail is offscreen is not lost, and a
 stale intent never fires in another conversation. A row whose card the Client
-does not hold still expands its details instead. The tab projects through
-`BackgroundTasksProjection`, which gates the per-task work on a cheap change
-signal: the background-relevant events compared by identity plus the awaiting
-calls of the pending cards, so a streamed text delta re-projects nothing.
+does not hold still expands its details instead. When an explicit
+`tool_permission_resolved` ends a waiting card, `PendingCardLifecycle` asks
+`ConversationState.resumeAwaitingBackgroundRow` to move that call's
+`awaiting_user` row back to `running` immediately (mirroring
+`ToolBackgroundRegistry._resumeAfterApproval`) so the row stops saying "Waiting
+for you" live before the terminal `background_result` arrives. A moved call's
+placeholder row accepts a later terminal `background` state only for its own
+task id - never another task's, even when ordinary precedence accepts the event
+- so the row that first said running or waiting ends from its real result, while
+ordinary tool-call precedence is unchanged. The tab projects
+through `BackgroundTasksProjection`, which gates the per-task work on a cheap
+change signal: the background-relevant events compared by identity plus the
+awaiting calls of the pending cards, so a streamed text delta re-projects
+nothing while both live transitions update the row immediately.
 
 A tool row's x cancels only live work: it renders while the call runs or its
 background task still waits (running or awaiting the user), and never on a
-settled task even when the Background tasks entry icon remains.
+settled task even when the Background tasks entry icon remains. On narrow rows
+(under 600 px) the tool row header wraps the background badge and controls onto
+the next line, and the badge itself wraps its chip, task id, and timestamp so
+they fit at 320 px with 2x text in Arabic and English; wider rows keep the
+single-line layout that ellipsizes a long command to leave room for the badge
+and controls. On phones, the open and cancel controls use 44×44 touch targets
+with the glyph size unchanged. The plus-menu availability check
+(`agentAdvertisesBackgroundTools`) reads `SessionCubit` and
+`DeviceCapabilitiesCubit` non-nullably so a missing scope fails loudly instead
+of presenting as an unsupported Agent.
 
 ## Stop
 
