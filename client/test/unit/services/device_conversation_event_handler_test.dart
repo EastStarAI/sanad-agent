@@ -301,6 +301,7 @@ void main() {
       ['perm-bg', 'perm-fg'],
     );
 
+    final seqBeforeStop = store.pendingRequestSeq;
     handler.handleIncomingEvent(
       _envelope('stopped', {
         'session_id': 'session-1',
@@ -309,6 +310,20 @@ void main() {
       }),
     );
 
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['perm-bg'],
+    );
+
+    // An in-flight snapshot read before the Stop cannot revive the cleared card.
+    store.hydrateSessionState({
+      'pending_permission_request_ids': ['perm-bg', 'perm-fg'],
+      'pending_permission_request': {
+        'session_id': 'session-1',
+        'request_id': 'perm-fg',
+        'tool_name': 'shell_execute',
+      },
+    }, sessionId: 'session-1', pendingStateSeq: seqBeforeStop);
     expect(
       store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
       ['perm-bg'],

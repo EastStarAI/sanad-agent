@@ -736,22 +736,8 @@ class DeviceConversationStore {
   }
 
   /// Clears every pending card of [sessionId] except [requestIds].
-  ///
-  /// A Stop that keeps the cards of background-owned calls names them, so the
-  /// rest are cleared one by one: that records a live clear per id and an
-  /// older in-flight snapshot cannot revive them. Kept ids stay untouched.
-  void retainPendingSuspendedRequestsForSession(
-    String sessionId,
-    Set<String> requestIds,
-  ) {
-    var changed = false;
-    for (final request in _pendingSuspendedRegistry.sortedFor(sessionId)) {
-      if (requestIds.contains(request.requestId)) continue;
-      if (_pendingSuspendedRegistry.remove(sessionId, requestId: request.requestId)) {
-        changed = true;
-      }
-    }
-    if (!changed) return;
+  void retainPendingSuspendedRequestsForSession(String sessionId, Set<String> requestIds) {
+    if (!_pendingSuspendedRegistry.retainLive(sessionId, requestIds)) return;
     _emitPendingSuspended();
     _emitAttention();
   }

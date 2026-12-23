@@ -308,6 +308,65 @@ void main() {
     await cubit.close();
   });
 
+  test('a background result bumps its closed conversation in the sidebar', () async {
+    socket.setConnected(true);
+    final older = session.copyWith(
+      id: 'session-older',
+      title: 'Older session',
+      lastMessageAt: DateTime.utc(2026, 1, 1),
+      updatedAt: DateTime.utc(2026, 1, 1),
+    );
+    final newer = session.copyWith(
+      id: 'session-newer',
+      title: 'Newer session',
+      lastMessageAt: DateTime.utc(2026, 1, 2),
+      updatedAt: DateTime.utc(2026, 1, 2),
+    );
+    client.initialSessions
+      ..clear()
+      ..addAll([newer, older]);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final cacheStore = ConversationCacheStore();
+    final cacheRepository = ConversationCacheRepository(
+      cache: cacheStore,
+      transport: conversationRepository,
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      conversationCacheRepository: cacheRepository,
+    );
+    await pumpEventQueue();
+
+    expect(
+      cubit.state.agentSessions[agent.id]!.map((item) => item.id).take(2),
+      ['session-newer', 'session-older'],
+    );
+
+    cubit.handleGlobalSessionEventForTesting({
+      'device_id': agent.id,
+      'event': 'background_result',
+      'payload': {
+        'session_id': older.id,
+        'timestamp': '2026-01-03T00:00:00.000Z',
+        'message_id': 'background:task-1',
+        'origin_kind': 'background_result',
+        'background_task_id': 'task-1',
+        'background_task_status': 'done',
+      },
+    });
+    await pumpEventQueue();
+
+    final rows = cubit.state.agentSessions[agent.id]!;
+    expect(rows.first.id, 'session-older');
+    expect(rows.first.lastMessageAt, DateTime.utc(2026, 1, 3));
+    expect(rows.first.updatedAt, DateTime.utc(2026, 1, 3));
+
+    await cubit.close();
+    cacheStore.dispose();
+  });
+
   test('does not load sessions for offline agents during bootstrap', () async {
     final offlineAgent = agent.copyWith(id: 'agent-offline', name: 'Computer', isOnline: false);
     final offlineClient = _FakeDeviceClient(config: offlineAgent, controller: socket, initialSessions: const []);

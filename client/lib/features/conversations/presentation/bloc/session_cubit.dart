@@ -189,13 +189,19 @@ class SessionCubit extends Cubit<SessionState> {
     } else if (eventName == 'session_deleted') {
       final sessionId = payload['session_id'] as String?;
       if (sessionId != null) _onSessionDeleted(deviceId, sessionId);
-    } else if (eventName == 'user_message' || eventName == 'session.pending_steer_changed') {
+    } else if (eventName == 'user_message' ||
+        eventName == 'background_result' ||
+        eventName == 'session.pending_steer_changed') {
       final sessionId = payload['session_id'] as String? ?? event['session_id'] as String?;
       final pendingSteerState = payload['state']?.toString();
       final isAcceptedPendingSteer =
           eventName == 'session.pending_steer_changed' &&
           (pendingSteerState == 'pending' || pendingSteerState == 'delivering' || pendingSteerState == 'delivered');
-      if (sessionId != null && (eventName == 'user_message' || isAcceptedPendingSteer)) {
+      // A background result is a new machine-origin entry in its conversation:
+      // it keeps the sidebar row current through the same acceptance bump,
+      // without the live user-message revalidation.
+      final isNewEntry = eventName == 'user_message' || eventName == 'background_result';
+      if (sessionId != null && (isNewEntry || isAcceptedPendingSteer)) {
         conversationCacheRepository?.applyUserMessageAccepted(
           deviceId,
           sessionId,
