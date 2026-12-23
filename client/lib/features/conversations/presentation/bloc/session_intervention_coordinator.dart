@@ -394,6 +394,7 @@ class SessionInterventionCoordinator {
           recovery.sessionId,
           stopRequestId: recovery.stopRequestId,
           texts: recovery.inputs.map((input) => input.text),
+          requestIds: recovery.inputs.map((input) => input.requestId),
         );
         if (!changed) {
           _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);

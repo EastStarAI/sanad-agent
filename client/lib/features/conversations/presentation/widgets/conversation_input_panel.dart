@@ -745,6 +745,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
                             children: [
                               if (inputSlice.queuedMessages.isNotEmpty) ...[
                                 QueuedMessagesBox(
+                                  key: const Key('queued_messages_box'),
                                   messages: inputSlice.queuedMessages,
                                   borderColor: borderColor,
                                   inputBgColor: inputBgColor,

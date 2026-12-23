@@ -325,12 +325,14 @@ class ConversationCacheStore {
     String sessionId, {
     required String stopRequestId,
     required Iterable<String> texts,
+    required Iterable<String> requestIds,
   }) =>
       _draftCache.prependStopRecovery(
         deviceId,
         sessionId,
         stopRequestId: stopRequestId,
         texts: texts,
+        requestIds: requestIds,
       );
 
   void markStopRecoveryPending(

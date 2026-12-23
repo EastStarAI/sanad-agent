@@ -64,7 +64,7 @@ Live observability: with `LOG_LEVEL=FINE`, every automatic pressure decision log
 
 1. Long session auto-compaction before provider call when request exceeds budget.
 2. `/compact` at composer index zero while session idle; busy while run active.
-3. User messages during compaction queue and drain FIFO after terminal outcome.
+3. User messages during compaction queue and drain FIFO after terminal outcome. Stop cancels the queued rows it captures and returns their text to the composer; a message sent after Stop stays queued and drains once.
 4. Restart after started/failed/completed boundary; canonical history remains full.
 5. Context overflow before first provider token triggers one compaction retry.
 6. Timeline tile shows started → completed/failed without exposing internal summary.
@@ -92,6 +92,13 @@ Rows 1–3 are one owner-proof run (use row number `1` for the fixture log). Res
 | 10 | Stop during a held manual `/compact`: start the fixture with `--hold-summary`, send `/compact`, wait for `summary`, confirm no `<log>.summary-release`, then tap Stop | One cancelled tile (never failed/invalid summary), the composer returns idle, and the session is reusable | A single `summary` line, no `released` and no `answered`; the daemon log names a cancelled compaction, not `cause=invalid_response`. Covered by `context_compaction_daemon_e2e_test.dart` F.53.13 |
 | 11 | Summary refused with 429, manual and automatic: start the fixture with `--rate-limit-summary` (or `touch <log>.summary-rate-limit`), then send `/compact`; repeat with a seed that triggers an automatic compaction | No wait banner and no Stop/Change provider: a 429 is a terminal rate-limit failure, not a wait (619b1w reserves the banner for "While the reservation waits for the provider"). Manual: failed tile, composer idle, and the next attempt completes after deleting `<log>.summary-rate-limit`. Automatic: failed tile and the turn still answers | `rate_limit` for each summary request (HTTP 429, `Retry-After: 30`), then `summary` after the file is removed. Covered by `context_compaction_daemon_e2e_test.dart` F.53.16 (manual, retry completes) and F.53.17 (automatic, the turn survives) |
 | 12 | Queue during a turn: while a turn runs, type `QUEUE_A` and send Cmd+Enter with `sanad-dev ui ext --name ext.sanad_client.press_key --args '{"key":"enter","meta":true}'` (Ctrl+Enter is the same queue intent) | `QUEUE_A` appears in the queued box, is not promoted as a steer, and drains once after the turn terminal | One `ordinary` for the running turn with no `QUEUE_A`, then `QUEUE_A` in the next request after the turn ends. Covered by `client/test/unit/driver/interaction_extensions_test.dart` |
+
+### Live run notes (222c)
+
+- A real-provider `/compact` needs at least 10% of the model window (about 35.8k tokens for 358k) before it does anything; one 140k-character message reached only about 25k tokens in 49 s. Give the token target and the rough character count in the row instead of one seed message.
+- Stop the fixture by its real process group. `kill -- -$!` targets the backgrounded wrapper, not the `dart` child: resolve the group with `lsof -i :58999` / `ps -o pgid=` first, otherwise the old fixture keeps the port, the next start silently fails to bind, and you read the previous log.
+- With `compaction.threshold: 0.25`, a seed that stays at or above the threshold after a cancelled compaction starts another held automatic compaction on the next ordinary question. Use a smaller seed (or release that summary too) before asking it.
+- After Stop returns the queued text to the composer, click `chat_input` before sending Enter. A desktop tap on the Stop button is a tap outside the composer and unfocuses it (`onTapOutside`), so a bare `press_key` Enter goes nowhere and the row looks failed. The queued box carries `queued_messages_box`, so a `--only-keys` snapshot shows it while the message is held.
 
 ## Evidence checklist
 
@@ -178,6 +185,7 @@ Rows 1–3 are one owner-proof run (use row number `1` for the fixture log). Res
 - [x] Task 118 items 1–2, Stage2 and the Stage3B threshold denominator (2026-10-21, writer evidence; independent review and live acceptance pending). Red on base `f77f0571` then green: compaction pass timeout (`compaction_pass_timeout_test.dart`), overflow-path breaker (`compaction_preflight_integration_test.dart` group "Task 118 item 2"), failed summary shapes including a recovery pass (`compaction_summary_shapes_test.dart`), client formatter en/ar (`compaction_failure_formatter_test.dart`), and the `W` threshold (`context_compaction_engine_test.dart`). Logs under `temp/118/`. Round 2 (live finding): an unusable recovery attempt keeps its billed usage in its ledger entry and a failed recovery pass reports every earlier billed pass (`temp/118/r2-usage-red.log` → `r2-usage-green.log`).
 
 - [x] Task 118b items 1–5 (2026-10-21, writer evidence; independent review and live acceptance pending). Complete-request target over `W`, replay-aware tail selection with the Task 106 paired fixtures, Client metrics on `W`, Stage3B restart non-repeat and below-threshold locks, and the small-session manual no-op. Red/green per item in the suites listed above; full agent suite +3217 ~14, daemon E2E 11/11, Client +1882 ~1. Writer logs under `temp/118b/` are local and not retained.
+- [x] Stop recovery of a send the composer was still waiting for ends that acceptance wait, so the next Enter sends the recovered text instead of nothing; a newer send's wait is untouched (222 queue repair, 2026-12-23) — `refused_send_composer_test.dart`, `conversation_draft_cache_test.dart`.
 
 ## Review notes (2026-08-29 evening)
 
