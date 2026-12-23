@@ -74,6 +74,7 @@ class FileContentView extends StatelessWidget {
         highlightedSpan: span,
         scrollController: scrollController,
         horizontalScrollKey: const Key('right_panel_file_code_horizontal'),
+        horizontalScrollStorageKey: PageStorageKey<String>('right_panel_file_code_horizontal:$path'),
         decorated: false,
       );
     }
@@ -92,39 +93,42 @@ class FileContentView extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = math.max(constraints.maxWidth, estimatedWidth);
-          return SingleChildScrollView(
-            key: const Key('right_panel_file_plain_horizontal'),
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: width,
-              child: ListView.builder(
-                key: const Key('right_panel_file_plain_list'),
-                controller: scrollController,
-                padding: const EdgeInsets.all(10),
-                itemExtent: 18,
-                itemCount: lines.length,
-                itemBuilder: (context, index) => Row(
-                  children: [
-                    SizedBox(
-                      width: gutterWidth,
-                      child: Text(
-                        '${index + 1}',
-                        textAlign: TextAlign.right,
-                        maxLines: 1,
-                        style: lineNumberStyle,
+          return KeyedSubtree(
+            key: PageStorageKey<String>('right_panel_file_plain_horizontal:$path'),
+            child: SingleChildScrollView(
+              key: const Key('right_panel_file_plain_horizontal'),
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: width,
+                child: ListView.builder(
+                  key: const Key('right_panel_file_plain_list'),
+                  controller: scrollController,
+                  padding: const EdgeInsets.all(10),
+                  itemExtent: 18,
+                  itemCount: lines.length,
+                  itemBuilder: (context, index) => Row(
+                    children: [
+                      SizedBox(
+                        width: gutterWidth,
+                        child: Text(
+                          '${index + 1}',
+                          textAlign: TextAlign.right,
+                          maxLines: 1,
+                          style: lineNumberStyle,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        lines[index],
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.visible,
-                        style: monoStyle,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          lines[index],
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.visible,
+                          style: monoStyle,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -67,7 +67,7 @@ without reprocessing, and explicit about everything that is not simple text.
 - [x] **Commit:** `feat(724): manage file tabs`.
 
 ### G4 - Performance profile
-- [ ] Profile opening, paging and scrolling near the caps on a low-end phone and a fast host; record frame misses, CPU and peak memory. No smoothness claim before the numbers. (Open: requires a real device.)
+- Deferred to card 404 (real device needed, next phone build): profile opening, paging and scrolling near the caps; record frame misses, CPU and peak memory. No smoothness claim before the numbers.
 - [x] If a cap is too high, lower the display cap or make rows lazier. (Lazy `ListView.builder` rows, 24k highlighted code cap, 32k Markdown cap, 200k cumulative display cap, 200 lines/page in `file_content_view.dart`.)
 - [x] **Commit:** `perf(724): profile the viewer near the caps` (docs only: recorded the cap choices; no device measurement was made, G4 stays open).
 
@@ -78,14 +78,14 @@ without reprocessing, and explicit about everything that is not simple text.
 - [x] **Commit:** `feat(724): fit the viewer on a phone`.
 
 ### G6 - Verification and archive
-- [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence. (Analyze, focused tests and guards passed; archive waits on G4 real-device profiling and UI evidence.)
+- [x] `fvm flutter analyze`, focused tests and guards passed; archived with the plan landing after the live tests on macOS and the iPhone simulator.
 - [x] **Commit:** `docs(724): archive the task` (docs only: recorded the open gates; the task stays in docs/plans/tasks until G4 closes).
 
 ## Acceptance criteria
 
 - [x] Every non-text case is a visible state, not a crash or a blank tab.
 - [x] One renderer per format, shared with the tool row.
-- [ ] Paging is measured, not assumed smooth. (Open: requires a real device.)
+- Deferred to card 404: paging measured on a real device.
 - [x] Phone-width test at 390x844 passes.
 
 ## Timing

@@ -62,6 +62,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_daemon_server_platform.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
@@ -660,6 +661,11 @@ void setupDI() {
       profiles: getIt<ClientInstanceProfiles>(),
       sessionTitle: (sessionId) =>
           getIt<SessionManager>().getSessionTitle(sessionId),
+      // The one per-conversation check: absent metadata is on, and an off
+      // conversation is never dispatched to on any transport.
+      notificationsEnabled: (sessionId) => sessionNotificationsEnabled(
+        getIt<SessionManager>().getSessionMetadata(sessionId),
+      ),
       sink: (instruction) {
         if (!getIt.isRegistered<GatewayManager>()) return;
         getIt<GatewayManager>().publishFamilyEvent(
