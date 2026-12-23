@@ -72,26 +72,26 @@ answered.
       and newer ask of the same session.
 
 ### G5 — Verification and landing
-- [ ] `sanad-dev test` for every changed package, `fvm flutter analyze`, backend `pytest`.
-- [ ] One `fvm flutter build ios --profile --dart-define-from-file=config/prod.json --no-codesign`, then delete its output.
-- [ ] Landing checks: `test/guards` of every changed package, `ruby scripts/ci/check_plan_numbers.rb`,
+- [x] `sanad-dev test` for every changed package, `fvm flutter analyze`, backend `pytest`.
+- [x] One `fvm flutter build ios --profile --dart-define-from-file=config/prod.json --no-codesign`, then delete its output.
+- [x] Landing checks: `test/guards` of every changed package, `ruby scripts/ci/check_plan_numbers.rb`,
       `ruby scripts/ci/check_done_gates.rb main` (with `LC_ALL=en_US.UTF-8` from the root).
-- [ ] Merge the latest base branches in both worktrees, archive the task file, leave both
+- [x] Merge the latest base branches in both worktrees, archive the task file, leave both
       worktrees clean, and write `REPORT.md`.
 
 ## Acceptance Criteria
 
-- [ ] A withdraw instruction reaches the same account endpoints a dispatch would, with
+- [x] A withdraw instruction reaches the same account endpoints a dispatch would, with
       APNs background/priority-5/content-available and an FCM data message, and a
       disable or non-allowlisted account sends nothing.
-- [ ] The APNs payload has no `alert` or `sound`; the FCM body has no `notification` block;
+- [x] The APNs payload has no `alert` or `sound`; the FCM body has no `notification` block;
       no log line contains the identity values or a token.
-- [ ] On iOS the delivered notification of that ask is removed from the notification
+- [x] On iOS the delivered notification of that ask is removed from the notification
       center; on Android the tag `session:kind` notification is cancelled.
-- [ ] A withdrawal first or twice is harmless, and a newer ask of the same session stays.
-- [ ] On resume, delivered ask notifications with no pending request are removed while a
+- [x] A withdrawal first or twice is harmless, and a newer ask of the same session stays.
+- [x] On resume, delivered ask notifications with no pending request are removed while a
       pending or unknown session is kept.
-- [ ] Analyzer, focused tests, guards, backend unit tests, and the unsigned iOS profile
+- [x] Analyzer, focused tests, guards, backend unit tests, and the unsigned iOS profile
       build succeed.
 
 ## Reference Grounding
@@ -109,10 +109,10 @@ Official documentation for the native behavior (checked while planning):
 
 ## Definition of Done
 
-- [ ] All gates ticked and committed in order.
-- [ ] Analyzer, focused tests, guards, backend unit tests, and iOS profile build pass.
-- [ ] Owning docs updated in both repositories; task archived; both worktrees clean.
-- [ ] No deployment, server access, push, tracker update, or signed build.
+- [x] All gates ticked and committed in order.
+- [x] Analyzer, focused tests, guards, backend unit tests, and iOS profile build pass.
+- [x] Owning docs updated in both repositories; task archived; both worktrees clean.
+- [x] No deployment, server access, push, tracker update, or signed build.
 
 ## Timing
 
