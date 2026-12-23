@@ -133,9 +133,7 @@ void setupDI() {
     () => AuthManager(
       secretStore: getIt<AgentSecretStore>(),
       awaitVaultReady: () =>
-          SecretVaults.current?.readyWithin(
-            secretVaultStartupReadyDeadline,
-          ) ??
+          SecretVaults.current?.readyWithin(secretVaultStartupReadyDeadline) ??
           Future.value(true),
     ),
   );
@@ -195,9 +193,11 @@ void setupDI() {
   // idle wake.
   getIt.registerLazySingleton<BackgroundResultDeliveryService>(
     () => BackgroundResultDeliveryService(
-      repository: () => getIt<PersistedRuntimeStateRepository>().backgroundTasks,
-      serializeOperation:
-          getIt<SessionRunOrchestrator>().stopCoordinator.serializeSessionOperation,
+      repository: () =>
+          getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      serializeOperation: getIt<SessionRunOrchestrator>()
+          .stopCoordinator
+          .serializeSessionOperation,
       runnerFor: (sessionId) => getIt<AgentRunner>(param1: sessionId),
       activeRunnerFor: getIt<SessionRunOrchestrator>().activeRunnerFor,
       isSessionBusy: getIt<SessionRunOrchestrator>().isSessionBusy,
@@ -670,12 +670,16 @@ void setupDI() {
       platformRuntimeBridge: getIt<PlatformRuntimeBridge>(),
       checkpointStore: getIt<SuspendedCheckpointStore>(),
       // A call waiting for approval must not spend its deadline waiting.
-      onApprovalWaitStarted: (sessionId, toolCallId) => getIt<
-        ToolBackgroundRegistry
-      >().pauseDeadlineForApproval(sessionId, toolCallId),
-      onApprovalWaitEnded: (sessionId, toolCallId) => getIt<
-        ToolBackgroundRegistry
-      >().resumeDeadlineAfterApproval(sessionId, toolCallId),
+      onApprovalWaitStarted: (sessionId, toolCallId) =>
+          getIt<ToolBackgroundRegistry>().pauseDeadlineForApproval(
+            sessionId,
+            toolCallId,
+          ),
+      onApprovalWaitEnded: (sessionId, toolCallId) =>
+          getIt<ToolBackgroundRegistry>().resumeDeadlineAfterApproval(
+            sessionId,
+            toolCallId,
+          ),
     ),
   );
   getIt.registerLazySingleton<WebSearchService>(

@@ -18,9 +18,11 @@ import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
 import 'pending_permission_entry.dart';
+import 'permission_decision_validation.dart';
 import 'tool_background_command_dispatcher.dart';
 
 export 'pending_permission_entry.dart';
+export 'permission_decision_validation.dart' show PermissionDecisionOutcome;
 
 typedef PermissionRequestHandler =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> payload);
@@ -29,24 +31,6 @@ typedef PlatformToolExecutionHandler =
 typedef SessionResponseEmitter =
     Future<void> Function(GatewayResponse response);
 typedef RuntimeResponseSink = void Function(GatewayResponse response);
-
-class PermissionDecisionOutcome {
-  final bool isSuccess;
-  final String outcome;
-  final String? errorCode;
-  final String? errorMessage;
-
-  const PermissionDecisionOutcome.success({this.outcome = 'resolved'})
-    : isSuccess = true,
-      errorCode = null,
-      errorMessage = null;
-
-  const PermissionDecisionOutcome.failure({
-    required this.outcome,
-    required this.errorCode,
-    required this.errorMessage,
-  }) : isSuccess = false;
-}
 
 class ResolvedPermissionRecord {
   final String sessionId;
@@ -94,6 +78,7 @@ class PlatformRuntimeBridge {
   final Map<String, PermissionRequestHandler> _permissionHandlers = {};
   final Map<String, PlatformToolExecutionHandler> _platformToolHandlers = {};
   final Map<String, SessionResponseEmitter> _sessionResponseEmitters = {};
+
   /// Channel that registered a session's response emitter, for the transports
   /// whose emitter closure writes to that socket. Released with the channel so
   /// a closed socket is never pinned by its own last command closure.
@@ -262,10 +247,8 @@ class PlatformRuntimeBridge {
   /// Ends the stopped turn's live waits for [sessionId]; a background card stays.
   Future<void> cancelPendingPermissionRequests({
     required String sessionId,
-  }) async => _cancelPendingPermissions(
-    sessionId: sessionId,
-    elicitationsOnly: false,
-  );
+  }) async =>
+      _cancelPendingPermissions(sessionId: sessionId, elicitationsOnly: false);
 
   Future<void> _cancelPendingPermissions({
     required String sessionId,
@@ -276,7 +259,9 @@ class PlatformRuntimeBridge {
           (pending) =>
               pending.sessionId == sessionId &&
               !pending.cancelledByOwner &&
-              !pending.isOwnedByBackgroundTask(_backgroundDispatcher.registry) &&
+              !pending.isOwnedByBackgroundTask(
+                _backgroundDispatcher.registry,
+              ) &&
               (!elicitationsOnly || pending.isElicitationRequest),
         )
         .toList(growable: false);
@@ -514,128 +499,16 @@ class PlatformRuntimeBridge {
     }
   }
 
-  PermissionDecisionOutcome? _validateToolDecision(
-    Map<String, dynamic> payload,
-  ) {
-    if (payload.containsKey('answer')) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_INTERVENTION_KIND',
-        errorMessage:
-            'Cannot submit an answer to an ordinary tool permission request.',
-      );
-    }
-
-    final hasAllowed = payload.containsKey('allowed');
-    final hasDecision = payload.containsKey('decision');
-
-    if (!hasAllowed && !hasDecision) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_DECISION',
-        errorMessage:
-            'Request is a tool permission and requires an allow or deny decision.',
-      );
-    }
-
-    bool? allowed;
-    if (hasAllowed) {
-      final rawAllowed = payload['allowed'];
-      if (rawAllowed is! bool) {
-        return const PermissionDecisionOutcome.failure(
-          outcome: 'invalid_decision',
-          errorCode: 'MALFORMED_DECISION',
-          errorMessage: 'The "allowed" field must be a boolean.',
-        );
-      }
-      allowed = rawAllowed;
-    }
-
-    String? decision;
-    if (hasDecision) {
-      final rawDecision = payload['decision']?.toString().toLowerCase().trim();
-      if (rawDecision != 'allow' && rawDecision != 'deny') {
-        return const PermissionDecisionOutcome.failure(
-          outcome: 'invalid_decision',
-          errorCode: 'MALFORMED_DECISION',
-          errorMessage:
-              'The "decision" field must be either "allow" or "deny".',
-        );
-      }
-      decision = rawDecision;
-    }
-
-    if (allowed != null && decision != null) {
-      final decisionAllowed = decision == 'allow';
-      if (allowed != decisionAllowed) {
-        return PermissionDecisionOutcome.failure(
-          outcome: 'invalid_decision',
-          errorCode: 'CONTRADICTORY_DECISION',
-          errorMessage:
-              'Contradictory decision: "allowed" is $allowed but "decision" is "$decision".',
-        );
-      }
-    }
-
-    return null;
-  }
-
-  PermissionDecisionOutcome? _validateClarificationDecision(
-    Map<String, dynamic> payload,
-  ) {
-    if (!payload.containsKey('answer')) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_ANSWER',
-        errorMessage:
-            'Request is a clarification question and requires a non-empty answer.',
-      );
-    }
-    final rawAnswer = payload['answer'];
-    if (rawAnswer == null) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_ANSWER',
-        errorMessage:
-            'Request is a clarification question and requires a non-empty answer.',
-      );
-    }
-    final answer = rawAnswer.toString().trim();
-    if (answer.isEmpty) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_ANSWER',
-        errorMessage:
-            'Request is a clarification question and requires a non-empty answer.',
-      );
-    }
-    return null;
-  }
-
-  PermissionDecisionOutcome? _validateSecretDecision(
-    Map<String, dynamic> permissionPayload,
-    Map<String, dynamic> decision,
-  ) {
-    final failure = SecretAcquisition.validate(permissionPayload, decision);
-    if (failure == null) return null;
-    // Typed code only: the message never quotes a submitted value.
-    _logger.warning('Secret response rejected: code=${failure.code}');
-    return PermissionDecisionOutcome.failure(
-      outcome: failure.code == 'PERMISSION_DENIED'
-          ? 'permission_denied'
-          : 'invalid_decision',
-      errorCode: failure.code,
-      errorMessage: failure.message,
-    );
-  }
-
   /// Resolves a live secret request: the values are written to the vault and
   /// the waiting tool receives only names and an outcome.
   Future<PermissionDecisionOutcome> _resolvePendingSecret(
     PendingPermissionEntry pending,
     Map<String, dynamic> payload,
   ) async {
-    final failure = _validateSecretDecision(pending.payload, payload);
+    final failure = PermissionDecisionValidator.validateSecretDecision(
+      pending.payload,
+      payload,
+    );
     if (failure != null) return failure;
     _pendingPermissionRequests.remove(pending.requestId);
     final prepared = _secretAcquisition.prepare({
@@ -725,11 +598,9 @@ class PlatformRuntimeBridge {
           );
         }
         _pendingPermissionRequests.remove(requestId);
-        _rememberPermissionResolution(
-          requestId,
-          {'elicitation_action': decision.action},
-          sessionId: sessionId,
-        );
+        _rememberPermissionResolution(requestId, {
+          'elicitation_action': decision.action,
+        }, sessionId: sessionId);
         pending.completer.complete({
           'elicitation_action': decision.action,
           if (decision.content != null) 'elicitation_content': decision.content,
@@ -740,8 +611,10 @@ class PlatformRuntimeBridge {
         return _resolvePendingSecret(pending, event.payload);
       }
       final kindFailure = pending.isUserQuestion
-          ? _validateClarificationDecision(event.payload)
-          : _validateToolDecision(event.payload);
+          ? PermissionDecisionValidator.validateClarificationDecision(
+              event.payload,
+            )
+          : PermissionDecisionValidator.validateToolDecision(event.payload);
       if (kindFailure != null) {
         _logger.warning(
           'Validation failed for request $requestId: ${kindFailure.errorMessage}',
@@ -837,7 +710,7 @@ class PlatformRuntimeBridge {
       }
 
       if (checkpoint.toolName == SecretToolNames.request) {
-        final failure = _validateSecretDecision(
+        final failure = PermissionDecisionValidator.validateSecretDecision(
           checkpoint.permissionPayload,
           event.payload,
         );
@@ -849,8 +722,10 @@ class PlatformRuntimeBridge {
       } else {
         final isAskUser = checkpoint.toolName == 'system_ask_user';
         final kindFailure = isAskUser
-            ? _validateClarificationDecision(event.payload)
-            : _validateToolDecision(event.payload);
+            ? PermissionDecisionValidator.validateClarificationDecision(
+                event.payload,
+              )
+            : PermissionDecisionValidator.validateToolDecision(event.payload);
         if (kindFailure != null) {
           return kindFailure;
         }

@@ -238,8 +238,7 @@ class PermissionManager {
     String approvalKey,
     Future<void> Function() action,
   ) async {
-    final predecessor =
-        _approvalTails[approvalKey] ?? Future<void>.value();
+    final predecessor = _approvalTails[approvalKey] ?? Future<void>.value();
     final completion = Completer<void>();
     final currentTail = completion.future;
     _approvalTails[approvalKey] = currentTail;

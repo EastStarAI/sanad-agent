@@ -125,9 +125,7 @@ class BackgroundCallArguments {
       startsInBackground: startsInBackground,
       moveAfter: moveAfter,
       hasExplicitMoveAfter: hasExplicitMoveAfter,
-      timeout: rawTimeout == null
-          ? null
-          : Duration(milliseconds: rawTimeout),
+      timeout: rawTimeout == null ? null : Duration(milliseconds: rawTimeout),
       notes: List.unmodifiable(notes),
     );
   }
@@ -155,6 +153,20 @@ class BackgroundCallArguments {
       providerState: toolCall.providerState,
     );
   }
+
+  /// The call a tool may see and the options its reserved arguments carried.
+  ///
+  /// One read keeps the two views of the same arguments from disagreeing.
+  static ({ToolCall call, BackgroundCallArguments options}) split(
+    ToolCall toolCall, {
+    Map<String, dynamic> execution = const {},
+  }) => (
+    call: withoutReserved(toolCall),
+    options: BackgroundCallArguments.read(
+      toolCall.arguments,
+      execution: execution,
+    ),
+  );
 
   /// The model-facing spec of a background-capable tool.
   ///

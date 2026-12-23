@@ -459,41 +459,46 @@ void main() {
       },
     );
 
-    test('an approval wait pauses and resumes the deadline, even if denied',
-        () async {
-      bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
-      final events = <String>[];
-      final pauseManager = PermissionManager(
-        policyStore: store,
-        platformRuntimeBridge: bridge,
-        checkpointStore: FakeCheckpointStore(),
-        onApprovalWaitStarted: (sessionId, toolCallId) =>
-            events.add('start:$sessionId:$toolCallId'),
-        onApprovalWaitEnded: (sessionId, toolCallId) =>
-            events.add('end:$sessionId:$toolCallId'),
-      );
+    test(
+      'an approval wait pauses and resumes the deadline, even if denied',
+      () async {
+        bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
+        final events = <String>[];
+        final pauseManager = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: bridge,
+          checkpointStore: FakeCheckpointStore(),
+          onApprovalWaitStarted: (sessionId, toolCallId) =>
+              events.add('start:$sessionId:$toolCallId'),
+          onApprovalWaitEnded: (sessionId, toolCallId) =>
+              events.add('end:$sessionId:$toolCallId'),
+        );
 
-      await expectLater(
-        pauseManager.ensureAuthorized(
-          tool: shellTool,
-          arguments: {'command': 'paused'},
-          context: ToolContext(
-            sessionId: 'thread-pause',
-            toolCallId: 'call-pause',
-            metadata: {
-              'workspace': {
-                'id': workspaceDir.path,
-                'name': 'workspace',
-                'path': workspaceDir.path,
+        await expectLater(
+          pauseManager.ensureAuthorized(
+            tool: shellTool,
+            arguments: {'command': 'paused'},
+            context: ToolContext(
+              sessionId: 'thread-pause',
+              toolCallId: 'call-pause',
+              metadata: {
+                'workspace': {
+                  'id': workspaceDir.path,
+                  'name': 'workspace',
+                  'path': workspaceDir.path,
+                },
               },
-            },
+            ),
           ),
-        ),
-        throwsA(isA<Exception>()),
-      );
+          throwsA(isA<Exception>()),
+        );
 
-      expect(events, ['start:thread-pause:call-pause', 'end:thread-pause:call-pause']);
-    });
+        expect(events, [
+          'start:thread-pause:call-pause',
+          'end:thread-pause:call-pause',
+        ]);
+      },
+    );
 
     test(
       'permission requests in different sessions remain concurrent',
@@ -688,8 +693,7 @@ void main() {
           {'allow_all_tools': 'true'},
           {
             'allow_all_tools': true,
-            CommandAuthority.payloadKey:
-                CommandAuthority.unverified.value,
+            CommandAuthority.payloadKey: CommandAuthority.unverified.value,
           },
           {'allow_all_tools': true, CommandAuthority.payloadKey: 'OWNER'},
         ];
@@ -769,93 +773,102 @@ void main() {
       );
     });
 
-    test('a workspace grant announces the raised revision to every client', () async {
-      final announced = <(String, WorkspacePolicy)>[];
-      final announcing = MemoryWorkspacePolicyStore(
-        paths: {workspaceDir.path: workspaceDir.path},
-        announceChange: (id, policy) => announced.add((id, policy)),
-      );
-      addTearDown(announcing.dispose);
-      final granting = PermissionManager(
-        policyStore: announcing,
-        platformRuntimeBridge: bridge,
-        checkpointStore: checkpointStore,
-      );
-      await granting.ensureAuthorized(
-        tool: shellTool,
-        arguments: {'command': 'ls'},
-        context: ToolContext(
-          sessionId: 'thread-grant-announce',
-          toolCallId: 'call-grant-announce',
+    test(
+      'a workspace grant announces the raised revision to every client',
+      () async {
+        final announced = <(String, WorkspacePolicy)>[];
+        final announcing = MemoryWorkspacePolicyStore(
+          paths: {workspaceDir.path: workspaceDir.path},
+          announceChange: (id, policy) => announced.add((id, policy)),
+        );
+        addTearDown(announcing.dispose);
+        final granting = PermissionManager(
+          policyStore: announcing,
+          platformRuntimeBridge: bridge,
+          checkpointStore: checkpointStore,
+        );
+        await granting.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'ls'},
+          context: ToolContext(
+            sessionId: 'thread-grant-announce',
+            toolCallId: 'call-grant-announce',
+            metadata: {
+              'workspace': {'id': workspaceDir.path, 'path': workspaceDir.path},
+            },
+          ),
+        );
+        expect(announced.single.$1, workspaceDir.path);
+        expect(announced.single.$2.revision, 1);
+        expect(announced.single.$2.permissions.allow, ['shell_execute::ls']);
+      },
+    );
+
+    test(
+      'a workspace grant persists to the daemon store, not the file',
+      () async {
+        final context = ToolContext(
+          sessionId: 'thread-grant',
+          toolCallId: 'call-grant',
           metadata: {
-            'workspace': {'id': workspaceDir.path, 'path': workspaceDir.path},
+            'workspace': {
+              'id': workspaceDir.path,
+              'name': 'workspace',
+              'path': workspaceDir.path,
+            },
           },
-        ),
-      );
-      expect(announced.single.$1, workspaceDir.path);
-      expect(announced.single.$2.revision, 1);
-      expect(announced.single.$2.permissions.allow, ['shell_execute::ls']);
-    });
+        );
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: context,
+        );
+        final stored = await store.readPolicy(workspaceDir.path);
+        expect(stored.permissions.allow, contains('shell_execute::pwd'));
+        expect(
+          File('${workspaceDir.path}/.sanad/settings.json').existsSync(),
+          isFalse,
+        );
 
-    test('a workspace grant persists to the daemon store, not the file', () async {
-      final context = ToolContext(
-        sessionId: 'thread-grant',
-        toolCallId: 'call-grant',
-        metadata: {
-          'workspace': {
-            'id': workspaceDir.path,
-            'name': 'workspace',
-            'path': workspaceDir.path,
+        // Policy stays with the workspace id when its folder is relocated.
+        final elsewhere = Directory('${tempDir.path}/elsewhere')..createSync();
+        store.bind(workspaceDir.path, elsewhere.path);
+        expect(
+          (await store.readPolicy(workspaceDir.path)).permissions.allow,
+          contains('shell_execute::pwd'),
+        );
+      },
+    );
+
+    test(
+      'a workspace grant for an unregistered workspace stays session scoped',
+      () async {
+        store.bind(workspaceDir.path, null);
+        final context = ToolContext(
+          sessionId: 'thread-unbound',
+          toolCallId: 'call-unbound',
+          metadata: {
+            'workspace': {
+              'id': workspaceDir.path,
+              'name': 'workspace',
+              'path': workspaceDir.path,
+            },
           },
-        },
-      );
-      await manager.ensureAuthorized(
-        tool: shellTool,
-        arguments: {'command': 'pwd'},
-        context: context,
-      );
-      final stored = await store.readPolicy(workspaceDir.path);
-      expect(stored.permissions.allow, contains('shell_execute::pwd'));
-      expect(
-        File('${workspaceDir.path}/.sanad/settings.json').existsSync(),
-        isFalse,
-      );
-
-      // Policy stays with the workspace id when its folder is relocated.
-      final elsewhere = Directory('${tempDir.path}/elsewhere')..createSync();
-      store.bind(workspaceDir.path, elsewhere.path);
-      expect(
-        (await store.readPolicy(workspaceDir.path)).permissions.allow,
-        contains('shell_execute::pwd'),
-      );
-    });
-
-    test('a workspace grant for an unregistered workspace stays session scoped', () async {
-      store.bind(workspaceDir.path, null);
-      final context = ToolContext(
-        sessionId: 'thread-unbound',
-        toolCallId: 'call-unbound',
-        metadata: {
-          'workspace': {
-            'id': workspaceDir.path,
-            'name': 'workspace',
-            'path': workspaceDir.path,
-          },
-        },
-      );
-      await manager.ensureAuthorized(
-        tool: shellTool,
-        arguments: {'command': 'pwd'},
-        context: context,
-      );
-      await manager.ensureAuthorized(
-        tool: shellTool,
-        arguments: {'command': 'pwd'},
-        context: context,
-      );
-      expect(bridge.requestCount, 1);
-      expect((await store.readPolicy(workspaceDir.path)).revision, 0);
-    });
+        );
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: context,
+        );
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: context,
+        );
+        expect(bridge.requestCount, 1);
+        expect((await store.readPolicy(workspaceDir.path)).revision, 0);
+      },
+    );
 
     test('applies resumed once-scope approvals as one-shot bypasses', () async {
       bridge.nextDecision = const {'allowed': true, 'scope': 'once'};

@@ -202,13 +202,16 @@ class ToolBackgroundRegistry {
   /// the work exactly once.
   void _armDeadline(BackgroundToolTask task, Duration remaining) {
     task.deadlineTimer?.cancel();
-    task.deadlineTimer = Timer(remaining.isNegative ? Duration.zero : remaining, () {
-      task.deadlineTimer = null;
-      if (task.status.isTerminal) return;
-      unawaited(
-        task.cancellationScope.cancel(reason: RunCancellationReason.timeout),
-      );
-    });
+    task.deadlineTimer = Timer(
+      remaining.isNegative ? Duration.zero : remaining,
+      () {
+        task.deadlineTimer = null;
+        if (task.status.isTerminal) return;
+        unawaited(
+          task.cancellationScope.cancel(reason: RunCancellationReason.timeout),
+        );
+      },
+    );
   }
 
   /// Suspends a call's deadline while it waits for an approval.
@@ -378,10 +381,7 @@ class ToolBackgroundRegistry {
     final timeout = effectiveOptions.timeout;
     if (timeout != null) {
       task.deadlineAt = task.startedAt.add(timeout);
-      _armDeadline(
-        task,
-        task.deadlineAt!.difference(DateTime.now().toUtc()),
-      );
+      _armDeadline(task, task.deadlineAt!.difference(DateTime.now().toUtc()));
     }
     if (effectiveOptions.startsInBackground) {
       // background: true starts at once; background_after_ms is ignored.
@@ -619,7 +619,6 @@ class ToolBackgroundRegistry {
         ? BackgroundToolTaskStatus.error
         : BackgroundToolTaskStatus.done;
   }
-
 }
 
 /// The second-entry owner.
@@ -653,4 +652,37 @@ class _PendingTerminalWrite {
 /// Marker that a move request (the timer or the Client) won the race.
 class _MovedByRequest {
   const _MovedByRequest();
+}
+
+/// Runs one call, moving it to the background when [registry] and [runScope]
+/// allow it and running it plainly otherwise.
+///
+/// This is the dispatch seam for callers that do not own the task lifecycle:
+/// the registry decides whether the call moves, and the caller supplies only
+/// the tool invocation and the foreground progress write.
+Future<({ToolExecutionResult result, BackgroundToolTask? moved})>
+runOrMoveWhenPossible({
+  required ToolBackgroundRegistry? registry,
+  required String sessionId,
+  required ToolCall toolCall,
+  required RunCancellationScope? runScope,
+  BackgroundCallArguments? options,
+  required Future<ToolExecutionResult> Function(
+    RunCancellationScope? scope,
+    void Function(Map<String, dynamic> progress) onProgress,
+  )
+  run,
+  required void Function(Map<String, dynamic> progress) onForegroundProgress,
+}) async {
+  if (registry == null || runScope == null) {
+    return (result: await run(runScope, onForegroundProgress), moved: null);
+  }
+  return registry.runOrMove(
+    sessionId: sessionId,
+    toolCall: toolCall,
+    runScope: runScope,
+    options: options,
+    run: run,
+    onForegroundProgress: onForegroundProgress,
+  );
 }

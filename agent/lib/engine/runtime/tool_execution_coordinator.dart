@@ -407,7 +407,11 @@ class ToolExecutionCoordinator {
     DateTime startedAt,
   ) {
     final terminalAt = DateTime.now().toUtc();
-    return (startedAt: startedAt, terminalAt: terminalAt, runtimeMs: terminalAt.difference(startedAt).inMilliseconds);
+    return (
+      startedAt: startedAt,
+      terminalAt: terminalAt,
+      runtimeMs: terminalAt.difference(startedAt).inMilliseconds,
+    );
   }
 
   /// Returns the live continuation metadata for the active work item, used to
@@ -535,7 +539,7 @@ class ToolExecutionCoordinator {
               ),
               isError: typedResult.isError,
               isStart: false,
-            errorCode: typedResult.errorCodeWire,
+              errorCode: typedResult.errorCodeWire,
               toolRunId: toolCall.id,
               startedAt: startedAt,
               terminalAt: terminalAt,
@@ -617,7 +621,6 @@ class ToolExecutionCoordinator {
     final remainingExecuting = {...idsToRun};
     final executionResults = <String, String>{};
 
-
     // Settle one sibling: persist its checkpoint, then publish its non-media
     // completion descriptor (media stays deferred past the group history commit).
     Future<void> finishCall(
@@ -630,7 +633,9 @@ class ToolExecutionCoordinator {
       toolTiming?[toolCall.id] = timing;
       typedResults[toolCall.id] = typedResult;
       executionResults[toolCall.id] = result;
-      final nextExecuting = remainingExecuting.where((id) => id != toolCall.id).toList();
+      final nextExecuting = remainingExecuting
+          .where((id) => id != toolCall.id)
+          .toList();
       checkpointCoordinator.saveCheckpoint(
         ctx: ctx,
         additionalToolResults: {toolCall.id: result},
@@ -719,7 +724,10 @@ class ToolExecutionCoordinator {
             ),
           );
         }
-        if (!_canPublishToolEvents(cancellationScope)) { toolTiming?[toolCall.id] = _toolTimingFor(startedAt); return; }
+        if (!_canPublishToolEvents(cancellationScope)) {
+          toolTiming?[toolCall.id] = _toolTimingFor(startedAt);
+          return;
+        }
         await finishCall(toolCall, typedResult, startedAt);
       }),
     );
@@ -771,9 +779,11 @@ class ToolExecutionCoordinator {
   }) async {
     // The reserved background arguments are read once and never reach the
     // tool: the shared wrapper owns their defaults and clamping.
-    final effectiveToolCall = BackgroundCallArguments.withoutReserved(toolCall);
-    final backgroundOptions = BackgroundCallArguments.read(
-      toolCall.arguments,
+    final (
+      call: effectiveToolCall,
+      options: backgroundOptions,
+    ) = BackgroundCallArguments.split(
+      toolCall,
       execution: registry.getSpec(toolCall.name)?.execution ?? const {},
     );
     final argumentsString = _eventInputFor(effectiveToolCall);
@@ -817,13 +827,14 @@ class ToolExecutionCoordinator {
         typedResult = ToolRejection.forCall(registry, toolCall.name);
       } else {
         try {
-          final execution = await _executeWithOptionalBackground(
-            effectiveToolCall,
-            backgroundOptions: backgroundOptions,
-            callbacks: callbacks,
-            cancellationScope: cancellationScope,
-            allowBackgroundMove:
-                allowBackgroundMove && resolution.tool.backgroundCapable,
+          final execution = await runOrMoveWhenPossible(
+            registry: allowBackgroundMove && resolution.tool.backgroundCapable
+                ? _backgroundRegistry
+                : null,
+            sessionId: sessionId,
+            toolCall: effectiveToolCall,
+            runScope: cancellationScope,
+            options: backgroundOptions,
             run: (scope, onProgress) => resolution.tool.executeResult(
               resolution.arguments,
               context: _toolContextFor(
@@ -833,6 +844,8 @@ class ToolExecutionCoordinator {
                 onExecutionProgress: onProgress,
               ),
             ),
+            onForegroundProgress: (progress) => checkpointCoordinator
+                .saveExecutingToolProgress(toolCall.id, progress),
           );
           typedResult = checkpointCoordinator.isolateLateResult(
             toolCall.id,
@@ -915,49 +928,6 @@ class ToolExecutionCoordinator {
       );
     }
     return (result: typedResult);
-  }
-
-  /// Runs one call that may move to the background.
-  ///
-  /// The task scope and the move decision belong to [ToolBackgroundRegistry];
-  /// this coordinator supplies the tool invocation and the foreground
-  /// checkpoint write only.
-  Future<({ToolExecutionResult result, BackgroundToolTask? moved})>
-  _executeWithOptionalBackground(
-    ToolCall toolCall, {
-    BackgroundCallArguments? backgroundOptions,
-    required ToolExecutionCallbacks callbacks,
-    required RunCancellationScope? cancellationScope,
-    required bool allowBackgroundMove,
-    required Future<ToolExecutionResult> Function(
-      RunCancellationScope? scope,
-      void Function(Map<String, dynamic> progress) onProgress,
-    )
-    run,
-  }) async {
-    final registry = _backgroundRegistry;
-    final runScope = cancellationScope;
-    if (!allowBackgroundMove || registry == null || runScope == null) {
-      return (
-        result: await run(
-          cancellationScope,
-          (progress) => checkpointCoordinator.saveExecutingToolProgress(
-            toolCall.id,
-            progress,
-          ),
-        ),
-        moved: null,
-      );
-    }
-    return registry.runOrMove(
-      sessionId: sessionId,
-      toolCall: toolCall,
-      runScope: runScope,
-      options: backgroundOptions,
-      run: run,
-      onForegroundProgress: (progress) =>
-          checkpointCoordinator.saveExecutingToolProgress(toolCall.id, progress),
-    );
   }
 
   static Future<void> _appendToolMessage(
@@ -1054,4 +1024,3 @@ abstract class ToolExecutionCallbacks {
 }
 
 /// Marker that wins the move race when the timer, not the call, completes.
-

@@ -40,10 +40,8 @@ void main() {
 
   tearDown(() => state.dispose());
 
-  ToolContext ownContext() => ToolContext(
-    sessionId: ownSession,
-    toolCallId: 'call-companion',
-  );
+  ToolContext ownContext() =>
+      ToolContext(sessionId: ownSession, toolCallId: 'call-companion');
 
   Future<String> run(Map<String, dynamic> args) async =>
       (await tool.executeResult(args, context: ownContext())).displayText;
@@ -93,8 +91,7 @@ void main() {
     other.$2.complete(ToolExecutionResult.text('done'));
   });
 
-  test('output reads its own task and repeats the self-arrival note',
-      () async {
+  test('output reads its own task and repeats the self-arrival note', () async {
     final own = await movedTask(
       sessionId: ownSession,
       toolCallId: 'call-own',
@@ -134,10 +131,7 @@ void main() {
   });
 
   test('stop cancels exactly its own task', () async {
-    final own = await movedTask(
-      sessionId: ownSession,
-      toolCallId: 'call-own',
-    );
+    final own = await movedTask(sessionId: ownSession, toolCallId: 'call-own');
     final sibling = await movedTask(
       sessionId: ownSession,
       toolCallId: 'call-sibling',
@@ -158,6 +152,9 @@ void main() {
       run({'action': 'wait', 'task_id': 'x'}),
       throwsA(isA<FormatException>()),
     );
-    await expectLater(run({'action': 'output'}), throwsA(isA<FormatException>()));
+    await expectLater(
+      run({'action': 'output'}),
+      throwsA(isA<FormatException>()),
+    );
   });
 }

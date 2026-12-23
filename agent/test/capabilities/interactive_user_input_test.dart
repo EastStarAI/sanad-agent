@@ -31,6 +31,7 @@ class _CardBridge extends PlatformRuntimeBridge {
   Future<Map<String, dynamic>> requestToolPermission({
     required String sessionId,
     required Map<String, dynamic> payload,
+    Duration timeout = const Duration(seconds: 60),
   }) => decision.future;
 
   @override
@@ -85,8 +86,11 @@ void main() {
     );
   });
 
-  ToolContext contextFor(RunCancellationScope scope) =>
-      ToolContext(sessionId: 'card-session', toolCallId: 'call-card', cancellationScope: scope);
+  ToolContext contextFor(RunCancellationScope scope) => ToolContext(
+    sessionId: 'card-session',
+    toolCallId: 'call-card',
+    cancellationScope: scope,
+  );
 
   Future<Map<String, dynamic>> ask(ToolContext context) => input.request(
     toolName: 'system_ask_user',
@@ -121,8 +125,7 @@ void main() {
       generation: 1,
     );
     var done = false;
-    final asking = ask(contextFor(scope))
-        .whenComplete(() => done = true);
+    final asking = ask(contextFor(scope)).whenComplete(() => done = true);
 
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(done, isFalse, reason: 'nothing ends an unanswered card');
@@ -132,71 +135,74 @@ void main() {
     await expectLater(asking, throwsA(isA<InteractiveInputCancelled>()));
   });
 
-  test('a moved card with timeout_ms is cancelled by the task deadline',
-      () async {
-    final state = AgentStateDatabase();
-    addTearDown(state.dispose);
-    final records =
-        PersistedRuntimeStateRepository.fromState(state).backgroundTasks;
-    final sessionId = SessionManager().createSession('model-252e').sessionId;
-    final registry = ToolBackgroundRegistry(
-      repository: records,
-      moveAfter: const Duration(milliseconds: 30),
-    );
-    final cardInput = InteractiveUserInput(
-      bridge: bridge,
-      checkpointStore: () => checkpoints,
-      backgroundTasks: registry,
-    );
+  test(
+    'a moved card with timeout_ms is cancelled by the task deadline',
+    () async {
+      final state = AgentStateDatabase();
+      addTearDown(state.dispose);
+      final records = PersistedRuntimeStateRepository.fromState(
+        state,
+      ).backgroundTasks;
+      final sessionId = SessionManager().createSession('model-252e').sessionId;
+      final registry = ToolBackgroundRegistry(
+        repository: records,
+        moveAfter: const Duration(milliseconds: 30),
+      );
+      final cardInput = InteractiveUserInput(
+        bridge: bridge,
+        checkpointStore: () => checkpoints,
+        backgroundTasks: registry,
+      );
 
-    final outcome = await registry.runOrMove(
-      sessionId: sessionId,
-      toolCall: ToolCall(
-        id: 'call-card-moved',
-        name: 'system_ask_user',
-        arguments: const {},
-      ),
-      runScope: RunCancellationScope(
+      final outcome = await registry.runOrMove(
         sessionId: sessionId,
-        runId: 'run-card',
-        workItemId: null,
-        generation: 1,
-      ),
-      options: const BackgroundCallArguments(
-        timeout: Duration(milliseconds: 80),
-      ),
-      run: (scope, _) async {
-        try {
-          await cardInput.request(
-            toolName: 'system_ask_user',
-            checkpointPrefix: 'ask',
-            context: ToolContext(
-              sessionId: sessionId,
-              toolCallId: 'call-card-moved',
-              cancellationScope: scope,
-            ),
-            args: const {},
-            fields: const {},
-          );
-          return ToolExecutionResult.text('answered');
-        } on InteractiveInputCancelled {
-          return ToolExecutionResult.text(
-            'cancelled',
-            isError: true,
-            errorCode: ToolResultErrorCode.timedOut,
-          );
-        }
-      },
-      onForegroundProgress: (_) {},
-    );
+        toolCall: ToolCall(
+          id: 'call-card-moved',
+          name: 'system_ask_user',
+          arguments: const {},
+        ),
+        runScope: RunCancellationScope(
+          sessionId: sessionId,
+          runId: 'run-card',
+          workItemId: null,
+          generation: 1,
+        ),
+        options: const BackgroundCallArguments(
+          timeout: Duration(milliseconds: 80),
+        ),
+        run: (scope, _) async {
+          try {
+            await cardInput.request(
+              toolName: 'system_ask_user',
+              checkpointPrefix: 'ask',
+              context: ToolContext(
+                sessionId: sessionId,
+                toolCallId: 'call-card-moved',
+                cancellationScope: scope,
+              ),
+              args: const {},
+              fields: const {},
+            );
+            return ToolExecutionResult.text('answered');
+          } on InteractiveInputCancelled {
+            return ToolExecutionResult.text(
+              'cancelled',
+              isError: true,
+              errorCode: ToolResultErrorCode.timedOut,
+            );
+          }
+        },
+        onForegroundProgress: (_) {},
+      );
 
-    expect(outcome.moved, isNotNull);
-    await outcome.moved!.settled.future.timeout(const Duration(seconds: 5));
+      expect(outcome.moved, isNotNull);
+      await outcome.moved!.settled.future.timeout(const Duration(seconds: 5));
 
-    expect(bridge.cancelledRequestIds, hasLength(1));
-    expect(
-      records.findTask(outcome.moved!.taskId)!.status,
-      BackgroundToolTaskStatus.timedOut,
-    );
-  });
+      expect(bridge.cancelledRequestIds, hasLength(1));
+      expect(
+        records.findTask(outcome.moved!.taskId)!.status,
+        BackgroundToolTaskStatus.timedOut,
+      );
+    },
+  );
 }
