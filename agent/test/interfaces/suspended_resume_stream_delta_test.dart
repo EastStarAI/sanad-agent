@@ -35,6 +35,8 @@ import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 import 'package:test/test.dart';
 
+import '../support/isolated_sanad_test_home.dart';
+
 import 'interfaces_test.mocks.dart';
 
 class _NoopMcpRuntimeManager extends McpRuntimeManager {
@@ -44,6 +46,7 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
 }
 
 void main() {
+  useIsolatedSanadTestHome();
   late AgentStateDatabase stateDb;
   late PersistedRuntimeStateRepository repo;
   late MockAgentRunner runner;

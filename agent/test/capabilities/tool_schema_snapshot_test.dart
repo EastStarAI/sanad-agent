@@ -431,7 +431,7 @@ const Map<String, Map<String, Object?>> _bridgeSchemas = {
 };
 
 void main() {
-  useIsolatedSanadStateRoot();
+  useIsolatedSanadTestHome();
 
   late Directory sanadHome;
   late LocalRuntimeCatalog catalog;

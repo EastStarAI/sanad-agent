@@ -151,7 +151,7 @@ class _FakeSessionManager implements SessionManager {
 }
 
 void main() {
-  useIsolatedSanadStateRoot();
+  useIsolatedSanadTestHome();
   group('LocalRuntimeCatalog', () {
     late Directory tempDir;
     late Directory workspaceDir;
