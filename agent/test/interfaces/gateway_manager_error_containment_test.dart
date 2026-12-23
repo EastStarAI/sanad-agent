@@ -46,7 +46,7 @@ void main() {
         expect(response.isComplete, isTrue);
         expect(
           response.message.metadata?['error_code'],
-          GatewayManager.turnNotAdmittedErrorCode,
+          SessionTurnExecutor.turnNotAdmittedErrorCode,
           reason: 'a turn that owns nothing was never admitted',
         );
         expect(

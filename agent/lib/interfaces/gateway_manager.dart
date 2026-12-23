@@ -16,6 +16,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/authenticated_command_origin.dart';
 import 'package:sanad_agent/interfaces/runtime/compaction_lifecycle_relay.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
+import 'package:sanad_agent/interfaces/runtime/session_turn_executor.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 
 class GatewayManager {
@@ -530,6 +531,11 @@ class GatewayManager {
       error,
       stack,
     );
+    // The command already failed; the protocol must not receive it as a
+    // success-shaped final answer. The existing typed refusal carries the
+    // verdict: `turn_not_admitted` when no turn owned the request (safe to
+    // retry) and the existing `turn_failed` once one did.
+    final admitted = _turnWasAdmitted(event.sessionId);
     _onOrchestratorResponse(
       GatewayResponse(
         sessionId: event.sessionId,
@@ -537,11 +543,46 @@ class GatewayManager {
         message: Message(
           role: MessageRole.assistant,
           content: 'Error: The command could not be processed.',
+          metadata: {
+            'error_code': admitted
+                ? SessionTurnExecutor.turnFailedErrorCode
+                : SessionTurnExecutor.turnNotAdmittedErrorCode,
+          },
         ),
         isComplete: true,
         runId: event.runId,
+        requestId: _requestIdOf(event),
       ),
     );
+  }
+
+  /// Whether the session still owns live or durable work for the request.
+  ///
+  /// An admitted turn may already have run tools or provider calls, so it is
+  /// never reported retryable. Unreadable durable state during shutdown is not
+  /// proof that nothing was admitted, so it stays on the non-retryable side.
+  bool _turnWasAdmitted(String sessionId) {
+    if (!getIt.isRegistered<SessionRunOrchestrator>()) return false;
+    try {
+      return getIt<SessionRunOrchestrator>().isSessionBusy(sessionId);
+    } on Object {
+      return true;
+    }
+  }
+
+  /// Identity of the request this failure answers, when the event carries one.
+  ///
+  /// A waiting Client releases only its own send, so an unidentified failure
+  /// must stay unidentified rather than claim another turn's request.
+  String? _requestIdOf(GatewayEvent event) {
+    final turnRequestId = event.turnRequest?.requestId?.trim();
+    if (turnRequestId != null && turnRequestId.isNotEmpty) {
+      return turnRequestId;
+    }
+    final payload = event.metadata['payload'];
+    final raw = payload is Map ? payload['request_id'] : null;
+    final requestId = raw?.toString().trim();
+    return requestId == null || requestId.isEmpty ? null : requestId;
   }
 
   Future<void> stop() async {

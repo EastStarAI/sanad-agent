@@ -89,20 +89,23 @@ its existing launch-retry owner, instead of recording the task completed.
 - [ ] Commit the tests.
 
 ### G3 - Implementation
-- [ ] `agent/lib/interfaces/runtime/session_turn_executor.dart`: add the
+- [x] `agent/lib/interfaces/runtime/session_turn_executor.dart`: add the
       `turn_not_admitted` code beside `turnFailedErrorCode` with its meaning.
-- [ ] `agent/lib/interfaces/gateway_manager.dart`: `_handleEventFailure`
+- [x] `agent/lib/interfaces/gateway_manager.dart`: `_handleEventFailure`
       answers one terminal typed refusal instead of a success-shaped message;
       admission is read from the orchestrator's existing busy projection
       (unreadable state is never reported retryable) and the event's
       `request_id` is preserved.
-- [ ] `.agents/skills/delegate-task-supervisor/scripts/supervisor-retry.mjs`:
+- [x] `.agents/skills/delegate-task-supervisor/scripts/supervisor-retry.mjs`:
       `planLaunchRetry` accepts a result cause and retries
       `turn_not_admitted` within the existing attempt budget.
-- [ ] `.agents/skills/delegate-task-supervisor/scripts/supervisor-worker/launcher.mjs`:
+- [x] `.agents/skills/delegate-task-supervisor/scripts/supervisor-worker/launcher.mjs`:
       feed the failed result cause into that plan and record the not-admitted
       cause on the relaunch attempt.
-- [ ] Focused tests green; analyzer of each changed package clean.
+- [x] Focused tests green (`gateway_manager_error_containment_test.dart` 3
+      passed; `retry_policy_test.mjs` 17 passed; the new
+      `supervisor_test.mjs` launcher case passed); `fvm dart analyze` in
+      `agent/`: no issues.
 
 ### G4 - Documentation
 - [ ] `docs/technical/communication_protocols.md` §4.6: the admission

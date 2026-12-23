@@ -4681,6 +4681,72 @@ test('an early launch-retry timer re-arms for the remaining backoff instead of f
   await once(ctx.children.get('early'), 'exit');
 });
 
+test('a failed result that never admitted its turn is relaunched once, then fails', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-not-admitted-test-')));
+  const { createLauncher } = await import(
+    join(SKILL, 'scripts', 'supervisor-worker', 'launcher.mjs')
+  );
+  // The CLI writes this artifact for a command that failed before a turn owned
+  // it: nothing ran, so the launcher may start the attempt again itself.
+  const resultPath = join(root, 'result.json');
+  writeFileSync(resultPath, JSON.stringify({
+    status: 'failed',
+    exit_code: 1,
+    cause: 'turn_not_admitted',
+  }));
+  const task = {
+    id: 'not-admitted',
+    workspace: root,
+    spawnCwd: root,
+    resultPath,
+    command: process.execPath,
+    args: ['-e', 'process.exit(1)'],
+  };
+  const state = {
+    id: 'not-admitted',
+    status: 'queued',
+    startedAt: new Date().toISOString(),
+    stdoutPath: join(root, 'stdout.log'),
+    stderrPath: join(root, 'stderr.log'),
+    launchRetries: [],
+  };
+  const notices = [];
+  const ctx = {
+    active: 0,
+    children: new Map(),
+    forceKillTimers: new Map(),
+    timelineWatchers: new Map(),
+    launchRetryTimers: new Map(),
+    settled: new Set(),
+    taskList: [task],
+    taskMap: new Map([[task.id, task]]),
+    manifest: { maxConcurrency: 1, tasks: { [task.id]: state } },
+    maxConcurrency: 1,
+    // One relaunch is allowed: the second not-admitted exit settles failed.
+    autoRetry: { launchMaxAttempts: 1, launchBackoffMs: 30 },
+    notice: (_task, kind, data) => notices.push({ kind, ...data }),
+    persist: () => {},
+    observeTimeline: () => {},
+    checkRunCompletion: () => {},
+    recordRouteChange: () => {},
+    transition: (_task, status, fields = {}) => {
+      state.status = status;
+      Object.assign(state, fields);
+    },
+  };
+
+  const launcher = createLauncher(ctx);
+  launcher.launchAvailable();
+  await waitForCondition(() => state.status === 'failed', 5_000);
+
+  assert.equal(state.launchRetries.length, 1);
+  assert.equal(state.launchRetries[0].cause, 'turn_not_admitted');
+  assert.ok(
+    notices.some((notice) => notice.kind === 'launch_retry' && notice.cause === 'turn_not_admitted'),
+    'the relaunch is journaled with its cause',
+  );
+});
+
 test('cancel clears a pending launch-retry timer before eligibility and never relaunches', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-cancel-test-')));
   const runDir = join(root, 'run');
