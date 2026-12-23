@@ -257,6 +257,47 @@ void main() {
     await execution;
   });
 
+  test('a moved approval wait is awaiting_user and runs again after it',
+      () async {
+    final registry = registryWith(const Duration(milliseconds: 20));
+    final gate = Completer<ToolExecutionResult>();
+
+    final outcome = await registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-moved-approval'),
+      runScope: runScope(),
+      options: const BackgroundCallArguments(
+        timeout: Duration(seconds: 5),
+      ),
+      run: (scope, _) => waitsForCleanup(scope, gate),
+      onForegroundProgress: (_) {},
+    );
+    final task = outcome.moved!;
+    addTearDown(() => registry.cancel(task.taskId));
+
+    registry.pauseDeadlineForApproval(sessionId, 'call-moved-approval');
+
+    expect(task.status, BackgroundToolTaskStatus.awaitingUser);
+    expect(
+      registry.hasRunningTasksFor(sessionId),
+      isFalse,
+      reason: 'a waiting card never holds the queue',
+    );
+    expect(
+      records.findTask(task.taskId)!.status,
+      BackgroundToolTaskStatus.awaitingUser,
+    );
+
+    registry.resumeDeadlineAfterApproval(sessionId, 'call-moved-approval');
+
+    expect(task.status, BackgroundToolTaskStatus.running);
+    expect(registry.hasRunningTasksFor(sessionId), isTrue);
+    expect(
+      records.findTask(task.taskId)!.status,
+      BackgroundToolTaskStatus.running,
+    );
+  });
+
   test('a background:true call on a closed run scope releases its task',
       () async {
     final registry = registryWith(const Duration(minutes: 10));

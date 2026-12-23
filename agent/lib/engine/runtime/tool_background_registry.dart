@@ -241,7 +241,8 @@ class ToolBackgroundRegistry {
   /// Waiting for approval is never counted in `timeout_ms`: the monotonic
   /// budget stops, so no wall-clock step during the wait can move the
   /// deadline. Nested waits are counted, and the remaining budget resumes
-  /// after the last one.
+  /// after the last one. The wait is also an interactive wait: the task is
+  /// `awaiting_user` and holds no queue, exactly like a moved question card.
   void pauseDeadlineForApproval(String sessionId, String toolCallId) {
     final task = taskForToolCall(sessionId, toolCallId);
     if (task == null) return;
@@ -251,9 +252,13 @@ class ToolBackgroundRegistry {
     task.activeTime.stop();
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
+    markAwaitingUser(task.taskId);
   }
 
   /// Resumes the deadline after the approval wait ended.
+  ///
+  /// The call runs again, so it holds the queue and lists as running again
+  /// (unless the model started it in the background, which never holds it).
   void resumeDeadlineAfterApproval(String sessionId, String toolCallId) {
     final task = taskForToolCall(sessionId, toolCallId);
     if (task == null) return;
@@ -265,7 +270,25 @@ class ToolBackgroundRegistry {
     _approvalPauses.remove(task.taskId);
     if (task.status.isTerminal) return;
     task.activeTime.start();
+    _resumeAfterApproval(task);
     _armDeadline(task);
+  }
+
+  /// Ends one approval wait on the task itself: back to running, holding the
+  /// queue again, and the durable row follows.
+  void _resumeAfterApproval(BackgroundToolTask task) {
+    if (task.status != BackgroundToolTaskStatus.awaitingUser) return;
+    task.status = BackgroundToolTaskStatus.running;
+    if (!task.startedInBackground && !task.holdsQueue) {
+      task.holdsQueue = true;
+      _busySessions.holdTask(task.sessionId);
+    }
+    if (task.isMoved) {
+      _repository.transition(
+        taskId: task.taskId,
+        to: BackgroundToolTaskStatus.running,
+      );
+    }
   }
 
   /// The live task of one tool call, if any.
