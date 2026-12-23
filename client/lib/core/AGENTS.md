@@ -46,6 +46,7 @@ Every conversation route resolves to a `ConversationDestination` (defined in `co
 - `deviceId` — The target device.
 - `sessionId` or New Conversation sentinel — Use `destination.isNewConversation` to check.
 - `workspaceId` — Optional preselection for New Conversation.
+- `kind` also includes `capabilities`, the device surface hosted in the main pane (`/conversations/:deviceId/capabilities`). It has no session identity and is matched by its own route, not by `fromRouteParams()`.
 - Stable equality for route identity comparison and deduplication.
 
 ### Route Identity
@@ -58,7 +59,7 @@ Route identity is based on `(kind, deviceId, sessionId, workspaceId)`. Two desti
 New Conversation is NOT represented by a null/empty sessionId on an existing session route. Instead, it has its own route path `/conversations/:deviceId/new` and its own `ConversationDestinationKind.newConversation`. The route string `new` is the sentinel path segment. The surface has exactly one route identity: the intent that opens it returns the destination it resolved — including any restored workspace preselection — and callers route with that returned destination instead of rebuilding a location themselves.
 
 ### URL / Deep-Link / Device Reconciliation Rules
-1. **URL → Destination**: `ConversationDestination.fromRouteParams()` parses GoRouter path/query params into a typed destination. The `new` path segment maps to `newConversation`; a non-`new` sessionId maps to `session`; no sessionId maps to `conversationsList`.
+1. **URL → Destination**: `ConversationDestination.fromRouteParams()` parses GoRouter path/query params into a typed destination. The `new` path segment maps to `newConversation`; a non-`new` sessionId maps to `session`; no sessionId maps to `conversationsList`. Product surfaces such as `capabilities` are declared before the session route and parsed by their own GoRoute, so `capabilities` is never read as a session id.
 2. **Deep-link → Device resolution**: The `deviceId` from the URL is authoritative. If the device is not available or has been removed, the redirect guard falls back to the first available device, then to onboarding if no devices exist.
 3. **Device-native navigation**: UI intents (sidebar tap, New Conversation button) construct a `ConversationDestination` directly and navigate via `context.go(destination.routePath)`.
 4. **Browser synchronization**: History changes from GoRouter pop/forward are reconciled with `ConversationHistoryController` snapshots through `reconcile()` to prevent update loops between route parsing and state emission.

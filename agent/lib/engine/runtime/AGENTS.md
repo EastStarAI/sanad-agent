@@ -9,7 +9,7 @@ This contract applies to `agent/lib/engine/runtime/`.
 - The runner remains owner of model-loop progression, metrics, plugin hooks, memory snapshot injection, and final history.
 
 ## Tool Execution
-- `ToolExecutionCoordinator` executes batches, records per-tool completion, and delegates checkpoint persistence.
+- `ToolExecutionCoordinator` executes batches, records per-tool completion, and delegates checkpoint persistence. A call it cannot offer is refused through `tool_rejection.dart` using `ToolsRegistry.refusalReason`: an ordinary unknown name is `not_found`, while a name the turn refuses for policy — a tool group switched off for the workspace, a connector tool narrowed off by the tool-control document even if withheld before registration, or a registered connector tool no longer offered — is `permission_denied` with the named reason, so a disabled group or connector tool never runs because its handler was still reachable.
 - `ToolExecutionCallbacks.currentImageSupport()` provides the turn's frozen `RouteImageSupport` capability tri-state, passed through to `ToolContext.imageSupport` for early tool-level capability gating.
 - Parallelize only compatible independent tools.
 - Interactive tools, shell execution, and overlapping file paths force sequential execution.

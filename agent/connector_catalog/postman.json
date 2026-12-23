@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "postman",
+  "name": "Postman",
+  "description": "Postman workspaces, collections, environments, and APIs.",
+  "category": "developer_tools",
+  "rank": 29,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.postman.com/minimal"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about Postman workspaces, collections, environments, or APIs to see which tools this connection exposes.",
+  "source": "https://learning.postman.com/docs/reference/postman-api/postman-mcp-server/postman-mcp-remote-server/"
+}

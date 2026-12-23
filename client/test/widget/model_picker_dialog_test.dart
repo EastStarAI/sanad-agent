@@ -223,11 +223,11 @@ void main() {
     expect(find.text('model-8'), findsOneWidget);
     expect(find.text('8'), findsOneWidget);
     expect(find.text('Load more (3 more)'), findsNothing);
-    expect(find.text('Show Less'), findsOneWidget);
+    expect(find.text('Show less'), findsOneWidget);
 
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Show Less'));
+    await tester.tap(find.text('Show less'));
     await tester.pumpAndSettle();
 
     expect(find.text('model-6'), findsNothing);
@@ -362,7 +362,7 @@ void main() {
     expect(find.text('gpt-8'), findsOneWidget);
     expect(find.text('8'), findsOneWidget);
     expect(find.textContaining('Load more'), findsNothing);
-    expect(find.textContaining('Show Less'), findsNothing);
+    expect(find.textContaining('Show less'), findsNothing);
   });
 
   testWidgets('formats usage tooltip with remaining percentage and relative reset time', (tester) async {

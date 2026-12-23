@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 
@@ -80,6 +81,16 @@ class SanadSettingsStore {
     WorkspaceSettingsHome.connectorDocumentName,
   ).write(document);
 
+  /// The agent-level settings document at the root of the Agent Home.
+  ///
+  /// It is the companion of each workspace's `settings.json`: global decisions
+  /// (the tool baseline) live here, workspace documents only narrow them.
+  Future<Map<String, dynamic>> readAgentSettingsDocument() =>
+      _agentSettingsDocument().read();
+
+  Future<void> saveAgentSettingsDocument(Map<String, dynamic> settings) =>
+      _agentSettingsDocument().write(settings);
+
   Future<Map<String, dynamic>> readWorkspaceSettingsDocument(
     String workspacePath,
   ) => _workspaceDocument(
@@ -109,19 +120,26 @@ class SanadSettingsStore {
 
   Future<McpServerConfig> applySecretMutations(
     McpServerConfig config,
-    Map<String, dynamic> mutations,
-  ) async {
+    Map<String, dynamic> mutations, {
+    bool reuseRefs = false,
+  }) async {
     var next = config;
+    // An ordinary save allocates a fresh reference for every replaced value so
+    // a reference shared with another entry is never overwritten in place; the
+    // coordinator deletes the old one after the write. A token rotation keeps
+    // the reference it has.
+    String? kept(String? reference) => reuseRefs ? reference : null;
+    Map<String, String> keptAll(Map<String, String> references) =>
+        reuseRefs ? references : const <String, String>{};
     final bearer = mutations['bearer_token'];
     if (bearer is String && bearer.isNotEmpty) {
       next = next.copyWith(
         bearerTokenRef: await _secrets.put(
           bearer,
-          existingRef: config.bearerTokenRef,
+          existingRef: kept(config.bearerTokenRef),
         ),
       );
     } else if (mutations['remove_bearer'] == true) {
-      await _secrets.remove(config.bearerTokenRef);
       next = next.copyWith(clearBearerToken: true);
     }
 
@@ -129,7 +147,7 @@ class SanadSettingsStore {
     if (secretHeaders.isNotEmpty) {
       final refs = await _secrets.putMany(
         secretHeaders,
-        existingRefs: config.secretHeaders,
+        existingRefs: keptAll(config.secretHeaders),
       );
       next = next.copyWith(secretHeaders: {...config.secretHeaders, ...refs});
     }
@@ -137,7 +155,7 @@ class SanadSettingsStore {
     if (removedHeaders.isNotEmpty) {
       final refs = Map<String, String>.from(next.secretHeaders);
       for (final name in removedHeaders) {
-        await _secrets.remove(refs.remove(name));
+        refs.remove(name);
       }
       next = next.copyWith(secretHeaders: refs);
     }
@@ -146,7 +164,7 @@ class SanadSettingsStore {
     if (secretEnv.isNotEmpty) {
       final refs = await _secrets.putMany(
         secretEnv,
-        existingRefs: config.secretEnv,
+        existingRefs: keptAll(config.secretEnv),
       );
       next = next.copyWith(secretEnv: {...config.secretEnv, ...refs});
     }
@@ -154,17 +172,31 @@ class SanadSettingsStore {
     if (removedEnv.isNotEmpty) {
       final refs = Map<String, String>.from(next.secretEnv);
       for (final name in removedEnv) {
-        await _secrets.remove(refs.remove(name));
+        refs.remove(name);
       }
       next = next.copyWith(secretEnv: refs);
     }
 
     final oauth = _stringMap(mutations['oauth']);
+    if (mutations['reset_oauth'] == true) {
+      // Revocation detaches every OAuth credential from configuration. The
+      // coordinator deletes the old references after the write, so a value
+      // another document still names is kept.
+      next = next.copyWith(clearOAuthCredentials: true);
+    }
+    // A fresh grant replaces the old token set; a credential it omits is
+    // cleared instead of inherited.
+    if (mutations['reset_refresh_token'] == true) {
+      next = next.copyWith(clearOAuthRefreshToken: true);
+    }
+    if (mutations['reset_client_secret'] == true) {
+      next = next.copyWith(clearOAuthClientSecret: true);
+    }
     if (oauth['client_secret'] case final value?) {
       next = next.copyWith(
         oauthClientSecretRef: await _secrets.put(
           value,
-          existingRef: config.oauthClientSecretRef,
+          existingRef: kept(config.oauthClientSecretRef),
         ),
       );
     }
@@ -172,7 +204,7 @@ class SanadSettingsStore {
       next = next.copyWith(
         oauthAccessTokenRef: await _secrets.put(
           value,
-          existingRef: config.oauthAccessTokenRef,
+          existingRef: kept(config.oauthAccessTokenRef),
         ),
       );
     }
@@ -180,11 +212,106 @@ class SanadSettingsStore {
       next = next.copyWith(
         oauthRefreshTokenRef: await _secrets.put(
           value,
-          existingRef: config.oauthRefreshTokenRef,
+          existingRef: kept(config.oauthRefreshTokenRef),
         ),
       );
     }
     return next;
+  }
+
+  /// Upper bound on any single connector document read for reference cleanup.
+  static const int maxReferencedDocumentBytes = 4 * 1024 * 1024;
+
+  /// Upper bound on workspace connector documents read for reference cleanup.
+  static const int maxReferencedDocuments = 4096;
+
+  /// Upper bound on all workspace connector document bytes read in one scan.
+  static const int maxReferencedTotalBytes = 64 * 1024 * 1024;
+
+  /// Collects every `mcp-secret://` reference in the user connector document
+  /// and every workspace connector document under the Agent Home.
+  ///
+  /// Each document is scanned recursively in its parsed form so a reference
+  /// kept in any configuration field (or a document this build only partially
+  /// parses) is still protected from cleanup. Only immediate workspace
+  /// settings folders are visited — one `mcp_config.json` each — so an
+  /// unrelated managed workspace tree is never read or re-permissioned, and
+  /// document count/size bounds fail closed. Documents are read exactly as
+  /// stored: cleanup must not migrate or create vault entries while deciding
+  /// what to delete.
+  /// Unreadable, malformed, or oversized documents throw; callers skip deleting
+  /// rather than risk removing a live secret.
+  Future<Set<String>> collectReferencedMcpSecretRefs() async {
+    final references = <String>{};
+    void scan(Object? node) {
+      if (node is String) {
+        if (McpSecretStore.isReference(node)) references.add(node);
+        return;
+      }
+      if (node is Map) {
+        for (final entry in node.entries) {
+          scan(entry.key);
+          scan(entry.value);
+        }
+        return;
+      }
+      if (node is List) {
+        for (final item in node) {
+          scan(item);
+        }
+      }
+    }
+
+    final userDocument = await _userConnectorDocument().read();
+    if (utf8.encode(jsonEncode(userDocument)).length >
+        maxReferencedDocumentBytes) {
+      throw const FormatException(
+        'The user connector document exceeds the cleanup scan bound.',
+      );
+    }
+    scan(userDocument);
+
+    final boundary = SanadHomeBootstrap.atRoot(
+      _resolveSanadHomeDirectory(),
+      scope: SanadHomeScope.identity,
+    );
+    final workspaceDirectoryNames = boundary.listChildDirectoryNamesSync(
+      WorkspaceSettingsHome.documentsDirectoryName,
+    );
+    if (workspaceDirectoryNames.length > maxReferencedDocuments) {
+      throw const FormatException(
+        'The workspace connector documents exceed the cleanup scan bound.',
+      );
+    }
+    final fileName = WorkspaceSettingsHome.connectorDocumentName;
+    var totalBytes = 0;
+    for (final directoryName in workspaceDirectoryNames) {
+      final directory = p.join(
+        WorkspaceSettingsHome.documentsDirectoryName,
+        directoryName,
+      );
+      final relative = p.join(directory, fileName);
+      if (!boundary.fileExists(relative)) continue;
+      final length = boundary.secretFileLength(relative);
+      if (length == null) continue;
+      if (length > maxReferencedDocumentBytes) {
+        throw const FormatException(
+          'A workspace connector document exceeds the cleanup scan bound.',
+        );
+      }
+      totalBytes += length;
+      if (totalBytes > maxReferencedTotalBytes) {
+        throw const FormatException(
+          'The workspace connector documents exceed the cleanup scan bound.',
+        );
+      }
+      scan(
+        WorkspaceSettingsHome.decodeDocument(
+          utf8.decode(boundary.readSecretBytes(relative)),
+        ),
+      );
+    }
+    return references;
   }
 
   Map<String, String> resolveHeaders(McpServerConfig config) {
@@ -198,7 +325,13 @@ class SanadSettingsStore {
         ? config.oauthAccessTokenRef
         : null;
     final token = _secrets.resolve(reference);
-    if (token != null) result['Authorization'] = 'Bearer $token';
+    // A saved sign-in belongs to the address it was given for: another
+    // address is treated as not signed in, for the file, CLI, and form alike.
+    if (token != null &&
+        (config.authType != McpAuthType.oauth ||
+            config.oauthSignInMatchesServer)) {
+      result['Authorization'] = 'Bearer $token';
+    }
     return result;
   }
 
@@ -372,6 +505,29 @@ class SanadSettingsStore {
       ..['mcpServers'] = migrated;
     await document.write(next);
     return next;
+  }
+
+  /// The agent-level settings document at the root of the Agent Home.
+  ///
+  /// Same owner, same boundary, and same permissions as the workspace
+  /// documents: only the scope differs.
+  _SettingsDocument _agentSettingsDocument() {
+    const name = WorkspaceSettingsHome.settingsDocumentName;
+    final boundary = SanadHomeBootstrap.atRoot(
+      _resolveSanadHomeDirectory(),
+      scope: SanadHomeScope.identity,
+    );
+    return _SettingsDocument(
+      read: () async => boundary.fileExists(name)
+          ? WorkspaceSettingsHome.decodeDocument(
+              utf8.decode(boundary.readSecretBytes(name)),
+            )
+          : <String, dynamic>{},
+      write: (document) => boundary.writeConfigText(
+        name,
+        WorkspaceSettingsHome.encodeDocument(document),
+      ),
+    );
   }
 
   /// The user-scope connector document at the root of the Agent Home.

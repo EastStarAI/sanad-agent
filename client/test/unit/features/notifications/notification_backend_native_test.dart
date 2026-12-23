@@ -1,12 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
+import 'package:sanad_client/features/notifications/application/notification_service.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_copy.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_permission_status.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_platform_adapter.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_preferences.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_urgency.dart';
 import 'package:sanad_client/features/notifications/infrastructure/darwin_action_categories.dart';
 import 'package:sanad_client/features/notifications/infrastructure/notification_backend_native.dart';
@@ -117,6 +122,112 @@ void main() {
     });
   });
 
+  group('iOS authorization', () {
+    const channel = MethodChannel('com.eaststarai.sanad/permissions');
+    const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late FlutterLocalNotificationsAdapter adapter;
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.iOS);
+    });
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(pluginChannel, null);
+    });
+
+    void answer(String? value) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'checkNotificationAuthorization');
+        return value;
+      });
+    }
+
+    test('maps notDetermined, denied, and granted from the native channel', () async {
+      answer('notDetermined');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.unknown);
+
+      answer('denied');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+
+      answer('granted');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.granted);
+    });
+
+    test('a missing native answer keeps the iOS plugin answer in charge', () async {
+      IOSFlutterLocalNotificationsPlugin.registerWith();
+      messenger.setMockMethodCallHandler(
+        pluginChannel,
+        (call) async =>
+            call.method == 'checkPermissions' ? <String, dynamic>{'isEnabled': false} : null,
+      );
+
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+      expect(adapter.lastFailure, isNull);
+    });
+  });
+
+  group('Android authorization', () {
+    const channel = MethodChannel('com.eaststarai.sanad/permissions');
+    const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late FlutterLocalNotificationsAdapter adapter;
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.android);
+    });
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(pluginChannel, null);
+    });
+
+    void answer(String? value) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'checkNotificationAuthorization');
+        return value;
+      });
+    }
+
+    test('maps notDetermined, denied, and granted from the native channel', () async {
+      answer('notDetermined');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.unknown);
+
+      answer('denied');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+
+      answer('granted');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.granted);
+    });
+
+    test('a missing native answer keeps areNotificationsEnabled in charge', () async {
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      messenger.setMockMethodCallHandler(
+        pluginChannel,
+        (call) async => call.method == 'areNotificationsEnabled' ? false : null,
+      );
+
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+      expect(adapter.lastFailure, isNull);
+    });
+
+    test('requestPermission returns the direct Android refusal result', () async {
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      answer('notDetermined');
+      messenger.setMockMethodCallHandler(
+        pluginChannel,
+        (call) async => call.method == 'requestNotificationsPermission' ? false : null,
+      );
+
+      expect(await adapter.requestPermission(), NotificationPermissionStatus.denied);
+    });
+  });
+
   group('native adapter registration', () {
     test('registers the localized action copy with the platform', () {
       final settings = FlutterLocalNotificationsAdapter.buildSettings(
@@ -184,6 +295,24 @@ void main() {
         );
       }
     });
+
+    test('iOS decision actions require the phone to be unlocked', () {
+      final categories = FlutterLocalNotificationsAdapter.buildSettings().iOS!
+          .notificationCategories;
+      final decisionActions = <DarwinNotificationAction>[
+        for (final category in categories)
+          if (category.actions.isNotEmpty) ...category.actions,
+      ];
+
+      expect(decisionActions, isNotEmpty);
+      for (final action in decisionActions) {
+        expect(
+          action.options,
+          contains(DarwinNotificationActionOption.authenticationRequired),
+          reason: 'a decision pressed on a locked phone must not be delivered',
+        );
+      }
+    });
   });
 
   group('native adapter presentation', () {
@@ -224,6 +353,120 @@ void main() {
         ),
         isNull,
       );
+    });
+
+    test('two concurrent Android local asks keep distinct numeric ids and cancel by numeric id', () async {
+      const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      final openedSessions = <String>[];
+      final now = DateTime.utc(2026, 1, 1, 12);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      messenger.setMockMethodCallHandler(pluginChannel, (call) async {
+        calls.add(call);
+        if (call.method == 'initialize') return true;
+        return null;
+      });
+      try {
+        final adapter = FlutterLocalNotificationsAdapter();
+        final router = NotificationActionRouter(
+          readPendingAsk: (_) => null,
+          openSession: (payload) async => openedSessions.add(payload.sessionId),
+          respondToAsk: (_, __, ___) async {},
+          clock: () => now,
+        );
+        final service = NotificationService(
+          adapter: adapter,
+          eventStreams: const <Stream<Map<String, dynamic>>>[],
+          copyResolver: (_) => const NotificationCopy(
+            title: 'Approve',
+            body: 'Body',
+            actionLabels: <NotificationActionIntent, String>{},
+          ),
+          readPreferences: () => const NotificationPreferences(),
+          readPermission: () => NotificationPermissionStatus.granted,
+          readPresence: () => NotificationPresence.none,
+          actionRouter: router,
+          clock: () => now,
+        );
+        await service.start();
+
+        Map<String, dynamic> askEvent(String eventId, String sessionId) => <String, dynamic>{
+              'event': 'notification.dispatch',
+              'event_id': eventId,
+              'session_id': sessionId,
+              'payload': <String, dynamic>{
+                'kind': 'permission_request',
+                'urgency': 'high',
+                'title': 'Approve $sessionId',
+                'body': 'shell wants to run ls',
+                'deep_link': <String, dynamic>{'session_id': sessionId, 'request_id': 'r-$sessionId'},
+                'expires_at': now.add(const Duration(minutes: 5)).toIso8601String(),
+              },
+            };
+
+        await service.handleEvent(askEvent('evt-old', 's-old'));
+        await service.handleEvent(askEvent('evt-new', 's-new'));
+
+        final shows = calls.where((call) => call.method == 'show').toList();
+        expect(shows, hasLength(2));
+        final first = Map<String, Object?>.from(shows[0].arguments as Map);
+        final second = Map<String, Object?>.from(shows[1].arguments as Map);
+        final olderId = first['id'] as int;
+        final newerId = second['id'] as int;
+        expect(olderId, isNot(equals(newerId)));
+        expect(olderId, isNot(0));
+        expect(newerId, isNot(0));
+        expect(
+          Map<String, Object?>.from(first['platformSpecifics'] as Map)['tag'],
+          isNull,
+        );
+        expect(
+          Map<String, Object?>.from(second['platformSpecifics'] as Map)['tag'],
+          isNull,
+        );
+
+        // Tapping older opens older; tapping newer opens newer.
+        for (final entry in <Map<String, Object?>>[first, second]) {
+          final encoded = pluginChannel.codec.encodeMethodCall(
+            MethodCall('didReceiveNotificationResponse', <String, Object?>{
+              'notificationResponseType': 0,
+              'id': entry['id'],
+              'payload': entry['payload'],
+            }),
+          );
+          await messenger.handlePlatformMessage(pluginChannel.name, encoded, (_) {});
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(openedSessions, <String>['s-old', 's-new']);
+
+        // Withdrawing the older ask cancels only its numeric id and leaves the newer banner.
+        await service.handleEvent(<String, dynamic>{
+          'event': 'notification.withdraw',
+          'event_id': 'evt-withdraw-old',
+          'session_id': 's-old',
+          'payload': <String, dynamic>{
+            'notification': <String, dynamic>{
+              'instruction': 'withdraw',
+              'event_id': 'evt-old',
+              'kind': 'permission_request',
+              'reason': 'resolved',
+            },
+          },
+        });
+        final cancels = calls.where((call) => call.method == 'cancel').toList();
+        expect(cancels, hasLength(1));
+        final cancelArgs = Map<String, Object?>.from(cancels.single.arguments as Map);
+        expect(cancelArgs['id'], olderId);
+        expect(cancelArgs['tag'], isNull);
+
+        await service.dispose();
+        await adapter.dispose();
+      } finally {
+        messenger.setMockMethodCallHandler(pluginChannel, null);
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
   });
 

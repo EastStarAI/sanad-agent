@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/navigation/app_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/core/navigation/device_product_surface.dart';
 import 'package:sanad_client/features/auth/domain/auth_repository.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
@@ -85,14 +86,20 @@ void main() {
       final list = AppRouter.buildSchedulesPage(deviceId: 'device-1');
       final detail = AppRouter.buildScheduleDetailPage(deviceId: 'device-1', scheduleId: 'task_9');
 
-      expect(list, isA<HomeScreen>());
-      final listSurface = (list as HomeScreen).deviceContent;
+      expect(list, isA<DeviceProductSurfaceScope>());
+      final listScope = list as DeviceProductSurfaceScope;
+      expect(listScope.surface, DeviceProductSurface.schedules);
+      expect(listScope.child, isA<HomeScreen>());
+      final listSurface = (listScope.child as HomeScreen).deviceContent;
       expect(listSurface, isA<SchedulesRouteSurface>());
       expect((listSurface as SchedulesRouteSurface).deviceId, 'device-1');
       expect(listSurface.scheduleId, isNull);
 
-      expect(detail, isA<HomeScreen>());
-      final detailSurface = (detail as HomeScreen).deviceContent;
+      expect(detail, isA<DeviceProductSurfaceScope>());
+      final detailScope = detail as DeviceProductSurfaceScope;
+      expect(detailScope.surface, DeviceProductSurface.schedules);
+      expect(detailScope.child, isA<HomeScreen>());
+      final detailSurface = (detailScope.child as HomeScreen).deviceContent;
       expect(detailSurface, isA<SchedulesRouteSurface>());
       expect((detailSurface as SchedulesRouteSurface).deviceId, 'device-1');
       expect(detailSurface.scheduleId, 'task_9');

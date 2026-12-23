@@ -24,7 +24,7 @@ import '../support/deferred_connector_fixture.dart';
 import '../support/isolated_sanad_test_home.dart';
 
 void main() {
-  useIsolatedSanadStateRoot();
+  useIsolatedSanadTestHome();
 
   late Directory root;
   late Directory workspace;

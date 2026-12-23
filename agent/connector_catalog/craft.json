@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "craft",
+  "name": "Craft",
+  "description": "Craft: structured docs, tasks, and personal knowledge base.",
+  "category": "documentation",
+  "rank": 14,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.craft.do/my/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about a Craft document or task to see which tools this connection exposes.",
+  "source": "https://support.craft.do/hc/en-us/articles/29455875123101"
+}

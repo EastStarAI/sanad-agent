@@ -32,6 +32,13 @@ abstract class MobilePushTransport {
   /// only way the tapped notification is handled at all.
   Future<MobilePushMessage?> takeInitialMessage();
 
+  /// Returns unhandled interactions in FIFO order without removing them until
+  /// [ackInteraction] is called after handling completes.
+  Future<List<MobilePushMessage>> takePendingInteractions();
+
+  /// Acknowledges a handled interaction by its bridge-assigned [tapId].
+  Future<void> ackInteraction(String tapId);
+
   /// The token the provider issued, or `null` when the provider has not finished
   /// registering. The value is sensitive and is never logged.
   Future<MobilePushToken?> currentToken();

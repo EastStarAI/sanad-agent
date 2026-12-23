@@ -358,9 +358,9 @@ class _GeneralPageState extends State<GeneralPage> {
                     emptySelectionAllowed: true,
                     segments: [
                       ButtonSegment(
-                        value: AppPrimaryColor.blue,
-                        label: Text(l10n.colorDefaultBlue, key: const Key('primary_color_blue_btn')),
-                        icon: _ColorDot(color: AppPrimaryColor.blue.colorForBrightness(Theme.of(context).brightness)),
+                        value: AppPrimaryColor.neutral,
+                        label: Text(l10n.colorDefault, key: const Key('primary_color_neutral_btn')),
+                        icon: _ColorDot(color: AppPrimaryColor.neutral.colorForStyle(appearance.themeStyle)),
                       ),
                       ButtonSegment(
                         value: AppPrimaryColor.teal,
@@ -379,7 +379,7 @@ class _GeneralPageState extends State<GeneralPage> {
                       ),
                     ],
                     selected: const {
-                      AppPrimaryColor.blue,
+                      AppPrimaryColor.neutral,
                       AppPrimaryColor.teal,
                       AppPrimaryColor.green,
                       AppPrimaryColor.cyan,

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "gamma",
+  "name": "Gamma",
+  "description": "Gamma: generate and edit AI presentations, docs, and sites.",
+  "category": "documentation",
+  "rank": 50,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.gamma.app/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "get_gamma_viewer_analytics",
+      "get_gamma_viewer_detail_analytics",
+      "get_gamma_card_analytics"
+    ]
+  },
+  "post_connect": "Ask Sanad to generate or edit a Gamma presentation, document, or site to see the tools; analytics tools are excluded by default.",
+  "source": "https://developers.gamma.app/docs/gamma-mcp-server"
+}

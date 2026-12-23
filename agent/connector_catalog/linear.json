@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "linear",
+  "name": "Linear",
+  "description": "Search, read, and update issues, projects, and cycles in a Linear workspace.",
+  "category": "project_management",
+  "rank": 2,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.linear.app/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask about a team's open issues to see which Linear tools this workspace exposes.",
+  "source": "https://linear.app/docs/mcp"
+}

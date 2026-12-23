@@ -274,6 +274,16 @@ void main() {
         throwsA(isA<SecretsException>().having((error) => error.code, 'code', SecretsErrorCode.deviceUnavailable)),
       );
 
+      commands.error = DeviceCommandException(
+        'Timed out waiting for secrets.list on Laptop.',
+        code: 'timeout',
+        command: 'secrets.list',
+      );
+      await expectLater(
+        SecretsClient(commands).list(device),
+        throwsA(isA<SecretsException>().having((error) => error.code, 'code', SecretsErrorCode.deviceUnavailable)),
+      );
+
       commands.error = TimeoutException('slow');
       await expectLater(
         SecretsClient(commands).delete(device, 'A'),

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "gitlab",
+  "name": "GitLab",
+  "description": "GitLab: issues, merge requests, pipelines, and repo context.",
+  "category": "developer_tools",
+  "rank": 28,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://gitlab.com/api/v4/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "get_mcp_server_version",
+      "list_duo_sessions"
+    ]
+  },
+  "post_connect": "Ask Sanad about GitLab issues, merge requests, or pipelines. This entry covers gitlab.com; self-managed GitLab 18.6+ can be added as a custom server.",
+  "source": "https://docs.gitlab.com/user/model_context_protocol/mcp_server/"
+}

@@ -11,6 +11,7 @@ import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 
 import 'manual_compaction_reservation.dart';
 import 'background_result_delivery.dart';
@@ -509,6 +510,11 @@ class SessionStopCoordinator {
     // The manual owner is invalidated synchronously with the run, so a summary
     // that has not committed cannot activate after this decision.
     manualOwner?.requestStop();
+    if (getIt.isRegistered<PlatformRuntimeBridge>()) {
+      await getIt<PlatformRuntimeBridge>().cancelPendingPermissionRequests(
+        sessionId: sessionId,
+      );
+    }
     // The partial-stream projection belongs to the stopped owner. Releasing it
     // here (synchronously with the invalidation) keeps `get_session_history` /
     // `session show` from reporting a stopped session as `running` forever

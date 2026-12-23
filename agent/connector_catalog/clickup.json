@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "clickup",
+  "name": "ClickUp",
+  "description": "Tasks, docs, and workspaces in ClickUp.",
+  "category": "project_management",
+  "rank": 12,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.clickup.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about tasks, docs, or workspaces in ClickUp to see which tools this connection exposes.",
+  "source": "https://developer.clickup.com/docs/connect-an-ai-assistant-to-clickups-mcp-server"
+}

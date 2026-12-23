@@ -1,6 +1,8 @@
 import 'dart:collection';
 
 import 'package:meta/meta.dart';
+import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
 
 const deliveryPresenceProtocol = 'sanad.identity_presence';
 const deliveryPresenceVersion = 1;
@@ -91,6 +93,17 @@ class DeliveryPresenceController {
     }
     return emit;
   }
+
+  /// Claims cloud egress for one [response].
+  ///
+  /// A notification instruction is always eligible (communication_protocols.md
+  /// §7.5): the relay owns the push tokens and the target may be offline, so
+  /// suppressing it strands exactly the device the escalation exists for.
+  bool claimResponseEgress(GatewayResponse response) => claimCloudEgress(
+    always: NotificationWire.isInstructionEvent(
+      response.message.metadata?['canonical_event_type']?.toString(),
+    ),
+  );
 
   void recordLocalEvent() => _localEvents += 1;
 

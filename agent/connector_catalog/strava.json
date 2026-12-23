@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "strava",
+  "name": "Strava",
+  "description": "Strava: activities, fitness trends, training load (read-only).",
+  "category": "data",
+  "rank": 63,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.strava.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Sign in with Strava; a Strava subscription is required. Ask about recent activities, fitness trends, or training load to see the tools.",
+  "source": "https://support.strava.com/en-us/articles/15401531-strava-mcp-connector"
+}

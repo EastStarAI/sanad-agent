@@ -11,9 +11,10 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 /// Builds the three deferred-tool discovery bridges for one turn.
 ///
 /// The bridges are bound to the registry that holds them for that turn: the
-/// search listing is read when the tool registers, and every lookup and call
-/// re-reads the current registration, so a tool removed between turns fails
-/// closed instead of running from a stale spec.
+/// search listing is projected from the registry's current deferred set, and
+/// every lookup and call re-reads the current registration, so the listing
+/// names what the turn withholds regardless of registration order and a tool
+/// removed between turns fails closed instead of running from a stale spec.
 List<BaseTool> buildToolSearchBridges({required ToolsRegistry registry}) => [
   ToolSearchTool(registry: registry),
   ToolDescribeTool(registry: registry),
@@ -25,6 +26,45 @@ const Map<String, dynamic> _discoverySource = {
   'id': 'sanad-agent.discovery',
 };
 
+/// The refusal a discovery bridge reports when its own group is switched off.
+///
+/// The executor already rejects the bridge by name; this makes a replay or an
+/// internal caller that reaches the bridge directly fail closed too, instead of
+/// serving deferred tools through a group the workspace disabled.
+ToolExecutionResult? _discoveryDisabled(ToolsRegistry registry) {
+  if (registry.isDiscoveryEnabled) return null;
+  return ToolExecutionResult.text(
+    'Error: the discovery tool group is turned off for this workspace.',
+    isError: true,
+    errorCode: ToolResultErrorCode.permissionDenied,
+  );
+}
+
+/// The bridge result for a [name] the registry does not serve this turn.
+///
+/// A name a tool group or connector policy switched off, or a registered
+/// connector tool its runtime no longer offers, is refused with the named
+/// permission denial so the model can tell a policy refusal from a mistyped or
+/// vanished tool; every other unserved name stays an ordinary not-found. The
+/// registry filters a blocked name out of its lookups, so this classification
+/// has to happen from the stored reason before the lookup, not from the
+/// lookup's absence.
+ToolExecutionResult _unavailable(String name, ToolsRegistry registry) {
+  final refusalReason = registry.refusalReason(name);
+  if (refusalReason != null) {
+    return ToolExecutionResult.text(
+      'Error: $refusalReason',
+      isError: true,
+      errorCode: ToolResultErrorCode.permissionDenied,
+    );
+  }
+  return ToolExecutionResult.text(
+    "Error: Tool '$name' is not registered in this turn.",
+    isError: true,
+    errorCode: ToolResultErrorCode.notFound,
+  );
+}
+
 /// Finds deferred tools by keyword.
 final class ToolSearchTool extends SpecBackedTool implements DiscoveryBridge {
   ToolSearchTool({required this.registry});
@@ -32,13 +72,11 @@ final class ToolSearchTool extends SpecBackedTool implements DiscoveryBridge {
   /// The per-turn registry whose deferred specs this bridge searches.
   final ToolsRegistry registry;
 
-  LocalToolSpec? _spec;
-
   @override
   String get reservedName => ReservedToolNames.search;
 
   @override
-  LocalToolSpec get toolSpec => _spec ??= _buildSpec();
+  LocalToolSpec get toolSpec => _buildSpec();
 
   LocalToolSpec _buildSpec() {
     final listing = DeferredToolCatalog(registry.deferredSpecs).listing;
@@ -86,6 +124,8 @@ final class ToolSearchTool extends SpecBackedTool implements DiscoveryBridge {
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async {
+    final refused = _discoveryDisabled(registry);
+    if (refused != null) return refused;
     final query = args['query']?.toString().trim() ?? '';
     if (query.isEmpty) {
       return ToolExecutionResult.text(
@@ -151,6 +191,8 @@ final class ToolDescribeTool extends SpecBackedTool
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async {
+    final refused = _discoveryDisabled(registry);
+    if (refused != null) return refused;
     final rawName = args['name'];
     if (rawName is! String || rawName.trim().isEmpty) {
       return ToolExecutionResult.text(
@@ -162,11 +204,7 @@ final class ToolDescribeTool extends SpecBackedTool
     final name = rawName.trim();
     final spec = registry.getSpec(name);
     if (spec == null) {
-      return ToolExecutionResult.text(
-        "Error: Tool '$name' is not registered in this turn.",
-        isError: true,
-        errorCode: ToolResultErrorCode.notFound,
-      );
+      return _unavailable(name, registry);
     }
     return ToolExecutionResult.text(
       jsonEncode(
@@ -234,6 +272,8 @@ final class ToolCallTool extends SpecBackedTool implements DeferredCallBridge {
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async {
+    final refused = _discoveryDisabled(registry);
+    if (refused != null) return refused;
     final rawName = args['name'];
     if (rawName is! String || rawName.trim().isEmpty) {
       return ToolExecutionResult.text(
@@ -265,6 +305,8 @@ final class ToolCallTool extends SpecBackedTool implements DeferredCallBridge {
     Map<String, dynamic> arguments, {
     ToolContext? context,
   }) async {
+    final refused = _discoveryDisabled(registry);
+    if (refused != null) return refused;
     if (ReservedToolNames.isReserved(name)) {
       return ToolExecutionResult.text(
         "Error: Tool '$name' is a discovery bridge and cannot be wrapped.",
@@ -275,11 +317,7 @@ final class ToolCallTool extends SpecBackedTool implements DeferredCallBridge {
     final spec = registry.getSpec(name);
     final target = registry.getTool(name);
     if (spec == null || target == null) {
-      return ToolExecutionResult.text(
-        "Error: Tool '$name' is not registered in this turn.",
-        isError: true,
-        errorCode: ToolResultErrorCode.notFound,
-      );
+      return _unavailable(name, registry);
     }
     if (!ToolsRegistry.isDeferrableSpec(spec)) {
       return ToolExecutionResult.text(

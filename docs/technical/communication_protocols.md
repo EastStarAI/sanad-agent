@@ -711,6 +711,7 @@ projection when one is persisted. The client displays `cached_tokens` as
   - `execution_snapshot` inside every session row
   - per-session workspace metadata (`workspace_id`, `workspace_name`, `workspace_path`) when available
 - `get_session_history` always returns `execution_snapshot`, while still omitting `runtime_notice`, `metadata`, and `request_id` keys when absent. A durable notice is the same recovery state as the live `session.runtime_notice` broadcast: every non-`cleared` persisted row (a `waiting` scheduled wait, a `blocked` park, a `resuming` transition, or a `fatal` rejection) is surfaced from persisted recovery state with the recovery actions widened, and only a `cleared` row is omitted. The compaction `warning` is surfaced exactly as stored. A turn re-attached after a daemon restart therefore reads the wait its dead transport had already received instead of seeing no recovery state (2026-11-09).
+- A live in-memory pending elicitation is projected in the pending-permission request shape for `get_session_history` (text and JSON) and `sessions_list` (pending indicator and live session union) even when no durable awaiting-permission checkpoint exists yet; the live request takes precedence over a stale durable checkpoint and clears when answered, declined, cancelled, or stopped.
 - Canonical `tool_use` events place their body only in `input`, and canonical `tool_result` events place their body only in `output`. This applies to live events and reconstructed history on both transports. The client mapper consumes those structured fields; duplicating either body in `content` unnecessarily inflates payloads.
 - Reconstructed history `tool_use` rows carry `status: running|done` from the active checkpoint; a call missing from `currently_executing_tools` is `done` even before any `tool_result` row exists. Clients must honor it and keep `running` as the absent-status fallback; a completed `tool_result` enriches an already-done `tool_use` without lowering terminal status.
 - Route fields (`route_revision`, `route_updated_at`) and `provider_instance_id`/`model_provider` are **conditionally emitted** per session row (and in `get_session_history`): they appear together only when the session has a resolved `providerId`. A legacy session with no `provider_id` (e.g. created before routing existed) is returned without any route keys, so legacy clients never receive a partial route snapshot that would force the client to raise a `FormatException`.
@@ -1211,7 +1212,9 @@ A turn can reach a terminal state without ever accepting the message it was
 sent. Two authoritative shapes carry that outcome:
 
 - a `final_answer` whose payload carries `error_code` (for example
-  `turn_failed`, emitted when a fresh turn fails before dispatch), and
+  `turn_failed`, emitted when a fresh turn fails before dispatch, or
+  `turn_not_admitted`, emitted when the command failed before any turn owned
+  it), and
 - a `session.runtime_notice` in `blocked` status, which waits for a Retry,
   Change Provider or Stop intervention.
 
@@ -1235,6 +1238,17 @@ therefore:
    `user_message` for the same session supersedes it; and
 3. never treats the refusal as a completion: the answer text stays an error,
    not assistant content.
+
+The two error codes state admission, and a consumer retries only on that
+statement: `turn_not_admitted` means nothing was queued, started, or persisted
+for the request, so sending it again cannot duplicate work;
+`turn_failed` means the turn was admitted and may already have run tools or
+provider calls, so it is never retried automatically. A persisted work item
+counts as admission in every state, including `queued` (recovery may still run
+it), and an unidentifiable request or unreadable admission state is never
+reported as not admitted. The codes travel in the same
+`final_answer.error_code` field and the same canonical event; there is no
+second failure shape.
 
 A successful turn is unaffected: its canonical acceptance already removes the
 draft, so the release is a no-op.
@@ -1384,8 +1398,8 @@ sequenceDiagram
 3. **UI interception:** Each Sanad Client updates the matching session attention store. Only the active matching session blocks its composer and renders the inline controls; background sessions update their sidebar state without replacing the open card.
 4. **Response transport:** Permission decisions, denial comments, and ask-user answers use `device_command(command=tool_permission_response)` with explicit `device_id`, raw `request_id`, and `session_id`. The client does not clear the request optimistically. An ask-user `answer` stays one free-form string on this envelope; its producer/consumer contract is specified in [Clarification Answer Payload](clarification_answer_payload.md).
 5. **First-writer-wins:** The daemon removes an in-memory waiter before completing it. Restart-restored checkpoints use one conditional SQLite claim from `awaiting_permission` to `resuming` or `denied`, so only one response can resume or execute the tool.
-6. **Authoritative clear:** After a successful claim the daemon emits `tool_permission_resolved` with `outcome=resolved`; a late response emits the same event with `outcome=already_resolved`. Sanad Client clears/disables the matching request only from this event or a later terminal lifecycle event.
-7. **Hydration:** History exposes only unresolved checkpoints. A resolved checkpoint cannot be revived by reconnect or stale history.
+6. **Authoritative clear:** After a successful claim the daemon emits `tool_permission_resolved` with `outcome=resolved`; a late response emits the same event with `outcome=already_resolved`. Sanad Client clears/disables the matching request only from this event, complete `pending_permission_request_ids` reconciliation, or a later terminal lifecycle event (`stopped`, `final_answer`, `error`). A normal `final_answer` without a `request_id` clears the session's pending requests even on older Agents; its message `id` does not identify a permission request. A `tool_result` carries no permission `request_id` and never clears pending requests for the session. Before any `tool_permission_resolved` event is observed from the connected Agent (an older or unknown peer), a `tool_result` while pending requests exist triggers one coalesced `get_session_history` (`reconcileTail`) refresh rather than clearing cards locally. If another `tool_result` arrives while that refresh is in flight and the reply does not clear the session's pending requests (and no `tool_permission_resolved` arrived), the Client runs exactly one bounded follow-up retry after that reply; the common burst whose first reply settles the request stays a single request. Once `tool_permission_resolved` is observed, subsequent `tool_result` events issue no refresh on that connection. The Client forgets this observation and any pending retry intent on socket disconnect or Agent re-announcement so a reconnect to an older peer enables the fallback again.
+7. **Hydration:** History exposes only unresolved checkpoints. A resolved checkpoint cannot be revived by reconnect or stale history. Tail `session_history` responses include the additive `pending_permission_request_ids` list merging live bridge waiters and durable `awaiting_permission` checkpoints (deduplicated). Clients reconcile every suspended request kind (permission, clarification, secret, and elicitation) against `pending_permission_request_ids` when present as a complete valid list of non-empty strings, while preserving live arrivals and honoring live clears (targeted resolutions and terminal `stopped`/`final_answer`/`error` clears) that occurred after the read started so an older `session_history` or `sessions_list` reply can neither drop a live request nor revive a cleared card; a legacy singleton `pending_permission_request` (without `pending_permission_request_ids`) is never treated as exhaustive and never evicts other cards. Older Clients ignore the additive field. An older Agent that exposes neither `tool_permission_resolved` nor `pending_permission_request_ids` cannot identify which specific request closed while another request stays open, so the Client keeps the card until the Agent reports `pending_permission_request: null` or a clearing terminal event.
 8. **Restart classification:** An unresolved checkpoint covering every executing tool call restores the session as `waiting`, without an `Execution interrupted` notice or a synthetic cancelled tool result.
 9. **Durable resume:** A restart-restored response claims the work item as `resuming`; terminal delivery occurs only after the original run/generation owner commits the item as `completed`.
 10. **Notice reconciliation:** Startup removes runtime notices that have no active non-terminal work owner. A restoration exception never attaches recovery notices to completed or cancelled historical sessions.
@@ -1821,6 +1835,14 @@ The redactor covers, by shape:
 | Named assignment, including a CLI flag | `token=…`, `--password=hunt4` |
 | Named flag with the value in the next word | `--token abc123` |
 | JSON credential field | `"api_key":"…"` |
+
+Matches are found on the original text and merged: every hit a region
+contains is unioned with the others it intersects, transitively, and the union
+renders once with the leftmost hit's label and mask. A value two rules
+recognize therefore leaves one mask, never a suffix or a reinserted nested
+label (`Authorization: Bearer …` becomes `Authorization: ***`), and a rule
+that matches inside its own hit (`x-api-key: x-api-key: value`) widens the same
+union instead of leaving the inner value visible.
 
 The name/value shapes recognize `api_key`/`apikey`, `secret`, `client_secret`,
 `token`, `access_token`, `refresh_token`, `auth_token`, `password`/`passwd`, and

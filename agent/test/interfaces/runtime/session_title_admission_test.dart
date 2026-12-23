@@ -22,12 +22,14 @@ import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:test/test.dart';
 
 import '../interfaces_test.mocks.dart';
+import '../../support/isolated_sanad_test_home.dart';
 
 /// Proves the ordering the title change is about: the placeholder is published
 /// before anything else, the model title starts on the admitted turn's first
 /// stream signal — while the turn is still running — and a long turn never
 /// gates it. Every assertion is synchronized on an event, not on a delay.
 void main() {
+  useIsolatedSanadTestHome();
   late MockAgentRunner mockAgentRunner;
   late MockSessionManager mockSessionManager;
   late MockSessionDB mockSessionDb;

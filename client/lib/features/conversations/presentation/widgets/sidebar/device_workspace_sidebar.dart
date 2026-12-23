@@ -23,9 +23,9 @@ import '../../../../../utils/toast_utils.dart';
 import '../../../../../utils/workspace_picker_helper.dart';
 import '../workspace_browser_dialog.dart';
 import '../../bloc/session_cubit.dart';
-import '../../bloc/session_messages_cubit.dart';
 import '../../bloc/session_sidebar_cubit.dart';
 import '../../bloc/session_sidebar_state.dart';
+import 'conversation_search_actions.dart';
 import 'conversation_search_panel.dart';
 import 'sidebar_composition.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -243,35 +243,12 @@ class _SidebarBody extends StatelessWidget {
     final sidebarCubit = context.read<SessionSidebarCubit>();
     final sessionCubit = context.read<SessionCubit>();
     final cacheRepository = context.read<ConversationCacheRepository>();
-    Future<void> selectSearchHit(SessionSearchHit hit) async {
-      final messagesCubit = context.read<SessionMessagesCubit>();
-      final anchor = hit.anchorEventId;
-      if (anchor != null && anchor.isNotEmpty) {
-        messagesCubit.requestHistoryAnchor(
-          deviceId: device.id,
-          sessionId: hit.session.id,
-          anchorEventId: anchor,
-        );
-        cacheRepository.recordSessionViewportAnchor(
-          device.id,
-          hit.session.id,
-          anchor,
-        );
-      }
-      if (sessionCubit.state.selectedSession?.id == hit.session.id && anchor != null && anchor.isNotEmpty) {
-        await messagesCubit.loadAnchoredHistory(anchor, forceReopen: true);
-      } else {
-        await sessionCubit.selectSession(hit.session);
-      }
-      // The search hit is the authoritative Session for this id, and a
-      // route-restored selection can still be an identity placeholder that never
-      // learned its workspace. Adopting it here is what gives the header and the
-      // composer that session's real workspace and permission mode.
-      sessionCubit.adoptSelectedSession(hit.session);
-      if (!context.mounted) return;
-      context.go(AppRoutes.sessionLocation(device.id, hit.session.id));
-      if (isDrawerMode && onClose != null) onClose!();
-    }
+    Future<void> selectSearchHit(SessionSearchHit hit) => selectConversationSearchHit(
+      context,
+      device: device,
+      hit: hit,
+      onClose: isDrawerMode ? onClose : null,
+    );
 
     void selectSession(SessionRef ref) {
       final sessions = cacheRepository.sessionsForDevice(device.id);
@@ -330,101 +307,97 @@ class _SidebarBody extends StatelessWidget {
       }
     }
 
-    return CustomScrollView(
-      key: const Key('device_workspace_sidebar_scroll'),
-      slivers: [
-        SliverToBoxAdapter(
-          child: _SidebarStatusBanner(
-            device: device,
-            isDrawerMode: isDrawerMode,
-            onRetry: () => sidebarCubit.refreshDevice(device),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SidebarStatusBanner(
+          device: device,
+          isDrawerMode: isDrawerMode,
+          onRetry: () => sidebarCubit.refreshDevice(device),
+        ),
+        // The product actions are the fixed top section: they stay visible
+        // while the workspace and conversation lists scroll below them.
+        _SidebarPrimaryActions(
+          device: device,
+          isDrawerMode: isDrawerMode,
+          onSelectedSearchHit: selectSearchHit,
+          onNewConversation: () => newConversationIn(null),
+          onOpenSchedules: () {
+            context.go(AppRoutes.schedulesLocation(device.id));
+            if (isDrawerMode && onClose != null) onClose!();
+          },
+          onOpenCapabilities: () {
+            context.go(AppRoutes.capabilitiesLocation(device.id));
+            if (isDrawerMode && onClose != null) onClose!();
+          },
+        ),
+        Expanded(
+          child: CustomScrollView(
+            key: const Key('device_workspace_sidebar_scroll'),
+            slivers: [
+              SliverToBoxAdapter(
+                child: BlocSelector<SessionSidebarCubit, SessionSidebarState, _WorkspaceShellSlice>(
+                  selector: (state) => _WorkspaceShellSlice(
+                    workspaces: state.snapshot?.workspaces ?? const <DeviceWorkspace>[],
+                    groups: state.workspaceGroups,
+                    workspacesState: state.workspacesState,
+                    contentRevision: _workspaceGroupsRevision(state.workspaceGroups),
+                    expansion: state.snapshot?.workspaceExpansion ?? const <String, bool>{},
+                  ),
+                  builder: (context, section) {
+                    return SidebarWorkspacesSection(
+                      workspaces: section.workspaces,
+                      workspaceTiles: [
+                        for (final workspace in section.workspaces)
+                          if (_groupByWorkspaceId(section.groups, workspace.id) case final group?)
+                            SidebarWorkspaceGroupTile(
+                              key: ValueKey('workspace-group:${workspace.id}'),
+                              device: device,
+                              group: group,
+                              isExpanded: section.expansion[workspace.id] ?? true,
+                              isDrawerMode: isDrawerMode,
+                              onToggleExpansion: () => toggleExpansion(workspace.id),
+                              onNewConversation: () => newConversationIn(workspace.id),
+                              onLoadMore: () => sidebarCubit.loadMore(device, workspaceId: workspace.id),
+                              onRetry: () => sidebarCubit.refreshWorkspaceConversations(device, workspace.id),
+                              onSessionSelected: selectSession,
+                              isWorkspaceAvailable: workspace.isAvailable,
+                              onOpenWorkspaceSettings: () => context.push(
+                                AppRoutes.workspaceSettingsLocation(
+                                  device.id,
+                                  workspace.id,
+                                ),
+                              ),
+                            ),
+                      ],
+                      workspacesState: section.workspacesState,
+                      isDrawerMode: isDrawerMode,
+                      onCreateWorkspace: createWorkspace,
+                      onRetryWorkspaces: () => sidebarCubit.refreshWorkspaces(device),
+                    );
+                  },
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: BlocSelector<SessionSidebarCubit, SessionSidebarState, ({SidebarConversationGroup? group})>(
+                  selector: (state) => (group: state.unscopedGroup),
+                  builder: (context, section) {
+                    return SidebarUnscopedConversationsSection(
+                      device: device,
+                      group: section.group,
+                      isDrawerMode: isDrawerMode,
+                      onLoadMore: () => sidebarCubit.loadMore(device, workspaceId: null),
+                      onRetry: () => sidebarCubit.refreshUnscopedConversations(device),
+                      onNewConversation: () => newConversationIn(null),
+                      onSessionSelected: selectSession,
+                    );
+                  },
+                ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+            ],
           ),
         ),
-        SliverToBoxAdapter(child: SizedBox(height: 8)),
-        SliverToBoxAdapter(
-          child: ConversationSearchButton(
-            device: device,
-            isDrawerMode: isDrawerMode,
-            onSelected: selectSearchHit,
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: _NewSessionButton(
-            device: device,
-            isDrawerMode: isDrawerMode,
-            onTap: () => newConversationIn(null),
-          ),
-        ),
-        // The Schedules page is a device product surface beside conversations
-        // (Task 139 C1, S12).
-        SliverToBoxAdapter(
-          child: SidebarSchedulesRow(
-            onOpen: () {
-              context.go(AppRoutes.schedulesLocation(device.id));
-              if (isDrawerMode && onClose != null) onClose!();
-            },
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: BlocSelector<SessionSidebarCubit, SessionSidebarState, _WorkspaceShellSlice>(
-            selector: (state) => _WorkspaceShellSlice(
-              workspaces: state.snapshot?.workspaces ?? const <DeviceWorkspace>[],
-              groups: state.workspaceGroups,
-              workspacesState: state.workspacesState,
-              contentRevision: _workspaceGroupsRevision(state.workspaceGroups),
-              expansion: state.snapshot?.workspaceExpansion ?? const <String, bool>{},
-            ),
-            builder: (context, section) {
-              return SidebarWorkspacesSection(
-                workspaces: section.workspaces,
-                workspaceTiles: [
-                  for (final workspace in section.workspaces)
-                    if (_groupByWorkspaceId(section.groups, workspace.id) case final group?)
-                      SidebarWorkspaceGroupTile(
-                        key: ValueKey('workspace-group:${workspace.id}'),
-                        device: device,
-                        group: group,
-                        isExpanded: section.expansion[workspace.id] ?? true,
-                        isDrawerMode: isDrawerMode,
-                        onToggleExpansion: () => toggleExpansion(workspace.id),
-                        onNewConversation: () => newConversationIn(workspace.id),
-                        onLoadMore: () => sidebarCubit.loadMore(device, workspaceId: workspace.id),
-                        onRetry: () => sidebarCubit.refreshWorkspaceConversations(device, workspace.id),
-                        onSessionSelected: selectSession,
-                        isWorkspaceAvailable: workspace.isAvailable,
-                        onOpenWorkspaceSettings: () => context.push(
-                          AppRoutes.workspaceSettingsLocation(
-                            device.id,
-                            workspace.id,
-                          ),
-                        ),
-                      ),
-                ],
-                workspacesState: section.workspacesState,
-                isDrawerMode: isDrawerMode,
-                onCreateWorkspace: createWorkspace,
-                onRetryWorkspaces: () => sidebarCubit.refreshWorkspaces(device),
-              );
-            },
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: BlocSelector<SessionSidebarCubit, SessionSidebarState, ({SidebarConversationGroup? group})>(
-            selector: (state) => (group: state.unscopedGroup),
-            builder: (context, section) {
-              return SidebarUnscopedConversationsSection(
-                device: device,
-                group: section.group,
-                isDrawerMode: isDrawerMode,
-                onLoadMore: () => sidebarCubit.loadMore(device, workspaceId: null),
-                onRetry: () => sidebarCubit.refreshUnscopedConversations(device),
-                onNewConversation: () => newConversationIn(null),
-                onSessionSelected: selectSession,
-              );
-            },
-          ),
-        ),
-        const SliverToBoxAdapter(child: SizedBox(height: 8)),
       ],
     );
   }
@@ -562,6 +535,58 @@ class _SidebarStatusBanner extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _SidebarPrimaryActions extends StatelessWidget {
+  final DeviceConfig device;
+  final bool isDrawerMode;
+  final ValueChanged<SessionSearchHit> onSelectedSearchHit;
+  final VoidCallback onNewConversation;
+  final VoidCallback onOpenSchedules;
+  final VoidCallback onOpenCapabilities;
+
+  const _SidebarPrimaryActions({
+    required this.device,
+    required this.isDrawerMode,
+    required this.onSelectedSearchHit,
+    required this.onNewConversation,
+    required this.onOpenSchedules,
+    required this.onOpenCapabilities,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // New session and Search share one row: the create action keeps the
+          // width and search stays a compact icon control beside it.
+          Row(
+            children: [
+              Expanded(
+                child: _NewSessionButton(
+                  device: device,
+                  isDrawerMode: isDrawerMode,
+                  onTap: onNewConversation,
+                ),
+              ),
+              ConversationSearchButton(
+                device: device,
+                isDrawerMode: isDrawerMode,
+                onSelected: onSelectedSearchHit,
+                compact: true,
+              ),
+            ],
+          ),
+          // Device product surfaces: Schedules, then Capabilities.
+          SidebarSchedulesRow(onOpen: onOpenSchedules),
+          SidebarCapabilitiesRow(onOpen: onOpenCapabilities),
+        ],
+      ),
     );
   }
 }

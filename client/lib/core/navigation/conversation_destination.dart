@@ -70,6 +70,17 @@ class ConversationDestination {
          workspaceId: workspaceId,
        );
 
+  /// Create a destination for the device capabilities surface hosted in the
+  /// main pane.
+  const ConversationDestination.capabilities({
+    required String deviceId,
+  }) : this._(
+         kind: ConversationDestinationKind.capabilities,
+         deviceId: deviceId,
+         sessionId: null,
+         workspaceId: null,
+       );
+
   /// Create a destination for the device conversation list (no session).
   const ConversationDestination.conversationsList({
     required String deviceId,
@@ -90,6 +101,10 @@ class ConversationDestination {
 
   bool get isConversationsList => kind == ConversationDestinationKind.conversationsList;
 
+  /// Whether this destination is a device surface hosted beside conversations
+  /// (the capabilities page) rather than a conversation itself.
+  bool get isCapabilities => kind == ConversationDestinationKind.capabilities;
+
   // ---------------------------------------------------------------------------
   // Route helpers
   // ---------------------------------------------------------------------------
@@ -109,6 +124,10 @@ class ConversationDestination {
       case ConversationDestinationKind.session:
         return Uri(
           pathSegments: ['', 'conversations', deviceId, sessionId!],
+        ).toString();
+      case ConversationDestinationKind.capabilities:
+        return Uri(
+          pathSegments: ['', 'conversations', deviceId, 'capabilities'],
         ).toString();
     }
   }
@@ -179,4 +198,8 @@ enum ConversationDestinationKind {
 
   /// The device-level conversation list without a specific session/NewConversation.
   conversationsList,
+
+  /// A device surface hosted in the main pane beside conversations, such as the
+  /// capabilities page. It has no session identity.
+  capabilities,
 }
