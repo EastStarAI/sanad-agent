@@ -131,6 +131,34 @@ allows:
   no other way to retire a binding the relay holds, and dropping the record would
   silently leave the token live.
 
+## Permission status and first prompt
+
+The pinned local-notifications plugin flattens undecided authorization to "not
+enabled" on both iOS and Android 13+, which previously hid Enable before the
+first prompt. The Client therefore reads `checkNotificationAuthorization` on
+the shared `com.eaststarai.sanad/permissions` channel (the same method macOS
+uses):
+
+- **iOS (`client/ios/Runner/AppDelegate.swift`):** reads
+  `UNUserNotificationCenter.current().getNotificationSettings()` so
+  `.notDetermined` maps to `unknown`, `.denied` maps to `denied`, and
+  `.authorized`, `.provisional`, and `.ephemeral` map to `granted`. A missing
+  native answer falls back to the plugin.
+- **Android (`client/android/app/src/main/kotlin/com/eaststarai/sanad/MainActivity.kt`):**
+  answers `granted` when `areNotificationsEnabled()` is true, `notDetermined`
+  when disabled on Android 13+ (API 33+), and `denied` on Android 12 and
+  earlier. Because Android exposes no native difference between never asked and
+  permanently denied, `NotificationSettingsCubit` maps `unknown` back to
+  `denied` once `notifications_permission_requested` is recorded, keeping
+  "asked once" durable across restarts.
+
+On both phones, Sanad asks for permission once automatically after sign-in,
+while in the foreground and after initial load, only when permission was never
+asked; it reuses `NotificationSettingsCubit.requestPermission()`, shows no
+pre-prompt screen, and never disturbs startup or sign-in on failure. After a
+refusal it never asks automatically again; Settings remains the way to turn it
+on. macOS, Windows, Linux, and web stay Settings-only.
+
 ## Channels and categories
 
 Android fixes a channel's importance when the channel is created and never raises
