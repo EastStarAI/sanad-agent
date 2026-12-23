@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/execution_apply_trace_ingress.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/stores/pending_card_lifecycle.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_suspended_request_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_steer_projection.dart';
@@ -74,6 +75,7 @@ class DeviceConversationStore {
   final SessionRouteRegistry _routeRegistry = SessionRouteRegistry();
   final ExecutionApplyTraceIngress _executionTrace;
   final PendingSuspendedRequestRegistry _pendingSuspendedRegistry = PendingSuspendedRequestRegistry();
+  late final PendingCardLifecycle _pendingCards = PendingCardLifecycle(_pendingSuspendedRegistry);
   final Map<String, RuntimeNotice> _runtimeNoticeBySessionId = {};
   final List<CanonicalEvent> _queuedMessages = [];
   late final PendingSteerProjection _pendingSteerProjection = PendingSteerProjection(
@@ -730,40 +732,15 @@ class DeviceConversationStore {
     String sessionId, {
     String? requestId,
   }) {
-    final bool changed;
-    if (requestId != null) {
-      changed = _pendingSuspendedRegistry.remove(sessionId, requestId: requestId);
-    } else {
-      // A clear-all never ends a card a live background task still owns: the
-      // Agent keeps waiting on it (its answer, its own cancel, or its deadline
-      // ends it), so a turn-terminal event or Stop cannot evict it.
-      final liveOwned = _liveBackgroundOwnedRequestIds(sessionId);
-      changed = liveOwned.isEmpty
-          ? _pendingSuspendedRegistry.remove(sessionId)
-          : _pendingSuspendedRegistry.retainLive(sessionId, liveOwned);
+    if (!_pendingCards.clearForSession(
+      sessionId,
+      requestId: requestId,
+      events: _conversation.events,
+    )) {
+      return;
     }
-    if (!changed) return;
     _emitPendingSuspended();
     _emitAttention();
-  }
-
-  /// Pending cards of [sessionId] whose call a live background task owns.
-  ///
-  /// The moved row carries the durable task state, so a card stays while that
-  /// task runs or waits for the user, and stops being protected once the
-  /// durable second entry settles it.
-  Set<String> _liveBackgroundOwnedRequestIds(String sessionId) {
-    final liveCallIds = <String>{
-      for (final event in _conversation.events)
-        if (event.background?.isRunning == true &&
-            (event.sessionId == null || event.sessionId == sessionId))
-          if (event.toolCallId case final id? when id.isNotEmpty) id,
-    };
-    if (liveCallIds.isEmpty) return const {};
-    return {
-      for (final request in _pendingSuspendedRegistry.sortedFor(sessionId))
-        if (liveCallIds.contains(request.toolCallId)) request.requestId,
-    };
   }
 
   /// Clears every pending card of [sessionId] except [requestIds].
@@ -860,7 +837,7 @@ class DeviceConversationStore {
       singleton: singleton,
       hasSingletonField: hasSingletonField,
       sinceSeq: pendingStateSeq,
-      protectedIds: _liveBackgroundOwnedRequestIds(sessionId),
+      protectedIds: _pendingCards.protectedIds(sessionId, _conversation.events),
     )) {
       _emitPendingSuspended();
       _emitAttention();

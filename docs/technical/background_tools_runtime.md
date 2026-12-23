@@ -80,9 +80,9 @@ survives every implicit clear: a `session_history` reconciliation whose
 complete pending list omits it, a turn-terminal `final_answer`/`error`, and a
 Stop without kept ids. Only an explicit `tool_permission_resolved` for that
 request, or the task's durable settled entry, ends it. The rule lives once in
-`DeviceConversationStore`: it projects the live tool calls from the timeline and
+`PendingCardLifecycle`: it projects the live tool calls from the timeline and
 hands them to `PendingSuspendedRequestRegistry.reconcileSnapshot` as protected
-ids.
+ids, and it decides every clear request for a session.
 
 The Background tasks tab rows of a waiting task lead back to that card: the
 row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
