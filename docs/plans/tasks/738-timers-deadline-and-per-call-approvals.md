@@ -1,0 +1,94 @@
+---
+title: "252e: agent-chosen timers, card deadlines and per-call approvals"
+status: "todo"
+current_gate: "G1"
+remaining_estimate: "100%"
+priority: "normal"
+parent_plan: "../252-background-tools.md"
+depends_on: "252ab"
+base_branch: "plan/252-background-tools"
+merge_into: "plan/252-background-tools"
+size: S
+weight: 5
+estimate_time: "3h"
+estimate_lines: 260
+estimate_rationale: "M by files with the companion tool; weight 5 because a wrong timer or approval rule could stop a command or run it twice."
+---
+
+# 252e - Timers, deadlines and per-call approvals
+
+## Goal
+
+The agent chooses per call whether and when a tool moves to the background and
+when it must be stopped; it can list, read and stop its background work; and approvals serialize per
+call, not per session, with an approved call running exactly once.
+
+## Locked decisions and scope
+
+- Reserved arguments `background`, `background_after_ms` and `timeout_ms` are read and
+  stripped by a shared wrapper before the tool runs; a tool never receives
+  them. Specs advertise them through their `execution` defaults (the same map
+  that carries `restart_replay_safe`).
+- Owner decision (card 281): `background` false, `background_after_ms` 30000,
+  `timeout_ms` optional with no default limit. `background: true` wins over
+  `background_after_ms`, which is then ignored. Out-of-range values are clamped
+  and the result says so; never a refusal. Names and descriptions are copied
+  literally from the plan's appendix "Texts the model reads".
+- No automatic end for a waiting card. Only a `timeout_ms` given by the model
+  ends a question or secret card, as **cancelled**. A permission card has no
+  time limit; the wait for approval is not counted in `timeout_ms`.
+- The unused bridge timeout values (24 h, 1 h, 60 s) are removed, not applied.
+- One companion tool `background_task` (`list`, `output`, `stop`; no `wait`).
+- Approval waits are serialized per call (an approval key), not per session, so
+  one backgrounded permission never blocks another call's permission.
+- After approval the call runs exactly once: `ensureAuthorized` stays before
+  execution, and the rule for what happens after an approval (execute in place,
+  never re-request, never re-run) is locked in this task.
+- `BaseTool` gains an opt-in `backgroundCapable` beside `restartReplaySafe`; a
+  tool that does not opt in behaves as today.
+
+## Reference map at head (repository-relative)
+
+- `agent/lib/capabilities/tools/system/shell_execute_tool.dart:48,90,117-119,124-134,155-163` - timeout, authority stamp, authorize-before-execute.
+- `agent/lib/interfaces/runtime/platform_runtime_bridge.dart:186-189,219,267` - declared timeout, unused wait, platform-only timeout.
+- `agent/lib/capabilities/runtime/interactive_user_input.dart:22,54,69` - 24h constant, checkpoint, bridge await.
+- `agent/lib/capabilities/permissions/permission_manager.dart:57-67,151,166,199-220` - serialization and request.
+- `agent/lib/capabilities/tools/base_tool.dart:16,21` - opt-ins.
+- `agent/lib/capabilities/tools/runtime/spec_backed_tool.dart:19-20` - spec execution map.
+
+## Gates
+
+### G1 - Arguments and defaults
+- [ ] **Red:** the wrapper strips the three arguments; spec defaults apply; `background: true` starts at once and ignores the wait; a wrong value is clamped with a note; an explicit value wins; a tool that does not opt in is never moved.
+- [ ] **Implement:** the wrapper, the defaults, the opt-in.
+- [ ] **Green:** the wrapper test and the spec test.
+- [ ] **Commit:** `feat(252e): let the agent choose background timers`.
+
+### G2 - Move and end
+- [ ] **Red:** T1 moves the call, a given `timeout_ms` ends it with `timedOut`, without it nothing ends the call, a completed call before T1 is unchanged, and a tool-side timeout and the task deadline never both fire.
+- [ ] **Implement:** the timers on the task record.
+- [ ] **Green:** the timer test file.
+- [ ] **Commit:** `feat(252e): apply background deadlines`.
+
+### G3 - Waiting cards and companion tool
+- [ ] **Red:** a question or secret card with a given `timeout_ms` is cancelled at that time, without it the card stays; `background_task` lists, reads and stops only tasks of its own conversation, and a repeated unchanged read says that the result arrives by itself.
+- [ ] **Implement:** the optional card time and the companion tool over the registry.
+- [ ] **Green:** the interactive test and the companion tool test.
+- [ ] **Commit:** `feat(252e): let the agent follow its background work`.
+
+### G4 - Per-call approvals
+- [ ] **Red:** two calls with pending approvals are not serialized against each other; the same call's answer applies once; an approved call executes exactly once.
+- [ ] **Implement:** the per-call approval key and the post-approval execute rule.
+- [ ] **Green:** the permission manager test.
+- [ ] **Commit:** `fix(252e): serialize approvals per call and run once`.
+
+### G5 - Verification and archive
+- [ ] Analyzer and focused tests pass through `sanad-dev test`; archive the file.
+- [ ] **Commit:** `docs(252e): archive the task`.
+
+## Acceptance criteria
+
+- [ ] The tool never sees the reserved arguments.
+- [ ] A waiting card moves to the background and never blocks the turn.
+- [ ] One backgrounded permission does not block another call.
+- [ ] An approved call runs exactly once.
