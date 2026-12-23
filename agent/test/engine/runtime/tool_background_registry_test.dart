@@ -143,6 +143,83 @@ void main() {
   );
 
   test(
+    'a process started after move persists its fingerprint once while running',
+    () async {
+      state.db.execute('''
+        CREATE TABLE fp_writes (n INTEGER);
+        CREATE TRIGGER count_fp_writes
+        AFTER UPDATE OF process_fingerprint ON background_tool_tasks
+        BEGIN INSERT INTO fp_writes (n) VALUES (1); END;
+      ''');
+      registry = ToolBackgroundRegistry(
+        repository: records,
+        busySessions: busySessions,
+        moveAfter: Duration.zero,
+      );
+      final scope = RunCancellationScope(
+        sessionId: sessionId,
+        workItemId: null,
+        runId: 'run-late-fp',
+        generation: 1,
+      );
+      final result = Completer<ToolExecutionResult>();
+      void Function(Map<String, dynamic>)? emitProgress;
+      final execution = registry.runOrMove(
+        sessionId: sessionId,
+        toolCall: ToolCall(
+          id: 'call-late-fp',
+          name: 'shell_execute',
+          arguments: const {},
+        ),
+        runScope: scope,
+        run: (_, onProgress) {
+          emitProgress = onProgress;
+          return result.future;
+        },
+        onForegroundProgress: (_) {},
+      );
+
+      final outcome = await execution;
+      final task = outcome.moved!;
+      expect(records.findTask(task.taskId)!.processFingerprint, isNull);
+
+      emitProgress!({'stdout': 'waiting'});
+      expect(records.findTask(task.taskId)!.processFingerprint, isNull);
+      expect(
+        state.db.select('SELECT COUNT(*) AS n FROM fp_writes').first['n'],
+        0,
+      );
+
+      final fp = {'pid': 77, 'start_identity': 'start-77'};
+      emitProgress!({'process': fp, 'stdout': 'started'});
+      expect(records.findTask(task.taskId)!.processFingerprint, fp);
+      expect(
+        records.findTask(task.taskId)!.status,
+        BackgroundToolTaskStatus.running,
+      );
+
+      // Output chunks carrying the same fingerprint do not rewrite the row.
+      emitProgress!({'process': fp, 'stdout': 'more output'});
+      expect(
+        state.db.select('SELECT COUNT(*) AS n FROM fp_writes').first['n'],
+        1,
+      );
+
+      // Direct recordProgress persists a new fingerprint after move as well.
+      final fp2 = {'pid': 88, 'start_identity': 'start-88'};
+      registry.recordProgress(task.taskId, {'process': fp2});
+      expect(records.findTask(task.taskId)!.processFingerprint, fp2);
+      expect(
+        state.db.select('SELECT COUNT(*) AS n FROM fp_writes').first['n'],
+        2,
+      );
+
+      result.complete(ToolExecutionResult.text('done'));
+      await task.settled.future;
+    },
+  );
+
+  test(
     'a failed terminal write releases the hold and answers the waiter',
     () async {
       state.db.execute('''

@@ -150,6 +150,7 @@ class ToolBackgroundRegistry {
   final Uuid _uuid;
   final BackgroundEntryDelivery? _delivery;
   final Map<String, BackgroundToolTask> _tasks = {};
+  final Map<String, Map<String, dynamic>> _persistedFingerprints = {};
   final Map<String, _PendingTerminalWrite> _pendingTerminalWrites = {};
   final Map<String, int> _approvalPauses = {};
 
@@ -426,8 +427,12 @@ class ToolBackgroundRegistry {
     final toolFuture = run(task.cancellationScope, (progress) {
       task.lastProgress = progress;
       // After the move the call is no longer executing in this turn, so its
-      // progress must never rewrite the turn's checkpoint.
-      if (task.isMoved) return;
+      // progress must never rewrite the turn's checkpoint. A late-starting
+      // process still persists its fingerprint to the task record.
+      if (task.isMoved) {
+        _persistFingerprintIfMoved(task);
+        return;
+      }
       onForegroundProgress(progress);
     });
 
@@ -525,7 +530,48 @@ class ToolBackgroundRegistry {
 
   /// Keeps the latest progress (and so the fingerprint) of a running call.
   void recordProgress(String taskId, Map<String, dynamic> progress) {
-    _tasks[taskId]?.lastProgress = progress;
+    final task = _tasks[taskId];
+    if (task == null) return;
+    task.lastProgress = progress;
+    _persistFingerprintIfMoved(task);
+  }
+
+  /// Writes a newly observed process fingerprint for a moved task so a restart
+  /// can terminate a command that started after the move.
+  void _persistFingerprintIfMoved(BackgroundToolTask task) {
+    if (!task.isMoved || task.status.isTerminal) return;
+    final fingerprint = task.processFingerprint;
+    if (fingerprint == null) return;
+    if (_sameFingerprint(_persistedFingerprints[task.taskId], fingerprint)) {
+      return;
+    }
+    try {
+      final updated = _repository.transition(
+        taskId: task.taskId,
+        to: task.status,
+        processFingerprint: fingerprint,
+      );
+      if (updated != null) {
+        _persistedFingerprints[task.taskId] = fingerprint;
+      }
+    } catch (error) {
+      Logger('ToolBackgroundRegistry').warning(
+        'Could not persist process fingerprint for task ${task.taskId}: '
+        '$error',
+      );
+    }
+  }
+
+  static bool _sameFingerprint(
+    Map<String, dynamic>? a,
+    Map<String, dynamic>? b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   /// Writes the durable record and takes ownership of the running [future].
@@ -540,6 +586,7 @@ class ToolBackgroundRegistry {
   }) {
     if (task.isMoved) return;
     final movedAt = _clock();
+    final fingerprint = task.processFingerprint;
     _repository.insertTask(
       BackgroundToolTaskRecord(
         taskId: task.taskId,
@@ -551,11 +598,14 @@ class ToolBackgroundRegistry {
         status: task.status,
         movedAt: movedAt,
         deadlineAt: deadlineAt,
-        processFingerprint: task.processFingerprint,
+        processFingerprint: fingerprint,
         createdAt: movedAt,
         updatedAt: movedAt,
       ),
     );
+    if (fingerprint != null) {
+      _persistedFingerprints[task.taskId] = fingerprint;
+    }
     flushPendingTerminalWrites();
     task
       ..movedAt = movedAt
@@ -581,6 +631,7 @@ class ToolBackgroundRegistry {
   void release(BackgroundToolTask task) {
     if (task.isMoved || !identical(_tasks[task.taskId], task)) return;
     _tasks.remove(task.taskId);
+    _persistedFingerprints.remove(task.taskId);
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
     task.activeTime.stop();
@@ -632,6 +683,7 @@ class ToolBackgroundRegistry {
     _approvalPauses.remove(task.taskId);
     final persisted = _persistTerminal(task, status);
     _tasks.remove(task.taskId);
+    _persistedFingerprints.remove(task.taskId);
     _releaseHold(task);
     if (!task.settled.isCompleted) task.settled.complete();
     if (persisted) {

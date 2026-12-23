@@ -87,15 +87,15 @@ answers once with one true outcome.
 
 ### G0 - Task file and root cause
 - [x] Record root causes as `file:line`, scope, estimate, and ordered gates.
-- [ ] Commit: `docs(772): record root cause and plan gates`.
+- [x] Commit: `docs(772): record root cause and plan gates`.
 
 ### G1 - Durable process fingerprint for late starts
-- [ ] **Red:** progress arriving after `move()` (and via `recordProgress`)
+- [x] **Red:** progress arriving after `move()` (and via `recordProgress`)
   persists `process_fingerprint` once; before a process exists it stays `null`.
-- [ ] **Implement:** persist changed fingerprints in `ToolBackgroundRegistry`.
-- [ ] **Green:** focused test in
-  `agent/test/engine/runtime/tool_background_registry_test.dart`.
-- [ ] Commit: `fix(772): persist late background process fingerprints`.
+- [x] **Implement:** persist changed fingerprints in `ToolBackgroundRegistry`.
+- [x] **Green:** focused test in
+  `agent/test/engine/runtime/tool_background_registry_test.dart` (20 passed, 10159ms).
+- [x] Commit: `fix(772): persist late background process fingerprints`.
 
 ### G2 - Honest restart outcome and secret card resume outcome
 - [ ] **Red:** `already_exited_after_restart` is not reported as terminated; a
