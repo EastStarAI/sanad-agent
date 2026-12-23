@@ -5,6 +5,7 @@ import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_support.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
@@ -298,6 +299,20 @@ class WorkspaceMcpCoordinator {
       document: settingsStore.encodeMcpServersDocument(servers),
     );
     await _cleanupReplacedMcpSecrets(settingsStore, replacedRefs);
+
+    // The listing owns no cross-workspace teardown, so the mutation that
+    // disables or removes a connector closes its own live session: otherwise a
+    // disabled stdio connector's child process would run until the daemon
+    // restarts. A changed configuration keeps the session (the pool replaces
+    // it on the next connect) but fences a listing already running for it.
+    // `forgetServer` also fences; other workspaces re-list on their next turn.
+    if (existing != null) {
+      if (existing.enabled != server.enabled) {
+        await _mcpRuntimeManager.forgetServer(server.name);
+      } else if (isMcpConnectionConfigChanged(existing, server)) {
+        _mcpRuntimeManager.fenceToolSpecs(server.name);
+      }
+    }
 
     return readMcpSnapshot(workspaceId: workspaceId);
   }
