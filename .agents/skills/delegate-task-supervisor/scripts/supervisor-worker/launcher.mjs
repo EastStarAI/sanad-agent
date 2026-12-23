@@ -14,13 +14,21 @@
 // 3. `launchAvailable` is the only entry point a peer calls: it fills every free
 //    slot from the queue in order and respects a pending launch backoff.
 
-import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import { parseIsoMillis, readResultDigest, startAfterVerdict, writeJsonAtomic } from '../supervisor-core.mjs';
 import { startCardHook } from '../supervisor-cards.mjs';
 import { recordIdentity } from '../supervisor-registry.mjs';
-import { planLaunchRetry } from '../supervisor-retry.mjs';
+import { planLaunchRetry, TURN_NOT_ADMITTED_CAUSE } from '../supervisor-retry.mjs';
 import { clockNowMs, testClockEnabled } from '../supervisor-test-clock.mjs';
 import {
   GROUP_SIGNALS_SUPPORTED,
@@ -128,6 +136,7 @@ function lastDiagnosticLine(path) {
       ctx.timelineWatchers.delete(task.id);
     }
     const startedAtMs = parseIsoMillis(state.startedAt);
+    const retryCause = plan.retryCause ?? 'daemon_unavailable';
     const attempt = {
       attempt: plan.attempt,
       at: new Date().toISOString(),
@@ -135,7 +144,7 @@ function lastDiagnosticLine(path) {
       signal,
       elapsedMs: startedAtMs == null ? null : Math.max(0, clockNowMs() - startedAtMs),
       backoffMs: plan.delayMs,
-      cause: 'daemon_unavailable',
+      cause: retryCause,
     };
     state.launchRetries = [...(state.launchRetries ?? []), attempt];
     ctx.notice(task, 'launch_retry', { ...attempt, maxAttempts: plan.maxAttempts });
@@ -143,11 +152,14 @@ function lastDiagnosticLine(path) {
     const resumeAt = new Date(retryAtMs).toISOString();
     ctx.transition(task, 'queued', {
       pid: null,
-      cause: 'daemon_unavailable',
+      cause: retryCause,
       launchRetryAt: resumeAt,
       launchRetries: state.launchRetries,
-      error: `spawn exited ${code} before a healthy daemon answered; relaunch`
-        + ` ${plan.attempt}/${plan.maxAttempts} in ${plan.delayMs}ms`,
+      error: retryCause === TURN_NOT_ADMITTED_CAUSE
+        ? `turn was not admitted (exit ${code}); relaunch`
+          + ` ${plan.attempt}/${plan.maxAttempts} in ${plan.delayMs}ms`
+        : `spawn exited ${code} before a healthy daemon answered; relaunch`
+          + ` ${plan.attempt}/${plan.maxAttempts} in ${plan.delayMs}ms`,
     });
     // A timer may fire up to a millisecond before the wall-clock deadline, and a
     // frozen fixture clock does not advance with real time at all. Firing while
@@ -213,11 +225,30 @@ function lastDiagnosticLine(path) {
     // turn, so relaunching it is a launch repair instead of a task failure. The
     // attempt is recorded and journaled, and the task returns to the queue for
     // its backoff window rather than settling as failed.
+    // The worker's artifact is read before the launch verdict: a finished turn
+    // can report that it never admitted the turn (CLI `cause:
+    // turn_not_admitted`), and relaunching that request is the same bounded
+    // repair as a daemon-health race.
+    let result = null;
+    // Remote tasks have no local artifact producer, so the relayed `--json`
+    // envelope on stdout is materialized into the task result path first.
+    if (task.remote) captureRemoteResult(task);
+    if (task.resultPath && existsSync(task.resultPath)) {
+      try {
+        result = JSON.parse(readFileSync(task.resultPath, 'utf8'));
+      } catch {
+        // Preserve process outcome when a producer leaves malformed output.
+      }
+    }
+    const reportedStatus = result?.status ?? null;
     const launchState = ctx.manifest.tasks[task.id];
     const launchPlan = launchError || !launchState
       ? { action: 'none' }
       : planLaunchRetry({
         exitCode: code,
+        // Only a failed artifact names a turn that was never admitted; a
+        // completed one keeps its existing launch-race treatment.
+        cause: reportedStatus === 'failed' ? result?.cause ?? null : null,
         startedAtMs: parseIsoMillis(launchState.startedAt),
         endedAtMs: clockNowMs(),
         attempts: (launchState.launchRetries ?? []).length,
@@ -271,18 +302,6 @@ function lastDiagnosticLine(path) {
       forceKillGroupLater(task, ctx.cancelForceKillMs);
     }
 
-    let result = null;
-    // Remote tasks have no local artifact producer, so the relayed `--json`
-    // envelope on stdout is materialized into the task result path first.
-    if (task.remote) captureRemoteResult(task);
-    if (task.resultPath && existsSync(task.resultPath)) {
-      try {
-        result = JSON.parse(readFileSync(task.resultPath, 'utf8'));
-      } catch {
-        // Preserve process outcome when a producer leaves malformed output.
-      }
-    }
-    const reportedStatus = result?.status ?? null;
     // An operator cancellation is authoritative: a signalled child may publish
     // `interrupted` or leave a stale `failed`, and neither may mask the fact
     // that this task was cancelled.
@@ -456,8 +475,34 @@ function lastDiagnosticLine(path) {
     }
   };
 
+  // A relaunch must never inherit the previous attempt's verdict: a worker
+  // that dies before publishing its own artifact would otherwise be judged by
+  // an old `cause: turn_not_admitted` and authorize yet another relaunch. The
+  // stale artifact is moved aside at spawn, so whatever exists at settlement
+  // belongs to this attempt.
+  const quarantineStaleResult = (task) => {
+    if (!task.resultPath || !existsSync(task.resultPath)) return;
+    const staleDir = join(dirname(task.resultPath), 'stale-results');
+    const stalePath = join(
+      staleDir,
+      `${basename(task.resultPath)}.${Date.now()}`,
+    );
+    try {
+      mkdirSync(staleDir, { recursive: true });
+      renameSync(task.resultPath, stalePath);
+    } catch (error) {
+      // Keeping the artifact is safer than losing evidence, but the reader
+      // must know a previous attempt's verdict is still on disk.
+      ctx.notice(task, 'stale_result_kept', {
+        path: task.resultPath,
+        error: error.message,
+      });
+    }
+  };
+
   const launchTask = (task) => {
     ctx.active += 1;
+    quarantineStaleResult(task);
     const stdoutFd = openSync(ctx.manifest.tasks[task.id].stdoutPath, 'a');
     const stderrFd = openSync(ctx.manifest.tasks[task.id].stderrPath, 'a');
     const effectiveArgs = task.effectiveArgs || task.args;
