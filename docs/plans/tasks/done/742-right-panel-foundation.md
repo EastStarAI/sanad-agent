@@ -105,15 +105,15 @@ repair is reviewed.
 ## Gates
 
 ### G1 - Background tasks tab
-- [ ] **Red:** two tasks of one conversation (one running, one finished) each appear once, ordered by move time, with their state; the running one shows a stop icon (not an x) that cancels exactly that task through the same request the tool row uses; tapping a task shows tool, times, status and the result when finished; a finished task stays; the list updates when an event arrives; the same projection comes from a reloaded history and on a second device.
-- [ ] **Implement:** the projection and the tab, registered in plan 308's registry.
-- [ ] **Green:** the projection unit test and the tab widget test.
+- [x] **Red:** two tasks of one conversation (one running, one finished) each appear once, ordered by move time, with their state; the running one shows a stop icon (not an x) that cancels exactly that task through the same request the tool row uses; tapping a task shows tool, times, status and the result when finished; a finished task stays; the list updates when an event arrives; the same projection comes from a reloaded history and on a second device.
+- [x] **Implement:** the projection and the tab, registered in plan 308's registry.
+- [x] **Green:** the projection unit test and the tab widget test.
 - [x] **Commit:** `feat(742): list background tasks with their details`.
 
 ### G2 - Entry points and capability
-- [ ] **Red:** the panel's own tab entry opens Background tasks when the Agent advertises the capability; the tool row of a background task opens it; the row keeps its x; a device without the capability shows no tab and no entry.
-- [ ] **Implement:** the two entry points, one of them in the tool row.
-- [ ] **Green:** the widget test.
+- [x] **Red:** the panel's own tab entry opens Background tasks when the Agent advertises the capability; the tool row of a background task opens it; the row keeps its x; a device without the capability shows no tab and no entry.
+- [x] **Implement:** the two entry points, one of them in the tool row.
+- [x] **Green:** the widget test.
 - [x] **Commit:** `feat(742): open background tasks from the panel and the tool row`.
 
 ### G3 - Localization, RTL and the phone sheet
@@ -123,7 +123,7 @@ repair is reviewed.
 - [x] **Commit:** `feat(742): localize the background tasks tab`.
 
 ### G4 - Verification and archive
-- [ ] `fvm flutter analyze`, the focused tests and the guards; record that no new Agent request was needed.
+- [x] `fvm flutter analyze`, the focused tests and the guards; record that no new Agent request was needed.
 - [x] **Commit:** `docs(742): archive the task`.
 
 ## Verification
@@ -146,7 +146,7 @@ repair is reviewed.
 - [x] Every background task of the conversation is in one place, once, ordered, with its state.
 - [x] A running task is stoppable from the tab with a stop icon that cancels exactly that task; the tool row keeps its x.
 - [x] Tapping a task shows tool, times, status and the result when finished; a finished task stays until the session ends.
-- [ ] The list is live and identical after a reload, a reconnect and on a second device.
+- [x] The list is live and identical after a reload, a reconnect and on a second device.
 - [x] en and ar, RTL, and a 360-wide phone sheet.
 - [x] An Agent without the capability shows no tab.
 - [x] No second controller, host, sheet or registry.
