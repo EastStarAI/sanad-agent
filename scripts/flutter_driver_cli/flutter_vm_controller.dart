@@ -127,10 +127,27 @@ const String revealUnavailableNote =
 /// batch `--timeout` that the launcher budgets the whole recipe with. Sharing
 /// that one value keeps the wall clock and the enforced deadline from drifting
 /// apart, which is what a hidden per-step default would do.
-Duration batchStepTimeout(BatchStep step, Duration? defaultStepTimeout) =>
-    step.timeoutSeconds != null
+Duration batchStepTimeout(BatchStep step, Duration? defaultStepTimeout) => step.timeoutSeconds != null
     ? Duration(seconds: step.timeoutSeconds!)
     : defaultStepTimeout ?? const Duration(seconds: 30);
+
+/// The daemon pid named by the local gateway endpoint record at [recordPath].
+///
+/// Returns null when the path is unset, unreadable, or not the schema-versioned
+/// record: the caller treats that as "cannot vouch", never as a pid.
+int? readEndpointAgentPid(String? recordPath) {
+  final path = recordPath?.trim() ?? '';
+  if (path.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(File(path).readAsStringSync());
+    if (decoded is! Map || decoded['schema'] != 1) return null;
+    final raw = decoded['pid'];
+    final pid = raw is int ? raw : int.tryParse('$raw');
+    return pid != null && pid > 0 ? pid : null;
+  } on Object {
+    return null;
+  }
+}
 
 /// Longest deadline any step in [steps] can run under.
 ///
@@ -161,6 +178,16 @@ class FlutterVmController {
   final Map<int, Completer<dynamic>> _pendingRpc = {};
   final Map<String, String> _isolateByExtension = {};
   int _requestId = 100;
+
+  /// The daemon pid the last batch snapshot observed, or null before one.
+  ///
+  /// An effect re-checks it immediately before dispatching, because its own
+  /// preflight (reveal, baseline capture, isolate discovery) awaits RPCs that
+  /// can outlive the agent the screen read was planned against.
+  int? _screenReadAgentPid;
+
+  /// The endpoint record a batch is bound to, if the launcher passed one.
+  String? _agentEndpointRecordPath;
 
   /// Hard deadline for one VM Service RPC.
   Duration rpcTimeout = const Duration(seconds: 30);
@@ -531,6 +558,11 @@ class FlutterVmController {
     Map<String, dynamic>? res;
     try {
       final isolateId = await _discoverIsolateId('ext.sanad_client.tap');
+      final stale = _staleScreenRefusal('tap', targetKey: key);
+      if (stale != null) {
+        stopwatch.stop();
+        return stale;
+      }
       res =
           await _callRpc('ext.sanad_client.tap', {
             'isolateId': isolateId,
@@ -1028,6 +1060,11 @@ class FlutterVmController {
     bool? controllerMatched;
     try {
       final isolateId = await _discoverIsolateId('ext.sanad_client.enter_text');
+      final stale = _staleScreenRefusal('enter_text', targetKey: key);
+      if (stale != null) {
+        stopwatch.stop();
+        return stale;
+      }
       final response = await _callRpc('ext.sanad_client.enter_text', {
         'isolateId': isolateId,
         'text': text,
@@ -1094,20 +1131,11 @@ class FlutterVmController {
       );
     }
 
-    if (controllerMatched == false) {
-      stopwatch.stop();
-      return DriverActionResult(
-        success: false,
-        action: 'enter_text',
-        message:
-            'enter-text reported success but the controller text did not match '
-            'the entered value on ${key ?? 'the focused field'}.',
-        duration: stopwatch.elapsed,
-        targetKey: key,
-        verification: UiVerification.none,
-        generation: _nextGeneration(),
-      );
-    }
+    // A controller mismatch is evidence against the entry, not a verdict: the
+    // controller the extension read may not be the one that owns the rendered
+    // field, while the tree can still prove the text arrived. The observable
+    // window below runs either way, and the failure names both signals.
+    final controllerMismatch = controllerMatched == false;
 
     final deadline = Stopwatch()..start();
     UiTreeCapture latest = before;
@@ -1143,11 +1171,11 @@ class FlutterVmController {
 
     stopwatch.stop();
     if (verifiedBy == null) {
+      final controllerNote = controllerMismatch ? ' the controller text did not match the entered value, and' : '';
       return DriverActionResult(
         success: false,
         action: 'enter_text',
-        message:
-            'enter-text reported success but had no observable effect on '
+        message: 'enter-text reported success but$controllerNote had no observable effect on '
             '${key ?? 'the focused field'} within ${verifyTimeout.inMilliseconds}ms'
             '${fieldValueUnobservable ? ' (the field value is not exposed, so the widget tree was checked instead and it did not change)' : ''}: '
             'the field may not be editable or focus was lost; '
@@ -1168,6 +1196,56 @@ class FlutterVmController {
       verification: verifiedBy,
       generation: _nextGeneration(),
     );
+  }
+
+  /// Presses one key with [modifiers] held through the debug-only key seam.
+  ///
+  /// The seam reports only what it dispatched; the caller verifies the
+  /// resulting UI state.
+  Future<DriverActionResult> pressKey(String key, {List<String> modifiers = const []}) async {
+    final stopwatch = Stopwatch()..start();
+    try {
+      for (final modifier in modifiers) {
+        if (!const {'shift', 'control', 'alt', 'meta'}.contains(modifier)) {
+          throw _DriverException('Unknown modifier: $modifier');
+        }
+      }
+      final isolateId = await _discoverIsolateId('ext.sanad_client.press_key');
+      final stale = _staleScreenRefusal('press_key');
+      if (stale != null) {
+        stopwatch.stop();
+        return stale;
+      }
+      final response = await _callRpc('ext.sanad_client.press_key', {
+        'isolateId': isolateId,
+        'key': key,
+        for (final name in modifiers) name: 'true',
+      }) as Map<String, dynamic>?;
+      if (response?['status'] != 'ok') {
+        throw const _DriverException('extension returned no result');
+      }
+      stopwatch.stop();
+      return DriverActionResult(
+        success: true,
+        action: 'press_key',
+        message: 'Pressed $key'
+            '${modifiers.isEmpty ? '' : ' with ${modifiers.join('+')}'}',
+        data: {'key': key, 'modifiers': modifiers},
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    } catch (error) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'press_key',
+        message: 'Failed pressing $key: ${_conciseError(error)}',
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
   }
 
   /// Attaches local files to the mounted composer through the driver-only hook.
@@ -1447,6 +1525,13 @@ class FlutterVmController {
 
     try {
       final isolateId = await _discoverIsolateId('ext.sanad_client.scroll');
+      if (key != null || to != null) {
+        final stale = _staleScreenRefusal('scroll', targetKey: key);
+        if (stale != null) {
+          stopwatch.stop();
+          return stale;
+        }
+      }
       final res = await _callRpc('ext.sanad_client.scroll', {
         'isolateId': isolateId,
         if (key != null) 'key': key,
@@ -1566,6 +1651,11 @@ class FlutterVmController {
         previousSignature = probe.signature;
 
         final isolateId = await _discoverIsolateId('ext.sanad_client.scroll');
+        final stale = _staleScreenRefusal('scroll', targetKey: targetKey);
+        if (stale != null) {
+          stopwatch.stop();
+          return stale;
+        }
         await _callRpc('ext.sanad_client.scroll', {
           'isolateId': isolateId,
           if (scrollableKey != null) 'key': scrollableKey,
@@ -1827,6 +1917,29 @@ class FlutterVmController {
     return file;
   }
 
+  /// Refuses an action when the agent restarted since the screen was read.
+  ///
+  /// The step-entry check alone cannot cover an effect's own preflight:
+  /// revealing the target, capturing the baseline tree, and discovering the
+  /// isolate are awaits that can outlive the agent they were planned against.
+  /// Every effect calls this once, immediately before dispatching.
+  DriverActionResult? _staleScreenRefusal(String action, {String? targetKey}) {
+    final checkpoint = _screenReadAgentPid;
+    if (checkpoint == null) return null;
+    final currentPid = readEndpointAgentPid(_agentEndpointRecordPath);
+    if (currentPid == checkpoint) return null;
+    return DriverActionResult(
+      success: false,
+      action: action,
+      message: 'Refused $action: the screen was read before the '
+          'agent restarted (daemon pid $checkpoint -> '
+          '${currentPid ?? 'unknown'}); take a fresh snapshot.',
+      duration: Duration.zero,
+      targetKey: targetKey,
+      verification: UiVerification.none,
+    );
+  }
+
   /// Executes a sequence of declarative steps in a single connection session.
   ///
   /// [onProgress] is invoked after every step with the results so far so a
@@ -1840,18 +1953,30 @@ class FlutterVmController {
     List<BatchStep> steps, {
     void Function(List<DriverActionResult> results)? onProgress,
     Duration? defaultStepTimeout,
+    String? agentEndpointRecordPath,
   }) async {
     final results = <DriverActionResult>[];
+    // The daemon pid the last snapshot step observed. A later step that still
+    // assumes that screen is refused once the pid changed: an agent restart
+    // rebuilds the UI the step was planned against. The same checkpoint is
+    // re-read by every effect immediately before it dispatches.
+    _screenReadAgentPid = null;
+    _agentEndpointRecordPath = agentEndpointRecordPath;
 
     for (int i = 0; i < steps.length; i++) {
       final step = steps[i];
+      if (_screenReadAgentPid != null) {
+        final refusal = _staleScreenRefusal(step.action);
+        if (refusal != null) {
+          results.add(refusal);
+          onProgress?.call(List.unmodifiable(results));
+          break;
+        }
+      }
       final stepTimeout = batchStepTimeout(step, defaultStepTimeout);
-      final stepDelay = step.delayMs != null
-          ? Duration(milliseconds: step.delayMs!)
-          : const Duration(milliseconds: 300);
-      final stepVerifyTimeout = stepTimeout < defaultVerifyTimeout
-          ? stepTimeout
-          : defaultVerifyTimeout;
+      final stepDelay =
+          step.delayMs != null ? Duration(milliseconds: step.delayMs!) : const Duration(milliseconds: 300);
+      final stepVerifyTimeout = stepTimeout < defaultVerifyTimeout ? stepTimeout : defaultVerifyTimeout;
 
       final action = step.action.toLowerCase();
 
@@ -1892,6 +2017,12 @@ class FlutterVmController {
             verify: !step.noVerify,
             strictVerify: step.strictVerify,
           );
+          results.add(res);
+          break;
+
+        case 'press_key':
+        case 'presskey':
+          final res = await pressKey(step.key ?? '', modifiers: step.modifiers);
           results.add(res);
           break;
 
@@ -1984,9 +2115,10 @@ class FlutterVmController {
           break;
 
         case 'snapshot':
-          final capture = step.fresh
-              ? await captureSettledTree(timeout: stepTimeout)
-              : await captureTree();
+          // Checkpoint before the asynchronous capture so a restart during
+          // inspection cannot relabel the captured screen with the new pid.
+          _screenReadAgentPid = readEndpointAgentPid(agentEndpointRecordPath);
+          final capture = step.fresh ? await captureSettledTree(timeout: stepTimeout) : await captureTree();
           results.add(
             DriverActionResult(
               success: true,
@@ -2095,6 +2227,8 @@ class FlutterVmController {
       }
     }
 
+    _screenReadAgentPid = null;
+    _agentEndpointRecordPath = null;
     return results;
   }
 

@@ -1,0 +1,31 @@
+{
+  "description": "Add a custom connector with OAuth sign-in from the add form, verify the saved entry, then edit it. Runs against a local scripted MCP server: every secret used here (OAuth client id/secret) is a dummy value for that server, never a real credential. Values supplied with --var appear in the process arguments, so never pass a real secret to this recipe.",
+  "steps": [
+    {"action": "snapshot", "fresh": true},
+    {"action": "tap", "key": "capabilities_sidebar_row"},
+    {"action": "tap", "key": "capabilities_tab_connectors", "optional": true},
+    {"action": "wait_for", "key": "connectors_add_custom_server", "timeout_seconds": 15},
+    {"action": "tap", "key": "connectors_add_custom_server"},
+    {"action": "enter_text", "key": "mcp_form_name_input", "text": "{{connector_name}}"},
+    {"action": "enter_text", "key": "mcp_form_description_input", "text": "{{connector_description}}"},
+    {"action": "enter_text", "key": "mcp_form_url_input", "text": "{{connector_url}}"},
+    {"action": "tap", "key": "mcp_form_auth_type_dropdown"},
+    {"action": "tap", "key": "mcp_form_auth_type_{{auth_type}}"},
+    {"action": "enter_text", "key": "mcp_form_oauth_client_id_input", "text": "{{oauth_client_id}}", "optional": true},
+    {"action": "enter_text", "key": "mcp_form_oauth_client_secret_input", "text": "{{oauth_client_secret}}", "optional": true},
+    {"action": "scroll", "key": "mcp_form_inspection_list", "until_visible": "mcp_form_test_btn"},
+    {"action": "tap", "key": "mcp_form_test_btn"},
+    {"action": "tap", "key": "mcp_form_accept_risks_checkbox"},
+    {"action": "wait_for", "key": "mcp_form_save_hint", "absent": true, "timeout_seconds": 180},
+    {"action": "tap", "key": "mcp_form_save_btn"},
+    {"action": "wait_for", "key": "connectors_card_{{connector_id}}", "timeout_seconds": 30},
+    {"action": "tap", "key": "connectors_entry_{{connector_id}}"},
+    {"action": "tap", "key": "connectors_detail_edit_{{connector_id}}"},
+    {"action": "enter_text", "key": "mcp_form_description_input", "text": "{{edited_description}}"},
+    {"action": "scroll", "key": "mcp_form_inspection_list", "until_visible": "mcp_form_test_btn"},
+    {"action": "tap", "key": "mcp_form_test_btn"},
+    {"action": "wait_for", "key": "mcp_form_save_hint", "absent": true, "timeout_seconds": 180},
+    {"action": "tap", "key": "mcp_form_save_btn"},
+    {"action": "tap", "key": "connectors_detail_close"}
+  ]
+}
