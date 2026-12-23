@@ -13,7 +13,6 @@ class CodeContentView extends StatelessWidget {
     this.scrollController,
     this.height,
     this.decorated = true,
-    this.padding = const EdgeInsets.all(10),
   });
 
   final String code;
@@ -22,7 +21,6 @@ class CodeContentView extends StatelessWidget {
   final ScrollController? scrollController;
   final double? height;
   final bool decorated;
-  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +68,7 @@ class CodeContentView extends StatelessWidget {
 
     final child = decorated
         ? Container(
-            padding: padding,
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: isDark ? 0.1 : 0.3),
               borderRadius: BorderRadius.circular(6),
@@ -80,7 +78,7 @@ class CodeContentView extends StatelessWidget {
             ),
             child: body,
           )
-        : Padding(padding: padding, child: body);
+        : Padding(padding: const EdgeInsets.all(10), child: body);
 
     return height == null ? child : SizedBox(height: height, width: double.infinity, child: child);
   }

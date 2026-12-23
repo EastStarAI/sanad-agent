@@ -21,6 +21,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_contr
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_widths.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_resize_handle.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
@@ -112,15 +113,15 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
     if (mounted) setState(() {});
   }
 
-  /// Docked width for this workspace, or null when the panel is closed, the
+  /// Docked width for [availableWidth] - the workspace width left after the
+  /// pinned sidebar and its divider - or null when the panel is closed, the
   /// platform always presents the sheet (native Android and iOS, tablets and
   /// landscape included), or the conversation would drop under its budget.
-  double? _dockWidthFor(double maxWidth) {
+  double? _dockWidthFor(double availableWidth) {
     final controller = widget.rightPanelController;
     if (controller == null || !controller.isOpen) return null;
     if (AppPlatform.isMobile || !widget.showSidebar) return null;
-    final pinnedWidth = _isPinned ? _sidebarWidth + _resizeHandleWidth : 0.0;
-    return RightPanelWidths.dockWidth(maxWidth - pinnedWidth);
+    return RightPanelWidths.dockWidth(availableWidth, requested: controller.width);
   }
 
   /// Re-provides the conversation scope inside the sheet route, which is a
@@ -368,7 +369,9 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
-              final dockWidth = _dockWidthFor(constraints.maxWidth);
+              final availableWidth = constraints.maxWidth - (_isPinned ? _sidebarWidth + _resizeHandleWidth : 0.0);
+              final dockWidth = _dockWidthFor(availableWidth);
+              final maxDockWidth = RightPanelWidths.maxDockWidth(availableWidth);
               final row = Row(
                 // A Row inside an RTL Directionality lays out its children from
                 // the right edge automatically, so the same child order works
@@ -390,6 +393,12 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                       width: dockWidth,
                       controller: widget.rightPanelController!,
                       registry: widget.rightPanelTabRegistry!,
+                      resizeHandle: RightPanelResizeHandle(
+                        value: dockWidth,
+                        minValue: RightPanelWidths.minimum,
+                        maxValue: maxDockWidth ?? RightPanelWidths.preferred,
+                        onChanged: widget.rightPanelController!.setWidth,
+                      ),
                     ),
                 ],
               );

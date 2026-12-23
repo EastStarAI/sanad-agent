@@ -69,7 +69,7 @@ without reprocessing, and explicit about everything that is not simple text.
 ### G4 - Performance profile
 - [ ] Profile opening, paging and scrolling near the caps on a low-end phone and a fast host; record frame misses, CPU and peak memory. No smoothness claim before the numbers. (Open: requires a real device.)
 - [x] If a cap is too high, lower the display cap or make rows lazier. (Lazy `ListView.builder` rows, 24k highlighted code cap, 32k Markdown cap, 200k cumulative display cap, 200 lines/page in `file_content_view.dart`.)
-- [x] **Commit:** `perf(724): profile the viewer near the caps`.
+- [x] **Commit:** `perf(724): profile the viewer near the caps` (docs only: recorded the cap choices; no device measurement was made, G4 stays open).
 
 ### G5 - Phone and RTL
 - [x] **Red:** at 390x844 the viewer opens full height, a 200-char line scrolls horizontally without overflow, Arabic Markdown is RTL, code and paths are LTR, and tab switching keeps scroll.
@@ -79,7 +79,7 @@ without reprocessing, and explicit about everything that is not simple text.
 
 ### G6 - Verification and archive
 - [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence. (Analyze, focused tests and guards passed; archive waits on G4 real-device profiling and UI evidence.)
-- [x] **Commit:** `docs(724): archive the task`.
+- [x] **Commit:** `docs(724): archive the task` (docs only: recorded the open gates; the task stays in docs/plans/tasks until G4 closes).
 
 ## Acceptance criteria
 
@@ -91,6 +91,8 @@ without reprocessing, and explicit about everything that is not simple text.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 6.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-724-file-viewer] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.8 | 2.0 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1m; unclassified 1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 300m vs 18.9m wall; lines 340 vs 1623; weight 5 vs -; review rounds 1
