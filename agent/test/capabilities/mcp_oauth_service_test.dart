@@ -248,6 +248,7 @@ void main() {
         authType: McpAuthType.oauth,
         oauthClientId: 'client-1',
         oauthTokenUrl: 'https://auth.example/token',
+        oauthResourceUrl: 'https://auth.example/mcp',
         oauthResourceIndicatorsSupported: true,
       );
       await service.refresh(
@@ -255,6 +256,21 @@ void main() {
         refreshToken: 'existing-refresh',
       );
       expect(body['resource'], 'https://auth.example/mcp');
+
+      // Supported but never approved: the stored decision names no resource,
+      // so the current address is not substituted for it.
+      await service.refresh(
+        config: McpServerConfig(
+          name: 'oauth-server',
+          serverUrl: 'https://auth.example/mcp',
+          authType: McpAuthType.oauth,
+          oauthClientId: 'client-1',
+          oauthTokenUrl: 'https://auth.example/token',
+          oauthResourceIndicatorsSupported: true,
+        ),
+        refreshToken: 'existing-refresh',
+      );
+      expect(body.containsKey('resource'), isFalse);
     },
   );
 
