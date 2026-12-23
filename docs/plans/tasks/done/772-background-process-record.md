@@ -237,6 +237,13 @@ Deferred follow-up, not fixed in this repair:
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 7.0 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 9.1 | 0.0 | - | route terminal-only |
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 10.2 | 1.9 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-772-background-process-record] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-772-background-process-record-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-772-background-process-record-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 0.9 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-772-background-process-record-r4] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.0 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 61.2m wall; lines 120 vs 1741; weight 3 vs -; review rounds 4
