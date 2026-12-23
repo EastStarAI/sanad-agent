@@ -154,7 +154,9 @@ directly behind the Client at restore time (nothing when unknown).
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
-| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 51.5 | 4.1 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 2.5m; unclassified 1.6m |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 73.1 | 69.7 | provider limit or slowness, rework round, unclassified | 3 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; route terminal-only; route terminal-only; provider limit or slowness 3.3m; rework round 63.8m; unclassified 2.5m |
 | reviewer r1 [review-751-window-focus] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 10.2 | 0.3 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0m |
+| reviewer r1 [review-751-window-focus-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 13.0 | 0.3 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0.1m |
+| reviewer r1 [review-751-window-focus-r3] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 3.9 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time 120m vs 66.8m wall; lines 300 vs 839; weight 3 vs -; review rounds 1
+Estimate vs actual: time 120m vs 148m wall; lines 300 vs 1074; weight 3 vs -; review rounds 3
