@@ -123,7 +123,7 @@ class _Session {
 }
 
 void main() {
-  useIsolatedSanadStateRoot();
+  useIsolatedSanadTestHome();
 
   group('connector offering', () {
     late _RecordingTool connector;

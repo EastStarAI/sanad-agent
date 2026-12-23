@@ -51,6 +51,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 
 import 'interfaces_test.mocks.dart';
+import '../support/isolated_sanad_test_home.dart';
 
 /// Waits for an asynchronous projection to reach [condition] without sleeping
 /// through a production interval; the bound only turns a hung test into an
@@ -93,6 +94,7 @@ class _NoopRecoveryCoordinator extends Fake
   TitleService,
 ])
 void main() {
+  useIsolatedSanadTestHome();
   late GatewayManager gatewayManager;
   late MockBasePlatform mockPlatform;
   late MockBasePlatform mirrorPlatform;
