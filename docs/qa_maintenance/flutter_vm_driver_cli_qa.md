@@ -64,6 +64,7 @@ description: "Static, managed-runtime, live interaction, and platform compatibil
 | Compile deadline | A driver CLI compilation that exceeds its deadline is killed with its process tree and falls back to the JIT path |
 | Partial batch evidence | A batch killed at the wall clock reports the steps that completed, both as persisted per-step evidence and as a partial result (`timed_out`, `partial`, `steps_total`, `completed`) |
 | Stale screen after agent restart | A batch that ran `snapshot`, then sees a changed daemon pid in the active Home's endpoint record, refuses the next step with the pid reason (`111 -> 222`) and a fresh-snapshot instruction; an unchanged pid runs the step |
+| Restart during effect preflight | A restart landing while a tap resolves its target (after the step-entry check) still refuses the effect before dispatch, and the batch summary names the rejected step and the unexecuted remainder |
 | Batch failure summary | A batch that stops at a rejected step prints one summary line naming that step and the number of later steps that did not run, in addition to the one progress line per executed step |
 | Artifact cache | A source-matched native artifact is compiled once per fingerprint, reused afterwards, replaced after a source change, and pruned when stale while a fresh staging file of another invocation survives |
 | Artifact dependency invalidation | Changing `client/pubspec.lock`, `client/.dart_tool/package_config.json`, `.fvmrc`, or the Dart SDK version produces a new artifact and a rebuild |

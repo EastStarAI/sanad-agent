@@ -36,7 +36,8 @@ with cards 316 and 74 are dropped rather than reimplemented.
   message names both the controller mismatch and the missing tree evidence.
 - **A screen read is invalidated by an agent restart.** A batch records the
   daemon pid of the active Home's endpoint record when a `snapshot` step runs;
-  a later step is refused with the reason when that pid changed. With no
+  a later step is refused with the reason when that pid changed, and every
+  effect re-reads the same checkpoint immediately before it dispatches. With no
   endpoint record (standalone driver) the guard is inert, never guessing.
 - **Batch failure summary names the rejected step and the remainder.** The
   per-step progress lines stay one line per step.
@@ -91,7 +92,9 @@ with cards 316 and 74 are dropped rather than reimplemented.
       step with the pid reason; an unchanged pid runs it. A failing middle step prints one
       summary line naming that step and the unexecuted remainder.
 - [x] Pass the active Home's endpoint record to the driver child; checkpoint the daemon pid on a
-      snapshot step and refuse a later step when it changed.
+      snapshot step and refuse a later step when it changed. _(Re-opened by review 330: the check
+      ran only at step entry, so a restart during an effect's preflight still dispatched. Re-closed
+      in round 2: every effect re-reads the checkpoint immediately before dispatch.)_
 - [x] Extend the human batch summary with the rejected step and the count not executed.
 
 ### G5 - Tap after scroll waits for the frame
@@ -113,7 +116,9 @@ with cards 316 and 74 are dropped rather than reimplemented.
       entries, so a custom connector's second sign-in leg is not part of it. The recipe
       description records that every secret is a dummy value of a local scripted server,
       never a real one.
-- [x] The recipe guard test passes for the new file.
+- [x] The recipe guard test passes for the new file. _(Review 330 re-opened the secret path:
+      `--var` values are argv-visible. Re-closed by documenting in the recipe and the driver page
+      that its values are dummy values of a local scripted server, never a real secret.)_
 
 ### G8 - Documentation
 - [x] `docs/technical/flutter_vm_driver_cli.md`: `--full-text`, `press_key` batch action, stale
@@ -142,9 +147,11 @@ with cards 316 and 74 are dropped rather than reimplemented.
 - [x] Credential fields: `mcp_form_bearer_token_input` keyed; bearer and OAuth
       client-secret text is never projected, revealed or not, with one
       dummy-value widget test covering both keys and the inner `TextField` row.
-- Follow-up (deferred, not done): revalidate the agent identity at effect
-  dispatch, closing the restart window between a tap's preflight and its
-  dispatch.
+- [x] (Re-opened by review 330's third blocking finding, re-closed) Dispatch-time revalidation:
+      one shared refusal re-reads the daemon-pid checkpoint immediately before every effect
+      (`tap`, `enter_text`, `press_key`, targeted `scroll`) dispatches; a red-first batch test
+      restarts the agent during a tap's preflight and gets the refusal plus the summary naming
+      the rejected step and the unexecuted remainder.
 - Follow-up (deferred, not done): a two-focus/modal `press_key` test that
   proves where a consequential key was delivered.
 

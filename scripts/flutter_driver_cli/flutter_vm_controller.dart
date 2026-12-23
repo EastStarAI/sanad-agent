@@ -179,6 +179,16 @@ class FlutterVmController {
   final Map<String, String> _isolateByExtension = {};
   int _requestId = 100;
 
+  /// The daemon pid the last batch snapshot observed, or null before one.
+  ///
+  /// An effect re-checks it immediately before dispatching, because its own
+  /// preflight (reveal, baseline capture, isolate discovery) awaits RPCs that
+  /// can outlive the agent the screen read was planned against.
+  int? _screenReadAgentPid;
+
+  /// The endpoint record a batch is bound to, if the launcher passed one.
+  String? _agentEndpointRecordPath;
+
   /// Hard deadline for one VM Service RPC.
   Duration rpcTimeout = const Duration(seconds: 30);
 
@@ -548,6 +558,11 @@ class FlutterVmController {
     Map<String, dynamic>? res;
     try {
       final isolateId = await _discoverIsolateId('ext.sanad_client.tap');
+      final stale = _staleScreenRefusal('tap', targetKey: key);
+      if (stale != null) {
+        stopwatch.stop();
+        return stale;
+      }
       res =
           await _callRpc('ext.sanad_client.tap', {
             'isolateId': isolateId,
@@ -1045,6 +1060,11 @@ class FlutterVmController {
     bool? controllerMatched;
     try {
       final isolateId = await _discoverIsolateId('ext.sanad_client.enter_text');
+      final stale = _staleScreenRefusal('enter_text', targetKey: key);
+      if (stale != null) {
+        stopwatch.stop();
+        return stale;
+      }
       final response = await _callRpc('ext.sanad_client.enter_text', {
         'isolateId': isolateId,
         'text': text,
@@ -1191,6 +1211,11 @@ class FlutterVmController {
         }
       }
       final isolateId = await _discoverIsolateId('ext.sanad_client.press_key');
+      final stale = _staleScreenRefusal('press_key');
+      if (stale != null) {
+        stopwatch.stop();
+        return stale;
+      }
       final response = await _callRpc('ext.sanad_client.press_key', {
         'isolateId': isolateId,
         'key': key,
@@ -1500,6 +1525,13 @@ class FlutterVmController {
 
     try {
       final isolateId = await _discoverIsolateId('ext.sanad_client.scroll');
+      if (key != null || to != null) {
+        final stale = _staleScreenRefusal('scroll', targetKey: key);
+        if (stale != null) {
+          stopwatch.stop();
+          return stale;
+        }
+      }
       final res = await _callRpc('ext.sanad_client.scroll', {
         'isolateId': isolateId,
         if (key != null) 'key': key,
@@ -1619,6 +1651,11 @@ class FlutterVmController {
         previousSignature = probe.signature;
 
         final isolateId = await _discoverIsolateId('ext.sanad_client.scroll');
+        final stale = _staleScreenRefusal('scroll', targetKey: targetKey);
+        if (stale != null) {
+          stopwatch.stop();
+          return stale;
+        }
         await _callRpc('ext.sanad_client.scroll', {
           'isolateId': isolateId,
           if (scrollableKey != null) 'key': scrollableKey,
@@ -1880,6 +1917,29 @@ class FlutterVmController {
     return file;
   }
 
+  /// Refuses an action when the agent restarted since the screen was read.
+  ///
+  /// The step-entry check alone cannot cover an effect's own preflight:
+  /// revealing the target, capturing the baseline tree, and discovering the
+  /// isolate are awaits that can outlive the agent they were planned against.
+  /// Every effect calls this once, immediately before dispatching.
+  DriverActionResult? _staleScreenRefusal(String action, {String? targetKey}) {
+    final checkpoint = _screenReadAgentPid;
+    if (checkpoint == null) return null;
+    final currentPid = readEndpointAgentPid(_agentEndpointRecordPath);
+    if (currentPid == checkpoint) return null;
+    return DriverActionResult(
+      success: false,
+      action: action,
+      message: 'Refused $action: the screen was read before the '
+          'agent restarted (daemon pid $checkpoint -> '
+          '${currentPid ?? 'unknown'}); take a fresh snapshot.',
+      duration: Duration.zero,
+      targetKey: targetKey,
+      verification: UiVerification.none,
+    );
+  }
+
   /// Executes a sequence of declarative steps in a single connection session.
   ///
   /// [onProgress] is invoked after every step with the results so far so a
@@ -1898,25 +1958,17 @@ class FlutterVmController {
     final results = <DriverActionResult>[];
     // The daemon pid the last snapshot step observed. A later step that still
     // assumes that screen is refused once the pid changed: an agent restart
-    // rebuilds the UI the step was planned against.
-    int? screenReadAgentPid;
+    // rebuilds the UI the step was planned against. The same checkpoint is
+    // re-read by every effect immediately before it dispatches.
+    _screenReadAgentPid = null;
+    _agentEndpointRecordPath = agentEndpointRecordPath;
 
     for (int i = 0; i < steps.length; i++) {
       final step = steps[i];
-      if (screenReadAgentPid != null) {
-        final currentPid = readEndpointAgentPid(agentEndpointRecordPath);
-        if (currentPid != screenReadAgentPid) {
-          results.add(
-            DriverActionResult(
-              success: false,
-              action: step.action,
-              message: 'Refused ${step.action}: the screen was read before the '
-                  'agent restarted (daemon pid $screenReadAgentPid -> '
-                  '${currentPid ?? 'unknown'}); take a fresh snapshot.',
-              duration: Duration.zero,
-              verification: UiVerification.none,
-            ),
-          );
+      if (_screenReadAgentPid != null) {
+        final refusal = _staleScreenRefusal(step.action);
+        if (refusal != null) {
+          results.add(refusal);
           onProgress?.call(List.unmodifiable(results));
           break;
         }
@@ -2065,7 +2117,7 @@ class FlutterVmController {
         case 'snapshot':
           // Checkpoint before the asynchronous capture so a restart during
           // inspection cannot relabel the captured screen with the new pid.
-          screenReadAgentPid = readEndpointAgentPid(agentEndpointRecordPath);
+          _screenReadAgentPid = readEndpointAgentPid(agentEndpointRecordPath);
           final capture = step.fresh ? await captureSettledTree(timeout: stepTimeout) : await captureTree();
           results.add(
             DriverActionResult(
@@ -2175,6 +2227,8 @@ class FlutterVmController {
       }
     }
 
+    _screenReadAgentPid = null;
+    _agentEndpointRecordPath = null;
     return results;
   }
 

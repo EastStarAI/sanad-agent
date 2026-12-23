@@ -2526,6 +2526,58 @@ void main() {
       }
     });
 
+    test(
+      'batch refuses an effect when the agent restarts during its preflight',
+      () async {
+        final fake = await _FakeDriverVm.start();
+        final record = File('${tempDir.path}/endpoint-during-preflight.json')
+          ..writeAsStringSync(
+            json.encode({'schema': 1, 'port': fake.port, 'pid': 111}),
+          );
+        // Inspect 1 belongs to the snapshot. The tap's preflight (reveal and
+        // baseline capture) inspects again: restart the agent right there, so
+        // the step-entry check has already passed.
+        fake.onInspect = () {
+          if (fake.inspectCalls > 1) {
+            record.writeAsStringSync(
+              json.encode({'schema': 1, 'port': fake.port, 'pid': 222}),
+            );
+          }
+        };
+        try {
+          final result = await _runCli(
+            [
+              'batch',
+              '--json-steps',
+              json.encode([
+                {'action': 'snapshot'},
+                {'action': 'tap', 'key': 'send_message_btn'},
+                {'action': 'tap', 'key': 'after_btn', 'no_verify': true},
+              ]),
+              '--vm-url',
+              fake.httpUrl,
+            ],
+            store: generationStore,
+            agentEndpointRecordPath: record.path,
+          );
+
+          expect(result.code, 1);
+          expect(fake.tapCalls, isEmpty);
+          final output = result.lines.join('\n');
+          expect(
+            output,
+            contains('the screen was read before the agent restarted'),
+          );
+          expect(output, contains('111 -> 222'));
+          // The summary names the rejected step and what never ran.
+          expect(output, contains('Step 2 (tap) was rejected'));
+          expect(output, contains('1 later step did not run.'));
+        } finally {
+          await fake.close();
+        }
+      },
+    );
+
     test('batch keeps running on the same agent pid', () async {
       final fake = await _FakeDriverVm.start();
       final record = File('${tempDir.path}/endpoint-stable.json')

@@ -1,5 +1,5 @@
 {
-  "description": "Add a custom connector with OAuth sign-in from the add form, verify the saved entry, then edit it. Runs against a local scripted MCP server: every secret used here (OAuth client id/secret) is a dummy value for that server, never a real credential.",
+  "description": "Add a custom connector with OAuth sign-in from the add form, verify the saved entry, then edit it. Runs against a local scripted MCP server: every secret used here (OAuth client id/secret) is a dummy value for that server, never a real credential. Values supplied with --var appear in the process arguments, so never pass a real secret to this recipe.",
   "steps": [
     {"action": "snapshot", "fresh": true},
     {"action": "tap", "key": "capabilities_sidebar_row"},
