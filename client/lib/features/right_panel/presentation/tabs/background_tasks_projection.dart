@@ -224,18 +224,13 @@ class BackgroundTasksView {
     List<CanonicalEvent> events, {
     Iterable<DeviceSuspendedRequest> pendingRequests = const [],
   }) {
-    final awaiting = <String, String>{
-      for (final request in pendingRequests)
-        if (request.toolCallId case final id? when id.isNotEmpty)
-          id: request.requestId,
-    };
     return BackgroundTasksView(
       projectBackgroundTasks(
         [
           for (final event in events)
             if (_isBackgroundEvent(event)) event,
         ],
-        awaitingRequestIdsByToolCallId: awaiting,
+        awaitingRequestIdsByToolCallId: _awaitingRequestIdsByToolCallId(pendingRequests),
       ),
     );
   }
@@ -252,6 +247,67 @@ class BackgroundTasksView {
 
   @override
   int get hashCode => Object.hashAll(tasks);
+}
+
+Map<String, String> _awaitingRequestIdsByToolCallId(
+  Iterable<DeviceSuspendedRequest> pendingRequests,
+) => {
+  for (final request in pendingRequests)
+    if (request.toolCallId case final id? when id.isNotEmpty) id: request.requestId,
+};
+
+/// The projection owner of one Background tasks tab.
+///
+/// [viewFor] is the tab's only projection point, and it is gated on a cheap
+/// change signal: the background-relevant events compared by identity plus the
+/// awaiting calls of the pending cards. A streamed text delta changes neither,
+/// so the per-task accumulation, sorting and entry building are skipped and
+/// the last view is returned as-is. [projectionCount] records how many times
+/// the tasks were actually projected so a test can prove that.
+class BackgroundTasksProjection {
+  List<CanonicalEvent> _backgroundEvents = const [];
+  Map<String, String> _awaiting = const {};
+  BackgroundTasksView _view = BackgroundTasksView.empty;
+  bool _projected = false;
+  int _projections = 0;
+
+  /// How many times the tasks were projected.
+  @visibleForTesting
+  int get projectionCount => _projections;
+
+  BackgroundTasksView viewFor(
+    List<CanonicalEvent> events, {
+    Iterable<DeviceSuspendedRequest> pendingRequests = const [],
+  }) {
+    final backgroundEvents = <CanonicalEvent>[
+      for (final event in events)
+        if (BackgroundTasksView._isBackgroundEvent(event)) event,
+    ];
+    final awaiting = _awaitingRequestIdsByToolCallId(pendingRequests);
+    if (_projected &&
+        _sameEvents(backgroundEvents, _backgroundEvents) &&
+        mapEquals(awaiting, _awaiting)) {
+      return _view;
+    }
+    _backgroundEvents = backgroundEvents;
+    _awaiting = awaiting;
+    _projected = true;
+    _projections++;
+    return _view = BackgroundTasksView(
+      projectBackgroundTasks(
+        backgroundEvents,
+        awaitingRequestIdsByToolCallId: awaiting,
+      ),
+    );
+  }
+
+  static bool _sameEvents(List<CanonicalEvent> left, List<CanonicalEvent> right) {
+    if (left.length != right.length) return false;
+    for (var index = 0; index < left.length; index++) {
+      if (!identical(left[index], right[index])) return false;
+    }
+    return true;
+  }
 }
 
 String? _backgroundResultStatus(CanonicalEvent event) {

@@ -104,8 +104,8 @@ its session so a stale intent cannot fire in another conversation.
 - [x] R1.2 The Agent's authoritative read carries an additive list of every waiting request payload; the singleton stays, and the Client falls back to it with an old Agent.
 - [x] R1.3 Red test: a reveal requested while the lazy tail is unmounted still reaches exactly the requested card, which ends visible; the row routes by session plus request id. The new widget test was red on its visibility assertions before the tail kept the intent; green after (30 widget tests, 14.2s).
 - [x] R1.3 The intent is kept until the destination mounts, then scrolls that card into view (not the list end), after sheet dismissal.
-- [ ] R1.4 Red counter test: an unrelated message emission does not project again; a real task or card change does.
-- [ ] R1.4 The tab host projects only behind a cheap change signal.
+- [x] R1.4 Red counter test: an unrelated message emission does not project again; a real task or card change does. The counter showed 2 projections after a text delta before the gate; green after (selector + tab suites, 10 tests, 1s).
+- [x] R1.4 The tab host projects only behind a cheap change signal.
 
 ## Gates
 

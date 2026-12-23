@@ -124,7 +124,10 @@ scrolls exactly it into view; on the phone sheet the tab dismisses the sheet
 first. The intent stays in the controller until a destination mounts and
 consumes it, so a request made while the tail is offscreen is not lost, and a
 stale intent never fires in another conversation. A row whose card the Client
-does not hold still expands its details instead.
+does not hold still expands its details instead. The tab projects through
+`BackgroundTasksProjection`, which gates the per-task work on a cheap change
+signal: the background-relevant events compared by identity plus the awaiting
+calls of the pending cards, so a streamed text delta re-projects nothing.
 
 A tool row's x cancels only live work: it renders while the call runs or its
 background task still waits (running or awaiting the user), and never on a
