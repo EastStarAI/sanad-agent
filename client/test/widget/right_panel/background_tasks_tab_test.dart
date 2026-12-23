@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
@@ -57,11 +58,29 @@ CanonicalEvent resultEntry({
   );
 }
 
+/// A pending user-interaction card exactly as the Agent sends it: the payload
+/// already carries the tool call id.
+DeviceSuspendedRequest pendingAskUser(String toolCallId) =>
+    DeviceSuspendedRequest.fromJson({
+      'request_id': 'req-1',
+      'session_id': 'session-1',
+      'tool_call_id': toolCallId,
+      'tool_name': 'ask_user',
+      'permission_class': 'user_interaction',
+      'scope': 'once',
+      'tool_input': {
+        'questions': [
+          {'question': 'Continue?', 'options': <String>[]},
+        ],
+      },
+    });
+
 void main() {
   late RightPanelController panel;
   late RightPanelTabRegistry registry;
   late List<String> cancelled;
   var currentEvents = const <CanonicalEvent>[];
+  var currentPending = const <DeviceSuspendedRequest>[];
 
   setUp(() {
     panel = RightPanelController();
@@ -70,7 +89,10 @@ void main() {
       ..register(
         RightPanelTabKind.backgroundTasks,
         builder: (context, tab) => BackgroundTasksTab(
-          view: BackgroundTasksView.fromState(currentEvents),
+          view: BackgroundTasksView.fromState(
+            currentEvents,
+            pendingRequests: currentPending,
+          ),
           onCancelTask: cancelled.add,
         ),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
@@ -83,11 +105,13 @@ void main() {
   Future<void> pumpSheet(
     WidgetTester tester, {
     required List<CanonicalEvent> events,
+    List<DeviceSuspendedRequest> pending = const [],
     Locale locale = const Locale('en'),
     TextDirection direction = TextDirection.ltr,
     Size size = const Size(360, 800),
   }) async {
     currentEvents = events;
+    currentPending = pending;
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -191,6 +215,33 @@ void main() {
     expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
     expect(find.byKey(const Key('background_task_stop_task-a')), findsNothing);
     expect(find.text('Cancelled'), findsOneWidget);
+  });
+
+  testWidgets('a task waiting for the user says Waiting for you, live and after reload', (tester) async {
+    final moved = movedCall(taskId: 'task-a', toolCallId: 'call-a');
+
+    // Live: the durable block still says running, but the Client holds the
+    // pending card for that call, so the task is waiting.
+    await pumpSheet(
+      tester,
+      events: [moved],
+      pending: [pendingAskUser('call-a')],
+    );
+    expect(find.text('Waiting for you'), findsOneWidget);
+    expect(find.text('Running'), findsNothing);
+
+    // Reload: the durable row is the source, and no pending card survives.
+    await pumpSheet(
+      tester,
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a', state: 'awaiting_user')],
+    );
+    expect(find.text('Waiting for you'), findsOneWidget);
+    expect(find.text('Running'), findsNothing);
+
+    // A call with no pending card and no awaiting row is running again.
+    await pumpSheet(tester, events: [moved]);
+    expect(find.text('Running'), findsOneWidget);
+    expect(find.text('Waiting for you'), findsNothing);
   });
 
   testWidgets('360-wide Arabic RTL sheet keeps touch targets and never overflows', (tester) async {

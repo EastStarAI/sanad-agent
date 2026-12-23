@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 
 /// One background task of the conversation, projected from the entries the
 /// Client already holds: the moved call's first entry and, once it ends, the
@@ -103,7 +104,14 @@ BackgroundTaskState backgroundTaskStateFromToken(String? token) =>
 /// `background_task_id` and `background_task_status`. Both entries of one task
 /// join on the task id, so a task appears exactly once and keeps its terminal
 /// state and result after later events.
-List<BackgroundTaskEntry> projectBackgroundTasks(List<CanonicalEvent> events) {
+///
+/// [awaitingToolCallIds] are calls with a pending card the Client already
+/// holds: a moved call waiting on the user is shown as waiting, never running,
+/// even before the durable row's next update reaches history.
+List<BackgroundTaskEntry> projectBackgroundTasks(
+  List<CanonicalEvent> events, {
+  Set<String> awaitingToolCallIds = const {},
+}) {
   final byTaskId = <String, _TaskAccumulator>{};
 
   _TaskAccumulator accumulator(String taskId) =>
@@ -119,7 +127,12 @@ List<BackgroundTaskEntry> projectBackgroundTasks(List<CanonicalEvent> events) {
       task.toolCallId ??= event.toolCallId;
       // The first entry is never rewritten; a terminal second entry wins.
       if (task.finishedAt == null) {
-        task.state = backgroundTaskStateFromToken(background.state);
+        final state = backgroundTaskStateFromToken(background.state);
+        task.state =
+            state == BackgroundTaskState.running &&
+                awaitingToolCallIds.contains(event.toolCallId)
+            ? BackgroundTaskState.awaitingUser
+            : state;
       }
       final output = event.toolOutput;
       if (task.partialOutput == null && output is String && output.trim().isNotEmpty) {
@@ -180,12 +193,22 @@ class BackgroundTasksView {
 
   /// Projects only the background-relevant events: an unrelated delta costs
   /// one metadata check per event and produces an equal view.
-  factory BackgroundTasksView.fromState(List<CanonicalEvent> events) {
+  factory BackgroundTasksView.fromState(
+    List<CanonicalEvent> events, {
+    Iterable<DeviceSuspendedRequest> pendingRequests = const [],
+  }) {
+    final awaiting = <String>{
+      for (final request in pendingRequests)
+        if (request.toolCallId case final id? when id.isNotEmpty) id,
+    };
     return BackgroundTasksView(
-      projectBackgroundTasks([
-        for (final event in events)
-          if (_isBackgroundEvent(event)) event,
-      ]),
+      projectBackgroundTasks(
+        [
+          for (final event in events)
+            if (_isBackgroundEvent(event)) event,
+        ],
+        awaitingToolCallIds: awaiting,
+      ),
     );
   }
 
