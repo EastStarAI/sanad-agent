@@ -47,7 +47,7 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 
 - [x] **Red:** with a real symlinked workspace root in a temporary folder, the tree's `relative_path` for a file equals the path the workspace file reader accepts; no row carries a `..` path.
 - [x] **Implement:** canonicalize the registered root once in the tree owner and derive every relative path from it; omit an entry that resolves outside.
-- [x] **Green:** coordinator test with the real symlink and the reader; client test that the tree and a tool row open one tab. Round 2: unticked because the tool-row test used the registered root and missed the live symlink case; re-ticked after the Agent resolves the file's workspace identity and the Client prefers it.
+- [x] **Green:** coordinator test with the real symlink and the reader; client test that the tree and a tool row open one tab. Round 2: unticked because the tool-row test used the registered root and missed the live symlink case; re-ticked after the Agent resolves the file's workspace identity and the Client prefers it. Round 3: unticked because history recomputed an old row against today's links; re-ticked after the identity is stored with the tool result and replayed by workspace id.
 - [x] **Commit:** `fix(747): name workspace tree entries from the canonical root`.
 
 ### G2 - Details names the route and exposes its values
@@ -74,7 +74,7 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 ## Acceptance criteria
 
 - [x] A workspace registered through a symbolic link lists files with workspace-relative names that the reader accepts.
-- [x] The same file opened from the tree and from a tool row is one tab. Round 2: unticked while the Client still guessed from path text with the registered root; re-ticked after the additively carried Agent identity.
+- [x] The same file opened from the tree and from a tool row is one tab. Round 2: unticked while the Client still guessed from path text with the registered root; re-ticked after the additively carried Agent identity. Round 3: unticked while history re-resolved old rows after a workspace move, deletion, or link change; re-ticked after replay of the stored identity.
 - [x] Details shows the provider-qualified model, a keyed and fully readable workspace path, and keyed values.
 - [x] The home screen keeps one stable open-file callback.
 
@@ -90,4 +90,4 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
 
-Estimate vs actual: time -; lines -; weight -; review rounds 2
+Estimate vs actual: time -; lines -; weight -; review rounds 3

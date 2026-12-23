@@ -212,11 +212,16 @@ class SessionHistoryProjector {
             matchingResult?.metadata?['terminal_at'],
           )?.toString();
           final matchingRuntimeMs = matchingResult?.metadata?['runtime_ms'];
-          final workspaceRelativePath = WorkspaceToolPathIdentity.resolve(
-            workspaceRoot: sessionMetadata?['workspace_path']?.toString(),
-            toolName: toolCall.name,
-            arguments: toolCall.arguments,
-          );
+          final workspaceRelativePath =
+              WorkspaceToolPathIdentity.replay(
+                toolResultMetadata: matchingResult?.metadata,
+                sessionMetadata: sessionMetadata,
+              ) ??
+              WorkspaceToolPathIdentity.resolve(
+                workspaceRoot: sessionMetadata?['workspace_path']?.toString(),
+                toolName: toolCall.name,
+                arguments: toolCall.arguments,
+              );
 
           historyMessages.add({
             'id': index,

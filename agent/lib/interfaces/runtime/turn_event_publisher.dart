@@ -63,7 +63,9 @@ class TurnEventPublisher {
     final sessionManager = getIt<SessionManager>();
     // The Agent resolves and validates a file tool's workspace identity once;
     // the Client only reads this additive field and never re-derives it.
-    final workspaceRelativePath = isStart
+    // Filter first so a non-file tool never reads session metadata.
+    final workspaceRelativePath =
+        isStart && WorkspaceToolPathIdentity.filePathTools.contains(toolName)
         ? WorkspaceToolPathIdentity.resolve(
             workspaceRoot: sessionManager
                 .getSessionMetadata(event.sessionId)?['workspace_path']
