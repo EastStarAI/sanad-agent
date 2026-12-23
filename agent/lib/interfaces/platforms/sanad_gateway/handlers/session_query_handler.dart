@@ -97,6 +97,7 @@ class SessionQueryHandler {
          persistedState: persistedState,
          thinkingSelectionResolver: thinkingSelectionResolver,
          thinkingPreferenceStore: thinkingPreferenceStore,
+         runtimeBridge: runtimeBridge,
        ),
        _historyProjector = SessionHistoryProjector(
          toolCallOriginLookup: sessionManager.db.findOriginatingToolCall,
@@ -269,7 +270,6 @@ class SessionQueryHandler {
     final session = _sessionManager.getSessionRecord(sessionId);
     final sessionMetadata = _sessionManager.getSessionMetadata(sessionId);
     final pendingPermissionRequest =
-        _runtimeBridge?.pendingPermissionRequestForSession(sessionId) ??
         _runtimeProjection.pendingPermissionRequest(sessionId);
     final request = SessionHistoryRequest.fromPayload(event.payload);
     final cursor = request.cursor;

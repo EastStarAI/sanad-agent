@@ -206,6 +206,9 @@ class SanadProtocolBridge {
         usageService: getIt.isRegistered<ProviderUsageService>()
             ? getIt<ProviderUsageService>()
             : null,
+        runtimeBridge: getIt.isRegistered<PlatformRuntimeBridge>()
+            ? getIt<PlatformRuntimeBridge>()
+            : null,
         bridge: this,
       );
 

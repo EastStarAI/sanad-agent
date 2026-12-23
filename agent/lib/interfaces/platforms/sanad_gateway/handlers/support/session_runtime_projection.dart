@@ -9,6 +9,7 @@ import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/engine/runtime/compaction_failure_notice.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 
@@ -40,6 +41,7 @@ class SessionRuntimeProjection {
   final PersistedRuntimeStateRepository? persistedState;
   final ThinkingSelectionResolver? thinkingSelectionResolver;
   final ThinkingRoutePreferenceStore? thinkingPreferenceStore;
+  final PlatformRuntimeBridge? runtimeBridge;
 
   const SessionRuntimeProjection({
     required this.sessionManager,
@@ -48,6 +50,7 @@ class SessionRuntimeProjection {
     this.persistedState,
     this.thinkingSelectionResolver,
     this.thinkingPreferenceStore,
+    this.runtimeBridge,
   });
 
   Map<String, dynamic> sessionPayloadFor({
@@ -74,11 +77,15 @@ class SessionRuntimeProjection {
   }
 
   Map<String, dynamic>? pendingPermissionRequest(String sessionId) {
-    return sessionManager
-        .listSuspendedCheckpoints(status: 'awaiting_permission')
-        .where((checkpoint) => checkpoint.sessionId == sessionId)
-        .map((checkpoint) => checkpoint.permissionPayload)
-        .firstOrNull;
+    // A live elicitation is held in memory by the runtime bridge before any
+    // checkpoint is written; the checkpoint is the fallback for a request
+    // recorded durably by an earlier turn.
+    return runtimeBridge?.pendingPermissionRequestForSession(sessionId) ??
+        sessionManager
+            .listSuspendedCheckpoints(status: 'awaiting_permission')
+            .where((checkpoint) => checkpoint.sessionId == sessionId)
+            .map((checkpoint) => checkpoint.permissionPayload)
+            .firstOrNull;
   }
 
   SessionExecutionSnapshot executionSnapshot(String sessionId) {
