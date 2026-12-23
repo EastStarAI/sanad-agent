@@ -2997,6 +2997,62 @@ void main() {
         );
       },
     );
+
+    test(
+      'a NULL-key orphan operation row does not refuse the start after rowids shift',
+      () {
+        _installLegacyCompactionTable(state.db);
+        state.db.execute('PRAGMA foreign_keys = OFF');
+        state.db.execute(
+          '''
+          INSERT INTO session_compaction_operations (
+            rowid, compaction_id, session_id, trigger, status,
+            source_history_revision, source_start_message_id,
+            source_end_message_id, tail_start_message_id,
+            tail_end_message_id, provider_instance_id, model_id,
+            template_id, protocol, normalized_base_url, config_revision,
+            credential_revision, started_at
+          ) VALUES (
+            10, NULL, 'deleted-session', 'manual', 'started',
+            1, 1, 2, 3, 4, 'provider-1', 'gpt-4o', 'openai',
+            'openai_compatible', 'https://api.example.com/v1', 1, 1,
+            '2026-08-29T01:00:00.000Z'
+          )
+          ''',
+        );
+        state.db.execute('PRAGMA foreign_keys = ON');
+        final rowIdBefore = state.db
+            .select(
+              'SELECT rowid FROM session_compaction_operations '
+              'WHERE compaction_id IS NULL',
+            )
+            .single['rowid'];
+        expect(rowIdBefore, 10);
+        expect(
+          state.db.select(
+            'PRAGMA foreign_key_check(session_compaction_operations)',
+          ),
+          isNotEmpty,
+        );
+
+        AgentStateDatabase.fromConnection(state.db);
+
+        expect(_compactionTableSql(state.db), contains("'cancelled'"));
+        final rowAfter = state.db
+            .select(
+              'SELECT rowid, session_id, status '
+              'FROM session_compaction_operations WHERE compaction_id IS NULL',
+            )
+            .single;
+        expect(
+          rowAfter['rowid'],
+          isNot(rowIdBefore),
+          reason: 'the copy must actually reassign the NULL-key rowid',
+        );
+        expect(rowAfter['session_id'], 'deleted-session');
+        expect(rowAfter['status'], 'started');
+      },
+    );
   });
 
   group('cancelled terminal fence', () {

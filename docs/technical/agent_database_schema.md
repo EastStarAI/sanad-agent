@@ -1062,7 +1062,7 @@ After readiness:
 | Schema module | Owns |
 |---|---|
 | `sessions_messages_schema.dart` | `sessions`, `messages`, their additive columns, ordering indexes, and the `last_user_message_at`/workspace-id backfill |
-| `attachments_schema.dart` | `user_attachments`, the v2 rebuild, and the message-ownership trigger |
+| `attachments_schema.dart` | `user_attachments`, the transactional v2 rebuild (with foreign keys disabled outside the window, orphan rows preserved, and one-shot recovery of stranded `user_attachments_v1` rows without overwriting newer ones), and the message-ownership trigger |
 | `scheduling_schema.dart` | `scheduled_tasks`, its additive Task 112 and Task 139 migrations, and `scheduled_task_runs` with its `(schedule_id, run_at DESC)` index |
 | `workspaces_schema.dart` | `workspaces`, plus the additively created `workspace_security_policies` table |
 | `runtime_work_schema.dart` | `suspended_checkpoints`, persisted runtime state, work items, pending steers and send-now receipts, stop-recovery outcomes, execution snapshots, route transitions, and the additive notice columns (`session_runtime_notices.wait_kind`, `session_runtime_notices.provider_message`) |
@@ -1072,7 +1072,7 @@ After readiness:
 | `user_secrets_schema.dart` | `user_secret_metadata`: the non-secret metadata of a stored user secret (Task 140), appended last |
 | `search_projection_schema.dart` | `search_surfaces` and `search_projection_state`: the write-time conversation-search projection and its per-session completeness watermark (Issue 479), appended last |
 
-`migrations/workspace_identity_migration.dart` owns the legacy workspace-UUID migration (including orphaned absolute-path repair), and `schema/schema_migration_support.dart` owns the shared `safeAddColumn`/`tableExists`/`columnExists`/`isBusyOrLocked` helpers. Modules run in a fixed order that interleaves two of them, so `RuntimeWorkSchema.applySuspendedCheckpoints` and `WorkspacesSchema.applySecurityPolicies` exist as second entry points; the order in `_createSchemaAndMigrate` must not be rearranged.
+`migrations/workspace_identity_migration.dart` owns the legacy workspace-UUID migration (including orphaned absolute-path repair), and `schema/schema_migration_support.dart` owns the shared `safeAddColumn`/`tableExists`/`columnExists`/`isBusyOrLocked`/`runTableRebuild` helpers. Modules run in a fixed order that interleaves two of them, so `RuntimeWorkSchema.applySuspendedCheckpoints` and `WorkspacesSchema.applySecurityPolicies` exist as second entry points; the order in `_createSchemaAndMigrate` must not be rearranged.
 
 | Snapshot | Shape it represents |
 |---|---|
