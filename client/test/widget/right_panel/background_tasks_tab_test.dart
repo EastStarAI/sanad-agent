@@ -192,6 +192,39 @@ void main() {
     expect(find.text('Cancelled'), findsOneWidget);
   });
 
+  testWidgets('360-wide Arabic RTL sheet keeps touch targets and never overflows', (tester) async {
+    const liveId = 'task-live-0123456789abcdefghijklmnop';
+    const doneId = 'task-done-0123456789abcdefghijklmnop';
+    await pumpSheet(
+      tester,
+      events: [
+        movedCall(taskId: liveId, toolCallId: 'call-live'),
+        movedCall(taskId: doneId, toolCallId: 'call-done', at: DateTime.utc(2026, 1, 1, 12, 1)),
+        resultEntry(
+          taskId: doneId,
+          status: 'timedOut',
+          text: 'Background task $doneId timed out.\nOutput:\n${'line of output\n' * 30}',
+        ),
+      ],
+      locale: const Locale('ar'),
+      direction: TextDirection.rtl,
+      size: const Size(360, 800),
+    );
+
+    expect(
+      tester.getSize(find.byKey(const Key('background_task_stop_$liveId'))),
+      const Size(48, 48),
+      reason: 'the stop stays a touch target in the sheet',
+    );
+    expect(find.byKey(const Key('background_task_stop_$doneId')), findsNothing);
+    expect(find.text('انتهت مهلتها'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('background_task_$doneId')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('background_task_details_$doneId')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_result_$doneId')), findsOneWidget);
+  });
+
   testWidgets('the empty state is one message', (tester) async {
     await pumpSheet(tester, events: const []);
     expect(find.byKey(const Key('background_tasks_empty')), findsOneWidget);

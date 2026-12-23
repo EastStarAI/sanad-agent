@@ -1,8 +1,8 @@
 ---
 title: "252k: the Background tasks tab of the right panel"
 status: "todo"
-current_gate: "G3"
-remaining_estimate: "25%"
+current_gate: "G4"
+remaining_estimate: "10%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252i"
@@ -74,10 +74,10 @@ on a running one, and details on tap.
 - [x] **Commit:** `feat(742): open background tasks from the panel and the tool row`.
 
 ### G3 - Localization, RTL and the phone sheet
-- [ ] **Red:** en and ar labels resolve; the 360-wide Arabic RTL sheet shows the tab, the list and the details mirrored, with the task id and result text LTR.
-- [ ] **Implement:** the strings and the direction-safe layout.
-- [ ] **Green:** the RTL phone widget test.
-- [ ] **Commit:** `feat(742): localize the background tasks tab`.
+- [x] **Red:** en and ar labels resolve; the 360-wide Arabic RTL sheet shows the tab, the list and the details mirrored, with the task id and result text LTR.
+- [x] **Implement:** the strings and the direction-safe layout.
+- [x] **Green:** the RTL phone widget test.
+- [x] **Commit:** `feat(742): localize the background tasks tab`.
 
 ### G4 - Verification and archive
 - [ ] `fvm flutter analyze`, the focused tests and the guards; record that no new Agent request was needed.
