@@ -121,6 +121,10 @@ Evidence: `fvm flutter analyze` clean (8.2s); 8 focused test files 125 passed (2
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 6.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-329-form-texts] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.1 | 2.9 | seat wait | route terminal-only |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 18.7 | 8.6 | provider limit or slowness, seat wait, unclassified | cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.8m; seat wait 7.6m; unclassified 0.2m |
+| reviewer r1 [review-329-form-texts-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 4.2 | 0.3 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 35m vs 47.8m wall; lines 160 vs 872; weight 2 vs -; review rounds 2
