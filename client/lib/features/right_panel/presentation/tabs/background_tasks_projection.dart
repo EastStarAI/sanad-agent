@@ -1,0 +1,163 @@
+import 'package:flutter/foundation.dart';
+
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+
+/// One background task of the conversation, projected from the entries the
+/// Client already holds: the moved call's first entry and, once it ends, the
+/// machine-origin second entry.
+///
+/// Nothing here is stored: the same events always project the same list, so a
+/// reload, a reconnect and a second device agree without a new Agent request.
+@immutable
+class BackgroundTaskEntry {
+  const BackgroundTaskEntry({
+    required this.taskId,
+    required this.toolName,
+    required this.toolCallId,
+    required this.state,
+    required this.movedAt,
+    required this.deadlineAt,
+    required this.finishedAt,
+    required this.resultText,
+    required this.partialOutput,
+  });
+
+  /// The globally unique task id the Agent names in both entries.
+  final String taskId;
+  final String toolName;
+
+  /// The tool call the row's own cancel request already targets.
+  final String? toolCallId;
+  final BackgroundTaskState state;
+  final DateTime? movedAt;
+  final DateTime? deadlineAt;
+  final DateTime? finishedAt;
+
+  /// The second entry's text, present once the task finished.
+  final String? resultText;
+
+  /// The first entry's partial tool output, if it had one.
+  final String? partialOutput;
+
+  /// Whether the task still owns live work and can be stopped.
+  bool get isLive =>
+      state == BackgroundTaskState.running || state == BackgroundTaskState.awaitingUser;
+
+  String get title => toolName.isEmpty ? taskId : toolName;
+
+  /// Stable ordering key: when it moved, else when its result arrived.
+  DateTime? get orderTime => movedAt ?? finishedAt;
+}
+
+/// The durable states of a task, as the two entries spell them.
+///
+/// The Agent's stored tokens are the enum names (`timedOut`) or the two-word
+/// storage name (`awaiting_user`), and older producers may send the snake-case
+/// form (`timed_out`), so tokens are compared with separators removed.
+enum BackgroundTaskState { running, awaitingUser, done, error, timedOut, cancelled, interrupted, unknown }
+
+BackgroundTaskState backgroundTaskStateFromToken(String? token) =>
+    switch ((token ?? '').replaceAll('_', '').toLowerCase()) {
+      'running' => BackgroundTaskState.running,
+      'awaitinguser' => BackgroundTaskState.awaitingUser,
+      'done' || 'delivered' || 'finished' || 'completed' => BackgroundTaskState.done,
+      'error' || 'failed' => BackgroundTaskState.error,
+      'timedout' || 'timeout' => BackgroundTaskState.timedOut,
+      'cancelled' || 'canceled' => BackgroundTaskState.cancelled,
+      'interrupted' => BackgroundTaskState.interrupted,
+      _ => BackgroundTaskState.unknown,
+    };
+
+/// Projects every background task of [events] once, ordered by move time.
+///
+/// The first entry carries the `background` block (task id, state, move and
+/// deadline times); the second entry is a machine-origin user message with
+/// `background_task_id` and `background_task_status`. Both entries of one task
+/// join on the task id, so a task appears exactly once and keeps its terminal
+/// state and result after later events.
+List<BackgroundTaskEntry> projectBackgroundTasks(List<CanonicalEvent> events) {
+  final byTaskId = <String, _TaskAccumulator>{};
+
+  _TaskAccumulator accumulator(String taskId) =>
+      byTaskId.putIfAbsent(taskId, () => _TaskAccumulator(taskId));
+
+  for (final event in events) {
+    final background = event.background;
+    if (background != null) {
+      final task = accumulator(background.taskId);
+      task.movedAt ??= background.movedAt ?? event.timestamp;
+      task.deadlineAt ??= background.deadlineAt;
+      if (task.toolName.isEmpty) task.toolName = event.toolName ?? '';
+      task.toolCallId ??= event.toolCallId;
+      // The first entry is never rewritten; a terminal second entry wins.
+      if (task.finishedAt == null) task.stateToken = background.state;
+      final output = event.toolOutput;
+      if (task.partialOutput == null && output is String && output.trim().isNotEmpty) {
+        task.partialOutput = output;
+      }
+    }
+
+    final resultTaskId = _backgroundResultTaskId(event);
+    if (resultTaskId != null) {
+      final task = accumulator(resultTaskId);
+      task.finishedAt = event.timestamp;
+      task.stateToken = _backgroundResultStatus(event) ?? 'done';
+      final text = event.text.trim();
+      if (text.isNotEmpty) task.resultText = text;
+    }
+  }
+
+  final tasks = byTaskId.values.map((task) => task.toEntry()).toList(growable: false);
+  tasks.sort((a, b) {
+    final left = a.orderTime;
+    final right = b.orderTime;
+    if (left != null && right != null) {
+      final byTime = left.compareTo(right);
+      if (byTime != 0) return byTime;
+    } else if (left != null) {
+      return -1;
+    } else if (right != null) {
+      return 1;
+    }
+    return a.taskId.compareTo(b.taskId);
+  });
+  return List<BackgroundTaskEntry>.unmodifiable(tasks);
+}
+
+String? _backgroundResultTaskId(CanonicalEvent event) {
+  if (event.metadata?['origin_kind']?.toString().trim() != 'background_result') return null;
+  final taskId = event.metadata?['background_task_id']?.toString().trim();
+  if (taskId != null && taskId.isNotEmpty) return taskId;
+  return event.background?.taskId;
+}
+
+String? _backgroundResultStatus(CanonicalEvent event) {
+  final status = event.metadata?['background_task_status']?.toString().trim();
+  return status == null || status.isEmpty ? null : status;
+}
+
+class _TaskAccumulator {
+  _TaskAccumulator(this.taskId);
+
+  final String taskId;
+  String toolName = '';
+  String? toolCallId;
+  String? stateToken;
+  DateTime? movedAt;
+  DateTime? deadlineAt;
+  DateTime? finishedAt;
+  String? resultText;
+  String? partialOutput;
+
+  BackgroundTaskEntry toEntry() => BackgroundTaskEntry(
+    taskId: taskId,
+    toolName: toolName,
+    toolCallId: toolCallId,
+    state: backgroundTaskStateFromToken(stateToken),
+    movedAt: movedAt,
+    deadlineAt: deadlineAt,
+    finishedAt: finishedAt,
+    resultText: resultText,
+    partialOutput: partialOutput,
+  );
+}

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -50,6 +51,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_contr
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
@@ -277,6 +279,13 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     _rightPanelController.open(RightPanelTab.file(path));
   }
 
+  /// Stops one background task through the same request the tool row's x
+  /// sends; the tab never writes a terminal state itself.
+  void _cancelBackgroundTask(String toolCallId) {
+    if (!mounted) return;
+    unawaited(context.read<ConversationInputCubit>().cancelToolCall(toolCallId: toolCallId));
+  }
+
   @override
   void initState() {
     super.initState();
@@ -336,6 +345,21 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
           },
         ),
         label: (context, tab) => fileTabLabel(tab.id),
+      )
+      ..register(
+        RightPanelTabKind.backgroundTasks,
+        builder: (context, tab) => Builder(
+          builder: (context) {
+            final events = context.select<SessionMessagesCubit, List<CanonicalEvent>>(
+              (cubit) => cubit.state.messages,
+            );
+            return BackgroundTasksTab(
+              events: events,
+              onCancelTask: _cancelBackgroundTask,
+            );
+          },
+        ),
+        label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
       );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -765,11 +789,21 @@ class _MainContent extends StatelessWidget {
                   selectedSession: sessionState.selectedSession,
                   agentSessions: sessionState.agentSessions,
                 );
+                // The Background tasks tab exists only for an Agent that
+                // advertised the capability; both of its entry points read
+                // this one answer.
+                final backgroundTasksAvailable = context.select<DeviceCapabilitiesCubit, bool>(
+                  (cubit) => cubit.state
+                      .getForAgent(presentedSession?.deviceId ?? '')
+                      .backgroundCapableTools
+                      .isNotEmpty,
+                );
                 final mainContent = _buildChat(
                   context,
                   presentedDeviceId: presentedSession?.deviceId,
                   messagesState: messagesState,
                   visualState: visualState,
+                  backgroundTasksAvailable: backgroundTasksAvailable,
                 );
 
                 final conversation = Stack(
@@ -789,7 +823,10 @@ class _MainContent extends StatelessWidget {
                           onMenuPressed: isMobile ? () => Scaffold.of(context).openDrawer() : null,
                           trailingAction: rightPanelController == null
                               ? null
-                              : RightPanelAppBarAction(controller: rightPanelController!),
+                              : RightPanelAppBarAction(
+                                  controller: rightPanelController!,
+                                  backgroundTasksAvailable: backgroundTasksAvailable,
+                                ),
                         ),
                       ),
                   ],
@@ -869,6 +906,7 @@ class _MainContent extends StatelessWidget {
     required String? presentedDeviceId,
     required SessionMessagesState messagesState,
     required ConversationVisualState visualState,
+    required bool backgroundTasksAvailable,
   }) {
     final inputCubit = context.read<ConversationInputCubit>();
     final messagesCubit = context.read<SessionMessagesCubit>();
@@ -953,6 +991,9 @@ class _MainContent extends StatelessWidget {
     );
     return RightPanelOpenIntent(
       openFile: rightPanelController == null ? null : onOpenFile,
+      openBackgroundTasks: rightPanelController == null || !backgroundTasksAvailable
+          ? null
+          : () => rightPanelController!.open(const RightPanelTab.backgroundTasks()),
       child: conversation,
     );
   }

@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 /// The panel's builder registry is keyed by it, so a new kind is one
 /// registration. `files` and `file` are part of the locked tab model even
 /// though only `conversationDetails` has a registered builder today.
-enum RightPanelTabKind { conversationDetails, files, file }
+enum RightPanelTabKind { conversationDetails, files, file, backgroundTasks }
 
 /// One open tab of the right panel.
 ///
@@ -23,11 +23,15 @@ class RightPanelTab {
 
   const RightPanelTab.files() : kind = RightPanelTabKind.files, id = filesId;
 
+  /// The one Background tasks tab; the conversation scopes its content.
+  const RightPanelTab.backgroundTasks() : kind = RightPanelTabKind.backgroundTasks, id = backgroundTasksId;
+
   /// One tab per workspace-relative [path].
   RightPanelTab.file(String path) : kind = RightPanelTabKind.file, id = path;
 
   static const String conversationDetailsId = 'conversationDetails';
   static const String filesId = 'files';
+  static const String backgroundTasksId = 'backgroundTasks';
 
   @override
   bool operator ==(Object other) => other is RightPanelTab && other.kind == kind && other.id == id;

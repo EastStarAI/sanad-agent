@@ -1,8 +1,8 @@
 ---
 title: "252k: the Background tasks tab of the right panel"
 status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+current_gate: "G2"
+remaining_estimate: "50%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252i"
@@ -62,10 +62,10 @@ on a running one, and details on tap.
 ## Gates
 
 ### G1 - Background tasks tab
-- [ ] **Red:** two tasks of one conversation (one running, one finished) each appear once, ordered by move time, with their state; the running one shows a stop icon (not an x) that cancels exactly that task through the same request the tool row uses; tapping a task shows tool, times, status and the result when finished; a finished task stays; the list updates when an event arrives; the same projection comes from a reloaded history and on a second device.
-- [ ] **Implement:** the projection and the tab, registered in plan 308's registry.
-- [ ] **Green:** the projection unit test and the tab widget test.
-- [ ] **Commit:** `feat(742): list background tasks with their details`.
+- [x] **Red:** two tasks of one conversation (one running, one finished) each appear once, ordered by move time, with their state; the running one shows a stop icon (not an x) that cancels exactly that task through the same request the tool row uses; tapping a task shows tool, times, status and the result when finished; a finished task stays; the list updates when an event arrives; the same projection comes from a reloaded history and on a second device.
+- [x] **Implement:** the projection and the tab, registered in plan 308's registry.
+- [x] **Green:** the projection unit test and the tab widget test.
+- [x] **Commit:** `feat(742): list background tasks with their details`.
 
 ### G2 - Entry points and capability
 - [ ] **Red:** the panel's own tab entry opens Background tasks when the Agent advertises the capability; the tool row of a background task opens it; the row keeps its x; a device without the capability shows no tab and no entry.
