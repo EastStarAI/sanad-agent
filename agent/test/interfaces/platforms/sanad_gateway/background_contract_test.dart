@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
+import 'package:sanad_agent/capabilities/registry/toolsets.dart';
 import 'package:sanad_agent/capabilities/tools/system/shell_execute_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -53,6 +54,30 @@ void main() {
         'version': 1,
         'tools': ['shell_execute'],
       });
+    });
+
+    test('a production-shaped daemon registry still advertises the capable tool',
+        () async {
+      getIt.registerSingleton<LocalWorkspaceRuntimeService>(
+        _EmptyWorkspaceRuntimeService(sanadHomePath: tempDir.path),
+      );
+      // The daemon registry holds only core tools: the turn's workspace tools
+      // live in each session's registry copy.
+      final tools = ToolsRegistry()..registerTools(Toolsets.coreTools);
+      getIt.registerSingleton<ToolsRegistry>(tools);
+
+      final capabilities = await loadSanadCapabilities();
+      final block =
+          capabilities.toJson()['capabilities']['background_tools_v1'] as Map;
+      final advertised = (block['tools'] as List).cast<String>();
+      final shell = ShellExecuteTool(workspacePath: tempDir.path);
+
+      expect(shell.backgroundCapable, isTrue);
+      expect(
+        advertised,
+        contains(shell.schema.name),
+        reason: 'every background-capable tool is advertised',
+      );
     });
 
     test('an old Agent without the capability stays readable', () {
