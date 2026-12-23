@@ -358,7 +358,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
         );
         return;
       }
-      if (_isMismatchedCloudDevice(deviceId)) {
+      if (DeviceCommandAdmission.mismatches(_registeredDeviceId, deviceId)) {
         await _rejectWrongDevice(
           requestId:
               envelope['request_id']?.toString() ??
@@ -516,7 +516,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
         );
         return;
       }
-      if (_isMismatchedCloudDevice(deviceId)) {
+      if (DeviceCommandAdmission.mismatches(_registeredDeviceId, deviceId)) {
         await _rejectWrongDevice(
           requestId:
               event.payload['request_id']?.toString() ??
@@ -604,7 +604,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
     Map<String, dynamic>? originClient,
     String? clientTag,
   }) async {
-    if (_isMismatchedCloudDevice(deviceId)) {
+    if (DeviceCommandAdmission.mismatches(_registeredDeviceId, deviceId)) {
       await _rejectWrongDevice(
         requestId: requestId,
         sessionId: sessionId,
@@ -647,7 +647,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
     Map<String, dynamic>? originClient,
     String? clientTag,
   }) async {
-    if (_isMismatchedCloudDevice(deviceId)) {
+    if (DeviceCommandAdmission.mismatches(_registeredDeviceId, deviceId)) {
       await _rejectWrongDevice(
         requestId: requestId,
         sessionId: sessionId,
@@ -705,7 +705,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
     Map<String, dynamic>? originClient,
     String? clientTag,
   }) async {
-    if (_isMismatchedCloudDevice(deviceId)) {
+    if (DeviceCommandAdmission.mismatches(_registeredDeviceId, deviceId)) {
       await _rejectWrongDevice(
         requestId: requestId,
         sessionId: sessionId,
@@ -729,14 +729,6 @@ class ServerSanadGatewayPlatform extends BasePlatform
       runtimeBridge: getIt<PlatformRuntimeBridge>(),
       onResponse: (resp) => _emitCommandReply(resp, clientTag: clientTag),
     );
-  }
-
-  bool _isMismatchedCloudDevice(String deviceId) {
-    final registered = _registeredDeviceId?.trim() ?? '';
-    final requested = deviceId.trim();
-    return registered.isNotEmpty &&
-        requested.isNotEmpty &&
-        requested != registered;
   }
 
   Future<void> _rejectWrongDevice({
@@ -907,7 +899,8 @@ class ServerSanadGatewayPlatform extends BasePlatform
   }) {
     final payload = envelope['payload'];
     final requestId =
-        envelope['request_id'] ?? (payload is Map ? payload['request_id'] : null);
+        envelope['request_id'] ??
+        (payload is Map ? payload['request_id'] : null);
     final correlated = requestId != null && requestId.toString().isNotEmpty;
     return _emitAgentEvent(
       envelope,

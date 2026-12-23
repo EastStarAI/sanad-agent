@@ -207,7 +207,7 @@ class WorkspaceFileContentReader {
   }) async {
     RandomAccessFile? handle;
     try {
-      final root = await _authorizedRoot(workspaceId, caller);
+      final root = await authorizedWorkspaceRoot(workspaceId, caller);
       final relativePath = _normalizeRelativePath(path);
       if (WorkspaceFileContentPolicy.isCredentialFile(relativePath)) {
         throw const WorkspaceFileReadException(
@@ -273,7 +273,12 @@ class WorkspaceFileContentReader {
     }
   }
 
-  Future<String> _authorizedRoot(
+  /// The canonical root of [workspaceId] for [caller], or a typed refusal.
+  ///
+  /// This is the one caller rule shared by workspace file reads and workspace
+  /// tree listings: owner authority, an admitted device, a session bound to
+  /// the requested registered workspace, and a registered trusted root.
+  Future<String> authorizedWorkspaceRoot(
     String workspaceId,
     WorkspaceFileReadCaller caller,
   ) async {
