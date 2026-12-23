@@ -93,6 +93,7 @@ void main() {
               'refreshTokenRef': refreshRef,
               'authUrl': 'https://auth.example/authorize',
               if (withTokenUrl) 'tokenUrl': 'https://auth.example/token',
+              'resourceUrl': 'https://mcp.dev.azure.com/',
               'grantedScopes': ['vso.work'],
               'resourceIndicatorsSupported': true,
               'tokenExpiry': '2027-01-01T00:00:00.000Z',
