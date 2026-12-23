@@ -256,7 +256,7 @@ class PlatformRuntimeBridge {
     required String sessionId,
   }) => _cancelPendingPermissions(sessionId: sessionId, elicitationsOnly: true);
 
-  /// Ends all live interactive waits owned by a stopped [sessionId].
+  /// Ends the stopped turn's live waits for [sessionId]; a background card stays.
   Future<void> cancelPendingPermissionRequests({
     required String sessionId,
   }) async => _cancelPendingPermissions(
@@ -273,6 +273,7 @@ class PlatformRuntimeBridge {
           (pending) =>
               pending.sessionId == sessionId &&
               !pending.cancelledByOwner &&
+              !pending.isOwnedByBackgroundTask(_backgroundDispatcher.registry) &&
               (!elicitationsOnly || pending.isElicitationRequest),
         )
         .toList(growable: false);

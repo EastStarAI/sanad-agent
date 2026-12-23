@@ -135,6 +135,7 @@ class PermissionManager {
     final toolCallId = context.toolCallId ?? 'toolcall-$requestId';
     final permissionPayload = <String, dynamic>{
       'request_id': requestId,
+      'tool_call_id': toolCallId,
       'tool_name': tool.name,
       'permission_class': permissionClass,
       'scope': defaultScope,

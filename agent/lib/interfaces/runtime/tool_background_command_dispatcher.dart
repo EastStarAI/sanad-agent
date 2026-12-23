@@ -18,6 +18,9 @@ class ToolBackgroundCommandDispatcher {
 
   final ToolBackgroundRegistry? _registry;
 
+  /// The daemon-wide registry this dispatcher was built with, if any.
+  ToolBackgroundRegistry? get registry => _registry;
+
   /// Handles [event] when it is one of the two background commands.
   ///
   /// Returns whether the event belonged here, so the bridge's canonical event

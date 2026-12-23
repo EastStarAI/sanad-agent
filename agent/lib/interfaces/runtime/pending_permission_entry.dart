@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 
 class PendingPermissionEntry {
   PendingPermissionEntry({
@@ -34,4 +35,14 @@ class PendingPermissionEntry {
       (toolName == 'system_ask_user' ||
           (payload['questions'] is List &&
               (payload['questions'] as List).isNotEmpty));
+
+  /// Whether this card belongs to a tool call that already moved to the
+  /// background. Stop leaves such a card pending; only the task's own control,
+  /// the user's answer, or its deadline ends it.
+  bool isOwnedByBackgroundTask(ToolBackgroundRegistry? registry) {
+    final toolCallId = payload['tool_call_id']?.toString();
+    if (toolCallId == null || toolCallId.isEmpty) return false;
+    final task = registry?.taskForToolCall(sessionId, toolCallId);
+    return task != null && task.isMoved;
+  }
 }
