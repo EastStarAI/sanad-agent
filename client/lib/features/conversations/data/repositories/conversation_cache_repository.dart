@@ -618,11 +618,13 @@ class ConversationCacheRepository {
     String sessionId, {
     required String stopRequestId,
     required Iterable<String> texts,
+    required Iterable<String> requestIds,
   }) => _cache.prependStopRecovery(
     deviceId,
     sessionId,
     stopRequestId: stopRequestId,
     texts: texts,
+    requestIds: requestIds,
   );
 
   Future<bool> prependStopRecoveryAndFlush(
@@ -630,12 +632,14 @@ class ConversationCacheRepository {
     String sessionId, {
     required String stopRequestId,
     required Iterable<String> texts,
+    required Iterable<String> requestIds,
   }) async {
     final changed = prependStopRecovery(
       deviceId,
       sessionId,
       stopRequestId: stopRequestId,
       texts: texts,
+      requestIds: requestIds,
     );
     if (!changed) return false;
     await _flushPersistence?.call();

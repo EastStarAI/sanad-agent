@@ -129,6 +129,7 @@ class ConversationDraftCache {
     String sessionId, {
     required String stopRequestId,
     required Iterable<String> texts,
+    required Iterable<String> requestIds,
   }) {
     final key = DeviceConversationCacheSnapshot.sessionDraftKey(deviceId, sessionId);
     final current = _sessionDrafts[key] ?? ConversationDraft.empty();
@@ -137,6 +138,10 @@ class ConversationDraftCache {
     final nextText = [recovered, current.text].where((text) => text.isNotEmpty).join('\n');
     _sessionDrafts[key] = current.copyWith(
       text: nextText,
+      // The recovered text belongs to sends Stop just cancelled, so the
+      // acceptance wait they left behind can never be answered. Clear it only
+      // when it names one of them: a newer send's wait stays untouched.
+      clearPendingRequest: requestIds.contains(current.pendingRequestId),
       appliedStopRecoveryIds: {...current.appliedStopRecoveryIds, stopRequestId},
       pendingStopRecoveryIds: {...current.pendingStopRecoveryIds}..remove(stopRequestId),
       updatedAt: DateTime.now().toUtc(),
