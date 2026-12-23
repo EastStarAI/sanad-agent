@@ -1062,7 +1062,7 @@ After readiness:
 | Schema module | Owns |
 |---|---|
 | `sessions_messages_schema.dart` | `sessions`, `messages`, their additive columns, ordering indexes, and the `last_user_message_at`/workspace-id backfill |
-| `attachments_schema.dart` | `user_attachments`, the transactional v2 rebuild (with foreign keys disabled outside the window, orphan rows preserved, and one-shot recovery of stranded `user_attachments_v1` rows without overwriting newer ones), and the message-ownership trigger |
+| `attachments_schema.dart` | `user_attachments`, the v2 rebuild, and the message-ownership trigger |
 | `scheduling_schema.dart` | `scheduled_tasks`, its additive Task 112 and Task 139 migrations, and `scheduled_task_runs` with its `(schedule_id, run_at DESC)` index |
 | `workspaces_schema.dart` | `workspaces`, plus the additively created `workspace_security_policies` table |
 | `runtime_work_schema.dart` | `suspended_checkpoints`, persisted runtime state, work items, pending steers and send-now receipts, stop-recovery outcomes, execution snapshots, route transitions, and the additive notice columns (`session_runtime_notices.wait_kind`, `session_runtime_notices.provider_message`) |
