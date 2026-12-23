@@ -65,7 +65,6 @@ class ShellExecuteTool extends SpecBackedTool {
           'description':
               'Optional subdirectory relative to workspace root. Do not use for root.',
         },
-        'timeout_ms': {'type': 'integer'},
         'description': {
           'type': 'string',
           'description':
@@ -90,7 +89,7 @@ class ShellExecuteTool extends SpecBackedTool {
       'sensitive': true,
       'permission_class': 'shell_execution',
     },
-    execution: {'target': 'local_runtime', 'timeout_ms': 60000},
+    execution: {'target': 'local_runtime'},
     serverName: 'system',
   );
 
@@ -117,9 +116,13 @@ class ShellExecuteTool extends SpecBackedTool {
 
     final workingDir = _resolveWorkingDirectory(args['cwd']?.toString() ?? '');
 
-    final int timeoutMs = args['timeout_ms'] is int
-        ? args['timeout_ms'] as int
-        : int.tryParse(args['timeout_ms']?.toString() ?? '') ?? 60000;
+    // The reserved `timeout_ms` is stripped by the shared background wrapper
+    // before this tool runs; a direct caller may still pass one explicitly,
+    // and there is no default limit.
+    final rawTimeout = args['timeout_ms'];
+    final int? timeoutMs = rawTimeout is int
+        ? rawTimeout
+        : int.tryParse(rawTimeout?.toString() ?? '');
 
     final secretNames = requestedSecretNames(args);
     var secretEnvironment = const <String, String>{};

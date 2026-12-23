@@ -174,6 +174,7 @@ class BackgroundToolTaskRepository {
       BackgroundToolTaskStatus.done,
       BackgroundToolTaskStatus.error,
       BackgroundToolTaskStatus.cancelled,
+      BackgroundToolTaskStatus.timedOut,
       BackgroundToolTaskStatus.interrupted,
     },
     BackgroundToolTaskStatus.done: {BackgroundToolTaskStatus.delivered},

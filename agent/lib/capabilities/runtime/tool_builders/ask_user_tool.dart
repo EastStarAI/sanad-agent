@@ -10,6 +10,10 @@ import '../interactive_user_input.dart';
 /// the builder receives it instead of constructing a second checkpoint path.
 BaseTool buildAskUserTool({required InteractiveUserInput userInput}) {
   return CallbackTool(
+    // A question card can outlive the turn that asked it: after
+    // background_after_ms the call continues in the background while the card
+    // waits, so the card never blocks the conversation.
+    backgroundCapable: true,
     toolSpec: const LocalToolSpec(
       name: 'system_ask_user',
       displayName: 'Ask Clarifying Questions',
@@ -50,7 +54,7 @@ BaseTool buildAskUserTool({required InteractiveUserInput userInput}) {
       category: 'system',
       workspaceRequired: false,
       approval: {'mode': 'default', 'sensitive': false},
-      execution: {'target': 'local_runtime', 'timeout_ms': 3600000},
+      execution: {'target': 'local_runtime'},
       serverName: 'system',
     ),
     onExecute: (args, {context}) async {
