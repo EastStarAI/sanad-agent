@@ -587,6 +587,40 @@ void main() {
       expect(manager.createdClients.first.callCount, 1);
     });
 
+    test('a failing listing that replaces the client under a call lets it answer',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.listError = StateError('stale listing');
+      manager.callGate = Completer<void>();
+
+      final call = manager.executeTool('mcp__test-server__hello', const {});
+      while (manager.createdClients.isEmpty ||
+          manager.createdClients.first.callCount == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      // A listing miss hits the stale pooled client and self-heals: its retry
+      // closes that client and connects a fresh one. Nothing was saved.
+      final listing = await manager.listToolSpecs();
+      expect(listing, isEmpty);
+      expect(manager.createdClients.first.isDisconnected, isTrue);
+      manager.callGate!.complete();
+
+      // The interrupted call still self-heals and answers once on a new client.
+      await expectLater(call, completion('ok:done'));
+      expect(manager.connectCallCount, 3);
+      expect(
+        manager.createdClients.where((client) => !client.isDisconnected),
+        hasLength(1),
+      );
+    });
+
     test('an inspection records its tools for a cache-only settings read', () async {
       final server = McpServerConfig(
         name: 'demo-server',

@@ -258,6 +258,7 @@ class McpRuntimeManager {
       );
     }
 
+    final fence = _toolSpecsListing.fenceFor(serverName);
     return _serializeServerExecution(serverName, () async {
       if (!_isExecutionOpen(cancellationScope)) {
         await _handleCancelledExecution(serverName, context);
@@ -318,10 +319,9 @@ class McpRuntimeManager {
           await _closeConnection(serverName);
           throw _postElicitationFailure(toolName, serverName, executionError);
         }
-        // The session was closed or replaced while the call ran (a disabled,
-        // deleted, or revoked connector): never send the call again on the
-        // old configuration.
-        if (_activeClients[serverName] != client) rethrow;
+        // Fenced since the call started (disable/delete/revoke/reconfigure):
+        // never send it again on the old configuration.
+        if (_toolSpecsListing.fenceFor(serverName) != fence) rethrow;
         // Self-healing: if the execution failed, the persistent socket might have closed.
         // Clean up the dead connection, reconnect, and try once more.
         await _closeConnection(serverName);
