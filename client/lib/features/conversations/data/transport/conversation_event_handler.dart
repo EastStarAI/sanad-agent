@@ -364,7 +364,7 @@ class ConversationEventHandler {
     final canonical = _mapper.mapLiveEvent(event);
     if (canonical != null) {
       _conversationStore.apply(canonical);
-      if (eventType == 'tool_result' || eventType == 'final_answer' || eventType == 'error') {
+      if (eventType == 'final_answer' || eventType == 'error') {
         if (eventSessionId != null) {
           _conversationStore.clearPendingSuspendedRequestForSession(
             eventSessionId,
