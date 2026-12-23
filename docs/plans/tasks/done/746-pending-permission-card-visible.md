@@ -45,6 +45,8 @@ Keep a pending tool permission request visible in the open conversation until it
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 7.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-341-permission-card] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 6.5 | 0.6 | provider limit or slowness, seat wait, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; seat wait 0.2m; unclassified 0.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 30m vs 15m wall; lines 20 vs 353; weight 2 vs -; review rounds 1
