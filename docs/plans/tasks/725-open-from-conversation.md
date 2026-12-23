@@ -1,8 +1,8 @@
 ---
 title: "725: open a file from the conversation"
 status: "in_progress"
-current_gate: "G2"
-remaining_estimate: "75%"
+current_gate: "G3"
+remaining_estimate: "50%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "724"
@@ -54,10 +54,10 @@ opens, so the tree is not the only entry point.
 - [x] **Commit:** `feat(725): expose open-file from tool rows`.
 
 ### G2 - Panel behavior
-- [ ] **Red:** a closed panel opens; an existing tab activates; a second tap does not duplicate; an outside path shows refusal; read, write and edit rows all map.
-- [ ] **Implement:** controller call + Agent path normalization.
-- [ ] **Green:** controller test.
-- [ ] **Commit:** `feat(725): open file tabs from the conversation`.
+- [x] **Red:** a closed panel opens; an existing tab activates; a second tap does not duplicate; an outside path shows refusal; read, write and edit rows all map.
+- [x] **Implement:** controller call + Agent path normalization.
+- [x] **Green:** controller test.
+- [x] **Commit:** `feat(725): open file tabs from the conversation`.
 
 ### G3 - Phone and RTL
 - [ ] **Red:** at 390x844 the sheet opens full height with the file tab active and the conversation behind it; the path is LTR inside an RTL row; the action is 48 px; back and dismiss behave.

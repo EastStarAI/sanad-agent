@@ -890,6 +890,9 @@ class _MainContent extends StatelessWidget {
         composerSessionId: composerSessionId,
         viewImageMediaLoader: mediaLoaders.viewImage,
         userAttachmentMediaLoader: mediaLoaders.attachment,
+        onOpenFile: rightPanelController == null
+            ? null
+            : (path) => rightPanelController!.open(RightPanelTab.file(path)),
         attachmentCapability: () => context.read<DeviceCapabilitiesCubit>().state.getForAgent(presentedDeviceId ?? ''),
         initialViewportAnchorEventId: viewportAnchorEventId,
         followLatestOnOpen: hasActiveWork,
