@@ -25,9 +25,9 @@ Clear stale answered or timed-out permission cards on reconnect and on older Age
 - [x] Add red test (b): Agent without `tool_permission_resolved`, `req-a` answered elsewhere or timed out, sibling `tool_result` asks Agent once (coalesced) without clearing cards itself.
 
 ### G2 — Complete pending request IDs on reconnect (a)
-- [ ] Agent emits additive `pending_permission_request_ids` in `session_history` runtime state, merging live bridge requests and durable `awaiting_permission` checkpoints.
-- [ ] Client `PendingSuspendedRequestRegistry.retainIds` and `DeviceConversationStore.hydrateSessionState` reconcile against `pending_permission_request_ids` while protecting in-flight live arrivals and never treating a legacy singleton as complete.
-- [ ] Agent and Client tests pass for (a).
+- [x] Agent emits additive `pending_permission_request_ids` in `session_history` runtime state, merging live bridge requests and durable `awaiting_permission` checkpoints.
+- [x] Client `PendingSuspendedRequestRegistry.retainIds` and `DeviceConversationStore.hydrateSessionState` reconcile against `pending_permission_request_ids` while protecting in-flight live arrivals and never treating a legacy singleton as complete.
+- [x] Agent and Client tests pass for (a).
 
 ### G3 — Coalesced refresh for older Agents (b)
 - [ ] `ConversationEventHandler` triggers one coalesced `onPendingPermissionsRefreshRequired` callback on `tool_result` when pending requests exist and no `tool_permission_resolved` has been observed; `SocketConversationClient` wires it to `loadSessionHistory(sessionId, intent: HistoryHydrationIntent.reconcileTail)`.

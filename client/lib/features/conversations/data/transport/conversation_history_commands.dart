@@ -90,6 +90,7 @@ class ConversationHistoryCommands {
       for (final event in retainedEvents) event.id: event,
     };
 
+    final pendingArrivalSeq = _conversationStore.pendingRequestArrivalSeq;
     final requestId = generateConversationRequestId();
     final result = await _gateway.request(
       command: 'get_session_history',
@@ -118,6 +119,10 @@ class ConversationHistoryCommands {
         payload,
         sessionId: sessionId,
         source: ExecutionApplySource.reconciliation,
+        preservePendingRequestIds: _conversationStore.pendingRequestIdsArrivedSince(
+          sessionId,
+          pendingArrivalSeq,
+        ),
       );
       for (final raw in messagesData.whereType<Map>()) {
         final row = Map<String, dynamic>.from(raw);

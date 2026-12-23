@@ -225,6 +225,14 @@ class PlatformRuntimeBridge {
     return null;
   }
 
+  /// All live pending permission, elicitation, secret, or clarification
+  /// request ids for [sessionId], in registration order.
+  List<String> pendingPermissionRequestIdsForSession(String sessionId) => [
+    for (final pending in _pendingPermissionRequests.values)
+      if (pending.sessionId == sessionId && !pending.cancelledByOwner)
+        pending.requestId,
+  ];
+
   /// Session ids with any live pending permission, elicitation, secret, or
   /// clarification wait in this process.
   Set<String> get pendingPermissionSessionIds => {

@@ -2237,6 +2237,51 @@ void main() {
     expect(store.currentPendingSuspendedRequest?.requestId, 'permission-1');
   });
 
+  test('loadSessionHistory reconciles stale pending ids while keeping in-flight live requests', () async {
+    store.activateSession('session-1');
+    store.setPendingSuspendedRequest(
+      DeviceSuspendedRequest.fromJson({
+        'request_id': 'req-stale',
+        'session_id': 'session-1',
+        'tool_name': 'read_file',
+      }),
+    );
+
+    final future = commands.loadSessionHistory('session-1');
+    final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
+
+    // A brand-new live request arrives while get_session_history is in flight.
+    store.setPendingSuspendedRequest(
+      DeviceSuspendedRequest.fromJson({
+        'request_id': 'req-live-inflight',
+        'session_id': 'session-1',
+        'tool_name': 'shell_execute',
+      }),
+    );
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'payload': {
+        'request_id': payload['request_id'],
+        'messages': const [],
+        'pending_permission_request_ids': ['req-still-open'],
+        'pending_permission_request': {
+          'request_id': 'req-still-open',
+          'session_id': 'session-1',
+          'tool_name': 'read_file',
+        },
+      },
+    });
+
+    await future;
+
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toSet(),
+      {'req-still-open', 'req-live-inflight'},
+    );
+  });
+
   test('loadSessionHistory restores runtime_notice and queued_messages from the daemon snapshot', () async {
     final future = commands.loadSessionHistory('session-1');
 

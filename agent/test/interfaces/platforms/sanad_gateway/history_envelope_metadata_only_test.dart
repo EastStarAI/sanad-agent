@@ -8,6 +8,7 @@ import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/models/session_history_page.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_query_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -267,6 +268,7 @@ void main() {
     expect(older['execution_snapshot'], isNull);
     expect(older['pending_steers'], isNull);
     expect(older['runtime_notice'], isNull);
+    expect(older.containsKey('pending_permission_request_ids'), isFalse);
     verify(
       sessions.getPersistedMessagePage(
         session.sessionId,
@@ -356,7 +358,67 @@ void main() {
     expect(payload['history_revision'], 0);
     expect(payload['has_more'], isFalse);
     expect(payload['page_kind'], 'tail');
+    expect(payload['pending_permission_request_ids'], isEmpty);
     verifyNever(sessions.getSession(any));
+  });
+
+  test('tail history carries complete deduplicated pending_permission_request_ids', () {
+    final now = DateTime.utc(2026, 12, 23, 3);
+    when(sessions.listSuspendedCheckpoints(status: 'awaiting_permission'))
+        .thenReturn([
+          SuspendedCheckpoint(
+            checkpointId: 'cp-1',
+            sessionId: session.sessionId,
+            requestId: 'req-b',
+            toolCallId: 'call-b',
+            toolName: 'read_file',
+            status: 'awaiting_permission',
+            toolArguments: const {},
+            permissionPayload: const {'request_id': 'req-b', 'tool_name': 'read_file'},
+            createdAt: now,
+            updatedAt: now,
+          ),
+          SuspendedCheckpoint(
+            checkpointId: 'cp-dup',
+            sessionId: session.sessionId,
+            requestId: 'req-b',
+            toolCallId: 'call-b2',
+            toolName: 'read_file',
+            status: 'awaiting_permission',
+            toolArguments: const {},
+            permissionPayload: const {'request_id': 'req-b', 'tool_name': 'read_file'},
+            createdAt: now,
+            updatedAt: now,
+          ),
+          SuspendedCheckpoint(
+            checkpointId: 'cp-other',
+            sessionId: 'other-session',
+            requestId: 'req-other',
+            toolCallId: 'call-other',
+            toolName: 'read_file',
+            status: 'awaiting_permission',
+            toolArguments: const {},
+            permissionPayload: const {'request_id': 'req-other', 'tool_name': 'read_file'},
+            createdAt: now,
+            updatedAt: now,
+          ),
+          SuspendedCheckpoint(
+            checkpointId: 'cp-c',
+            sessionId: session.sessionId,
+            requestId: 'req-c',
+            toolCallId: 'call-c',
+            toolName: 'shell_execute',
+            status: 'awaiting_permission',
+            toolArguments: const {},
+            permissionPayload: const {'request_id': 'req-c', 'tool_name': 'shell_execute'},
+            createdAt: now,
+            updatedAt: now,
+          ),
+        ]);
+
+    final payload = history(session.sessionId);
+    expect(payload['pending_permission_request_ids'], ['req-b', 'req-c']);
+    expect((payload['pending_permission_request'] as Map)['request_id'], 'req-b');
   });
 }
 
