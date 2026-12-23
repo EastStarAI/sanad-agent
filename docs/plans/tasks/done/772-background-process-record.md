@@ -1,7 +1,7 @@
 ---
 title: "772: background process fingerprint and honest restart"
 status: "completed"
-current_gate: "G9"
+current_gate: "G10"
 remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
@@ -130,11 +130,9 @@ answers once with one true outcome.
 - [x] A command whose process starts after `move()` (or after a restored
   background approval) writes its fingerprint to `background_tool_tasks`
   immediately; before that the column is `NULL`.
-- [x] A restart terminates a live fingerprinted tree (re-checking identity
-  right before KILL, treating failed probes as unknown, and claiming
-  termination only after a successful signal and confirmed exit) and never
-  claims termination for an already-exited, unconfirmed, or fingerprint-less
-  task.
+- [x] A restart terminates a live fingerprinted tree (refusing a reused PID by
+  comparing the recorded start identity before TERM) and never claims
+  termination for an already-exited, unconfirmed, or fingerprint-less task.
 - [x] A waiting permission, question or secret card stays preserved across
   restart and answers once with its true outcome (including no
   `permission_denied` on a skipped secret), and a crash after `decision_ready`
@@ -156,13 +154,18 @@ answers once with one true outcome.
   execution in `SuspendedResumeService`.
 - [x] **Green:** focused test passed; committed (`e263a320`).
 
-### G6 - Safe process-tree termination (Finding 2)
+### G6 - Safe process-tree termination (Finding 2) - repaired in G10
 - [x] **Red:** identity change between TERM and KILL refuses KILL, failed
   probe is `unknown` (not `absent`), failed kill result or unconfirmed exit is
   not claimed as terminated.
 - [x] **Implement:** tri-state probe, re-check identity right before KILL, and
   checked signal results in `ProcessTreeController` / `ProcessTreeHandle`.
 - [x] **Green:** focused tests passed; committed (`6a901576`).
+- [x] **Repair (G10):** the owner rejected this hardening because it weakened
+  the ordinary foreground Stop (a transient group-probe failure could give up
+  before signalling) and asked for main's process stop tool back. The controller
+  and its test now match `plan/252-background-tools` again; card 413 and
+  decision 417 carry the owner's decision.
 
 ### G7 - Crash after `decision_ready` before execution (Finding 3)
 - [x] **Red:** crash after `decision_ready` claim reclaims the saved decision
@@ -189,6 +192,34 @@ answers once with one true outcome.
 - [x] Analyzer (0 issues), `agent/test/guards` (43 passed, 11998ms), focused
   tests (51 + 10 passed, 3 Linux-only skipped, 7711ms + 1958ms), and root
   landing scripts pass.
+
+### G10 - Round 3 named repair: restore main's process stop tool
+- [x] Restore `agent/lib/capabilities/tools/system/process_tree_controller.dart`
+  and `agent/test/capabilities/process_tree_controller_test.dart` to their
+  `plan/252-background-tools` content (card 413, decision 417).
+- [x] Keep round 1 claimed-task ownership (`e263a320`), the saved decision taken
+  once (`7d924a49`), the bounded fingerprint write (`317034f0`), and the file
+  moves (`c358c2d9`). No kept code referenced the removed probe or signal types,
+  so nothing needed adapting.
+- [x] Restart entry stays honest: `already_exited_after_restart` reads "had
+  already exited"; `restart_cleanup_unverified` and `kill_unverified` stay
+  unconfirmed, never claimed as terminated.
+- [x] Merge the latest `plan/252-background-tools` (already up to date at
+  `72131c3a5`, 0 commits behind).
+- [x] Analyzer, guards, the focused tests of rounds 1 and 2, the process tree
+  tests, and the root landing checks pass.
+- [x] Commit: `fix(772): restore main process stop tool`.
+
+## Known limits
+
+Out of scope for this task and moved to a separate card:
+
+- A crash between process start and the fingerprint write leaves the durable
+  record without a fingerprint, so a restart cannot terminate that tree.
+- The recorded start identity is checked before the signal, so process id
+  reuse between the identity check and the signal is not detected.
+- A permanently failing fingerprint write leaves the record without a
+  fingerprint; the live task keeps running and writes stop after 3 attempts.
 
 ## Definition of Done
 

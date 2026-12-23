@@ -8,16 +8,6 @@ import '../tool_execution_outcome.dart';
 
 typedef ProcessIdentityReader = String? Function(int pid);
 
-/// Tri-state result of probing whether a process or process group still exists.
-enum ProcessProbeState { alive, absent, unknown }
-
-typedef ProcessIdentityProbe =
-    ({ProcessProbeState state, String? identity}) Function(int pid);
-typedef ProcessContainmentProbe =
-    Future<ProcessProbeState> Function(ProcessFingerprint fingerprint);
-typedef ProcessSignalSender =
-    Future<bool> Function(ProcessFingerprint fingerprint, {required bool force});
-
 /// Identity captured at spawn for safe late cleanup.
 class ProcessFingerprint {
   final int pid;
@@ -107,8 +97,7 @@ class ProcessTreeHandle {
     Duration gracePeriod = const Duration(milliseconds: 500),
   }) async {
     _processExited = true;
-    final state = await _probeContainment();
-    if (state != ProcessProbeState.absent) {
+    if (await _isContainmentAlive()) {
       return terminate(gracePeriod: gracePeriod);
     }
     release();
@@ -135,8 +124,8 @@ class ProcessTreeHandle {
   }
 
   Future<ToolProcessCleanupReport> _terminate(Duration gracePeriod) async {
-    final initialState = await _probeContainment();
-    if (initialState == ProcessProbeState.absent) {
+    final containmentAlive = await _isContainmentAlive();
+    if (!containmentAlive) {
       release();
       return ToolProcessCleanupReport(
         outcome: ToolProcessCleanupOutcome.exited,
@@ -144,68 +133,35 @@ class ProcessTreeHandle {
         diagnostics: 'already_exited',
       );
     }
-    if (initialState == ProcessProbeState.unknown) {
+    if (!_processExited && !_verifyFingerprint()) {
       return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.failed,
+        outcome: ToolProcessCleanupOutcome.ownershipLost,
         pid: fingerprint.pid,
-        diagnostics: 'probe_unknown',
+        diagnostics: 'fingerprint_mismatch',
       );
-    }
-    if (!_processExited) {
-      final preTerm = _verifyOwner('');
-      if (preTerm != null) return preTerm;
     }
 
     try {
-      final termSent = await _signal(force: false);
-      final afterTerm = await _waitForTreeExit(gracePeriod);
-      if (afterTerm == ProcessProbeState.absent) {
-        if (!termSent) {
-          return ToolProcessCleanupReport(
-            outcome: ToolProcessCleanupOutcome.failed,
-            pid: fingerprint.pid,
-            diagnostics: 'term_signal_failed',
-          );
-        }
+      await _signalTerm();
+      if (await _waitForTreeExit(gracePeriod)) {
         release();
         return ToolProcessCleanupReport(
           outcome: ToolProcessCleanupOutcome.exited,
           pid: fingerprint.pid,
         );
       }
-      if (afterTerm == ProcessProbeState.unknown) {
-        return ToolProcessCleanupReport(
-          outcome: ToolProcessCleanupOutcome.failed,
-          pid: fingerprint.pid,
-          diagnostics: 'probe_unknown_after_term',
-        );
-      }
 
-      // Re-verify identity right before KILL so a PID reused during the grace
-      // window is never signalled.
-      if (!_processExited) {
-        final preKill = _verifyOwner('_before_kill');
-        if (preKill != null) return preKill;
-      }
-
-      final killSent = await _signal(force: true);
-      final afterKill = await _waitForTreeExit(const Duration(seconds: 2));
-      if (afterKill == ProcessProbeState.absent && killSent) {
-        release();
-        return ToolProcessCleanupReport(
-          outcome: ToolProcessCleanupOutcome.escalated,
-          pid: fingerprint.pid,
-        );
-      }
-      final diagnostics = afterKill == ProcessProbeState.unknown
-          ? 'probe_unknown_after_kill'
-          : !killSent
-          ? 'kill_signal_failed'
-          : 'kill_unverified';
+      await _signalKill();
+      final exitedAfterKill = await _waitForTreeExit(
+        const Duration(seconds: 2),
+      );
+      if (exitedAfterKill) release();
       return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.failed,
+        outcome: exitedAfterKill
+            ? ToolProcessCleanupOutcome.escalated
+            : ToolProcessCleanupOutcome.failed,
         pid: fingerprint.pid,
-        diagnostics: diagnostics,
+        diagnostics: exitedAfterKill ? null : 'kill_unverified',
       );
     } catch (error) {
       return ToolProcessCleanupReport(
@@ -216,77 +172,78 @@ class ProcessTreeHandle {
     }
   }
 
-  ToolProcessCleanupReport? _verifyOwner(String suffix) {
-    if (_process.pid != fingerprint.pid) {
-      return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.ownershipLost,
-        pid: fingerprint.pid,
-        diagnostics: 'fingerprint_mismatch$suffix',
-      );
-    }
-    final identity = _identityReader(fingerprint.pid);
-    if (identity == null) {
-      return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.failed,
-        pid: fingerprint.pid,
-        diagnostics: 'probe_unknown$suffix',
-      );
-    }
-    if (identity != fingerprint.startIdentity) {
-      return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.ownershipLost,
-        pid: fingerprint.pid,
-        diagnostics: 'fingerprint_mismatch$suffix',
-      );
-    }
-    return null;
-  }
+  bool _verifyFingerprint() =>
+      _process.pid == fingerprint.pid &&
+      _identityReader(fingerprint.pid) == fingerprint.startIdentity;
 
-  Future<ProcessProbeState> _probeContainment() async {
+  Future<bool> _isContainmentAlive() async {
     if (Platform.isWindows) {
       final job = _windowsJob;
-      if (job != null) {
-        return job.hasActiveProcesses()
-            ? ProcessProbeState.alive
-            : ProcessProbeState.absent;
-      }
-      return _processExited
-          ? ProcessProbeState.absent
-          : ProcessProbeState.alive;
+      return job?.hasActiveProcesses() ?? !_processExited;
     }
     final pgid = fingerprint.processGroupId;
     if (fingerprint.usesProcessGroup && pgid != null) {
-      return ProcessTreeController._probeProcessGroup(pgid);
+      final result = await Process.run('ps', ['-eo', 'pgid=,stat=']);
+      if (result.exitCode != 0) return !_processExited;
+      for (final line in result.stdout.toString().split('\n')) {
+        final match = RegExp(r'^\s*(\d+)\s+(\S+)').firstMatch(line);
+        if (match == null || int.tryParse(match.group(1)!) != pgid) continue;
+        if (!match.group(2)!.startsWith('Z')) return true;
+      }
+      return false;
     }
-    return _processExited ? ProcessProbeState.absent : ProcessProbeState.alive;
+    return !_processExited;
   }
 
-  Future<bool> _signal({required bool force}) async {
+  Future<void> _signalTerm() async {
     if (Platform.isWindows) {
-      if (force) {
-        final job = _windowsJob;
-        if (job != null && job.isOpen) {
-          job.close();
-          return true;
-        }
-      }
-      return ProcessTreeController._sendSignal(fingerprint, force: force);
+      // Windows has no cascading SIGTERM. Give taskkill's non-force path the
+      // grace window while the Job Object remains the hard boundary.
+      await Process.run('taskkill', ['/PID', '${fingerprint.pid}', '/T']);
+      return;
     }
     if (fingerprint.usesProcessGroup && fingerprint.processGroupId != null) {
-      return ProcessTreeController._sendSignal(fingerprint, force: force);
+      await Process.run('sh', [
+        '-c',
+        'kill -TERM -${fingerprint.processGroupId} 2>/dev/null || true',
+      ]);
+      return;
     }
-    return _process.kill(force ? ProcessSignal.sigkill : ProcessSignal.sigterm);
+    _process.kill(ProcessSignal.sigterm);
   }
 
-  Future<ProcessProbeState> _waitForTreeExit(Duration timeout) async {
+  Future<void> _signalKill() async {
+    if (Platform.isWindows) {
+      final job = _windowsJob;
+      if (job != null && job.isOpen) {
+        job.close();
+      } else {
+        await Process.run('taskkill', [
+          '/PID',
+          '${fingerprint.pid}',
+          '/T',
+          '/F',
+        ]);
+      }
+      return;
+    }
+    if (fingerprint.usesProcessGroup && fingerprint.processGroupId != null) {
+      await Process.run('sh', [
+        '-c',
+        'kill -KILL -${fingerprint.processGroupId} 2>/dev/null || true',
+      ]);
+      return;
+    }
+    _process.kill(ProcessSignal.sigkill);
+  }
+
+  Future<bool> _waitForTreeExit(Duration timeout) async {
     final deadline = DateTime.now().add(timeout);
-    ProcessProbeState state;
     do {
-      state = await _probeContainment();
-      if (state != ProcessProbeState.alive) return state;
+      if (!await _isContainmentAlive()) return true;
       await Future<void>.delayed(const Duration(milliseconds: 25));
     } while (DateTime.now().isBefore(deadline));
-    return _probeContainment();
+    return !await _isContainmentAlive();
   }
 }
 
@@ -327,101 +284,44 @@ class ProcessTreeController {
   }
 
   /// Reclaims a persisted shell containment after the daemon that spawned it
-  /// disappeared. The start identity is verified before TERM and again right
-  /// before KILL to prevent signalling a reused PID or PGID.
+  /// disappeared. The start identity prevents signalling a reused PID.
   static Future<ToolProcessCleanupReport> terminatePersisted(
     ProcessFingerprint fingerprint, {
     Duration gracePeriod = const Duration(milliseconds: 500),
-    ProcessIdentityProbe? identityProbe,
-    ProcessContainmentProbe? containmentProbe,
-    ProcessSignalSender? signalSender,
   }) async {
-    final probeIdentity = identityProbe ?? _probeProcessIdentity;
-    final probeContainment =
-        containmentProbe ??
-        (ProcessFingerprint fp) => _probePersistedContainment(fp, probeIdentity);
-    final sendSignal = signalSender ?? _sendSignal;
-
-    final initial = await probeContainment(fingerprint);
-    if (initial == ProcessProbeState.absent) {
+    if (!await _persistedContainmentAlive(fingerprint)) {
       return ToolProcessCleanupReport(
         outcome: ToolProcessCleanupOutcome.exited,
         pid: fingerprint.pid,
         diagnostics: 'already_exited_after_restart',
       );
     }
-    if (initial == ProcessProbeState.unknown) {
+    if (_readProcessIdentity(fingerprint.pid) != fingerprint.startIdentity) {
       return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.failed,
+        outcome: ToolProcessCleanupOutcome.ownershipLost,
         pid: fingerprint.pid,
-        diagnostics: 'probe_unknown_after_restart',
+        diagnostics: 'fingerprint_mismatch_after_restart',
       );
     }
-    final preTerm = _verifyPersistedOwner(
-      fingerprint,
-      probeIdentity,
-      suffix: '_after_restart',
-    );
-    if (preTerm != null) return preTerm;
-
     try {
-      final termSent = await sendSignal(fingerprint, force: false);
-      final afterTerm = await _waitForPersistedExit(
-        fingerprint,
-        gracePeriod,
-        probeContainment,
-      );
-      if (afterTerm == ProcessProbeState.absent) {
-        if (!termSent) {
-          return ToolProcessCleanupReport(
-            outcome: ToolProcessCleanupOutcome.failed,
-            pid: fingerprint.pid,
-            diagnostics: 'term_signal_failed',
-          );
-        }
+      await _signalPersisted(fingerprint, force: false);
+      if (await _waitForPersistedExit(fingerprint, gracePeriod)) {
         return ToolProcessCleanupReport(
           outcome: ToolProcessCleanupOutcome.exited,
           pid: fingerprint.pid,
         );
       }
-      if (afterTerm == ProcessProbeState.unknown) {
-        return ToolProcessCleanupReport(
-          outcome: ToolProcessCleanupOutcome.failed,
-          pid: fingerprint.pid,
-          diagnostics: 'probe_unknown_after_term',
-        );
-      }
-
-      // Re-verify recorded identity right before KILL so a PID reused during
-      // the grace window is never signalled.
-      final preKill = _verifyPersistedOwner(
-        fingerprint,
-        probeIdentity,
-        suffix: '_before_kill',
-      );
-      if (preKill != null) return preKill;
-
-      final killSent = await sendSignal(fingerprint, force: true);
-      final afterKill = await _waitForPersistedExit(
+      await _signalPersisted(fingerprint, force: true);
+      final exited = await _waitForPersistedExit(
         fingerprint,
         const Duration(seconds: 2),
-        probeContainment,
       );
-      if (afterKill == ProcessProbeState.absent && killSent) {
-        return ToolProcessCleanupReport(
-          outcome: ToolProcessCleanupOutcome.escalated,
-          pid: fingerprint.pid,
-        );
-      }
-      final diagnostics = afterKill == ProcessProbeState.unknown
-          ? 'probe_unknown_after_kill'
-          : !killSent
-          ? 'kill_signal_failed'
-          : 'restart_cleanup_unverified';
       return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.failed,
+        outcome: exited
+            ? ToolProcessCleanupOutcome.escalated
+            : ToolProcessCleanupOutcome.failed,
         pid: fingerprint.pid,
-        diagnostics: diagnostics,
+        diagnostics: exited ? null : 'restart_cleanup_unverified',
       );
     } catch (error) {
       return ToolProcessCleanupReport(
@@ -432,166 +332,85 @@ class ProcessTreeController {
     }
   }
 
-  static ToolProcessCleanupReport? _verifyPersistedOwner(
-    ProcessFingerprint fingerprint,
-    ProcessIdentityProbe probeIdentity, {
-    required String suffix,
-  }) {
-    final probe = probeIdentity(fingerprint.pid);
-    if (probe.state == ProcessProbeState.unknown) {
-      return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.failed,
-        pid: fingerprint.pid,
-        diagnostics: 'probe_unknown$suffix',
-      );
-    }
-    if (probe.state == ProcessProbeState.absent) {
-      return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.ownershipLost,
-        pid: fingerprint.pid,
-        diagnostics: 'fingerprint_unverifiable$suffix',
-      );
-    }
-    if (probe.identity != fingerprint.startIdentity) {
-      return ToolProcessCleanupReport(
-        outcome: ToolProcessCleanupOutcome.ownershipLost,
-        pid: fingerprint.pid,
-        diagnostics: 'fingerprint_mismatch$suffix',
-      );
-    }
-    return null;
-  }
-
-  static Future<bool> _sendSignal(
+  static Future<void> _signalPersisted(
     ProcessFingerprint fingerprint, {
     required bool force,
   }) async {
     if (Platform.isWindows) {
-      final result = await Process.run('taskkill', [
+      await Process.run('taskkill', [
         '/PID',
         '${fingerprint.pid}',
         '/T',
         if (force) '/F',
       ]);
-      return result.exitCode == 0;
+      return;
     }
     final signal = force ? ProcessSignal.sigkill : ProcessSignal.sigterm;
     final target = fingerprint.usesProcessGroup
         ? -(fingerprint.processGroupId ?? fingerprint.pid)
         : fingerprint.pid;
-    return Process.killPid(target, signal);
+    Process.killPid(target, signal);
   }
 
-  static Future<ProcessProbeState> _waitForPersistedExit(
+  static Future<bool> _waitForPersistedExit(
     ProcessFingerprint fingerprint,
     Duration timeout,
-    ProcessContainmentProbe probeContainment,
   ) async {
     final deadline = DateTime.now().add(timeout);
-    ProcessProbeState state;
     do {
-      state = await probeContainment(fingerprint);
-      if (state != ProcessProbeState.alive) return state;
+      if (!await _persistedContainmentAlive(fingerprint)) return true;
       await Future<void>.delayed(const Duration(milliseconds: 25));
     } while (DateTime.now().isBefore(deadline));
-    return probeContainment(fingerprint);
+    return !await _persistedContainmentAlive(fingerprint);
   }
 
-  static Future<ProcessProbeState> _probePersistedContainment(
+  static Future<bool> _persistedContainmentAlive(
     ProcessFingerprint fingerprint,
-    ProcessIdentityProbe probeIdentity,
   ) async {
     if (Platform.isWindows || !fingerprint.usesProcessGroup) {
-      return probeIdentity(fingerprint.pid).state;
+      return _readProcessIdentity(fingerprint.pid) != null;
     }
     final pgid = fingerprint.processGroupId;
-    if (pgid == null) return ProcessProbeState.unknown;
-    return _probeProcessGroup(pgid);
-  }
-
-  static Future<ProcessProbeState> _probeProcessGroup(int pgid) async {
-    try {
-      final result = await Process.run('ps', ['-eo', 'pgid=,stat=']);
-      if (result.exitCode != 0) return ProcessProbeState.unknown;
-      for (final line in result.stdout.toString().split('\n')) {
-        final match = RegExp(r'^\s*(\d+)\s+(\S+)').firstMatch(line);
-        if (match == null || int.tryParse(match.group(1)!) != pgid) continue;
-        if (!match.group(2)!.startsWith('Z')) return ProcessProbeState.alive;
-      }
-      return ProcessProbeState.absent;
-    } catch (_) {
-      return ProcessProbeState.unknown;
+    if (pgid == null) return false;
+    final result = await Process.run('ps', ['-eo', 'pgid=,stat=']);
+    if (result.exitCode != 0) return false;
+    for (final line in result.stdout.toString().split('\n')) {
+      final match = RegExp(r'^\s*(\d+)\s+(\S+)').firstMatch(line);
+      if (match == null || int.tryParse(match.group(1)!) != pgid) continue;
+      if (!match.group(2)!.startsWith('Z')) return true;
     }
+    return false;
   }
 
-  static String? _readProcessIdentity(int pid) =>
-      _probeProcessIdentity(pid).identity;
-
-  static ({ProcessProbeState state, String? identity}) _probeProcessIdentity(
-    int pid,
-  ) {
+  static String? _readProcessIdentity(int pid) {
     if (Platform.isLinux) {
       try {
         final stat = File('/proc/$pid/stat').readAsStringSync();
         final fields = stat.substring(stat.lastIndexOf(')') + 2).split(' ');
         // The suffix starts at proc field 3; starttime is field 22.
-        if (fields.length <= 19 || fields[19].isEmpty) {
-          return (state: ProcessProbeState.unknown, identity: null);
-        }
-        return (state: ProcessProbeState.alive, identity: fields[19]);
-      } on PathNotFoundException {
-        return (state: ProcessProbeState.absent, identity: null);
-      } on FileSystemException catch (error) {
-        return error.osError?.errorCode == 2
-            ? (state: ProcessProbeState.absent, identity: null)
-            : (state: ProcessProbeState.unknown, identity: null);
+        return fields.length > 19 ? fields[19] : null;
       } catch (_) {
-        return (state: ProcessProbeState.unknown, identity: null);
+        return null;
       }
     }
     if (Platform.isMacOS) {
-      try {
-        final result = Process.runSync('ps', ['-o', 'lstart=', '-p', '$pid']);
-        if (result.exitCode != 0) {
-          final stderr = result.stderr.toString().trim();
-          // `ps -p` exits 1 with no stderr when the pid does not exist.
-          return result.exitCode == 1 && stderr.isEmpty
-              ? (state: ProcessProbeState.absent, identity: null)
-              : (state: ProcessProbeState.unknown, identity: null);
-        }
-        final value = result.stdout.toString().trim();
-        return value.isEmpty
-            ? (state: ProcessProbeState.absent, identity: null)
-            : (state: ProcessProbeState.alive, identity: value);
-      } catch (_) {
-        return (state: ProcessProbeState.unknown, identity: null);
-      }
+      final result = Process.runSync('ps', ['-o', 'lstart=', '-p', '$pid']);
+      if (result.exitCode != 0) return null;
+      final value = result.stdout.toString().trim();
+      return value.isEmpty ? null : value;
     }
     if (Platform.isWindows) {
-      try {
-        final result = Process.runSync('powershell.exe', [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          '(Get-Process -Id $pid).StartTime.ToUniversalTime().Ticks',
-        ]);
-        if (result.exitCode != 0) {
-          final stderr = result.stderr.toString();
-          return stderr.contains(
-                'Cannot find a process with the process identifier',
-              )
-              ? (state: ProcessProbeState.absent, identity: null)
-              : (state: ProcessProbeState.unknown, identity: null);
-        }
-        final value = result.stdout.toString().trim();
-        return value.isEmpty
-            ? (state: ProcessProbeState.unknown, identity: null)
-            : (state: ProcessProbeState.alive, identity: value);
-      } catch (_) {
-        return (state: ProcessProbeState.unknown, identity: null);
-      }
+      final result = Process.runSync('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '(Get-Process -Id $pid).StartTime.ToUniversalTime().Ticks',
+      ]);
+      if (result.exitCode != 0) return null;
+      final value = result.stdout.toString().trim();
+      return value.isEmpty ? null : value;
     }
-    return (state: ProcessProbeState.unknown, identity: null);
+    return '$pid';
   }
 }
 

@@ -51,13 +51,12 @@ The registry is empty after a restart; the durable records are the only truth.
      shell - and its record is removed rather than delivered twice;
    - every other unfinished record is marked `interrupted`; a still-running
      command is first terminated from its stored fingerprint through
-     `ProcessTreeController.terminatePersisted`, which verifies the recorded
-     identity before TERM and again right before KILL, treats failed probes as
-     `unknown` (never `absent`), and claims termination only after a
-     successful signal and confirmed `absent` exit.
+     `ProcessTreeController.terminatePersisted`, which compares the recorded
+     start identity with the live process before TERM and refuses a reused PID.
      The entry reports an already-exited tree (`already_exited_after_restart`),
-     an unconfirmed cleanup, or a missing fingerprint honestly rather than
-     claiming a termination that did not happen.
+     an unconfirmed cleanup (`restart_cleanup_unverified`), or a missing
+     fingerprint honestly rather than claiming a termination that did not
+     happen.
 2. After the gateway starts it hands the settled records to the delivery
    owner. A record that is already terminal but undelivered is retried under
    the same deterministic message id, so a crash between the append and the
@@ -69,6 +68,12 @@ The registry is empty after a restart; the durable records are the only truth.
 Nothing is adopted or reattached: no PID is revived, no command is re-run from
 a record, and no process is signalled without the fingerprint's start
 identity.
+
+Known limits, owned by a separate card and not fixed here: a crash between
+process start and the fingerprint write leaves the record without a
+fingerprint; the start identity is checked once before signalling, so process
+id reuse between that check and the signal is not detected; a fingerprint write
+that keeps failing leaves the record without a fingerprint.
 
 ## Answering a preserved card
 
