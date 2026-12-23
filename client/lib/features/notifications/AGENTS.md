@@ -85,7 +85,15 @@ This contract applies to `client/lib/features/notifications/`.
   one serial lane so acknowledgement order equals tap order; the pending
   snapshot reserves that lane first, so a live tap arriving while it is read is
   handled after the drained taps, and each tap keeps the account generation,
-  origin device, and request id it arrived with.
+  origin device, and request id it arrived with. Android launcher
+  intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
+  is present (keeping local-only intents unchanged), pass only `sanad_envelope`
+  with `action_id = "open"` (ignored when Firebase is unconfigured), and hold
+  unhandled taps in a bounded in-process FIFO until the active engine
+  acknowledges each `tap_id` after handling. iOS holds one bounded FIFO in
+  `SanadPushCore`: sink, drain, and acknowledgement belong to the active engine
+  binding, and a superseded engine's calls are ignored. Legacy local, desktop,
+  and web paths keep `NotificationSessionOpener` unchanged.
 - A withdrawal is silent and native-first: the relay sends identity only
   (`sanad_instruction`, `session_id`, `kind`, `event_id`, `request_id`), and the
   bridge removes the delivered notification by ask identity without an engine
@@ -95,24 +103,14 @@ This contract applies to `client/lib/features/notifications/`.
   removed, a withdrawal naming no request id cancels nothing, and a withdrawal
   that arrives first or twice is harmless. Locally presented Android asks carry
   the same tag, so they are removed too, including while the app is closed; a
-  force-stopped app reconciles on its next open.
-- On open and resume, `MobilePushService.withdrawAnsweredDelivered` lists the
-  delivered notifications through the same channel and removes the ask ones
-  whose request is no longer pending once that session's pending state is
-  authoritatively loaded (`ConversationRepository.currentAttentionStates`
-  through `DeviceCubit`'s active device). A session that is only listed, or
-  whose snapshot is waiting or blocked, is kept; the pass reruns when pending
-  state arrives. A copy naming another request than the pending one is
-  answered, and the pass removes nothing
-  without authoritative bootstrap state. Result kinds are never withdrawn. Android launcher
-  intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
-  is present (keeping local-only intents unchanged), pass only `sanad_envelope`
-  with `action_id = "open"` (ignored when Firebase is unconfigured), and hold
-  unhandled taps in a bounded in-process FIFO until the active engine
-  acknowledges each `tap_id` after handling. iOS holds one bounded FIFO in
-  `SanadPushCore`: sink, drain, and acknowledgement belong to the active engine
-  binding, and a superseded engine's calls are ignored. Legacy local, desktop,
-  and web paths keep `NotificationSessionOpener` unchanged.
+  force-stopped app receives nothing until its next open, when opening the
+  ask's conversation removes it.
+- When a conversation becomes visible (opened from the list or a tap, or
+  already open on resume), `MobilePushService.removeDeliveredAsksForVisibleConversation`
+  removes that conversation's delivered ask notifications through
+  `deliveredAsks`/`removeDeliveredAsks`. It compares no pending state: the open
+  conversation shows the ask card itself. Another conversation's ask, and result
+  kinds, stay.
 
 ## Presentation and Platform
 - `NotificationPlatformAdapter` is the only platform boundary. The native

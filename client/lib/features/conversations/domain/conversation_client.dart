@@ -49,10 +49,6 @@ abstract class ConversationClient {
   Map<String, SessionAttentionState> get currentAttentionStates => const {};
   Map<String, SessionRouteSnapshot> get currentRouteSnapshots => const {};
 
-  /// Forgets that loaded pending lists are current; a resume or disconnect
-  /// makes every list read before it unable to prove an ask was answered.
-  void invalidatePendingSnapshots() {}
-
   bool isSessionProcessing(String? sessionId);
   void activateSession(String sessionId);
   void beginNewSession();

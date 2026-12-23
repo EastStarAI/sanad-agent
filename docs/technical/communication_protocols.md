@@ -1840,11 +1840,11 @@ transport for a device it cannot reach.
   (`session_id:kind@request_id`), shared by a pushed and a locally presented
   ask; a withdrawal naming no request id cancels nothing rather than the shared
   prefix.
-- On open and on resume, also remove delivered ask notifications whose ask is
-  already answered, but only when that session's pending state is
-  authoritatively loaded; an ask whose session is unknown, or whose snapshot is
-  waiting or blocked, is left in place, and the pass reruns when pending state
-  arrives.
+- When a conversation becomes visible (opened from the list or a tap, or already
+  open on resume), the Client removes that conversation's delivered ask
+  notifications through the existing delivered-ask channel. It compares no
+  pending state, because the open conversation shows the ask card itself;
+  another conversation's ask, and result notifications, stay.
 - Raise the OS notification locally on desktop. Desktop never uses a push
   provider: both the local and the cloud route deliver the event to a running
   Client, which raises the notification itself.

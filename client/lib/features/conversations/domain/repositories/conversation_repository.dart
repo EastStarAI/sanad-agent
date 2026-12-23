@@ -125,10 +125,6 @@ abstract class ConversationRepository {
   ) => const {};
   Map<String, SessionRouteSnapshot> currentRouteSnapshots(DeviceConfig agent) => const {};
 
-  /// Forgets that loaded pending lists are current; a resume or disconnect
-  /// makes every list read before it unable to prove an ask was answered.
-  void invalidatePendingSnapshots(DeviceConfig agent) {}
-
   void activateSession(DeviceConfig agent, String sessionId);
   void beginNewSession(DeviceConfig agent);
   Future<Session> createSession(

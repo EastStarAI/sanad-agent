@@ -3134,9 +3134,6 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Map<String, SessionAttentionState> get currentAttentionStates => _currentAttentionStates;
 
   @override
-  void invalidatePendingSnapshots() {}
-
-  @override
   Map<String, SessionRouteSnapshot> get currentRouteSnapshots => const {};
 
   void emitAttention(Map<String, SessionAttentionState> attention) {

@@ -266,9 +266,6 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     DeviceConfig agent,
   ) => Map.unmodifiable(_attentionByAgentId[agent.id] ?? const {});
 
-  @override
-  void invalidatePendingSnapshots(DeviceConfig agent) {}
-
   void setAttentionStates(
     DeviceConfig agent,
     Map<String, SessionAttentionState> attention,

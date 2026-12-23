@@ -10,24 +10,10 @@ class PendingSuspendedRequestRegistry {
   final Map<String, Map<String, int>> _arrivalSeqBySession = {};
   final Map<String, Map<String, int>> _clearSeqBySession = {};
   final Map<String, int> _clearAllSeqBySession = {};
-  final Set<String> _snapshotSessions = {};
   int _seq = 0;
 
   Iterable<String> get sessionIds => _bySession.keys;
   int get mutationSeq => _seq;
-
-  /// Whether a complete pending snapshot has been reconciled for [sessionId].
-  ///
-  /// An empty pending list is only proof that nothing is pending after such a
-  /// snapshot; a session merely present in the session list is not.
-  bool hasAuthoritativeSnapshot(String sessionId) => _snapshotSessions.contains(sessionId);
-
-  /// Forgets every complete pending snapshot.
-  ///
-  /// Called after a resume or a disconnect: a list read before that boundary
-  /// may predate an ask raised meanwhile, so it is no proof of what is pending
-  /// now. The next reconciled snapshot restores authority.
-  void invalidateSnapshots() => _snapshotSessions.clear();
 
   /// Request ids recorded live in [sessionId] after [seq] that are still open.
   Set<String> idsArrivedSince(String sessionId, int seq) {
@@ -97,7 +83,6 @@ class PendingSuspendedRequestRegistry {
   }) {
     var changed = false;
     final preserved = sinceSeq == null ? const <String>{} : idsArrivedSince(sessionId, sinceSeq);
-    if (completeIds != null || hasSingletonField) _snapshotSessions.add(sessionId);
     if (completeIds != null) {
       if (retainIds(sessionId, <String>{...completeIds, ...preserved})) changed = true;
     }
@@ -150,12 +135,11 @@ class PendingSuspendedRequestRegistry {
     if (byId == null || byId.isEmpty) return const [];
     final items = byId.values.toList(growable: false);
     if (items.length < 2) return List.unmodifiable(items);
-    final order = [for (var i = 0; i < items.length; i++) i]
-      ..sort((ai, bi) {
-        final a = items[ai].createdAt, b = items[bi].createdAt;
-        if (a != null && b != null) return a.compareTo(b) != 0 ? a.compareTo(b) : ai.compareTo(bi);
-        return a != null ? -1 : (b != null ? 1 : ai.compareTo(bi));
-      });
+    final order = [for (var i = 0; i < items.length; i++) i]..sort((ai, bi) {
+      final a = items[ai].createdAt, b = items[bi].createdAt;
+      if (a != null && b != null) return a.compareTo(b) != 0 ? a.compareTo(b) : ai.compareTo(bi);
+      return a != null ? -1 : (b != null ? 1 : ai.compareTo(bi));
+    });
     return List.unmodifiable([for (final i in order) items[i]]);
   }
 

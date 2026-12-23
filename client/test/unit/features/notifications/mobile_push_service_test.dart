@@ -82,7 +82,6 @@ class _FakeTransport implements MobilePushTransport {
   final List<String> callOrder = <String>[];
   List<DeliveredPushAsk> delivered = <DeliveredPushAsk>[];
   final List<DeliveredPushAsk> removed = <DeliveredPushAsk>[];
-  Completer<void>? deliveredGate;
 
   @override
   bool get isSupported => true;
@@ -130,8 +129,6 @@ class _FakeTransport implements MobilePushTransport {
   @override
   Future<List<DeliveredPushAsk>> deliveredAsks() async {
     callOrder.add('delivered');
-    final gate = deliveredGate;
-    if (gate != null) await gate.future;
     return List<DeliveredPushAsk>.from(delivered);
   }
 
@@ -219,8 +216,6 @@ void main() {
   late List<DeviceSuspendedRequest> responded;
   late List<NotificationActionIntent> respondedIntents;
   late List<String> opened;
-  late DeliveredAskState Function(DeliveredPushAsk) resolveDelivered;
-  late bool authoritative;
 
   setUp(() async {
     now = DateTime.utc(2026, 1, 1, 12);
@@ -232,8 +227,6 @@ void main() {
     responded = <DeviceSuspendedRequest>[];
     respondedIntents = <NotificationActionIntent>[];
     opened = <String>[];
-    resolveDelivered = (_) => DeliveredAskState.unknown;
-    authoritative = true;
 
     final router = NotificationActionRouter(
       readPendingAsk: asks.pendingFor,
@@ -269,7 +262,6 @@ void main() {
       isAuthenticated: () => authenticated,
       awaitReady: () async {
         transport.callOrder.add('ready');
-        if (!authoritative) return null;
         return <DeviceConfig>[
           DeviceConfig(
             id: 'agent-1',
@@ -279,7 +271,6 @@ void main() {
           ),
         ];
       },
-      resolveDeliveredAsk: (ask) => resolveDelivered(ask),
       clock: () => now,
     );
   });
@@ -1042,234 +1033,48 @@ void main() {
     });
   });
 
-  group('MobilePushService delivered withdrawal', () {
-    test('an answered ask is removed while a pending or unknown one stays', () async {
+  group('MobilePushService visible conversation removal', () {
+    DeliveredPushAsk ask(String sessionId, String requestId, {String kind = 'permission_request'}) =>
+        DeliveredPushAsk(
+          handle: '$sessionId:$requestId',
+          sessionId: sessionId,
+          kind: kind,
+          requestId: requestId,
+        );
+
+    test("opening A removes A's ask and keeps B's", () async {
+      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1', sessionId: 'A');
       transport.delivered = <DeliveredPushAsk>[
-        const DeliveredPushAsk(
-          handle: 'answered',
-          sessionId: 's1',
-          kind: 'permission_request',
-          eventId: 'ask-1',
-          requestId: 'r1',
-        ),
-        const DeliveredPushAsk(
-          handle: 'pending',
-          sessionId: 's1',
-          kind: 'permission_request',
-          eventId: 'ask-2',
-          requestId: 'r2',
-        ),
-        const DeliveredPushAsk(
-          handle: 'unknown',
-          sessionId: 's9',
-          kind: 'user_question',
-          eventId: 'ask-3',
-          requestId: 'r3',
-        ),
-        const DeliveredPushAsk(
-          handle: 'result',
-          sessionId: 's1',
-          kind: 'completed',
-          eventId: 'ask-4',
-        ),
+        ask('A', 'a1'),
+        ask('B', 'b1'),
+        ask('A', 'result', kind: 'completed'),
       ];
-      resolveDelivered = (ask) => switch (ask.handle) {
-        'answered' => DeliveredAskState.answered,
-        'pending' => DeliveredAskState.pending,
-        'unknown' => DeliveredAskState.unknown,
-        // A result notification is never withdrawn, whatever the projection says.
-        'result' => DeliveredAskState.answered,
-        _ => DeliveredAskState.unknown,
-      };
 
-      await service.withdrawAnsweredDelivered();
+      await service.removeDeliveredAsksForVisibleConversation();
 
-      expect(transport.removed.map((ask) => ask.handle), <String>['answered']);
-      // Readiness is waited for before anything is listed.
-      expect(transport.callOrder, <String>['ready', 'delivered', 'remove']);
+      expect(transport.removed.map((entry) => entry.handle), <String>['A:a1']);
     });
 
-    test('a pending-state arrival during a pass runs the pass again', () async {
-      transport.delivered = <DeliveredPushAsk>[
-        const DeliveredPushAsk(
-          handle: 'h',
-          sessionId: 's1',
-          kind: 'permission_request',
-          requestId: 'r1',
-        ),
-      ];
-      final states = <DeliveredAskState>[
-        DeliveredAskState.unknown,
-        DeliveredAskState.answered,
-      ];
-      resolveDelivered = (_) => states.removeAt(0);
-      transport.deliveredGate = Completer<void>();
+    test('resuming on open A removes its ask again', () async {
+      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1', sessionId: 'A');
+      transport.delivered = <DeliveredPushAsk>[ask('A', 'a1')];
+      // The conversation is opened, then the app resumes on it.
+      await service.removeDeliveredAsksForVisibleConversation();
+      transport.removed.clear();
 
-      final first = service.withdrawAnsweredDelivered();
-      // History arrives while the first pass is still listing the tray.
-      unawaited(service.withdrawAnsweredDelivered());
+      await service.removeDeliveredAsksForVisibleConversation();
 
-      transport.deliveredGate!.complete();
-      transport.deliveredGate = null;
-      await first;
-      await pumpEventQueue();
-
-      expect(transport.removed.map((ask) => ask.handle), <String>['h']);
-      // The joined call did not start a third pass.
-      expect(transport.callOrder.where((call) => call == 'delivered'), hasLength(2));
+      expect(transport.removed.map((entry) => entry.handle), <String>['A:a1']);
     });
 
-    test('nothing is removed without authoritative state', () async {
-      authoritative = false;
-      transport.delivered = <DeliveredPushAsk>[
-        const DeliveredPushAsk(
-          handle: 'answered',
-          sessionId: 's1',
-          kind: 'permission_request',
-          requestId: 'r1',
-        ),
-      ];
-      resolveDelivered = (_) => DeliveredAskState.answered;
+    test('resuming on the list removes nothing', () async {
+      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1');
+      transport.delivered = <DeliveredPushAsk>[ask('A', 'a1')];
 
-      await service.withdrawAnsweredDelivered();
-
-      expect(transport.removed, isEmpty);
-      expect(transport.callOrder, <String>['ready']);
-    });
-
-    test('a signed-out Client touches no delivered notification', () async {
-      authenticated = false;
-      transport.delivered = <DeliveredPushAsk>[
-        const DeliveredPushAsk(
-          handle: 'answered',
-          sessionId: 's1',
-          kind: 'permission_request',
-          requestId: 'r1',
-        ),
-      ];
-      resolveDelivered = (_) => DeliveredAskState.answered;
-
-      await service.withdrawAnsweredDelivered();
+      await service.removeDeliveredAsksForVisibleConversation();
 
       expect(transport.removed, isEmpty);
       expect(transport.callOrder, isEmpty);
-    });
-
-    test('a withdrawal push never becomes a banner', () async {
-      final decision = await service.handleDisplay(
-        _push(<String, dynamic>{
-          'event': 'notification.withdraw',
-          'event_id': 'evt-w',
-          'payload': <String, dynamic>{
-            'protocol': 'sanad.notification',
-            'version': 1,
-            'session_id': 's1',
-            'notification': <String, dynamic>{
-              'instruction': 'withdraw',
-              'event_id': 'ask-1',
-              'kind': 'permission_request',
-            },
-          },
-        }),
-      );
-
-      expect(decision, isNull);
-      expect(adapter.shown, isEmpty);
-    });
-  });
-
-  group('delivered ask state', () {
-    const delivered = DeliveredPushAsk(
-      handle: 'h',
-      sessionId: 's1',
-      kind: 'permission_request',
-      requestId: 'r1',
-    );
-
-    test('an unknown session is never removed', () {
-      expect(
-        MobilePushService.askState(
-          delivered: delivered,
-          sessionKnown: false,
-          pendingRequestIds: const <String>[],
-        ),
-        DeliveredAskState.unknown,
-      );
-    });
-
-    test('a session known only from the list keeps its notification', () {
-      expect(
-        MobilePushService.askState(
-          delivered: delivered,
-          sessionKnown: true,
-          pendingStateKnown: false,
-          pendingRequestIds: const <String>[],
-        ),
-        DeliveredAskState.unknown,
-      );
-    });
-
-    test('a waiting or blocked snapshot keeps the notification before pending state arrives', () {
-      for (final holds in <bool>[true, false]) {
-        expect(
-          MobilePushService.askState(
-            delivered: delivered,
-            sessionKnown: true,
-            pendingStateKnown: holds,
-            awaitingAsk: true,
-            pendingRequestIds: const <String>[],
-          ),
-          DeliveredAskState.pending,
-        );
-      }
-    });
-
-    test('no pending request means the ask is answered', () {
-      expect(
-        MobilePushService.askState(
-          delivered: delivered,
-          sessionKnown: true,
-          pendingRequestIds: const <String>[],
-        ),
-        DeliveredAskState.answered,
-      );
-    });
-
-    test('the same request keeps it pending', () {
-      expect(
-        MobilePushService.askState(
-          delivered: delivered,
-          sessionKnown: true,
-          pendingRequestIds: const <String>['r1'],
-        ),
-        DeliveredAskState.pending,
-      );
-    });
-
-    test('a different pending request is a newer ask, so the copy is answered', () {
-      expect(
-        MobilePushService.askState(
-          delivered: delivered,
-          sessionKnown: true,
-          pendingRequestIds: const <String>['r2'],
-        ),
-        DeliveredAskState.answered,
-      );
-    });
-
-    test('a copy without request id is kept while anything is pending', () {
-      expect(
-        MobilePushService.askState(
-          delivered: const DeliveredPushAsk(
-            handle: 'h',
-            sessionId: 's1',
-            kind: 'permission_request',
-          ),
-          sessionKnown: true,
-          pendingRequestIds: const <String>['r2'],
-        ),
-        DeliveredAskState.pending,
-      );
     });
   });
 }

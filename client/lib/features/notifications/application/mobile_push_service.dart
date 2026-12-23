@@ -22,24 +22,6 @@ import 'package:sanad_client/features/notifications/domain/services/mobile_foreg
 /// could be established, and an interaction then opens nothing.
 typedef PushInventoryReader = Future<List<DeviceConfig>?> Function();
 
-/// What the app already knows about a delivered notification's ask.
-enum DeliveredAskState {
-  /// The same request is still waiting for an answer.
-  pending,
-
-  /// The ask is over; the delivered notification is stale.
-  answered,
-
-  /// The session or its state is not loaded, so nothing is removed.
-  unknown,
-}
-
-/// Decides [DeliveredAskState] for one delivered notification.
-typedef DeliveredAskStateResolver =
-    DeliveredAskState Function(
-      DeliveredPushAsk delivered,
-    );
-
 /// Opens the session a push interaction names.
 ///
 /// [inventory] is the bootstrap snapshot, or `null` when it could not be read.
@@ -73,7 +55,6 @@ class MobilePushService {
     String? Function()? readSessionKey,
     PushSessionOpener? openPushSession,
     PushInventoryReader? awaitReady,
-    DeliveredAskStateResolver? resolveDeliveredAsk,
     Duration? readinessTimeout,
     DateTime Function()? clock,
   }) : _transport = transport,
@@ -86,7 +67,6 @@ class MobilePushService {
        _readSessionKey = readSessionKey,
        _openPushSession = openPushSession,
        _awaitReady = awaitReady,
-       _resolveDeliveredAsk = resolveDeliveredAsk,
        _readinessTimeout = readinessTimeout,
        _clock = clock ?? DateTime.now;
 
@@ -165,17 +145,8 @@ class MobilePushService {
   /// this service does not own a competing poller or timeout.
   final PushInventoryReader? _awaitReady;
 
-  /// Answers what the loaded app state knows about one delivered notification.
-  final DeliveredAskStateResolver? _resolveDeliveredAsk;
-
   final Duration? _readinessTimeout;
   final DateTime Function() _clock;
-
-  /// One resume pass at a time: a second resume joins nothing and starts nothing.
-  Future<void>? _deliveredWithdraw;
-
-  /// Pending state arrived while a pass was running; run exactly one more.
-  bool _deliveredWithdrawRerun = false;
 
   static final Logger _logger = Logger('notifications.push.service');
   static const int _maxCompletedTapIds = 64;
@@ -402,81 +373,28 @@ class MobilePushService {
     }
   }
 
-  /// What a delivered notification's ask state is, from the pending requests
-  /// the app already holds for that session.
+  /// Removes the delivered asks of the conversation on screen.
   ///
-  /// A session the app does not know is [DeliveredAskState.unknown] and is
-  /// never removed. The same holds while pending state is not known: a session
-  /// that is only listed has no loaded pending snapshot, so an empty list there
-  /// proves nothing. A waiting or blocked snapshot may still be holding the ask
-  /// even before its pending list arrives, so it keeps the notification.
-  ///
-  /// When the copy names a request, only that request keeps it: a different
-  /// pending ask in the same session is a newer ask. When it names none, any
-  /// pending request keeps it, because the copy cannot be told apart.
-  static DeliveredAskState askState({
-    required DeliveredPushAsk delivered,
-    required bool sessionKnown,
-    required Iterable<String> pendingRequestIds,
-    bool pendingStateKnown = true,
-    bool awaitingAsk = false,
-  }) {
-    if (!sessionKnown) return DeliveredAskState.unknown;
-    if (awaitingAsk) return DeliveredAskState.pending;
-    if (!pendingStateKnown) return DeliveredAskState.unknown;
-    final pending = <String>{
-      for (final id in pendingRequestIds)
-        if (id.trim().isNotEmpty) id.trim(),
-    };
-    if (pending.isEmpty) return DeliveredAskState.answered;
-    if (delivered.requestId.isEmpty) return DeliveredAskState.pending;
-    return pending.contains(delivered.requestId) ? DeliveredAskState.pending : DeliveredAskState.answered;
-  }
-
-  /// Removes delivered ask notifications the app already knows are answered.
-  ///
-  /// Runs on open and on resume because Apple does not guarantee a silent push.
-  /// It waits for the same authoritative bootstrap an interaction uses and
-  /// removes nothing when that state is unavailable: an unknown ask is kept.
-  Future<void> withdrawAnsweredDelivered() {
-    if (_disposed || !_transport.isSupported) return Future<void>.value();
-    if (!_isAuthenticated() && !_isAuthPending()) return Future<void>.value();
-    final resolve = _resolveDeliveredAsk;
-    if (resolve == null) return Future<void>.value();
-    final inFlight = _deliveredWithdraw;
-    if (inFlight != null) {
-      // Pending state that arrives during a pass must still be applied; the
-      // pass reruns once when it finishes instead of being dropped.
-      _deliveredWithdrawRerun = true;
-      return inFlight;
-    }
-    final pass = _withdrawAnsweredDelivered(resolve);
-    _deliveredWithdraw = pass;
-    return pass.whenComplete(() {
-      if (!identical(_deliveredWithdraw, pass)) return;
-      _deliveredWithdraw = null;
-      if (!_deliveredWithdrawRerun) return;
-      _deliveredWithdrawRerun = false;
-      unawaited(withdrawAnsweredDelivered());
-    });
-  }
-
-  Future<void> _withdrawAnsweredDelivered(DeliveredAskStateResolver resolve) async {
-    final inventory = await _awaitAuthoritativeState();
-    if (_disposed || inventory == null) return;
-    if (!_isAuthenticated()) return;
+  /// Called when a conversation becomes visible (opened from the list or a tap,
+  /// or already open on resume). The open conversation shows the ask card
+  /// itself, so its notification is redundant; no pending state is compared and
+  /// no request is sent. Another conversation's ask, and a result notification,
+  /// stay.
+  Future<void> removeDeliveredAsksForVisibleConversation() async {
+    if (_disposed || !_transport.isSupported) return;
+    final sessionId = MobileForegroundPolicy.visibleSessionForNative(
+      _readPresence(),
+      appInForeground: _isAppInForeground(),
+    );
+    if (sessionId == null) return;
     final delivered = await _transport.deliveredAsks();
     if (_disposed) return;
-    final removable = <DeliveredPushAsk>[];
-    for (final ask in delivered) {
-      final kind = NotificationKind.fromWire(ask.kind);
-      // Only asks are withdrawn: a result notification is not waiting for anyone.
-      if (kind == null || !kind.isAsk) continue;
-      if (resolve(ask) == DeliveredAskState.answered) removable.add(ask);
-    }
-    if (removable.isEmpty) return;
-    await _transport.removeDeliveredAsks(removable);
-    _logger.info('withdrew ${removable.length} answered delivered notification(s)');
+    final matching = <DeliveredPushAsk>[
+      for (final ask in delivered)
+        if (ask.sessionId == sessionId && (NotificationKind.fromWire(ask.kind)?.isAsk ?? false)) ask,
+    ];
+    if (matching.isEmpty) return;
+    await _transport.removeDeliveredAsks(matching);
   }
 
   Future<void> _ackIfActive(String? tapId) async {

@@ -151,9 +151,6 @@ class SocketConversationClient
   Map<String, SessionAttentionState> get currentAttentionStates => _store.currentAttentionStates;
 
   @override
-  void invalidatePendingSnapshots() => _store.invalidatePendingSnapshots();
-
-  @override
   Map<String, SessionRouteSnapshot> get currentRouteSnapshots => _store.currentRouteSnapshots;
 
   DeviceConversationStoreSnapshot get storeSnapshot => _store.snapshot;

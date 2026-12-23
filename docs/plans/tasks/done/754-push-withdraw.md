@@ -12,8 +12,7 @@ estimate_rationale: "L across FastAPI relay, iOS Swift, Android Kotlin, and shar
 
 An ask answered on the computer disappears from the phone: the hosted relay forwards
 `notification.withdraw` as a silent push, the phone removes the matching delivered
-notification, and opening or resuming the app removes any delivered ask that is already
-answered.
+notification, and opening the ask's conversation removes its delivered notification.
 
 ## Locked Decisions and Scope
 
@@ -35,10 +34,12 @@ answered.
 5. The phone side stays native because a silent push may arrive with no Flutter engine:
    `SanadPushBridge`/`SanadPushCore` on iOS and `SanadPushBridge`/`SanadFirebaseMessagingService`
    on Android own the removal. `UIBackgroundModes` gains `remote-notification` on iOS.
-6. On open/resume, Dart lists delivered notifications through the same push channel and
-   removes ask notifications whose request is no longer pending in the state the app
-   already loads (`ConversationRepository.currentAttentionStates`); an unknown session is
-   left alone.
+6. Owner decision 396 (2026-12-23): the open/resume pending-state pass is removed. A
+   notification leaves the phone only (1) through the silent withdrawal push at the
+   moment of the answer, which stays as built, and (2) when the user opens its
+   conversation. The open conversation shows the ask card itself, so no pending list is
+   compared and no new request is made; removal uses the existing
+   `deliveredAsks`/`removeDeliveredAsks` transport calls.
 7. Out of scope: deployment, server access, sending a push, tracker updates, and any
    signed build or Keychain dialog.
 
@@ -72,30 +73,29 @@ answered.
       `lateWithdrawOfAnOlderAskCannotMatchTheNewerAskTag` failed first.
 - [x] Extend the existing Swift and Kotlin parse/matching tests.
 
-### G4 — Resume cleanup
+### G4 — Conversation-open cleanup
 - [x] Add delivered-ask listing/removal to `MobilePushTransport` and both native bridges.
       Round 2: a locally presented Android ask is posted with the same identity tag, so
       `deliveredAsks` lists it and removal cancels its numeric id too.
-- [x] Remove answered delivered asks from `MobilePushService` on open/resume, using the
-      pending suspended requests the Client already loads.
-      Round 2: only when that session's pending state is authoritative. A listed-only
-      session and a waiting/blocked snapshot keep the notification, and the pass reruns
-      when pending state arrives (`roster-only`, `waiting snapshot`, and `rerun` tests).
-      Round 3: unticked after review round 2 finding 1 (a warm resume trusted the pending
-      list from before it). Resume and disconnect now invalidate every loaded pending
-      snapshot (`PendingSuspendedRequestRegistry.invalidateSnapshots`), so a list from
-      before them removes nothing and the existing attention rerun applies the fresh one.
-      Red first: `a warm resume never removes against the pending list known before it`
-      failed with `pendingStateKnown` still true, then passed.
+- [x] Remove the open/resume delivered-ask pass, its rerun, resolver, `askState`,
+      `DeliveredAskState`, `pendingStateKnown`, and the pending-snapshot bookkeeping
+      (decision 396).
+      Round 4: the round-3 test `a warm resume never removes against the pending list
+      known before it` covered the pass; the pass and its tests are deleted, and the
+      conversations files it touched are back to `main` byte for byte.
+- [x] When a conversation becomes visible (opened from the list or a tap, or already
+      open on resume), remove that conversation's delivered ask notifications through
+      the existing transport calls.
+      Round 4: red first `opening A removes A's ask and keeps B's`,
+      `resuming on open A removes its ask again`, and `resuming on the list removes
+      nothing`; the presence listener is the one call site.
 - [x] Withdraw a deleted conversation's pending asks through
       `NotificationDispatcher.onSessionTerminal` (round-2 review finding).
       `session_delete_notification_withdraw_test` failed first without the call.
-- [x] Extend the Dart unit tests for answered, pending, unknown, first/twice withdrawal,
-      and newer ask of the same session.
 
 ### G5 — Verification and landing
 - [x] `sanad-dev test` for every changed package, `fvm flutter analyze`, backend `pytest`.
-      Round 2: Dart notification and attention tests, Kotlin `SanadPushBridgeCoreTest`,
+      Round 2: Dart notification tests, Kotlin `SanadPushBridgeCoreTest`,
       the agent deletion test, backend push tests, both analyzers, and both guard suites
       pass with durations in `REPORT.md`.
 - [x] One `fvm flutter build ios --profile --dart-define-from-file=config/prod.json --no-codesign`, then delete its output.
@@ -118,12 +118,10 @@ answered.
 - [x] A withdrawal first or twice is harmless, and a newer ask of the same session stays.
       Round 2: proven on Android by `lateWithdrawOfAnOlderAskCannotMatchTheNewerAskTag`
       and on the relay by `test_a_late_withdrawal_of_an_older_ask_names_its_own_tag`.
-- [x] On resume, delivered ask notifications with no pending request are removed while a
-      pending or unknown session is kept.
-      Round 2: a listed-only session and a waiting/blocked snapshot are kept, and the
-      pass reruns when pending state arrives.
-      Round 3: only a pending list the Agent sent after the resume is used; with no
-      connection the ask is kept, and a fresh list removes only the answered ask.
+- [x] When a conversation becomes the visible one, its delivered ask notifications are
+      removed on iPhone and Android, and another conversation's ask stays; with the
+      conversation list visible nothing is removed.
+      Round 4: decision 396 removed the pending-state comparison entirely.
 - [x] Analyzer, focused tests, guards, backend unit tests, and the unsigned iOS profile
       build succeed.
 

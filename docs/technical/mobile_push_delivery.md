@@ -259,8 +259,8 @@ data-only message. It carries only matching identity (`sanad_instruction`,
   pipeline. The relay uses that tag for a system-posted dispatch and the Client
   uses it for a locally presented ask, so one withdrawal reaches both even when
   the app process is closed: the FCM service runs without a Flutter engine. A
-  force-stopped app receives nothing until its next open, which reconciles the
-  delivered notifications then.
+  force-stopped app receives nothing until its next open, when opening the
+  ask's conversation removes it.
 - Matching is by ask identity: a delivered copy of another ask (another
   `request_id`) for the same session and kind is a newer ask and survives, and a
   withdrawal that arrives first or twice removes nothing. A withdrawal that
@@ -268,22 +268,16 @@ data-only message. It carries only matching identity (`sanad_instruction`,
   cannot prove which ask it means.
 - Every step of one ask shares the tag, so a replacement step overwrites its
   previous banner. Two different asks of the same session and kind are separate
-  tray entries; each is removed by its own withdrawal or by the resume pass,
-  never by the other's.
+  tray entries; each is removed by its own withdrawal or when its conversation
+  is opened, never by the other's.
 - The FCM withdrawal stays at normal priority. It only retires a notification
   the user already received, so it never takes a high-priority wake-up; Doze may
-  delay it, and the open/resume pass is the bounded fallback.
-- On open and resume, the Client lists delivered notifications through the same
-  channel (`deliveredAsks`) and removes ask notifications only when that
-  session's pending state is authoritatively loaded (`removeDeliveredAsks`). A
-  session known only from the session list keeps its notification, a snapshot
-  that says waiting or blocked keeps it, and the pass reruns when the pending
-  state arrives. A pending list counts only when the Agent sent it after the
-  latest resume or reconnect: resume and disconnect forget the loaded
-  snapshots, so a list from before them removes nothing until it arrives again.
-  A copy naming a different request than the pending one is treated as
-  answered, and nothing is removed without authoritative bootstrap state.
-  Result kinds are never withdrawn.
+  delay it, and opening the conversation is the bounded fallback.
+- When a conversation becomes visible (opened from the list or a tap, or already
+  open on resume), the Client removes that conversation's delivered ask
+  notifications through `deliveredAsks`/`removeDeliveredAsks`. It compares no
+  pending state: the open conversation shows the ask card itself. Another
+  conversation's ask, and result kinds, stay.
 
 ## Actions
 
@@ -447,10 +441,10 @@ reason it was not executed, and the platform owner.
 - **Withdraw on iOS:** the Client cancels the entries it presented itself
   (collapse id), so a foreground arrival or a socket delivery disappears when
   its ask resolves. A remote notification the system painted while the app was
-  not running is removed by the silent withdrawal push above, and a delivered ask
-  that is already answered is removed on the next open or resume. Apple does not
-  guarantee silent-push delivery (throttling, Low Power Mode, or a force-quit
-  app), so the resume pass is the backstop, not the push alone.
+  not running is removed by the silent withdrawal push above, and a delivered
+  ask is removed when its conversation is opened. Apple does not guarantee
+  silent-push delivery (throttling, Low Power Mode, or a force-quit app), so
+  opening the conversation is the fallback, not the push alone.
 - The App ID Push capability is an owner gate: until the profile is renewed, a
   device, TestFlight, or App Store build cannot be signed with
   `aps-environment`, and the simulator build never applies app entitlements at

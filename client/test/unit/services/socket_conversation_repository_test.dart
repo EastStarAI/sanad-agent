@@ -229,9 +229,6 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   Map<String, SessionAttentionState> get currentAttentionStates => const {};
 
   @override
-  void invalidatePendingSnapshots() {}
-
-  @override
   Map<String, SessionRouteSnapshot> get currentRouteSnapshots => const {};
 
   @override
