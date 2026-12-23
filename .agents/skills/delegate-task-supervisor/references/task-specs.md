@@ -193,9 +193,10 @@ report is journaled as one `card_hook` event, and `watch` prints one actionable
 line per failed card; a hook that cannot start, times out, or exits non-zero
 without a failed line still prints one actionable line per named card with the
 short cause. A failed or timed-out hook is retried in the background up to 3
-times with exponential backoff (5 s, 10 s, 20 s, capped at 60 s) using
-`unref()`'d timers so supervisor exit never waits for a pending retry; a newer
-move for the same card voids any older pending retry for that card without
+times with exponential backoff (5 s, 10 s, 20 s) using
+`unref()`'d timers so supervisor exit never waits for a pending retry; at most
+one hook runs at a time per card, and a newer move for the same card voids any
+older pending retry and filters overtaken cards out of stale reports without
 disturbing sibling cards. Only the first failure (keeping its present wording)
 and the final outcome (`succeeded after <n> tries` or `gave up after <n> tries`)
 are journaled, with nothing in between. Collected lines are capped at 400
