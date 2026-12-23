@@ -222,6 +222,7 @@ void _installEndpointRecordCleanup() {
     cleanup: () async {
       await SearchProjectionBackfill.stopAll();
       await LocalGatewayEndpointRecord.removeOwnedOnExit();
+      flushBackgroundToolTerminalWritesOnExit();
     },
   ).install();
 }

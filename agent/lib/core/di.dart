@@ -112,6 +112,14 @@ import 'package:sanad_agent/evolution/title_service.dart';
 
 final GetIt getIt = GetIt.instance;
 
+/// Gives pending background tool records a final write attempt before exit.
+void flushBackgroundToolTerminalWritesOnExit() {
+  if (getIt.isRegistered<ToolBackgroundRegistry>() &&
+      getIt.checkLazySingletonInstanceExists<ToolBackgroundRegistry>()) {
+    getIt<ToolBackgroundRegistry>().flushPendingTerminalWrites();
+  }
+}
+
 void setupDI() {
   final e2eTestMode = isSanadE2eTestMode();
   requireSanadE2eTestIsolation();
@@ -407,12 +415,7 @@ void setupDI() {
       // Home that stopped cleanly as stale.
       beforeDaemonExit: () async {
         await LocalGatewayEndpointRecord.removeOwnedOnExit();
-        // A terminal background record whose write failed gets its last
-        // chance before the process ends; anything still pending is left to
-        // startup reconciliation.
-        if (getIt.isReadySync<ToolBackgroundRegistry>()) {
-          getIt<ToolBackgroundRegistry>().flushPendingTerminalWrites();
-        }
+        flushBackgroundToolTerminalWritesOnExit();
       },
     ),
   );

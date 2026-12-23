@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -241,6 +242,31 @@ void main() {
       );
     },
   );
+
+  test('exit flushes pending records without constructing an unused registry', () async {
+    var created = false;
+    getIt.registerLazySingleton<ToolBackgroundRegistry>(() {
+      created = true;
+      return registry;
+    });
+    addTearDown(() => getIt.unregister<ToolBackgroundRegistry>());
+    flushBackgroundToolTerminalWritesOnExit();
+    expect(created, isFalse);
+
+    final registered = getIt<ToolBackgroundRegistry>();
+    state.db.execute('''
+      CREATE TRIGGER reject_exit_terminal BEFORE UPDATE ON background_tool_tasks
+      BEGIN SELECT RAISE(ABORT, 'test exit failure'); END;
+    ''');
+    final task = register();
+    registered.move(task, future: Future.value(ToolExecutionResult.text('done')));
+    await task.settled.future;
+    expect(records.findTask(task.taskId)!.status, BackgroundToolTaskStatus.running);
+
+    state.db.execute('DROP TRIGGER reject_exit_terminal');
+    flushBackgroundToolTerminalWritesOnExit();
+    expect(records.findTask(task.taskId)!.status, BackgroundToolTaskStatus.done);
+  });
 
   test('a terminal write failure is retried once before it is contained',
       () async {
