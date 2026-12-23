@@ -82,12 +82,16 @@ draft's separate 252d is merged here).
 
 ### G2 - Running turn delivery
 - [x] **Red:** a result arriving during tool execution and one arriving between steps each appear once in the next request; Stop leaves it; a retry adds nothing.
+  - Repair note (review round 1): the claimed runner test was mocked-only and delivery inserted the entry straight into the live history, so during tool execution it sat between `assistant(tool_calls)` and its tool rows, and during the final answer it landed after the request was built with no next request. Was unticked; now repaired by queueing in the runner and flushing at the pre-request safe point with a continuation. Real runner tests: `agent/test/interfaces/runtime/background_second_entry_turn_test.dart`.
+  - Repair note (review round 2): a pending entry was lost when Stop or Send now interrupted the turn before its safe point, because the discarded runner held the only queue and no Stop/close path re-scheduled the kept delivery. Unticked again; repaired by re-scheduling the kept delivery after the interrupted run is released (`BackgroundResultDeliveryService.scheduleKeptDeliveryRetry` from the Stop and Send now release paths), so it appends idle and wakes, or joins the successor turn.
+  - Evidence: the Stop and Send now real-runner tests pass (both red before the fix: no later request carried the entry); the Send now request carries the steer user row before the machine entry, exactly one machine row in history, and the model answers the result. `background_second_entry_turn_test.dart` 6 tests pass, and the focused set runs 93 tests in 5.7s.
 - [x] **Implement:** the delivery service in the decision chain.
 - [x] **Green:** the runner and delivery tests.
 - [x] **Commit:** `feat(252cd): deliver results into the running turn`.
 
 ### G3 - Idle wake and queue merge
 - [x] **Red:** a queued message plus a finished task produce one request with the result first; the queue is held only by a running task that did not start with `background: true`; Send now releases without cancelling; a dev server started with `background: true` never holds.
+  - Repair note (review round 1): the wake was admitted as a resume on a brand-new work item, so it threw without a checkpoint and blocked the session; the test mocked `startWake`. Was unticked; now repaired by running the wake as a fresh turn that skips the root commit. Real orchestrator test: `agent/test/interfaces/runtime/background_second_entry_turn_test.dart`.
 - [x] **Implement:** the wake turn with the folded root input and the hold rule.
 - [x] **Green:** the orchestrator tests.
 - [x] **Commit:** `feat(252cd): wake the session with the result and the message`.
@@ -114,3 +118,14 @@ draft's separate 252d is merged here).
 - [x] The queued message never reaches the model before the result it was waiting for.
 - [x] A task started with `background: true` never traps the queue.
 - [x] Stop does not lose a delivered result.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 131.3 | 50.7 | provider limit or slowness, resources or environment, rework round, unclassified | 3 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 7.4m; resources or environment 0.3m; rework round 38.2m; unclassified 4.8m |
+| reviewer r1 [review-739-second-entry] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 19.0 | 1.9 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1m; unclassified 0.9m |
+| reviewer r1 [review-739-second-entry-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-739-second-entry-r3] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 3.8 | 0.3 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0.1m |
+
+Estimate vs actual: time 240m vs 186.9m wall; lines 350 vs 2312; weight 5 vs -; review rounds 3

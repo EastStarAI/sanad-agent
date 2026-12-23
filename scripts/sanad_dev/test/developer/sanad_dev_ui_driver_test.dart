@@ -368,6 +368,27 @@ void main() {
       );
     });
 
+    test('batch --var keeps a flag-shaped value and forwards it', () {
+      final plan = sanad_dev.planUiDriverRun([
+        'batch',
+        '--file',
+        'recipe.json',
+        '--var',
+        '--home',
+        '--home',
+        '/tmp/home',
+      ]);
+
+      expect(plan.driverArguments, [
+        'batch',
+        '--file',
+        'recipe.json',
+        '--var',
+        '--home',
+      ]);
+      expect(plan.isBatch, isTrue);
+    });
+
     test('supports an explicit end of launcher flags', () {
       final plan = sanad_dev.planUiDriverRun([
         '--no-activate',
@@ -397,6 +418,33 @@ void main() {
         base: const {'PATH': '/bin', sanad_dev.uiDriverBuildMsEnvVar: '999'},
       );
       expect(cached.containsKey(sanad_dev.uiDriverBuildMsEnvVar), isFalse);
+    });
+
+    test('passes the active Home endpoint record and drops a stale one', () {
+      // The driver's stale-screen guard reads the daemon pid from this path; a
+      // path inherited from another Home would judge the wrong agent.
+      final fresh = sanad_dev.uiDriverChildEnvironment(
+        callerDir: '/worktree',
+        endpointRecord: '/homes/current/.local_gateway_endpoint.json',
+        base: const {
+          sanad_dev.uiDriverEndpointRecordEnvVar: '/homes/other/record.json',
+        },
+      );
+      expect(
+        fresh[sanad_dev.uiDriverEndpointRecordEnvVar],
+        '/homes/current/.local_gateway_endpoint.json',
+      );
+
+      final unset = sanad_dev.uiDriverChildEnvironment(
+        callerDir: '/worktree',
+        base: const {
+          sanad_dev.uiDriverEndpointRecordEnvVar: '/homes/other/record.json',
+        },
+      );
+      expect(
+        unset.containsKey(sanad_dev.uiDriverEndpointRecordEnvVar),
+        isFalse,
+      );
     });
   });
 

@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
+import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/cli_platform.dart';
 
@@ -11,6 +12,8 @@ import 'setup.dart' as setup;
 Future<void> main(List<String> args) async {
   print('--- Sanad Agent CLI ---');
 
+  // SEC-02: prepare the owner-only roots before configuration or tool access.
+  await SanadHomeBootstrap.prepareAll();
   setupDI();
   await getIt<AuthManager>().initialize();
 

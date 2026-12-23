@@ -28,7 +28,8 @@ Use this skill to select and execute the smallest reliable verification surface 
 - Use OS-level mouse and keyboard only with the user's permission; otherwise stop with `needs_input`.
 - Known limits end the step at once, marked "blocked by known limit": the desktop file/image attach dialog, and sign-in on any platform other than macOS desktop. Do not work around them or retry them.
 - Never press "Reset limits".
-- The live report includes an "Obstacles & timing" section (total and per scenario) plus a short evaluation of this skill for the run.
+- Use a recorded recipe (`client/test/interactive/recipes/`) first, then `sanad-dev ui batch`; single UI commands are for exploration only. Keep Test Home data.
+- Live reports MUST include `Result`, `Obstacles` (what, minutes lost, how passed, what removes it), and `Time` (per scenario and total).
 - On a phone simulator or emulator, the user only signs in.
 
 ## Canonical conversation fast path

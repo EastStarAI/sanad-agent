@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "comfy-cloud",
+  "name": "Comfy Cloud",
+  "description": "Generate images, video, audio, and 3D on Comfy Cloud.",
+  "category": "data",
+  "rank": 67,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://cloud.comfy.org/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "include": [
+      "search_templates",
+      "get_template",
+      "get_template_schema",
+      "search_models",
+      "search_nodes",
+      "get_node",
+      "get_prompting_guide",
+      "run_template",
+      "submit_workflow",
+      "partner_generate",
+      "upload_file",
+      "apply_slots",
+      "get_job_status",
+      "wait_for_job",
+      "get_output",
+      "use_previous_output",
+      "cancel_job",
+      "get_queue",
+      "get_billing_status",
+      "get_workflow_canvas_url"
+    ]
+  },
+  "post_connect": "Sign in with Comfy. Discovery works with any account; generation consumes Comfy Cloud credits and needs a subscription or balance. A 20-tool subset is enabled by default and more can be enabled in Tools.",
+  "source": "https://docs.comfy.org/agent-tools/cloud"
+}

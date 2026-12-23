@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "klaviyo",
+  "name": "Klaviyo",
+  "description": "Klaviyo marketing: campaigns, flows, segments, and reporting.",
+  "category": "data",
+  "rank": 41,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.klaviyo.com/mcp?core-tools-only=true&disable-tools-with-user-generated-content=true"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Sign in with Klaviyo; an Owner, Admin, or Manager role is required. The endpoint requests the trimmed core tool surface with Klaviyo's prompt-injection mitigation enabled.",
+  "source": "https://developers.klaviyo.com/en/docs/klaviyo_mcp_server"
+}

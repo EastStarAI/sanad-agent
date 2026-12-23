@@ -30,7 +30,7 @@ This contract applies to `agent/lib/interfaces/platforms/sanad_gateway/`.
 - `DeliveryPresenceController` owns bounded in-memory event-local delivery results. The Cloud adapter consumes each result once, intersects it with the fresh Gateway-authored Cloud instance lease, and emits sorted `local_delivery_client_instance_ids` only for instances that received the same canonical `event_id` locally.
 - Local delivery results and Local membership never leave Agent memory except for that one event-local exclusion list; missing/expired/ambiguous state preserves Cloud egress.
 - Delivery-interest suppression applies only to uncorrelated egress. A reply that carries the `request_id` of a command received on the Cloud socket has a known Cloud requester and is always emitted to Cloud: right after a Client Cloud reconnect the Gateway interest set can still omit that requester, and a suppressed reply is never retried.
-- A notification instruction (`notification.dispatch` / `notification.withdraw`) is always eligible for Cloud egress and bypasses the interest gate through `claimCloudEgress(always: true)`. The account-scoped step exists for the device the live interest set cannot see, so suppressing it strands a run that is waiting on a human. No other event gains that exemption.
+- A notification instruction (`notification.dispatch` / `notification.withdraw`) is always eligible for Cloud egress and bypasses the interest gate through `DeliveryPresenceController.claimResponseEgress`, which exempts exactly that event. The account-scoped step exists for the device the live interest set cannot see, so suppressing it strands a run that is waiting on a human. No other event gains that exemption.
 
 ## Local Runtime Context
 - Rebuild per-turn workspace tools before assembling fresh runtime-owned system context for the runner.
@@ -80,10 +80,15 @@ This contract applies to `agent/lib/interfaces/platforms/sanad_gateway/`.
 - Shared handlers own workspace list/create/remove/tree, MCP list/save/delete/replace/inspect, skills, slash commands, device settings, provider setup, models, session queries, recovery, replay, and remote update/restart.
 - Provider account usage limits (Task 55) are read-only and instance-first: `provider.usage.get` fetches a `ProviderUsageResult` typed `available | unsupported | unavailable | auth_required | failed`; `provider.usage.support` returns per-instance capability flags so clients never hardcode a catalog. Result snapshots never carry credentials or raw provider payloads. Usage failure is fully contained — it must not change instance status, readiness, or the ability to execute model requests. The CLI usage surface (`provider.usage.read`, Task 662) is additive: one bounded live attempt (~3 s deadline, real cancellation) with an in-memory last-good fallback, answered as `available | unsupported | not_fetched` through one allowlist that carries counts, not credit ids, raw bodies, or exception text. `provider.usage.get` keeps its existing wire contract.
 - Separate owners hold the gateway command families: `WorkspaceCommandHandler` owns workspace
-  list/create/remove/tree, folder mutations, and workspace security policy; `McpCommandHandler`
+  list/create/remove/tree, folder mutations, and workspace security policy, and routes that family's
+  canonical events through `buildEnvelope` so the bridge only emits its envelope; `McpCommandHandler`
   owns MCP configuration, import/export, OAuth, and inspection;
   `CapabilityDiscoveryCommandHandler` owns skills and slash discovery;
   `ComputerUseCommandHandler` owns computer-use permissions;
+  `ToolGroupsCommandHandler` owns the two-scope tool-control projection and its
+  scoped write (`tools.groups`, `tools.set_group`), requires device-owner authority
+  to write, and returns the Agent's authoritative projection rather than a locally
+  patched one;
   `SecretCommandHandler` owns device-owner user secrets listing, rotation (set), and deletion without exposing or logging values.
   `ScheduleCommandHandler` owns the mutating schedule commands (create, update, pause, resume, run-now,
   delete) and `ScheduleQueryHandler` owns the schedule queries (list, preview, runs); both call

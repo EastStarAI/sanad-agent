@@ -9,7 +9,6 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_wo
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
-import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
@@ -20,12 +19,15 @@ import 'package:sanad_client/features/conversations/domain/models/turn_replay_re
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 
 import 'conversation_input_state.dart';
+import 'conversation_input_suspended_answers.dart';
 import 'session_messages_cubit.dart';
 import 'session_messages_state.dart';
 
-class ConversationInputCubit extends Cubit<ConversationInputState> {
+class ConversationInputCubit extends Cubit<ConversationInputState>
+    with ConversationInputSuspendedAnswers {
   static const missingProviderModelError = 'Select a provider and model before sending a message.';
 
+  @override
   final SessionMessagesCubit messagesCubit;
   StreamSubscription? _messagesSubscription;
   /// Draft attachments per device/session scope. The attachment error is
@@ -631,6 +633,12 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   Future<void> sendPendingSteerNow({required String messageId}) =>
       messagesCubit.sendPendingSteerNow(messageId: messageId);
 
+  Future<void> requestToolBackground({required String toolCallId}) =>
+      messagesCubit.requestToolBackground(toolCallId: toolCallId);
+
+  Future<void> cancelToolCall({required String toolCallId}) =>
+      messagesCubit.cancelToolCall(toolCallId: toolCallId);
+
   Future<void> stop() async {
     await messagesCubit.stop();
   }
@@ -701,70 +709,6 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       await messagesCubit.continueWithProvider(
         providerInstanceId: providerInstanceId,
         modelId: modelId,
-      );
-    } catch (e) {
-      emit(state.copyWith(error: e.toString()));
-    }
-  }
-
-  Future<void> approvePendingSuspendedRequest({
-    required DeviceSuspendedRequest request,
-    required String scope,
-  }) async {
-    try {
-      await messagesCubit.respondToSuspendedRequest(
-        request,
-        allow: true,
-        scope: scope,
-      );
-    } catch (e) {
-      emit(state.copyWith(error: e.toString()));
-    }
-  }
-
-  Future<void> denyPendingSuspendedRequest({
-    required DeviceSuspendedRequest request,
-    String? comment,
-  }) async {
-    try {
-      await messagesCubit.respondToSuspendedRequest(
-        request,
-        allow: false,
-        scope: request.scope,
-        comment: comment,
-      );
-    } catch (e) {
-      emit(state.copyWith(error: e.toString()));
-    }
-  }
-
-  /// Sends secret values for a `system_request_secret` form. The values go
-  /// only into the response command and are never kept in Client state.
-  Future<void> submitSecretRequest({
-    required DeviceSuspendedRequest request,
-    required Map<String, String> values,
-  }) async {
-    try {
-      await messagesCubit.respondToSuspendedRequest(
-        request,
-        allow: true,
-        scope: 'once',
-        secretValues: values,
-      );
-    } catch (e) {
-      emit(state.copyWith(error: e.toString()));
-    }
-  }
-
-  Future<void> answerPendingSuspendedRequest({
-    required DeviceSuspendedRequest request,
-    required String answer,
-  }) async {
-    try {
-      await messagesCubit.respondToSuspendedRequest(
-        request,
-        allow: true,
-        answer: answer,
       );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));

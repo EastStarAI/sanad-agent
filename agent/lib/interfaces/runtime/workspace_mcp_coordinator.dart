@@ -5,6 +5,7 @@ import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 
@@ -40,6 +41,89 @@ class WorkspaceMcpCoordinator {
 
   final McpRuntimeManager _mcpRuntimeManager;
   final McpOAuthService _mcpOAuthService;
+  static final Logger _logger = Logger('WorkspaceMcpCoordinator');
+  Future<void> _mcpMutationTail = Future<void>.value();
+
+  /// Serializes configuration mutations and their post-write secret cleanup so
+  /// one save can never race another save's prune of a fresh reference.
+  Future<T> _serializeMcpMutation<T>(Future<T> Function() action) {
+    final previous = _mcpMutationTail;
+    final completer = Completer<T>();
+    final tail = Completer<void>();
+    _mcpMutationTail = tail.future;
+    unawaited(
+      previous.whenComplete(() async {
+        try {
+          completer.complete(await action());
+        } catch (error, stackTrace) {
+          completer.completeError(error, stackTrace);
+        } finally {
+          tail.complete();
+        }
+      }),
+    );
+    return completer.future;
+  }
+
+  /// Deletes only the credentials the entry this mutation replaced named.
+  ///
+  /// [candidates] are the references of the entry stored before the write in
+  /// the edited scope. After the write succeeded, every reference a Home
+  /// connector document still names is subtracted, so a value shared with
+  /// another connector, another workspace, or a copied legacy document
+  /// survives while an orphan is removed. Fail-closed: an unreadable document
+  /// or an unavailable vault deletes nothing. Logs carry a count or a bounded
+  /// reason only.
+  Future<void> _cleanupReplacedMcpSecrets(
+    SanadSettingsStore settingsStore,
+    Set<String> candidates,
+  ) async {
+    if (candidates.isEmpty) return;
+    try {
+      final referenced = await settingsStore.collectReferencedMcpSecretRefs();
+      final stale = candidates.difference(referenced);
+      if (stale.isEmpty) return;
+      final removed = await McpSecretStore(
+        homeDirectoryPath: _sanadHome,
+      ).removeReferences(stale);
+      if (removed > 0) {
+        _logger.info('Removed $removed replaced MCP secret(s).');
+      }
+    } catch (error) {
+      _logger.warning(
+        'Skipped replaced MCP secret cleanup (${error.runtimeType}).',
+      );
+    }
+  }
+
+  /// Every vault reference one stored connector entry names.
+  static Set<String> _secretRefsOf(Iterable<McpServerConfig> servers) => {
+    for (final server in servers) ...[
+      if (McpSecretStore.isReference(server.bearerTokenRef))
+        server.bearerTokenRef!,
+      ...server.secretArgs.values.where(McpSecretStore.isReference),
+      ...server.secretHeaders.values.where(McpSecretStore.isReference),
+      ...server.secretEnv.values.where(McpSecretStore.isReference),
+      if (McpSecretStore.isReference(server.oauthClientSecretRef))
+        server.oauthClientSecretRef!,
+      if (McpSecretStore.isReference(server.oauthAccessTokenRef))
+        server.oauthAccessTokenRef!,
+      if (McpSecretStore.isReference(server.oauthRefreshTokenRef))
+        server.oauthRefreshTokenRef!,
+    ],
+  };
+
+  /// Rejects a client-supplied draft that names a vault reference.
+  ///
+  /// A client never needs one: stored credentials are inherited by identity,
+  /// and new secrets travel as `_secretMutations` values. Accepting a pasted
+  /// reference would let a draft attach or keep a vault entry it does not own.
+  static void _requireNoSecretRefs(McpServerConfig draft) {
+    if (_secretRefsOf([draft]).isEmpty) return;
+    throw const FormatException(
+      'MCP credentials cannot be supplied as vault references.',
+    );
+  }
 
   McpRuntimeManager get mcpRuntimeManager => _mcpRuntimeManager;
   McpOAuthService get mcpOAuthService => _mcpOAuthService;
@@ -144,6 +228,21 @@ class WorkspaceMcpCoordinator {
     required String scope,
     String? workspaceId,
     required Map<String, dynamic> config,
+    String? approvedOAuthResourceUrl,
+  }) => _serializeMcpMutation(
+    () => _saveMcpServerUnlocked(
+      scope: scope,
+      workspaceId: workspaceId,
+      config: config,
+      approvedOAuthResourceUrl: approvedOAuthResourceUrl,
+    ),
+  );
+
+  Future<Map<String, dynamic>> _saveMcpServerUnlocked({
+    required String scope,
+    String? workspaceId,
+    required Map<String, dynamic> config,
+    String? approvedOAuthResourceUrl,
   }) async {
     final settingsStore = SanadSettingsStore(homeDirectoryPath: _sanadHome);
     final normalizedScope = _normalizeMcpScope(scope);
@@ -160,25 +259,29 @@ class WorkspaceMcpCoordinator {
         .parseMcpServersDocument(currentDocument)
         .toList(growable: true);
     final normalizedConfig = Map<String, dynamic>.from(config);
+    _stripOAuthResourceBinding(normalizedConfig);
     final secretMutations = Map<String, dynamic>.from(
       normalizedConfig.remove('_secretMutations') as Map? ?? const {},
     );
+    _validateProtocolEra(normalizedConfig);
     var server = McpServerConfig.fromJson(normalizedConfig);
+    _requireNoSecretRefs(server);
     final serverKey = server.name.trim().toLowerCase();
     final existingIndex = servers.indexWhere(
       (entry) => entry.name.trim().toLowerCase() == serverKey,
     );
-    if (existingIndex >= 0) {
-      final existing = servers[existingIndex];
-      server = server.copyWith(
-        bearerTokenRef: existing.bearerTokenRef,
-        secretEnv: {...existing.secretEnv, ...server.secretEnv},
-        secretHeaders: {...existing.secretHeaders, ...server.secretHeaders},
-        oauthClientSecretRef: existing.oauthClientSecretRef,
-        oauthAccessTokenRef: existing.oauthAccessTokenRef,
-        oauthRefreshTokenRef: existing.oauthRefreshTokenRef,
-      );
+    final existing = existingIndex >= 0 ? servers[existingIndex] : null;
+    if (existing != null) {
+      server = _boundToStored(existing, server, normalizedConfig);
     }
+    // Only a completed flow names a binding, and it is applied after the
+    // identity binding so a fresh grant always belongs to the new address.
+    if (approvedOAuthResourceUrl != null) {
+      server = server.copyWith(oauthResourceUrl: approvedOAuthResourceUrl);
+    }
+    final replacedRefs = existing == null
+        ? const <String>{}
+        : _secretRefsOf([existing]);
     server = await settingsStore.applySecretMutations(server, secretMutations);
     const McpConfigCodec().validate(server);
 
@@ -194,11 +297,33 @@ class WorkspaceMcpCoordinator {
       workspacePath: resolvedWorkspacePath,
       document: settingsStore.encodeMcpServersDocument(servers),
     );
+    await _cleanupReplacedMcpSecrets(settingsStore, replacedRefs);
 
     return readMcpSnapshot(workspaceId: workspaceId);
   }
 
+  void _validateProtocolEra(Map<String, dynamic> config) {
+    if (config.containsKey('protocolEra') &&
+        !McpProtocolEra.isValid(config['protocolEra'])) {
+      throw const FormatException(
+        'protocolEra must be auto, legacy, or modern.',
+      );
+    }
+  }
+
   Future<Map<String, dynamic>> deleteMcpServer({
+    required String scope,
+    String? workspaceId,
+    required String serverName,
+  }) => _serializeMcpMutation(
+    () => _deleteMcpServerUnlocked(
+      scope: scope,
+      workspaceId: workspaceId,
+      serverName: serverName,
+    ),
+  );
+
+  Future<Map<String, dynamic>> _deleteMcpServerUnlocked({
     required String scope,
     String? workspaceId,
     required String serverName,
@@ -217,12 +342,11 @@ class WorkspaceMcpCoordinator {
     final servers =
         settingsStore
             .parseMcpServersDocument(currentDocument)
-            .toList(growable: true)
-          ..removeWhere(
-            (entry) =>
-                entry.name.trim().toLowerCase() ==
-                serverName.trim().toLowerCase(),
-          );
+            .toList(growable: true);
+    bool isTarget(McpServerConfig entry) =>
+        entry.name.trim().toLowerCase() == serverName.trim().toLowerCase();
+    final removedRefs = _secretRefsOf(servers.where(isTarget));
+    servers.removeWhere(isTarget);
 
     await _writeMcpDocumentForScope(
       settingsStore: settingsStore,
@@ -230,6 +354,8 @@ class WorkspaceMcpCoordinator {
       workspacePath: resolvedWorkspacePath,
       document: settingsStore.encodeMcpServersDocument(servers),
     );
+    await _mcpRuntimeManager.forgetServer(serverName);
+    await _cleanupReplacedMcpSecrets(settingsStore, removedRefs);
 
     return readMcpSnapshot(workspaceId: workspaceId);
   }
@@ -383,6 +509,14 @@ class WorkspaceMcpCoordinator {
     required String serverName,
     required Map<String, dynamic> draftConfig,
     Map<String, dynamic> secretMutations = const {},
+    String? clientId,
+    String? clientSecret,
+    List<String> scopes = const <String>[],
+    McpOAuthRedirect? redirect,
+    bool resourceIndicator = false,
+    bool offlineAccess = false,
+    String? registrationClientName,
+    McpOAuthTokenEndpointAuthMethod? registrationTokenEndpointAuthMethod,
   }) async {
     final config = McpServerConfig.fromJson({
       'name': serverName,
@@ -391,7 +525,14 @@ class WorkspaceMcpCoordinator {
     final oauth = _runtimeStringMap(secretMutations['oauth']);
     return _mcpOAuthService.start(
       config: config,
-      clientSecret: oauth['client_secret'],
+      clientId: clientId,
+      clientSecret: clientSecret ?? oauth['client_secret'],
+      scopes: scopes,
+      redirect: redirect,
+      resourceIndicator: resourceIndicator,
+      offlineAccess: offlineAccess,
+      registrationClientName: registrationClientName,
+      registrationTokenEndpointAuthMethod: registrationTokenEndpointAuthMethod,
     );
   }
 
@@ -409,16 +550,54 @@ class WorkspaceMcpCoordinator {
   }) async {
     final grant = _mcpOAuthService.consumeApproved(flowId);
     final normalized = Map<String, dynamic>.from(config);
+    final draft = McpServerConfig.fromJson(normalized);
+    // The approved flow names the exact resource it signed in for; a draft for
+    // another address (or another kind of sign-in) never receives its grant,
+    // before any save or vault write.
+    if (draft.authType != McpAuthType.oauth ||
+        grant.resource == null ||
+        !McpServerConfig.sameOAuthResource(grant.resource!, draft.serverUrl)) {
+      throw const FormatException(
+        'The approved sign-in does not belong to this server address.',
+      );
+    }
+    // The flat aliases take precedence in fromJson; only the grant may set
+    // the metadata used to send its refresh credential.
+    normalized
+      ..remove('oauthClientId')
+      ..remove('oauthAuthUrl')
+      ..remove('oauthTokenUrl')
+      ..remove('oauthGrantedScopes')
+      ..remove('oauthTokenEndpointAuthMethod')
+      ..remove('oauthResourceIndicatorsSupported')
+      ..remove('tokenExpiry');
     normalized['oauth'] = {
-      ...Map<String, dynamic>.from(normalized['oauth'] as Map? ?? const {}),
+      ...Map<String, dynamic>.from(normalized['oauth'] as Map? ?? const {})
+        ..remove('authUrl'),
       'clientId': grant.clientId,
       'authorizationUrl': grant.authorizationUrl,
       'tokenUrl': grant.tokenUrl,
-      if (grant.expiresIn != null)
-        'tokenExpiry': DateTime.now()
-            .add(Duration(seconds: grant.expiresIn!))
-            .toUtc()
-            .toIso8601String(),
+      // The scopes the provider reported granting travel as non-secret
+      // metadata, so the surface can show what was actually approved. The key
+      // is always written, because an empty list means the provider reported
+      // none and must replace a previous grant instead of inheriting it.
+      'grantedScopes': grant.scopes,
+      // The RFC 8707 decision travels with the grant, so a refresh repeats the
+      // same choice instead of introducing a token parameter the provider never
+      // accepted. It is non-secret: it says whether an indicator was sent, not
+      // what it was.
+      'resourceIndicatorsSupported': grant.resourceIndicatorsSupported,
+      // The authentication method the grant used travels as non-secret flow
+      // metadata so a refresh sends a confidential secret the same way.
+      'tokenEndpointAuthMethod': grant.authMethod.wireName,
+      // Always stated: a grant that returned no expiry must not inherit the
+      // previous one.
+      'tokenExpiry': grant.expiresIn == null
+          ? null
+          : DateTime.now()
+                .add(Duration(seconds: grant.expiresIn!))
+                .toUtc()
+                .toIso8601String(),
     };
     normalized['_secretMutations'] = {
       'oauth': {
@@ -426,12 +605,47 @@ class WorkspaceMcpCoordinator {
         if (grant.refreshToken != null) 'refresh_token': grant.refreshToken,
         if (grant.clientSecret != null) 'client_secret': grant.clientSecret,
       },
+      // A fresh grant replaces the old token set; whatever it omits is gone.
+      if (grant.refreshToken == null) 'reset_refresh_token': true,
+      if (grant.clientSecret == null) 'reset_client_secret': true,
     };
     return saveMcpServer(
       scope: scope,
       workspaceId: workspaceId,
       config: normalized,
+      approvedOAuthResourceUrl: grant.resource,
     );
+  }
+
+  /// Removes every stored OAuth credential for one connector.
+  ///
+  /// The write goes through the ordinary save mutation with an explicit reset,
+  /// so no second configuration model appears: the document keeps its client
+  /// identity, endpoints, enablement, and tool selection, and the vault entries
+  /// are deleted in the same mutation.
+  Future<Map<String, dynamic>> revokeMcpAuthorization({
+    required String scope,
+    String? workspaceId,
+    required String serverName,
+  }) async {
+    final server = await _serverForScope(
+      serverName: serverName,
+      scope: scope,
+      workspaceId: workspaceId,
+    );
+    final snapshot = await saveMcpServer(
+      scope: scope,
+      workspaceId: workspaceId,
+      config: {
+        'name': server.name,
+        // The snapshot is ref-free: revocation clears the credentials through
+        // the reset mutation instead of re-submitting their vault handles.
+        ...server.toSnapshotJson(),
+        '_secretMutations': const {'reset_oauth': true},
+      },
+    );
+    await _mcpRuntimeManager.forgetServer(server.name);
+    return snapshot;
   }
 
   Future<Map<String, dynamic>> inspectMcpServer({
@@ -483,16 +697,16 @@ class WorkspaceMcpCoordinator {
     Map<String, String>? transientHeaders;
     Map<String, String>? transientEnvironment;
     if (draftConfig != null) {
-      server = McpServerConfig.fromJson({'name': serverName, ...draftConfig});
+      _validateProtocolEra(draftConfig);
+      final draft = Map<String, dynamic>.from(draftConfig);
+      _stripOAuthResourceBinding(draft);
+      server = McpServerConfig.fromJson({'name': serverName, ...draft});
+      _requireNoSecretRefs(server);
       if (existing != null) {
-        server = server.copyWith(
-          bearerTokenRef: existing.bearerTokenRef,
-          secretEnv: existing.secretEnv,
-          secretHeaders: existing.secretHeaders,
-          oauthClientSecretRef: existing.oauthClientSecretRef,
-          oauthAccessTokenRef: existing.oauthAccessTokenRef,
-          oauthRefreshTokenRef: existing.oauthRefreshTokenRef,
-        );
+        server = _boundToStored(existing, server, {
+          'name': serverName,
+          ...draft,
+        });
       }
       final transientBearer = secretMutations['bearer_token'];
       const McpConfigCodec().validate(
@@ -521,6 +735,7 @@ class WorkspaceMcpCoordinator {
       server,
       resolvedHeaders: transientHeaders,
       resolvedEnvironment: transientEnvironment,
+      workspacePath: resolvedWorkspacePath,
     );
     return {
       'name': server.name,
@@ -534,7 +749,7 @@ class WorkspaceMcpCoordinator {
           .map(
             (tool) => {
               'name': tool.name,
-              'description': tool.description,
+              'description': tool.description ?? '',
               'input_schema': Map<String, dynamic>.from(tool.inputSchema),
             },
           )
@@ -573,6 +788,102 @@ class WorkspaceMcpCoordinator {
             .firstOrNull;
     if (server == null) throw StateError("MCP server '$serverName' not found.");
     return server;
+  }
+
+  /// Removes both draft spellings of the sign-in's resource binding.
+  ///
+  /// The binding is daemon-owned: only a completed flow writes it (as
+  /// `approvedOAuthResourceUrl`), so a save or a probe never accepts one from
+  /// the draft, and the stored value survives an ordinary same-identity save.
+  static void _stripOAuthResourceBinding(Map<String, dynamic> json) {
+    json.remove('oauthResourceUrl');
+    final oauth = json['oauth'];
+    if (oauth is Map) {
+      json['oauth'] = Map<String, dynamic>.from(oauth)..remove('resourceUrl');
+    }
+  }
+
+  /// Whether [draft] still names the connector stored as [stored].  ///
+  /// Identity is the resource address, a stated token address, the transport,
+  /// and the kind of sign-in. Credentials and daemon-owned OAuth state belong
+  /// to that identity, so any difference means a different connector. An
+  /// omitted token address is inherited; an explicitly null one is a change.
+  bool _sameConnectorIdentity(
+    McpServerConfig stored,
+    McpServerConfig draft,
+    Map<String, dynamic> json,
+  ) {
+    final oauth = json['oauth'];
+    final statesTokenUrl = json.containsKey('oauthTokenUrl') ||
+        (oauth is Map && oauth.containsKey('tokenUrl'));
+    return stored.serverUrl == draft.serverUrl &&
+        stored.command == draft.command &&
+        (!statesTokenUrl || stored.oauthTokenUrl == draft.oauthTokenUrl) &&
+        stored.transport == draft.transport &&
+        stored.authType == draft.authType;
+  }
+
+  /// [draft] bound to the connector stored as [stored].
+  ///
+  /// Stored credentials and omitted OAuth fields belong to the identity above:
+  /// they are inherited only while it is unchanged. A changed identity keeps
+  /// the draft's own settings and fresh completion metadata but never the
+  /// stored references or omitted grant state; the caller cleans what is left
+  /// unreferenced. A stored HTTPS connector is refused when the draft says HTTP.
+  McpServerConfig _boundToStored(
+    McpServerConfig stored,
+    McpServerConfig draft,
+    Map<String, dynamic> json,
+  ) {
+    _requireNoSchemeDowngrade(stored, draft);
+    final oauth = json['oauth'];
+    bool states(String field) =>
+        json.containsKey(field == 'tokenExpiry'
+            ? field
+            : 'oauth${field[0].toUpperCase()}${field.substring(1)}') ||
+        (oauth is Map &&
+            (oauth.containsKey(field) ||
+                (field == 'authUrl' && oauth.containsKey('authorizationUrl'))));
+    T? inherit<T>(String field, T? storedValue) =>
+        states(field) ? null : storedValue;
+    final bound = _sameConnectorIdentity(stored, draft, json)
+        ? draft.copyWith(
+            bearerTokenRef: stored.bearerTokenRef,
+            secretEnv: {...stored.secretEnv, ...draft.secretEnv},
+            secretHeaders: {...stored.secretHeaders, ...draft.secretHeaders},
+            oauthClientSecretRef: stored.oauthClientSecretRef,
+            oauthAccessTokenRef: stored.oauthAccessTokenRef,
+            oauthRefreshTokenRef: stored.oauthRefreshTokenRef,
+            oauthResourceUrl: inherit('resourceUrl', stored.oauthResourceUrl),
+            oauthClientId: inherit('clientId', stored.oauthClientId),
+            oauthAuthUrl: inherit('authUrl', stored.oauthAuthUrl),
+            oauthTokenUrl: inherit('tokenUrl', stored.oauthTokenUrl),
+            oauthGrantedScopes: inherit('grantedScopes', stored.oauthGrantedScopes),
+            oauthTokenEndpointAuthMethod: inherit('tokenEndpointAuthMethod', stored.oauthTokenEndpointAuthMethod),
+            oauthResourceIndicatorsSupported: inherit('resourceIndicatorsSupported', stored.oauthResourceIndicatorsSupported),
+            tokenExpiry: inherit('tokenExpiry', stored.tokenExpiry),
+          )
+        : draft;
+    return bound.copyWith(
+      // Per-server preferences follow the name, not the connector identity.
+      toolSelection: json.containsKey('toolSelection') ? null : stored.toolSelection,
+      protocolEra: json.containsKey('protocolEra') ? null : stored.protocolEra,
+    );
+  }
+
+  /// Refuses a draft that would move a stored HTTPS connector to plain HTTP.
+  void _requireNoSchemeDowngrade(
+    McpServerConfig stored,
+    McpServerConfig draft,
+  ) {
+    if (Uri.tryParse(stored.serverUrl)?.scheme != 'https' ||
+        Uri.tryParse(draft.serverUrl)?.scheme != 'http') {
+      return;
+    }
+    throw const FormatException(
+      'An HTTPS connector cannot be changed to HTTP. Remove it and add the '
+      'plain-HTTP address as a new server.',
+    );
   }
 
   Map<String, dynamic> _encodeMcpServerEntry({

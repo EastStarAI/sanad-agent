@@ -182,6 +182,64 @@ void main() {
     expect(socket.capturedCommands, isEmpty);
   });
 
+  test('requestToolBackground emits one request naming the call', () async {
+    final requestId = await commands.requestToolBackground(
+      sessionId: 'session-1',
+      toolCallId: 'call-1',
+    );
+
+    expect(requestId, isNotNull);
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'tool_background_request');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload.keys.toSet(), {'request_id', 'session_id', 'tool_call_id'});
+    expect(payload, {
+      'request_id': requestId,
+      'session_id': 'session-1',
+      'tool_call_id': 'call-1',
+    });
+  });
+
+  test('cancelToolCall emits one cancel request naming the call', () async {
+    final requestId = await commands.cancelToolCall(
+      sessionId: 'session-1',
+      toolCallId: 'call-1',
+    );
+
+    expect(requestId, isNotNull);
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'tool_cancel_request');
+    expect(command['payload'], {
+      'request_id': requestId,
+      'session_id': 'session-1',
+      'tool_call_id': 'call-1',
+    });
+  });
+
+  test('tool controls send nothing while disconnected or unnamed', () async {
+    socket.setConnected(false);
+    expect(
+      await commands.requestToolBackground(
+        sessionId: 'session-1',
+        toolCallId: 'call-1',
+      ),
+      isNull,
+    );
+    expect(
+      await commands.cancelToolCall(
+        sessionId: 'session-1',
+        toolCallId: 'call-1',
+      ),
+      isNull,
+    );
+    socket.setConnected(true);
+    expect(
+      await commands.cancelToolCall(sessionId: 'session-1', toolCallId: ''),
+      isNull,
+    );
+    expect(socket.capturedCommands, isEmpty);
+  });
+
   test('deleteSession fails when the daemon does not confirm deletion', () async {
     socket.setConnected(false);
 
@@ -2240,6 +2298,250 @@ void main() {
     expect(store.currentPendingSuspendedRequest?.requestId, 'permission-1');
   });
 
+  test('loadSessionHistory reconciles stale pending ids while keeping in-flight live requests', () async {
+    store.activateSession('session-1');
+    store.setPendingSuspendedRequest(
+      DeviceSuspendedRequest.fromJson({
+        'request_id': 'req-stale',
+        'session_id': 'session-1',
+        'tool_name': 'read_file',
+      }),
+    );
+
+    final future = commands.loadSessionHistory('session-1');
+    final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
+
+    // A brand-new live request arrives while get_session_history is in flight.
+    store.setPendingSuspendedRequest(
+      DeviceSuspendedRequest.fromJson({
+        'request_id': 'req-live-inflight',
+        'session_id': 'session-1',
+        'tool_name': 'shell_execute',
+      }),
+    );
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'payload': {
+        'request_id': payload['request_id'],
+        'messages': const [],
+        'pending_permission_request_ids': ['req-still-open'],
+        'pending_permission_request': {
+          'request_id': 'req-still-open',
+          'session_id': 'session-1',
+          'tool_name': 'read_file',
+        },
+      },
+    });
+
+    await future;
+
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toSet(),
+      {'req-still-open', 'req-live-inflight'},
+    );
+  });
+
+  group('loadSessionHistory pending request race reconciliation across all suspended request kinds', () {
+    final requestKinds = <({String label, Map<String, dynamic> Function(String requestId) build})>[
+      (
+        label: 'permission',
+        build: (id) => {
+          'request_id': id,
+          'session_id': 'session-1',
+          'tool_name': 'read_file',
+          'permission_class': 'filesystem_read',
+        },
+      ),
+      (
+        label: 'clarification',
+        build: (id) => {
+          'request_id': id,
+          'session_id': 'session-1',
+          'tool_name': 'system_ask_user',
+          'question': 'Continue?',
+        },
+      ),
+      (
+        label: 'secret',
+        build: (id) => {
+          'request_id': id,
+          'session_id': 'session-1',
+          'tool_name': 'system_request_secret',
+          'fields': [
+            {'name': 'API_KEY', 'label': 'API Key'},
+          ],
+        },
+      ),
+      (
+        label: 'elicitation',
+        build: (id) => {
+          'request_id': id,
+          'session_id': 'session-1',
+          'tool_name': 'mcp_elicitation',
+          'permission_class': 'mcp_elicitation',
+          'elicitation': {'server_name': 'srv', 'message': 'Proceed?', 'fields': const []},
+        },
+      ),
+    ];
+
+    for (final kind in requestKinds) {
+      test('${kind.label}: older history reply does not revive request after live clear', () async {
+        store.activateSession('session-1');
+        final requestId = 'req-${kind.label}-clear';
+        store.setPendingSuspendedRequest(DeviceSuspendedRequest.fromJson(kind.build(requestId)));
+
+        final historyFuture = commands.loadSessionHistory('session-1');
+        final requestPayload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+
+        // Live targeted resolution clears the card while history is in flight.
+        store.clearPendingSuspendedRequestForSession('session-1', requestId: requestId);
+        expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
+
+        // Older snapshot carrying both complete list and singleton arrives after the clear.
+        socket.eventRouter.routeEvent({
+          'device_id': 'agent-1',
+          'event': 'session_history',
+          'payload': {
+            'request_id': requestPayload['request_id'],
+            'messages': const [],
+            'pending_permission_request_ids': [requestId],
+            'pending_permission_request': kind.build(requestId),
+          },
+        });
+        await historyFuture;
+
+        expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
+      });
+
+      test('${kind.label}: older history reply does not revive request after live terminal clear', () async {
+        store.activateSession('session-1');
+        final requestId = 'req-${kind.label}-terminal';
+        store.setPendingSuspendedRequest(DeviceSuspendedRequest.fromJson(kind.build(requestId)));
+
+        final historyFuture = commands.loadSessionHistory('session-1');
+        final requestPayload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+
+        // Terminal clear (stopped/final_answer/error) wipes the session while history is in flight.
+        store.clearPendingSuspendedRequestForSession('session-1');
+
+        socket.eventRouter.routeEvent({
+          'device_id': 'agent-1',
+          'event': 'session_history',
+          'payload': {
+            'request_id': requestPayload['request_id'],
+            'messages': const [],
+            'pending_permission_request': kind.build(requestId),
+          },
+        });
+        await historyFuture;
+
+        expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
+      });
+
+      test('${kind.label}: older history reply does not evict live arrival', () async {
+        store.activateSession('session-1');
+        final requestId = 'req-${kind.label}-arrive';
+
+        final historyFuture = commands.loadSessionHistory('session-1');
+        final requestPayload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+
+        // Live request arrives while history is in flight.
+        store.setPendingSuspendedRequest(DeviceSuspendedRequest.fromJson(kind.build(requestId)));
+
+        socket.eventRouter.routeEvent({
+          'device_id': 'agent-1',
+          'event': 'session_history',
+          'payload': {
+            'request_id': requestPayload['request_id'],
+            'messages': const [],
+            'pending_permission_request_ids': const [],
+            'pending_permission_request': null,
+          },
+        });
+        await historyFuture;
+
+        expect(
+          store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+          [requestId],
+        );
+      });
+
+      test('${kind.label}: live clear then live re-arrival keeps new live request', () async {
+        store.activateSession('session-1');
+        final requestId = 'req-${kind.label}-reopen';
+        store.setPendingSuspendedRequest(DeviceSuspendedRequest.fromJson(kind.build(requestId)));
+
+        final historyFuture = commands.loadSessionHistory('session-1');
+        final requestPayload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+
+        store.clearPendingSuspendedRequestForSession('session-1');
+        store.setPendingSuspendedRequest(
+          DeviceSuspendedRequest.fromJson({
+            ...kind.build(requestId),
+            'created_at': '2026-12-23T05:00:00Z',
+          }),
+        );
+
+        socket.eventRouter.routeEvent({
+          'device_id': 'agent-1',
+          'event': 'session_history',
+          'payload': {
+            'request_id': requestPayload['request_id'],
+            'messages': const [],
+            'pending_permission_request': kind.build(requestId),
+          },
+        });
+        await historyFuture;
+
+        final pending = store.attentionStateFor('session-1').pendingSuspendedRequests;
+        expect(pending.map((r) => r.requestId).toList(), [requestId]);
+        expect(pending.single.createdAt?.toUtc().toIso8601String(), '2026-12-23T05:00:00.000Z');
+      });
+    }
+
+    test('getSessions reply older than live clear does not revive request', () async {
+      store.activateSession('session-1');
+      store.setPendingSuspendedRequest(
+        DeviceSuspendedRequest.fromJson({
+          'request_id': 'req-session-list',
+          'session_id': 'session-1',
+          'tool_name': 'read_file',
+        }),
+      );
+
+      final sessionsFuture = commands.getSessions();
+      final requestPayload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+
+      store.clearPendingSuspendedRequestForSession('session-1', requestId: 'req-session-list');
+
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'sessions_list',
+        'request_id': requestPayload['request_id'],
+        'payload': {
+          'request_id': requestPayload['request_id'],
+          'sessions': [
+            {
+              'id': 'session-1',
+              'device_id': 'agent-1',
+              'title': 'Open',
+              'pending_permission_request': {
+                'request_id': 'req-session-list',
+                'session_id': 'session-1',
+                'tool_name': 'read_file',
+              },
+            },
+          ],
+        },
+      });
+      await sessionsFuture;
+
+      expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
+    });
+  });
+
   test('loadSessionHistory restores runtime_notice and queued_messages from the daemon snapshot', () async {
     final future = commands.loadSessionHistory('session-1');
 
@@ -2652,6 +2954,83 @@ void main() {
       async.flushMicrotasks();
       expect(noOpCompleted, isTrue, reason: 'nothing to compact stays silent');
     });
+  });
+  test('an elicitation accept carries its action and values only in the response command', () async {
+    store.activateSession('session-1');
+    const request = DeviceSuspendedRequest(
+      requestId: 'elicit-1',
+      sessionId: 'session-1',
+      toolName: 'mcp_elicitation',
+      permissionClass: 'mcp_elicitation',
+      scope: 'once',
+      workspaceId: 'workspace-1',
+      workspaceName: 'desktop-agent',
+      workspacePath: '/repo',
+      toolInput: {},
+      tool: {},
+    );
+
+    await commands.respondToSuspendedRequest(
+      request,
+      allow: true,
+      scope: 'once',
+      elicitationAction: 'accept',
+      elicitationContent: const {
+        'recipient': 'person@example.com',
+        'access_token': 'dummy-secret-546',
+      },
+    );
+
+    final emitted = socket.capturedCommands.last;
+    expect(emitted['device_id'], 'agent-1');
+    expect(emitted['command'], 'tool_permission_response');
+    expect(emitted['payload'], {
+      'session_id': 'session-1',
+      'request_id': 'elicit-1',
+      'allowed': true,
+      'scope': 'once',
+      'elicitation_action': 'accept',
+      'elicitation_content': {
+        'recipient': 'person@example.com',
+        'access_token': 'dummy-secret-546',
+      },
+    });
+  });
+
+  test('elicitation decline and cancel never include submitted values', () async {
+    store.activateSession('session-1');
+    const request = DeviceSuspendedRequest(
+      requestId: 'elicit-2',
+      sessionId: 'session-1',
+      toolName: 'mcp_elicitation',
+      permissionClass: 'mcp_elicitation',
+      scope: 'once',
+      workspaceId: null,
+      workspaceName: null,
+      workspacePath: null,
+      toolInput: {},
+      tool: {},
+    );
+
+    for (final action in ['decline', 'cancel']) {
+      await commands.respondToSuspendedRequest(
+        request,
+        allow: false,
+        scope: 'once',
+        elicitationAction: action,
+        elicitationContent: const {'access_token': 'dummy-secret-546'},
+      );
+      final payload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+      expect(payload, {
+        'session_id': 'session-1',
+        'request_id': 'elicit-2',
+        'allowed': false,
+        'scope': 'once',
+        'elicitation_action': action,
+      });
+      expect(payload.containsKey('elicitation_content'), isFalse);
+      expect(payload.toString(), isNot(contains('dummy-secret-546')));
+    }
   });
 }
 

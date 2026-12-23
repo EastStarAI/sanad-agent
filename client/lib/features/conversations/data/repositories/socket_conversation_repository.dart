@@ -293,6 +293,26 @@ class SocketConversationRepository
   );
 
   @override
+  Future<String?> requestToolBackground(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) => _clientFor(agent).requestToolBackground(
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+  );
+
+  @override
+  Future<String?> cancelToolCall(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) => _clientFor(agent).cancelToolCall(
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+  );
+
+  @override
   Future<String?> stop(
     DeviceConfig agent, {
     String? sessionId,
@@ -653,6 +673,8 @@ class SocketConversationRepository
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) {
     return _clientFor(agent).respondToSuspendedRequest(
       request,
@@ -660,7 +682,9 @@ class SocketConversationRepository
       scope: scope,
       comment: comment,
       answer: answer,
-        secretValues: secretValues,
+      secretValues: secretValues,
+      elicitationAction: elicitationAction,
+      elicitationContent: elicitationContent,
     );
   }
 

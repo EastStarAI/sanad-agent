@@ -172,6 +172,16 @@ abstract class ConversationRepository {
     required String messageId,
     required String requestId,
   });
+  Future<String?> requestToolBackground(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  });
+  Future<String?> cancelToolCall(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  });
   Future<String?> stop(
     DeviceConfig agent, {
     String? sessionId,
@@ -336,6 +346,8 @@ abstract class ConversationRepository {
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   });
   Future<WorkspacePolicy> getWorkspacePolicy(
     DeviceConfig agent,

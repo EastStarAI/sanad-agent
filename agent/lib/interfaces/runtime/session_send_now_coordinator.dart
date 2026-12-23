@@ -16,6 +16,7 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 import 'manual_compaction_reservation.dart';
+import 'background_result_delivery.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_stop_coordinator.dart';
@@ -194,6 +195,7 @@ class SessionSendNowCoordinator {
         ]);
       }
       _drainNextQueuedEvent(sessionId);
+      BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
     } finally {
       _sendNowInFlight.remove(sessionId);
       if (!released &&
@@ -300,6 +302,7 @@ class SessionSendNowCoordinator {
     _busySessions.remove(sessionId);
     _turnExecutor.removeActiveRun(sessionId);
     _drainNextQueuedEvent(sessionId);
+    BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
   }
 
   PendingSteerSendNowCoordinator _dbCoordinatorFor(

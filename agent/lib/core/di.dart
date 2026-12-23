@@ -135,9 +135,7 @@ void setupDI() {
     () => AuthManager(
       secretStore: getIt<AgentSecretStore>(),
       awaitVaultReady: () =>
-          SecretVaults.current?.readyWithin(
-            secretVaultStartupReadyDeadline,
-          ) ??
+          SecretVaults.current?.readyWithin(secretVaultStartupReadyDeadline) ??
           Future.value(true),
     ),
   );
@@ -197,9 +195,11 @@ void setupDI() {
   // idle wake.
   getIt.registerLazySingleton<BackgroundResultDeliveryService>(
     () => BackgroundResultDeliveryService(
-      repository: () => getIt<PersistedRuntimeStateRepository>().backgroundTasks,
-      serializeOperation:
-          getIt<SessionRunOrchestrator>().stopCoordinator.serializeSessionOperation,
+      repository: () =>
+          getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      serializeOperation: getIt<SessionRunOrchestrator>()
+          .stopCoordinator
+          .serializeSessionOperation,
       runnerFor: (sessionId) => getIt<AgentRunner>(param1: sessionId),
       activeRunnerFor: getIt<SessionRunOrchestrator>().activeRunnerFor,
       isSessionBusy: getIt<SessionRunOrchestrator>().isSessionBusy,
@@ -670,6 +670,7 @@ void setupDI() {
         metadata: getIt<UserSecretMetadataRepository>(),
       ),
       notifications: getIt<NotificationDispatcher>(),
+      backgroundTasks: getIt<ToolBackgroundRegistry>(),
     ),
   );
   getIt.registerLazySingleton<SuspendedCheckpointStore>(
@@ -695,6 +696,17 @@ void setupDI() {
       policyStore: getIt<WorkspacePolicyStore>(),
       platformRuntimeBridge: getIt<PlatformRuntimeBridge>(),
       checkpointStore: getIt<SuspendedCheckpointStore>(),
+      // A call waiting for approval must not spend its deadline waiting.
+      onApprovalWaitStarted: (sessionId, toolCallId) =>
+          getIt<ToolBackgroundRegistry>().pauseDeadlineForApproval(
+            sessionId,
+            toolCallId,
+          ),
+      onApprovalWaitEnded: (sessionId, toolCallId) =>
+          getIt<ToolBackgroundRegistry>().resumeDeadlineAfterApproval(
+            sessionId,
+            toolCallId,
+          ),
     ),
   );
   getIt.registerLazySingleton<WebSearchService>(
@@ -705,15 +717,18 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WebFetchService>(() => WebFetchService());
 
-  getIt.registerLazySingleton<LocalRuntimeCatalog>(
-    () => LocalRuntimeCatalog(
-      workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+  getIt.registerLazySingleton<LocalRuntimeCatalog>(() {
+    final workspaceRuntimeService = getIt<LocalWorkspaceRuntimeService>();
+    return LocalRuntimeCatalog(
+      workspaceRuntimeService: workspaceRuntimeService,
+      mcpRuntimeManager: workspaceRuntimeService.mcpRuntimeManager,
       permissionManager: getIt<PermissionManager>(),
       platformRuntimeBridge: getIt<PlatformRuntimeBridge>(),
       webSearchService: getIt<WebSearchService>(),
       webFetchService: getIt<WebFetchService>(),
-    ),
-  );
+      workspacePolicyStore: getIt<WorkspacePolicyStore>(),
+    );
+  });
 
   getIt.registerLazySingleton<SanadProtocolBridge>(() => SanadProtocolBridge());
   getIt.registerLazySingleton<LocalWorkspaceRuntimeService>(

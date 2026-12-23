@@ -71,6 +71,7 @@ void main() {
     bool workspace = false,
     bool embedded = false,
     DeviceConfig? target,
+    Locale locale = const Locale('en'),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -81,6 +82,7 @@ void main() {
       Provider<McpRuntimeClient>.value(
         value: client,
         child: MaterialApp(
+            locale: locale,
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en'), Locale('ar')],
           home: embedded
@@ -144,7 +146,7 @@ void main() {
     );
 
     expect(
-      find.text('This device is offline. Reconnect to manage MCP servers.'),
+      find.text('This device is offline. Reconnect to manage custom servers.'),
       findsOneWidget,
     );
     final addButton = find.byKey(const ValueKey('add-mcp-server'));
@@ -252,6 +254,27 @@ void main() {
     expect(tester.widget<Switch>(find.byType(Switch).first).onChanged, isNull);
   });
 
+  testWidgets('effective origin chips localize in both languages', (tester) async {
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      final l10n = await AppLocalizations.delegate.load(locale);
+      await pumpManagement(tester, workspace: true, locale: locale);
+      await tester.tap(find.text(l10n.mcpEffective));
+      await _pumpFrames(tester);
+
+      expect(
+        find.text(l10n.workspaceLabel),
+        findsOneWidget,
+        reason: 'the workspace origin chip comes from the ARB files for $locale',
+      );
+      expect(
+        find.text('Workspace'),
+        locale.languageCode == 'en' ? findsOneWidget : findsNothing,
+        reason: 'no fixed English origin label remains for $locale',
+      );
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('compact card wraps actions without overflow', (tester) async {
     await pumpManagement(tester, size: const Size(320, 700));
     await expandServer(tester);
@@ -268,6 +291,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('mounting does not inspect every enabled server', (
+    tester,
+  ) async {
+    await pumpManagement(tester);
+
+    expect(localSocket.commandsNamed('inspect_mcp_server'), isEmpty);
+
+    await expandServer(tester);
+    expect(localSocket.commandsNamed('inspect_mcp_server'), hasLength(1));
+  });
+
+  testWidgets('a tool toggle keeps the expanded card inspected', (
+    tester,
+  ) async {
+    await pumpManagement(tester);
+    await expandServer(tester);
+    expect(localSocket.commandsNamed('inspect_mcp_server'), hasLength(1));
+    expect(find.text('search'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('Disable tool search'));
+    await _pumpFrames(tester);
+
+    expect(localSocket.commandsNamed('save_mcp_server'), hasLength(1));
+    expect(localSocket.commandsNamed('inspect_mcp_server'), hasLength(2));
+    expect(find.text('search'), findsOneWidget);
+    expect(find.text('Search indexed documents'), findsOneWidget);
+  });
+
   testWidgets('card, expansion, server toggle, and tools expose semantics', (
     tester,
   ) async {
@@ -275,7 +326,7 @@ void main() {
     await pumpManagement(tester);
 
     expect(
-      find.bySemanticsLabel('demo-server, Enabled, 1 tools'),
+      find.bySemanticsLabel('demo-server, Enabled, 0 tools'),
       findsOneWidget,
     );
     expect(
@@ -288,7 +339,12 @@ void main() {
     );
 
     await expandServer(tester);
+    await _pumpFrames(tester);
 
+    expect(
+      find.bySemanticsLabel('demo-server, Enabled, 1 tools'),
+      findsOneWidget,
+    );
     expect(
       find.bySemanticsLabel('Collapse demo-server details'),
       findsOneWidget,
@@ -299,6 +355,22 @@ void main() {
     );
     semantics.dispose();
   });
+
+  testWidgets('a timed-out inspection renders localized copy instead of raw StateError', (
+    tester,
+  ) async {
+    localSocket.inspectError = true;
+    await pumpManagement(tester);
+    await expandServer(tester);
+
+    expect(find.textContaining('Bad state:'), findsNothing);
+    expect(find.textContaining('Timed out waiting for'), findsNothing);
+    expect(find.textContaining('inspect_mcp_server'), findsNothing);
+    expect(
+      find.text('The server did not respond in time. Try again.'),
+      findsOneWidget,
+    );
+  });
 }
 
 Future<void> _pumpFrames(WidgetTester tester) async {
@@ -308,6 +380,8 @@ Future<void> _pumpFrames(WidgetTester tester) async {
 }
 
 class _McpManagementSocket extends FakeSanadSocketService {
+  bool inspectError = false;
+
   List<Map<String, dynamic>> commandsNamed(String command) =>
       capturedCommands.where((entry) => entry['command'] == command).toList(growable: false);
 
@@ -325,6 +399,18 @@ class _McpManagementSocket extends FakeSanadSocketService {
     final request = payload ?? const <String, dynamic>{};
     unawaited(
       Future<void>.microtask(() {
+        if (inspectError && command == 'inspect_mcp_server') {
+          debugEmitEvent({
+            'type': 'device_event',
+            'event': 'error',
+            'payload': {
+              'request_id': request['request_id'],
+              'code': 'timeout',
+              'message': 'Timed out waiting for inspect_mcp_server on Test device.',
+            },
+          });
+          return;
+        }
         debugEmitEvent({
           'type': 'device_event',
           'event': _eventFor(command),

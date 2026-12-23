@@ -245,6 +245,16 @@ class CanonicalEventTypes {
   static const String completeMcpOAuth = 'complete_mcp_oauth';
   static const String mcpOAuthCompleted = 'mcp_oauth_completed';
   static const String mcpOAuthCompletePreview = 'mcp.oauth.complete.preview';
+  static const String listConnectorCatalog = 'list_connector_catalog';
+  static const String connectorCatalogList = 'connector_catalog_list';
+  static const String connectConnector = 'connect_connector';
+  static const String connectorConnected = 'connector_connected';
+  static const String revokeConnectorAuthorization =
+      'revoke_connector_authorization';
+  static const String connectorAuthorizationRevoked =
+      'connector_authorization_revoked';
+  static const String connectorAuthorizationRevokePreview =
+      'connector.authorization.revoke.preview';
   static const String searchSlashCommands = 'search_slash_commands';
   static const String slashCommandsList = 'slash_commands_list';
   static const String listSkills = 'list_skills';
@@ -254,6 +264,14 @@ class CanonicalEventTypes {
   static const String toolPermissionResolved = 'tool_permission_resolved';
   static const String platformToolCall = 'platform_tool_call';
   static const String platformToolResult = 'platform_tool_result';
+
+  // ── Plan 252: background tools ──────────────────────────────────────────
+  /// Asks the Agent to move one still-running tool call to the background.
+  static const String toolBackgroundRequest = 'tool_background_request';
+
+  /// Asks the Agent to cancel exactly one live tool call, foreground or
+  /// background.
+  static const String toolCancelRequest = 'tool_cancel_request';
 
   // ── Plan 174: Agent-owned notification delivery ────────────────────────
   /// One dispatch step of the notification policy, addressed to one target.
@@ -333,6 +351,12 @@ class CanonicalEventTypes {
   static const String workspaceSetPermissionMode =
       'workspace.set_permission_mode';
   static const String workspacePolicyChanged = 'workspace.policy_changed';
+
+  // ── Plan 546f: workspace tool groups ──────────────────────────────────
+  static const String toolsGroups = 'tools.groups';
+  static const String toolsSetGroup = 'tools.set_group';
+  static const String toolsGroupsResult = 'tools_groups_result';
+  static const String toolsSetGroupResult = 'tools_set_group_result';
 
   // ── Folder Operations ─────────────────────────────────────────────────
   static const String createFolder = 'workspace.create_folder';
@@ -487,4 +511,25 @@ class CanonicalEventTypes {
   static const String scheduleRunsResult = 'schedule.runs_result';
   static const String scheduleChanged = 'schedule.changed';
   static const String scheduleRunFailed = 'schedule.run_failed';
+}
+
+/// Additive `background` block carried on an existing tool event (Plan 252).
+///
+/// It says the call outlived its turn: [state] is the durable task status name,
+/// [taskId] is the globally unique task id, and the two timestamps are
+/// optional. The block sits inside the open tool payload, so an older reader
+/// ignores the whole key: no event type, no terminal status and no field an
+/// older reader resolves changes.
+abstract final class BackgroundToolWire {
+  static const String key = 'background';
+  static const String state = 'state';
+  static const String taskId = 'task_id';
+  static const String movedAt = 'moved_at';
+  static const String deadlineAt = 'deadline_at';
+
+  /// The block shape, pinned by a spec test and documented in
+  /// `docs/technical/communication_protocols.md`.
+  static const Set<String> requiredKeys = {state, taskId};
+  static const Set<String> optionalKeys = {movedAt, deadlineAt};
+  static const Set<String> keys = {...requiredKeys, ...optionalKeys};
 }

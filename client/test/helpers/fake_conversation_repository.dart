@@ -104,6 +104,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   Future<void> Function(DeviceConfig agent, String sessionId)? onLoadSessionHistory;
   final List<Map<String, String>> sendPendingSteerNowRequests = [];
   bool sendPendingSteerNowDisconnected = false;
+  final List<Map<String, String>> requestToolBackgroundRequests = [];
+  final List<Map<String, String>> cancelToolCallRequests = [];
   final List<String?> stoppedSessionIds = [];
   final List<Map<String, String?>> retriedRuntimeNotices = [];
   final List<Map<String, String?>> continuedRuntimeNotices = [];
@@ -123,7 +125,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final List<Map<String, String?>> slashCommandSearchRequests = [];
   final List<Map<String, String?>> browseWorkspaceTreeRequests = [];
   final List<Map<String, String>> folderMutations = [];
-  final List<Map<String, String?>> permissionResponses = [];
+  final List<Map<String, dynamic>> permissionResponses = [];
   final List<Map<String, String>> relocateRequests = [];
   Future<DeviceWorkspace> Function(
     DeviceConfig agent,
@@ -455,6 +457,34 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     });
     if (sendPendingSteerNowDisconnected) return null;
     return requestId;
+  }
+
+  @override
+  Future<String?> requestToolBackground(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) async {
+    requestToolBackgroundRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'tool_call_id': toolCallId,
+    });
+    return toolCallId;
+  }
+
+  @override
+  Future<String?> cancelToolCall(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) async {
+    cancelToolCallRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'tool_call_id': toolCallId,
+    });
+    return toolCallId;
   }
 
   @override
@@ -964,6 +994,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) async {
     permissionResponses.add({
       'device_id': agent.id,
@@ -973,6 +1005,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'comment': comment,
       'answer': answer,
       if (secretValues != null) 'secret_names': secretValues.keys.join(','),
+      if (elicitationAction != null) 'elicitation_action': elicitationAction,
+      if (elicitationContent != null) 'elicitation_content': elicitationContent,
     });
     _pendingSuspendedByAgentId[agent.id] = null;
     _pendingSuspensionController(agent.id).add(null);

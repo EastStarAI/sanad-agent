@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
@@ -29,7 +30,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   final BackgroundToolTaskRepository Function() _repository;
   final SessionOperationSerializer _serialize;
   final MachineEntryAppender Function(String sessionId) _runnerFor;
-  final MachineEntryAppender? Function(String sessionId) _activeRunnerFor;
+  final MachineEntryTurnQueue? Function(String sessionId) _activeRunnerFor;
   final bool Function(String sessionId) _isSessionBusy;
   final bool Function(String sessionId) _isCompacting;
   final bool Function(String sessionId) _hasQueued;
@@ -47,7 +48,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     required BackgroundToolTaskRepository Function() repository,
     required SessionOperationSerializer serializeOperation,
     required MachineEntryAppender Function(String sessionId) runnerFor,
-    required MachineEntryAppender? Function(String sessionId) activeRunnerFor,
+    required MachineEntryTurnQueue? Function(String sessionId) activeRunnerFor,
     required bool Function(String sessionId) isSessionBusy,
     required bool Function(String sessionId) isCompacting,
     required bool Function(String sessionId) hasQueued,
@@ -79,8 +80,30 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     }
     _pending
         .putIfAbsent(task.sessionId, () => [])
+        .removeWhere((pending) => pending.task.taskId == task.taskId);
+    _pending
+        .putIfAbsent(task.sessionId, () => [])
         .add(_PendingResult(task, result, status));
     _schedule(task.sessionId);
+  }
+
+  /// Whether a settled task still waits for its row or for the turn's safe
+  /// point.
+  bool hasPendingDelivery(String sessionId) =>
+      _pending[sessionId]?.isNotEmpty ?? false;
+
+  /// Schedules a kept delivery after Stop or Send now released the turn.
+  ///
+  /// The entry queued on the discarded runner is not lost: its durable record
+  /// is still terminal, so the retry appends it idle and wakes the session, or
+  /// joins the successor turn once that has started.
+  static void scheduleKeptDeliveryRetry(String sessionId) {
+    if (!getIt.isRegistered<BackgroundResultDeliveryService>()) return;
+    final delivery = getIt<BackgroundResultDeliveryService>();
+    if (!delivery.hasPendingDelivery(sessionId)) return;
+    // The released run's successor (if any) starts in a microtask; one event
+    // turn later the retry either joins it or sees an idle session.
+    unawaited(Future<void>(() => delivery.retry(sessionId)));
   }
 
   /// Delivers every entry kept for [sessionId] that is still owed, and waits
@@ -139,40 +162,57 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   }
 
   Future<_WakeRequest?> _deliverInChain(String sessionId) async {
-    final batch = _pending.remove(sessionId) ?? const <_PendingResult>[];
+    final batch = List<_PendingResult>.of(
+      _pending[sessionId] ?? const <_PendingResult>[],
+    );
     if (batch.isEmpty) return null;
     final repository = _repository();
     final deliverable = <_Deliverable>[];
     for (final pending in batch) {
       final record = repository.findTask(pending.task.taskId);
-      if (record == null || record.resultMessageId != null) continue;
-      if (!record.status.isTerminal) continue;
+      if (record == null || record.resultMessageId != null) {
+        _removePending(sessionId, pending);
+        continue;
+      }
+      if (!record.status.isTerminal) {
+        _removePending(sessionId, pending);
+        continue;
+      }
       deliverable.add(_Deliverable(record, pending));
     }
     if (deliverable.isEmpty) return null;
     if (_isCompacting(sessionId)) {
       // Never into a history a compaction is replacing: keep every entry and
       // retry after the compaction releases the chain.
-      _pending.putIfAbsent(sessionId, () => []).addAll(
-        deliverable.map((item) => item.pending),
-      );
       _retryAfterCompaction(sessionId, () => _schedule(sessionId));
       return null;
     }
-    final runner = _activeRunnerFor(sessionId) ?? _runnerFor(sessionId);
+    // A running turn takes the entry only at its next safe point: inserting it
+    // mid-request would put a user row between a tool call and its results, or
+    // after the request it was meant to reach. The turn flushes it and makes
+    // one more request, so no wake is needed. An idle session gets the entry in
+    // history first and is then woken.
+    final active = _activeRunnerFor(sessionId);
+    final idleRunner = active == null ? _runnerFor(sessionId) : null;
     var deliveredAny = false;
     for (final item in deliverable) {
       final message = _secondEntry(item);
       try {
-        await runner.appendMachineEntry(message);
-        repository.transition(
-          taskId: item.record.taskId,
-          to: BackgroundToolTaskStatus.delivered,
-          resultMessageId: message.metadata!['message_id'] as String,
-        );
+        if (active != null) {
+          active.queueMachineEntry(
+            message,
+            onAppended: () {
+              _markDelivered(item.record.taskId, message);
+              _removePending(sessionId, item.pending);
+            },
+          );
+          continue;
+        }
+        await idleRunner!.appendMachineEntry(message);
+        _removePending(sessionId, item.pending);
+        _markDelivered(item.record.taskId, message);
         deliveredAny = true;
       } catch (error) {
-        _pending.putIfAbsent(sessionId, () => []).add(item.pending);
         _logger.warning(
           'Second entry for task ${item.record.taskId} is postponed: $error',
         );
@@ -180,6 +220,22 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     }
     if (!deliveredAny) return null;
     return _WakeRequest(_wakeId(deliverable.first));
+  }
+
+  void _removePending(String sessionId, _PendingResult pending) {
+    final list = _pending[sessionId];
+    if (list == null) return;
+    list.remove(pending);
+    if (list.isEmpty) _pending.remove(sessionId);
+  }
+
+  /// Moves the durable record after its row exists, never before.
+  void _markDelivered(String taskId, Message message) {
+    _repository().transition(
+      taskId: taskId,
+      to: BackgroundToolTaskStatus.delivered,
+      resultMessageId: message.metadata!['message_id'] as String,
+    );
   }
 
   /// One wake per batch: the first delivered task names it, so a retry of the

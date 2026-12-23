@@ -6,10 +6,7 @@ import 'package:flutter/services.dart';
 
 /// One key a debug-only press may synthesize: its logical identity and the
 /// physical key whose pressed state the framework tracks.
-typedef PressKey = ({
-  LogicalKeyboardKey logical,
-  PhysicalKeyboardKey physical,
-});
+typedef PressKey = ({LogicalKeyboardKey logical, PhysicalKeyboardKey physical});
 
 /// Keys `ext.sanad_client.press_key` may press, by lower-case request name.
 ///

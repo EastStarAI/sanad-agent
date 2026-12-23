@@ -8,6 +8,7 @@ class DeviceSkillEntry {
     required this.active,
     this.description,
     this.shadowedBy,
+    this.available = true,
   });
 
   final String name;
@@ -15,6 +16,13 @@ class DeviceSkillEntry {
   final bool active;
   final String? description;
   final String? shadowedBy;
+
+  /// Whether the effective tool policy lets this skill be loaded.
+  ///
+  /// The Agent answers for the effective document (baseline narrowed by the
+  /// workspace), so a skill switched off globally reports false even in a
+  /// workspace that never touched it.
+  final bool available;
 
   factory DeviceSkillEntry.fromJson(Map<String, dynamic> json) {
     final origin = Map<String, dynamic>.from(json['origin'] as Map? ?? const {});
@@ -25,6 +33,7 @@ class DeviceSkillEntry {
       origin: origin['kind']?.toString() ?? origin['scope']?.toString() ?? 'device',
       active: json['active'] != false,
       shadowedBy: shadowed['name']?.toString(),
+      available: json['available'] != false,
     );
   }
 }

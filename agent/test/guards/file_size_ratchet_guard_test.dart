@@ -18,15 +18,14 @@ const int productionLineLimit = 1000;
 /// the same pull request, and a file that drops under [productionLineLimit]
 /// loses its entry.
 const Map<String, int> allowlistedFiles = <String, int>{
-  'lib/cli/client/local_gateway_cli_client.dart': 1159,
-  'lib/cli/oneshot/oneshot_runner.dart': 1486,
+  'lib/cli/client/local_gateway_cli_client.dart': 1082,
+  'lib/cli/oneshot/oneshot_runner.dart': 1450,
   'lib/engine/adapters/base_anthropic_adapter.dart': 1260,
   'lib/engine/adapters/base_openai_adapter.dart': 1509,
   'lib/engine/agent_runner.dart': 1872,
   'lib/engine/context/context_compaction_engine.dart': 2026,
-  'lib/engine/runtime/tool_execution_coordinator.dart': 1045,
+  'lib/engine/runtime/tool_execution_coordinator.dart': 1026,
   'lib/evolution/db/compaction_boundary_repository.dart': 1136,
-  'lib/evolution/db/runtime/session_execution_state_coordinator.dart': 1031,
   'lib/evolution/scheduling/schedule_model.dart': 1143,
   'lib/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart':
       1010,

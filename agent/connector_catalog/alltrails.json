@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "alltrails",
+  "name": "AllTrails",
+  "description": "AllTrails: find hikes and trails with reviews and ratings.",
+  "category": "data",
+  "rank": 60,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://www.alltrails.com/mcp"
+  },
+  "authorization": {
+    "kind": "none"
+  },
+  "post_connect": "No account is needed. Ask about trails or hikes; the five tools have large schemas, so enable this connector only when you need trail research.",
+  "source": "https://www.alltrails.com/mcp"
+}

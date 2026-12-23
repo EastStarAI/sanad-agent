@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "algolia",
+  "name": "Algolia",
+  "description": "Algolia search: indices, analytics, and settings (read-only).",
+  "category": "data",
+  "rank": 38,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.algolia.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad to search an Algolia index or inspect analytics to see which tools this connection exposes.",
+  "source": "https://www.algolia.com/doc/guides/model-context-protocol/productivity-mcp"
+}

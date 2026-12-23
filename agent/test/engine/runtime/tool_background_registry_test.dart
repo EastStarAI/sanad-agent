@@ -455,6 +455,71 @@ void main() {
       expect(stored.storageName, status.name, reason: status.name);
     }
   });
+
+  test('a Client move request detaches the call now, not at the timer', () async {
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+      moveAfter: const Duration(minutes: 10),
+    );
+    final scope = RunCancellationScope(
+      sessionId: sessionId,
+      workItemId: null,
+      runId: 'run-1',
+      generation: 1,
+    );
+    final result = Completer<ToolExecutionResult>();
+    final execution = registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: ToolCall(
+        id: 'call-manual',
+        name: 'shell_execute',
+        arguments: const {},
+      ),
+      runScope: scope,
+      run: (_, _) => result.future,
+      onForegroundProgress: (_) {},
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(registry.requestMove(sessionId, 'call-manual'), isTrue);
+    final outcome = await execution;
+
+    expect(outcome.moved, isNotNull);
+    expect(
+      outcome.result.displayText,
+      contains('Still running in the background as task'),
+    );
+    expect(
+      records.findTask(outcome.moved!.taskId)!.status,
+      BackgroundToolTaskStatus.running,
+    );
+    // An already moved call and an unknown one change nothing.
+    expect(registry.requestMove(sessionId, 'call-manual'), isFalse);
+    expect(registry.requestMove(sessionId, 'call-missing'), isFalse);
+
+    result.complete(ToolExecutionResult.text('done'));
+    await outcome.moved!.settled.future;
+  });
+
+  test('the tool-row x cancels exactly the named call', () async {
+    final first = register(toolCallId: 'call-a');
+    final second = register(toolCallId: 'call-b');
+    var cleaned = 0;
+    first.cancellationScope.register('process', () async => cleaned++);
+
+    expect(await registry.cancelToolCall(sessionId, 'call-a'), isTrue);
+
+    expect(cleaned, 1);
+    expect(registry.task(first.taskId), isNull);
+    expect(
+      registry.task(second.taskId),
+      isNotNull,
+      reason: 'a sibling call keeps running',
+    );
+    expect(await registry.cancelToolCall(sessionId, 'call-missing'), isFalse);
+    registry.release(second);
+  });
 }
 
 /// Counts terminal writes and fails every one, so a test can prove the

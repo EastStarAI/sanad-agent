@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dar
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/runner_recovery_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
@@ -50,6 +51,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 
 import 'interfaces_test.mocks.dart';
+import '../support/isolated_sanad_test_home.dart';
 
 /// Waits for an asynchronous projection to reach [condition] without sleeping
 /// through a production interval; the bound only turns a hung test into an
@@ -70,6 +72,20 @@ List<GatewayResponse> _captureResponses(MockBasePlatform platform) {
   return responses;
 }
 
+/// The orchestrator seeds a restored retry on the runner's coordinator; these
+/// tests own no retry state, so the one seed is a no-op instead of a
+/// `MissingStubError` that a restore path would swallow.
+class _NoopRecoveryCoordinator extends Fake
+    implements RunnerRecoveryCoordinator {
+  @override
+  void seedRestoredRetry(
+    RuntimeRecoveryService recovery,
+    String sessionId,
+    String? resumeReason,
+    String? requestId,
+  ) {}
+}
+
 @GenerateMocks([
   BasePlatform,
   AgentRunner,
@@ -78,6 +94,7 @@ List<GatewayResponse> _captureResponses(MockBasePlatform platform) {
   TitleService,
 ])
 void main() {
+  useIsolatedSanadTestHome();
   late GatewayManager gatewayManager;
   late MockBasePlatform mockPlatform;
   late MockBasePlatform mirrorPlatform;
@@ -130,6 +147,8 @@ Use the review skill.''',
     mockPlatform = MockBasePlatform();
     mirrorPlatform = MockBasePlatform();
     mockAgentRunner = MockAgentRunner();
+    when(mockAgentRunner.recoveryCoordinator)
+        .thenReturn(_NoopRecoveryCoordinator());
     mockSessionManager = MockSessionManager();
 
     // Mock platform ID
@@ -4297,7 +4316,7 @@ Use the review skill.''',
         expect(first?.checkpoint.resolvedDecision, const {
           'answer': 'durable answer',
         });
-        expect(first?.workItem.state, SessionWorkState.resuming);
+        expect(first?.workItem!.state, SessionWorkState.resuming);
         expect(second, isNull);
       },
     );

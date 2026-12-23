@@ -203,6 +203,15 @@ class SanadHomeBootstrap {
         file.statSync().type == FileSystemEntityType.file;
   }
 
+  /// Byte length of the regular Home file at [relative], or `null` when it is
+  /// absent.
+  int? secretFileLength(String relative) {
+    final file = File(child(relative));
+    if (!file.existsSync()) return null;
+    _assertRegularFile(file);
+    return file.lengthSync();
+  }
+
   /// Acquires a stable exclusive lock whose ownership lasts until the returned
   /// lease is released. Long-lived runtimes use this before opening SQLite.
   Future<SanadHomeFileLockLease> acquireFileLock(
@@ -289,6 +298,42 @@ class SanadHomeBootstrap {
     if (!file.existsSync()) return;
     _assertRegularFile(file);
     file.deleteSync();
+  }
+
+  /// Names of the immediate child directories of [relative], sorted.
+  ///
+  /// Returns an empty list when [relative] does not exist. Rejects a
+  /// non-directory entry, a link on the path, or a link child, matching the
+  /// boundary containment rules. Only directory metadata is read; no file
+  /// content or ownership is touched.
+  List<String> listChildDirectoryNamesSync(String relative) {
+    final root = Directory(child(relative));
+    final type = FileSystemEntity.typeSync(root.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return const <String>[];
+    if (type != FileSystemEntityType.directory) {
+      throw const SanadHomeBoundaryViolation(
+        'non_directory',
+        'Sanad runtime directory access requires a directory.',
+      );
+    }
+    final names = <String>[];
+    final entries = root.listSync(followLinks: false)
+      ..sort((a, b) => a.path.compareTo(b.path));
+    for (final entity in entries) {
+      final entityType = FileSystemEntity.typeSync(
+        entity.path,
+        followLinks: false,
+      );
+      if (entityType == FileSystemEntityType.link) {
+        throw const SanadHomeBoundaryViolation(
+          'symlink_target',
+          'Symbolic links are not allowed at the Sanad runtime boundary.',
+        );
+      }
+      if (entityType != FileSystemEntityType.directory) continue;
+      names.add(p.basename(entity.path));
+    }
+    return names;
   }
 
   Map<String, List<int>> readDirectoryBytesSync(String relative) {

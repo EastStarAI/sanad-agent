@@ -3194,6 +3194,18 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   }) async => null;
 
   @override
+  Future<String?> requestToolBackground({
+    required String sessionId,
+    required String toolCallId,
+  }) async => null;
+
+  @override
+  Future<String?> cancelToolCall({
+    required String sessionId,
+    required String toolCallId,
+  }) async => null;
+
+  @override
   Future<String?> stop({
     String? sessionId,
     String? requestId,
@@ -3437,6 +3449,8 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) async {
     _pendingSuspendedRequest = allow ? null : _pendingSuspendedRequest;
     _pendingSuspendedController.add(_pendingSuspendedRequest);

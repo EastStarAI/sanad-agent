@@ -54,10 +54,13 @@ import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.d
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:test/test.dart';
 
+import '../support/isolated_sanad_test_home.dart';
+
 import 'compaction_queue_integration_test.mocks.dart';
 
 @GenerateMocks([AgentRunner, SessionManager, TitleService])
 void main() {
+  useIsolatedSanadTestHome();
   late MockAgentRunner mockAgentRunner;
   late MockSessionManager mockSessionManager;
   late SessionRunOrchestrator orchestrator;

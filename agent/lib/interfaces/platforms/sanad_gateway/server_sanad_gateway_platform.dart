@@ -14,7 +14,6 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
-import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
 import 'package:sanad_agent/interfaces/platforms/base_platform.dart';
 
 import 'capabilities_loader.dart';
@@ -66,6 +65,9 @@ class ServerSanadGatewayPlatform extends BasePlatform
     CanonicalEventTypes.getMcpOAuthStatus,
     CanonicalEventTypes.cancelMcpOAuth,
     CanonicalEventTypes.completeMcpOAuth,
+    CanonicalEventTypes.listConnectorCatalog,
+    CanonicalEventTypes.connectConnector,
+    CanonicalEventTypes.revokeConnectorAuthorization,
   };
   static const _remoteMcpManagementDisabledCode =
       'remote_mcp_management_disabled';
@@ -979,15 +981,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
     final localDeliveryExclusions =
         deliveryPresence?.takeLocalDelivery(response.eventId) ??
         const <String>{};
-    // The interest gate precedes canonical translation/serialization; a
-    // notification instruction is exempt (communication_protocols.md §7.5)
-    // because the relay owns the push tokens and the target may be offline.
-    final notification = NotificationWire.isInstructionEvent(
-      response.message.metadata?['canonical_event_type']?.toString(),
-    );
-    if (deliveryPresence?.claimCloudEgress(always: notification) == false) {
-      return;
-    }
+    if (deliveryPresence?.claimResponseEgress(response) == false) return;
     final canonicalEvent = _protocolBridge.translateResponse(response);
     await _emitAgentEvent(
       _protocolBridge.buildAgentEventEnvelope(canonicalEvent),

@@ -5,7 +5,10 @@ import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
+import 'package:sanad_agent/capabilities/tools/system/background_task_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/host_capability_discovery_tool.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
@@ -19,6 +22,8 @@ import 'package:sanad_agent/capabilities/tools/system/mouse_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/keyboard_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -49,31 +54,55 @@ class LocalRuntimeCatalog {
     WorkspacePathResolver? pathResolver,
     AdmittedAttachmentPathsResolver? admittedAttachmentPathsResolver,
     WorkspacePolicyStore? workspacePolicyStore,
+    ToolGroupStore? toolGroupStore,
     Map<String, String>? hostEnvironment,
     UserSecretVault? userSecrets,
   }) : _workspaceRuntimeService = workspaceRuntimeService,
-       _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore(),
+       _toolGroupStore = toolGroupStore ?? ToolGroupStore(),
        _hostEnvironment = hostEnvironment,
        _webSearchService = webSearchService ?? WebSearchService(),
        _webFetchService = webFetchService ?? WebFetchService(),
-       _mcpRuntimeManager = mcpRuntimeManager ?? McpRuntimeManager(),
-       _permissionManager = permissionManager ?? PermissionManager(),
        _platformRuntimeBridge =
            platformRuntimeBridge ?? PlatformRuntimeBridge(),
        _pathResolver = pathResolver ?? const WorkspacePathResolver(),
        _admittedAttachmentPathsResolver =
            admittedAttachmentPathsResolver ?? _noAdmittedAttachmentPaths,
-       _userSecrets = userSecrets;
+       _userSecrets = userSecrets {
+    _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore();
+    _permissionManager =
+        permissionManager ??
+        PermissionManager(policyStore: _workspacePolicyStore);
+    _mcpRuntimeManager =
+        mcpRuntimeManager ??
+        McpRuntimeManager(
+          workspacePolicyStore: _workspacePolicyStore,
+          elicitationPresenter:
+              ({
+                required String sessionId,
+                required Map<String, dynamic> payload,
+                required Duration? timeout,
+              }) => _platformRuntimeBridge.requestElicitationPermission(
+                sessionId: sessionId,
+                payload: payload,
+                timeout: timeout,
+              ),
+          onElicitationCancelled: ({required String sessionId}) =>
+              _platformRuntimeBridge.cancelPendingElicitationPermissions(
+                sessionId: sessionId,
+              ),
+        );
+  }
 
   final LocalWorkspaceRuntimeService _workspaceRuntimeService;
   final WorkspacePathResolver _pathResolver;
   final WebSearchService _webSearchService;
   final WebFetchService _webFetchService;
-  final McpRuntimeManager _mcpRuntimeManager;
-  final PermissionManager _permissionManager;
+  late final McpRuntimeManager _mcpRuntimeManager;
+  late final PermissionManager _permissionManager;
   final PlatformRuntimeBridge _platformRuntimeBridge;
   final AdmittedAttachmentPathsResolver _admittedAttachmentPathsResolver;
-  final WorkspacePolicyStore _workspacePolicyStore;
+  late final WorkspacePolicyStore _workspacePolicyStore;
+  final ToolGroupStore _toolGroupStore;
   final Map<String, String>? _hostEnvironment;
   final UserSecretVault? _userSecrets;
 
@@ -84,6 +113,9 @@ class LocalRuntimeCatalog {
   static Future<List<String>> _noAdmittedAttachmentPaths(
     String sessionId,
   ) async => const [];
+
+  /// The runtime manager whose per-turn connector offering this catalog serves.
+  McpRuntimeManager get mcpRuntimeManager => _mcpRuntimeManager;
 
   Future<List<BaseTool>> buildTools({
     required ToolsRegistry registry,
@@ -102,6 +134,14 @@ class LocalRuntimeCatalog {
       },
     );
     final attachmentsWatch = trace?.begin();
+    // One read per turn: the workspace's switched-off groups decide what this
+    // turn may offer and what it may execute. The registry keeps the same
+    // decision so a name that reaches the executor anyway is rejected there.
+    final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
+    registry.applyToolGroupPolicy(toolGroupPolicy);
+    bool allowed(BaseTool tool) => toolGroupPolicy.allowsSpec(
+      registry.specFor(tool),
+    );
     final pendingAttachmentPaths =
         getIt.isRegistered<AttachmentStore>() &&
             pendingAttachmentIds.isNotEmpty &&
@@ -138,7 +178,15 @@ class LocalRuntimeCatalog {
     final tools = <BaseTool>[
       buildWebSearchTool(webSearchService: _webSearchService),
       buildWebFetchTool(webFetchService: _webFetchService),
-      _buildSkillLoadTool(workspacePath),
+      _buildSkillLoadTool(workspacePath, toolGroupPolicy),
+      BackgroundTaskTool(
+        registry: getIt.isRegistered<ToolBackgroundRegistry>()
+            ? getIt<ToolBackgroundRegistry>()
+            : null,
+        repository: getIt.isRegistered<PersistedRuntimeStateRepository>()
+            ? getIt<PersistedRuntimeStateRepository>().backgroundTasks
+            : null,
+      ),
       buildAskUserTool(userInput: _userInput),
       ...buildSecretTools(
         request: request,
@@ -160,7 +208,11 @@ class LocalRuntimeCatalog {
         ),
       );
       final hostWatch = trace?.begin();
-      final discovery = await _hostDiscoveryTool(request, workspacePath, tools);
+      final discovery = await _hostDiscoveryTool(
+        request,
+        workspacePath,
+        tools.where(allowed).toList(growable: false),
+      );
       trace?.stage(
         'discovery_host',
         watch: hostWatch,
@@ -203,9 +255,18 @@ class LocalRuntimeCatalog {
       ),
     );
 
-    final mcpSpecs = await _mcpRuntimeManager.listToolSpecs(
+    final mcpSpecs = (await _mcpRuntimeManager.listToolSpecs(
       workspacePath: workspacePath,
-    );
+    )).where((spec) {
+      final connector = ToolGroups.connectorName(spec);
+      return connector == null || toolGroupPolicy.allowsConnector(connector);
+    }).toList(growable: false);
+    // The runtime manager owns connector liveness, so its per-turn answer is
+    // the authoritative offering: a connector the user removed or disabled is
+    // absent from it, and the registry stops serving tools whose connector is
+    // no longer behind them. Recording it instead of unregistering keeps the
+    // registry's no-removal invariant for live tools intact.
+    registry.applyConnectorOffering({for (final spec in mcpSpecs) spec.name});
     for (final spec in mcpSpecs) {
       tools.add(
         CallbackTool(
@@ -219,6 +280,9 @@ class LocalRuntimeCatalog {
             final toolContext = ToolContext(
               sessionId: context?.sessionId ?? request.sessionId,
               toolCallId: context?.toolCallId,
+              runId: context?.runId,
+              generation: context?.generation,
+              cancellationScope: context?.cancellationScope,
               metadata: {
                 ...request.toMetadata(),
                 ...?context?.metadata,
@@ -240,6 +304,7 @@ class LocalRuntimeCatalog {
               spec.name,
               args,
               workspacePath: workspacePath,
+              context: toolContext,
             );
           },
         ),
@@ -250,12 +315,15 @@ class LocalRuntimeCatalog {
     // deferrable set this turn actually contributes, connectors included.
     tools.addAll(buildToolSearchBridges(registry: registry));
 
+    // A tool group switched off for this workspace never reaches the payload:
+    // the turn only ever sees the tools it is allowed to run.
+    final allowedTools = tools.where(allowed).toList(growable: false);
     trace?.stage(
       'build_tools',
       watch: toolsWatch,
-      fields: {'tools': tools.length},
+      fields: {'tools': allowedTools.length},
     );
-    return tools;
+    return allowedTools;
   }
 
   Future<String?> _resolveTargetWorkspacePath(AgentTurnRequest request) async {
@@ -303,7 +371,10 @@ class LocalRuntimeCatalog {
     return workspace?['path'] as String?;
   }
 
-  BaseTool _buildSkillLoadTool(String? workspacePath) {
+  BaseTool _buildSkillLoadTool(
+    String? workspacePath,
+    ToolGroupPolicy policy,
+  ) {
     return CallbackTool(
       toolSpec: const LocalToolSpec(
         name: 'skill_load',
@@ -327,6 +398,11 @@ class LocalRuntimeCatalog {
       ),
       onExecute: (args, {context}) async {
         final skill = args['skill']?.toString() ?? '';
+        if (!policy.allowsSkill(skill)) {
+          throw StateError(
+            "Skill '${skill.trim()}' is turned off for this workspace.",
+          );
+        }
         return _workspaceRuntimeService.loadSkill(
           skill: skill,
           workspacePath: workspacePath,

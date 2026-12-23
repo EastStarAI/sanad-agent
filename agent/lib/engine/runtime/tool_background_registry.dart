@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../capabilities/tools/background_call_arguments.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../evolution/db/runtime/background_tool_task_repository.dart';
@@ -30,8 +31,14 @@ class BackgroundToolTask {
   /// The call's input arguments, for the second entry's command line.
   final Map<String, dynamic> arguments;
   final Completer<void> settled = Completer<void>();
+
+  /// Completed when a Client asks this still-foreground call to move now.
+  final Completer<void> moveRequested = Completer<void>();
   DateTime? movedAt;
   DateTime? deadlineAt;
+
+  /// The armed task deadline, or null while none is armed.
+  Timer? deadlineTimer;
   Future<ToolExecutionResult>? future;
   Map<String, dynamic> lastProgress = const {};
   BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running;
@@ -47,6 +54,9 @@ class BackgroundToolTask {
   /// Whether the model started this call directly in the background.
   final bool startedInBackground;
 
+  /// What the model must be told about clamped reserved arguments.
+  final List<String> notes;
+
   BackgroundToolTask({
     required this.taskId,
     required this.sessionId,
@@ -58,9 +68,18 @@ class BackgroundToolTask {
     required this.startedAt,
     this.arguments = const {},
     this.startedInBackground = false,
+    this.notes = const [],
   }) : holdsQueue = !startedInBackground;
 
   bool get isMoved => movedAt != null;
+
+  /// Asks the still-foreground call to move now. Returns false once it already
+  /// moved (or the request was made), so a repeated request is a no-op.
+  bool requestMove() {
+    if (isMoved || moveRequested.isCompleted) return false;
+    moveRequested.complete();
+    return true;
+  }
 
   /// The process fingerprint the last progress report carried, in the exact
   /// shape `ProcessFingerprint.toJson` writes.
@@ -89,7 +108,8 @@ class BackgroundToolTask {
         'for it. Go on with work that does not depend on it, or end your '
         'reply; you will continue when it arrives.';
     final output = partialOutput.trimRight();
-    return output.isEmpty ? notice : '$output\n$notice';
+    final text = output.isEmpty ? notice : '$output\n$notice';
+    return notes.isEmpty ? text : '${notes.join('\n')}\n$text';
   }
 
   /// The additive `background` block the live tool event carries.
@@ -120,6 +140,8 @@ class ToolBackgroundRegistry {
   final BackgroundEntryDelivery? _delivery;
   final Map<String, BackgroundToolTask> _tasks = {};
   final Map<String, _PendingTerminalWrite> _pendingTerminalWrites = {};
+  final Map<String, int> _approvalPauses = {};
+  final Map<String, Duration> _pausedDeadlines = {};
 
   ToolBackgroundRegistry({
     required BackgroundToolTaskRepository repository,
@@ -142,6 +164,7 @@ class ToolBackgroundRegistry {
     String? workItemId,
     DateTime? startedAt,
     bool startedInBackground = false,
+    List<String> notes = const [],
   }) {
     final task = BackgroundToolTask(
       taskId: _uuid.v4(),
@@ -159,6 +182,7 @@ class ToolBackgroundRegistry {
       startedAt: startedAt ?? DateTime.now().toUtc(),
       arguments: toolCall.arguments,
       startedInBackground: startedInBackground,
+      notes: notes,
     );
     _tasks[task.taskId] = task;
     if (task.holdsQueue) _busySessions.holdTask(task.sessionId);
@@ -166,6 +190,100 @@ class ToolBackgroundRegistry {
   }
 
   BackgroundToolTask? task(String taskId) => _tasks[taskId];
+
+  /// Every live task of one session, oldest first.
+  List<BackgroundToolTask> tasksFor(String sessionId) => [
+    for (final task in _tasks.values)
+      if (task.sessionId == sessionId) task,
+  ]..sort((a, b) => a.startedAt.compareTo(b.startedAt));
+
+  /// Arms the task deadline: on expiry the task's own scope is cancelled with
+  /// [RunCancellationReason.timeout], so the tool's registered cleanup ends
+  /// the work exactly once.
+  void _armDeadline(BackgroundToolTask task, Duration remaining) {
+    task.deadlineTimer?.cancel();
+    task.deadlineTimer = Timer(
+      remaining.isNegative ? Duration.zero : remaining,
+      () {
+        task.deadlineTimer = null;
+        if (task.status.isTerminal) return;
+        unawaited(
+          task.cancellationScope.cancel(reason: RunCancellationReason.timeout),
+        );
+      },
+    );
+  }
+
+  /// Suspends a call's deadline while it waits for an approval.
+  ///
+  /// Waiting for approval is never counted in `timeout_ms`. Nested waits are
+  /// counted, and the remaining time resumes after the last one.
+  void pauseDeadlineForApproval(String sessionId, String toolCallId) {
+    final task = taskForToolCall(sessionId, toolCallId);
+    if (task == null) return;
+    final pauses = _approvalPauses[task.taskId] ?? 0;
+    _approvalPauses[task.taskId] = pauses + 1;
+    if (pauses > 0) return;
+    final deadline = task.deadlineAt;
+    final timer = task.deadlineTimer;
+    if (deadline == null || timer == null) return;
+    timer.cancel();
+    task.deadlineTimer = null;
+    final remaining = deadline.difference(DateTime.now().toUtc());
+    _pausedDeadlines[task.taskId] = remaining.isNegative
+        ? Duration.zero
+        : remaining;
+  }
+
+  /// Resumes the deadline after the approval wait ended.
+  void resumeDeadlineAfterApproval(String sessionId, String toolCallId) {
+    final task = taskForToolCall(sessionId, toolCallId);
+    if (task == null) return;
+    final pauses = (_approvalPauses[task.taskId] ?? 1) - 1;
+    if (pauses > 0) {
+      _approvalPauses[task.taskId] = pauses;
+      return;
+    }
+    _approvalPauses.remove(task.taskId);
+    final remaining = _pausedDeadlines.remove(task.taskId);
+    if (remaining == null || task.status.isTerminal) return;
+    task.deadlineAt = DateTime.now().toUtc().add(remaining);
+    _armDeadline(task, remaining);
+  }
+
+  /// The live task of one tool call, if any.
+  ///
+  /// A provider tool-call id is the identity the Client knows; the registry
+  /// indexes its live tasks by it without a second index to keep in sync.
+  BackgroundToolTask? taskForToolCall(String sessionId, String toolCallId) {
+    for (final task in _tasks.values) {
+      if (task.sessionId == sessionId && task.toolCallId == toolCallId) {
+        return task;
+      }
+    }
+    return null;
+  }
+
+  /// Asks one still-foreground call to move now (the tool-row button).
+  ///
+  /// Returns false for an unknown, terminal or already moved call: the request
+  /// then changes nothing.
+  bool requestMove(String sessionId, String toolCallId) {
+    final task = taskForToolCall(sessionId, toolCallId);
+    if (task == null || task.isMoved) return false;
+    return task.requestMove();
+  }
+
+  /// Cancels exactly one live call by its tool-call id (the tool-row x).
+  ///
+  /// Returns false for an unknown or terminal call. It never stops the turn or
+  /// a sibling task: only the matching task's own scope is cancelled.
+  Future<bool> cancelToolCall(String sessionId, String toolCallId) async {
+    final task = taskForToolCall(sessionId, toolCallId);
+    if (task == null) return false;
+    await cancel(task.taskId);
+    return true;
+  }
 
   bool hasRunningTasksFor(String sessionId) =>
       _busySessions.hasTaskHold(sessionId);
@@ -184,6 +302,12 @@ class ToolBackgroundRegistry {
         to: BackgroundToolTaskStatus.awaitingUser,
       );
     }
+  }
+
+  /// The card of one tool call started waiting for the user.
+  void markAwaitingUserForCall(String sessionId, String toolCallId) {
+    final task = taskForToolCall(sessionId, toolCallId);
+    if (task != null) markAwaitingUser(task.taskId);
   }
 
   /// Send now: releases every queue hold of one session without cancelling its
@@ -212,6 +336,7 @@ class ToolBackgroundRegistry {
     required String sessionId,
     required ToolCall toolCall,
     required RunCancellationScope runScope,
+    BackgroundCallArguments? options,
     required Future<ToolExecutionResult> Function(
       RunCancellationScope taskScope,
       void Function(Map<String, dynamic> progress) onProgress,
@@ -219,6 +344,8 @@ class ToolBackgroundRegistry {
     run,
     required void Function(Map<String, dynamic> progress) onForegroundProgress,
   }) async {
+    final effectiveOptions =
+        options ?? BackgroundCallArguments(moveAfter: moveAfter);
     final task = register(
       sessionId: sessionId,
       toolCall: toolCall,
@@ -227,7 +354,8 @@ class ToolBackgroundRegistry {
       workItemId: runScope.workItemId,
       // The hold rule belongs here: a call the model started in the
       // background never blocks the next message.
-      startedInBackground: toolCall.arguments['background'] == true,
+      startedInBackground: effectiveOptions.startsInBackground,
+      notes: effectiveOptions.notes,
     );
     final runHandle = runScope.register(
       'background_task:${task.taskId}',
@@ -244,22 +372,54 @@ class ToolBackgroundRegistry {
     });
 
     final moveGate = Completer<void>();
-    final timer = Timer(moveAfter, () {
-      if (!moveGate.isCompleted) moveGate.complete();
-    });
+    Timer? timer;
+    final moveAfterForCall = effectiveOptions.hasExplicitMoveAfter
+        ? effectiveOptions.moveAfter
+        : moveAfter;
+    // The deadline is the call's total budget. A timeout no longer than the
+    // wait means the call simply ends in the foreground, so no move is armed.
+    final timeout = effectiveOptions.timeout;
+    if (timeout != null) {
+      task.deadlineAt = task.startedAt.add(timeout);
+      _armDeadline(task, task.deadlineAt!.difference(DateTime.now().toUtc()));
+    }
+    if (effectiveOptions.startsInBackground) {
+      // background: true starts at once; background_after_ms is ignored.
+      if (!runScope.isPublicationOpen) {
+        return (result: await toolFuture, moved: null);
+      }
+      try {
+        move(task, future: toolFuture, deadlineAt: task.deadlineAt);
+      } on SqliteException {
+        Logger('ToolBackgroundRegistry').warning(
+          'Could not persist background handoff; keeping the tool in the foreground.',
+        );
+        return (result: await toolFuture, moved: null);
+      }
+      return (
+        result: ToolExecutionResult.text(task.firstEntryText()),
+        moved: task,
+      );
+    }
+    if (timeout == null || timeout > moveAfterForCall) {
+      timer = Timer(moveAfterForCall, () {
+        if (!moveGate.isCompleted) moveGate.complete();
+      });
+    }
     try {
       final winner = await Future.any<Object?>([
         toolFuture,
-        moveGate.future.then((_) => const _MovedByTimer()),
+        moveGate.future.then((_) => const _MovedByRequest()),
+        task.moveRequested.future.then((_) => const _MovedByRequest()),
       ]);
-      if (winner is! _MovedByTimer) {
+      if (winner is! _MovedByRequest) {
         return (result: winner as ToolExecutionResult, moved: null);
       }
       if (!runScope.isPublicationOpen) {
         return (result: await toolFuture, moved: null);
       }
       try {
-        move(task, future: toolFuture);
+        move(task, future: toolFuture, deadlineAt: task.deadlineAt);
       } on SqliteException {
         Logger('ToolBackgroundRegistry').warning(
           'Could not persist background handoff; keeping the tool in the foreground.',
@@ -271,7 +431,7 @@ class ToolBackgroundRegistry {
         moved: task,
       );
     } finally {
-      timer.cancel();
+      timer?.cancel();
       runHandle.release();
       release(task);
     }
@@ -302,7 +462,7 @@ class ToolBackgroundRegistry {
         toolName: task.toolName,
         runId: task.runId,
         generation: task.generation,
-        status: BackgroundToolTaskStatus.running,
+        status: task.status,
         movedAt: movedAt,
         deadlineAt: deadlineAt,
         processFingerprint: task.processFingerprint,
@@ -335,8 +495,12 @@ class ToolBackgroundRegistry {
   void release(BackgroundToolTask task) {
     if (task.isMoved || !identical(_tasks[task.taskId], task)) return;
     _tasks.remove(task.taskId);
+    task.deadlineTimer?.cancel();
+    task.deadlineTimer = null;
+    _approvalPauses.remove(task.taskId);
+    _pausedDeadlines.remove(task.taskId);
     task.cancellationScope.markCompleted();
-    _busySessions.releaseTask(task.sessionId);
+    _releaseHold(task);
     if (!task.settled.isCompleted) task.settled.complete();
   }
 
@@ -374,9 +538,13 @@ class ToolBackgroundRegistry {
     if (task.status.isTerminal) return;
     final status = _terminalStatus(task, result);
     task.status = status;
+    task.deadlineTimer?.cancel();
+    task.deadlineTimer = null;
+    _approvalPauses.remove(task.taskId);
+    _pausedDeadlines.remove(task.taskId);
     final persisted = _persistTerminal(task, status);
     _tasks.remove(task.taskId);
-    _busySessions.releaseTask(task.sessionId);
+    _releaseHold(task);
     if (!task.settled.isCompleted) task.settled.complete();
     if (persisted) {
       _delivery?.onTaskSettled(task, result, status);
@@ -451,7 +619,6 @@ class ToolBackgroundRegistry {
         ? BackgroundToolTaskStatus.error
         : BackgroundToolTaskStatus.done;
   }
-
 }
 
 /// The second-entry owner.
@@ -482,7 +649,40 @@ class _PendingTerminalWrite {
   final Map<String, dynamic>? processFingerprint;
 }
 
-/// Marker that the move timer, not the tool, won the race.
-class _MovedByTimer {
-  const _MovedByTimer();
+/// Marker that a move request (the timer or the Client) won the race.
+class _MovedByRequest {
+  const _MovedByRequest();
+}
+
+/// Runs one call, moving it to the background when [registry] and [runScope]
+/// allow it and running it plainly otherwise.
+///
+/// This is the dispatch seam for callers that do not own the task lifecycle:
+/// the registry decides whether the call moves, and the caller supplies only
+/// the tool invocation and the foreground progress write.
+Future<({ToolExecutionResult result, BackgroundToolTask? moved})>
+runOrMoveWhenPossible({
+  required ToolBackgroundRegistry? registry,
+  required String sessionId,
+  required ToolCall toolCall,
+  required RunCancellationScope? runScope,
+  BackgroundCallArguments? options,
+  required Future<ToolExecutionResult> Function(
+    RunCancellationScope? scope,
+    void Function(Map<String, dynamic> progress) onProgress,
+  )
+  run,
+  required void Function(Map<String, dynamic> progress) onForegroundProgress,
+}) async {
+  if (registry == null || runScope == null) {
+    return (result: await run(runScope, onForegroundProgress), moved: null);
+  }
+  return registry.runOrMove(
+    sessionId: sessionId,
+    toolCall: toolCall,
+    runScope: runScope,
+    options: options,
+    run: run,
+    onForegroundProgress: onForegroundProgress,
+  );
 }

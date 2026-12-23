@@ -8,7 +8,6 @@ import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
-import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
@@ -33,7 +32,6 @@ void main() {
   const sessionId = 'session-252cd';
   late AgentStateDatabase state;
   late PersistedRuntimeStateRepository persisted;
-  late _RecordingAppender active;
   late _RecordingAppender fresh;
   late bool compacting;
   late bool busy;
@@ -51,7 +49,6 @@ void main() {
       "INSERT INTO sessions (session_id, model, created_at, updated_at) "
       "VALUES ('$sessionId', 'gpt-4o', '2026-12-23', '2026-12-23')",
     );
-    active = _RecordingAppender();
     fresh = _RecordingAppender();
     compacting = false;
     busy = false;
@@ -64,7 +61,7 @@ void main() {
       repository: () => persisted.backgroundTasks,
       serializeOperation: _direct,
       runnerFor: (_) => fresh,
-      activeRunnerFor: (_) => busy ? active : null,
+      activeRunnerFor: (_) => null,
       isSessionBusy: (_) => busy,
       isCompacting: (_) => compacting,
       hasQueued: (_) => queued,
@@ -117,37 +114,8 @@ void main() {
     );
   }
 
-  test('a running turn gets the entry appended, then the task is delivered',
-      () async {
+  test('an idle session is woken once per delivery round', () async {
     insertTask('task-1');
-    busy = true;
-    delivery.onTaskSettled(
-      task('task-1'),
-      ToolExecutionResult.text('server ready'),
-      BackgroundToolTaskStatus.done,
-    );
-    await delivery.retry(sessionId);
-
-    expect(active.rows, hasLength(1));
-    expect(fresh.rows, isEmpty);
-    final entry = active.rows.single;
-    expect(entry.metadata?['message_id'], 'background:task-1');
-    expect(
-      entry.metadata?[MessageHistoryIdentity.originKindKey],
-      MessageHistoryIdentity.backgroundResultOriginKind,
-    );
-    expect(MessageHistoryIdentity.isRootUser(entry), isFalse);
-    expect(entry.content, contains('server ready'));
-    final record = persisted.backgroundTasks.findTask('task-1')!;
-    expect(record.status, BackgroundToolTaskStatus.delivered);
-    expect(record.resultMessageId, 'background:task-1');
-    expect(wakes, isEmpty);
-    expect(drains, [sessionId]);
-  });
-
-  test('an idle session is woken with the entry already in history', () async {
-    insertTask('task-1');
-    onWake = () => expect(fresh.rows, hasLength(1));
     delivery.onTaskSettled(
       task('task-1'),
       ToolExecutionResult.text('done'),
@@ -186,7 +154,6 @@ void main() {
     );
     await delivery.retry(sessionId);
 
-    expect(active.rows, isEmpty);
     expect(fresh.rows, isEmpty);
     expect(wakes, isEmpty);
 

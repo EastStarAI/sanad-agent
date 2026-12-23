@@ -51,12 +51,16 @@ class _BackgroundTestTool extends BaseTool {
   /// How many times the tool body started; a moved call must never re-run it.
   int starts = 0;
 
+  /// The arguments the tool body received, for the reserved-argument tests.
+  Map<String, dynamic>? lastArguments;
+
   @override
   Future<ToolExecutionResult> executeResult(
     Map<String, dynamic> args, {
     ToolContext? context,
   }) {
     starts++;
+    lastArguments = args;
     return run(context!);
   }
 
@@ -469,5 +473,204 @@ void main() {
     expect(background.hasRunningTasksFor(sessionId), isFalse);
     expect(task.cancellationScope.reason, isNull);
     expect(background.task(task.taskId), same(task));
+  });
+
+  test('a foreground background:true call never releases another task hold',
+      () {
+    final holder = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-holder', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    final backgrounded = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-bg', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+      startedInBackground: true,
+    );
+    expect(holder.holdsQueue, isTrue);
+    expect(backgrounded.holdsQueue, isFalse);
+
+    background.release(backgrounded);
+
+    expect(background.hasRunningTasksFor(sessionId), isTrue);
+  });
+
+  test('a settled background:true task never releases another task hold',
+      () async {
+    final holder = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-holder', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    final backgrounded = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-bg', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+      startedInBackground: true,
+    );
+    final gate = Completer<ToolExecutionResult>();
+    background.move(backgrounded, future: gate.future);
+    gate.complete(ToolExecutionResult.text('done'));
+    await backgrounded.settled.future;
+
+    expect(holder.holdsQueue, isTrue);
+    expect(background.hasRunningTasksFor(sessionId), isTrue);
+  });
+
+  test('a released task never releases a newer task hold when it settles',
+      () async {
+    final released = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-old', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    background.releaseQueueHoldForSession(sessionId);
+    final newer = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-new', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    final gate = Completer<ToolExecutionResult>();
+    background.move(released, future: gate.future);
+    gate.complete(ToolExecutionResult.text('done'));
+    await released.settled.future;
+
+    expect(newer.holdsQueue, isTrue);
+    expect(background.hasRunningTasksFor(sessionId), isTrue);
+  });
+
+  test('the reserved background arguments never reach the tool', () async {
+    final tool = _BackgroundTestTool(
+      'reserved_args',
+      run: (_) async => ToolExecutionResult.text('done'),
+    );
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+
+    await coordinatorUnderTest.executeToolCalls(
+      [
+        ToolCall(
+          id: 'call-reserved',
+          name: 'reserved_args',
+          arguments: const {
+            'own': 1,
+            'background': false,
+            'background_after_ms': 5000,
+            'timeout_ms': 1000,
+          },
+        ),
+      ],
+      parallel: false,
+      callbacks: _RecordingCallbacks(),
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      cancellationScope: runScope(),
+    );
+
+    expect(tool.lastArguments, {'own': 1});
+  });
+
+  test('background true starts at once and ignores the wait', () async {
+    final gate = Completer<ToolExecutionResult>();
+    final tool = _BackgroundTestTool('start_now', run: (_) => gate.future);
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final callbacks = _RecordingCallbacks();
+
+    await coordinatorUnderTest
+        .executeToolCalls(
+          [
+            ToolCall(
+              id: 'call-start-now',
+              name: 'start_now',
+              arguments: const {
+                'background': true,
+                'background_after_ms': 600000,
+              },
+            ),
+          ],
+          parallel: false,
+          callbacks: callbacks,
+          ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+          cancellationScope: runScope(),
+        )
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () =>
+              fail('background: true must not wait for the move timer'),
+        );
+
+    // Returned while the call is still running: the reply never waited.
+    expect(gate.isCompleted, isFalse);
+    expect(
+      callbacks.results['call-start-now'],
+      contains('Still running in the background as task '),
+    );
+    final record = persisted.backgroundTasks
+        .findTasksForSession(sessionId)
+        .single;
+    expect(record.status, BackgroundToolTaskStatus.running);
+
+    gate.complete(ToolExecutionResult.text('done later'));
+    await background.task(record.taskId)!.settled.future;
+  });
+
+  test('a tool that does not opt in is never moved', () async {
+    final tool = _BackgroundTestTool(
+      'no_opt_in',
+      backgroundCapable: false,
+      run: (_) async => ToolExecutionResult.text('finished in front'),
+    );
+    final registry = ToolsRegistry()..registerTool(tool);
+    final coordinatorUnderTest = ToolExecutionCoordinator(
+      sessionId: sessionId,
+      registry: registry,
+      sessionManager: SessionManager(),
+      pluginManager: PluginManager(),
+      checkpointCoordinator: ContinuationCheckpointCoordinator(
+        sessionId: sessionId,
+      ),
+    );
+    final callbacks = _RecordingCallbacks();
+
+    await coordinatorUnderTest.executeToolCalls(
+      [
+        ToolCall(
+          id: 'call-no-opt-in',
+          name: 'no_opt_in',
+          arguments: const {'background': true, 'own': 2},
+        ),
+      ],
+      parallel: false,
+      callbacks: callbacks,
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      cancellationScope: runScope(),
+    );
+
+    expect(callbacks.results['call-no-opt-in'], 'finished in front');
+    expect(tool.lastArguments, {'own': 2});
+    expect(persisted.backgroundTasks.findTasksForSession(sessionId), isEmpty);
   });
 }

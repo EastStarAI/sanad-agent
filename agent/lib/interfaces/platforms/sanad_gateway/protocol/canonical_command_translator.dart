@@ -41,6 +41,12 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.getMcpOAuthStatus,
     CanonicalEventTypes.cancelMcpOAuth,
     CanonicalEventTypes.completeMcpOAuth,
+    CanonicalEventTypes.listConnectorCatalog,
+    CanonicalEventTypes.connectConnector,
+    CanonicalEventTypes.revokeConnectorAuthorization,
+    // Task 546f: the workspace tool-group surface.
+    CanonicalEventTypes.toolsGroups,
+    CanonicalEventTypes.toolsSetGroup,
     CanonicalEventTypes.searchSlashCommands,
     CanonicalEventTypes.listSkills,
     CanonicalEventTypes.deviceSettingsGet,
@@ -122,6 +128,9 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.sessionRuntimeRetry,
     CanonicalEventTypes.sessionRuntimeStop,
     CanonicalEventTypes.sessionRuntimeContinueWithProvider,
+    // Plan 252: background move and per-call cancel.
+    CanonicalEventTypes.toolBackgroundRequest,
+    CanonicalEventTypes.toolCancelRequest,
   };
 
   /// Device-directed commands whose event payload also carries the envelope's

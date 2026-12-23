@@ -24,6 +24,7 @@ import '../../interfaces/runtime/local_workspace_runtime_service.dart';
 import '../../interfaces/runtime/platform_runtime_bridge.dart';
 import '../../interfaces/runtime/session_run_orchestrator.dart';
 import '../models/cli_events.dart';
+import 'cli_elicitation_fields.dart';
 import 'cli_turn_client.dart';
 
 /// Executes CLI turns directly through the canonical runtime without opening a
@@ -226,6 +227,8 @@ class StandaloneCliTurnClient implements CliTurnClient {
     String? decision,
     String? answer,
     String? comment,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
     String? sessionId,
   }) async {
     final mappedSessionId = _permissionSessions.remove(requestId);
@@ -241,6 +244,10 @@ class StandaloneCliTurnClient implements CliTurnClient {
           'decision': ?decision,
           'answer': ?answer,
           'comment': ?comment,
+          ...elicitationDecisionFields(
+            elicitationAction,
+            elicitationContent,
+          ),
           'session_id': ?effectiveSessionId,
         },
       ),

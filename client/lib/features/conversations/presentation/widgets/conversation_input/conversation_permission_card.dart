@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../domain/models/device_suspended_request.dart';
 import 'clarifying_question_card.dart';
+import 'elicitation_request_card.dart';
 import 'permission_request_card.dart';
 import 'secret_request_card.dart';
 
@@ -25,6 +26,12 @@ class ConversationPermissionCard extends StatelessWidget {
     }
     if (request.isSecretRequest) {
       return SecretRequestCard(
+        request: request,
+        borderColor: borderColor,
+      );
+    }
+    if (request.isElicitationRequest) {
+      return ElicitationRequestCard(
         request: request,
         borderColor: borderColor,
       );

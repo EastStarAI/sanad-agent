@@ -1,4 +1,5 @@
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/core/appearance/appearance_store.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -58,6 +59,7 @@ Future<AgentCapabilities> loadSanadCapabilities({
         : null,
     modelSelectionScope: 'message',
     thinkingModeScope: 'message',
+    backgroundTools: _backgroundToolsCapability(),
     appearance: appearance,
     slashCommands: slashCommands
         .map(
@@ -68,6 +70,32 @@ Future<AgentCapabilities> loadSanadCapabilities({
         )
         .toList(growable: false),
   );
+}
+
+/// Build-static names of tools whose call may move to the background or be
+/// cancelled by request.
+///
+/// The per-turn catalog builds `shell_execute` into each session's registry
+/// copy, so the daemon-wide registry holds only core tools at capability time.
+/// `ShellExecuteTool.backgroundCapable` stays the runtime gate, and the
+/// contract test pins this list to it.
+const List<String> backgroundCapableToolNames = ['shell_execute'];
+
+/// The tools this Agent can move to the background or cancel by request.
+///
+/// A host with no capable tool advertises nothing: the Client then shows no
+/// control and an older peer stays indistinguishable.
+Map<String, dynamic>? _backgroundToolsCapability() {
+  final names = <String>{
+    ...backgroundCapableToolNames,
+    if (getIt.isRegistered<ToolsRegistry>())
+      ...getIt<ToolsRegistry>()
+          .allTools
+          .where((tool) => tool.backgroundCapable)
+          .map((tool) => tool.schema.name),
+  };
+  if (names.isEmpty) return null;
+  return {'version': 1, 'tools': names.toList(growable: false)};
 }
 
 /// Slash commands are a discovery convenience: a runtime that cannot enumerate

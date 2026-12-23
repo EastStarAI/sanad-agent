@@ -92,6 +92,16 @@ void main() {
       expect(recorder.opened, isEmpty);
     });
 
+    test('a decision without a request id only opens the conversation', () async {
+      final recorder = _Recorder();
+
+      final outcome = await recorder.router.handle(_payload(requestId: null), NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.opened);
+      expect(recorder.opened.single.sessionId, 's1');
+      expect(recorder.responses, isEmpty);
+    });
+
     test('a denial is sent as a denial intent', () async {
       final recorder = _Recorder();
 

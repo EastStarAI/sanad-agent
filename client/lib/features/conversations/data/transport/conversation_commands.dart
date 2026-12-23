@@ -275,6 +275,47 @@ class ConversationCommands {
     return requestId;
   }
 
+  /// Asks the Agent to move one running call to the background now.
+  ///
+  /// The row follows the Agent's tool event; no local state is changed here.
+  Future<String?> requestToolBackground({
+    required String sessionId,
+    required String toolCallId,
+  }) => _sendToolControl(
+    command: 'tool_background_request',
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+  );
+
+  /// Asks the Agent to cancel exactly one live call, foreground or background.
+  Future<String?> cancelToolCall({
+    required String sessionId,
+    required String toolCallId,
+  }) => _sendToolControl(
+    command: 'tool_cancel_request',
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+  );
+
+  Future<String?> _sendToolControl({
+    required String command,
+    required String sessionId,
+    required String toolCallId,
+  }) async {
+    if (!_gateway.isConnected) return null;
+    if (sessionId.isEmpty || toolCallId.isEmpty) return null;
+    final requestId = generateConversationRequestId();
+    _gateway.sendCommand(
+      command: command,
+      payload: {
+        'request_id': requestId,
+        'session_id': sessionId,
+        'tool_call_id': toolCallId,
+      },
+    );
+    return requestId;
+  }
+
   Future<Session> createSession({
     String? title,
     bool isTitlePlaceholder = false,
@@ -577,6 +618,7 @@ class ConversationCommands {
 
   Future<SessionQueryResult> getSessions({SessionQueryRequest? query}) async {
     final requestId = generateConversationRequestId();
+    final pendingStateSeq = _conversationStore.pendingRequestSeq;
     final result = await _gateway.request(
       command: 'get_sessions',
       payload: {'request_id': requestId, ...?query?.toJson()},
@@ -599,6 +641,7 @@ class ConversationCommands {
             sessionMap,
             sessionId: sessionId,
             source: ExecutionApplySource.reconciliation,
+            pendingStateSeq: pendingStateSeq,
           );
         }
         return Session.fromJson(sessionMap);
@@ -839,6 +882,8 @@ class ConversationCommands {
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) async {
     if (!_gateway.isConnected) return;
 
@@ -854,6 +899,14 @@ class ConversationCommands {
         // Secret values are sent exactly as typed and only in this field;
         // they are never logged, cached or projected into the timeline.
         if (secretValues != null && secretValues.isNotEmpty) 'secret_values': secretValues,
+        // Elicitation answers travel only with this response command. Submitted
+        // values are included only for an explicit accept, never on dismiss.
+        if (elicitationAction != null && elicitationAction.isNotEmpty)
+          'elicitation_action': elicitationAction,
+        if (elicitationAction == 'accept' &&
+            elicitationContent != null &&
+            elicitationContent.isNotEmpty)
+          'elicitation_content': elicitationContent,
       },
     );
   }

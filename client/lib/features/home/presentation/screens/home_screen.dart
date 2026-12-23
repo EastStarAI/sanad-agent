@@ -35,10 +35,12 @@ import 'package:sanad_client/features/conversations/data/repositories/conversati
 import 'package:sanad_client/features/conversations/data/repositories/conversation_media_loader_resolver.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_search_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_dismiss_host.dart';
@@ -524,7 +526,8 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
 
   @override
   Widget build(BuildContext context) {
-    return BlocListener<SessionCubit, SessionState>(
+    return ConversationSearchShortcut(
+      child: BlocListener<SessionCubit, SessionState>(
       listenWhen: (previous, current) {
         final previousSession = previous.selectedSession;
         final currentSession = current.selectedSession;
@@ -588,6 +591,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                 final deviceContent = widget.deviceContent;
                 final content = isDesktop
                     ? ConversationWorkspaceLayout(
+                        onSearch: () => unawaited(openConversationSearchShortcut(context)),
                         child: deviceContent ?? const _MainContent(isMobile: false),
                       )
                     : (deviceContent ?? const _MainContent(isMobile: true));
@@ -618,6 +622,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
           },
         ),
       ), // end BlocListener<DeviceCubit>
+      ), // end ConversationSearchShortcut
     );
   }
 }
@@ -877,7 +882,9 @@ class _MainContent extends StatelessWidget {
 
     return MarkdownRenderScope(
       scopeKey: markdownScopeKey,
-      child: BrainActivityView(
+      child: BackgroundToolControlsHost(
+        deviceId: presentedDeviceId,
+        child: BrainActivityView(
         key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
         messagesStream: null,
         initialMessages: messagesState.messages,
@@ -922,6 +929,7 @@ class _MainContent extends StatelessWidget {
         onStop: () async {
           await inputCubit.stop();
         },
+      ),
       ),
     );
   }

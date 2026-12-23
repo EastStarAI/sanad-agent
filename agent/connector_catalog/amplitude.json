@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "amplitude",
+  "name": "Amplitude",
+  "description": "Amplitude analytics: charts, dashboards, experiments, flags.",
+  "category": "data",
+  "rank": 39,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.amplitude.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad for an Amplitude chart, dashboard, or experiment to see the tools. For an EU organization, add it as a custom server pointed at https://mcp.eu.amplitude.com/mcp.",
+  "source": "https://amplitude.com/docs/amplitude-ai/amplitude-mcp"
+}

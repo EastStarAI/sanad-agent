@@ -231,8 +231,8 @@ abstract class SessionSubcommandBase extends GatewayCommandBase {
         return Map<String, dynamic>.from(decoded);
       }
       return null;
-    } catch (e) {
-      stderrSink.writeln('Error: Failed to parse permission file JSON: $e');
+    } catch (_) {
+      stderrSink.writeln('Error: Failed to parse permission file JSON.');
       return null;
     }
   }

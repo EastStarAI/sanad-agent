@@ -12,11 +12,18 @@ class SkillLoadService {
   }) : _environment = environment,
        _registry = registry;
 
-  Future<String> load({required String skill, String? workspacePath}) async {
+  Future<String> load({
+    required String skill,
+    String? workspacePath,
+    bool skillsEnabled = true,
+    Set<String> disabledSkills = const <String>{},
+  }) async {
     final resolved =
         await (_registry ?? SkillRegistry(environment: _environment)).resolve(
           skill: skill,
           workspacePath: workspacePath,
+          skillsEnabled: skillsEnabled,
+          disabledSkills: disabledSkills,
         );
     if (resolved == null) {
       throw Exception('Unknown skill: ${skill.trim()}');

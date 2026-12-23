@@ -520,6 +520,18 @@ class PersistedRuntimeStateRepository {
     reclaimPersistedDecision: reclaimPersistedDecision,
   );
 
+  /// Claims a suspended decision owned by a durable background task instead
+  /// of a work item.
+  SuspendedDecisionClaim? claimBackgroundSuspendedDecision({
+    required SuspendedCheckpoint checkpoint,
+    Map<String, dynamic>? decision,
+    bool reclaimPersistedDecision = false,
+  }) => _executionState.claimBackgroundSuspendedDecision(
+    checkpoint: checkpoint,
+    decision: decision,
+    reclaimPersistedDecision: reclaimPersistedDecision,
+  );
+
   /// Returns the authoritative active conversation rows, including identity
   /// columns that may not yet be mirrored by an in-memory session snapshot.
   List<Message> findActiveMessages(String sessionId) {

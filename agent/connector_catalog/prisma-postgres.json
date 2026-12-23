@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "prisma-postgres",
+  "name": "Prisma Postgres",
+  "description": "Create and manage Prisma Postgres databases.",
+  "category": "data",
+  "rank": 35,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.prisma.io/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "search_prisma_documentation"
+    ]
+  },
+  "post_connect": "Ask Sanad to create or manage a Prisma Postgres database to see the tools; the documentation search tool is excluded by default.",
+  "source": "https://www.prisma.io/docs/postgres/integrations/mcp-server"
+}

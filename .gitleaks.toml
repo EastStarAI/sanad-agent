@@ -16,6 +16,7 @@ paths = [
 
 [[allowlists]]
 description = "Published synthetic credential shapes used as redaction fixtures and documented examples"
+condition = "AND"
 paths = [
   '''^agent/test/core/secrets_redactor_test\.dart$''',
   '''^agent/test/interfaces/notifications/notification_payload_test\.dart$''',
@@ -28,6 +29,8 @@ regexes = [
   '''ghp_16C7e42F292c6912E7710c838347Ae178B4a''',
   '''github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz''',
   '''glpat-ABCDEFGHIJKLMNOPQRST''',
+  '''Authorization: Bearer abc123def456''',
+  '''api_key=sk-live-1234567890abcdef''',
 ]
 
 [[allowlists]]
@@ -35,4 +38,24 @@ description = "CocoaPods SPEC CHECKSUMS in the macOS lockfile are podspec hashes
 rules = ["generic-api-key"]
 paths = [
   '''^client/macos/Podfile\.lock$''',
+]
+
+[[allowlists]]
+description = "Made-up connector and elicitation secrets used as test fixtures (exact values)"
+condition = "AND"
+paths = [
+  '''^agent/test/capabilities/mcp_stateless_protocol_test\.dart$''',
+  '''^agent/test/cli/cli_tool_formatter_test\.dart$''',
+  '''^agent/test/interfaces/runtime/elicitation_bridge_test\.dart$''',
+  '''^client/test/features/mcp/connectors_tab_test\.dart$''',
+  '''^client/test/unit/bloc/conversation_input_cubit_test\.dart$''',
+  '''^client/test/unit/services/device_conversation_commands_test\.dart$''',
+  '''^client/test/widget/conversations/elicitation_request_card_test\.dart$''',
+]
+regexTarget = "match"
+regexes = [
+  '''dummy-elicitation-secret-546''',
+  '''dummy-secret-546''',
+  '''ghp_AbCdEf123456789012345678901234567890''',
+  '''gocspx-REVOKED-SECRET-5678''',
 ]
