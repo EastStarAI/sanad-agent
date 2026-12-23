@@ -1,8 +1,8 @@
 ---
 title: "726: panel resize handle"
-status: "todo"
-current_gate: "G4"
-remaining_estimate: "15%"
+status: "done"
+current_gate: "done"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "724"
