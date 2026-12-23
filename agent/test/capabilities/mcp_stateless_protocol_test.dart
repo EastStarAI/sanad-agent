@@ -26,6 +26,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:test/test.dart';
 
+import '../support/isolated_sanad_test_home.dart';
 import '../support/memory_workspace_policy_store.dart';
 
 sealed class _Reply {
@@ -396,6 +397,7 @@ _Reply _legacyDefault(_RpcCall call) => switch (call.method) {
 };
 
 void main() {
+  useIsolatedSanadTestHome();
   late Directory tempDir;
   late MemoryWorkspacePolicyStore policyStore;
   late SanadSettingsStore settingsStore;

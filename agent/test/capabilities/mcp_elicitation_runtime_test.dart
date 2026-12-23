@@ -15,6 +15,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:test/test.dart';
 
+import '../support/isolated_sanad_test_home.dart';
 import '../support/memory_workspace_policy_store.dart';
 
 Map<String, dynamic> _validParams() => {
@@ -203,6 +204,7 @@ class _TestableManager extends McpRuntimeManager {
 }
 
 void main() {
+  useIsolatedSanadTestHome();
   late Directory tempDir;
   late _TestableManager manager;
   late _FakeClient client;

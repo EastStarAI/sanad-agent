@@ -11,6 +11,7 @@ import 'package:sanad_agent/evolution/models/session_route_transition.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 
 import '../../sanad_protocol_bridge.dart';
@@ -43,6 +44,7 @@ class SessionStatusHandler {
     CompactionBoundaryRepository? compactionBoundaries,
     SessionRouteTransitionRepository? routeTransitions,
     ProviderUsageService? usageService,
+    PlatformRuntimeBridge? runtimeBridge,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _compactionBoundaries = compactionBoundaries,
@@ -55,6 +57,7 @@ class SessionStatusHandler {
          persistedState: persistedState,
          thinkingSelectionResolver: thinkingSelectionResolver,
          thinkingPreferenceStore: thinkingPreferenceStore,
+         runtimeBridge: runtimeBridge,
        );
 
   Map<String, dynamic> buildStatusEnvelope(CanonicalEvent event) {
