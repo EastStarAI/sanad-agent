@@ -311,8 +311,8 @@ connector is revoked, deleted, or fenced writes neither tools nor a failure back
 so it cannot revive a removed session or its child process. The listing closes no live
 connection, because the pool is shared by connector name across workspaces: a connector disabled
 in one workspace is refused at execution, and the save that disables or removes it closes its
-session while a changed configuration closes its session and fences the running listing, so an
-obsolete configuration is neither retried nor left live. Once the daemon is ready, the same manager
+session while a changed configuration fences the running listing and leaves the session for the
+next connect to replace. Once the daemon is ready, the same manager
 warms the listing for the default scope and each registered workspace in the background, one
 scope at a time; one pass attempts each connector configuration once, failed ones included, it
 opens only enabled connectors, starts no sign-in, shows no card, records only

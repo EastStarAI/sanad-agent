@@ -303,15 +303,14 @@ class WorkspaceMcpCoordinator {
     // The listing owns no cross-workspace teardown, so the mutation that
     // disables or removes a connector closes its own live session: otherwise a
     // disabled stdio connector's child process would run until the daemon
-    // restarts. A changed configuration is fenced too: its running listing is
-    // not retried and its session is closed instead of serving the old
-    // configuration. `forgetServer` also fences; other workspaces re-list on
-    // their next turn.
+    // restarts. A changed configuration keeps the session (the pool replaces
+    // it on the next connect) but fences a listing already running for it.
+    // `forgetServer` also fences; other workspaces re-list on their next turn.
     if (existing != null) {
       if (existing.enabled != server.enabled) {
         await _mcpRuntimeManager.forgetServer(server.name);
       } else if (isMcpConnectionConfigChanged(existing, server)) {
-        await _mcpRuntimeManager.fenceToolSpecs(server.name);
+        _mcpRuntimeManager.fenceToolSpecs(server.name);
       }
     }
 

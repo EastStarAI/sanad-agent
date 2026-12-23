@@ -360,6 +360,10 @@ final class McpToolSpecsListing {
     );
   }
 
+  /// The fence generation of [serverName], raised when its listings are
+  /// invalidated; a listing that sees a different value must not retry.
+  int fenceFor(String serverName) => _fence(_nameKey(serverName));
+
   /// Fences a listing already running for [serverName] without dropping the
   /// cached answers.
   ///

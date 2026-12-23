@@ -173,15 +173,9 @@ class McpRuntimeManager {
     }
   }
 
-  /// Fences a listing already running for [serverName] and closes its session,
-  /// without dropping the cached answers of its other configurations.
-  Future<void> fenceToolSpecs(String serverName) async {
-    _toolSpecsListing.fenceServer(serverName);
-    // Closing advances the pool generation the listing retry gate reads, so
-    // the in-flight attempt neither retries nor stores a client for the
-    // replaced configuration and leaves no live session behind.
-    await _closeConnection(serverName);
-  }
+  /// Fences a running listing of [serverName], keeping its cached answers.
+  void fenceToolSpecs(String serverName) =>
+      _toolSpecsListing.fenceServer(serverName);
 
   /// The tools already discovered for [server], or `null` when unknown or the
   /// cached listing was recorded for a different configuration.
@@ -195,17 +189,17 @@ class McpRuntimeManager {
 
   Future<List<Tool>> _listServerTools(McpServerConfig server) async {
     final name = server.name;
-    // The pool generation this attempt started from. A close owned by someone
-    // else (revocation, deletion, a replaced configuration) moves it, and then
-    // this attempt must not retry: a retry could open a new session or child
-    // process for a connector the user just removed.
-    final generation = _connectionGenerations[name] ?? 0;
+    // The fence this attempt started from. A save that reconfigured the
+    // connector, or a revocation or deletion, raises it, and then this attempt
+    // must not retry: a retry could open a new session or child process for a
+    // connector the user just changed or removed.
+    final fence = _toolSpecsListing.fenceFor(name);
     var client = await _getOrConnectClient(server);
     try {
       final toolsDynamic = await (client as dynamic).listTools();
       return (toolsDynamic as List).cast<Tool>().toList(growable: false);
     } catch (_) {
-      if ((_connectionGenerations[name] ?? 0) != generation) rethrow;
+      if (_toolSpecsListing.fenceFor(name) != fence) rethrow;
       // A pooled connection can go stale without its configuration changing,
       // for example when an OAuth access token expires in its headers. Close
       // it and make one fresh attempt before treating the connector as
@@ -324,6 +318,10 @@ class McpRuntimeManager {
           await _closeConnection(serverName);
           throw _postElicitationFailure(toolName, serverName, executionError);
         }
+        // The session was closed or replaced while the call ran (a disabled,
+        // deleted, or revoked connector): never send the call again on the
+        // old configuration.
+        if (_activeClients[serverName] != client) rethrow;
         // Self-healing: if the execution failed, the persistent socket might have closed.
         // Clean up the dead connection, reconnect, and try once more.
         await _closeConnection(serverName);

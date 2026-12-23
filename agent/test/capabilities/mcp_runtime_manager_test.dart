@@ -25,6 +25,7 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
   List<Tool>? mockTools;
   Completer<void>? listGate;
   Object? listError;
+  Completer<void>? callGate;
   final List<FakeMcpClient> createdClients = [];
 
   @override
@@ -44,6 +45,7 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
       tools: mockTools,
       listGate: listGate,
       listError: listError,
+      callGate: callGate,
     );
     createdClients.add(client);
     return (client: client, error: null);
@@ -59,12 +61,31 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
 }
 
 class FakeMcpClient {
-  FakeMcpClient(this.config, {this.tools, this.listGate, this.listError});
+  FakeMcpClient(
+    this.config, {
+    this.tools,
+    this.listGate,
+    this.listError,
+    this.callGate,
+  });
   final McpServerConfig config;
   final List<Tool>? tools;
   final Completer<void>? listGate;
   final Object? listError;
+  final Completer<void>? callGate;
+  int callCount = 0;
   bool isDisconnected = false;
+
+  Future<dynamic> callTool(
+    String name,
+    Map<String, dynamic> arguments,
+  ) async {
+    callCount++;
+    final gate = callGate;
+    if (gate != null) await gate.future;
+    if (isDisconnected) throw StateError('connection closed');
+    return _FakeToolResult('ok:done');
+  }
 
   Future<List<Tool>> listTools() async {
     final gate = listGate;
@@ -81,6 +102,18 @@ class FakeMcpClient {
       ),
     ];
   }
+}
+
+class _FakeToolResult {
+  _FakeToolResult(this.text);
+  final String text;
+  bool get isError => false;
+  List<Object> get content => [_FakeToolContent(text)];
+}
+
+class _FakeToolContent {
+  _FakeToolContent(this.text);
+  final String text;
 }
 
 void main() {
@@ -495,19 +528,63 @@ void main() {
       final listing = manager.listToolSpecs();
       // The first connect is pending on its failing tool list.
       await Future<void>.delayed(Duration.zero);
-      await manager.fenceToolSpecs('test-server');
+      manager.fenceToolSpecs('test-server');
       manager.listGate!.complete();
       final specs = await listing;
 
-      // The old configuration is never reconnected and keeps no live session.
+      // The old configuration is never opened again and nothing is cached.
       expect(specs, isEmpty);
       expect(manager.connectCallCount, 1);
       expect(manager.createdClients, hasLength(1));
-      expect(
-        manager.createdClients.where((client) => !client.isDisconnected),
-        isEmpty,
-      );
       expect(manager.cachedToolSpecsFor(config), isNull);
+    });
+
+    test('a reconfigure during a running tool call neither cuts nor repeats it',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.callGate = Completer<void>();
+
+      final call = manager.executeTool('mcp__test-server__hello', const {});
+      await Future<void>.delayed(Duration.zero);
+      // What a save does when the connector's configuration changed.
+      manager.fenceToolSpecs('test-server');
+      await Future<void>.delayed(Duration.zero);
+      manager.callGate!.complete();
+
+      expect(await call, 'ok:done');
+      expect(manager.connectCallCount, 1);
+      expect(manager.createdClients, hasLength(1));
+      expect(manager.createdClients.first.callCount, 1);
+    });
+
+    test('a tool call interrupted by a disabled connector is not sent again',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.callGate = Completer<void>();
+
+      final call = manager.executeTool('mcp__test-server__hello', const {});
+      await Future<void>.delayed(Duration.zero);
+      await manager.forgetServer('test-server');
+      manager.callGate!.complete();
+
+      await expectLater(call, throwsA(isA<StateError>()));
+      expect(manager.connectCallCount, 1);
+      expect(manager.createdClients, hasLength(1));
+      expect(manager.createdClients.first.callCount, 1);
     });
 
     test('an inspection records its tools for a cache-only settings read', () async {
