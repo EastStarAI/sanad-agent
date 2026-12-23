@@ -140,6 +140,50 @@ void main() {
   );
 
   test(
+    'a failed terminal write releases the hold and answers the waiter',
+    () async {
+      state.db.execute('''
+      CREATE TRIGGER reject_background_terminal
+      BEFORE UPDATE ON background_tool_tasks
+      BEGIN SELECT RAISE(ABORT, 'test terminal failure'); END;
+    ''');
+      final task = register();
+      final result = Completer<ToolExecutionResult>();
+      registry.move(task, future: result.future);
+
+      result.complete(ToolExecutionResult.text('done in background'));
+      // A failed UPDATE must never leave the cancel waiter hanging.
+      await task.settled.future.timeout(const Duration(seconds: 2));
+
+      expect(busySessions, isNot(contains(sessionId)));
+      expect(registry.hasRunningTasksFor(sessionId), isFalse);
+      expect(
+        records.findTask(task.taskId)!.status,
+        BackgroundToolTaskStatus.running,
+        reason: 'the durable row is left for startup reconciliation',
+      );
+    },
+  );
+
+  test('a terminal write failure is retried once before it is contained',
+      () async {
+    final failing = _CountingFailureRepository(state);
+    registry = ToolBackgroundRegistry(
+      repository: failing,
+      busySessions: busySessions,
+    );
+    final task = register();
+    final result = Completer<ToolExecutionResult>();
+    registry.move(task, future: result.future);
+
+    result.complete(ToolExecutionResult.text('done in background'));
+    await task.settled.future.timeout(const Duration(seconds: 2));
+
+    expect(failing.attempts, 2, reason: 'one bounded retry');
+    expect(busySessions, isNot(contains(sessionId)));
+  });
+
+  test(
     'a rejected move returns the original result without detaching',
     () async {
       state.db.execute('''
@@ -308,4 +352,25 @@ void main() {
       expect(stored.storageName, status.name, reason: status.name);
     }
   });
+}
+
+/// Counts terminal writes and fails every one, so a test can prove the
+/// registry's bounded retry without a storage side effect that a rolled-back
+/// transaction would discard.
+class _CountingFailureRepository extends BackgroundToolTaskRepository {
+  _CountingFailureRepository(super.state);
+
+  int attempts = 0;
+
+  @override
+  BackgroundToolTaskRecord? transition({
+    required String taskId,
+    required BackgroundToolTaskStatus to,
+    Map<String, dynamic>? processFingerprint,
+    String? resultMessageId,
+    DateTime? at,
+  }) {
+    attempts++;
+    throw StateError('terminal storage failure');
+  }
 }

@@ -316,14 +316,40 @@ class ToolBackgroundRegistry {
     if (task.status.isTerminal) return;
     final status = _terminalStatus(task, result);
     task.status = status;
-    _repository.transition(
-      taskId: task.taskId,
-      to: status,
-      processFingerprint: task.processFingerprint,
-    );
+    final persisted = _persistTerminal(task, status);
     _tasks.remove(task.taskId);
     _busySessions.releaseTask(task.sessionId);
     if (!task.settled.isCompleted) task.settled.complete();
+    if (!persisted) {
+      Logger('ToolBackgroundRegistry').warning(
+        'Terminal record for task ${task.taskId} could not be persisted; '
+        'its running row is left for startup reconciliation.',
+      );
+    }
+  }
+
+  /// Writes the terminal record with one retry and never throws, so a storage
+  /// failure cannot escape the unawaited listener, skip the hold release or
+  /// strand the task's waiter. The in-memory terminal status is retained for
+  /// both attempts; a second failure leaves the durable row to startup
+  /// reconciliation.
+  bool _persistTerminal(
+    BackgroundToolTask task,
+    BackgroundToolTaskStatus status,
+  ) {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        _repository.transition(
+          taskId: task.taskId,
+          to: status,
+          processFingerprint: task.processFingerprint,
+        );
+        return true;
+      } catch (_) {
+        // Retry once with the same retained outcome.
+      }
+    }
+    return false;
   }
 
   static BackgroundToolTaskStatus _terminalStatus(
