@@ -112,6 +112,15 @@ device's conversations, and the detail's returns to the list. A wide layout
 keeps the list header unchanged, because the persistent sidebar already carries
 that navigation.
 
+The sidebar's fixed top section carries **New session** with a compact search
+icon beside it, then **Schedules**, then **Capabilities**. The search icon opens
+the same conversation search as before, and Ctrl+F (Cmd+F on macOS) opens it
+from the workspace as well. Capabilities opens the full capabilities page in
+the main pane, in the same content slot as Schedules, so the connector, skill,
+and tool surfaces no longer require a trip into Settings. The workspace and
+conversation list scrolls under that fixed section, and creating a workspace is
+an icon action explained by its tooltip.
+
 Opening a conversation with active work shows its latest event so current
 progress is immediately visible. An idle conversation resumes from the event
 where the user last stopped after manually scrolling. If no saved reading
@@ -390,7 +399,7 @@ Permission cards ask whether Sanad may perform the specific command, file,
 search, or MCP action. The primary command, path, or `server / tool` identity
 appears without a redundant label; only secondary inputs use readable labels.
 Unknown tools retain a generic fallback prompt. The request content uses a darker surface than the prompt and choices. For file access outside the selected workspace, the card shows
-the canonical target path without exposing write or edit content. Approval grants may cover once, session, or workspace; denial stops only the current invocation so a later request can ask again. Permission decisions remain distinct from ordinary clarification answers. While suspended, the matching running tool row shows a permission shield, or a question icon for `system_ask_user`, instead of indefinite progress.
+the canonical target path without exposing write or edit content. Approval grants may cover once, session, or workspace; denial stops only the current invocation so a later request can ask again. Permission decisions remain distinct from ordinary clarification answers. A server-initiated MCP confirmation appears in the same composer area with bounded typed fields, masked secret-looking inputs, and Accept/Decline/Cancel; a plain confirmation with no fields can be accepted as-is, and server text is stripped of invisible display-spoofing characters. When the workspace's stored security policy is Full Access, a plain zero-field confirmation is auto-accepted by the daemon without showing a card; forms with fields, default-mode confirmations, and session- or turn-level broad approval without stored workspace Full Access still appear in the composer. While suspended, the matching running tool row shows a permission shield, or a question icon for `system_ask_user`, instead of indefinite progress.
 
 ## Providers and models
 
@@ -432,12 +441,18 @@ composer and is removed with its superseded tail after accepted replay.
 
 ## Workspaces and settings
 
+The Settings sidebar groups the selected device's destinations under **Device settings**.
+
 Settings distinguish:
 
 - account Client sessions and connected Agent devices, including current session, authoritative presence, Last active, and confirmed revoke;
 - application preferences, such as appearance;
-- device-level provider, MCP, skill, and runtime configuration;
+- device-level provider, connector, custom-server, skill, and runtime configuration;
 - workspace-specific context, capabilities, and permissions.
+
+In **Capabilities → Connectors** (opened from the sidebar), reviewed connectors and custom servers appear in one device-scoped directory with search, a category filter, and state filters (**All**, **Connected**, **Needs attention**, **Not connected**). Needs-attention entries sort first and disabled connectors fold into Not connected. Entries are grouped under category headings with a one-line description, custom servers last, in two columns on a wide directory and one list on a narrow one. Each card shows its icon, name, one-line description, and only the state or action that needs attention: a subtle status dot, a small icon-only Connect/Reconnect action, the enable switch, and an overflow menu. Selecting a card opens a detail dialog with Overview, Authorization, Settings, and Tools sections; Settings stays above a separately scrollable, bounded tool list whose search and visible/enabled count remain fixed. Each reviewed catalog row resolves a bundled colored local brand mark (SVG or PNG) from its real catalog id; the monochrome Material icon and first-letter fallback stay reserved for unknown or custom servers. The header provides add-custom-server and manage-servers icons. Visiting another capabilities tab and returning preserves the Connectors state instead of re-reading it, and returning from custom-server management without an edit neither changes the selected tab nor reloads the directory.
+
+In **Settings → Capabilities → Tools**, the Agent's tool groups and one row per connector state their effective, device-wide, and workspace state for the inspected scope. The device page writes the device-wide baseline; a workspace's own Capabilities tab writes that workspace's narrowing and reports a baseline-disabled group as locked, because a workspace can only take capability away. Group details list the group's tools, each with its own switch where the group allows it, and computer use adds its OS permission state and the single grant action. Connector rows stay read-only for the connector's own enablement and hand off to the Connectors tab. The **Skills** tab marks a skill unavailable when the effective policy blocks it and offers the same scoped switch per skill.
 
 Workspace configuration can override a user-level capability with the same
 name. Inherited entries remain identifiable so the user can see their origin.

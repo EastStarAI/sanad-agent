@@ -129,6 +129,31 @@ class McpSecretStore {
     };
   }
 
+  /// Removes exactly [references] from this store's MCP namespace.
+  ///
+  /// Returns how many are gone. Nothing else in the vault is enumerated or
+  /// read: the caller decides the candidates from the entry it replaced, so an
+  /// unrelated secret can never be reached. An unavailable vault removes
+  /// nothing.
+  Future<int> removeReferences(Set<String> references) async {
+    final targets = references.where(isReference).toList(growable: false);
+    if (targets.isEmpty) return 0;
+    final vault = _vault;
+    if (vault != null) {
+      if (!vault.available) return 0;
+      await vault.remove(vault.mcp, targets);
+      return targets.where((id) => vault.mcp.read(id) == null).length;
+    }
+    final secrets = _readAll();
+    final present = targets.where(secrets.containsKey).toList(growable: false);
+    if (present.isEmpty) return 0;
+    for (final reference in present) {
+      secrets.remove(reference);
+    }
+    await _writeAll(secrets);
+    return present.length;
+  }
+
   static bool isReference(String? value) =>
       value != null && value.startsWith(_prefix);
 

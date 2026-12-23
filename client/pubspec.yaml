@@ -179,6 +179,7 @@ flutter:
   # To add assets to your application, add an assets section, like this:
   assets:
     - assets/
+    - assets/connector_icons/
     - assets/file_icons/
     - assets/brand/
     - assets/tray/

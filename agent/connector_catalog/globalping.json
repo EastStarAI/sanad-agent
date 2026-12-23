@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "globalping",
+  "name": "Globalping",
+  "description": "Ping, traceroute, DNS, and HTTP tests from global probes.",
+  "category": "observability",
+  "rank": 27,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.globalping.dev/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "help",
+      "compareLocations",
+      "limits"
+    ]
+  },
+  "post_connect": "Ask Sanad to run a ping, traceroute, DNS, or HTTP test to see the tools; help, limits, and location-comparison tools are excluded by default.",
+  "source": "https://github.com/jsdelivr/globalping-mcp-server"
+}

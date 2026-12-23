@@ -74,6 +74,13 @@ the returned destination. The URL, the history current destination, the sidebar
 selection, and the presented conversation therefore always describe one device,
 and Back may cross devices deterministically and visibly.
 
+The device chrome also hosts product surfaces beside conversations (Schedules,
+Capabilities). The route declares which surface owns the main pane through
+`DeviceProductSurfaceScope` (`client/lib/core/navigation/device_product_surface.dart`);
+the sidebar selects that product row and suppresses a conversation row's
+selection highlight while the surface is active. The selected session itself is
+kept, so returning to a conversation restores its highlight without a re-read.
+
 ## Authoritative Conversation Search
 
 The Client sends the independent canonical command `search_sessions` with `query`, bounded `limit`, and an opaque `cursor`. The Agent responds with `session_search_results`: one result per session, a normal session summary, `match_kind`, bounded `snippet`, optional `anchor_event_id`, `next_cursor`, and `has_more`. Typed errors use the same correlated result envelope.

@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/account_landing.dart';
+import 'package:sanad_client/core/presentation/widgets/workspace_navigation_shortcuts.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
@@ -12,15 +13,15 @@ import 'package:sanad_client/features/conversations/presentation/widgets/workspa
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:sanad_client/features/settings/data/account_lifecycle_repository.dart';
 import 'package:sanad_client/features/settings/presentation/bloc/account_lifecycle_cubit.dart';
 
-import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_management_screen.dart';
-
 import '../widgets/settings_navigation.dart';
+import '../widgets/settings_pages/capabilities_page.dart';
 import '../widgets/settings_pages/device_overview_page.dart';
 import '../widgets/settings_pages/empty_device_page.dart';
 import '../widgets/settings_pages/general_page.dart';
@@ -28,12 +29,12 @@ import '../widgets/settings_pages/notifications_page.dart';
 import '../widgets/settings_pages/profile_page.dart';
 import '../widgets/settings_pages/providers_page.dart';
 import '../widgets/settings_pages/secrets_page.dart';
-import '../widgets/settings_pages/skills_page.dart';
 import '../widgets/settings_pages/workspace_change_path.dart';
 import '../widgets/settings_pages/workspace_page.dart';
 import '../widgets/sessions_devices_page.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+import '../widgets/settings_widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -44,7 +45,9 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _cache = getIt<ConversationCacheRepository>();
+  late final CapabilitiesTabMemory _tabMemory;
   SettingsDestination _destination = SettingsDestination.general;
+  late CapabilityTab _capabilitiesTab;
   String? _selectedDeviceId;
   String? _selectedWorkspaceId;
   bool _showAllWorkspaces = false;
@@ -57,6 +60,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _accountLifecycleCubit = AccountLifecycleCubit(
       getIt<AccountLifecycleRepository>(),
     );
+    _tabMemory = getIt<CapabilitiesTabMemory>();
+    _capabilitiesTab = _tabMemory.selected ?? CapabilityTab.connectors;
   }
 
   @override
@@ -70,7 +75,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.didChangeDependencies();
     if (_appliedRouteIntent) return;
 
-    final queryParams = GoRouterState.of(context).uri.queryParameters;
+    // Read route intent without depending on the route-registry scope: a
+    // pushed page (for example the custom-server form) must not rebuild the
+    // whole Settings tree when it opens or closes.
+    final queryParams =
+        GoRouter.maybeOf(context)?.state.uri.queryParameters ??
+        const <String, String>{};
     final section = queryParams['section'];
     final queryDeviceId = queryParams['device_id'];
     final queryWorkspaceId = queryParams['workspace_id'];
@@ -94,14 +104,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (targetDevice != null) {
           _destination = SettingsDestination.overview;
         }
-      } else if (section == 'providers') {
-        _destination = SettingsDestination.providers;
       } else if (section == 'device' || section == 'overview') {
         _destination = SettingsDestination.overview;
-      } else if (section == 'mcp') {
-        _destination = SettingsDestination.mcp;
-      } else if (section == 'skills') {
-        _destination = SettingsDestination.skills;
+      } else if (section == 'providers') {
+        _destination = SettingsDestination.providers;
+      } else if (resolveCapabilityTab(section: section, tab: queryParams['tab']) case final tab?) {
+        // Removed destinations keep resolving, on the capabilities tab that
+        // owns their content, so no setting is reachable through two entries.
+        _destination = SettingsDestination.capabilities;
+        _capabilitiesTab = namedCapabilityTab(
+          section: section,
+          tab: queryParams['tab'],
+        ) ?? _tabMemory.selected ?? tab;
+        _tabMemory.remember(_capabilitiesTab);
       } else {
         final matchedDest = SettingsDestination.values.where((d) => d.name == section).firstOrNull;
         if (matchedDest != null) {
@@ -132,6 +147,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _destination = destination;
       _selectedWorkspaceId = null;
+    });
+  }
+
+  /// Switches this page to one capability tab without leaving Settings.
+  void _openCapabilityTab(CapabilityTab tab) {
+    _tabMemory.remember(tab);
+    setState(() {
+      _destination = SettingsDestination.capabilities;
+      _capabilitiesTab = tab;
     });
   }
 
@@ -229,7 +253,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return BlocBuilder<DeviceCubit, DeviceState>(
+    // The same Back shortcut the conversation workspace answers, so a keyboard
+    // user leaves Settings exactly the way the fixed Back button does.
+    return WorkspaceNavigationShortcuts(
+      onBack: () => context.go(AccountLanding.forCurrentAccount(context)),
+      child: BlocBuilder<DeviceCubit, DeviceState>(
       builder: (context, state) {
         final devices = switch (state) {
           DeviceActive() => state.agents,
@@ -254,7 +282,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               return LayoutBuilder(
                 builder: (context, constraints) {
-                  final compact = constraints.maxWidth < 820;
+                  final compact = SettingsLayout.isCompact(constraints.maxWidth);
                   final navigation = SettingsNavigation(
                     devices: devices,
                     activeDeviceId: activeDevice?.id,
@@ -371,6 +399,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
       },
+      ),
     );
   }
 
@@ -397,19 +426,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         key: ValueKey('overview-${selected.id}'),
         device: selected,
         isActive: selected.id == activeDevice?.id,
+        onOpenToolGroups: () => _openCapabilityTab(CapabilityTab.tools),
       ),
       SettingsDestination.providers => ProvidersPage(
         key: ValueKey('providers-${selected.id}'),
         device: selected,
       ),
-      SettingsDestination.mcp => McpServerManagementScreen(
-        key: ValueKey('mcp-${selected.id}'),
+      SettingsDestination.capabilities => CapabilitiesPage(
+        key: ValueKey('capabilities-${selected.id}'),
         device: selected,
-        embedded: true,
-      ),
-      SettingsDestination.skills => SkillsPage(
-        key: ValueKey('skills-${selected.id}'),
-        device: selected,
+        initialTab: _capabilitiesTab,
+        scope: ToolControlScope.global,
+        onTabChanged: (tab) {
+          _capabilitiesTab = tab;
+          _tabMemory.remember(tab);
+        },
       ),
       SettingsDestination.privacySecurity => SettingsSecretsPage(
         key: ValueKey('secrets-${selected.id}'),

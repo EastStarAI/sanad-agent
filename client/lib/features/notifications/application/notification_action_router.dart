@@ -80,13 +80,20 @@ class NotificationActionRouter {
       return NotificationActionOutcome.dropped;
     }
 
+    // A decision answers one named ask. Without that identity the tap may only
+    // open the conversation, where the user answers with full context.
+    final requestId = payload.requestId;
+    if (requestId == null || requestId.isEmpty) {
+      await _openSession(payload);
+      return NotificationActionOutcome.opened;
+    }
+
     final pending = _readPendingAsk(payload.sessionId);
     if (pending == null) {
       _logger.info('dropped a notification approval: the ask is no longer pending');
       return NotificationActionOutcome.stale;
     }
-    final requestId = payload.requestId;
-    if (requestId != null && requestId.isNotEmpty && pending.requestId != requestId) {
+    if (pending.requestId != requestId) {
       _logger.info('dropped a notification approval: the pending ask is a different request');
       return NotificationActionOutcome.stale;
     }

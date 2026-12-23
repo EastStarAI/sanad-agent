@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "circleci",
+  "name": "CircleCI",
+  "description": "CircleCI: diagnose build failures, read logs, rerun workflows.",
+  "category": "developer_tools",
+  "rank": 31,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.circleci.com/v1/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "hello",
+      "download_usage_data"
+    ]
+  },
+  "post_connect": "Ask Sanad to inspect a CircleCI pipeline, read logs, or rerun a workflow to see the tools; hello and usage-data tools are excluded by default.",
+  "source": "https://circleci.com/docs/guides/toolkit/circleci-mcp-overview/"
+}

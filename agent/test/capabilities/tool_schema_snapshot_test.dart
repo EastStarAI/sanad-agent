@@ -1,10 +1,12 @@
 // Plan 138 (138-03) — model-visible tool schema snapshot.
 //
-// Tool names and JSON schemas are what the model sees, so a move-only split of
-// the per-turn catalog must not reword either. Each literal below is the exact
-// schema the catalog produced when 138-03 landed; it is a characterization
-// snapshot, not a specification. Change it only when a change is meant to alter
-// the model-visible contract, never to make a move pass.
+// Tool names, JSON schemas, and the order they transmit in are what the model
+// sees, so a move-only split of the per-turn catalog must not reword or reorder
+// any of them. Each literal below is the exact payload the runtime produced when
+// 138-03 landed; it is a characterization snapshot, not a specification. Change
+// it only when a change is meant to alter the model-visible contract — Task 546h
+// made the payload order name-sorted with the bridges last, which is why the
+// lists below are no longer registration order — never to make a move pass.
 
 import 'dart:io';
 
@@ -43,7 +45,8 @@ const Map<String, Object> _platformTool = {
   'approval': {'mode': 'ask', 'sensitive': true},
 };
 
-/// Model-visible schemas for a workspace turn, in catalog order.
+/// Model-visible schemas for a workspace turn, keyed by the names the payload
+/// transmits.
 const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
   'web_search': {
     'description':
@@ -449,62 +452,80 @@ void main() {
   });
 
   test('a workspace turn exposes exactly these model-visible tools', () async {
-    final tools = await catalog.buildTools(
-      registry: ToolsRegistry(),
-      request: AgentTurnRequest(
-        sessionId: 'thread-schema',
-        message: 'schema snapshot',
-        workspaceId: sanadHome.path,
+    final registry = ToolsRegistry();
+    registry.registerTools(
+      await catalog.buildTools(
+        registry: registry,
+        request: AgentTurnRequest(
+          sessionId: 'thread-schema',
+          message: 'schema snapshot',
+          workspaceId: sanadHome.path,
+        ),
       ),
     );
 
-    expect(tools.map((tool) => tool.schema.name).toList(), <String>[
-      'web_search',
-      'web_fetch',
-      'skill_load',
-      'system_ask_user',
-      'shell_execute',
-      'file_read',
-      'file_write',
-      'file_edit',
-      'search_glob',
-      'search_grep',
-      'view_image',
-      'tool_search',
-      'tool_describe',
-      'tool_call',
-    ]);
-    _expectSchemas(tools, {..._workspaceTurnSchemas, ..._bridgeSchemas});
+    expect(
+      registry.payloadTools.map((tool) => tool.schema.name).toList(),
+      <String>[
+        'file_edit',
+        'file_read',
+        'file_write',
+        'search_glob',
+        'search_grep',
+        'shell_execute',
+        'skill_load',
+        'system_ask_user',
+        'view_image',
+        'web_fetch',
+        'web_search',
+        'tool_call',
+        'tool_describe',
+        'tool_search',
+      ],
+    );
+    _expectSchemas(registry.payloadTools, {
+      ..._workspaceTurnSchemas,
+      ..._bridgeSchemas,
+    });
   });
 
   test(
     'an owner turn without a workspace adds only the owner and platform tools',
     () async {
-      final tools = await catalog.buildTools(
-        registry: ToolsRegistry(),
-        request: AgentTurnRequest(
-          sessionId: 'thread-schema',
-          message: 'schema snapshot',
-          metadata: CommandAuthority.stampTurnMetadata({
-            'platform_tools': [_platformTool],
-          }, CommandAuthority.owner),
+      final registry = ToolsRegistry();
+      registry.registerTools(
+        await catalog.buildTools(
+          registry: registry,
+          request: AgentTurnRequest(
+            sessionId: 'thread-schema',
+            message: 'schema snapshot',
+            metadata: CommandAuthority.stampTurnMetadata({
+              'platform_tools': [_platformTool],
+            }, CommandAuthority.owner),
+          ),
         ),
       );
 
-      expect(tools.map((tool) => tool.schema.name).toList(), <String>[
-        'web_search',
-        'web_fetch',
-        'skill_load',
-        'system_ask_user',
-        'system_request_secret',
-        'system_list_secrets',
-        'system_delete_secret',
-        'client_screenshot',
-        'tool_search',
-        'tool_describe',
-        'tool_call',
-      ]);
-      _expectSchemas(tools, {..._ownerTurnAdditions, ..._bridgeSchemas});
+      expect(
+        registry.payloadTools.map((tool) => tool.schema.name).toList(),
+        <String>[
+          'client_screenshot',
+          'skill_load',
+          'system_ask_user',
+          'system_delete_secret',
+          'system_list_secrets',
+          'system_request_secret',
+          'web_fetch',
+          'web_search',
+          'tool_call',
+          'tool_describe',
+          'tool_search',
+        ],
+      );
+      _expectSchemas(registry.payloadTools, {
+        ..._ownerTurnAdditions,
+        ..._bridgeSchemas,
+      });
     },
   );
 
@@ -520,25 +541,31 @@ void main() {
       ],
     );
 
-    final tools = await attachmentCatalog.buildTools(
-      registry: ToolsRegistry(),
-      request: const AgentTurnRequest(
-        sessionId: 'thread-schema',
-        message: 'schema snapshot',
+    final registry = ToolsRegistry();
+    registry.registerTools(
+      await attachmentCatalog.buildTools(
+        registry: registry,
+        request: const AgentTurnRequest(
+          sessionId: 'thread-schema',
+          message: 'schema snapshot',
+        ),
       ),
     );
 
-    expect(tools.map((tool) => tool.schema.name).toList(), <String>[
-      'web_search',
-      'web_fetch',
-      'skill_load',
-      'system_ask_user',
-      'view_image',
-      'tool_search',
-      'tool_describe',
-      'tool_call',
-    ]);
-    _expectSchemas(tools, {
+    expect(
+      registry.payloadTools.map((tool) => tool.schema.name).toList(),
+      <String>[
+        'skill_load',
+        'system_ask_user',
+        'view_image',
+        'web_fetch',
+        'web_search',
+        'tool_call',
+        'tool_describe',
+        'tool_search',
+      ],
+    );
+    _expectSchemas(registry.payloadTools, {
       'view_image': _workspaceTurnSchemas['view_image']!,
       ..._bridgeSchemas,
     });

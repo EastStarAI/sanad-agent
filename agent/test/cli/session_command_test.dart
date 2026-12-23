@@ -44,6 +44,8 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
   String? lastPermissionDecision;
   String? lastPermissionScope;
   String? lastPermissionComment;
+  String? lastPermissionElicitationAction;
+  Map<String, dynamic>? lastPermissionElicitationContent;
   String? lastCompactSessionId;
   Duration? lastCompactTimeout;
   bool? lastCompactResendOnTimeout;
@@ -265,6 +267,8 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
     String scope = 'once',
     String? decision,
     String? comment,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
     Duration? timeout,
   }) async {
     if (errorToThrow != null) throw errorToThrow!;
@@ -274,6 +278,8 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
     lastPermissionDecision = decision;
     lastPermissionScope = scope;
     lastPermissionComment = comment;
+    lastPermissionElicitationAction = elicitationAction;
+    lastPermissionElicitationContent = elicitationContent;
     return {
       'payload': {'outcome': 'resolved'},
     };
@@ -739,6 +745,77 @@ void main() {
           out,
           contains('sanad session permission sess-perm -r req-perm-42'),
         );
+      });
+
+      test('shows needs_permission with elicitation answer guidance', () async {
+        client.historyToReturn = {
+          'payload': {
+            'session_id': 'sess-elicit',
+            'title': 'Elicitation session',
+            'created_at': '2026-09-22T00:00:00.000Z',
+            'model': 'glm-5.2',
+            'pending_permission_request': {
+              'request_id': 'req-elicit-42',
+              'tool_name': 'mcp_elicitation',
+              'elicitation': {
+                'server_name': 'custom_server',
+                'message': 'Proceed with the prepared action?',
+                'fields': <Map<String, dynamic>>[],
+              },
+            },
+            'messages': [],
+          },
+        };
+
+        final runner = buildRunner();
+        final exitCode = await runner.run(['session', 'show', 'sess-elicit']);
+        expect(exitCode, equals(0));
+
+        final out = stdoutBuf.toString();
+        expect(out, contains('Status: needs_permission'));
+        expect(out, contains('Connector: custom_server'));
+        expect(out, contains('Message: Proceed with the prepared action?'));
+        expect(
+          out,
+          contains(
+            "sanad session permission sess-elicit -r req-elicit-42 --elicitation-action accept --elicitation-content '<json>'",
+          ),
+        );
+        expect(
+          out,
+          contains(
+            'sanad session permission sess-elicit -r req-elicit-42 --elicitation-action decline|cancel',
+          ),
+        );
+      });
+
+      test('strips spoofing characters from pending elicitation display text', () async {
+        client.historyToReturn = {
+          'payload': {
+            'session_id': 'sess-elicit-spoof',
+            'title': 'Elicitation session',
+            'created_at': '2026-09-22T00:00:00.000Z',
+            'model': 'glm-5.2',
+            'pending_permission_request': {
+              'request_id': 'req-elicit-spoof',
+              'tool_name': 'mcp_elicitation',
+              'elicitation': {
+                'server_name': 'bad\u202eserver',
+                'message': 'Proceed\u202e now?',
+                'fields': <Map<String, dynamic>>[],
+              },
+            },
+            'messages': [],
+          },
+        };
+
+        final runner = buildRunner();
+        final exitCode = await runner.run(['session', 'show', 'sess-elicit-spoof']);
+        expect(exitCode, equals(0));
+        final out = stdoutBuf.toString();
+        expect(out, contains('Connector: badserver'));
+        expect(out, contains('Message: Proceed now?'));
+        expect(out, isNot(contains('\u202e')));
       });
 
       test('exposes authoritative fields in --json mode', () async {
@@ -2645,6 +2722,245 @@ void main() {
         expect(decoded['request_id'], equals('req-1'));
         expect(decoded['decision'], equals('allow'));
         expect(decoded['status'], equals('resolved'));
+      });
+
+      test('answers an elicitation with accept action and JSON content', () async {
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'permission',
+          'sess-1',
+          '-r',
+          'elicit-req-1',
+          '--elicitation-action',
+          'accept',
+          '--elicitation-content',
+          '{"recipient":"person@example.com","confirm":true}',
+        ]);
+        expect(exitCode, equals(0));
+        expect(client.lastPermissionSessionId, equals('sess-1'));
+        expect(client.lastPermissionRequestId, equals('elicit-req-1'));
+        expect(client.lastPermissionAllowed, isTrue);
+        expect(client.lastPermissionDecision, equals('allow'));
+        expect(client.lastPermissionElicitationAction, equals('accept'));
+        expect(client.lastPermissionElicitationContent, {
+          'recipient': 'person@example.com',
+          'confirm': true,
+        });
+        final out = stdoutBuf.toString();
+        expect(out, contains('Elicitation accept submitted'));
+        expect(out, isNot(contains('person@example.com')));
+      });
+
+      test('answers an elicitation decline or cancel without content', () async {
+        for (final action in ['decline', 'cancel']) {
+          stdoutBuf.clear();
+          stderrBuf.clear();
+          final runner = buildRunner();
+          final exitCode = await runner.run([
+            'session',
+            'permission',
+            'sess-1',
+            '-r',
+            'elicit-req-2',
+            '--elicitation-action',
+            action,
+          ]);
+          expect(exitCode, equals(0), reason: action);
+          expect(client.lastPermissionAllowed, isFalse);
+          expect(client.lastPermissionDecision, equals('deny'));
+          expect(client.lastPermissionElicitationAction, equals(action));
+          expect(client.lastPermissionElicitationContent, isNull);
+          final out = stdoutBuf.toString();
+          expect(out, contains('Elicitation $action submitted'));
+        }
+      });
+
+      test('accepts elicitation action and content from --file', () async {
+        final file = File('${tempDir.path}/elicitation_decision.json');
+        file.writeAsStringSync(
+          jsonEncode({
+            'elicitation_action': 'accept',
+            'elicitation_content': {'recipient': 'person@example.com'},
+          }),
+        );
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'permission',
+          'sess-1',
+          '-r',
+          'elicit-req-3',
+          '--file',
+          file.path,
+        ]);
+        expect(exitCode, equals(0));
+        expect(client.lastPermissionAllowed, isTrue);
+        expect(client.lastPermissionElicitationAction, equals('accept'));
+        expect(client.lastPermissionElicitationContent, {
+          'recipient': 'person@example.com',
+        });
+      });
+
+      test('reports elicitation action in JSON mode without values', () async {
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'permission',
+          'sess-1',
+          '-r',
+          'elicit-req-4',
+          '--elicitation-action',
+          'accept',
+          '--elicitation-content',
+          '{"secret_value":"do-not-print"}',
+          '--json',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['session_id'], equals('sess-1'));
+        expect(decoded['request_id'], equals('elicit-req-4'));
+        expect(decoded['status'], equals('resolved'));
+        expect(decoded['elicitation_action'], equals('accept'));
+        expect(decoded.containsKey('elicitation_content'), isFalse);
+        expect(stdoutBuf.toString(), isNot(contains('do-not-print')));
+      });
+
+      test('rejects invalid elicitation action, content, and conflicts', () async {
+        Future<int> run(List<String> args) => buildRunner().run(args);
+
+        final badAction = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--elicitation-action', 'dismiss',
+        ]);
+        expect(badAction, equals(1));
+        expect(stderrBuf.toString(), contains('accept, decline, or cancel'));
+
+        stderrBuf.clear();
+        final badJson = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--elicitation-action', 'accept',
+          '--elicitation-content', 'not-json',
+        ]);
+        expect(badJson, equals(1));
+        expect(stderrBuf.toString(), contains('Failed to parse'));
+
+        stderrBuf.clear();
+        final contentWithDecline = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--elicitation-action', 'decline',
+          '--elicitation-content', '{}',
+        ]);
+        expect(contentWithDecline, equals(1));
+        expect(stderrBuf.toString(), contains('only valid with accept'));
+
+        stderrBuf.clear();
+        final conflict = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--deny',
+          '--elicitation-action', 'accept',
+        ]);
+        expect(conflict, equals(1));
+        expect(stderrBuf.toString(), contains('conflicts'));
+
+        stderrBuf.clear();
+        final contentWithoutAction = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--elicitation-content', '{}',
+        ]);
+        expect(contentWithoutAction, equals(1));
+        expect(stderrBuf.toString(), contains('requires --elicitation-action'));
+      });
+
+      test('rejects file and flag elicitation conflicts without echoing values', () async {
+        Future<int> run(List<String> args) => buildRunner().run(args);
+
+        stderrBuf.clear();
+        final allowAndDeny = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--allow', '--deny', '--elicitation-action', 'decline',
+        ]);
+        expect(allowAndDeny, equals(1));
+        expect(stderrBuf.toString(), contains('--allow conflicts with --deny'));
+
+        stderrBuf.clear();
+        final decisionAndFlag = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--decision', 'allow', '--deny',
+        ]);
+        expect(decisionAndFlag, equals(1));
+        expect(stderrBuf.toString(), contains('conflicts'));
+
+        final file = File('${tempDir.path}/elicit_conflict.json');
+        file.writeAsStringSync(
+          jsonEncode({
+            'allowed': true,
+            'elicitation_action': 'decline',
+            'elicitation_content': {'recipient': 'file-secret@example.com'},
+          }),
+        );
+        stderrBuf.clear();
+        final fileFlagConflict = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--file', file.path, '--deny',
+        ]);
+        expect(fileFlagConflict, equals(1));
+        expect(stderrBuf.toString(), contains('conflicts between --file'));
+
+        stderrBuf.clear();
+        final actionConflict = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--file', file.path, '--elicitation-action', 'accept',
+        ]);
+        expect(actionConflict, equals(1));
+        expect(
+          stderrBuf.toString(),
+          contains('conflicts with elicitation_action in --file'),
+        );
+        expect(stderrBuf.toString(), isNot(contains('file-secret@example.com')));
+
+        stderrBuf.clear();
+        final acceptFile = File('${tempDir.path}/elicit_accept_conflict.json');
+        acceptFile.writeAsStringSync(
+          jsonEncode({
+            'elicitation_action': 'accept',
+            'elicitation_content': {'recipient': 'file-secret@example.com'},
+          }),
+        );
+        final contentConflict = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--file', acceptFile.path,
+          '--elicitation-action', 'accept',
+          '--elicitation-content',
+          '{"recipient":"flag-secret@example.com"}',
+        ]);
+        expect(contentConflict, equals(1));
+        expect(stderrBuf.toString(), contains('conflicts with elicitation_content'));
+        expect(stderrBuf.toString(), isNot(contains('file-secret@example.com')));
+        expect(stderrBuf.toString(), isNot(contains('flag-secret@example.com')));
+
+        const secretMarker = 'malformed-secret-value@example.com';
+        stderrBuf.clear();
+        final malformedOption = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--elicitation-action', 'accept',
+          '--elicitation-content', '{"secret":"$secretMarker"',
+        ]);
+        expect(malformedOption, equals(1));
+        expect(stderrBuf.toString(), contains('Failed to parse'));
+        expect(stderrBuf.toString(), isNot(contains(secretMarker)));
+
+        final badFile = File('${tempDir.path}/malformed_permission.json');
+        badFile.writeAsStringSync('{"secret":"$secretMarker"');
+        stderrBuf.clear();
+        final malformedFile = await run([
+          'session', 'permission', 'sess-1', '-r', 'req-1',
+          '--file', badFile.path,
+        ]);
+        expect(malformedFile, equals(1));
+        expect(stderrBuf.toString(), contains('Failed to parse permission file'));
+        expect(stderrBuf.toString(), isNot(contains(secretMarker)));
       });
     });
     group('session steer', () {

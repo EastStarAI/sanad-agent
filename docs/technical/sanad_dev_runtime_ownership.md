@@ -752,6 +752,25 @@ checkout between that read and the supervisor spawning the child can make the
 recorded commit differ from the child's actual source. That window is accepted
 rather than closed with another lock.
 
+#### Busy Agent `/health` timeouts
+
+`discoverAgentInstances` probes loopback `/health` with a 150 ms default timeout
+(covering connect, response headers, and body read) and records only timed-out
+ports in `timedOutPorts`; connection refused, HTTP errors, and foreign `200`
+responses are not treated as timeouts.
+
+- `status` keeps the single fast probe and never waits. When no matching Agent
+  answered on a timed-out port, it prints `alive, did not answer in time` only
+  when the Home owner record (`.runtime-owner.json`) matches the launcher lease
+  (`launcher_id`, `runtime_nonce`, `agent_port`, `sanad_home`), the recorded PID
+  is alive, and its command is an Agent daemon (`isAgentRuntimeCommand`). Cross-owned
+  clients remain reported as `ownership conflict (stop refused)`. A gone,
+  reused, or foreign process continues to report `stopped`.
+- `stop` and `selectAgentInstance` (with `allowStartupGrace`, used by `restart`)
+  retry only timed-out ports within one shared 5 s bounded wait (per-attempt
+  timeout capped at 2 s) before running the unchanged ownership checks. A
+  closed or foreign port never weakens ownership validation or delays refusal.
+
 ### `sanad-dev inventory` is one read-only view
 
 `status` answers "what is this worktree running". `inventory` answers the wider

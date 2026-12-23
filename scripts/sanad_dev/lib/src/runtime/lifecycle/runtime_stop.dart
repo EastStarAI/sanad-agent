@@ -103,9 +103,8 @@ Future<void> handleRuntimeStop({
   Future<String?> Function(int pid) processIdentity = readProcessIdentity,
   Future<void> Function(int pid) terminateProcess =
       terminateSanadDevProcessTree,
-  Future<List<AgentInstance>> Function({String? sanadHomeOverride})
-      discoverAgents =
-      discoverAgentInstances,
+  Future<List<AgentInstance>> Function({String? sanadHomeOverride})?
+      discoverAgents,
   Future<List<ClientInstance>> Function() discoverClients =
       discoverClientInstances,
   Future<bool> Function(int port, String sanadHome, {bool force})
@@ -119,7 +118,13 @@ Future<void> handleRuntimeStop({
     sanadHomeOverride: sanadHomePath,
   );
   final processState = selectRuntimeProcessState(
-    activeAgents: await discoverAgents(sanadHomeOverride: sanadHomePath),
+    activeAgents: discoverAgents != null
+        ? await discoverAgents(sanadHomeOverride: sanadHomePath)
+        : await discoverAgentInstances(
+            sanadHomeOverride: sanadHomePath,
+            runtime: runtime,
+            retryWait: sanadDevAgentBusyWait,
+          ),
     activeClients: await discoverClients(),
     runtime: runtime,
     requestedAgentPort: target == SanadDevComponentTarget.agent

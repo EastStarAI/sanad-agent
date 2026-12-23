@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "trivago",
+  "name": "trivago",
+  "description": "trivago hotel search: compare prices by city and dates.",
+  "category": "data",
+  "rank": 62,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.trivago.com/mcp"
+  },
+  "authorization": {
+    "kind": "none"
+  },
+  "post_connect": "No account is needed. Ask about hotels by city and dates; booking happens on the linked booking sites, never in conversation.",
+  "source": "https://mcp.trivago.com/mcp"
+}
