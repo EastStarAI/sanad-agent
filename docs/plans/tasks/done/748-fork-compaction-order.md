@@ -1,8 +1,8 @@
 ---
 title: "748: Fork keeps the compaction row before the answer it enabled"
-status: in_progress
-current_gate: "G2 repair"
-remaining_estimate: "30%"
+status: done
+current_gate: complete
+remaining_estimate: 0%
 base_branch: plan/619-compaction-first-class-operation
 merge_into: plan/619-compaction-first-class-operation
 size: S
@@ -52,35 +52,35 @@ the parent already shows.
 ### G2 — Repair
 
 - [x] Confirm task number 748 is free on the base branch and every local branch.
-- [ ] Resolve each copied message row by its persisted identity instead of the
+- [x] Resolve each copied message row by its persisted identity instead of the
       connection's last insert id.
 
 ### G3 — Verify
 
-- [ ] The fork service regression test passes.
-- [ ] The daemon fork history check passes.
-- [ ] Affected tests, analyzer, guards, and the owning documentation page are
-      updated.
-- [ ] Task file moved to `docs/plans/tasks/done/`.
+- [x] The fork service regression test passes: `session_fork_service_test.dart` (18 tests).
+- [x] The daemon fork history check passes: `context_compaction_daemon_e2e_test.dart -N "F.53.3"` with a non-existent `SANAD_HOME`.
+- [x] Affected tests, analyzer, guards, and the owning documentation page are
+      updated: seven test files in one run (99 tests), `fvm dart analyze`, `test/guards`.
+- [x] Task file moved to `docs/plans/tasks/done/`.
 
 ## Acceptance Criteria
 
-- [ ] Given a completed compaction whose retained tail ends before the fork
+- [x] Given a completed compaction whose retained tail ends before the fork
       target, when the child history is read, then the cloned compaction row
       comes before the answer row.
-- [ ] Given a copied message, when the fork maps it, then the recorded row id is
+- [x] Given a copied message, when the fork maps it, then the recorded row id is
       the `messages` row holding that copy, not a search-surface row.
-- [ ] Automated coverage proves both without depending on the two row-id
+- [x] Automated coverage proves both without depending on the two row-id
       counters happening to agree.
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` in `agent/` is clean.
-- [ ] Focused fork tests pass in one command.
-- [ ] `agent/test/guards` passes.
-- [ ] `docs/technical/context_compaction.md` records the fork row-id mapping
+- [x] `fvm dart analyze` in `agent/` is clean.
+- [x] Focused fork tests pass in one command.
+- [x] `agent/test/guards` passes.
+- [x] `docs/technical/context_compaction.md` records the fork row-id mapping
       rule.
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 
