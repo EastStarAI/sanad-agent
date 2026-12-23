@@ -14,10 +14,12 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/mcp_inspection_review.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/mcp_server_form_fields.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
@@ -218,7 +220,17 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       );
       if (mounted) setState(() => _inspection = result);
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        setState(
+          () => _inspection = McpServerInspection(
+            name: _name.text.trim(),
+            success: false,
+            tools: const [],
+            scope: widget.scope,
+            errorCode: error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isTesting = false);
     }
@@ -238,7 +250,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           draft: _draft(),
           secrets: _secretMutations(),
         );
-      } catch (_) {
+      } catch (error) {
         // A refused start is a failed test, not a transient notice: render it
         // in the inspection area in the user's language instead of a toast
         // that disappears before it can be read.
@@ -249,9 +261,9 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
               success: false,
               tools: const [],
               scope: widget.scope,
-              error: AppLocalizations.of(
-                context,
-              )!.connectorsErrorAuthorizationUnavailable,
+              errorCode: error is DeviceCommandException && error.code == 'timeout'
+                  ? 'timeout'
+                  : 'connector_authorization_unavailable',
             ),
           );
         }
@@ -271,7 +283,15 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
               authorizationUrl,
               mode: LaunchMode.externalApplication,
             );
-        if (!launched) throw StateError(AppLocalizations.of(context)!.mcpCouldNotOpenAuthUrl);
+        if (!launched) {
+          if (mounted) {
+            ToastUtils.showError(
+              context,
+              AppLocalizations.of(context)!.mcpCouldNotOpenAuthUrl,
+            );
+          }
+          return;
+        }
       }
       while (mounted && !flow.isTerminal) {
         await Future<void>.delayed(const Duration(seconds: 2));
@@ -297,11 +317,21 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           workspaceId: widget.workspaceId,
         );
         if (mounted) setState(() => _inspection = inspection);
-      } else if (flow.error != null) {
-        ToastUtils.showError(context, flow.error!);
+      } else if (flow.errorCode != null || flow.error != null) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.authorizationFailureMessage(flow.errorCode),
+        );
       }
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isTesting = false);
     }
@@ -317,7 +347,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       );
       if (mounted) setState(() => _oauthFlow = cancelled);
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     }
   }
 
@@ -347,7 +384,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       }
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
-      if (mounted) ToastUtils.showError(context, error.toString());
+      if (mounted) {
+        ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.inspectionFailureMessage(
+            error is DeviceCommandException ? error.code : null,
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -451,7 +495,11 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                           error = null;
                         });
                       } catch (value) {
-                        setDialogState(() => error = value.toString());
+                        setDialogState(
+                          () => error = AppLocalizations.of(context)!.inspectionFailureMessage(
+                            value is DeviceCommandException ? value.code : null,
+                          ),
+                        );
                       } finally {
                         setDialogState(() => busy = false);
                       }
@@ -724,8 +772,18 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
             ),
             tileColor: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
             leading: const Icon(Icons.key_outlined),
-            title: Text(AppLocalizations.of(context)!.mcpOAuthStatus(_oauthFlow!.status.name)),
-            subtitle: _oauthFlow!.error == null ? null : Text(_oauthFlow!.error!),
+            title: Text(
+              AppLocalizations.of(context)!.mcpOAuthStatus(
+                AppLocalizations.of(context)!.mcpOAuthStatusLabel(_oauthFlow!.status),
+              ),
+            ),
+            subtitle: _oauthFlow!.errorCode == null && _oauthFlow!.error == null
+                ? null
+                : Text(
+                    AppLocalizations.of(context)!.authorizationFailureMessage(
+                      _oauthFlow!.errorCode,
+                    ),
+                  ),
             trailing: _oauthFlow!.isTerminal
                 ? null
                 : TextButton(

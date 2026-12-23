@@ -332,6 +332,22 @@ void main() {
     );
     semantics.dispose();
   });
+
+  testWidgets('a timed-out inspection renders localized copy instead of raw StateError', (
+    tester,
+  ) async {
+    localSocket.inspectError = true;
+    await pumpManagement(tester);
+    await expandServer(tester);
+
+    expect(find.textContaining('Bad state:'), findsNothing);
+    expect(find.textContaining('Timed out waiting for'), findsNothing);
+    expect(find.textContaining('inspect_mcp_server'), findsNothing);
+    expect(
+      find.text('The server did not respond in time. Try again.'),
+      findsOneWidget,
+    );
+  });
 }
 
 Future<void> _pumpFrames(WidgetTester tester) async {
@@ -341,6 +357,8 @@ Future<void> _pumpFrames(WidgetTester tester) async {
 }
 
 class _McpManagementSocket extends FakeSanadSocketService {
+  bool inspectError = false;
+
   List<Map<String, dynamic>> commandsNamed(String command) =>
       capturedCommands.where((entry) => entry['command'] == command).toList(growable: false);
 
@@ -358,6 +376,18 @@ class _McpManagementSocket extends FakeSanadSocketService {
     final request = payload ?? const <String, dynamic>{};
     unawaited(
       Future<void>.microtask(() {
+        if (inspectError && command == 'inspect_mcp_server') {
+          debugEmitEvent({
+            'type': 'device_event',
+            'event': 'error',
+            'payload': {
+              'request_id': request['request_id'],
+              'code': 'timeout',
+              'message': 'Timed out waiting for inspect_mcp_server on Test device.',
+            },
+          });
+          return;
+        }
         debugEmitEvent({
           'type': 'device_event',
           'event': _eventFor(command),

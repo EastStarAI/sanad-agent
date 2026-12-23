@@ -7,6 +7,7 @@ import 'package:sanad_client/core/presentation/bloc/appearance/appearance_cubit.
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
@@ -145,7 +146,7 @@ class McpServerCard extends StatelessWidget {
                               children: [
                                 McpMetaChip(label: server.enabled ? AppLocalizations.of(context)!.mcpEnabled : AppLocalizations.of(context)!.mcpDisabled),
                                 McpMetaChip(label: _transportLabel(server)),
-                                McpMetaChip(label: server.authType.displayName),
+                                McpMetaChip(label: AppLocalizations.of(context)!.mcpAuthTypeLabel(server.authType)),
                                 McpMetaChip(
                                   label: AppLocalizations.of(
                                     context,

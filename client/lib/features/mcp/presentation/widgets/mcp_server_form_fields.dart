@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
@@ -180,7 +181,14 @@ class McpServerFormFields extends StatelessWidget {
         McpTransportType.auto,
         McpTransportType.streamableHttp,
         McpTransportType.sse,
-      ].map((value) => DropdownMenuItem(value: value, child: Text(value.displayName))).toList(growable: false),
+      ]
+          .map(
+            (value) => DropdownMenuItem(
+              value: value,
+              child: Text(AppLocalizations.of(context)!.mcpTransportLabel(value)),
+            ),
+          )
+          .toList(growable: false),
       onChanged: (value) => onTransportChanged(value ?? McpTransportType.auto),
     ),
     const SizedBox(height: 24),
@@ -201,7 +209,14 @@ class McpServerFormFields extends StatelessWidget {
         border: const OutlineInputBorder(),
         prefixIcon: const Icon(Icons.security_outlined),
       ),
-      items: McpAuthType.values.map((value) => DropdownMenuItem(value: value, child: Text(value.displayName))).toList(),
+      items: McpAuthType.values
+          .map(
+            (value) => DropdownMenuItem(
+              value: value,
+              child: Text(AppLocalizations.of(context)!.mcpAuthTypeLabel(value)),
+            ),
+          )
+          .toList(),
       onChanged: (value) => onAuthTypeChanged(value ?? McpAuthType.none),
     ),
     if (authType == McpAuthType.bearer) ...[

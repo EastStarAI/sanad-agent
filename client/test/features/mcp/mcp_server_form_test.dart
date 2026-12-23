@@ -391,6 +391,58 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }
   });
+
+  testWidgets('a timed-out inspection shows one localized line with retry in '
+      'both languages, never raw exception or enum values', (tester) async {
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: _TimeoutCommandClient(coordinator),
+    );
+    final errors = <String>[];
+    ToastUtils.debugOnShowError = errors.add;
+    addTearDown(() => ToastUtils.debugOnShowError = null);
+    final config = McpServerConfig(
+      name: 'slow74',
+      serverUrl: 'http://127.0.0.1:59085/mcp',
+      authType: McpAuthType.none,
+    );
+
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      final l10n = await AppLocalizations.delegate.load(locale);
+      await pumpForm(tester, initialConfig: config, locale: locale);
+      final testButton = find.byKey(const Key('mcp_form_test_btn'));
+      await tester.scrollUntilVisible(
+        testButton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(testButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text(l10n.mcpServerTimedOut), findsOneWidget);
+      expect(
+        find.text(l10n.mcpInspectionAuthentication(l10n.mcpAuthStateNotRequired)),
+        findsOneWidget,
+      );
+      expect(
+        find.text(l10n.mcpInspectionTransport(l10n.mcpUnknown)),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Bad state:'), findsNothing);
+      expect(find.textContaining('Timed out waiting for'), findsNothing);
+      expect(find.textContaining('inspect_mcp_server'), findsNothing);
+      expect(find.textContaining('not_required'), findsNothing);
+      if (locale.languageCode == 'ar') {
+        expect(find.textContaining('Auto-detect'), findsNothing);
+        expect(find.text(l10n.mcpAutoDetect), findsOneWidget);
+        expect(find.text(l10n.mcpAuthTypeNone), findsOneWidget);
+      }
+      expect(errors, isEmpty);
+      expect(tester.widget<FilledButton>(testButton).onPressed, isNotNull);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
 }
 
 /// Answers a successful test and records the save the form sends.
@@ -484,4 +536,27 @@ class _OAuthAnswerCommandClient extends DeviceCommandClient {
     'error': 'provider refused',
     'authorization_url': 'javascript:alert(1)',
   };
+}
+
+/// Simulates a command timeout matching [DeviceCommandClient].
+class _TimeoutCommandClient extends DeviceCommandClient {
+  _TimeoutCommandClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async {
+    throw DeviceCommandException(
+      'Timed out waiting for $command on ${device.name}.',
+      code: 'timeout',
+      command: command,
+    );
+  }
 }

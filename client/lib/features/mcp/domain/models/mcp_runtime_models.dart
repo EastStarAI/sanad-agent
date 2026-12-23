@@ -270,6 +270,7 @@ class McpServerInspection {
     this.scope = McpConfigScope.effective,
     this.workspaceId,
     this.error,
+    this.errorCode,
     this.transport,
     this.authState = 'not_required',
   });
@@ -280,6 +281,7 @@ class McpServerInspection {
   final McpConfigScope scope;
   final String? workspaceId;
   final String? error;
+  final String? errorCode;
   final McpTransportType? transport;
   final String authState;
 
@@ -289,6 +291,7 @@ class McpServerInspection {
       name: json['name']?.toString() ?? '',
       success: json['success'] == true,
       error: json['error']?.toString(),
+      errorCode: json['error_code']?.toString(),
       authState: json['auth_state']?.toString() ?? 'not_required',
       transport: McpTransportType.values
           .where(
