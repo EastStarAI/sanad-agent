@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:logging/logging.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/models/tool_call.dart';
@@ -136,7 +138,11 @@ class ToolBackgroundRegistry {
       startedAt: startedAt ?? DateTime.now().toUtc(),
     );
     _tasks[task.taskId] = task;
-    _heldSessions.update(task.sessionId, (count) => count + 1, ifAbsent: () => 1);
+    _heldSessions.update(
+      task.sessionId,
+      (count) => count + 1,
+      ifAbsent: () => 1,
+    );
     _busySessions.add(task.sessionId);
     return task;
   }
@@ -190,27 +196,34 @@ class ToolBackgroundRegistry {
     final timer = Timer(moveAfter, () {
       if (!moveGate.isCompleted) moveGate.complete();
     });
-    Object? winner;
     try {
-      winner = await Future.any<Object?>([
+      final winner = await Future.any<Object?>([
         toolFuture,
         moveGate.future.then((_) => const _MovedByTimer()),
       ]);
-    } catch (_) {
-      runHandle.release();
-      release(task);
-      rethrow;
+      if (winner is! _MovedByTimer) {
+        return (result: winner as ToolExecutionResult, moved: null);
+      }
+      if (!runScope.isPublicationOpen) {
+        return (result: await toolFuture, moved: null);
+      }
+      try {
+        move(task, future: toolFuture);
+      } on SqliteException {
+        Logger('ToolBackgroundRegistry').warning(
+          'Could not persist background handoff; keeping the tool in the foreground.',
+        );
+        return (result: await toolFuture, moved: null);
+      }
+      return (
+        result: ToolExecutionResult.text(task.firstEntryText()),
+        moved: task,
+      );
     } finally {
       timer.cancel();
-    }
-    if (winner is _MovedByTimer) {
-      move(task, future: toolFuture);
       runHandle.release();
-      return (result: ToolExecutionResult.text(task.firstEntryText()), moved: task);
+      release(task);
     }
-    runHandle.release();
-    release(task);
-    return (result: winner as ToolExecutionResult, moved: null);
   }
 
   /// Keeps the latest progress (and so the fingerprint) of a running call.
@@ -230,10 +243,6 @@ class ToolBackgroundRegistry {
   }) {
     if (task.isMoved) return;
     final movedAt = DateTime.now().toUtc();
-    task
-      ..movedAt = movedAt
-      ..deadlineAt = deadlineAt
-      ..future = future;
     _repository.insertTask(
       BackgroundToolTaskRecord(
         taskId: task.taskId,
@@ -250,6 +259,10 @@ class ToolBackgroundRegistry {
         updatedAt: movedAt,
       ),
     );
+    task
+      ..movedAt = movedAt
+      ..deadlineAt = deadlineAt
+      ..future = future;
     unawaited(
       future.then(
         (result) => _settle(task, result),
@@ -280,9 +293,7 @@ class ToolBackgroundRegistry {
   Future<void> cancel(String taskId) async {
     final task = _tasks[taskId];
     if (task == null) return;
-    await task.cancellationScope.cancel(
-      reason: RunCancellationReason.userStop,
-    );
+    await task.cancellationScope.cancel(reason: RunCancellationReason.userStop);
     if (!task.isMoved) {
       release(task);
       return;

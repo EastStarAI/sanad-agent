@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -61,40 +62,128 @@ void main() {
     expect(registry.hasRunningTasksFor(sessionId), isFalse);
   });
 
-  test('the last task of a session releases the hold, an earlier one does not',
-      () {
-    final first = register(toolCallId: 'call-a');
-    final second = register(toolCallId: 'call-b');
+  test(
+    'the last task of a session releases the hold, an earlier one does not',
+    () {
+      final first = register(toolCallId: 'call-a');
+      final second = register(toolCallId: 'call-b');
 
-    registry.release(first);
-    expect(busySessions, contains(sessionId));
+      registry.release(first);
+      expect(busySessions, contains(sessionId));
 
-    registry.release(second);
-    expect(busySessions, isNot(contains(sessionId)));
-  });
+      registry.release(second);
+      expect(busySessions, isNot(contains(sessionId)));
+    },
+  );
 
-  test('a moved task persists running then records its terminal outcome', () async {
-    final task = register();
-    registry.recordProgress(task.taskId, {
-      'process': {'pid': 11, 'start_identity': 'start-11'},
-    });
-    final result = Completer<ToolExecutionResult>();
-    registry.move(task, future: result.future);
+  test(
+    'a moved task persists running then records its terminal outcome',
+    () async {
+      final task = register();
+      registry.recordProgress(task.taskId, {
+        'process': {'pid': 11, 'start_identity': 'start-11'},
+      });
+      final result = Completer<ToolExecutionResult>();
+      registry.move(task, future: result.future);
 
-    final running = records.findTask(task.taskId)!;
-    expect(running.status, BackgroundToolTaskStatus.running);
-    expect(running.processFingerprint, {'pid': 11, 'start_identity': 'start-11'});
-    expect(running.movedAt, isNotNull);
-    expect(busySessions, contains(sessionId));
+      final running = records.findTask(task.taskId)!;
+      expect(running.status, BackgroundToolTaskStatus.running);
+      expect(running.processFingerprint, {
+        'pid': 11,
+        'start_identity': 'start-11',
+      });
+      expect(running.movedAt, isNotNull);
+      expect(busySessions, contains(sessionId));
 
-    result.complete(ToolExecutionResult.text('done in background'));
-    await task.settled.future;
+      result.complete(ToolExecutionResult.text('done in background'));
+      await task.settled.future;
 
-    expect(
-      records.findTask(task.taskId)!.status,
-      BackgroundToolTaskStatus.done,
+      expect(
+        records.findTask(task.taskId)!.status,
+        BackgroundToolTaskStatus.done,
+      );
+      expect(busySessions, isNot(contains(sessionId)));
+    },
+  );
+
+  test(
+    'a rejected move returns the original result without detaching',
+    () async {
+      state.db.execute('''
+      CREATE TRIGGER reject_background_move BEFORE INSERT ON background_tool_tasks
+      BEGIN SELECT RAISE(ABORT, 'test move failure'); END;
+    ''');
+      registry = ToolBackgroundRegistry(
+        repository: records,
+        busySessions: busySessions,
+        moveAfter: Duration.zero,
+      );
+      final scope = RunCancellationScope(
+        sessionId: sessionId,
+        workItemId: null,
+        runId: 'run-1',
+        generation: 1,
+      );
+      final result = Completer<ToolExecutionResult>();
+      final execution = registry.runOrMove(
+        sessionId: sessionId,
+        toolCall: ToolCall(
+          id: 'call-1',
+          name: 'shell_execute',
+          arguments: const {},
+        ),
+        runScope: scope,
+        run: (_, _) => result.future,
+        onForegroundProgress: (_) {},
+      );
+      Timer.run(
+        () => result.complete(ToolExecutionResult.text('original result')),
+      );
+
+      final outcome = await execution;
+      expect(outcome.moved, isNull);
+      expect(outcome.result.displayText, 'original result');
+      expect(records.findTasksForSession(sessionId), isEmpty);
+      expect(registry.hasRunningTasksFor(sessionId), isFalse);
+    },
+  );
+
+  test('Stop before the move timer cannot detach a cancelling call', () async {
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+      moveAfter: Duration.zero,
     );
-    expect(busySessions, isNot(contains(sessionId)));
+    final scope = RunCancellationScope(
+      sessionId: sessionId,
+      workItemId: null,
+      runId: 'run-1',
+      generation: 1,
+    );
+    final cleanup = Completer<void>();
+    final execution = registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: ToolCall(
+        id: 'call-1',
+        name: 'shell_execute',
+        arguments: const {},
+      ),
+      runScope: scope,
+      run: (taskScope, _) async {
+        taskScope.register('process', () => cleanup.future);
+        await cleanup.future;
+        return ToolExecutionResult.text('cancelled', isError: true);
+      },
+      onForegroundProgress: (_) {},
+    );
+    final stopped = scope.cancel(reason: RunCancellationReason.userStop);
+    Timer.run(cleanup.complete);
+
+    final outcome = await execution;
+    await stopped;
+    expect(outcome.moved, isNull);
+    expect(outcome.result.displayText, 'cancelled');
+    expect(records.findTasksForSession(sessionId), isEmpty);
   });
 
   test('a failed moved task is recorded as an error', () async {
@@ -102,9 +191,7 @@ void main() {
     final result = Completer<ToolExecutionResult>();
     registry.move(task, future: result.future);
 
-    result.complete(
-      ToolExecutionResult.text('boom', isError: true),
-    );
+    result.complete(ToolExecutionResult.text('boom', isError: true));
     await task.settled.future;
 
     expect(
@@ -153,22 +240,27 @@ void main() {
     expect(cleaned, 0);
   });
 
-  test('cancelling before the move runs cleanup and releases the session',
-      () async {
-    final task = register();
-    var cleaned = 0;
-    task.cancellationScope.register('process', () async => cleaned++);
+  test(
+    'cancelling before the move runs cleanup and releases the session',
+    () async {
+      final task = register();
+      var cleaned = 0;
+      task.cancellationScope.register('process', () async => cleaned++);
 
-    await registry.cancel(task.taskId);
+      await registry.cancel(task.taskId);
 
-    expect(cleaned, 1);
-    expect(busySessions, isNot(contains(sessionId)));
-    expect(records.findTask(task.taskId), isNull);
-  });
+      expect(cleaned, 1);
+      expect(busySessions, isNot(contains(sessionId)));
+      expect(records.findTask(task.taskId), isNull);
+    },
+  );
 
   test('the first entry carries the partial output and names the task', () {
     final task = register();
-    registry.recordProgress(task.taskId, {'stdout': 'line one\n', 'stderr': ''});
+    registry.recordProgress(task.taskId, {
+      'stdout': 'line one\n',
+      'stderr': '',
+    });
 
     final text = task.firstEntryText();
     expect(text, startsWith('line one\n'));

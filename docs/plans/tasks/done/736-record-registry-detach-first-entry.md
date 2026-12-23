@@ -34,7 +34,8 @@ seconds in this task; agent-chosen durations are 252e.
   so `isSessionBusy`, the snapshot and Stop already see it. No new busy flag.
 - The execution backend's process cancellation moves from the run scope to the
   task scope. A run-scope registration cancels the task while it is still
-  foreground and is released when the task moves.
+  foreground and is released when the task moves. If Stop has closed the run
+  or the task record cannot be written, the call stays on the foreground path.
 - On the move the coordinator returns the synthetic first result ("running in
   background as task X"), which is appended to live history; the runner
   recurses and the model continues.
