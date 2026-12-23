@@ -482,7 +482,9 @@ void main() {
       of: find.byType(CodeContentView),
       matching: find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical),
     );
-    await tester.drag(list, const Offset(0, -300));
+    await tester.drag(list, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    await tester.drag(list, const Offset(0, -240));
     await tester.pumpAndSettle();
     final savedOffset = store.entryFor('lib/wide.dart').scrollOffset;
     expect(savedOffset, greaterThan(0));

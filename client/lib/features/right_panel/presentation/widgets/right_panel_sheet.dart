@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../right_panel_controller.dart';
 import '../right_panel_registry.dart';
@@ -155,7 +157,25 @@ class RightPanelSheet extends StatefulWidget {
   static const double lowerStop = 2 / 3;
 
   static const double _handleHeight = 16;
+  static const double _chromeHeight = _handleHeight + minTargetSize;
   static const double _minBodyHeight = 120;
+  static const List<double> _stops = <double>[0.0, lowerStop, 1.0];
+
+  static bool isInSheet(BuildContext context) =>
+      AppPlatform.isMobile || context.findAncestorWidgetOfExactType<RightPanelSheet>() != null;
+
+  static void restoreScroll(BuildContext context, double savedOffset, ScrollController? controller) {
+    if (savedOffset <= 0 || controller == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!context.mounted || controller.positions.length != 1) return;
+      final pos = controller.position;
+      if (pos.pixels == 0) pos.jumpTo(savedOffset.clamp(0.0, pos.maxScrollExtent));
+    });
+  }
+
+  static Widget wrapNonScrollable(ScrollController? sheetController, Widget child) => sheetController == null
+      ? child
+      : CustomScrollView(controller: sheetController, slivers: [SliverFillRemaining(hasScrollBody: false, child: child)]);
 
   @override
   State<RightPanelSheet> createState() => _RightPanelSheetState();
@@ -163,6 +183,8 @@ class RightPanelSheet extends StatefulWidget {
 
 class _RightPanelSheetState extends State<RightPanelSheet> {
   final DraggableScrollableController _sheetController = DraggableScrollableController();
+  String? _checkedTabId;
+  bool _needsFallbackScroll = false;
 
   @override
   void dispose() {
@@ -170,79 +192,124 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
     super.dispose();
   }
 
-  /// Forwards downward overscroll from a controller-backed inner list at its
-  /// top edge to the sheet, because separate ScrollControllers do not chain
-  /// inside SliverFillRemaining.
-  bool _handleBodyScroll(ScrollNotification notification, double availableHeight) {
-    if (notification.depth == 0 ||
-        notification.metrics.axis != Axis.vertical ||
-        availableHeight <= 0 ||
-        !_sheetController.isAttached) {
-      return false;
-    }
-    if (notification is OverscrollNotification && notification.overscroll < 0) {
-      final delta = notification.overscroll / availableHeight;
-      final next = (_sheetController.size + delta).clamp(0.0, 1.0);
-      _sheetController.jumpTo(next);
-      return false;
-    }
-    if (notification is ScrollEndNotification) {
-      final current = _sheetController.size;
-      if (current == 0.0 || current == RightPanelSheet.lowerStop || current == 1.0) return false;
-      const stops = <double>[0.0, RightPanelSheet.lowerStop, 1.0];
-      var target = stops.first;
-      for (final stop in stops) {
-        if ((stop - current).abs() < (target - current).abs()) target = stop;
-      }
-      unawaited(
-        _sheetController.animateTo(
-          target,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-        ),
+  void _syncFallbackScroll(String? activeId, ScrollController scrollController) {
+    if (_checkedTabId == activeId) return;
+    _checkedTabId = activeId;
+    _needsFallbackScroll = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _checkedTabId != activeId || scrollController.hasClients) return;
+      setState(() => _needsFallbackScroll = true);
+    });
+  }
+
+  void _dragSheet(double dy, double availableHeight) {
+    if (availableHeight <= 0 || !_sheetController.isAttached) return;
+    _sheetController.jumpTo((_sheetController.size - dy / availableHeight).clamp(0.0, 1.0));
+  }
+
+  void _snapSheet(double velocity) {
+    if (!_sheetController.isAttached) return;
+    final current = _sheetController.size;
+    final target = velocity < -300
+        ? RightPanelSheet._stops.firstWhere((s) => s > current + 0.001, orElse: () => 1.0)
+        : velocity > 300
+            ? RightPanelSheet._stops.lastWhere((s) => s < current - 0.001, orElse: () => 0.0)
+            : RightPanelSheet._stops.reduce((a, b) => (a - current).abs() <= (b - current).abs() ? a : b);
+    unawaited(_sheetController.animateTo(target, duration: const Duration(milliseconds: 180), curve: Curves.easeOut));
+  }
+
+  Widget _buildHeader(ThemeData theme, AppLocalizations l10n) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            key: const Key('right_panel_drag_handle'),
+            height: RightPanelSheet._handleHeight,
+            child: Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(2)),
+                child: const SizedBox(width: 32, height: 4),
+              ),
+            ),
+          ),
+          RightPanelTabStrip(
+            controller: widget.controller,
+            registry: widget.registry,
+            minTargetSize: RightPanelSheet.minTargetSize,
+            height: RightPanelSheet.minTargetSize,
+            chipHeight: RightPanelSheet.chipHeight,
+            onClosePanel: widget.controller.dismiss,
+            closeButtonKey: const Key('right_panel_sheet_close_btn'),
+            closeTooltip: l10n.rightPanelCloseTooltip,
+          ),
+        ],
+      );
+
+  Widget _buildSheetContent(
+    BuildContext context, {
+    required bool bodyTooShort,
+    required double availableHeight,
+    required Widget header,
+    required Widget body,
+    required ScrollController scrollController,
+  }) {
+    if (bodyTooShort || _needsFallbackScroll || widget.controller.activeTab == null) {
+      return CustomScrollView(
+        controller: scrollController,
+        slivers: [
+          SliverToBoxAdapter(child: header),
+          if (bodyTooShort)
+            SliverToBoxAdapter(child: SizedBox(height: RightPanelSheet._minBodyHeight, child: PrimaryScrollController.none(child: body)))
+          else
+            SliverFillRemaining(hasScrollBody: false, child: PrimaryScrollController.none(child: body)),
+        ],
       );
     }
-    return false;
+    return LayoutBuilder(
+      builder: (context, sheetConstraints) {
+        final h = math.max(sheetConstraints.maxHeight, RightPanelSheet._chromeHeight);
+        return OverflowBox(
+          alignment: Alignment.topCenter,
+          minHeight: h,
+          maxHeight: h,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onVerticalDragUpdate: (d) => _dragSheet(d.delta.dy, availableHeight),
+            onVerticalDragEnd: (d) => _snapSheet(d.primaryVelocity ?? 0),
+            child: Column(children: [header, Expanded(child: PrimaryScrollController(controller: scrollController, child: body))]),
+          ),
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final controller = widget.controller;
-    final registry = widget.registry;
-
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
         final active = controller.activeTab;
         return PopScope(
-          // Back closes the active file tab only while another file tab
-          // remains; otherwise it dismisses the sheet, never the conversation.
+          // Back closes the active file tab only while another file tab remains; otherwise dismisses the sheet.
           canPop: !(controller.canCloseActiveFileTab && controller.hasAnotherFileTab),
           onPopInvokedWithResult: (didPop, _) {
             if (!didPop) controller.closeActiveFileTab();
           },
           child: CallbackShortcuts(
-            bindings: <ShortcutActivator, VoidCallback>{
-              const SingleActivator(LogicalKeyboardKey.escape): controller.dismiss,
-            },
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): controller.dismiss},
             child: Focus(
               autofocus: true,
               child: Padding(
-                padding: EdgeInsets.only(bottom: keyboardInset),
+                padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final availableHeight = constraints.maxHeight;
-                    const chromeHeight = RightPanelSheet._handleHeight + RightPanelSheet.minTargetSize;
-                    final bodyTooShort = availableHeight < chromeHeight + RightPanelSheet._minBodyHeight;
+                    final bodyTooShort = availableHeight < RightPanelSheet._chromeHeight + RightPanelSheet._minBodyHeight;
                     final body = active == null
                         ? const SizedBox.shrink()
-                        : KeyedSubtree(
-                            key: ValueKey('right_panel_sheet_body_${active.id}'),
-                            child: registry.build(context, active),
-                          );
+                        : KeyedSubtree(key: ValueKey('right_panel_sheet_body_${active.id}'), child: widget.registry.build(context, active));
                     return DraggableScrollableSheet(
                       controller: _sheetController,
                       expand: false,
@@ -252,67 +319,26 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
                       snap: true,
                       snapSizes: const <double>[RightPanelSheet.lowerStop, 1.0],
                       shouldCloseOnMinExtent: true,
-                      builder: (context, scrollController) => Material(
-                        key: const Key('right_panel_sheet'),
-                        color: theme.colorScheme.surface,
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                        clipBehavior: Clip.antiAlias,
-                        child: SafeArea(
-                          top: false,
-                          child: NotificationListener<ScrollNotification>(
-                            onNotification: (n) => _handleBodyScroll(n, availableHeight),
-                            child: CustomScrollView(
-                              controller: scrollController,
-                              physics: const ClampingScrollPhysics(),
-                              slivers: [
-                                SliverToBoxAdapter(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      SizedBox(
-                                        key: const Key('right_panel_drag_handle'),
-                                        height: RightPanelSheet._handleHeight,
-                                        child: Center(
-                                          child: Container(
-                                            width: 32,
-                                            height: 4,
-                                            decoration: BoxDecoration(
-                                              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-                                              borderRadius: BorderRadius.circular(2),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      RightPanelTabStrip(
-                                        controller: controller,
-                                        registry: registry,
-                                        minTargetSize: RightPanelSheet.minTargetSize,
-                                        height: RightPanelSheet.minTargetSize,
-                                        chipHeight: RightPanelSheet.chipHeight,
-                                        onClosePanel: controller.dismiss,
-                                        closeButtonKey: const Key('right_panel_sheet_close_btn'),
-                                        closeTooltip: l10n.rightPanelCloseTooltip,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (bodyTooShort)
-                                  SliverToBoxAdapter(
-                                    child: SizedBox(
-                                      height: RightPanelSheet._minBodyHeight,
-                                      child: PrimaryScrollController.none(child: body),
-                                    ),
-                                  )
-                                else
-                                  SliverFillRemaining(
-                                    hasScrollBody: true,
-                                    child: PrimaryScrollController.none(child: body),
-                                  ),
-                              ],
+                      builder: (context, scrollController) {
+                        if (!bodyTooShort && active != null) _syncFallbackScroll(active.id, scrollController);
+                        return Material(
+                          key: const Key('right_panel_sheet'),
+                          color: theme.colorScheme.surface,
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+                          clipBehavior: Clip.antiAlias,
+                          child: SafeArea(
+                            top: false,
+                            child: _buildSheetContent(
+                              context,
+                              bodyTooShort: bodyTooShort,
+                              availableHeight: availableHeight,
+                              header: _buildHeader(theme, l10n),
+                              body: body,
+                              scrollController: scrollController,
                             ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     );
                   },
                 ),

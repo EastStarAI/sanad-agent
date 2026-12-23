@@ -9,6 +9,7 @@ import '../../../../features/conversations/presentation/utils/provider_route_lab
 import '../../../../features/devices/domain/models/device_config.dart';
 import '../../../../features/devices/presentation/utils/device_ui_mapper.dart';
 import '../../../../l10n/app_localizations.dart';
+import '../widgets/right_panel_sheet.dart';
 
 /// Presentational conversation details shown in the right panel.
 ///
@@ -84,6 +85,8 @@ class ConversationDetailsTab extends StatelessWidget {
     final contextWindow = usage?.contextWindowTokens;
 
     return SingleChildScrollView(
+      key: const PageStorageKey('right_panel_details_scroll'),
+      controller: RightPanelSheet.isInSheet(context) ? PrimaryScrollController.maybeOf(context) : null,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

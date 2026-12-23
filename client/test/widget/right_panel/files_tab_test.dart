@@ -352,7 +352,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened, isEmpty, reason: 'directory tap never opens a file tab');
 
-    await tester.drag(find.byType(ListView), const Offset(0, -400));
+    await tester.drag(find.byType(ListView), const Offset(0, -320));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -240));
     await tester.pumpAndSettle();
     final savedScroll = controller.scrollOffset;
     expect(savedScroll, greaterThan(0));
