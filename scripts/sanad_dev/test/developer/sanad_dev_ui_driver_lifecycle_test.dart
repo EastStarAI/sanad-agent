@@ -348,30 +348,45 @@ void main() {
       }
     });
 
-    test('only UI-changing commands may take focus', () {
+    test('only UI-changing commands may take focus with --activate', () {
       for (final command in ['tap', 'enter-text', 'scroll', 'batch']) {
         expect(
-          sanad_dev.planUiDriverRun([command, '--key', 'k']).activatesUi,
+          sanad_dev
+              .planUiDriverRun([command, '--key', 'k', '--activate'])
+              .activatesUi,
           isTrue,
           reason: '$command changes the UI',
         );
       }
       for (final command in ['snapshot', 'find', 'wait-for', 'screenshot']) {
         expect(
-          sanad_dev.planUiDriverRun([command, '--key', 'k']).activatesUi,
+          sanad_dev
+              .planUiDriverRun([command, '--key', 'k', '--activate'])
+              .activatesUi,
           isFalse,
           reason: '$command is read-only',
         );
       }
       expect(
-        sanad_dev.planUiDriverRun([
-          'tap',
-          '--key',
-          'k',
-          '--no-activate',
-        ]).activatesUi,
+        sanad_dev.planUiDriverRun(['tap', '--key', 'k']).activatesUi,
         isFalse,
       );
+    });
+
+    test('a ui action runs no activation command without --activate', () async {
+      final commands = <String>[];
+      final activated = await sanad_dev.activateUiDriverWindowForPlan(
+        sanad_dev.planUiDriverRun(['tap', '--key', 'send_button']),
+        pid: 15575,
+        clientDirectory: clientDir,
+        isMacOS: true,
+        runCommand: (executable, _) async {
+          commands.add(executable);
+          return ProcessResult(0, 0, psOutput, '');
+        },
+      );
+      expect(activated, isFalse);
+      expect(commands, isEmpty);
     });
   });
 }

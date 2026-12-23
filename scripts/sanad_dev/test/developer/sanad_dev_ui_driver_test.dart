@@ -15,7 +15,7 @@ void main() {
         'send_message_btn',
         '--home',
         '/tmp/home',
-        '--no-activate',
+        '--activate',
         '--wall-timeout',
         '45',
         '--json',
@@ -27,16 +27,16 @@ void main() {
         'send_message_btn',
         '--json',
       ]);
-      expect(plan.activateWindow, isFalse);
+      expect(plan.activateWindow, isTrue);
       expect(plan.wallTimeout, const Duration(seconds: 45));
       expect(plan.isHelpRequest, isFalse);
       expect(plan.hasExplicitVmUrl, isFalse);
     });
 
-    test('defaults to a 30s action plus grace and activates the window', () {
+    test('defaults to a 30s action plus grace and never activates the window', () {
       final plan = sanad_dev.planUiDriverRun(['snapshot', '--json']);
       expect(plan.wallTimeout, const Duration(seconds: 40));
-      expect(plan.activateWindow, isTrue);
+      expect(plan.activateWindow, isFalse);
       // Read-only commands never take focus from the user.
       expect(plan.activatesUi, isFalse);
     });
@@ -56,6 +56,17 @@ void main() {
       final plan = sanad_dev.planUiDriverRun(['tap', '--key', 'send_button']);
       // 30 s action + 10 s grace + 300 ms post-delay + 2000 ms verification.
       expect(plan.wallTimeout, const Duration(milliseconds: 42300));
+      expect(plan.activatesUi, isFalse);
+    });
+
+    test('--activate is the only way a UI action may take focus', () {
+      final plan = sanad_dev.planUiDriverRun([
+        'tap',
+        '--key',
+        'send_button',
+        '--activate',
+      ]);
+      expect(plan.driverArguments, ['tap', '--key', 'send_button']);
       expect(plan.activatesUi, isTrue);
     });
 
@@ -85,7 +96,7 @@ void main() {
       // 30 s action + 10 s grace + 300 ms post-delay + 2000 ms verification
       // + 800 ms hold.
       expect(plan.wallTimeout, const Duration(milliseconds: 43100));
-      expect(plan.activatesUi, isTrue);
+      expect(plan.activatesUi, isFalse);
     });
 
     test('a batch long press extends the recipe budget', () {
@@ -184,7 +195,7 @@ void main() {
         '5',
       ]);
       // ext never takes focus from the user.
-      expect(plan.activateWindow, isTrue);
+      expect(plan.activateWindow, isFalse);
       expect(plan.activatesUi, isFalse);
       expect(plan.wallTimeout, const Duration(seconds: 15));
       expect(plan.isBatch, isFalse);
@@ -320,14 +331,14 @@ void main() {
       final leading = sanad_dev.planUiDriverRun([
         '--home',
         '/tmp/home',
-        '--no-activate',
+        '--activate',
         'tap',
         '--key',
         'send_button',
-        '--no-activate',
+        '--activate',
       ]);
       expect(leading.driverArguments, ['tap', '--key', 'send_button']);
-      expect(leading.activateWindow, isFalse);
+      expect(leading.activateWindow, isTrue);
     });
 
     test('attach keeps its --path value and never activates the window', () {
@@ -391,14 +402,14 @@ void main() {
 
     test('supports an explicit end of launcher flags', () {
       final plan = sanad_dev.planUiDriverRun([
-        '--no-activate',
+        '--activate',
         '--',
         'enter-text',
         'abc',
         '--home',
       ]);
       expect(plan.driverArguments, ['enter-text', 'abc', '--home']);
-      expect(plan.activateWindow, isFalse);
+      expect(plan.activateWindow, isTrue);
     });
 
     test('passes the cold artifact cost to the child environment', () {

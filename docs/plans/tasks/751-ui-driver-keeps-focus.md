@@ -49,9 +49,9 @@ background driver run gives the front back to the application that had it.
   re-runs startup, so the bootstrap raises the window.
 
 ### G1 — Activation is opt-in
-- [ ] Default `planUiDriverRun` to no activation, keep `--activate` as the only
+- [x] Default `planUiDriverRun` to no activation, keep `--activate` as the only
   opt-in flag, and update the stderr warning.
-- [ ] Extend `scripts/sanad_dev/test/developer` tests: a tap runs no activation
+- [x] Extend `scripts/sanad_dev/test/developer` tests: a tap runs no activation
   command by default; `--activate` restores activation for UI-changing actions
   only.
 
