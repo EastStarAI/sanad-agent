@@ -14,6 +14,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -715,6 +716,154 @@ void main() {
           repo.findWorkItem('work-secret-resume')?.state,
           SessionWorkState.completed,
         );
+      },
+    );
+
+    test(
+      'resumeBackgroundDecision answers a moved call exactly once without a work item',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-restart';
+        const toolCallId = 'call-bg-restart';
+        const requestId = 'req-bg-restart';
+
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+
+        final checkpoint = SuspendedCheckpoint(
+          checkpointId: 'checkpoint-bg',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: toolCallId,
+          toolName: 'system_ask_user',
+          status: 'awaiting_permission',
+          toolArguments: const {'questions': []},
+          permissionPayload: const {'questions': []},
+          createdAt: now,
+          updatedAt: now,
+        );
+        SessionDB.fromState(stateDb).saveSuspendedCheckpoint(checkpoint);
+
+        // The call has moved: the work item no longer executes it.
+        repo.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-bg-restart',
+            sessionId: sessionId,
+            requestId: 'turn-bg-restart',
+            sequence: 0,
+            state: SessionWorkState.waiting,
+            attempt: 0,
+            continuationMetadata: const {
+              'owner_run_id': 'run-turn-restart',
+              'owner_generation': 1,
+              'currently_executing_tools': ['call-other'],
+            },
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        repo.backgroundTasks.insertTask(
+          BackgroundToolTaskRecord(
+            taskId: 'task-bg-restart',
+            sessionId: sessionId,
+            toolCallId: toolCallId,
+            toolName: 'system_ask_user',
+            runId: 'run-bg-restart',
+            generation: 5,
+            status: BackgroundToolTaskStatus.awaitingUser,
+            movedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        when(
+          mockSessionManager.getSuspendedCheckpointByRequestId(requestId),
+        ).thenReturn(checkpoint);
+        when(
+          mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId),
+        ).thenAnswer((_) {
+          SessionDB.fromState(
+            stateDb,
+          ).deleteSuspendedCheckpointByRequestId(requestId);
+        });
+        when(
+          mockAgentRunner.beginAuthoritativeRun(
+            'run-bg-restart',
+            generation: 5,
+          ),
+        ).thenReturn(null);
+        when(
+          mockAgentRunner.endAuthoritativeRun('run-bg-restart'),
+        ).thenReturn(null);
+        when(
+          mockAgentRunner.resumeAfterToolCall(
+            toolCallId: toolCallId,
+            toolName: 'system_ask_user',
+            arguments: checkpoint.toolArguments,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            forcedOutput: 'answer from background',
+            forcedIsError: false,
+            onToolEvent: anyNamed('onToolEvent'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((_) async* {
+          yield 'background turn completed';
+        });
+
+        final service = SuspendedResumeService(
+          checkpointStore: SuspendedCheckpointStore(
+            sessionManager: mockSessionManager,
+          ),
+          sessionManager: mockSessionManager,
+          runtimeCatalog: runtimeCatalog,
+          runtimeContextBuilder: const RuntimeContextBuilder(
+            skillRegistry: SkillRegistry(),
+          ),
+          workspaceRuntimeService: workspaceRuntimeService,
+          permissionManager: getIt<PermissionManager>(),
+          persistedState: repo,
+        );
+
+        // The ordinary route cannot answer it: no waiting work item executes
+        // the moved call.
+        final ordinary = await service.resumeFromDecision(
+          requestId: requestId,
+          decision: const {'answer': 'answer from background'},
+          emitResponse: (_) async {},
+        );
+        expect(ordinary, isFalse);
+
+        final responses = <GatewayResponse>[];
+        final resumed = await service.resumeBackgroundDecision(
+          requestId: requestId,
+          decision: const {'answer': 'answer from background'},
+          emitResponse: (response) async => responses.add(response),
+        );
+        expect(resumed, isTrue);
+        expect(responses.last.isComplete, isTrue);
+        expect(responses.last.message.content, 'background turn completed');
+        expect(
+          repo.findWorkItem('work-bg-restart')?.state,
+          SessionWorkState.waiting,
+          reason: 'the background answer never transitions a work item',
+        );
+        expect(
+          repo.backgroundTasks.findTask('task-bg-restart')?.status,
+          BackgroundToolTaskStatus.awaitingUser,
+          reason: 'settling the background record belongs to 741',
+        );
+
+        // Exactly once: the durable checkpoint is already claimed.
+        final second = await service.resumeBackgroundDecision(
+          requestId: requestId,
+          decision: const {'answer': 'again'},
+          emitResponse: (_) async {},
+        );
+        expect(second, isFalse);
       },
     );
   });

@@ -11,6 +11,7 @@ import '../session_history_revision_repository.dart';
 import '../agent_state_database.dart';
 import '../message_history_identity.dart';
 import '../persisted_runtime_state_repository.dart';
+import 'background_tool_task_repository.dart';
 import 'manual_owner_projection.dart';
 import 'pending_input_repository.dart';
 import 'queue_steer_promotion.dart';
@@ -437,6 +438,89 @@ class SessionExecutionStateCoordinator {
     });
     if (publishedChange != null) _publish(publishedChange!);
     return claim;
+  }
+
+  /// Atomically accepts a suspended decision for a call owned by a durable
+  /// background task.
+  ///
+  /// A moved call has left its work item's executing tools and its turn may
+  /// be gone after a restart, so the `background_tool_tasks` row that owns the
+  /// call authorizes the claim instead of a work item. The checkpoint is
+  /// consumed exactly once, and an ended task can no longer be answered. No
+  /// work-item transition is written here; the owning recovery settles the
+  /// background record after the tool returns.
+  SuspendedDecisionClaim? claimBackgroundSuspendedDecision({
+    required SuspendedCheckpoint checkpoint,
+    Map<String, dynamic>? decision,
+    bool reclaimPersistedDecision = false,
+  }) {
+    return _state.transaction((tx) {
+      final rows = tx.db.select(
+        'SELECT * FROM suspended_checkpoints WHERE request_id = ? LIMIT 1',
+        [checkpoint.requestId],
+      );
+      if (rows.isEmpty) return null;
+      final durableCheckpoint = SuspendedCheckpoint.fromRow(
+        Map<String, Object?>.from(rows.first),
+      );
+      if (durableCheckpoint.sessionId != checkpoint.sessionId ||
+          durableCheckpoint.toolCallId != checkpoint.toolCallId) {
+        return null;
+      }
+      final expectedStatus = reclaimPersistedDecision
+          ? 'decision_ready'
+          : 'awaiting_permission';
+      if (durableCheckpoint.status != expectedStatus) return null;
+      final resolvedDecision = reclaimPersistedDecision
+          ? durableCheckpoint.resolvedDecision
+          : decision;
+      if (resolvedDecision == null) return null;
+
+      final taskRows = tx.db.select(
+        '''
+        SELECT * FROM background_tool_tasks
+        WHERE session_id = ? AND tool_call_id = ?
+        ORDER BY created_at DESC LIMIT 1
+        ''',
+        [checkpoint.sessionId, checkpoint.toolCallId],
+      );
+      if (taskRows.isEmpty) return null;
+      final task = BackgroundToolTaskRecord.fromRow(
+        Map<String, Object?>.from(taskRows.first),
+      );
+      if (task.status.isTerminal) return null;
+
+      tx.db.execute(
+        '''
+        UPDATE suspended_checkpoints
+        SET status = 'decision_ready', resolved_decision = ?, updated_at = ?
+        WHERE request_id = ? AND status = ?
+        ''',
+        [
+          jsonEncode(resolvedDecision),
+          DateTime.now().toUtc().toIso8601String(),
+          checkpoint.requestId,
+          expectedStatus,
+        ],
+      );
+      if (tx.db.updatedRows != 1) return null;
+      final claimedCheckpointRows = tx.db.select(
+        'SELECT * FROM suspended_checkpoints WHERE request_id = ? LIMIT 1',
+        [checkpoint.requestId],
+      );
+      if (claimedCheckpointRows.isEmpty) {
+        throw StateError('Suspended decision claim lost its checkpoint.');
+      }
+      return SuspendedDecisionClaim(
+        checkpoint: SuspendedCheckpoint.fromRow(
+          Map<String, Object?>.from(claimedCheckpointRows.first),
+        ),
+        workItem: null,
+        backgroundTaskId: task.taskId,
+        runId: task.runId,
+        generation: task.generation,
+      );
+    });
   }
 
   /// Persists the final assistant result and closes the exact owning work item
@@ -1010,13 +1094,20 @@ class SessionExecutionMutation<T> {
 
 class SuspendedDecisionClaim {
   final SuspendedCheckpoint checkpoint;
-  final SessionWorkItem workItem;
+
+  /// The work item that owned the call, or null when a durable background
+  /// task owns it instead.
+  final SessionWorkItem? workItem;
+
+  /// The owning background task when [workItem] is null.
+  final String? backgroundTaskId;
   final String runId;
   final int generation;
 
   const SuspendedDecisionClaim({
     required this.checkpoint,
     required this.workItem,
+    this.backgroundTaskId,
     required this.runId,
     required this.generation,
   });

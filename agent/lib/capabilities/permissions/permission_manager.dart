@@ -29,19 +29,36 @@ class PermissionManager {
     WorkspacePolicyStore? policyStore,
     PlatformRuntimeBridge? platformRuntimeBridge,
     SuspendedCheckpointStore? checkpointStore,
+    void Function(String sessionId, String toolCallId)? onApprovalWaitStarted,
+    void Function(String sessionId, String toolCallId)? onApprovalWaitEnded,
   }) : _policyStore = policyStore ?? WorkspacePolicyStore(),
        _platformRuntimeBridge =
            platformRuntimeBridge ?? PlatformRuntimeBridge(),
-       _checkpointStore = checkpointStore ?? SuspendedCheckpointStore();
+       _checkpointStore = checkpointStore ?? SuspendedCheckpointStore(),
+       _onApprovalWaitStarted = onApprovalWaitStarted,
+       _onApprovalWaitEnded = onApprovalWaitEnded;
 
   final WorkspacePolicyStore _policyStore;
   final PlatformRuntimeBridge _platformRuntimeBridge;
   final SuspendedCheckpointStore _checkpointStore;
 
+  /// A call's deadline is paused while it waits for an approval: the wait is
+  /// never counted in `timeout_ms`.
+  final void Function(String sessionId, String toolCallId)?
+  _onApprovalWaitStarted;
+  final void Function(String sessionId, String toolCallId)?
+  _onApprovalWaitEnded;
+
   final Map<String, Set<String>> _sessionAllow = {};
   final Map<String, Set<String>> _sessionDeny = {};
+
+  /// One-shot approvals, keyed by call: an approval of one call never
+  /// authorizes another call that happens to share a command.
   final Map<String, Set<String>> _oneShotAllow = {};
-  final Map<String, Future<void>> _sessionPermissionTails = {};
+
+  /// One pending approval per call, never one per session: a backgrounded
+  /// permission does not block another call's permission.
+  final Map<String, Future<void>> _approvalTails = {};
 
   Future<void> ensureAuthorized({
     required LocalToolSpec tool,
@@ -54,8 +71,8 @@ class PermissionManager {
       return Future<void>.value();
     }
 
-    return _serializeForSession(
-      context.sessionId,
+    return _serializeApproval(
+      _callKey(context),
       () => _ensureAuthorized(
         tool: tool,
         arguments: arguments,
@@ -64,6 +81,20 @@ class PermissionManager {
         permissionDisplayArguments: permissionDisplayArguments,
       ),
     );
+  }
+
+  /// The per-call identity of one approval wait.
+  ///
+  /// A call id is unique inside its session; without one (a direct legacy
+  /// caller) the session remains the only available identity.
+  static String _callKey(ToolContext context) =>
+      _callKeyFor(context.sessionId, context.toolCallId);
+
+  static String _callKeyFor(String sessionId, String? toolCallId) {
+    final id = toolCallId?.trim();
+    return id == null || id.isEmpty
+        ? 'session:$sessionId'
+        : 'call:$sessionId:$id';
   }
 
   Future<void> _ensureAuthorized({
@@ -120,10 +151,10 @@ class PermissionManager {
       );
     }
 
-    final oneShotAllow = _oneShotAllow[context.sessionId];
+    final oneShotAllow = _oneShotAllow[_callKey(context)];
     if (oneShotAllow != null && oneShotAllow.remove(approvalKey)) {
       if (oneShotAllow.isEmpty) {
-        _oneShotAllow.remove(context.sessionId);
+        _oneShotAllow.remove(_callKey(context));
       }
       return;
     }
@@ -143,6 +174,7 @@ class PermissionManager {
       'workspace_name': workspaceName,
       'workspace_path': workspacePath,
       'session_id': context.sessionId,
+      'tool_call_id': toolCallId,
       'tool_input': permissionDisplayArguments ?? arguments,
       'approval_key': approvalKey,
       'tool': tool.toJson(),
@@ -163,10 +195,16 @@ class PermissionManager {
       ),
     );
 
-    final decision = await _platformRuntimeBridge.requestToolPermission(
-      sessionId: context.sessionId,
-      payload: permissionPayload,
-    );
+    Map<String, dynamic> decision;
+    _onApprovalWaitStarted?.call(context.sessionId, toolCallId);
+    try {
+      decision = await _platformRuntimeBridge.requestToolPermission(
+        sessionId: context.sessionId,
+        payload: permissionPayload,
+      );
+    } finally {
+      _onApprovalWaitEnded?.call(context.sessionId, toolCallId);
+    }
 
     final isAllowed = decision['allowed'] == true;
     final scope = decision['scope']?.toString() ?? 'once';
@@ -196,23 +234,23 @@ class PermissionManager {
     );
   }
 
-  Future<void> _serializeForSession(
-    String sessionId,
+  Future<void> _serializeApproval(
+    String approvalKey,
     Future<void> Function() action,
   ) async {
     final predecessor =
-        _sessionPermissionTails[sessionId] ?? Future<void>.value();
+        _approvalTails[approvalKey] ?? Future<void>.value();
     final completion = Completer<void>();
     final currentTail = completion.future;
-    _sessionPermissionTails[sessionId] = currentTail;
+    _approvalTails[approvalKey] = currentTail;
 
     await predecessor;
     try {
       await action();
     } finally {
       completion.complete();
-      if (identical(_sessionPermissionTails[sessionId], currentTail)) {
-        _sessionPermissionTails.remove(sessionId);
+      if (identical(_approvalTails[approvalKey], currentTail)) {
+        _approvalTails.remove(approvalKey);
       }
     }
   }
@@ -248,7 +286,13 @@ class PermissionManager {
       return;
     }
     if (scope == 'once' && sessionId.isNotEmpty) {
-      _oneShotAllow.putIfAbsent(sessionId, () => <String>{}).add(approvalKey);
+      // The approval belongs to the call that asked, never to a sibling call
+      // with the same command.
+      final callKey = _callKeyFor(
+        sessionId,
+        permissionPayload['tool_call_id']?.toString(),
+      );
+      _oneShotAllow.putIfAbsent(callKey, () => <String>{}).add(approvalKey);
       return;
     }
 

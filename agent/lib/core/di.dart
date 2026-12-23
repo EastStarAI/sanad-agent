@@ -669,6 +669,13 @@ void setupDI() {
       policyStore: getIt<WorkspacePolicyStore>(),
       platformRuntimeBridge: getIt<PlatformRuntimeBridge>(),
       checkpointStore: getIt<SuspendedCheckpointStore>(),
+      // A call waiting for approval must not spend its deadline waiting.
+      onApprovalWaitStarted: (sessionId, toolCallId) => getIt<
+        ToolBackgroundRegistry
+      >().pauseDeadlineForApproval(sessionId, toolCallId),
+      onApprovalWaitEnded: (sessionId, toolCallId) => getIt<
+        ToolBackgroundRegistry
+      >().resumeDeadlineAfterApproval(sessionId, toolCallId),
     ),
   );
   getIt.registerLazySingleton<WebSearchService>(

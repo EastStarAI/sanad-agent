@@ -1,8 +1,8 @@
 ---
 title: "252e: agent-chosen timers, card deadlines and per-call approvals"
 status: "todo"
-current_gate: "G4"
-remaining_estimate: "40%"
+current_gate: "G5"
+remaining_estimate: "20%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -77,10 +77,10 @@ call, not per session, with an approved call running exactly once.
 - [x] **Commit:** `feat(252e): let the agent follow its background work`.
 
 ### G4 - Per-call approvals
-- [ ] **Red:** two calls with pending approvals are not serialized against each other; the same call's answer applies once; an approved call executes exactly once.
-- [ ] **Implement:** the per-call approval key and the post-approval execute rule.
-- [ ] **Green:** the permission manager test.
-- [ ] **Commit:** `fix(252e): serialize approvals per call and run once`.
+- [x] **Red:** two calls with pending approvals are not serialized against each other; the same call's answer applies once; an approved call executes exactly once.
+- [x] **Implement:** the per-call approval key and the post-approval execute rule.
+- [x] **Green:** the permission manager test.
+- [x] **Commit:** `fix(252e): serialize approvals per call and run once`.
 
 ### G5 - Verification and archive
 - [ ] Analyzer and focused tests pass through `sanad-dev test`; archive the file.

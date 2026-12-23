@@ -307,7 +307,7 @@ void main() {
     );
 
     test(
-      'serializes concurrent permission requests within one session',
+      'does not serialize approvals of different calls in one session',
       () async {
         final blockingBridge = BlockingPlatformRuntimeBridge();
         final concurrentCheckpoints = FakeCheckpointStore();
@@ -340,22 +340,16 @@ void main() {
           ),
         );
 
-        await blockingBridge.waitForRequestCount(1);
-        expect(blockingBridge.requestCount, 1);
-        expect(blockingBridge.maxActiveRequestCount, 1);
-        expect(concurrentCheckpoints.byRequestId, hasLength(1));
+        await blockingBridge.waitForRequestCount(5);
+        expect(blockingBridge.activeRequestCount, 5);
+        expect(concurrentCheckpoints.byRequestId, hasLength(5));
 
         for (var index = 0; index < authorizations.length; index++) {
           blockingBridge.resolveRequest(index);
-          if (index + 1 < authorizations.length) {
-            await blockingBridge.waitForRequestCount(index + 2);
-            expect(blockingBridge.activeRequestCount, 1);
-            expect(blockingBridge.maxActiveRequestCount, 1);
-          }
         }
 
         await Future.wait(authorizations);
-        expect(blockingBridge.requestCount, 5);
+        expect(blockingBridge.maxActiveRequestCount, 5);
         expect(
           concurrentCheckpoints.byRequestId.values.map(
             (checkpoint) => checkpoint.status,
@@ -366,7 +360,7 @@ void main() {
       },
     );
 
-    test('queued authorization re-evaluates a new session grant', () async {
+    test('serializes approvals of the same call', () async {
       final blockingBridge = BlockingPlatformRuntimeBridge();
       final grantManager = PermissionManager(
         policyStore: store,
@@ -386,7 +380,7 @@ void main() {
           arguments: {'command': 'shared-command'},
           context: ToolContext(
             sessionId: 'thread-shared-grant',
-            toolCallId: 'call-first',
+            toolCallId: 'call-same',
             metadata: metadata,
           ),
         ),
@@ -395,16 +389,19 @@ void main() {
           arguments: {'command': 'shared-command'},
           context: ToolContext(
             sessionId: 'thread-shared-grant',
-            toolCallId: 'call-second',
+            toolCallId: 'call-same',
             metadata: metadata,
           ),
         ),
       ];
 
       await blockingBridge.waitForRequestCount(1);
+      expect(blockingBridge.activeRequestCount, 1);
       blockingBridge.resolveRequest(0, scope: 'session');
       await Future.wait(authorizations);
 
+      // The second authorization re-evaluated after the first and reused the
+      // new session grant instead of prompting again.
       expect(blockingBridge.requestCount, 1);
       expect(blockingBridge.maxActiveRequestCount, 1);
       await blockingBridge.close();
@@ -444,7 +441,7 @@ void main() {
           arguments: {'command': 'second'},
           context: ToolContext(
             sessionId: 'thread-denial-queue',
-            toolCallId: 'call-allowed',
+            toolCallId: 'call-denied',
             metadata: metadata,
           ),
         );
@@ -460,6 +457,42 @@ void main() {
         await blockingBridge.close();
       },
     );
+
+    test('an approval wait pauses and resumes the deadline, even if denied',
+        () async {
+      bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
+      final events = <String>[];
+      final pauseManager = PermissionManager(
+        policyStore: store,
+        platformRuntimeBridge: bridge,
+        checkpointStore: FakeCheckpointStore(),
+        onApprovalWaitStarted: (sessionId, toolCallId) =>
+            events.add('start:$sessionId:$toolCallId'),
+        onApprovalWaitEnded: (sessionId, toolCallId) =>
+            events.add('end:$sessionId:$toolCallId'),
+      );
+
+      await expectLater(
+        pauseManager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'paused'},
+          context: ToolContext(
+            sessionId: 'thread-pause',
+            toolCallId: 'call-pause',
+            metadata: {
+              'workspace': {
+                'id': workspaceDir.path,
+                'name': 'workspace',
+                'path': workspaceDir.path,
+              },
+            },
+          ),
+        ),
+        throwsA(isA<Exception>()),
+      );
+
+      expect(events, ['start:thread-pause:call-pause', 'end:thread-pause:call-pause']);
+    });
 
     test(
       'permission requests in different sessions remain concurrent',
@@ -824,6 +857,7 @@ void main() {
     });
 
     test('applies resumed once-scope approvals as one-shot bypasses', () async {
+      bridge.nextDecision = const {'allowed': true, 'scope': 'once'};
       final context = ToolContext(
         sessionId: 'session-4',
         toolCallId: 'call-4',
@@ -839,6 +873,7 @@ void main() {
       await manager.applyResolvedDecision(
         permissionPayload: {
           'session_id': 'session-4',
+          'tool_call_id': 'call-4',
           'workspace_id': workspaceDir.path,
           'workspace_name': 'workspace',
           'workspace_path': workspaceDir.path,
@@ -861,6 +896,19 @@ void main() {
         context: context,
       );
       expect(bridge.requestCount, equals(1));
+
+      // The one-shot grant belongs to call-4 only: a sibling call with the
+      // same command still asks.
+      await manager.ensureAuthorized(
+        tool: shellTool,
+        arguments: {'command': 'pwd'},
+        context: ToolContext(
+          sessionId: 'session-4',
+          toolCallId: 'call-sibling',
+          metadata: context.metadata,
+        ),
+      );
+      expect(bridge.requestCount, equals(2));
     });
   });
 }

@@ -4314,7 +4314,7 @@ Use the review skill.''',
         expect(first?.checkpoint.resolvedDecision, const {
           'answer': 'durable answer',
         });
-        expect(first?.workItem.state, SessionWorkState.resuming);
+        expect(first?.workItem!.state, SessionWorkState.resuming);
         expect(second, isNull);
       },
     );
