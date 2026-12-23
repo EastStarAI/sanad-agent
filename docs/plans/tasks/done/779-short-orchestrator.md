@@ -139,6 +139,10 @@ Shrink `.agents/skills/sanad-orchestrator/SKILL.md` from 33,441 characters to at
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 3.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-779-short-orchestrator] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 1.9 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 3.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-779-short-orchestrator-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 1.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 40m vs 11.9m wall; lines 450 vs 735; weight 3 vs -; review rounds 2
