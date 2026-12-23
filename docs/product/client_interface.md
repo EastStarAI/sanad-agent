@@ -515,7 +515,8 @@ centered label in both LTR and RTL layouts.
 
 Primary actions provide semantic labels and tooltips. Narrow layouts retain
 touch-friendly targets, and the composer grows for multiline input without
-hiding send, stop, permission, provider, model, or thinking controls.
+hiding send, stop, permission, provider, model, or thinking controls. Phones are
+portrait only, on iPhone and Android alike, while tablets keep every orientation.
 
 On desktop, double-clicking a conversation title in the sidebar opens the same
 capability-gated `Rename Session` dialog as choosing `Rename` from its options
