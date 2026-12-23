@@ -199,6 +199,12 @@ slow one is remote with 84 tools. 12 of 17 turns were a miss.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 61.0 | 31.6 | provider limit or slowness, resources or environment, rework round, unclassified | 4 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; route terminal-only; provider limit or slowness 1m; resources or environment 0.3m; rework round 28.8m; unclassified 1.5m |
+| reviewer r1 [review-757-mcp-discovery] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 9.2 | 0.3 | provider limit or slowness, seat wait, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; seat wait 0m; unclassified 0m |
+| reviewer r1 [review-757-mcp-discovery-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-757-mcp-discovery-r3] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 3.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-757-mcp-discovery-r4] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 2.7 | 0.3 | unclassified | route terminal-only |
+| reviewer r2 [review-757-mcp-discovery-r4] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 3.6 | 0.5 | rework round | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 90m vs 100m wall; lines 340 vs 1405; weight 3 vs -; review rounds 5
