@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
@@ -66,6 +67,26 @@ void main() {
   }
 
   group('RuntimeRecoveryService — notice emission', () {
+    test('runtime notice transitions keep their daemon log category', () {
+      final root = Logger.root;
+      final previousLevel = root.level;
+      root.level = Level.INFO;
+      addTearDown(() => root.level = previousLevel);
+      final records = <LogRecord>[];
+      final subscription = Logger.root.onRecord.listen(records.add);
+      addTearDown(subscription.cancel);
+      recovery.reportRateLimitWait(
+        sessionId: 's1',
+        providerInstanceId: 'p1',
+        retryAfter: const Duration(seconds: 24),
+        limit: 38,
+      );
+      final transition = records.singleWhere(
+        (record) => record.message.startsWith('RuntimeNotice [waiting]'),
+      );
+      expect(transition.loggerName, 'RuntimeRecoveryService');
+    });
+
     test(
       'reportRateLimitWait emits a waiting notice with limit + resume_at',
       () {
@@ -1117,6 +1138,45 @@ void main() {
           reason: 'the restored timer waits for the absolute hold instant',
         );
         expect(limiter.usageHoldUntil('prov-window'), stored);
+      },
+    );
+
+    test(
+      'a compaction-owned wait stays out of the store when its hold extends',
+      () {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final base = DateTime.utc(2026, 12, 17, 12);
+        final limiter = ProviderRateLimiter(now: () => base);
+        final service = RuntimeRecoveryService(
+          repo,
+          limiter,
+          autoFailoverEnabled: false,
+          now: () => base,
+        )..attachPersistedState(persisted);
+        _seedSession(state, 's-compact-hold');
+        final initial = base.add(const Duration(seconds: 30));
+        service.reportRateLimitWait(
+          sessionId: 's-compact-hold',
+          providerInstanceId: 'prov-compact-hold',
+          retryAfter: const Duration(seconds: 30),
+          usageHoldUntil: initial,
+          compactionId: 'comp-hold-1',
+        );
+        expect(service.activeNotice('s-compact-hold')?.runId, 'comp-hold-1');
+        expect(persisted.findNotice('s-compact-hold'), isNull);
+
+        final extended = base.add(const Duration(seconds: 90));
+        service.recordUsageHoldUntil('prov-compact-hold', extended);
+
+        expect(
+          service.activeNotice('s-compact-hold')?.resumeAt?.toUtc(),
+          extended,
+        );
+        expect(
+          persisted.findNotice('s-compact-hold'),
+          isNull,
+          reason: 'a restart must not restore a compaction wait',
+        );
       },
     );
 

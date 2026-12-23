@@ -11,11 +11,24 @@ enum CompactionTrigger {
 enum CompactionStatus {
   started,
   completed,
-  failed;
+  failed,
+  cancelled;
 
   String get wireValue => name;
 
-  bool get isTerminal => this == completed || this == failed;
+  bool get isTerminal => this != started;
+
+  /// The legacy wire status of this state (Plan 619 B4).
+  ///
+  /// A cancelled operation projects as `failed` so an old Client renders a
+  /// terminal failed tile instead of an endless spinner; new Clients read the
+  /// additive [operationStatusWireValue] and normalize it back to cancelled.
+  String get legacyWireValue => this == cancelled ? failed.wireValue : wireValue;
+
+  /// The additive operation status an old Client ignores, or null when the
+  /// legacy projection is already the whole story.
+  String? get operationStatusWireValue =>
+      this == cancelled ? wireValue : null;
 }
 
 /// Typed, redactable compaction failures for persistence and protocol.

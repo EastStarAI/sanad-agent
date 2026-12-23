@@ -1108,6 +1108,39 @@ void main() {
       expect(details.text, isNull);
     });
   });
+
+  group('synthetic key press', () {
+    testWidgets('meta+enter reaches a queue shortcut and plain enter does not', (
+      tester,
+    ) async {
+      var queued = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.enter, meta: true): () =>
+                  queued++,
+            },
+            child: const Focus(autofocus: true, child: SizedBox()),
+          ),
+        ),
+      );
+
+      dispatchSyntheticKeyPress('enter', {'meta'});
+      expect(queued, 1);
+
+      dispatchSyntheticKeyPress('enter', {});
+      expect(queued, 1);
+    });
+
+    test('an unknown key or modifier dispatches nothing', () {
+      expect(() => dispatchSyntheticKeyPress('nope', {}), throwsArgumentError);
+      expect(
+        () => dispatchSyntheticKeyPress('enter', {'hyper'}),
+        throwsArgumentError,
+      );
+    });
+  });
 }
 
 class _FakeSettingsScreen extends StatelessWidget {

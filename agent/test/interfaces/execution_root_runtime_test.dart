@@ -139,6 +139,17 @@ void main() {
       },
     );
 
+    test('buildSessionMetadata drops the daemon-owned promoted marker', () async {
+      final metadata = await orchestrator.buildSessionMetadata(
+        AgentTurnRequest(
+          sessionId: 'sess-marker',
+          message: 'hello',
+          metadata: const {'compaction_cancel_promoted': true},
+        ),
+      );
+      expect(metadata, isNot(contains('compaction_cancel_promoted')));
+    });
+
     test(
       'multi-turn producer-to-payload propagation revokes allow_all_tools grant and preserves explicit workspace precedence',
       () async {

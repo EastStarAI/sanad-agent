@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/compaction_failure_formatter.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -21,23 +22,29 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final snapshot = widget.snapshot;
+    final timelineLabel = _timelineLabel(context, snapshot);
     final indicator = switch (snapshot.status) {
-      CompactionLifecycleStatus.started => SizedBox(
+      EventStatus.running => SizedBox(
         width: kActivityDotsInlineSize,
         height: kActivityDotsInlineSize,
         child: ActivityDotsIndicator(
           color: colorScheme.primary,
         ),
       ),
-      CompactionLifecycleStatus.completed => Icon(
+      EventStatus.done => Icon(
         Icons.check_circle_outline,
         size: 16,
         color: colorScheme.primary,
       ),
-      CompactionLifecycleStatus.failed => Icon(
+      EventStatus.error => Icon(
         Icons.error_outline,
         size: 16,
         color: colorScheme.error,
+      ),
+      EventStatus.cancelled => Icon(
+        Icons.block,
+        size: 16,
+        color: colorScheme.onSurfaceVariant,
       ),
     };
 
@@ -51,8 +58,8 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
               constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.75),
               child: Semantics(
                 label: [
-                  snapshot.timelineLabel,
-                  snapshot.detailTriggerLabel,
+                  timelineLabel,
+                  _triggerLabel(context, snapshot.trigger),
                 ].join(', '),
                 button: true,
                 child: Tooltip(
@@ -81,7 +88,7 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
-                                snapshot.timelineLabel,
+                                timelineLabel,
                                 maxLines: 2,
                                 textAlign: TextAlign.center,
                                 overflow: TextOverflow.ellipsis,
@@ -106,6 +113,31 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
         ),
       ),
     );
+  }
+
+  /// Every timeline state is ARB-owned copy in both locales; the model keeps
+  /// no English label path for the tile.
+  String _timelineLabel(BuildContext context, CompactionEventSnapshot snapshot) {
+    final copy = AppLocalizations.of(context)!;
+    return switch ((snapshot.trigger.isAutoLike, snapshot.status)) {
+      (false, EventStatus.running) => copy.contextCompacting,
+      (true, EventStatus.running) => copy.autoContextCompacting,
+      (false, EventStatus.done) => copy.contextCompacted,
+      (true, EventStatus.done) => copy.autoContextCompacted,
+      (false, EventStatus.error) => copy.contextCompactionFailed,
+      (true, EventStatus.error) => copy.autoContextCompactionFailed,
+      (false, EventStatus.cancelled) => copy.contextCompactionCancelled,
+      (true, EventStatus.cancelled) => copy.autoContextCompactionCancelled,
+    };
+  }
+
+  String _triggerLabel(BuildContext context, CompactionTriggerKind trigger) {
+    final copy = AppLocalizations.of(context)!;
+    return switch (trigger) {
+      CompactionTriggerKind.manual => copy.compactionTriggerManual,
+      CompactionTriggerKind.auto => copy.compactionTriggerAuto,
+      CompactionTriggerKind.overflow => copy.compactionTriggerOverflow,
+    };
   }
 
   String _detailText(CompactionEventSnapshot snapshot, [BuildContext? context]) {
@@ -167,7 +199,7 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
         'Context window: ${_formatTokens(snapshot.contextWindowTokens!)} tokens',
       );
     }
-    if (snapshot.status == CompactionLifecycleStatus.failed ||
+    if (snapshot.status == EventStatus.error ||
         snapshot.failureReason != null ||
         snapshot.failureStage != null ||
         snapshot.failureCause != null) {

@@ -15,7 +15,7 @@ const String _unconfirmedReplayError =
 
 int latestReplayableRootIndex(List<CanonicalEvent> messages) {
   final latestCompletedCompaction = messages.lastIndexWhere(
-    (event) => event.metadata?['compaction_event'] == true && event.metadata?['compaction_status'] == 'completed',
+    (event) => event.metadata?['compaction_event'] == true && event.status == EventStatus.done,
   );
   for (var index = messages.length - 1; index > latestCompletedCompaction; index--) {
     if (messages[index].isReplayableRootTurn) return index;

@@ -88,6 +88,14 @@ abstract class RunnerRecoveryHost {
 
   /// Opens the per-run automatic-compaction breaker.
   void markCompactionFailure();
+
+  /// Whether the current logical model step is the first step of a promoted
+  /// batch: it is dispatched un-compacted and stops honestly on hard overflow.
+  bool get promotedBatchStep;
+
+  /// Commits buffered steers as plain user rows at a settled compaction
+  /// boundary; the single delivery owner shared with preflight compaction.
+  int deliverPendingSteersAtCompactionBoundary();
 }
 
 /// Coordinates runtime error handling, automatic failover, retry budgets,
@@ -538,6 +546,9 @@ class RunnerRecoveryCoordinator {
     // run (Task 118), and the overflow falls through to the recovery notice.
     if (reason == RuntimeFailureReason.contextOverflow &&
         !streamStarted &&
+        // A promoted batch dispatches its un-compacted projection once: a
+        // provider rejection is hard overflow, never another summary attempt.
+        !host.promotedBatchStep &&
         !overflowCompactionRetried &&
         !host.autoCompactionBlockedForRun &&
         getIt.isRegistered<CompactionCoordinator>() &&
@@ -608,11 +619,23 @@ class RunnerRecoveryCoordinator {
             );
             if (outcome?.status == CompactionStatus.completed) {
               host.refreshCanonicalHistoryAfterCompaction();
+              host.deliverPendingSteersAtCompactionBoundary();
               return true;
+            }
+            if (outcome?.status == CompactionStatus.cancelled) {
+              // Stop owns the turn: leave through the typed cancellation exit
+              // before any retry, notice or failure branch.
+              throw RuntimeRecoveryCancelled(host.sessionId);
             }
             if (outcome?.status == CompactionStatus.failed) {
               host.markCompactionFailure();
             }
+          } on CompactionCancelled {
+            throw RuntimeRecoveryCancelled(host.sessionId);
+          } on RuntimeRecoveryCancelled {
+            // The cancelled terminal above leaves through the typed exit; the
+            // surrounding containment must not turn it into a failure.
+            rethrow;
           } catch (_) {
             host.markCompactionFailure();
           }

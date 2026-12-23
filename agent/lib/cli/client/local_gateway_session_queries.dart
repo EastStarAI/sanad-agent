@@ -109,6 +109,105 @@ mixin LocalGatewaySessionQueries {
     Duration? timeout,
   });
 
+  /// Settles a marked admission on its terminal without resending.
+  /// An unmarked reply is already final, even if it contains a compaction id.
+  Future<Map<String, dynamic>> compactSessionAndSettle({
+    required String sessionId,
+    Duration? timeout,
+  }) async {
+    final client = this as LocalGatewayCliClient;
+    final bound = timeout ?? ModelAwareCompactionPolicy.defaultPassTimeout;
+    if (bound <= Duration.zero) {
+      throw CliClientException(
+        'Compaction deadline expired.',
+        code: 'query_timeout',
+      );
+    }
+    final elapsed = Stopwatch()..start();
+    final disconnected = CliClientException(
+      'Gateway disconnected before the compaction outcome was confirmed.',
+      code: 'disconnected',
+    );
+
+    final terminals = <String, Map<String, dynamic>>{};
+    final settled = Completer<Map<String, dynamic>>();
+    String? admittedId;
+    final subscription = client.eventStream.listen((event) {
+      final terminal = _compactTerminalFor(event, sessionId);
+      if (terminal == null) return;
+      final id = terminal['compaction_id'] as String;
+      if (id == admittedId) {
+        if (!settled.isCompleted) settled.complete(terminal);
+      } else if (admittedId == null) {
+        // Keep the first terminal even if it precedes the acknowledgement.
+        terminals.putIfAbsent(id, () => terminal);
+      }
+    });
+    StreamSubscription<CliConnectionState>? stateSubscription;
+    try {
+      final reply = await client.compactSession(
+        sessionId: sessionId,
+        timeout: bound,
+        resendOnTimeout: false,
+      );
+      if (reply['phase'] != 'admitted') return reply;
+      admittedId = reply['compaction_id']?.toString();
+      if (admittedId == null || admittedId.isEmpty) {
+        throw CliClientException('Compaction admission did not provide an id.');
+      }
+      final early = terminals[admittedId];
+      if (early != null) return {...reply, ...early};
+      if (!client.isConnected) throw disconnected;
+      stateSubscription = client.stateStream.listen((state) {
+        if (state != CliConnectionState.connected && !settled.isCompleted) {
+          settled.completeError(disconnected);
+        }
+      });
+      final terminal = await settled.future.timeout(
+        bound - elapsed.elapsed,
+        onTimeout: () => throw CliClientException(
+          'Compaction $admittedId was admitted but its outcome did not '
+          'arrive within ${bound.inSeconds}s; it may still be running.',
+          code: 'query_timeout',
+        ),
+      );
+      return {...reply, ...terminal};
+    } finally {
+      await stateSubscription?.cancel();
+      await subscription.cancel();
+    }
+  }
+
+  Map<String, dynamic>? _compactTerminalFor(CliEvent event, String sessionId) {
+    if (event is! CliRawEvent ||
+        event.sessionId != sessionId ||
+        (event.type != 'context_compaction.completed' &&
+            event.type != 'context_compaction.failed')) {
+      return null;
+    }
+    final payload = event.payload;
+    final id = payload['compaction_id']?.toString();
+    if (id == null || id.isEmpty) {
+      return null;
+    }
+    // A cancelled operation is a failed frame with the additive operation
+    // status (Plan 619 B4): a distinct outcome, never success.
+    final status =
+        payload['operation_status']?.toString() ??
+        payload['status']?.toString() ??
+        'failed';
+    return {
+      'compaction_id': id,
+      'outcome': switch (status) {
+        'completed' => 'completed',
+        'cancelled' => 'cancelled',
+        _ => 'failed',
+      },
+      if (payload['failure_reason'] != null)
+        'failure_reason': payload['failure_reason'],
+    };
+  }
+
   /// Queries all registered sessions from the gateway.
   ///
   /// Keeps the historical unpaged listing: no `limit`/`cursor` is sent, so the
@@ -180,7 +279,10 @@ mixin LocalGatewaySessionQueries {
         if (includeUsage) 'include_usage': true,
         if (includePersistedContext) 'include_persisted_context': true,
       },
-      timeout: _effectiveSessionQueryTimeout(timeout, includeUsage: includeUsage),
+      timeout: _effectiveSessionQueryTimeout(
+        timeout,
+        includeUsage: includeUsage,
+      ),
     );
     LocalGatewayCliClient._throwIfError(result);
     return result;
@@ -393,9 +495,7 @@ mixin LocalGatewaySessionQueries {
       final reserve = requestTimeout < minimum ? minimum : requestTimeout;
       var allowance = remaining - reserve;
       if (allowance < minimum) allowance = minimum;
-      final cap = _statusDetectionCap < minimum
-          ? minimum
-          : _statusDetectionCap;
+      final cap = _statusDetectionCap < minimum ? minimum : _statusDetectionCap;
       final timeout = allowance < cap ? allowance : cap;
       return timeout > remaining ? remaining : timeout;
     }

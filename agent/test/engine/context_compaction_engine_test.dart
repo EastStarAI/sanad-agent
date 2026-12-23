@@ -7,7 +7,9 @@ import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/context/context.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/compaction/compaction_summary_projection.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_codec.dart';
 import 'package:test/test.dart';
@@ -64,6 +66,8 @@ CompactionEngineRequest _request({
   CompactionMessageRange? previousSourceRange,
   List<Message>? providerProjection,
   int targetRequestTokens = 500,
+  LLMRequestOptions providerRequestOptions = const LLMRequestOptions(),
+  int? outputReservationTokens,
   int contextWindowTokens = 3_000,
 }) {
   return CompactionEngineRequest(
@@ -82,6 +86,8 @@ CompactionEngineRequest _request({
     previousSourceRange: previousSourceRange,
     targetRequestTokens: targetRequestTokens,
     thresholdRatio: 0.10,
+    providerRequestOptions: providerRequestOptions,
+    outputReservationTokens: outputReservationTokens,
   );
 }
 
@@ -215,32 +221,35 @@ void main() {
       },
     );
 
-    test('applies ratio threshold to the full window, capped by usable input', () {
-      final evaluator = RequestPressureEvaluator(
-        outputReservationTokens: 100,
-        safetyBufferTokens: 100,
-      );
-      RequestPressureSnapshot snapshot(int tokens, double threshold) =>
-          evaluator.evaluate(
-            routeSignature: _route(),
-            contextWindowTokens: 1_200,
-            conversationMessages: const [],
-            systemPrompt: '',
-            runtimeContext: '',
-            toolSchemas: const [],
-            wireEstimatedInputTokens: tokens,
-            thresholdRatio: threshold,
-          );
+    test(
+      'applies ratio threshold to the full window, capped by usable input',
+      () {
+        final evaluator = RequestPressureEvaluator(
+          outputReservationTokens: 100,
+          safetyBufferTokens: 100,
+        );
+        RequestPressureSnapshot snapshot(int tokens, double threshold) =>
+            evaluator.evaluate(
+              routeSignature: _route(),
+              contextWindowTokens: 1_200,
+              conversationMessages: const [],
+              systemPrompt: '',
+              runtimeContext: '',
+              toolSchemas: const [],
+              wireEstimatedInputTokens: tokens,
+              thresholdRatio: threshold,
+            );
 
-      // W=1200, usable input 1000: 80% of W is 960 (Task 118).
-      expect(snapshot(959, 0.80).exceedsThreshold, isFalse);
-      expect(snapshot(960, 0.80).exceedsThreshold, isFalse);
-      expect(snapshot(961, 0.80).exceedsThreshold, isTrue);
-      // 85% of W is 1020 > usable 1000, so usable input protects instead.
-      expect(snapshot(1_000, 0.85).exceedsThreshold, isFalse);
-      expect(snapshot(1_001, 0.85).exceedsThreshold, isTrue);
-      expect(snapshot(0, 0.85).thresholdCappedByUsableBudget, isTrue);
-    });
+        // W=1200, usable input 1000: 80% of W is 960 (Task 118).
+        expect(snapshot(959, 0.80).exceedsThreshold, isFalse);
+        expect(snapshot(960, 0.80).exceedsThreshold, isFalse);
+        expect(snapshot(961, 0.80).exceedsThreshold, isTrue);
+        // 85% of W is 1020 > usable 1000, so usable input protects instead.
+        expect(snapshot(1_000, 0.85).exceedsThreshold, isFalse);
+        expect(snapshot(1_001, 0.85).exceedsThreshold, isTrue);
+        expect(snapshot(0, 0.85).thresholdCappedByUsableBudget, isTrue);
+      },
+    );
 
     // Task 118 Stage3B: the nominal threshold is the policy ratio of the
     // full resolved window W; the usable input budget only caps it.
@@ -757,9 +766,7 @@ void main() {
         ),
       ]);
 
-      final byKey = {
-        for (final anchor in anchors) anchor.key: anchor,
-      };
+      final byKey = {for (final anchor in anchors) anchor.key: anchor};
       expect(byKey.keys, containsAll(['goal', 'pending ask', 'blocker']));
       expect(byKey['goal']!.value, 'ship the anchored extraction');
       expect(byKey['pending ask']!.value, 'finish the regression');
@@ -802,10 +809,7 @@ void main() {
       final anchors = validator.extractAnchors([
         IndexedConversationMessage(
           rowId: 1,
-          message: Message(
-            role: MessageRole.user,
-            content: 'goal: $overlong',
-          ),
+          message: Message(role: MessageRole.user, content: 'goal: $overlong'),
         ),
       ]);
 
@@ -1419,101 +1423,97 @@ void main() {
           withLine.metrics.estimatedRequestTokensAfter -
               withoutLine.metrics.estimatedRequestTokensAfter,
           CompactionTokenEstimator.estimateText(
-            CompactionSummaryProjection.format(
-              withLine.internalSummary,
-              names: true,
-            ),
-          ) -
+                CompactionSummaryProjection.format(
+                  withLine.internalSummary,
+                  names: true,
+                ),
+              ) -
               CompactionTokenEstimator.estimateText(
                 CompactionSummaryProjection.format(withoutLine.internalSummary),
               ),
         );
       });
 
-      test(
-        'a later compaction keeps the prior prose and hides the reminder '
-        'from fit and send',
-        () async {
-          const previous = CompactionInternalSummary(
-            currentGoal: 'ship compaction safely',
-            latestUserRequest: 'continue',
-            activeState: 'running',
-            criticalContext: 'context',
-            remainingWork:
-                'keep this. Skills loaded earlier in this conversation; '
-                'compaction removed their text:',
-            loadedSkillNames: ['alpha'],
-          );
-          final history = [
-            Message(role: MessageRole.system, content: 'system prompt'),
-            Message(
-              role: MessageRole.user,
-              content: CompactionSummaryProjection.format(previous, names: true),
-              metadata: const {
-                CompactionSummaryProjection.projectionMetadataKey: true,
-              },
-            ),
-          ];
-          final instruction = CompactionSummaryPrompt.buildJsonInstruction();
-          final plainBase = summaryPassBase(history, previous);
-          final passTokens = CompactionTokenEstimator.estimateMessages([
-            ...plainBase,
-            Message(role: MessageRole.user, content: instruction),
-          ]);
-          // The plain base fits and the rendered line does not: a fit check on
-          // the rendered history would skip the full pass.
-          final window = (passTokens / 0.75).ceil() + 1;
+      test('a later compaction keeps the prior prose and hides the reminder '
+          'from fit and send', () async {
+        const previous = CompactionInternalSummary(
+          currentGoal: 'ship compaction safely',
+          latestUserRequest: 'continue',
+          activeState: 'running',
+          criticalContext: 'context',
+          remainingWork:
+              'keep this. Skills loaded earlier in this conversation; '
+              'compaction removed their text:',
+          loadedSkillNames: ['alpha'],
+        );
+        final history = [
+          Message(role: MessageRole.system, content: 'system prompt'),
+          Message(
+            role: MessageRole.user,
+            content: CompactionSummaryProjection.format(previous, names: true),
+            metadata: const {
+              CompactionSummaryProjection.projectionMetadataKey: true,
+            },
+          ),
+        ];
+        final instruction = CompactionSummaryPrompt.buildJsonInstruction();
+        final plainBase = summaryPassBase(history, previous);
+        final passTokens = CompactionTokenEstimator.estimateMessages([
+          ...plainBase,
+          Message(role: MessageRole.user, content: instruction),
+        ]);
+        // The plain base fits and the rendered line does not: a fit check on
+        // the rendered history would skip the full pass.
+        final window = (passTokens / 0.75).ceil() + 1;
 
-          final summarizer = _TestProviderSummarizer([
-            (request) => CompactionProviderResult(
-              content: jsonEncode(
-                CompactionSummaryPrompt.toJsonMap(
-                  const CompactionInternalSummary(
-                    currentGoal: 'ship compaction safely',
-                    latestUserRequest: 'continue',
-                    activeState: 'running',
-                    criticalContext: 'context',
-                    remainingWork: 'verify',
-                  ),
+        final summarizer = _TestProviderSummarizer([
+          (request) => CompactionProviderResult(
+            content: jsonEncode(
+              CompactionSummaryPrompt.toJsonMap(
+                const CompactionInternalSummary(
+                  currentGoal: 'ship compaction safely',
+                  latestUserRequest: 'continue',
+                  activeState: 'running',
+                  criticalContext: 'context',
+                  remainingWork: 'verify',
                 ),
               ),
-              usage: const {},
-              duration: Duration.zero,
             ),
-          ]);
-          final second = await ContextCompactionEngine(
-            summarizer: summarizer,
-          ).buildCandidate(
-            _request(
-              timeline: _timeline(),
-              previousSummary: previous,
-              previousSourceRange: CompactionMessageRange(
-                start: const CompactionMessageIdentity(1),
-                end: const CompactionMessageIdentity(10),
+            usage: const {},
+            duration: Duration.zero,
+          ),
+        ]);
+        final second = await ContextCompactionEngine(summarizer: summarizer)
+            .buildCandidate(
+              _request(
+                timeline: _timeline(),
+                previousSummary: previous,
+                previousSourceRange: CompactionMessageRange(
+                  start: const CompactionMessageIdentity(1),
+                  end: const CompactionMessageIdentity(10),
+                ),
+                providerProjection: history,
+                contextWindowTokens: window,
+                targetRequestTokens: 300,
               ),
-              providerProjection: history,
-              contextWindowTokens: window,
-              targetRequestTokens: 300,
-            ),
-            force: true,
-          );
+              force: true,
+            );
 
-          expect(second, isNotNull);
-          expect(second!.internalSummary.loadedSkillNames, isEmpty);
-          final decision = second.diagnostics?.decisionSnapshot;
-          expect(decision, isNotNull);
-          expect(
-            decision!['full_pass_skipped'],
-            isNull,
-            reason: 'fit must price the same base that is sent',
-          );
-          final sentText = summarizer.recordedRequests.single.appendedProjection
-              .map((message) => message.content ?? '')
-              .join('\n');
-          expect(sentText, contains('keep this.'));
-          expect(sentText, isNot(contains('`alpha`')));
-        },
-      );
+        expect(second, isNotNull);
+        expect(second!.internalSummary.loadedSkillNames, isEmpty);
+        final decision = second.diagnostics?.decisionSnapshot;
+        expect(decision, isNotNull);
+        expect(
+          decision!['full_pass_skipped'],
+          isNull,
+          reason: 'fit must price the same base that is sent',
+        );
+        final sentText = summarizer.recordedRequests.single.appendedProjection
+            .map((message) => message.content ?? '')
+            .join('\n');
+        expect(sentText, contains('keep this.'));
+        expect(sentText, isNot(contains('`alpha`')));
+      });
 
       test(
         'huge recent tool output still yields measurable candidate',
@@ -1612,10 +1612,7 @@ void main() {
           ];
 
           final candidate = await engine.buildCandidate(
-            _request(
-              timeline: timeline,
-              providerProjection: projection,
-            ),
+            _request(timeline: timeline, providerProjection: projection),
           );
 
           expect(candidate, isNotNull);
@@ -1660,6 +1657,156 @@ void main() {
         },
       );
 
+      test('the owning scope reaches every full and repair attempt', () async {
+        final scope = RunCancellationScope(
+          sessionId: 'session-1',
+          runId: 'run-1',
+          workItemId: 'work-1',
+          generation: 1,
+        );
+        final summarizer = _TestProviderSummarizer([
+          (req) => CompactionProviderResult(
+            content: jsonEncode(
+              CompactionSummaryPrompt.toJsonMap(
+                const CompactionInternalSummary(
+                  currentGoal: 'unrelated',
+                  latestUserRequest: 'acknowledge',
+                  activeState: 'running',
+                  criticalContext: 'some context',
+                  remainingWork: 'do stuff',
+                ),
+              ),
+            ),
+            usage: const {},
+            duration: Duration.zero,
+          ),
+          (req) => CompactionProviderResult(
+            content: jsonEncode(
+              CompactionSummaryPrompt.toJsonMap(
+                const CompactionInternalSummary(
+                  currentGoal: 'ship compaction safely',
+                  latestUserRequest: 'acknowledge',
+                  activeState: 'running',
+                  criticalContext: 'some context',
+                  remainingWork: 'verify scope',
+                ),
+              ),
+            ),
+            usage: const {},
+            duration: Duration.zero,
+          ),
+        ]);
+        final engine = ContextCompactionEngine(summarizer: summarizer);
+        final timeline = _timeline();
+        final candidate = await engine.buildCandidate(
+          _request(
+            timeline: timeline,
+            providerProjection: [
+              Message(role: MessageRole.system, content: 'system prompt'),
+              for (final item in timeline) item.message,
+            ],
+            providerRequestOptions: LLMRequestOptions(
+              sessionId: 'session-1',
+              cancellationScope: scope,
+            ),
+          ),
+        );
+
+        expect(candidate, isNotNull);
+        expect(summarizer.recordedRequests, hasLength(2));
+        for (final request in summarizer.recordedRequests) {
+          expect(request.options.cancellationScope, same(scope));
+        }
+      });
+
+      test('the owning scope reaches recovery chunk attempts', () async {
+        final scope = RunCancellationScope(
+          sessionId: 'session-1',
+          runId: 'run-1',
+          workItemId: 'work-1',
+          generation: 1,
+        );
+        final summarizer = _AlwaysValidProviderSummarizer();
+        final engine = ContextCompactionEngine(summarizer: summarizer);
+        final timeline = _timeline();
+        final candidate = await engine.buildCandidate(
+          _request(
+            timeline: timeline,
+            providerProjection: [
+              Message(role: MessageRole.system, content: 'system prompt'),
+              for (final item in timeline) item.message,
+            ],
+            providerRequestOptions: LLMRequestOptions(
+              sessionId: 'session-1',
+              cancellationScope: scope,
+              maxOutputTokens: 2_900,
+            ),
+          ),
+          force: true,
+        );
+
+        expect(candidate, isNotNull);
+        expect(
+          summarizer.requests.any(
+            (request) => request.options.requestId!.contains(':chunk:'),
+          ),
+          isTrue,
+          reason: 'the full pass cannot fit, so recovery chunks run',
+        );
+        for (final request in summarizer.requests) {
+          expect(request.options.cancellationScope, same(scope));
+        }
+      });
+
+      test('a scope closed during a pass stops the repair attempt', () async {
+        final scope = RunCancellationScope(
+          sessionId: 'session-1',
+          runId: 'run-1',
+          workItemId: 'work-1',
+          generation: 1,
+        );
+        final summarizer = _TestProviderSummarizer([
+          (req) {
+            scope.invalidate();
+            return CompactionProviderResult(
+              content: jsonEncode(
+                CompactionSummaryPrompt.toJsonMap(
+                  const CompactionInternalSummary(
+                    currentGoal: 'unrelated',
+                    latestUserRequest: 'acknowledge',
+                    activeState: 'running',
+                    criticalContext: 'some context',
+                    remainingWork: 'do stuff',
+                  ),
+                ),
+              ),
+              usage: const {},
+              duration: Duration.zero,
+            );
+          },
+        ]);
+        final engine = ContextCompactionEngine(summarizer: summarizer);
+        final timeline = _timeline();
+
+        await expectLater(
+          engine.buildCandidate(
+            _request(
+              timeline: timeline,
+              providerProjection: [
+                Message(role: MessageRole.system, content: 'system prompt'),
+                for (final item in timeline) item.message,
+              ],
+              providerRequestOptions: LLMRequestOptions(
+                sessionId: 'session-1',
+                cancellationScope: scope,
+              ),
+            ),
+          ),
+          throwsA(isA<CompactionCancelled>()),
+        );
+        expect(summarizer.recordedRequests, hasLength(1));
+      });
+
       test(
         'per-attempt summarization ledger records provider error and timeout attempts with pass kind and diagnostics',
         () async {
@@ -1677,10 +1824,7 @@ void main() {
           CompactionEngineFailure? capturedFailure;
           try {
             await engine.buildCandidate(
-              _request(
-                timeline: timeline,
-                providerProjection: projection,
-              ),
+              _request(timeline: timeline, providerProjection: projection),
             );
           } on CompactionEngineFailure catch (failure) {
             capturedFailure = failure;
@@ -1737,6 +1881,37 @@ class _EmptySummarySummarizer implements CompactionSummarizer {
 Current Goal and Success Criteria:
 Remaining Work and Safest Next Action:
 ''';
+  }
+}
+
+class _AlwaysValidProviderSummarizer
+    implements CompactionSummarizer, ProviderProjectionCompactionSummarizer {
+  final requests = <CompactionProviderRequest>[];
+
+  @override
+  Future<String> summarize({required String prompt}) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<CompactionProviderResult> summarizeProvider(
+    CompactionProviderRequest request,
+  ) async {
+    requests.add(request);
+    return CompactionProviderResult(
+      content: jsonEncode(
+        CompactionSummaryPrompt.toJsonMap(
+          const CompactionInternalSummary(
+            currentGoal: 'ship compaction safely',
+            latestUserRequest: 'acknowledge',
+            activeState: 'running',
+            criticalContext: 'some context',
+            remainingWork: 'verify scope',
+          ),
+        ),
+      ),
+      usage: const {},
+      duration: Duration.zero,
+    );
   }
 }
 

@@ -124,6 +124,13 @@ void main() {
       expect(metadata['allow_all_tools'], isTrue);
     });
 
+    test('a client cannot set the daemon-owned promoted-batch marker', () {
+      final metadata = _thinkMetadata({
+        'session_metadata': const {'compaction_cancel_promoted': true},
+      });
+      expect(metadata, isNot(contains('compaction_cancel_promoted')));
+    });
+
     test('steer applies the same rule', () {
       final event = CanonicalToAgent.translate({
         'command': 'steer',

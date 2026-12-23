@@ -15,7 +15,6 @@ import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
-import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 
@@ -671,14 +670,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
     }
   }
 
-  Future<SessionCompactResult> compactSession() async {
-    try {
-      return await messagesCubit.compactSession();
-    } catch (e) {
-      emit(state.copyWith(error: e.toString()));
-      return const SessionCompactResult(outcome: 'failed');
-    }
-  }
+  Future<void> compactSession() => messagesCubit.compactSession();
 
   Future<SessionForkResult> forkSession({
     required String targetMessageId,

@@ -284,4 +284,73 @@ void main() {
     expect(recoveryIndex, lessThan(relocatedCompactionIndex));
     expect(relocatedCompactionIndex, lessThan(rewrittenResponseIndex));
   });
+
+  test('a cancelled terminal keeps the live legacy projection in history', () {
+    final startedAt = DateTime.utc(2026, 8, 29, 2);
+    final completedAt = startedAt.add(const Duration(minutes: 5));
+    boundaries.tryClaim(
+      compactionId: 'cmp-cancelled',
+      sessionId: 'session-1',
+      trigger: CompactionTrigger.manual,
+      sourceRange: CompactionMessageRange(
+        start: const CompactionMessageIdentity(1),
+        end: const CompactionMessageIdentity(1),
+      ),
+      retainedTailRange: CompactionMessageRange(
+        start: const CompactionMessageIdentity(2),
+        end: const CompactionMessageIdentity(3),
+      ),
+      routeSignature: _route(),
+      startedAt: startedAt,
+    );
+    state.db.execute(
+      "UPDATE session_compaction_operations SET status = 'cancelled', "
+      'completed_at = ? WHERE compaction_id = ?',
+      [completedAt.toIso8601String(), 'cmp-cancelled'],
+    );
+
+    final handler = SessionQueryHandler(
+      sessionManager: sessionManager,
+      bridge: bridge,
+      compactionBoundaries: boundaries,
+    );
+    final envelope = handler.buildHistoryEnvelope(
+      CanonicalEvent(
+        type: CanonicalEventTypes.getSessionHistory,
+        sessionId: 'session-1',
+        payload: {'request_id': 'history-cancelled', 'session_id': 'session-1'},
+      ),
+    );
+    final messages =
+        (envelope['payload'] as Map<String, dynamic>)['messages'] as List;
+    final cancelledRow = messages
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .singleWhere(
+          (row) =>
+              row['compaction_id'] == 'cmp-cancelled' &&
+              row['type'] == CanonicalEventTypes.contextCompactionFailed,
+        );
+
+    final liveResponses = <GatewayResponse>[];
+    CompactionLifecycleBroadcaster(liveResponses.add).handle(
+      CompactionLifecycleEvent(
+        compactionId: 'cmp-cancelled',
+        sessionId: 'session-1',
+        trigger: CompactionTrigger.manual,
+        status: CompactionStatus.cancelled,
+        startedAt: startedAt,
+        completedAt: completedAt,
+      ),
+    );
+    final live = liveResponses.single;
+    final livePayload =
+        live.message.metadata!['canonical_payload'] as Map<String, dynamic>;
+
+    expect(cancelledRow['event_id'], live.eventId);
+    expect(cancelledRow['status'], 'failed');
+    expect(cancelledRow['operation_status'], 'cancelled');
+    expect(cancelledRow['status'], livePayload['status']);
+    expect(cancelledRow['operation_status'], livePayload['operation_status']);
+  });
 }

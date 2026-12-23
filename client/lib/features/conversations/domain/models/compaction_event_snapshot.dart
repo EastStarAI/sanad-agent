@@ -1,17 +1,6 @@
 import 'package:equatable/equatable.dart';
 
-enum CompactionLifecycleStatus {
-  started,
-  completed,
-  failed;
-
-  static CompactionLifecycleStatus fromWire(Object? value) => switch (value?.toString()) {
-    'started' => CompactionLifecycleStatus.started,
-    'completed' => CompactionLifecycleStatus.completed,
-    'failed' => CompactionLifecycleStatus.failed,
-    final other => throw FormatException('Unknown compaction status: $other'),
-  };
-}
+import 'canonical_event.dart';
 
 enum CompactionTriggerKind {
   manual,
@@ -31,7 +20,7 @@ enum CompactionTriggerKind {
 class CompactionEventSnapshot extends Equatable {
   final String sessionId;
   final String compactionId;
-  final CompactionLifecycleStatus status;
+  final EventStatus status;
   final CompactionTriggerKind trigger;
   final String? failureReason;
   final String? failureStage;
@@ -72,7 +61,6 @@ class CompactionEventSnapshot extends Equatable {
   factory CompactionEventSnapshot.fromJson(
     Map<String, dynamic> json, {
     String? expectedSessionId,
-    CompactionLifecycleStatus? expectedStatus,
   }) {
     final sessionId = _requiredString(json['session_id'], 'session_id');
     if (expectedSessionId != null && sessionId != expectedSessionId) {
@@ -81,12 +69,7 @@ class CompactionEventSnapshot extends Equatable {
       );
     }
     final compactionId = _requiredString(json['compaction_id'], 'compaction_id');
-    final status = CompactionLifecycleStatus.fromWire(json['status']);
-    if (expectedStatus != null && status != expectedStatus) {
-      throw FormatException(
-        'Compaction snapshot status $status does not match $expectedStatus.',
-      );
-    }
+    final status = _normalizeStatus(json);
     return CompactionEventSnapshot(
       sessionId: sessionId,
       compactionId: compactionId,
@@ -119,19 +102,32 @@ class CompactionEventSnapshot extends Equatable {
 
   String get logicalEventId => 'compaction_$compactionId';
 
-  String get timelineLabel => switch ((trigger.isAutoLike, status)) {
-    (false, CompactionLifecycleStatus.started) => 'Context compacting',
-    (true, CompactionLifecycleStatus.started) => 'Auto context compacting',
-    (false, CompactionLifecycleStatus.completed) => 'Context compacted',
-    (true, CompactionLifecycleStatus.completed) => 'Auto context compacted',
-    (false, CompactionLifecycleStatus.failed) => 'Context compaction failed',
-    (true, CompactionLifecycleStatus.failed) => 'Auto context compaction failed',
-  };
+  /// Normalizes the legacy lifecycle fields to the shared [EventStatus].
+  ///
+  /// The Agent keeps the legacy `status` (`started|completed|failed`) so an old
+  /// Client stays correct, and adds `operation_status: cancelled` when a
+  /// failure is really a cancellation. Unknown additive values are ignored.
+  static EventStatus _normalizeStatus(Map<String, dynamic> json) {
+    if (json['operation_status']?.toString() == 'cancelled') {
+      return EventStatus.cancelled;
+    }
+    return switch (json['status']?.toString()) {
+      'started' => EventStatus.running,
+      'completed' => EventStatus.done,
+      'failed' => EventStatus.error,
+      final other => throw FormatException('Unknown compaction status: $other'),
+    };
+  }
 
-  String get detailTriggerLabel => switch (trigger) {
-    CompactionTriggerKind.manual => 'Manual',
-    CompactionTriggerKind.auto => 'Auto',
-    CompactionTriggerKind.overflow => 'Context overflow',
+  String get timelineLabel => switch ((trigger.isAutoLike, status)) {
+    (false, EventStatus.running) => 'Context compacting',
+    (true, EventStatus.running) => 'Auto context compacting',
+    (false, EventStatus.done) => 'Context compacted',
+    (true, EventStatus.done) => 'Auto context compacted',
+    (false, EventStatus.error) => 'Context compaction failed',
+    (true, EventStatus.error) => 'Auto context compaction failed',
+    (false, EventStatus.cancelled) => 'Context compaction cancelled',
+    (true, EventStatus.cancelled) => 'Auto context compaction cancelled',
   };
 
   int? get reclaimedTokens {
@@ -187,93 +183,5 @@ class CompactionEventSnapshot extends Equatable {
     durationMs,
     startedAt,
     completedAt,
-  ];
-}
-
-class SessionCompactResult extends Equatable {
-  /// Client-only outcome: the command was dispatched once but its
-  /// acknowledgement did not arrive within the request window. The daemon may
-  /// still be compacting; this is never a failure.
-  static const pendingOutcome = 'pending';
-
-  /// Client-only outcome: a pending command produced no correlated result
-  /// within the settlement window. The real outcome is unknown, not failed.
-  static const unconfirmedOutcome = 'unconfirmed';
-
-  final String outcome;
-  final String? failureReason;
-  final String? compactionId;
-  final String? failureStage;
-  final String? failureCause;
-  final String? requestId;
-
-  /// Completes once with the daemon's late correlated result for a [pending]
-  /// command, or with [unconfirmedOutcome]. Not part of value equality.
-  final Future<SessionCompactResult>? settlement;
-
-  const SessionCompactResult({
-    required this.outcome,
-    this.failureReason,
-    this.compactionId,
-    this.failureStage,
-    this.failureCause,
-    this.requestId,
-    this.settlement,
-  });
-
-  factory SessionCompactResult.fromJson(Map<String, dynamic> json) {
-    final outcome = json['outcome']?.toString() ?? 'failed';
-    final failureReason = json['failure_reason']?.toString() ??
-        json['failureReason']?.toString() ??
-        (outcome != 'accepted' ? outcome : null);
-    final failureStage = json['failure_stage']?.toString() ??
-        json['failureStage']?.toString();
-    final failureCause = json['failure_cause']?.toString() ??
-        json['failureCause']?.toString();
-    return SessionCompactResult(
-      outcome: outcome,
-      failureReason: failureReason,
-      compactionId: json['compaction_id']?.toString() ??
-          json['compactionId']?.toString(),
-      failureStage: failureStage,
-      failureCause: failureCause,
-      requestId: json['request_id']?.toString(),
-    );
-  }
-
-  bool get accepted => outcome == 'accepted';
-
-  /// The daemon found nothing to compact, for example a conversation already
-  /// within the compaction target. A neutral outcome, never a failure.
-  bool get noOp => outcome == 'no_op';
-
-  bool get pending => outcome == pendingOutcome;
-
-  bool get unconfirmed => outcome == unconfirmedOutcome;
-
-  bool get sessionBusy =>
-      outcome == 'session_busy' ||
-      outcome == 'sessionBusy' ||
-      failureReason == 'session_busy' ||
-      failureReason == 'sessionBusy' ||
-      failureCause == 'session_busy' ||
-      failureCause == 'sessionBusy';
-
-  bool get compactionInProgress =>
-      outcome == 'compaction_in_progress' ||
-      outcome == 'compactionInProgress' ||
-      failureReason == 'compaction_in_progress' ||
-      failureReason == 'compactionInProgress' ||
-      failureCause == 'compaction_in_progress' ||
-      failureCause == 'compactionInProgress';
-
-  @override
-  List<Object?> get props => [
-    outcome,
-    failureReason,
-    compactionId,
-    failureStage,
-    failureCause,
-    requestId,
   ];
 }

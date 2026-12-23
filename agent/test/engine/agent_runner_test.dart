@@ -459,6 +459,7 @@ class _ProviderSwitchingRuntimeService extends AgentRuntimeService {
     String? runId,
     String? workItemId,
     int? generation,
+    String? compactionId,
   }) {
     return signature.providerInstanceId == 'provider-old'
         ? oldAdapter
@@ -508,6 +509,7 @@ class _MultiProviderRuntimeService extends AgentRuntimeService {
     String? runId,
     String? workItemId,
     int? generation,
+    String? compactionId,
   }) {
     requestedProviders.add(signature.providerInstanceId);
     return adapters[signature.providerInstanceId]!;
@@ -559,6 +561,7 @@ class _AutoFailoverAdapter implements LLMAdapter {
 class _RateLimitOnceAdapter implements LLMAdapter {
   int callCount = 0;
   final List<LLMRequestOptions> capturedOptions = [];
+  final List<List<Message>> capturedHistories = [];
 
   @override
   Future<int> getContextLimit([String? modelOverride]) async => 4096;
@@ -575,6 +578,7 @@ class _RateLimitOnceAdapter implements LLMAdapter {
   }) async {
     callCount += 1;
     capturedOptions.add(options);
+    capturedHistories.add(List<Message>.from(history));
     if (callCount == 1) {
       throw const LlmHttpException(
         statusCode: 429,
@@ -2458,6 +2462,44 @@ void main() {
       expect(resetProvider.capturedOptions[1].requestId, 'test-turn-retry-123:retry_1');
     });
 
+    test('a pending steer does not enter a plain 429 retry request', () async {
+      final state = AgentStateDatabase.inMemory();
+      addTearDown(state.dispose);
+      final repo = ProviderInstanceRepository.fromDatabase(state.db);
+      final resetProvider = _RateLimitOnceAdapter();
+      final runtime = _GenericRuntimeService(resetProvider);
+      GetIt.I.registerSingleton<AgentRuntimeService>(runtime);
+      GetIt.I.registerSingleton<ProviderInstanceRepository>(repo);
+      GetIt.I.registerSingleton<RuntimeRecoveryService>(
+        RuntimeRecoveryService(
+          repo,
+          ProviderRateLimiter(),
+          autoFailoverEnabled: true,
+          random: Random(1),
+        ),
+      );
+
+      final session = sessionManager.createSession('model-a');
+      sessionManager.updateSessionProviderId(session.sessionId, 'provider-a');
+      final runner = AgentRunner(
+        MockAdapter(const []),
+        registry,
+        sessionManager,
+        existingSessionId: session.sessionId,
+      );
+      runner.setTurnRequestId('test-turn-retry-steer');
+      runner.steerEvent('Steer during retry', requestId: 'steer-retry-1');
+
+      await runner.streamMessage('Try this').join();
+
+      final retryHistory = resetProvider.capturedHistories[1];
+      expect(
+        retryHistory.any((message) => message.content == 'Steer during retry'),
+        isFalse,
+        reason: 'a retry without a settled compaction is no post-compaction boundary',
+      );
+    });
+
     test('should handle tool call loop', () async {
       final adapter = MockAdapter([
         // First call returns a tool call
@@ -2671,6 +2713,53 @@ void main() {
         expect(steerRow.metadata?['message_id'], 'steer-message-late-1');
         expect(steerRow.metadata?['turn_id'], 'steer-turn-late-1');
         expect(supersededAssistant.metadata?['steer_messages'], isNull);
+      },
+    );
+
+    test(
+      'a promoted first step commits the pending steer before its only request',
+      () async {
+        final adapter = MockAdapter([
+          AgentResponse(
+            message: Message(role: MessageRole.assistant, content: 'First answer'),
+          ),
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'Batch answer',
+            ),
+          ),
+        ]);
+        final runner = AgentRunner(adapter, registry, sessionManager);
+        await runner.streamMessage('First request').toList();
+
+        runner.compactionOrchestrator.armPromotedBatchContinuation();
+        runner.steerEvent(
+          'No click delivery',
+          requestId: 'steer-no-click-1',
+          receivedAt: DateTime.parse('2026-12-15T10:00:00Z'),
+          messageId: 'steer-message-no-click-1',
+          turnId: 'steer-turn-no-click-1',
+        );
+        await runner.streamMessage('Promoted batch root').toList();
+
+        expect(adapter.histories, hasLength(2), reason: 'no extra request');
+        final request = adapter.histories.last;
+        final delivered = request
+            .where((message) => message.content == 'No click delivery')
+            .toList();
+        expect(delivered, hasLength(1), reason: 'exactly once in the payload');
+        expect(delivered.single.role, MessageRole.user);
+        expect(delivered.single.metadata?['request_id'], 'steer-no-click-1');
+        final previousAnswer = request.firstWhere(
+          (message) => message.content == 'First answer',
+        );
+        expect(
+          previousAnswer.metadata?['superseded_by_steer'],
+          isNull,
+          reason: 'a post-compaction boundary is not a late steer',
+        );
+        expect(runner.steerCoordinator.hasPendingSteers, isFalse);
       },
     );
 
