@@ -25,6 +25,10 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
   final VoidCallback? onMenuHoverEnter;
   final VoidCallback? onMenuHoverExit;
 
+  /// Optional action at the trailing edge of either layout, such as the right
+  /// panel toggle. It owns its own listening so the app bar stays generic.
+  final Widget? trailingAction;
+
   const ConversationAppBar({
     super.key,
     this.sessionTitle,
@@ -34,6 +38,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     this.onMenuPressed,
     this.onMenuHoverEnter,
     this.onMenuHoverExit,
+    this.trailingAction,
   });
 
   @override
@@ -137,6 +142,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
             maxLines: 1,
           ),
         ),
+        if (trailingAction != null) trailingAction!,
       ],
     );
   }
@@ -179,6 +185,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
             ],
           ),
         ),
+        if (trailingAction != null) trailingAction!,
       ],
     );
 

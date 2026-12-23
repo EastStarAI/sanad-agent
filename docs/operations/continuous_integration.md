@@ -259,7 +259,9 @@ A path is classified by the component that *consumes* it, not only by the
 directory that owns it. `agent/test/fixtures/cli_relay_grammar.json` belongs to
 the Agent, but the Client reads it as the source of truth for the relay grammar,
 so the `client` classifier case lists that fixture explicitly and a change to it
-runs the Client analyze and test lanes.
+runs the Client analyze and test lanes. `agent/test/fixtures/workspace_file_read_contract.json`
+is listed for the same reason: the Agent generates it from real `read_workspace_file`
+handler replies and the Client decodes it with its own transport model.
 
 Every Agent-to-Client contract artifact must be listed in the `client` case for
 the same reason: a contract change that runs only the Agent lane leaves the

@@ -78,6 +78,9 @@ class AgentToCanonical {
           'started_at': WireInstant.normalizeOrNull(
             response.message.metadata!['started_at'],
           ),
+        if (response.message.metadata?['workspace_relative_path'] != null)
+          'workspace_relative_path':
+              response.message.metadata!['workspace_relative_path'],
       };
     } else if (response.isToolResult) {
       type = 'tool_result';

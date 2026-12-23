@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
@@ -5,6 +7,8 @@ import 'package:sanad_agent/interfaces/models/workspace_control.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
+import 'package:sanad_agent/interfaces/wire_instant.dart';
 
 import 'support/agent_event_envelope.dart';
 import 'support/managed_command_admission.dart';
@@ -15,14 +19,17 @@ class WorkspaceCommandHandler {
   final LocalWorkspaceRuntimeService _runtimeService;
   final WorkspacePolicyStore? _policyStore;
   final ManagedCommandAdmission _admission;
+  final WorkspaceFileContentReader? _fileReader;
 
   WorkspaceCommandHandler({
     required LocalWorkspaceRuntimeService runtimeService,
     WorkspacePolicyStore? policyStore,
     DeviceCommandAdmission? admission,
+    WorkspaceFileContentReader? fileReader,
   }) : _runtimeService = runtimeService,
        _policyStore = policyStore,
-       _admission = ManagedCommandAdmission(admission);
+       _admission = ManagedCommandAdmission(admission),
+       _fileReader = fileReader;
 
   /// Routes one workspace-family command to the builder that owns its envelope.
   ///
@@ -48,6 +55,9 @@ class WorkspaceCommandHandler {
         event,
       ),
       CanonicalEventTypes.browseWorkspaceTree => buildWorkspaceTreeEnvelope(
+        event,
+      ),
+      CanonicalEventTypes.readWorkspaceFile => buildReadWorkspaceFileEnvelope(
         event,
       ),
       CanonicalEventTypes.createFolder => buildCreateFolderEnvelope(event),
@@ -208,11 +218,35 @@ class WorkspaceCommandHandler {
     final requestId = event.payload['request_id'] as String?;
     final rejected = _admission.rejectManagedRemote(event, requestId);
     if (rejected != null) return rejected;
+    final managedRemote = _admission.isManagedRemote(event);
+    final workspaceId = event.payload['workspace_id'] as String?;
+    // A workspace-scoped cloud listing reuses the read caller rule: only a
+    // session bound to that registered workspace may leave the managed root,
+    // and it stays confined inside that workspace.
+    String? remoteWorkspaceRoot;
+    WorkspaceFileReadException? bindingRefusal;
+    final reader = _fileReader;
+    if (managedRemote &&
+        reader != null &&
+        workspaceId != null &&
+        workspaceId.trim().isNotEmpty) {
+      try {
+        remoteWorkspaceRoot = await reader.authorizedWorkspaceRoot(
+          workspaceId,
+          _callerFor(event),
+        );
+      } on WorkspaceFileReadException catch (error) {
+        // A workspace inside the managed root still lists as before; only a
+        // root outside it depends on the bound-session authorization.
+        bindingRefusal = error;
+      }
+    }
     try {
       final tree = await _runtimeService.browseWorkspaceTree(
-        workspaceId: event.payload['workspace_id'] as String?,
+        workspaceId: workspaceId,
         path: event.payload['path'] as String?,
-        managedRemote: _admission.isManagedRemote(event),
+        managedRemote: managedRemote,
+        remoteWorkspaceRoot: remoteWorkspaceRoot,
       );
       return buildAgentEventEnvelope(
         CanonicalEvent(
@@ -221,6 +255,13 @@ class WorkspaceCommandHandler {
         ),
       );
     } catch (error) {
+      if (bindingRefusal != null) {
+        return _fileReadError(
+          requestId,
+          bindingRefusal.code.wireValue,
+          'Workspace tree could not be read.',
+        );
+      }
       return buildCommandMutationErrorEnvelope(
         requestId: requestId,
         action: 'browse workspace',
@@ -228,6 +269,145 @@ class WorkspaceCommandHandler {
       );
     }
   }
+
+  /// The largest UTF-8 byte length of file text in one read reply.
+  ///
+  /// 723 already bounds a page by lines and characters; this wire cap bounds
+  /// its encoded size so a multibyte page stays inside one transport frame.
+  static const int maxWireContentBytes = 128 * 1024;
+
+  /// Reads one bounded page for the authenticated transport.
+  ///
+  /// The caller is the stamped transport authority, the device bound to the
+  /// connection and the envelope's session - never model output or turn
+  /// metadata. A refusal is one typed code with no content or file metadata.
+  Future<Map<String, dynamic>> buildReadWorkspaceFileEnvelope(
+    CanonicalEvent event,
+  ) async {
+    final requestId = event.payload['request_id'] as String?;
+    // A managed/remote (cloud) caller passes the same admission as the other
+    // workspace commands; the reader then bounds it by session, workspace and
+    // device, so the owner's phone reads only its bound session's workspace.
+    final rejected = _admission.rejectManagedRemote(event, requestId);
+    if (rejected != null) return rejected;
+    // A correlated reply is what keeps the content private to its requester.
+    if (requestId == null || requestId.trim().isEmpty) {
+      return _fileReadError(null, WorkspaceCommandErrorCodes.invalidRequest);
+    }
+    final reader = _fileReader;
+    if (reader == null) {
+      return _fileReadError(
+        requestId,
+        WorkspaceFileReadErrorCode.workspaceUnavailable.wireValue,
+      );
+    }
+    final offset = event.payload['offset'];
+    final limit = event.payload['limit'];
+    final expectedRevision = event.payload['expected_revision'];
+    if ((offset != null && offset is! int) ||
+        (limit != null && limit is! int) ||
+        (expectedRevision != null && expectedRevision is! String)) {
+      return _fileReadError(
+        requestId,
+        WorkspaceCommandErrorCodes.invalidRequest,
+      );
+    }
+    try {
+      final page = await reader.read(
+        workspaceId: requiredCommandString(event, 'workspace_id'),
+        path: requiredCommandString(event, 'path'),
+        caller: _callerFor(event),
+        offset: offset as int? ?? 0,
+        limit: limit as int?,
+        expectedRevision: expectedRevision as String?,
+      );
+      final capped = _capWireContent(page, offset: offset ?? 0);
+      return buildAgentEventEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.workspaceFileContent,
+          payload: {
+            'request_id': requestId,
+            'content': capped.content,
+            'size': page.size,
+            'modified_at': WireInstant.encode(page.modifiedAt),
+            'binary': page.binary,
+            'redacted': page.redacted,
+            'truncated': capped.truncated,
+            'next_offset': capped.nextOffset,
+            'revision': page.revision,
+          },
+        ),
+      );
+    } on WorkspaceFileReadException catch (error) {
+      return _fileReadError(requestId, error.code.wireValue);
+    } on FormatException {
+      return _fileReadError(
+        requestId,
+        WorkspaceCommandErrorCodes.invalidRequest,
+      );
+    }
+  }
+
+  /// Trims trailing lines until the JSON-encoded text fits
+  /// [maxWireContentBytes].
+  ///
+  /// 723 clips every line, so one encoded line always fits and a trimmed page
+  /// always advances. A trimmed page reports `truncated` with the offset of the
+  /// first line it did not carry, exactly like a reader-side page boundary.
+  ({String content, bool truncated, int? nextOffset}) _capWireContent(
+    WorkspaceFileContent page, {
+    required int offset,
+  }) {
+    final lines = page.content.isEmpty
+        ? const <String>[]
+        : page.content.split('\n');
+    // The wire carries jsonEncode(content): two quotes plus per-line escapes,
+    // and a two-byte \n escape between lines.
+    var bytes = 2;
+    var kept = 0;
+    for (final line in lines) {
+      final lineBytes =
+          utf8.encode(jsonEncode(line)).length - 2 + (kept == 0 ? 0 : 2);
+      if (bytes + lineBytes > maxWireContentBytes) break;
+      bytes += lineBytes;
+      kept++;
+    }
+    final trimmed = kept < lines.length;
+    return (
+      content: lines.take(kept).join('\n'),
+      truncated: trimmed || page.truncated,
+      nextOffset: trimmed
+          ? offset + kept
+          : page.truncated
+          ? page.nextOffset
+          : null,
+    );
+  }
+
+  /// The authenticated caller of a workspace command: the stamped transport
+  /// authority, the device bound to the connection and the session named by
+  /// the envelope - never model output or turn metadata.
+  WorkspaceFileReadCaller _callerFor(CanonicalEvent event) =>
+      WorkspaceFileReadCaller(
+        authority: CommandAuthority.fromStamped(
+          event.payload[CommandAuthority.payloadKey],
+        ),
+        deviceId: _admission.envelopeDeviceId(event),
+        sessionId: event.sessionId ?? event.payload['session_id'] as String?,
+      );
+
+  /// One typed refusal. The path, the exception message and every file
+  /// metadata field stay off the reply.
+  Map<String, dynamic> _fileReadError(
+    String? requestId,
+    String code, [
+    String message = 'Workspace file could not be read.',
+  ]) => buildAgentEventEnvelope(
+    CanonicalEvent(
+      type: 'error',
+      payload: {'request_id': requestId, 'code': code, 'message': message},
+    ),
+  );
 
   Future<Map<String, dynamic>> buildCreateFolderEnvelope(
     CanonicalEvent event,
