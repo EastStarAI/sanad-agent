@@ -15,7 +15,8 @@ estimate_rationale: "M by four source files across two packages plus one engine 
 While an agent drives a Test Home, `sanad-dev ui` and the driver Client never
 take the owner's keyboard or front window: UI actions run without activating
 any window, the driver keeps drawing while its window is covered, and a
-background driver run gives the front back to the application that had it.
+background driver run gives the front back to the application macOS reports
+directly behind the Client at restore time (nothing when unknown).
 
 ## Locked Decisions and Scope
 
@@ -26,8 +27,9 @@ background driver run gives the front back to the application that had it.
   covered, on another Space, or behind other apps, while the app still sees the
   lifecycle state macOS reports (presence and notifications depend on it).
 - At the start of a `sanad-dev run --background --driver` run, after Flutter
-  opened the app, the application that was frontmost before gets the front back
-  once, only if the Client took it: no loop, no Accessibility or Automation
+  opened the app, the application macOS reports directly behind the Client at
+  restore time gets the front back once, only if the Client took it: one read at
+  restore time, nothing when unknown, no loop, no Accessibility or Automation
   prompt, AppKit pid activation only.
 - A hot restart must not raise the window; when it does, its cause is named.
 - Tester and sanad-dev documentation stop telling testers to uncover the
@@ -106,8 +108,9 @@ background driver run gives the front back to the application that had it.
   while `WidgetsBinding.instance.lifecycleState` still reports `hidden`, so
   presence and notification behavior see the real state (round 2: the start
   sequence installs exactly one binding).
-- [x] `sanad-dev run --background --driver` activates the previous frontmost
-  app at most once, and only when the Client is frontmost.
+- [x] `sanad-dev run --background --driver` activates the application read
+  directly behind the Client at restore time at most once, only when the Client
+  is frontmost, and nothing when the order is unknown.
 - [x] A hot restart of a driver Client issues no window show/focus on macOS.
 - [x] No new package; `main.dart` unchanged; focused tests and analyzers pass.
 
