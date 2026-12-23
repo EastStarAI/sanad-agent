@@ -113,6 +113,8 @@ parent 308):
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 17.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-765-panel-keeps-place] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 23.1m wall; lines 120 vs 862; weight 3 vs -; review rounds 1
