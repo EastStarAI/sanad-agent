@@ -200,5 +200,9 @@ owner with a red-first test, and committed locally on its own.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 79.5 | 14.1 | rework round | 3 attempts; route terminal-only; rework round 14.1m |
+| reviewer r1 [review-775-restart-answer-state] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.1 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-775-restart-answer-state-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-775-restart-answer-state-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.8 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 97.7m wall; lines 100 vs 42280; weight 3 vs -; review rounds 3
