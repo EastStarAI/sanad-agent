@@ -154,12 +154,34 @@ void main() {
     expect(find.text('Running'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
   });
+
+  testWidgets('prefers the authoritative session when selectedSession is a Loading placeholder', (tester) async {
+    final placeholder = Session(
+      id: 's1',
+      deviceId: deviceOne.id,
+      title: 'Loading...',
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    sessionCubit.select(
+      placeholder,
+      agentSessions: {
+        deviceOne.id: [sessionOn(deviceOne.id, 's1')],
+      },
+    );
+
+    await pumpConnector(tester);
+
+    expect(find.text('Loading...'), findsNothing);
+    expect(find.text('Quarterly planning'), findsOneWidget);
+  });
 }
 
 class _StubSessionCubit extends Cubit<SessionState> implements SessionCubit {
   _StubSessionCubit() : super(const SessionState());
 
-  void select(Session? session) => emit(SessionState(selectedSession: session));
+  void select(Session? session, {Map<String, List<Session>> agentSessions = const {}}) =>
+      emit(SessionState(selectedSession: session, agentSessions: agentSessions));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

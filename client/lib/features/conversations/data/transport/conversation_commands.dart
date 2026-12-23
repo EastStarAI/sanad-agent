@@ -46,10 +46,11 @@ class ConversationCommands {
     required DeviceEventMapper mapper,
     void Function(String sessionId)? onSessionHydrated,
     ConversationLatencyTrace? latencyTrace,
+    bool Function()? supportsWorkspaceFileRead,
   }) : _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
-       _workspace = WorkspaceCommands(gateway: gateway),
+       _workspace = WorkspaceCommands(gateway: gateway, supportsWorkspaceFileRead: supportsWorkspaceFileRead),
        _history = ConversationHistoryCommands(
          gateway: gateway,
          conversationStore: conversationStore,

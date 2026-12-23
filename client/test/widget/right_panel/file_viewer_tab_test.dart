@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/driver/interaction_extensions.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
@@ -460,7 +461,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     final sheetRect = tester.getRect(find.byKey(const Key('right_panel_sheet')));
-    expect(sheetRect.height, greaterThan(844 * 0.76 + 1));
+    expect(sheetRect.height, closeTo(844 * 2 / 3, 2));
     expect(Directionality.of(tester.element(find.byType(AppMarkdownRenderer))), TextDirection.rtl);
     expect(
       tester.widget<Text>(find.byKey(const Key('right_panel_file_header_path'))).textDirection,
@@ -481,7 +482,9 @@ void main() {
       of: find.byType(CodeContentView),
       matching: find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical),
     );
-    await tester.drag(list, const Offset(0, -300));
+    await tester.drag(list, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    await tester.drag(list, const Offset(0, -240));
     await tester.pumpAndSettle();
     final savedOffset = store.entryFor('lib/wide.dart').scrollOffset;
     expect(savedOffset, greaterThan(0));
@@ -493,5 +496,78 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.entryFor('lib/wide.dart').scrollOffset, savedOffset);
     expect(transport.workspaceFileReadRequests.length, readsBefore);
+  });
+
+  testWidgets('long short-line file Load more appends and plain list exposes vertical maxScrollExtent', (tester) async {
+    final page1 = List.generate(200, (i) => 'line ${i + 1} of the long file').join('\n');
+    final page2 = List.generate(50, (i) => 'line ${i + 201} of the long file').join('\n');
+    transport.onRead = (path, offset, _) async {
+      if (offset == 0) {
+        return WorkspaceFileContent(
+          state: WorkspaceFileReadState.content,
+          path: path,
+          content: page1,
+          size: page1.length + page2.length,
+          truncated: true,
+          nextOffset: 200,
+          revision: 'r1',
+        );
+      }
+      return WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: path,
+        content: page2,
+        size: page1.length + page2.length,
+        revision: 'r1',
+      );
+    };
+
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.file,
+        builder: (context, tab) => FileViewerTab(
+          store: store,
+          device: device,
+          sessionId: 's1',
+          workspaceId: 'ws-1',
+          path: tab.id,
+          onClose: () => panel.close(tab),
+        ),
+        label: (context, tab) => fileTabLabel(tab.id),
+      );
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(440, 956);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: RightPanelSheetHost(
+          controller: panel,
+          registry: registry,
+          enabled: true,
+          child: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    panel.open(RightPanelTab.file('long.txt'));
+    await tester.pumpAndSettle();
+
+    final listElement = tester.element(find.byKey(const Key('right_panel_file_plain_list')));
+    final resolvedBefore = resolveScrollableForTarget(listElement)!;
+    expect(resolvedBefore.position.axis, Axis.vertical);
+    final verticalBefore = resolvedBefore.position.maxScrollExtent;
+    expect(verticalBefore, greaterThan(0));
+
+    await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
+    await tester.pumpAndSettle();
+
+    expect(store.entryFor('long.txt').lines, hasLength(250));
+    expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
+    final verticalAfter = resolveScrollableForTarget(listElement)!.position.maxScrollExtent;
+    expect(verticalAfter, greaterThan(verticalBefore));
   });
 }

@@ -73,6 +73,7 @@ class FileContentView extends StatelessWidget {
         code: content,
         highlightedSpan: span,
         scrollController: scrollController,
+        horizontalScrollKey: const Key('right_panel_file_code_horizontal'),
         decorated: false,
       );
     }

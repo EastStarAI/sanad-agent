@@ -25,6 +25,9 @@ void main() {
       androidManifest,
       contains('android:name="flutter_deeplinking_enabled"'),
     );
+    // Phones are portrait only; Android 16 ignores this on large screens, so
+    // tablets keep their own orientation (same split as iPhone and iPad).
+    expect(androidManifest, contains('android:screenOrientation="portrait"'));
 
     final entitlements = File(
       'ios/Runner/Runner.entitlements',

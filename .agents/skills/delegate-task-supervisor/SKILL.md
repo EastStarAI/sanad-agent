@@ -11,7 +11,7 @@ metadata:
 
 Coordinate external implementers without duplicating their own delegation contracts. This skill owns bootstrap, workspace identity, concurrency, durable task state, human observability, dynamic task queuing, and event-driven wake-up. The selected `*-delegate` skill continues to own briefs, permissions, relay flags, result semantics, review, and resumption.
 
-Read on demand: [references/task-specs.md](references/task-specs.md) for per-implementer spec shapes and restart codes; [references/follow-and-observability.md](references/follow-and-observability.md) for followed turns, stalls, and status detail; [references/watch-and-events.md](references/watch-and-events.md) for external event sources and the event summary; [references/scripts.md](references/scripts.md) for the included scripts and tests.
+Read on demand: [references/task-specs.md](references/task-specs.md) for per-implementer spec shapes and restart codes; [references/follow-and-observability.md](references/follow-and-observability.md) for followed turns, stalls, and status detail; [references/watch-and-events.md](references/watch-and-events.md) for external event sources, the watch guard, card reminders, and the event summary; [references/scripts.md](references/scripts.md) for the included scripts and tests.
 
 ## Boundaries
 
@@ -161,6 +161,14 @@ This command is event-driven: it blocks until a task enters an intervention stat
 A watcher can be interrupted and restarted without stopping workers or losing already-journaled events.
 
 **Watcher discipline.** Launch it in the background (never a shell `&`), keep exactly one watcher per run, and never add a parallel polling loop beside it. Read every event as it arrives, act on `blocked`, `follow_lost`, `failed`, and `needs_input` at once, and re-arm in the SAME turn; pause it when no task is active and re-arm on the next enqueue. A session that left supervisor tracking (after a follow deadline or a manual session retry) is stopped and re-entered with `continue`, or as a new task id pinned to the same session when the provider must change, never watched by an extra poller. After any outage or daemon restart, run `status --brief` and `session show` for every running task before acting.
+
+**Keep the pair alive.** A watcher that has ended wakes nobody, and the session only notices when something else happens to wake it. Start the guard beside the watch and start both again after either ends:
+
+```bash
+node "<skill-dir>/scripts/supervisor.mjs" guard --cursor <the-watch-cursor> [--absent-sec <n>]
+```
+
+It stays silent while a watch of the same coordinator runs, tolerates the normal gap between two watches (a caller loop that restarts `watch --once` every minute is continuous watching), and after `--absent-sec` (default 600) without a watch prints one line with the duration, the instruction to start the watch and the guard again, and the unread events and due reminders waiting, then exits. One guard per coordinator: a second refuses while the first is live. A watch start prints one short notice when no guard is live, once per absence episode, never as an event. Details: [references/watch-and-events.md](references/watch-and-events.md#watch-guard).
 
 **Caller timeout does not mean worker failure.** A timed-out `watch-once` call ends only the caller's wait; the worker and its tasks keep running. Re-enter with the last event's cursor (or the `seq` from `status --run <dir> --json`) and `--since <seq>`, using only bounded `status`/`inspect` reads between waits; never schedule polling or stop the worker because a watcher call timed out.
 

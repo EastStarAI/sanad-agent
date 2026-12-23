@@ -298,10 +298,26 @@ every OAuth credential the connector held from the Agent vault, detaches the ref
 configuration, clears the recorded scopes and token expiry, and drops the connector's live session and
 cached tools so they leave the model-facing catalog on the same change. Invalidation is per
 connector: the turn catalog and the workspace MCP coordinator share one runtime manager, and
-revocation or deletion forgets only the affected connector's cached offering, so every other
+revocation or deletion forgets only the affected connector's cached offering, and its session
+under every configuration, so every other
 connected connector's tools stay served in new sessions without a daemon restart. A pooled
 connection that fails to list its tools is closed and retried once before its connector is omitted,
-and a failed connector's omission is cached for that connector alone. The connector configuration
+and a failed connector's omission is cached for that connector alone. The cached offering is keyed
+by connector name and effective configuration, never by workspace: every workspace that resolves
+the same configuration is served from one answer, a different configuration is a separate entry,
+connectors that miss are listed concurrently with their specs assembled in configured order, and
+concurrent misses for one configuration share a single request. A listing that is running when its
+connector is revoked, deleted, or fenced writes neither tools nor a failure back and is not retried,
+so it cannot revive a removed session or its child process. The listing closes no live
+connection, because the pool is shared by connector name across workspaces: a connector disabled
+in one workspace is refused at execution, and the save that disables or removes it closes its
+session while a changed configuration fences the running listing and leaves the session for the
+next connect to replace. Once the daemon is ready, the same manager
+warms the listing for the default scope and each registered workspace in the background, one
+scope at a time; one pass attempts each connector configuration once, failed ones included, it
+opens only enabled connectors, starts no sign-in, shows no card, records only
+successful answers so a startup failure cannot suppress the first turn's retry, and stays silent
+on failure. The connector configuration
 stays: its client ID, endpoints, enablement, disabled tools, and tool selection survive, so the entry
 reads `authorization_required` and the user signs in again instead of recreating it. The client secret
 is deleted with the other credentials while the client ID stays, so an entry that declares

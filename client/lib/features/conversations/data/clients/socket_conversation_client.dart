@@ -631,21 +631,14 @@ class SocketConversationClient
     int offset = 0,
     int? limit,
     String? expectedRevision,
-  }) {
-    // Negotiated support only: an old Agent silently ignores the command, so
-    // the Client resolves one unsupported state without sending anything.
-    if (!_capabilitiesStore.getForAgent(_config.id).supportsWorkspaceFileRead) {
-      return Future.value(WorkspaceFileContent.unsupported(path));
-    }
-    return _commands!.readWorkspaceFile(
-      sessionId: sessionId,
-      workspaceId: workspaceId,
-      path: path,
-      offset: offset,
-      limit: limit,
-      expectedRevision: expectedRevision,
-    );
-  }
+  }) => _commands!.readWorkspaceFile(
+    sessionId: sessionId,
+    workspaceId: workspaceId,
+    path: path,
+    offset: offset,
+    limit: limit,
+    expectedRevision: expectedRevision,
+  );
 
   @override
   Future<DeviceWorkspace> createWorkspace({
@@ -848,6 +841,7 @@ class SocketConversationClient
       conversationStore: _store,
       mapper: _mapper,
       onSessionHydrated: _resyncCoordinator.markSessionResolved,
+      supportsWorkspaceFileRead: () => _capabilitiesStore.getForAgent(_config.id).supportsWorkspaceFileRead,
     );
     _eventHandler = ConversationEventHandler(
       device: _config,

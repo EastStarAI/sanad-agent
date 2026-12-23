@@ -31,6 +31,26 @@ String _newRuntimeOwnershipToken() {
   return base64Url.encode(bytes).replaceAll('=', '');
 }
 
+Future<void> _restoreFrontmostAfterDriverStart({
+  required int? clientPid,
+  required String clientDirectory,
+}) async {
+  if (clientPid == null) return;
+  try {
+    final ps = await Process.run('ps', ['-ww', '-axo', 'pid=,ppid=,comm=']);
+    if (ps.exitCode != 0) return;
+    final appPid = uiDriverApplicationProcessId(
+      psOutput: ps.stdout.toString(),
+      ownerPid: clientPid,
+      clientDirectory: clientDirectory,
+    );
+    if (appPid == null) return;
+    await restoreApplicationBehindClient(clientPid: appPid);
+  } catch (_) {
+    // Focus restoration is best effort: it must never fail a managed run.
+  }
+}
+
 Future<void> handleRun({
   required SanadDevComponentTarget target,
   required bool driverMode,
@@ -356,8 +376,7 @@ Future<void> handleRun({
       '--dart-define=SANAD_DEV_WORKTREE_BRANCH=${runtime.branch}',
     '--host-vmservice-port=${runtime.vmServicePort}',
     '--disable-service-auth-codes',
-    if (vmServiceOutFile != null)
-      '--vmservice-out-file=$vmServiceOutFile',
+    if (vmServiceOutFile != null) '--vmservice-out-file=$vmServiceOutFile',
     if (driverMode) '--print-dtd',
     if (driverMode) ...['-t', 'lib/driver_main.dart'],
   ];
@@ -432,6 +451,12 @@ Future<void> handleRun({
   // durable log after this process exits. `sanad-dev setup` awaits the same tool
   // when a developer wants the verdict on the terminal.
   if (startsAgent) unawaited(prepareNativeDictation(agentDirectory));
+
+  // A background driver run opens the Client window, which takes the front
+  // from the owner; after it is managed, one AppKit activation hands the front
+  // back to the application macOS reports directly behind it.
+  final restoresFront =
+      backgroundMode && driverMode && startsClient && Platform.isMacOS;
 
   try {
     final agentStart = startsAgent
@@ -634,6 +659,13 @@ Future<void> handleRun({
   );
   await cancelStartupSignals();
 
+  if (restoresFront) {
+    await _restoreFrontmostAfterDriverStart(
+      clientPid: discoveredClient?.pid,
+      clientDirectory: clientDirectory,
+    );
+  }
+
   final staleControl = File(
     runtimeComponentControlPath(runtime.sanadHome, runtime.agentPort),
   );
@@ -663,4 +695,3 @@ Future<void> handleRun({
   final clientExitCode = await controller.run();
   if (clientExitCode != 0) exitCode = clientExitCode;
 }
-

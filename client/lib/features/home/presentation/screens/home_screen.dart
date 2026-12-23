@@ -5,6 +5,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/account_landing.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
@@ -300,6 +301,10 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         RightPanelTabKind.conversationDetails,
         builder: (context, tab) => const ConversationDetailsConnector(),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelDetailsTabTitle,
+        menu: const RightPanelTabMenuEntry(
+          icon: Symbols.info,
+          tab: RightPanelTab.conversationDetails(),
+        ),
       )
       ..register(
         RightPanelTabKind.files,
@@ -321,6 +326,10 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
           },
         ),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelFilesTabTitle,
+        menu: const RightPanelTabMenuEntry(
+          icon: Symbols.folder,
+          tab: RightPanelTab.files(),
+        ),
       )
       ..register(
         RightPanelTabKind.file,
