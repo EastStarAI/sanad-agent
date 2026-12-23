@@ -92,3 +92,13 @@ call, not per session, with an approved call running exactly once.
 - [x] A waiting card moves to the background and never blocks the turn.
 - [x] One backgrounded permission does not block another call.
 - [x] An approved call runs exactly once.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) → 411a17e1-393e-4c59-b1fa-88575db044ed (terminal) | 90.5 | 44.7 | provider limit or slowness, rework round, unclassified | attempt 1: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal); attempt 2: 411a17e1-393e-4c59-b1fa-88575db044ed (terminal); attempt 3: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal); cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; route terminal-only; provider limit or slowness 2.5m; rework round 41.3m; unclassified 0.9m |
+| reviewer r1 [review-738-timers] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 29.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-738-timers-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.4 | 0.3 | unclassified | route terminal-only |
+
+Estimate vs actual: time 180m vs 141.2m wall; lines 260 vs -; weight 5 vs -; review rounds 2
