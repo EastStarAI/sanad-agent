@@ -89,10 +89,28 @@ Removing `ContextEngine` does **not** alter these independent paths:
   without alternate codecs or transport-counting discrepancies.
 - A baseline recovered from persisted usage requires a compact versioned
   non-content proof (`wire_proof`, format `v1:<sha256>`) that binds the
-  confirmed input to the complete ordered wire items (`inputItemFingerprints`),
-  stable material (`stableMaterialFingerprint`), and safe route signature. The
-  live producer writes `wire_proof` into the frozen per-step `context_usage`
-  snapshot. On restore after restart, the active adapter remeasures the exact
+  confirmed input to the ordered wire items (`inputItemFingerprints`) of the
+  durable request material, the stable material
+  (`stableMaterialFingerprint`), and the safe route signature. The live
+  producer writes `wire_proof` into the frozen per-step `context_usage`
+  snapshot. Durable material excludes only the per-turn volatile tail of the
+  assembled system prompt (date line, session/model/provider identity, memory),
+  which `AgentContextAssembler.withoutVolatileTail` removes before measuring;
+  stable identity, context prompt material, tool schemas, request options,
+  route identity and historical message content remain bound. A memory write
+  or date change therefore no longer discards a same-route confirmed value,
+  while a real prompt, schema, option, route or historical-message change still
+  yields a different proof. The extension delta is computed from that durable
+  material too, and the volatile tail's cost is added back separately: only
+  positive growth is priced when the earlier cost is known from the live
+  baseline, while a restored baseline or a pre-normalization proof reserves the
+  current tail in full because it cannot price the earlier one; a shrinking
+  tail clamps to zero. The estimate may therefore be a little high, never low.
+  Admission's explicit fallback estimate is still taken from the exact,
+  unnormalized wire measurement. A proof persisted before the normalization
+  still verifies against the exact material (the volatile-free proof is tried
+  first), so its confirmed value stays usable with the full tail reserved. On
+  restore after restart, the active adapter remeasures the
   historical request prefix preceding the assistant row; the baseline is
   restored only if the adapter exposes `WireInputUsageMeasurer`, the row
   carries a valid `wire_proof`, the persisted proof matches the remeasured

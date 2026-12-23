@@ -7,6 +7,7 @@ import '../core/config.dart';
 import '../core/constants.dart';
 import '../core/di.dart';
 import '../core/environment_hints.dart';
+import '../core/models/message.dart';
 import '../evolution/scheduling/schedule_model.dart';
 
 /// Three-tier system prompt assembler for the sanad-agent agent engine.
@@ -192,6 +193,35 @@ class AgentContextAssembler {
 
     if (parts.isEmpty) return null;
     return parts.join('\n\n');
+  }
+
+  /// [messages] with the per-turn volatile tail of [assemble] removed from the
+  /// leading system message, so a caller can bind request material to one
+  /// provider measurement without treating a routine memory or date change as
+  /// prompt drift.
+  ///
+  /// Stable identity, context material and every later message are returned
+  /// unchanged. A leading message that is not a system message ending with the
+  /// current volatile tail is also returned unchanged (fail closed), and
+  /// [messages] itself is returned when nothing is removed so a caller can skip
+  /// a second measurement.
+  List<Message> withoutVolatileTail(List<Message> messages) {
+    final volatileTail = _buildVolatilePart();
+    if (volatileTail == null || volatileTail.isEmpty || messages.isEmpty) {
+      return messages;
+    }
+    final first = messages.first;
+    final content = first.content;
+    if (first.role != MessageRole.system ||
+        content == null ||
+        !content.endsWith(volatileTail)) {
+      return messages;
+    }
+    final stable = content.substring(0, content.length - volatileTail.length);
+    final normalized = stable.endsWith('\n\n')
+        ? stable.substring(0, stable.length - 2)
+        : stable;
+    return [first.copyWith(content: normalized), ...messages.skip(1)];
   }
 
   /// The single per-turn date line (Task 112b, Decision B-D7).
