@@ -96,3 +96,13 @@ the expected reason before implementing.
 - [x] Stop leaves the task running; the x cancels it.
 - [x] The tool never runs twice.
 - [x] A foreground call is unchanged.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 72.2 | 22.3 | provider limit or slowness, seat wait, rework round, unclassified | 2 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 5.3m; seat wait 1.2m; rework round 11.2m; unclassified 4.6m |
+| reviewer r1 [review-736-background-record] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 5.8 | 2.3 | seat wait | route terminal-only |
+| reviewer r1 [review-736-background-record-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.7 | 0.0 | - | route terminal-only |
+
+Estimate vs actual: time 180m vs 98.5m wall; lines 320 vs 2612; weight 5 vs -; review rounds 2
