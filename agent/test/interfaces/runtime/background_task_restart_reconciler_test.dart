@@ -380,6 +380,40 @@ void main() {
     expect(terminated, isEmpty);
   });
 
+  test('a terminal result row committed before the crash keeps its '
+      'background block and owes no second entry, delivery or wake', () async {
+    insertTask(
+      'task-terminal',
+      toolCallId: 'call-terminal',
+      processFingerprint: fingerprint(4242),
+    );
+    histories[sessionId] = [
+      Message(
+        role: MessageRole.tool,
+        toolCallId: 'call-terminal',
+        content: 'Error: Tool execution timed out.',
+        metadata: const {
+          'tool_call_id': 'call-terminal',
+          'is_error': true,
+          'background': {'state': 'timedOut', 'task_id': 'task-terminal'},
+        },
+      ),
+    ];
+
+    await reconcile();
+
+    expect(persisted.backgroundTasks.findTask('task-terminal'), isNull);
+    expect(terminated, isEmpty, reason: 'the call already ended');
+    expect(appender.rows, isEmpty, reason: 'the real row is the outcome');
+    expect(wakes, isEmpty);
+    final row = histories[sessionId]!.single;
+    expect(
+      (row.metadata?['background'] as Map?)?['state'],
+      'timedOut',
+      reason: 'the row itself keeps the terminal identity',
+    );
+  });
+
   test('a crash after the append but before the delivered update keeps the '
       'real entry', () async {
     insertTask(

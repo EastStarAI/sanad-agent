@@ -13,7 +13,6 @@ import '../../capabilities/tools/base_tool.dart';
 import '../../core/di.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import '../../evolution/db/persisted_runtime_state_repository.dart';
-import '../../evolution/db/runtime/background_tool_task_repository.dart';
 import '../../evolution/session_manager.dart';
 import '../../plugins/plugin_manager.dart';
 import 'continuation_checkpoint_coordinator.dart';
@@ -854,27 +853,14 @@ class ToolExecutionCoordinator {
               claimedTask.isMoved &&
               !_canPublishToolEvents(claimedTask.cancellationScope)) {
             // Stop or the task deadline ended the adopted call while it ran:
-            // its late output is not publishable, so the task's own
-            // cancellation is the one authoritative outcome. It is recorded
-            // below on the same real history row the call would have used.
-            final timedOut =
-                claimedTask.cancellationScope.reason ==
-                RunCancellationReason.timeout;
-            typedResult = ToolExecutionResult.text(
-              timedOut
-                  ? 'Error: Tool execution timed out.'
-                  : 'Error: Tool execution cancelled.',
-              isError: true,
-              errorCode: timedOut
-                  ? ToolResultErrorCode.timedOut
-                  : ToolResultErrorCode.executionFailed,
+            // its late output is not publishable, so its own cancellation is
+            // the one outcome, recorded on the real history row below.
+            final outcome = backgroundRegistry!.claimedCancellationOutcome(
+              claimedTask,
             );
+            typedResult = outcome.result;
             movedTask = claimedTask;
-            terminalBackgroundBlock = claimedTask.toEventBlock(
-              state: timedOut
-                  ? BackgroundToolTaskStatus.timedOut
-                  : BackgroundToolTaskStatus.cancelled,
-            );
+            terminalBackgroundBlock = outcome.block;
           } else {
             typedResult = checkpointCoordinator.isolateLateResult(
               toolCall.id,
@@ -906,7 +892,12 @@ class ToolExecutionCoordinator {
           toolCallId: toolCall.id,
         ) !=
         null;
-    if (appendToHistory && _defersMediaEvent(toolCall.name)) {
+    // A terminal background block belongs to the result row: commit that row
+    // before publishing the block, so a crash in between leaves history with
+    // the outcome instead of a Client-shown terminal state no row holds.
+    final commitsBackgroundFirst = terminalBackgroundBlock != null;
+    if (appendToHistory &&
+        (_defersMediaEvent(toolCall.name) || commitsBackgroundFirst)) {
       await _appendToolMessage(
         callbacks,
         checkpointCoordinator,
@@ -915,6 +906,7 @@ class ToolExecutionCoordinator {
         startedAt: startedAt,
         terminalAt: terminalAt,
         runtimeMs: runtimeMs,
+        background: terminalBackgroundBlock,
       );
       callbacks.saveHistory();
     }
@@ -946,7 +938,9 @@ class ToolExecutionCoordinator {
       );
     }
 
-    if (appendToHistory && !_defersMediaEvent(toolCall.name)) {
+    if (appendToHistory &&
+        !_defersMediaEvent(toolCall.name) &&
+        !commitsBackgroundFirst) {
       await _appendToolMessage(
         callbacks,
         checkpointCoordinator,
@@ -968,6 +962,7 @@ class ToolExecutionCoordinator {
     DateTime? startedAt,
     DateTime? terminalAt,
     int? runtimeMs,
+    Map<String, dynamic>? background,
   }) {
     checkpointCoordinator.promoteCompletedToolResult(
       Message(
@@ -980,6 +975,7 @@ class ToolExecutionCoordinator {
           'started_at': ?startedAt?.toIso8601String(),
           'terminal_at': ?terminalAt?.toIso8601String(),
           'runtime_ms': ?runtimeMs,
+          'background': ?background,
         },
       ),
     );
@@ -990,8 +986,10 @@ class ToolExecutionCoordinator {
         startedAt: startedAt,
         terminalAt: terminalAt,
         runtimeMs: runtimeMs,
+        background: background,
       );
     }
+    // Only the runner's typed callbacks persist a background block.
     return callbacks.addToolMessage(
       toolCall,
       result.displayText,

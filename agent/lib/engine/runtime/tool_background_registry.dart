@@ -397,6 +397,35 @@ class ToolBackgroundRegistry {
     }
   }
 
+  /// The outcome of a claimed call whose own scope closed while it ran (Stop
+  /// or its deadline).
+  ///
+  /// Its late output is not publishable, so the task's cancellation is the one
+  /// authoritative result. The block reports the terminal state on the call's
+  /// real history row; no terminal record is written, because a restart would
+  /// deliver that record as a second entry.
+  ({ToolExecutionResult result, Map<String, dynamic> block})
+  claimedCancellationOutcome(BackgroundToolTask task) {
+    final timedOut =
+        task.cancellationScope.reason == RunCancellationReason.timeout;
+    return (
+      result: ToolExecutionResult.text(
+        timedOut
+            ? 'Error: Tool execution timed out.'
+            : 'Error: Tool execution cancelled.',
+        isError: true,
+        errorCode: timedOut
+            ? ToolResultErrorCode.timedOut
+            : ToolResultErrorCode.executionFailed,
+      ),
+      block: task.toEventBlock(
+        state: timedOut
+            ? BackgroundToolTaskStatus.timedOut
+            : BackgroundToolTaskStatus.cancelled,
+      ),
+    );
+  }
+
   /// The live task of one tool call, if any.
   ///
   /// A provider tool-call id is the identity the Client knows; the registry

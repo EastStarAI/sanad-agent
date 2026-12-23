@@ -19,6 +19,7 @@ import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/core/models/view_image_media_metadata.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -2100,6 +2101,147 @@ void main() {
       },
       skip: Platform.isWindows,
     );
+
+    test(
+      'a terminal background block is committed on its history row before '
+      'it is published',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-order-r2';
+        const toolCallId = 'call-bg-order-r2';
+        const taskId = 'task-bg-order-r2';
+
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final record = BackgroundToolTaskRecord(
+          taskId: taskId,
+          sessionId: sessionId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          runId: 'run-bg-order-r2',
+          generation: 2,
+          status: BackgroundToolTaskStatus.running,
+          movedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        );
+        repo.backgroundTasks.insertTask(record);
+        final bgRegistry = ToolBackgroundRegistry(
+          repository: repo.backgroundTasks,
+        );
+        getIt.registerSingleton<ToolBackgroundRegistry>(bgRegistry);
+        final task = bgRegistry.attachClaimed(
+          record: record,
+          arguments: const {'command': 'sleep 60'},
+        );
+        bgRegistry.armClaimedDeadline(
+          task,
+          const Duration(milliseconds: 300),
+        );
+
+        final spawned = Completer<Process>();
+        final cleanupRan = Completer<void>();
+        final releaseTool = Completer<void>();
+        final liveRegistry = ToolsRegistry()
+          ..registerTool(
+            _BgShellTestTool(
+              onRun: (context) async {
+                final proc = await Process.start('sh', ['-c', 'sleep 60']);
+                final tree = ProcessTreeController.attach(
+                  proc,
+                  usesProcessGroup: false,
+                );
+                context!.cancellationScope?.register(
+                  'shell_execute:$toolCallId',
+                  () async {
+                    await tree.terminate(
+                      gracePeriod: const Duration(milliseconds: 100),
+                    );
+                    if (!cleanupRan.isCompleted) cleanupRan.complete();
+                  },
+                );
+                if (!spawned.isCompleted) spawned.complete(proc);
+                await releaseTool.future;
+                return ToolExecutionResult.text('late stale output');
+              },
+            ),
+          );
+        final toolCoordinator = ToolExecutionCoordinator(
+          sessionId: sessionId,
+          registry: liveRegistry,
+          sessionManager: mockSessionManager,
+          pluginManager: PluginManager(),
+          checkpointCoordinator: ContinuationCheckpointCoordinator(
+            sessionId: sessionId,
+          ),
+        );
+        final callbacks = _RecordingTypedCallbacks();
+        final events =
+            <
+              ({
+                String? output,
+                bool isError,
+                Map<String, dynamic>? background,
+              })
+            >[];
+
+        Process? child;
+        try {
+          final execution = toolCoordinator.executeSingleToolCall(
+            ToolCall(
+              id: toolCallId,
+              name: 'shell_execute',
+              arguments: const {'command': 'sleep 60'},
+            ),
+            callbacks: callbacks,
+            onToolEvent:
+                ({
+                  required String toolName,
+                  String? input,
+                  String? output,
+                  ViewImageMediaMetadata? media,
+                  required bool isError,
+                  required bool isStart,
+                  String? toolRunId,
+                  DateTime? startedAt,
+                  DateTime? terminalAt,
+                  int? runtimeMs,
+                  String? errorCode,
+                  Map<String, dynamic>? background,
+                }) async {
+                  if (isStart) return;
+                  callbacks.order.add('event');
+                  events.add((
+                    output: output,
+                    isError: isError,
+                    background: background,
+                  ));
+                },
+            adoptClaimedBackgroundTask: true,
+          );
+          child = await spawned.future.timeout(const Duration(seconds: 5));
+          await cleanupRan.future.timeout(const Duration(seconds: 5));
+          releaseTool.complete();
+          await execution.timeout(const Duration(seconds: 5));
+
+          expect(callbacks.order, ['append', 'event']);
+          final row = callbacks.rows.single;
+          final background = row.metadata?['background'] as Map?;
+          expect(background?['state'], 'timedOut');
+          expect(background?['task_id'], taskId);
+          expect(events.single.background?['state'], 'timedOut');
+          expect(events.single.isError, isTrue);
+          expect(events.single.output, isNot(contains('late stale output')));
+        } finally {
+          if (child != null) child.kill(ProcessSignal.sigkill);
+          if (!releaseTool.isCompleted) releaseTool.complete();
+        }
+      },
+      skip: Platform.isWindows,
+    );
   });
 }
 
@@ -2164,6 +2306,62 @@ class _NoopToolCallbacks extends ToolExecutionCallbacks {
 
   @override
   bool isToolMessagePresent(String toolCallId) => false;
+
+  @override
+  void saveHistory() {}
+}
+
+class _RecordingTypedCallbacks extends ToolExecutionCallbacks
+    implements TypedToolExecutionCallbacks {
+  final List<String> order = [];
+  final List<Message> rows = [];
+
+  @override
+  Future<void> addTypedToolMessage(
+    ToolCall toolCall,
+    ToolExecutionResult result, {
+    DateTime? startedAt,
+    DateTime? terminalAt,
+    int? runtimeMs,
+    Map<String, dynamic>? background,
+  }) async {
+    order.add('append');
+    rows.add(
+      Message(
+        role: MessageRole.tool,
+        toolCallId: toolCall.id,
+        toolResult: result,
+        metadata: {
+          'tool_call_id': toolCall.id,
+          'is_error': result.isError,
+          'started_at': ?startedAt?.toIso8601String(),
+          'terminal_at': ?terminalAt?.toIso8601String(),
+          'runtime_ms': ?runtimeMs,
+          'background': ?background,
+        },
+      ),
+    );
+  }
+
+  @override
+  Future<void> addToolMessage(
+    ToolCall toolCall,
+    String result, {
+    required bool isError,
+    DateTime? startedAt,
+    DateTime? terminalAt,
+    int? runtimeMs,
+  }) async {}
+
+  @override
+  void applyPendingSteerToToolResults(int numToolCalls) {}
+
+  @override
+  int currentHistoryLength() => rows.length;
+
+  @override
+  bool isToolMessagePresent(String toolCallId) =>
+      rows.any((message) => message.toolCallId == toolCallId);
 
   @override
   void saveHistory() {}
