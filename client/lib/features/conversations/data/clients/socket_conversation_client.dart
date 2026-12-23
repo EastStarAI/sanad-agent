@@ -706,6 +706,7 @@ class SocketConversationClient
 
   /// Re-syncs the session list and the open conversation concurrently.
   Future<void> synchronizeAfterReconnect() {
+    _eventHandler?.resetPermissionResolutionObservation();
     _invalidateSessionsSnapshot();
     return _resyncCoordinator.synchronize();
   }
@@ -837,6 +838,7 @@ class SocketConversationClient
     _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((state) {
       if (state != SocketLifecycleState.ready) {
         _sessionsHydrationPending = true;
+        _eventHandler?.resetPermissionResolutionObservation();
       }
     });
   }

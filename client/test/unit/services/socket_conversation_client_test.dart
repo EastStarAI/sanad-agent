@@ -1411,5 +1411,56 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(commandsNamed('get_session_history'), isEmpty);
     expect(client.currentPendingSuspendedRequest?.requestId, 'req-second');
+
+    // A cloud Agent can re-announce without reconnecting the Client socket.
+    final resync = client.synchronizeAfterReconnect();
+    replySessions(requestIdOf(commandsNamed('get_sessions').single), [sessionRow('session-1', 'Open')]);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').single), const []);
+    await resync;
+    socket.clearCaptured();
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'tool': 'read_file',
+        'tool_call_id': 'call-after-reannounce',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    final afterReannounce = commandsNamed('get_session_history');
+    expect(afterReannounce, hasLength(1));
+    replyHistory(requestIdOf(afterReannounce.single), const []);
+    await Future<void>.delayed(Duration.zero);
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_resolved',
+      'session_id': 'session-1',
+      'request_id': 'req-unrelated',
+      'payload': {'outcome': 'resolved'},
+    });
+    await Future<void>.delayed(Duration.zero);
+    socket.clearCaptured();
+
+    // Reconnecting the same socket can reach an older Agent after a downgrade.
+    socket.setConnected(false);
+    socket.setConnected(true);
+    await Future<void>.delayed(Duration.zero);
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-after-reconnect',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), hasLength(1));
   });
 }

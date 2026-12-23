@@ -428,6 +428,10 @@ class ConversationEventHandler {
     );
   }
 
+  void resetPermissionResolutionObservation() {
+    _sawToolPermissionResolved = false;
+  }
+
   void dispose() {
     unawaited(_eventSubscription.cancel());
   }
