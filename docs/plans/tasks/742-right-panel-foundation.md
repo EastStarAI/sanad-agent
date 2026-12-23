@@ -1,8 +1,8 @@
 ---
 title: "252k: the Background tasks tab of the right panel"
 status: "todo"
-current_gate: "G2"
-remaining_estimate: "50%"
+current_gate: "G3"
+remaining_estimate: "25%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252i"
@@ -68,10 +68,10 @@ on a running one, and details on tap.
 - [x] **Commit:** `feat(742): list background tasks with their details`.
 
 ### G2 - Entry points and capability
-- [ ] **Red:** the panel's own tab entry opens Background tasks when the Agent advertises the capability; the tool row of a background task opens it; the row keeps its x; a device without the capability shows no tab and no entry.
-- [ ] **Implement:** the two entry points, one of them in the tool row.
-- [ ] **Green:** the widget test.
-- [ ] **Commit:** `feat(742): open background tasks from the panel and the tool row`.
+- [x] **Red:** the panel's own tab entry opens Background tasks when the Agent advertises the capability; the tool row of a background task opens it; the row keeps its x; a device without the capability shows no tab and no entry.
+- [x] **Implement:** the two entry points, one of them in the tool row.
+- [x] **Green:** the widget test.
+- [x] **Commit:** `feat(742): open background tasks from the panel and the tool row`.
 
 ### G3 - Localization, RTL and the phone sheet
 - [ ] **Red:** en and ar labels resolve; the 360-wide Arabic RTL sheet shows the tab, the list and the details mirrored, with the task id and result text LTR.

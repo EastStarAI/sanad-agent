@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 
@@ -103,12 +104,39 @@ class BackgroundToolControls extends StatelessWidget {
     }
     final isRunning = event.status == EventStatus.running;
     final taskRunning = event.background?.isRunning ?? false;
-    if (!isRunning && !taskRunning) return const SizedBox.shrink();
+    // The row's way into the Background tasks tab. It exists only for a call
+    // that already carries a background record and only while the panel is
+    // reachable; the x below stays the row's own cancel control.
+    final openBackgroundTasks = event.background == null
+        ? null
+        : RightPanelOpenIntent.maybeOpenBackgroundTasks(context);
+    if (!isRunning && !taskRunning && openBackgroundTasks == null) {
+      return const SizedBox.shrink();
+    }
 
     final localizations = AppLocalizations.of(context)!;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (openBackgroundTasks != null)
+          Semantics(
+            button: true,
+            label: localizations.openBackgroundTasksTooltip,
+            child: IconButton(
+              key: Key('tool_open_background_tasks_$toolCallId'),
+              tooltip: localizations.openBackgroundTasksTooltip,
+              style: ConversationActionStyle.buttonStyle,
+              visualDensity: VisualDensity.compact,
+              constraints: ConversationActionStyle.constraints,
+              padding: EdgeInsets.zero,
+              onPressed: openBackgroundTasks,
+              icon: Icon(
+                Icons.list_alt_rounded,
+                size: ConversationActionStyle.iconSize,
+                color: ConversationActionStyle.iconColor(context),
+              ),
+            ),
+          ),
         if (isRunning && !taskRunning)
           TextButton(
             key: Key('tool_send_to_background_$toolCallId'),
