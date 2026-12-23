@@ -62,6 +62,8 @@ workspace, and every listed path stays confined inside it.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 27.1 | 2.8 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1.3m; unclassified 1.5m |
+| reviewer r1 [review-722b-remote-tree] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 11.2 | 6.7 | provider limit or slowness, seat wait, resources or environment, unclassified | cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.5m; seat wait 5.8m; resources or environment 0.3m; unclassified 0.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 48.3m wall; lines 80 vs -; weight 3 vs -; review rounds 1
