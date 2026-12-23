@@ -67,6 +67,7 @@ void main() {
   Future<void> pumpViewer(
     WidgetTester tester, {
     required String path,
+    String sessionId = 's1',
     String? workspaceId = 'ws-1',
     Locale locale = const Locale('en'),
     Size size = const Size(380, 600),
@@ -84,7 +85,7 @@ void main() {
           body: FileViewerTab(
             store: store,
             device: device,
-            sessionId: 's1',
+            sessionId: sessionId,
             workspaceId: workspaceId,
             path: path,
             onClose: onClose ?? () {},
@@ -634,6 +635,44 @@ void main() {
 
     final horizPosAfter = tester.state<ScrollableState>(horizScrollable).position;
     expect(horizPosAfter.pixels, 120);
+  });
+
+  testWidgets('the same path in a second conversation starts at its own horizontal offset', (tester) async {
+    final longCode = List.generate(40, (i) => 'final line$i = "${'x' * 300}";').join('\n');
+    final longText = List.generate(40, (i) => 'line$i ${'x' * 300}').join('\n');
+    transport.onRead = (path, offset, _) async => WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: path,
+      content: path.endsWith('.dart') ? longCode : longText,
+      size: path.endsWith('.dart') ? longCode.length : longText.length,
+      revision: 'r1',
+    );
+
+    for (final (path, horizontalKey) in [
+      ('lib/longline.dart', const Key('right_panel_file_code_horizontal')),
+      ('notes.txt', const Key('right_panel_file_plain_horizontal')),
+    ]) {
+      await pumpViewer(tester, path: path, sessionId: 's1');
+      await tester.pumpAndSettle();
+      final horizontal = find.descendant(
+        of: find.byKey(horizontalKey),
+        matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axis == Axis.horizontal),
+      );
+      tester.state<ScrollableState>(horizontal).position.jumpTo(120);
+      await tester.pumpAndSettle();
+
+      await pumpViewer(tester, path: path, sessionId: 's2');
+      await tester.pumpAndSettle();
+      final horizontalAfter = find.descendant(
+        of: find.byKey(horizontalKey),
+        matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axis == Axis.horizontal),
+      );
+      expect(
+        tester.state<ScrollableState>(horizontalAfter).position.pixels,
+        0,
+        reason: '$path starts at its own place in a second conversation',
+      );
+    }
   });
 
   testWidgets('phone sheet code tab keeps horizontal scroll offset across tab switches in Arabic RTL', (tester) async {
