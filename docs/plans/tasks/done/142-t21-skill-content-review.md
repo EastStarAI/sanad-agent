@@ -72,7 +72,7 @@ evidenced stale content; Jev reviewed, unchanged.
 - [x] D34 search: inspect the candidate ledger below at the pinned commits, verify licence status at
   the inspected revision, record search terms and Sanad paths compared.
 - [x] Confirm the task number is free on the base branch, branches, and tracked task files
-  (orchestrator §4).
+  (orchestrator §4; historical — now `SKILL.md` §4 and `references/delegation-and-briefs.md`).
 - [x] Confirm T10 baseline `94f4e071` is in the branch and its least-effort and inspected-revision
   changes are preserved (`docs/plans/tasks/done/142-t10-least-effort.md`).
 - [x] Confirm `agent/skill_roles.json` (T20) is present and untouched by this task.
@@ -133,7 +133,7 @@ implies coverage beyond the ledger, and `jev-dual-brain-automation` stays as is.
 
 ### G2 — Review and repository maintainer (25 min)
 - [x] `sanad-pull-request-review`: remove Plan97/three-role/97x vocabulary (lines 8, 41, 45); align
-  reviewer identity and fail-closed/gap reporting with `sanad-orchestrator` §4 "Delegated roles";
+  reviewer identity and fail-closed/gap reporting with `sanad-orchestrator` §4 "Delegated roles" (historical; now `SKILL.md` §4 and `references/delegation-and-briefs.md` "Delegated roles");
   name the reviewer and critic roles (D35); reserve bounded, explicitly authorized small repair for
   the reviewer, report larger findings to the writer/coordinator, and make the critic read-only;
   route measurable maintainability findings to the coordinator (no 97x backlog); keep the validator

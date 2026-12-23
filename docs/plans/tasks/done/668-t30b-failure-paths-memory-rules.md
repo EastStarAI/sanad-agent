@@ -41,12 +41,12 @@ branch family and touches lines 667 changes.
 - [x] Confirm the files in scope: `sanad-orchestrator` (+ `references/`), `sanad-delegate`, `delegate-task-supervisor`, `sanad-agentic-developer`, `sanad-planner`, `sanad-contribution-triage`, `sanad-repository-maintainer`.
 
 ### G1 — Repeated review rejection and red test queue (25 min)
-- [x] F-12: add the rework/escalation step and its owner to `sanad-orchestrator` §4 (after two rejected rounds: critic decides re-scope or owner decision; card goes `Decision`).
+- [x] F-12: add the rework/escalation step and its owner to `sanad-orchestrator` §4 (historical; now `SKILL.md` §4 and `references/review-acceptance-merge.md`) (after two rejected rounds: critic decides re-scope or owner decision; card goes `Decision`).
 - [x] F-13: add the red-queue owner and next step to `sanad-agentic-developer` §4.1 (return to the writer with the failing lane and log path; the Coordinator re-enqueues after the fix).
 - [x] Check the two rules do not assign the same step to two roles. (Review rejection → critic decides, owner decides; red queue → writer fixes, Coordinator re-enqueues.)
 
 ### G2 — Tracker outage and unanswered questions (20 min)
-- [x] F-14: add the D40 outage behavior to `sanad-orchestrator` §7 (last snapshot marked stale; the owner chooses continue or wait), or point to the one place that already states it.
+- [x] F-14: add the D40 outage behavior to `sanad-orchestrator` §7 (historical; now `references/setup-modes-machines.md`) (last snapshot marked stale; the owner chooses continue or wait), or point to the one place that already states it.
 - [x] F-15: add the no-answer rule to `delegate-task-supervisor` (repeat in the status report after N minutes; the task stays parked; the owner may cancel).
 
 ### G3 — Owner queue and multi-machine (25 min)
@@ -60,12 +60,12 @@ branch family and touches lines 667 changes.
 
 ### G5 — Memory-only workflow rules (20 min)
 - [x] F-21: worktree/branch removal only after the task's merge is confirmed and the plan-branch push is green.
-- [x] F-22: add the plan-branch rules (no per-task PRs, no plan ruleset or CI trigger, CI never gates task starts, one task per push, a red run goes back to the same executor) to §5.6.
+- [x] F-22: add the plan-branch rules (no per-task PRs, no plan ruleset or CI trigger, CI never gates task starts, one task per push, a red run goes back to the same executor) to §5.6 (historical; now `references/review-acceptance-merge.md` "Task versus plan").
 - [x] F-23: add the Arabic-title-first reference rule to §3.2 (title first, then the number, never a bare number). The memory note's stale §1.1 pointer lives outside this repository and is history after D50; it was not edited.
-- [x] F-24: add the owner-choices sentence to §7 (changeable operating choices live in Decisions in force; permanent generic rules in the skill) and cap the Decisions table cell at one line plus a pointer.
+- [x] F-24: add the owner-choices sentence to §7 (historical; now `references/setup-modes-machines.md`) (changeable operating choices live in Decisions in force; permanent generic rules in the skill) and cap the Decisions table cell at one line plus a pointer.
 
 ### G6 — Reading load, measurability, portability (25 min)
-- [x] F-26: define the minimum re-read set after compaction (`sanad-orchestrator` §1–§7 + the checklist + the task file) and record the recomputed Coordinator load. Do not split a skill (D55 assigns trimming to T35). Coordinator SKILL.md load: 160,827 chars after this task (158,291 at the task base); the minimum re-read set is about 45k (brief + `sanad-orchestrator` §1–§7 + checklist 8,689 + task file).
+- [x] F-26: define the minimum re-read set after compaction (`sanad-orchestrator` §1–§7 (historical; now the full short `sanad-orchestrator/SKILL.md`) + the checklist + the task file) and record the recomputed Coordinator load. Do not split a skill (D55 assigns trimming to T35). Coordinator SKILL.md load: 160,827 chars after this task (158,291 at the task base); the minimum re-read set is about 45k (brief + `sanad-orchestrator` §1–§7 + checklist 8,689 + task file).
 - [x] F-27: add the missing Timing rows for every role that takes a seat and state the others out of scope (O-10), and add one role → output → done table.
 - [x] F-18: replace hardcoded Sanad paths in generic skills with artifact names plus the Sanad path as an example.
 

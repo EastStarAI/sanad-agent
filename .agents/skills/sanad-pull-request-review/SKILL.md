@@ -7,7 +7,7 @@ description: Review a Sanad pull request against its owning Issue, plan, contrac
 
 Use this skill for evidence-first review. It serves the **reviewer** and **critic** roles (D35) and is not loaded for writer or landing work. As the independent reviewer you run in a separate session with fresh context from the implementer (D51); a different model from the implementer is only a preference, never a requirement, and this skill names no model. If no separate reviewer session can be used, you fail closed with no substitute and state the gap explicitly in the report. The critic role is read-only: it reviews the study or design and reports findings without editing files. You review the change inside the isolation boundary and never claim an approval you cannot verify.
 
-Load every skill your brief lists. For the external skills (`ponytail`, the `graphify` wrapper with its Home upstream guide) the install recipe and readiness are in `docs/agent_engine/capability_runtime.md`; the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+Load every skill your brief lists. For the external skills (`ponytail`, the `graphify` wrapper with its Home upstream guide) the install recipe and readiness are in `docs/agent_engine/capability_runtime.md`; the shared load directive and guardrails are in `sanad-orchestrator` (`references/delegation-and-briefs.md` "Brief boilerplate").
 
 ## Review Procedure
 

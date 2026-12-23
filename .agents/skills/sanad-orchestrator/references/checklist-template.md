@@ -3,11 +3,11 @@ cards-per-status: 15   # tracker mode only (D40)
 
 # Orchestrator checklist
 
-> Generic rules: `sanad-orchestrator` §7. Archive: `archive/`.
+> Generic rules: `sanad-orchestrator` (`references/setup-modes-machines.md`). Archive: `archive/`.
 
 ## Configuration tables
 
-_Change rules: `sanad-orchestrator` §4._
+_Change rules: `sanad-orchestrator` (`references/delegation-and-briefs.md` "Roles table")._
 
 ### Roles
 
@@ -147,6 +147,6 @@ force`, `Queue`, `Finished` — and the items folder index, with task detail in 
 
 `tracker` mode drops those work sections and the items folder (the card is canonical). Its work
 state is not stored in the checklist: the tracker view is transient, capped by `cards-per-status`
-(D40). Mode rules: `sanad-orchestrator` §7.
+(D40). Mode rules: `sanad-orchestrator` (`references/setup-modes-machines.md`).
 
-Owner commands around compaction: `sanad-orchestrator` §7.
+Owner commands around compaction: `sanad-orchestrator` (`references/setup-modes-machines.md`).

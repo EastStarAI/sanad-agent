@@ -40,7 +40,7 @@ Give the coordinator a second background command, `guard`, that ends with one cl
 
 ### G3 — Skills and bundled output
 - [x] Update `.agents/skills/delegate-task-supervisor/SKILL.md`, `references/watch-and-events.md`, and `references/scripts.md`.
-- [x] Add one pointer sentence in `.agents/skills/sanad-orchestrator/SKILL.md` (§8 delegation mechanics).
+- [x] Add one pointer sentence in `.agents/skills/sanad-orchestrator/SKILL.md` (§8 delegation mechanics; historical — now `SKILL.md` §1 and §5).
 - [x] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check`. (Valid: 8 skills, 78 files, `504b4b6f9de63b1e90cecb6249be8b0268676c3aaa2487b1a4fee48379b4d653`.)
 
 ### G4 — Verification and delivery
