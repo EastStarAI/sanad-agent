@@ -4,7 +4,8 @@ import 'dart:developer' as developer;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, ScrollDirection;
 import 'package:sanad_client/driver/driver_widget_filters.dart';
 import 'package:sanad_client/driver/ui_bounds.dart';
 import 'package:sanad_client/driver/ui_obstruction.dart';
@@ -166,6 +167,57 @@ TapHoldRequest parseTapHoldMs(
 /// skip an optional step from structured data instead of message text.
 String _absentTargetError(String message) =>
     json.encode({'error': message, 'target_absent': true});
+
+/// Scrolls only enclosing [Scrollable] viewports where [target] is not already
+/// visible along that viewport's axis, using `Duration.zero` so a visible
+/// control inside a `TabBarView`/`PageView` is never dragged sideways or left
+/// ignoring pointers mid-scroll.
+Future<bool> ensureTapTargetVisible(Element target) async {
+  final renderObject = target.renderObject;
+  if (renderObject is! RenderBox ||
+      !renderObject.hasSize ||
+      !renderObject.attached) {
+    return false;
+  }
+  const tolerance = 0.5;
+  final targetBounds = Offset.zero & renderObject.size;
+  var scrolled = false;
+  var scrollable = Scrollable.maybeOf(target);
+  RenderObject? searchFrom = renderObject;
+  while (scrollable != null) {
+    final RenderObject? viewport = RenderAbstractViewport.maybeOf(searchFrom);
+    if (viewport is! RenderBox || !viewport.hasSize) break;
+    final rect = MatrixUtils.transformRect(
+      renderObject.getTransformTo(viewport),
+      targetBounds,
+    );
+    final viewportBounds = Offset.zero & viewport.size;
+    final isHorizontal = scrollable.position.axis == Axis.horizontal;
+    final alreadyVisible = isHorizontal
+        ? (rect.width <= viewportBounds.width
+              ? rect.left >= -tolerance &&
+                    rect.right <= viewportBounds.width + tolerance
+              : viewportBounds.contains(rect.center))
+        : (rect.height <= viewportBounds.height
+              ? rect.top >= -tolerance &&
+                    rect.bottom <= viewportBounds.height + tolerance
+              : viewportBounds.contains(rect.center));
+    if (!alreadyVisible) {
+      final before = scrollable.position.pixels;
+      try {
+        await scrollable.position.ensureVisible(
+          renderObject,
+          alignment: 0.5,
+          duration: Duration.zero,
+        );
+        if (scrollable.position.pixels != before) scrolled = true;
+      } catch (_) {}
+    }
+    searchFrom = viewport.parent;
+    scrollable = Scrollable.maybeOf(scrollable.context);
+  }
+  return scrolled;
+}
 
 /// Collects tap targets for a selector in render order.
 ///
@@ -491,15 +543,10 @@ void registerTapExtension() {
         }
         targetElement = matchingElements[targetIndex];
 
-        // Auto-scroll the element into view if enclosed in a Scrollable
-        try {
-          await Scrollable.ensureVisible(
-            targetElement,
-            alignment: 0.5,
-            duration: const Duration(milliseconds: 150),
-          );
-          await Future<void>.delayed(const Duration(milliseconds: 60));
-        } catch (_) {}
+        // Auto-scroll only viewports where the target is not already visible.
+        if (await ensureTapTargetVisible(targetElement)) {
+          await Future<void>.delayed(const Duration(milliseconds: 16));
+        }
 
         final renderBox = targetElement.renderObject as RenderBox;
         final translation = renderBox.getTransformTo(null).getTranslation();
@@ -630,13 +677,7 @@ void registerRevealExtension() {
       }
 
       final targetElement = matchingElements[targetIndex];
-      try {
-        await Scrollable.ensureVisible(
-          targetElement,
-          alignment: 0.5,
-          duration: Duration.zero,
-        );
-      } catch (_) {}
+      await ensureTapTargetVisible(targetElement);
 
       final bounds = globalBoundsOf(targetElement.renderObject);
       return developer.ServiceExtensionResponse.result(
@@ -747,13 +788,7 @@ void registerHoverExtension() {
         }
 
         targetElement = matchingElements[targetIndex];
-        try {
-          await Scrollable.ensureVisible(
-            targetElement,
-            alignment: 0.5,
-            duration: Duration.zero,
-          );
-        } catch (_) {}
+        await ensureTapTargetVisible(targetElement);
 
         final renderBox = targetElement.renderObject as RenderBox;
         final translation = renderBox.getTransformTo(null).getTranslation();

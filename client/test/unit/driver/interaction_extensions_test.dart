@@ -476,6 +476,109 @@ void main() {
       expect(blockage['blocker_page'], '_FakeSettingsScreen');
       expect(blockage['blocker_probe_truncated'], isNull);
     });
+
+    testWidgets(
+      'a visible IconButton in ConnectorDirectory inside CapabilitiesPage TabBarView is not obscured',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: Row(
+                children: [
+                  SizedBox(width: 333),
+                  Expanded(child: _FakeCapabilitiesPage()),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final finder = find.byKey(const Key('connectors_add_custom_server'));
+        final target = tester.element(finder);
+        final beforeBounds = globalBoundsOf(target.renderObject);
+
+        // Ensure the reveal helper leaves an already-visible icon inside
+        // TabBarView in place instead of scrolling the page sideways and
+        // leaving Scrollable's IgnorePointer active.
+        final scrolled = await ensureTapTargetVisible(target);
+        await tester.pump();
+        expect(scrolled, isFalse);
+        expect(globalBoundsOf(target.renderObject), beforeBounds);
+        final blockage = describeObstruction(target, tester.getCenter(finder));
+        expect(blockage, isNull, reason: 'after ensureTapTargetVisible: $blockage');
+      },
+    );
+
+    testWidgets(
+      'ensureTapTargetVisible scrolls an offscreen list row without moving TabBarView',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final tabController = PageController();
+        final listController = ScrollController();
+        addTearDown(tabController.dispose);
+        addTearDown(listController.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: PageView(
+                controller: tabController,
+                children: [
+                  ListView.builder(
+                    controller: listController,
+                    itemCount: 40,
+                    itemBuilder: (_, index) => SizedBox(
+                      height: 80,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: IconButton(
+                          key: ValueKey('row_btn_$index'),
+                          onPressed: () {},
+                          icon: const Icon(Icons.add),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox.shrink(),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final offscreen = find.byKey(
+          const ValueKey('row_btn_35'),
+          skipOffstage: false,
+        );
+        // Jump near the item so it is built in the ListView cache yet still
+        // below the 900px viewport (row 35 sits at y=2800..2880).
+        listController.jumpTo(35 * 80.0 - 1000);
+        await tester.pump();
+        expect(offscreen, findsOneWidget);
+
+        final target = tester.element(offscreen);
+        final scrolled = await ensureTapTargetVisible(target);
+        await tester.pump();
+
+        expect(scrolled, isTrue);
+        expect(tabController.offset, 0.0);
+        expect(
+          describeObstruction(target, tester.getCenter(offscreen)),
+          isNull,
+        );
+      },
+    );
   });
 
   group('blocker probing', () {
@@ -819,6 +922,78 @@ class _FakeSettingsScreen extends StatelessWidget {
         onPointerDown: (_) {},
         child: const SizedBox.expand(),
       ),
+    );
+  }
+}
+
+class _FakeCapabilitiesPage extends StatelessWidget {
+  const _FakeCapabilitiesPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 3,
+      child: Column(
+        children: [
+          const SizedBox(height: 96),
+          const TabBar(
+            tabs: [
+              Tab(text: 'Connectors'),
+              Tab(text: 'Skills'),
+              Tab(text: 'Tools'),
+            ],
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: TabBarView(
+                children: const [
+                  _FakeConnectorDirectory(key: Key('connectors_tab_directory')),
+                  SizedBox.shrink(),
+                  SizedBox.shrink(),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FakeConnectorDirectory extends StatelessWidget {
+  const _FakeConnectorDirectory({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+          child: Row(
+            children: [
+              const Expanded(child: TextField()),
+              const SizedBox(width: 8),
+              IconButton(onPressed: () {}, icon: const Icon(Icons.filter_list)),
+              const SizedBox(width: 4),
+              IconButton(
+                key: const Key('connectors_add_custom_server'),
+                tooltip: 'Add custom server',
+                onPressed: () {},
+                icon: const Icon(Icons.add_circle_outline),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                key: const Key('connectors_manage_custom_servers'),
+                onPressed: () {},
+                icon: const Icon(Icons.tune_outlined),
+              ),
+            ],
+          ),
+        ),
+        const Expanded(child: SizedBox.shrink()),
+      ],
     );
   }
 }
