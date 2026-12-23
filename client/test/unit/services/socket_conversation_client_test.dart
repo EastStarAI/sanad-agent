@@ -1263,4 +1263,60 @@ void main() {
     expect((await client.getSessions(query: queryA)).sessions.single.id, 'fresh-a');
     expect(commandsNamed('get_sessions'), isEmpty);
   });
+
+  test('older Agent tool_result refreshes pending state once without clearing cards itself', () async {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'request_id': 'req-a',
+      'payload': {
+        'session_id': 'session-1',
+        'request_id': 'req-a',
+        'tool_name': 'read_file',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentPendingSuspendedRequest?.requestId, 'req-a');
+    socket.clearCaptured();
+
+    // A burst of sibling tool_results must coalesce into one authoritative refresh
+    // and never clear the pending card locally.
+    for (final callId in ['call-1', 'call-2']) {
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'tool_result',
+        'session_id': 'session-1',
+        'payload': {
+          'session_id': 'session-1',
+          'tool': 'read_file',
+          'tool_call_id': callId,
+          'output': 'ok',
+          'status': 'done',
+        },
+      });
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentPendingSuspendedRequest?.requestId, 'req-a');
+    final refreshes = commandsNamed('get_session_history');
+    expect(refreshes, hasLength(1));
+
+    // When the older Agent reports no open request, the stale card clears.
+    final refreshId = requestIdOf(refreshes.single);
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': refreshId,
+      'payload': {
+        'request_id': refreshId,
+        'session_id': 'session-1',
+        'messages': const [],
+        'has_more': false,
+        'has_newer': false,
+        'pending_permission_request': null,
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentPendingSuspendedRequest, isNull);
+  });
 }
