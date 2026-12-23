@@ -43,6 +43,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
@@ -189,6 +190,7 @@ void main() {
   late StreamSubscription<GatewayResponse> responseSub;
   late List<GatewayResponse> responses;
   late _SettlingTool settlingTool;
+  late List<CanonicalEvent> published;
   BackgroundResultDeliveryService? delivery;
 
   BackgroundToolTask task(String taskId) => BackgroundToolTask(
@@ -285,6 +287,7 @@ void main() {
     orchestrator = SessionRunOrchestrator();
     getIt.registerSingleton<SessionRunOrchestrator>(orchestrator);
     responses = [];
+    published = [];
     responseSub = orchestrator.responses.listen(responses.add);
 
     final now = DateTime.utc(2026, 12, 23);
@@ -344,6 +347,7 @@ void main() {
         ? orchestrator.startBackgroundWake
         : (_, _) async => fail('an active turn must not start a wake'),
     retryAfterCompaction: (_, _) {},
+    publishFamilyEvent: published.add,
   );
 
   AgentTurnRequest request(String requestId, String message) =>
@@ -481,6 +485,18 @@ void main() {
       expect(
         adapter.answers,
         contains('background result handled'),
+      );
+      await waitFor(
+        () => published.isNotEmpty,
+        reason: 'the committed entry is published live',
+      );
+      expect(
+        published.map((event) => event.type).toSet(),
+        {CanonicalEventTypes.backgroundResult},
+      );
+      expect(
+        published.first.payload['message_id'],
+        'background:task-1',
       );
     },
   );

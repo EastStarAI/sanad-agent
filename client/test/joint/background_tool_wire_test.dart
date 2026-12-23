@@ -104,6 +104,33 @@ void main() {
     expect(plain!.background, isNull);
   });
 
+  test('the real Client mapper decodes the live second entry', () {
+    final events = agentWireEvents();
+    if (events == null) {
+      markTestSkipped(skipReason);
+      return;
+    }
+    final mapper = UnifiedDeviceMapper();
+
+    final done = mapper.mapLiveEvent(
+      Map<String, dynamic>.from(events['background_result'] as Map),
+    );
+    expect(done, isNotNull);
+    expect(done!.id, 'background:task-joint');
+    expect(done.kind, EventKind.informational);
+    expect(done.isBackgroundResult, isTrue);
+    expect(done.backgroundTaskId, 'task-joint');
+    expect(done.backgroundTaskStatus, 'done');
+    expect(done.status, EventStatus.done);
+
+    final timedOut = mapper.mapLiveEvent(
+      Map<String, dynamic>.from(events['background_result_timed_out'] as Map),
+    );
+    expect(timedOut, isNotNull);
+    expect(timedOut!.backgroundTaskStatus, 'timedOut');
+    expect(timedOut.status, EventStatus.error);
+  });
+
   test('an old Client parser resolves the same fields with the block', () {
     final events = agentWireEvents();
     if (events == null) {

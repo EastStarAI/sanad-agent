@@ -21,6 +21,11 @@ typedef ToolCallOriginLookup =
       String? turnId,
     });
 
+/// Resolves the additive `background` blocks of a session's moved tool calls,
+/// keyed by `tool_call_id`, so reloaded history keeps the first row's badge.
+typedef BackgroundBlocksLookup =
+    Map<String, Map<String, dynamic>> Function(String sessionId);
+
 /// Canonical history rows for one page plus the placements its synthetic rows
 /// need.
 class SessionHistoryProjection {
@@ -43,8 +48,12 @@ class SessionHistoryProjection {
 /// context-usage projection.
 class SessionHistoryProjector {
   final ToolCallOriginLookup toolCallOriginLookup;
+  final BackgroundBlocksLookup? backgroundBlocksLookup;
 
-  const SessionHistoryProjector({required this.toolCallOriginLookup});
+  const SessionHistoryProjector({
+    required this.toolCallOriginLookup,
+    this.backgroundBlocksLookup,
+  });
 
   SessionHistoryProjection project({
     required String sessionId,
@@ -63,14 +72,19 @@ class SessionHistoryProjector {
     final historyMessages = <Map<String, dynamic>>[];
     final historyStartByMessageRowId = <int, int>{};
     final toolResultByCallId = <String, Message>{};
+    var hasToolMessage = false;
     for (final pm in persistedMessages) {
       final m = pm.message;
-      if (m.role == MessageRole.tool &&
-          m.toolCallId != null &&
-          m.toolCallId!.isNotEmpty) {
-        toolResultByCallId[m.toolCallId!] = m;
+      if (m.role == MessageRole.tool) {
+        hasToolMessage = true;
+        if (m.toolCallId != null && m.toolCallId!.isNotEmpty) {
+          toolResultByCallId[m.toolCallId!] = m;
+        }
       }
     }
+    final backgroundBlocks = hasToolMessage
+        ? (backgroundBlocksLookup?.call(sessionId) ?? const {})
+        : const <String, Map<String, dynamic>>{};
     final executingToolIds = List<String>.from(
       activeContinuation['currently_executing_tools'] as List? ?? const [],
     );
@@ -96,7 +110,12 @@ class SessionHistoryProjector {
         historyMessages.add({
           'id': msgId,
           'sender': 'user',
-          'type': 'user_message',
+          // A machine-origin entry is never the user's own row: it has its own
+          // canonical type, which a reader that does not know it ignores,
+          // instead of rendering the result as a user bubble.
+          'type': MessageHistoryIdentity.isMachineOrigin(message)
+              ? CanonicalEventTypes.backgroundResult
+              : 'user_message',
           'content': message.content ?? '',
           if (message.attachments.isNotEmpty)
             'attachments': UserAttachmentPolicy.publicProjection(
@@ -264,6 +283,11 @@ class SessionHistoryProjector {
         )?.toString();
         final runtimeMs = message.metadata?['runtime_ms'];
         final resultCreatedAt = terminalAt ?? msgTime;
+        final background = message.metadata?['background'] is Map
+            ? message.metadata!['background']
+            : (resolvedToolContext.toolCallId != null
+                  ? backgroundBlocks[resolvedToolContext.toolCallId!]
+                  : null);
 
         historyMessages.add({
           'id': msgId,
@@ -296,6 +320,7 @@ class SessionHistoryProjector {
           'runtime_ms': ?runtimeMs,
           if (message.metadata?['cleanup_outcome'] != null)
             'cleanup_outcome': message.metadata!['cleanup_outcome'],
+          'background': ?background,
           'created_at': resultCreatedAt,
           'session_id': sessionId,
         });

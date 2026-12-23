@@ -230,6 +230,7 @@ class SessionSendNowCoordinator {
         runId: interruption.runId,
         turnId: interruption.turnId,
         modelStepId: interruption.modelStepId,
+        keptRequestIds: interruption.keptRequestIds,
       );
     }
     _publishPromotedRows(sessionId, commit);
@@ -288,6 +289,7 @@ class SessionSendNowCoordinator {
         runId: interruption.runId,
         turnId: interruption.turnId,
         modelStepId: interruption.modelStepId,
+        keptRequestIds: interruption.keptRequestIds,
       );
     }
     if (finalization != null) {

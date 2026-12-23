@@ -148,12 +148,15 @@ class SuspendedCheckpointRepository {
     });
   }
 
-  /// Deletes every checkpoint of [sessionId].
+  /// Deletes the checkpoints of [sessionId] that no live background task owns.
   ///
   /// An explicit Stop terminalizes the session's interactive waits, so a
   /// leftover `awaiting_permission` row must not outlive it: the history
   /// projection would keep reporting `pending_permission_request` for a
-  /// session that is already stopped.
+  /// session that is already stopped. A card whose call moved to the
+  /// background is not a wait Stop ends - the background record still owns it
+  /// and its live wait survives - so this SQL is the single owner of that rule
+  /// and keeps the checkpoint of every unfinished background task.
   void deleteSuspendedCheckpointsForSession(String sessionId) {
     SqliteTransaction.joinOrRun(_db, () {
       // A checkpoint owned by a live background task belongs to that task, not
