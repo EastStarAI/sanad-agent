@@ -3,14 +3,22 @@ import 'package:flutter/foundation.dart';
 import '../domain/right_panel_tab.dart';
 import 'right_panel_widths.dart';
 
-/// In-memory state of the right panel: the tab state of one device and
-/// conversation plus the docked width, which belongs to the session and
-/// survives conversation switches.
+typedef _ConversationPanelState = ({
+  List<RightPanelTab> tabs,
+  RightPanelTab? activeTab,
+  bool isOpen,
+});
+
+/// In-memory state of the right panel: per-conversation tab states keyed by
+/// device and conversation plus the docked width, which belongs to the session
+/// and survives conversation switches.
 ///
-/// One instance sits above both presentations (docked host and phone sheet) so
-/// swapping the presentation on resize keeps the open intent, the tabs and the
-/// selection. It owns no Agent data and starts no requests.
+/// One instance sits above both presentations (docked host and phone sheet)
+/// and above routes so rebuilds, route changes, and resizing keep open intent,
+/// tabs, and selection until app restart. It owns no Agent data and starts no
+/// requests.
 class RightPanelController extends ChangeNotifier {
+  final Map<(String, String), _ConversationPanelState> _states = <(String, String), _ConversationPanelState>{};
   final List<RightPanelTab> _tabs = <RightPanelTab>[];
   String _deviceId = '';
   String _sessionId = '';
@@ -40,20 +48,74 @@ class RightPanelController extends ChangeNotifier {
 
   /// Binds the panel to the conversation it belongs to.
   ///
-  /// Called from build. A changed device or conversation silently resets the
-  /// panel to closed because its state is per conversation: the subtree builds
-  /// from the cleared controller in the same frame, so no notification is
+  /// Called from build. Saves the outgoing conversation's state in memory and
+  /// restores the incoming conversation's state silently: the subtree builds
+  /// from the restored controller in the same frame, so no notification is
   /// needed (and notifying during build would be illegal).
   bool bind({required String? deviceId, required String? sessionId}) {
     final device = deviceId ?? '';
     final session = sessionId ?? '';
     if (device == _deviceId && session == _sessionId) return false;
+    // An empty state is the default, so storing it would only keep a deleted
+    // conversation's key alive after its cleanup.
+    if ((_deviceId.isNotEmpty || _sessionId.isNotEmpty) && (_tabs.isNotEmpty || _isOpen)) {
+      _states[(_deviceId, _sessionId)] = (
+        tabs: List<RightPanelTab>.of(_tabs),
+        activeTab: _activeTab,
+        isOpen: _isOpen,
+      );
+    }
     _deviceId = device;
     _sessionId = session;
+    final saved = _states[(device, session)];
+    _tabs
+      ..clear()
+      ..addAll(saved?.tabs ?? const <RightPanelTab>[]);
+    _activeTab = saved?.activeTab;
+    _isOpen = saved?.isOpen ?? false;
+    return true;
+  }
+
+  /// Drops one deleted conversation's state and closes it when it is current.
+  void forgetConversation(String deviceId, String sessionId) {
+    final removed = _states.remove((deviceId, sessionId)) != null;
+    final isCurrent = deviceId == _deviceId && sessionId == _sessionId;
+    if (isCurrent) _clearCurrent();
+    if (removed || isCurrent) notifyListeners();
+  }
+
+  /// Keeps only the conversations of devices still in the inventory.
+  ///
+  /// Called by the device owner on every inventory change, so a removed
+  /// device leaves nothing behind in this app run.
+  void retainDevices(Iterable<String> deviceIds) {
+    final live = deviceIds.toSet();
+    final previousLength = _states.length;
+    _states.removeWhere((key, _) => !live.contains(key.$1));
+    final currentGone = _deviceId.isNotEmpty && !live.contains(_deviceId);
+    if (currentGone) _clearCurrent();
+    if (_states.length != previousLength || currentGone) notifyListeners();
+  }
+
+  /// Drops everything after sign-out or an account switch; the next account
+  /// starts closed at the default width.
+  void clear() {
+    final changed =
+        _states.isNotEmpty ||
+        _tabs.isNotEmpty ||
+        _isOpen ||
+        _activeTab != null ||
+        _width != RightPanelWidths.preferred;
+    _states.clear();
+    _clearCurrent();
+    _width = RightPanelWidths.preferred;
+    if (changed) notifyListeners();
+  }
+
+  void _clearCurrent() {
     _tabs.clear();
     _activeTab = null;
     _isOpen = false;
-    return true;
   }
 
   /// Opens [tab] and activates it; an already open tab is only activated.

@@ -74,6 +74,42 @@ void main() {
       expect(controller.activeTab, isNull);
     });
 
+    test('switching conversations and transient null bind keep each conversation tabs until restart', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      final tabA = RightPanelTab.file('a.dart');
+      final tabB = RightPanelTab.file('b.dart');
+
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      controller.open(tabA);
+
+      controller.bind(deviceId: 'd1', sessionId: 's2');
+      expect(controller.tabs, isEmpty);
+      controller.open(tabB);
+
+      // Transient empty bind (e.g. during a route reload) must not wipe either conversation.
+      controller.bind(deviceId: null, sessionId: null);
+      expect(controller.tabs, isEmpty);
+      expect(controller.isOpen, isFalse);
+
+      expect(controller.bind(deviceId: 'd1', sessionId: 's1'), isTrue);
+      expect(controller.tabs, [tabA]);
+      expect(controller.activeTab, tabA);
+      expect(controller.isOpen, isTrue);
+
+      expect(controller.bind(deviceId: 'd1', sessionId: 's2'), isTrue);
+      expect(controller.tabs, [tabB]);
+      expect(controller.activeTab, tabB);
+      expect(controller.isOpen, isTrue);
+
+      // Only a fresh controller (app restart) starts empty and closed.
+      final restarted = RightPanelController();
+      addTearDown(restarted.dispose);
+      restarted.bind(deviceId: 'd1', sessionId: 's1');
+      expect(restarted.tabs, isEmpty);
+      expect(restarted.isOpen, isFalse);
+    });
+
     test('the docked width survives a conversation switch and resets on restart', () {
       final controller = RightPanelController();
       addTearDown(controller.dispose);
@@ -120,6 +156,82 @@ void main() {
       controller.close(file);
       expect(controller.tabs, [details], reason: 'closing the file must not close the details tab');
       expect(controller.activeTab, details);
+    });
+
+    test('a deleted conversation is forgotten and never restored', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      final tabA = RightPanelTab.file('a.dart');
+      final tabB = RightPanelTab.file('b.dart');
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      controller.open(tabA);
+      controller.bind(deviceId: 'd1', sessionId: 's2');
+      controller.open(tabB);
+
+      controller.forgetConversation('d1', 's1');
+      expect(controller.bind(deviceId: 'd1', sessionId: 's1'), isTrue);
+      expect(controller.tabs, isEmpty);
+      expect(controller.isOpen, isFalse);
+
+      controller.bind(deviceId: 'd1', sessionId: 's2');
+      expect(controller.tabs, [tabB], reason: 'only the deleted conversation is dropped');
+    });
+
+    test('forgetting the current conversation closes its panel at once', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      controller.open(RightPanelTab.file('a.dart'));
+
+      controller.forgetConversation('d1', 's1');
+      expect(controller.tabs, isEmpty);
+      expect(controller.isOpen, isFalse);
+      expect(controller.bind(deviceId: 'd1', sessionId: 's1'), isFalse, reason: 'the key is not re-created');
+    });
+
+    test('retaining the inventory forgets removed devices only', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      final tabB = RightPanelTab.file('b.dart');
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      controller.open(RightPanelTab.file('a.dart'));
+      controller.bind(deviceId: 'd2', sessionId: 's2');
+      controller.open(tabB);
+
+      controller.retainDevices(['d2']);
+      expect(controller.tabs, [tabB], reason: 'the live device is untouched');
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      expect(controller.tabs, isEmpty, reason: 'the removed device state is gone');
+
+      // Store d2 again, then leave it while the inventory becomes empty: the
+      // stored state must be removed, not merely the current one cleared.
+      controller.bind(deviceId: 'd2', sessionId: 's2');
+      expect(controller.tabs, [tabB]);
+      controller.bind(deviceId: 'd3', sessionId: 's3');
+      controller.open(RightPanelTab.file('c.dart'));
+      controller.retainDevices(const <String>[]);
+      expect(controller.tabs, isEmpty);
+      expect(controller.isOpen, isFalse, reason: 'the current device is gone');
+      controller.bind(deviceId: 'd2', sessionId: 's2');
+      expect(controller.tabs, isEmpty, reason: 'the authoritative empty inventory removed the stored state');
+    });
+
+    test('signing out drops every conversation and the docked width', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      controller.setWidth(340);
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      controller.open(RightPanelTab.file('a.dart'));
+      controller.bind(deviceId: 'd2', sessionId: 's2');
+      controller.open(RightPanelTab.file('b.dart'));
+
+      controller.clear();
+      expect(controller.width, RightPanelWidths.preferred);
+      expect(controller.tabs, isEmpty);
+      expect(controller.isOpen, isFalse);
+
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      expect(controller.tabs, isEmpty, reason: 'the next account starts closed');
     });
 
     test('a dismiss intent closes a file tab only while another remains', () {

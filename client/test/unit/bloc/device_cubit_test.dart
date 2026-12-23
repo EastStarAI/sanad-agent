@@ -545,6 +545,18 @@ void main() {
     final failed = DeviceNoActive(errorMessage: 'failed');
     expect(failed.phase, DevicesPhase.error);
     expect(failed.agents, isEmpty);
+
+    // Only an authoritative inventory may drive removals: a pending or failed
+    // fetch is never evidence that a device is gone, while a ready empty list is.
+    expect(emptyLoading.authoritativeAgents, isNull);
+    expect(failed.authoritativeAgents, isNull, reason: 'an error with an empty cache is not authoritative');
+    expect(stale.authoritativeAgents, isNull);
+    expect(authoritativeEmpty.authoritativeAgents, isEmpty);
+    expect(DeviceNoActive(agents: [cloudDevice]).authoritativeAgents, [cloudDevice]);
+    expect(
+      DeviceActive(activeAgent: cloudDevice, agents: [cloudDevice]).authoritativeAgents,
+      [cloudDevice],
+    );
     await Future<void>.delayed(Duration.zero);
   });
 

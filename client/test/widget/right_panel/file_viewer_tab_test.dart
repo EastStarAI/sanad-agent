@@ -13,6 +13,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_contr
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/file_content_view.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_tab_strip.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -66,6 +67,7 @@ void main() {
   Future<void> pumpViewer(
     WidgetTester tester, {
     required String path,
+    String sessionId = 's1',
     String? workspaceId = 'ws-1',
     Locale locale = const Locale('en'),
     Size size = const Size(380, 600),
@@ -83,7 +85,7 @@ void main() {
           body: FileViewerTab(
             store: store,
             device: device,
-            sessionId: 's1',
+            sessionId: sessionId,
             workspaceId: workspaceId,
             path: path,
             onClose: onClose ?? () {},
@@ -569,5 +571,171 @@ void main() {
     expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
     final verticalAfter = resolveScrollableForTarget(listElement)!.position.maxScrollExtent;
     expect(verticalAfter, greaterThan(verticalBefore));
+  });
+
+  testWidgets('docked code tab keeps horizontal scroll offset across tab switches', (tester) async {
+    final longCode = List.generate(40, (i) => 'final line$i = "${'x' * 300}";').join('\n');
+    transport.onRead = (path, offset, _) async => WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: path,
+      content: path.endsWith('.dart') ? longCode : 'plain text',
+      size: path.endsWith('.dart') ? longCode.length : 10,
+      revision: 'r1',
+    );
+
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.file,
+        builder: (context, tab) => FileViewerTab(
+          store: store,
+          device: device,
+          sessionId: 's1',
+          workspaceId: 'ws-1',
+          path: tab.id,
+          onClose: () => panel.close(tab),
+        ),
+        label: (context, tab) => fileTabLabel(tab.id),
+      );
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1200, 800);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: RightPanelHost(
+            controller: panel,
+            registry: registry,
+            width: 380,
+          ),
+        ),
+      ),
+    );
+    panel.open(RightPanelTab.file('lib/longline.dart'));
+    await tester.pumpAndSettle();
+
+    final horizFinder = find.byKey(const Key('right_panel_file_code_horizontal'));
+    final horizScrollable = find.descendant(
+      of: horizFinder,
+      matching: find.byWidgetPredicate((w) => w is Scrollable && w.axis == Axis.horizontal),
+    );
+    final horizPosBefore = tester.state<ScrollableState>(horizScrollable).position;
+    horizPosBefore.jumpTo(120);
+    await tester.pumpAndSettle();
+    expect(horizPosBefore.pixels, 120);
+
+    panel.open(RightPanelTab.file('notes.txt'));
+    await tester.pumpAndSettle();
+    panel.activate(RightPanelTab.file('lib/longline.dart'));
+    await tester.pumpAndSettle();
+
+    final horizPosAfter = tester.state<ScrollableState>(horizScrollable).position;
+    expect(horizPosAfter.pixels, 120);
+  });
+
+  testWidgets('the same path in a second conversation starts at its own horizontal offset', (tester) async {
+    final longCode = List.generate(40, (i) => 'final line$i = "${'x' * 300}";').join('\n');
+    final longText = List.generate(40, (i) => 'line$i ${'x' * 300}').join('\n');
+    transport.onRead = (path, offset, _) async => WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: path,
+      content: path.endsWith('.dart') ? longCode : longText,
+      size: path.endsWith('.dart') ? longCode.length : longText.length,
+      revision: 'r1',
+    );
+
+    for (final (path, horizontalKey) in [
+      ('lib/longline.dart', const Key('right_panel_file_code_horizontal')),
+      ('notes.txt', const Key('right_panel_file_plain_horizontal')),
+    ]) {
+      await pumpViewer(tester, path: path, sessionId: 's1');
+      await tester.pumpAndSettle();
+      final horizontal = find.descendant(
+        of: find.byKey(horizontalKey),
+        matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axis == Axis.horizontal),
+      );
+      tester.state<ScrollableState>(horizontal).position.jumpTo(120);
+      await tester.pumpAndSettle();
+
+      await pumpViewer(tester, path: path, sessionId: 's2');
+      await tester.pumpAndSettle();
+      final horizontalAfter = find.descendant(
+        of: find.byKey(horizontalKey),
+        matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axis == Axis.horizontal),
+      );
+      expect(
+        tester.state<ScrollableState>(horizontalAfter).position.pixels,
+        0,
+        reason: '$path starts at its own place in a second conversation',
+      );
+    }
+  });
+
+  testWidgets('phone sheet code tab keeps horizontal scroll offset across tab switches in Arabic RTL', (tester) async {
+    final longCode = List.generate(40, (i) => 'final line$i = "${'x' * 300}";').join('\n');
+    transport.onRead = (path, offset, _) async => WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: path,
+      content: path.endsWith('.dart') ? longCode : 'plain text',
+      size: path.endsWith('.dart') ? longCode.length : 10,
+      revision: 'r1',
+    );
+
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.file,
+        builder: (context, tab) => FileViewerTab(
+          store: store,
+          device: device,
+          sessionId: 's1',
+          workspaceId: 'ws-1',
+          path: tab.id,
+          onClose: () => panel.close(tab),
+        ),
+        label: (context, tab) => fileTabLabel(tab.id),
+      );
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: RightPanelSheetHost(
+          controller: panel,
+          registry: registry,
+          enabled: true,
+          child: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    panel.open(RightPanelTab.file('lib/longline.dart'));
+    await tester.pumpAndSettle();
+
+    final horizFinder = find.byKey(const Key('right_panel_file_code_horizontal'));
+    final horizScrollable = find.descendant(
+      of: horizFinder,
+      matching: find.byWidgetPredicate((w) => w is Scrollable && w.axis == Axis.horizontal),
+    );
+    final horizPosBefore = tester.state<ScrollableState>(horizScrollable).position;
+    horizPosBefore.jumpTo(120);
+    await tester.pumpAndSettle();
+    expect(horizPosBefore.pixels, 120);
+
+    panel.open(RightPanelTab.file('notes.txt'));
+    await tester.pumpAndSettle();
+    panel.activate(RightPanelTab.file('lib/longline.dart'));
+    await tester.pumpAndSettle();
+
+    final horizPosAfter = tester.state<ScrollableState>(horizScrollable).position;
+    expect(horizPosAfter.pixels, 120);
   });
 }

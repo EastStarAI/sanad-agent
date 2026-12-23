@@ -23,6 +23,18 @@ enum DevicesPhase { loading, readyEmpty, ready, error, stale }
 abstract class DeviceState extends Equatable {
   const DeviceState();
 
+  /// The inventory this state authoritatively reports, or null while the
+  /// answer is still pending or failed.
+  ///
+  /// A loading or errored list is never evidence that a device is gone, so a
+  /// consumer that drops state for missing devices must skip null; a ready
+  /// empty list is authoritative and does mean every device is gone.
+  List<DeviceConfig>? get authoritativeAgents => switch (this) {
+    DeviceActive(:final agents) => agents,
+    DeviceNoActive(:final agents, isLoadingFromBackend: false, errorMessage: null) => agents,
+    _ => null,
+  };
+
   @override
   List<Object?> get props => [];
 }
