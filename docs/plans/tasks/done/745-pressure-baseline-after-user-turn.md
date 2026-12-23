@@ -84,19 +84,21 @@ append extends the measurement, but every turn can change the volatile tail.
 
 ### G3 - Smallest repair
 
-- [ ] The baseline material is normalized (volatile system tail removed) at
+- [x] The baseline material is normalized (volatile system tail removed) at
       stage, preflight and restore, so a same-route confirmed value survives a
-      volatile change and only the appended suffix is estimated.
-- [ ] A drift case still falls back: the existing table keeps route, context
+      volatile change and only the appended suffix is estimated. After the
+      repair the G2 test reports `mixed` with confirmed 31497 and an estimate
+      below 89500.
+- [x] A drift case still falls back: the existing table keeps route, context
       prompt, tool schema, request option, foreign identity and historical
       message drift red, and the new case proves the volatile change is the only
       tolerated difference.
 
 ### G4 - Docs, verification and close
 
-- [ ] Owning docs page updated (`docs/technical/context_compaction.md`).
-- [ ] Analyzer and the affected test files run in one command.
-- [ ] Task file moved to `docs/plans/tasks/done/`.
+- [x] Owning docs page updated (`docs/technical/context_compaction.md`).
+- [x] Analyzer and the affected test files run in one command.
+- [x] Task file moved to `docs/plans/tasks/done/`.
 
 ## Timing
 
