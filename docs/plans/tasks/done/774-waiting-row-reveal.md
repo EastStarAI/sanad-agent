@@ -122,6 +122,10 @@ Evidence: `live-276-background-cards/REPORT.md` row B5, `b5-reveal.png`, and
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 17.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-774-waiting-row-reveal] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 5.5 | 0.0 | - | route terminal-only |
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 14.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-774-waiting-row-reveal-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.6 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 41.8m wall; lines 90 vs 652; weight 2 vs -; review rounds 2
