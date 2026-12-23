@@ -111,6 +111,18 @@ class PendingSuspendedRequestRegistry {
     return clearSeq > sinceSeq && clearSeq > arriveSeq;
   }
 
+  /// Clears every stored request of [sessionId] except [requestIds], recording
+  /// a live clear per dropped id so an older in-flight snapshot cannot revive
+  /// it. Kept ids stay untouched; returns true when any entry was removed.
+  bool retainLive(String sessionId, Set<String> requestIds) {
+    var changed = false;
+    for (final request in sortedFor(sessionId)) {
+      if (requestIds.contains(request.requestId)) continue;
+      if (remove(sessionId, requestId: request.requestId)) changed = true;
+    }
+    return changed;
+  }
+
   /// Keeps only [requestIds] for [sessionId]; returns true when any entry was removed.
   bool retainIds(String sessionId, Set<String> requestIds) {
     final byId = _bySession[sessionId];
