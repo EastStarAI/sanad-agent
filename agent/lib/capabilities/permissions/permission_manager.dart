@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
@@ -196,6 +197,21 @@ class PermissionManager {
     );
 
     Map<String, dynamic> decision;
+    // A per-call cancel (the tool-row x, `background_task stop`) cancels the
+    // task scope; end the pending permission card instead of leaving it open.
+    RunCancellationResourceHandle? cancellationHandle;
+    final cancellationScope = context.cancellationScope;
+    if (cancellationScope != null) {
+      cancellationHandle = cancellationScope.register(
+        'permission:$requestId',
+        () async {
+          _platformRuntimeBridge.cancelPermissionRequest(
+            requestId: requestId,
+            sessionId: context.sessionId,
+          );
+        },
+      );
+    }
     _onApprovalWaitStarted?.call(context.sessionId, toolCallId);
     try {
       decision = await _platformRuntimeBridge.requestToolPermission(
@@ -203,6 +219,7 @@ class PermissionManager {
         payload: permissionPayload,
       );
     } finally {
+      cancellationHandle?.release();
       _onApprovalWaitEnded?.call(context.sessionId, toolCallId);
     }
 
