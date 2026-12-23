@@ -295,6 +295,79 @@ void main() {
     expect(entry.truncated, isFalse);
   });
 
+  testWidgets('a page from a changed file shows the changed state and keeps earlier pages', (tester) async {
+    var call = 0;
+    transport.onRead = (path, offset, expectedRevision) async {
+      call++;
+      if (call == 1) {
+        return const WorkspaceFileContent(
+          state: WorkspaceFileReadState.content,
+          path: 'notes.txt',
+          content: 'line1',
+          size: 40,
+          truncated: true,
+          nextOffset: 1,
+          revision: 'rev1',
+        );
+      }
+      return const WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: 'notes.txt',
+        content: 'line2-from-new-revision',
+        size: 40,
+        revision: 'rev2',
+      );
+    };
+    await pumpViewer(tester, path: 'notes.txt');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_file_changed')), findsOneWidget);
+    expect(store.entryFor('notes.txt').lines, ['line1']);
+  });
+
+  testWidgets('control and bidi characters are stripped from the displayed name and path', (tester) async {
+    const hostile = 'lib/\u202Egnp.exe\u0007.txt';
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: hostile,
+      content: 'x',
+      size: 1,
+      revision: 'r1',
+    );
+    await pumpViewer(tester, path: hostile);
+    await tester.pumpAndSettle();
+    expect(fileTabLabel(hostile), 'gnp.exe.txt');
+    expect(
+      tester.widget<Text>(find.byKey(const Key('right_panel_file_header_path'))).data,
+      'lib/gnp.exe.txt',
+    );
+    expect(find.text('gnp.exe.txt'), findsOneWidget);
+  });
+
+  test('a late page never lands after the scope changes', () async {
+    final first = Completer<WorkspaceFileContent>();
+    transport.onRead = (path, offset, expectedRevision) => first.future;
+    store.bind(device: device, sessionId: 's1', workspaceId: 'ws-1');
+    store.ensureLoaded('a.txt');
+    expect(store.entryFor('a.txt').status, FileViewerStatus.loading);
+
+    final otherDevice = DeviceConfig(id: 'd2', name: 'Other', isOnline: true);
+    store.bind(device: otherDevice, sessionId: 's2', workspaceId: 'ws-2');
+    first.complete(
+      const WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: 'a.txt',
+        content: 'OLD',
+        size: 3,
+        revision: 'r1',
+      ),
+    );
+    await pumpEventQueue();
+    expect(store.entryFor('a.txt').status, FileViewerStatus.loading);
+    expect(store.entryFor('a.txt').lines, isEmpty);
+  });
+
   testWidgets('opening the same path activates one tab and closing last removes strip', (tester) async {
     final panel = RightPanelController();
     addTearDown(panel.dispose);

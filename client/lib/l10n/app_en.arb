@@ -2737,6 +2737,7 @@
   "rightPanelFileTooLarge": "This file is too large to display.",
   "rightPanelFileUnsupported": "The connected Agent does not support reading files.",
   "rightPanelFileRefused": "Access to this file was refused.",
+  "rightPanelFileChanged": "This file changed while it was being read. Refresh to read it again.",
   "rightPanelFileError": "Could not load this file.",
   "rightPanelFileUnavailable": "No registered workspace is selected for this conversation.",
   "rightPanelFileLoadMore": "Load more",

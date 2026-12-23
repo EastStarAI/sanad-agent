@@ -17,10 +17,18 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
+/// Control and bidi-override characters that could disguise a name or path.
+final RegExp _unsafeDisplayChars = RegExp(
+  r'[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]',
+);
+
+/// Display-safe text: control and bidi characters are removed, never rendered.
+String sanitizeFileDisplay(String value) => value.replaceAll(_unsafeDisplayChars, '');
+
 /// Base name of a workspace-relative path using forward or back slashes.
 String fileTabLabel(String path) {
   final idx = math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  return idx < 0 ? path : path.substring(idx + 1);
+  return sanitizeFileDisplay(idx < 0 ? path : path.substring(idx + 1));
 }
 
 enum FileViewerStatus {
@@ -33,6 +41,7 @@ enum FileViewerStatus {
   missing,
   unsupported,
   refused,
+  changed,
   failed,
 }
 
@@ -123,8 +132,20 @@ class FileViewerStore extends ChangeNotifier {
   String? _sessionId;
   String? _workspaceId;
   int _generation = 0;
+  bool _disposed = false;
 
   bool get hasScope => _device != null && _sessionId != null && _workspaceId != null;
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _generation++;
+    super.dispose();
+  }
 
   bool bind({
     required DeviceConfig? device,
@@ -163,7 +184,7 @@ class FileViewerStore extends ChangeNotifier {
     final entry = entryFor(path);
     if (!hasScope) {
       entry.status = FileViewerStatus.unavailable;
-      if (notifyStart) notifyListeners();
+      if (notifyStart) _notify();
       return;
     }
     if (entry.contentLength > 0 ||
@@ -179,11 +200,11 @@ class FileViewerStore extends ChangeNotifier {
     final entry = entryFor(path);
     if (!hasScope) {
       entry.status = FileViewerStatus.unavailable;
-      notifyListeners();
+      _notify();
       return;
     }
     entry.resetForLoad();
-    notifyListeners();
+    _notify();
     unawaited(_loadPage(entry, offset: 0));
   }
 
@@ -194,7 +215,7 @@ class FileViewerStore extends ChangeNotifier {
       return;
     }
     entry.loadingMore = true;
-    notifyListeners();
+    _notify();
     unawaited(_loadPage(entry, offset: nextOffset, expectedRevision: entry.revision));
   }
 
@@ -212,7 +233,7 @@ class FileViewerStore extends ChangeNotifier {
     if (offset == 0) {
       entry.generation++;
       entry.status = FileViewerStatus.loading;
-      if (notifyStart) notifyListeners();
+      if (notifyStart) _notify();
     }
     final entryGen = entry.generation;
     try {
@@ -232,7 +253,7 @@ class FileViewerStore extends ChangeNotifier {
           result.state == WorkspaceFileReadState.content &&
           result.revision.isNotEmpty &&
           result.revision != expectedRevision) {
-        entry.status = FileViewerStatus.refused;
+        entry.status = FileViewerStatus.changed;
         entry.truncated = false;
         entry.nextOffset = null;
         return;
@@ -244,31 +265,26 @@ class FileViewerStore extends ChangeNotifier {
     } finally {
       if (storeGen == _generation && entryGen == entry.generation) {
         entry.loadingMore = false;
-        notifyListeners();
+        _notify();
       }
     }
   }
 
   void _applyResult(FileViewerEntry entry, WorkspaceFileContent result) {
-    switch (result.state) {
-      case WorkspaceFileReadState.content:
-        entry.appendPage(result);
-      case WorkspaceFileReadState.binary:
-        entry.size = result.size;
-        entry.status = FileViewerStatus.binary;
-      case WorkspaceFileReadState.outsideWorkspace:
-        entry.status = FileViewerStatus.outsideWorkspace;
-      case WorkspaceFileReadState.tooLarge:
-        entry.status = FileViewerStatus.tooLarge;
-      case WorkspaceFileReadState.missing:
-        entry.status = FileViewerStatus.missing;
-      case WorkspaceFileReadState.unsupported:
-        entry.status = FileViewerStatus.unsupported;
-      case WorkspaceFileReadState.refused:
-        entry.status = FileViewerStatus.refused;
-      case WorkspaceFileReadState.failed:
-        entry.status = FileViewerStatus.failed;
+    if (result.state == WorkspaceFileReadState.content) {
+      entry.appendPage(result);
+      return;
     }
+    entry.size = result.size;
+    entry.status = switch (result.state) {
+      WorkspaceFileReadState.binary => FileViewerStatus.binary,
+      WorkspaceFileReadState.outsideWorkspace => FileViewerStatus.outsideWorkspace,
+      WorkspaceFileReadState.tooLarge => FileViewerStatus.tooLarge,
+      WorkspaceFileReadState.missing => FileViewerStatus.missing,
+      WorkspaceFileReadState.unsupported => FileViewerStatus.unsupported,
+      WorkspaceFileReadState.refused => FileViewerStatus.refused,
+      WorkspaceFileReadState.content || WorkspaceFileReadState.failed => FileViewerStatus.failed,
+    };
   }
 }
 
@@ -371,7 +387,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
         }
         return Column(
           children: [
-            _buildHeader(context, entry, name, l10n, theme, minTarget, isSheet),
+            _buildHeader(entry, name, l10n, theme, minTarget, isSheet),
             if (entry.status == FileViewerStatus.content && entry.redacted)
               Padding(
                 key: const Key('right_panel_file_redacted'),
@@ -381,7 +397,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
                   style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
               ),
-            Expanded(child: _buildBody(context, entry, name, l10n, theme)),
+            Expanded(child: _buildBody(entry, name, l10n, theme)),
             if (entry.status == FileViewerStatus.content && entry.truncated)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -407,7 +423,6 @@ class _FileViewerTabState extends State<FileViewerTab> {
   }
 
   Widget _buildHeader(
-    BuildContext context,
     FileViewerEntry entry,
     String name,
     AppLocalizations l10n,
@@ -416,6 +431,8 @@ class _FileViewerTabState extends State<FileViewerTab> {
     bool isSheet,
   ) {
     final scheme = theme.colorScheme;
+    final buttonConstraints = BoxConstraints(minWidth: minTarget, minHeight: minTarget);
+    final density = isSheet ? VisualDensity.standard : VisualDensity.compact;
     return Container(
       padding: const EdgeInsetsDirectional.only(start: 12, end: 4, top: 4, bottom: 4),
       decoration: BoxDecoration(
@@ -437,7 +454,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
                   style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 Text(
-                  widget.path,
+                  sanitizeFileDisplay(widget.path),
                   key: const Key('right_panel_file_header_path'),
                   textDirection: TextDirection.ltr,
                   maxLines: 1,
@@ -452,16 +469,16 @@ class _FileViewerTabState extends State<FileViewerTab> {
             tooltip: l10n.rightPanelFileRefreshTooltip,
             onPressed: entry.status == FileViewerStatus.loading ? null : () => widget.store.refresh(widget.path),
             icon: const Icon(Symbols.refresh, size: 18),
-            constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
-            visualDensity: isSheet ? VisualDensity.standard : VisualDensity.compact,
+            constraints: buttonConstraints,
+            visualDensity: density,
           ),
           IconButton(
             key: const Key('right_panel_file_close_btn'),
             tooltip: l10n.rightPanelCloseTabTooltip,
             onPressed: widget.onClose,
             icon: const Icon(Symbols.close, size: 18),
-            constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
-            visualDensity: isSheet ? VisualDensity.standard : VisualDensity.compact,
+            constraints: buttonConstraints,
+            visualDensity: density,
           ),
         ],
       ),
@@ -469,7 +486,6 @@ class _FileViewerTabState extends State<FileViewerTab> {
   }
 
   Widget _buildBody(
-    BuildContext context,
     FileViewerEntry entry,
     String name,
     AppLocalizations l10n,
@@ -554,6 +570,11 @@ class _FileViewerTabState extends State<FileViewerTab> {
       FileViewerStatus.refused => (
         const Key('right_panel_file_refused'),
         l10n.rightPanelFileRefused,
+        false,
+      ),
+      FileViewerStatus.changed => (
+        const Key('right_panel_file_changed'),
+        l10n.rightPanelFileChanged,
         false,
       ),
       _ => (

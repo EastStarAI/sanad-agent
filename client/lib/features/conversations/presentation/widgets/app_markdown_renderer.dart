@@ -96,6 +96,7 @@ class AppMarkdownRenderer extends StatelessWidget {
           data: data,
           styleSheet: markdownStyle,
           onTapLink: safeMode ? null : onTapLink,
+          imageBuilder: safeMode ? _safeImageBuilder : null,
           builders: effectiveBuilders,
           probe: scopeProbe,
         );
@@ -112,6 +113,7 @@ class _ProbedMarkdownBody extends MarkdownBody {
     required super.data,
     super.styleSheet,
     super.onTapLink,
+    super.imageBuilder,
     super.builders,
     required this.probe,
   });

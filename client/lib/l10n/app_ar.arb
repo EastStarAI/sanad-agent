@@ -1530,6 +1530,7 @@
   "rightPanelFileTooLarge": "هذا الملف أكبر من الحد المسموح لعرضه.",
   "rightPanelFileUnsupported": "الوكيل المتصل لا يدعم قراءة الملفات.",
   "rightPanelFileRefused": "رُفض الوصول إلى هذا الملف.",
+  "rightPanelFileChanged": "تغيّر هذا الملف أثناء قراءته. حدّث للقراءة مرة أخرى.",
   "rightPanelFileError": "تعذر تحميل هذا الملف.",
   "rightPanelFileUnavailable": "لم يُحدد نطاق عمل مسجّل لهذه المحادثة.",
   "rightPanelFileLoadMore": "تحميل المزيد",

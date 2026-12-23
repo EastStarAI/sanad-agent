@@ -49,7 +49,7 @@ class FileContentView extends StatelessWidget {
   Widget build(BuildContext context) {
     final content = smallContent;
     if (content != null && isMarkdownFilePath(path) && contentLength <= kMarkdownRenderMaxChars) {
-      final dir = TextUtils.containsRtl(content) ? TextDirection.rtl : Directionality.of(context);
+      final dir = TextUtils.getTextDirection(content);
       return SingleChildScrollView(
         key: const Key('right_panel_file_markdown'),
         controller: scrollController,
