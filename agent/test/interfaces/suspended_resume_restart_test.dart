@@ -2103,8 +2103,8 @@ void main() {
     );
 
     test(
-      'a terminal background block is committed on its history row before '
-      'it is published',
+      'a late throw after the deadline ends the claimed call once with the '
+      'authoritative result',
       () async {
         final now = DateTime.now().toUtc();
         const sessionId = 'session-bg-order-r2';
@@ -2224,7 +2224,7 @@ void main() {
           );
           child = await spawned.future.timeout(const Duration(seconds: 5));
           await cleanupRan.future.timeout(const Duration(seconds: 5));
-          releaseTool.complete();
+          releaseTool.completeError(StateError('late stale failure'));
           await execution.timeout(const Duration(seconds: 5));
 
           expect(callbacks.order, ['append', 'event']);
@@ -2234,7 +2234,11 @@ void main() {
           expect(background?['task_id'], taskId);
           expect(events.single.background?['state'], 'timedOut');
           expect(events.single.isError, isTrue);
-          expect(events.single.output, isNot(contains('late stale output')));
+          expect(
+            events.single.output,
+            contains('Tool execution timed out'),
+          );
+          expect(events.single.output, isNot(contains('late stale failure')));
         } finally {
           if (child != null) child.kill(ProcessSignal.sigkill);
           if (!releaseTool.isCompleted) releaseTool.complete();

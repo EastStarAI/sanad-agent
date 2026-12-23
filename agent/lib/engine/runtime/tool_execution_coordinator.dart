@@ -819,11 +819,15 @@ class ToolExecutionCoordinator {
       if (resolution == null) {
         typedResult = ToolRejection.forCall(registry, toolCall.name);
       } else {
+        ToolBackgroundRegistry? backgroundRegistry;
+        BackgroundToolTask? claimedTask;
+        ToolExecutionResult? lateResult;
+        Object? lateError;
         try {
-          final backgroundRegistry = resolution.tool.backgroundCapable
+          backgroundRegistry = resolution.tool.backgroundCapable
               ? _backgroundRegistry
               : null;
-          final claimedTask = adoptClaimedBackgroundTask
+          claimedTask = adoptClaimedBackgroundTask
               ? backgroundRegistry?.taskForToolCall(sessionId, toolCall.id)
               : null;
           final execution = await runOrMoveWhenPossible(
@@ -849,30 +853,33 @@ class ToolExecutionCoordinator {
             onForegroundProgress: (progress) => checkpointCoordinator
                 .saveExecutingToolProgress(toolCall.id, progress),
           );
-          if (claimedTask != null &&
-              claimedTask.isMoved &&
-              !_canPublishToolEvents(claimedTask.cancellationScope)) {
-            // Stop or the task deadline ended the adopted call while it ran:
-            // its late output is not publishable, so its own cancellation is
-            // the one outcome, recorded on the real history row below.
-            final outcome = backgroundRegistry!.claimedCancellationOutcome(
-              claimedTask,
-            );
-            typedResult = outcome.result;
-            movedTask = claimedTask;
-            terminalBackgroundBlock = outcome.block;
-          } else {
-            typedResult = checkpointCoordinator.isolateLateResult(
-              toolCall.id,
-              execution.result,
-            );
-            movedTask = execution.moved;
-          }
+          lateResult = execution.result;
+          movedTask = execution.moved;
         } catch (e) {
+          lateError = e;
+        }
+        // A late return and a late throw after Stop or the deadline are the
+        // same closed call: its own cancellation is the one outcome, recorded
+        // on the real history row below, and its late payload is dropped.
+        if (claimedTask != null &&
+            claimedTask.isMoved &&
+            !_canPublishToolEvents(claimedTask.cancellationScope)) {
+          final outcome = backgroundRegistry!.claimedCancellationOutcome(
+            claimedTask,
+          );
+          typedResult = outcome.result;
+          movedTask = claimedTask;
+          terminalBackgroundBlock = outcome.block;
+        } else if (lateError != null) {
           typedResult = ToolExecutionResult.text(
-            'Error executing tool: $e',
+            'Error executing tool: $lateError',
             isError: true,
-            errorCode: _errorCodeFor(e),
+            errorCode: _errorCodeFor(lateError),
+          );
+        } else {
+          typedResult = checkpointCoordinator.isolateLateResult(
+            toolCall.id,
+            lateResult!,
           );
         }
       }
