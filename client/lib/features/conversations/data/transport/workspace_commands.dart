@@ -14,8 +14,11 @@ import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 /// request identity, payload shape, and rejection mapping the façade used.
 class WorkspaceCommands {
   final ConversationCommandGateway _gateway;
+  final bool Function()? _supportsWorkspaceFileRead;
 
-  WorkspaceCommands({required ConversationCommandGateway gateway}) : _gateway = gateway;
+  WorkspaceCommands({required ConversationCommandGateway gateway, bool Function()? supportsWorkspaceFileRead})
+    : _gateway = gateway,
+      _supportsWorkspaceFileRead = supportsWorkspaceFileRead;
 
   Future<List<DeviceWorkspace>> getWorkspaces() async {
     final requestId = generateConversationRequestId();
@@ -123,6 +126,11 @@ class WorkspaceCommands {
     int? limit,
     String? expectedRevision,
   }) async {
+    // Negotiated support only: an old Agent silently ignores the command, so
+    // the command owner resolves one unsupported state without sending anything.
+    if (_supportsWorkspaceFileRead?.call() == false) {
+      return WorkspaceFileContent.unsupported(path);
+    }
     final trimmedSessionId = sessionId.trim();
     final trimmedWorkspaceId = workspaceId.trim();
     final trimmedPath = path.trim();
