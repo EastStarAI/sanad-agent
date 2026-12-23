@@ -915,6 +915,33 @@ void main() {
     expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
   });
 
+  test('one authoritative read builds every waiting card of the session', () async {
+    store.hydrateSessionState({
+      'session_id': 'session-1',
+      'pending_permission_request_ids': ['req-a', 'req-b'],
+      'pending_permission_request': {
+        'session_id': 'session-1',
+        'request_id': 'req-a',
+        'tool_name': 'shell_execute',
+      },
+      'pending_permission_requests': [
+        {'session_id': 'session-1', 'request_id': 'req-a', 'tool_name': 'shell_execute'},
+        {
+          'session_id': 'session-1',
+          'request_id': 'req-b',
+          'tool_name': 'system_ask_user',
+          'tool_call_id': 'call-b',
+          'tool_input': {'question': 'Which one?'},
+        },
+      ],
+    }, sessionId: 'session-1');
+
+    final cards = store.attentionStateFor('session-1').pendingSuspendedRequests;
+    expect(cards.map((r) => r.requestId).toList(), ['req-a', 'req-b']);
+    expect(cards.last.toolCallId, 'call-b');
+    expect(cards.last.toolInput['question'], 'Which one?');
+  });
+
   test('runtime blocked notice does not change authoritative execution', () async {
     socket.eventRouter.routeEvent(
       _executionEnvelope('session-1', state: 'running', revision: 1),

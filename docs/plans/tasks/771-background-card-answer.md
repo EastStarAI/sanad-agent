@@ -100,8 +100,8 @@ its session so a stale intent cannot fire in another conversation.
 
 - [x] R1.1 Red test: a history answer carrying the settled task clears its card in the same pass, and a live result clears it too (the test's second manual hydration is removed). Red: both tests failed before the fix; green after (78 passed, 3.6s).
 - [x] R1.1 History/status reconciliation uses the fresh payload's timeline as its authority, and a settled task ends its card in the same pass.
-- [ ] R1.2 Red test: a fresh Client builds and answers every waiting card of a conversation with two waits from one authoritative read.
-- [ ] R1.2 The Agent's authoritative read carries an additive list of every waiting request payload; the singleton stays, and the Client falls back to it with an old Agent.
+- [x] R1.2 Red test: a fresh Client builds and answers every waiting card of a conversation with two waits from one authoritative read. Red before the list support; green after (Client 53 passed, 3.0s; Agent 6 passed, 2.6s).
+- [x] R1.2 The Agent's authoritative read carries an additive list of every waiting request payload; the singleton stays, and the Client falls back to it with an old Agent.
 - [ ] R1.3 Red test: a reveal requested while the lazy tail is unmounted still reaches exactly the requested card, which ends visible; the row routes by session plus request id.
 - [ ] R1.3 The intent is kept until the destination mounts, then scrolls that card into view (not the list end), after sheet dismissal.
 - [ ] R1.4 Red counter test: an unrelated message emission does not project again; a real task or card change does.

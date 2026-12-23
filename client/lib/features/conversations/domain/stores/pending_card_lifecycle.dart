@@ -48,11 +48,26 @@ class PendingCardLifecycle {
             'session_id': sessionId,
           })
         : null;
+    final rawRequests = payload.containsKey('pending_permission_requests')
+        ? payload['pending_permission_requests']
+        : attention['pending_permission_requests'];
+    // A malformed list is ignored whole: a partial trusted set could clear a
+    // card the Agent still waits on.
+    final pendingRequests = rawRequests is List && rawRequests.every((raw) => raw is Map)
+        ? [
+            for (final raw in rawRequests.cast<Map>())
+              DeviceSuspendedRequest.fromJson({
+                ...Map<String, dynamic>.from(raw),
+                'session_id': sessionId,
+              }),
+          ]
+        : null;
     return _registry.reconcileSnapshot(
       sessionId,
       completeIds: hasCompletePendingIds ? rawPendingIds.cast<String>().toSet() : null,
       singleton: singleton,
       hasSingletonField: hasSingletonField,
+      pendingRequests: pendingRequests,
       sinceSeq: sinceSeq,
       protectedIds: protectedIds(
         sessionId,

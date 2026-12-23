@@ -76,16 +76,34 @@ class PendingSuspendedRequestRegistry {
   /// and live clears newer than that read. [protectedIds] are cards the Client
   /// knows are still owned by a live background task: a snapshot may omit them
   /// while the task waits, so they survive the retain like a live arrival.
+  /// [pendingRequests] is the additive complete payload list of the read; when
+  /// present it supersedes the singleton field and carries every waiting card.
   /// Returns true if state changed.
   bool reconcileSnapshot(
     String sessionId, {
     required Set<String>? completeIds,
     required DeviceSuspendedRequest? singleton,
     required bool hasSingletonField,
+    List<DeviceSuspendedRequest>? pendingRequests,
     int? sinceSeq,
     Set<String> protectedIds = const {},
   }) {
     var changed = false;
+    if (pendingRequests != null) {
+      final listed = <String>{};
+      for (final request in pendingRequests) {
+        listed.add(request.requestId);
+        if (sinceSeq != null &&
+            _isSuppressedOrOlderThanLive(sessionId, request.requestId, sinceSeq)) {
+          continue;
+        }
+        put(request, sessionIdOverride: sessionId, recordArrival: false);
+        changed = true;
+      }
+      completeIds ??= listed;
+      // The list is the complete payload set; the legacy field adds nothing.
+      hasSingletonField = false;
+    }
     final preserved = sinceSeq == null ? const <String>{} : idsArrivedSince(sessionId, sinceSeq);
     if (completeIds != null) {
       if (retainIds(sessionId, <String>{...completeIds, ...preserved, ...protectedIds})) changed = true;

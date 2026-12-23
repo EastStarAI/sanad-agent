@@ -446,6 +446,8 @@ class SessionQueryHandler {
             'pending_permission_request': pendingPermissionRequest,
             'pending_permission_request_ids': _runtimeProjection
                 .pendingPermissionRequestIds(sessionId),
+            'pending_permission_requests': _runtimeProjection
+                .pendingPermissionRequests(sessionId),
             'in_flight': inFlight,
           },
         },
