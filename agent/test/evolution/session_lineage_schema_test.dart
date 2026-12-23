@@ -245,6 +245,84 @@ void main() {
     );
   });
 
+  test('a failed checkpoint removal rolls the session deletion back', () {
+    final state = AgentStateDatabase();
+    addTearDown(state.dispose);
+    final db = SessionDB.fromState(state);
+
+    db.saveSession(session(id: 'parent', title: 'Refactor auth'));
+    db.saveSession(
+      session(
+        id: 'child',
+        lineageId: 'parent',
+        parentSessionId: 'parent',
+        forkSequence: 1,
+        lineageBaseTitle: 'Refactor auth',
+      ),
+    );
+    db.replaceMessages('parent', [
+      Message(
+        role: MessageRole.user,
+        content: 'hello',
+        metadata: {'request_id': 'req-1'},
+      ),
+    ]);
+    final now = DateTime.parse('2026-08-30T00:00:00Z');
+    db.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-parent',
+        sessionId: 'parent',
+        requestId: 'request-parent',
+        toolCallId: 'call-parent',
+        toolName: 'shell_execute',
+        status: 'awaiting_permission',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    state.db.execute(
+      '''
+      INSERT INTO background_tool_tasks (
+        task_id, session_id, tool_call_id, tool_name, run_id, generation,
+        status, created_at, updated_at
+      ) VALUES (
+        'task-parent', 'parent', 'call-parent', 'shell_execute', 'run-1', 1,
+        'awaiting_user', ?, ?
+      )
+      ''',
+      [now.toIso8601String(), now.toIso8601String()],
+    );
+    // The session row is already deleted when the checkpoint removal runs, so
+    // only a real rollback restores it and every foreign-key cascade.
+    state.db.execute('''
+      CREATE TRIGGER reject_checkpoint_delete
+      BEFORE DELETE ON suspended_checkpoints
+      WHEN OLD.session_id = 'parent'
+      BEGIN
+        SELECT RAISE(ABORT, 'checkpoint deletion rejected');
+      END;
+    ''');
+
+    expect(() => db.deleteSession('parent'), throwsA(isA<SqliteException>()));
+
+    expect(db.getSession('parent'), isNotNull);
+    expect(db.getSession('parent')!.messages, hasLength(1));
+    expect(db.getSession('child')!.parentSessionId, 'parent');
+    expect(
+      db.listSuspendedCheckpoints().map((checkpoint) => checkpoint.requestId),
+      ['request-parent'],
+    );
+    expect(
+      state.db.select(
+        "SELECT * FROM background_tool_tasks WHERE task_id = 'task-parent'",
+      ),
+      hasLength(1),
+      reason: 'the foreign-key cascade rolled back with the session delete',
+    );
+  });
+
   test('session deletion removes its checkpoints and keeps a sibling', () {
     final state = AgentStateDatabase();
     addTearDown(state.dispose);

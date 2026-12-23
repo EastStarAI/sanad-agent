@@ -610,7 +610,7 @@ void main() {
         requestId: 'request-waiting',
         toolCallId: 'call-waiting',
         toolName: 'shell_execute',
-        status: 'decision_ready',
+        status: 'awaiting_permission',
         toolArguments: const {},
         permissionPayload: const {},
         createdAt: now,
@@ -635,6 +635,58 @@ void main() {
     // A second Cancel has nothing left to end and delivers nothing more.
     expect(await registry.cancelToolCall(sessionId, 'call-waiting'), isFalse);
     expect(delivery.settled, hasLength(1));
+  });
+
+  test('list Cancel leaves a claimed card to its decision', () async {
+    final delivery = _RecordingDelivery();
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+      delivery: delivery,
+    );
+    final now = DateTime.utc(2026, 12, 23, 10);
+    records.insertTask(
+      BackgroundToolTaskRecord(
+        taskId: 'task-claimed',
+        sessionId: sessionId,
+        toolCallId: 'call-claimed',
+        toolName: 'shell_execute',
+        runId: 'run-1',
+        generation: 1,
+        status: BackgroundToolTaskStatus.awaitingUser,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    final checkpoints = SuspendedCheckpointRepository(state);
+    checkpoints.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-claimed',
+        sessionId: sessionId,
+        requestId: 'request-claimed',
+        toolCallId: 'call-claimed',
+        toolName: 'shell_execute',
+        status: 'decision_ready',
+        resolvedDecision: const {'allowed': true},
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+
+    expect(await registry.cancelToolCall(sessionId, 'call-claimed'), isFalse);
+
+    expect(
+      records.findTask('task-claimed')!.status,
+      BackgroundToolTaskStatus.awaitingUser,
+      reason: 'the persisted decision owns the wait, so Cancel writes nothing',
+    );
+    expect(
+      checkpoints.getSuspendedCheckpointByRequestId('request-claimed'),
+      isNotNull,
+    );
+    expect(delivery.settled, isEmpty);
   });
 
   test('list Cancel is scoped to the named session', () async {

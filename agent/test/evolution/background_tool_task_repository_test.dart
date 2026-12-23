@@ -4,6 +4,7 @@
 /// one transition graph in the owning repository.
 library;
 
+import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
@@ -163,19 +164,26 @@ void main() {
     expect(same.processFingerprint, const {'pid': 9});
   });
 
-  void saveCheckpoint(String toolCallId, {String? forSession}) {
+  void saveCheckpoint(
+    String toolCallId, {
+    String? forSession,
+    String? requestId,
+    String status = 'decision_ready',
+    Map<String, dynamic>? resolvedDecision,
+  }) {
     final owner = forSession ?? sessionId;
     final now = DateTime.utc(2026, 12, 23, 9);
     checkpoints.saveSuspendedCheckpoint(
       SuspendedCheckpoint(
         checkpointId: 'checkpoint-$owner-$toolCallId',
         sessionId: owner,
-        requestId: 'request-$owner-$toolCallId',
+        requestId: requestId ?? 'request-$owner-$toolCallId',
         toolCallId: toolCallId,
         toolName: 'shell_execute',
-        status: 'decision_ready',
+        status: status,
         toolArguments: const {},
         permissionPayload: const {},
+        resolvedDecision: resolvedDecision,
         createdAt: now,
         updatedAt: now,
       ),
@@ -238,6 +246,112 @@ void main() {
 
     expect(hasCheckpoint('call-s'), isFalse);
     expect(hasCheckpoint('call-s', forSession: sibling.sessionId), isTrue);
+  });
+
+  group('a claim and a list Cancel exclude each other', () {
+    const decisions = <String, Map<String, dynamic>>{
+      'allow': {'allowed': true},
+      'deny': {'allowed': false, 'comment': 'not now'},
+      'answer': {'answer': 'Cairo'},
+      'skip': {'allowed': false, SecretAcquisition.outcomeKey: 'skipped'},
+    };
+
+    SuspendedCheckpoint readCheckpoint(String requestId) =>
+        checkpoints.getSuspendedCheckpointByRequestId(requestId)!;
+
+    for (final entry in decisions.entries) {
+      final kind = entry.key;
+      final decision = entry.value;
+
+      test('a $kind claim first makes the later Cancel a no-op', () {
+        const call = 'call-claim-first';
+        const request = 'request-claim-first';
+        tasks.insertTask(
+          record(
+            taskId: 'task-claim-first',
+            toolCallId: call,
+            status: BackgroundToolTaskStatus.awaitingUser,
+          ),
+        );
+        saveCheckpoint(call, requestId: request, status: 'awaiting_permission');
+
+        final claim = runtime.claimBackgroundSuspendedDecision(
+          checkpoint: readCheckpoint(request),
+          decision: decision,
+        );
+
+        expect(claim, isNotNull);
+        expect(claim!.checkpoint.status, 'decision_ready');
+        expect(claim.checkpoint.resolvedDecision, decision);
+
+        expect(tasks.cancelWaitingTask(sessionId, call), isNull);
+        expect(
+          tasks.findTask('task-claim-first')!.status,
+          BackgroundToolTaskStatus.awaitingUser,
+          reason: 'the losing Cancel writes no terminal task',
+        );
+        expect(readCheckpoint(request).resolvedDecision, decision);
+      });
+
+      test('Cancel first makes the $kind claim a no-op', () {
+        const call = 'call-cancel-first';
+        const request = 'request-cancel-first';
+        tasks.insertTask(
+          record(
+            taskId: 'task-cancel-first',
+            toolCallId: call,
+            status: BackgroundToolTaskStatus.awaitingUser,
+          ),
+        );
+        saveCheckpoint(call, requestId: request, status: 'awaiting_permission');
+        final waiting = readCheckpoint(request);
+
+        final cancelled = tasks.cancelWaitingTask(sessionId, call);
+
+        expect(cancelled, isNotNull);
+        expect(cancelled!.status, BackgroundToolTaskStatus.cancelled);
+        expect(checkpoints.getSuspendedCheckpointByRequestId(request), isNull);
+        expect(
+          runtime.claimBackgroundSuspendedDecision(
+            checkpoint: waiting,
+            decision: decision,
+          ),
+          isNull,
+        );
+      });
+    }
+
+    test('a decision persisted before startup reclaim wins over Cancel', () {
+      const call = 'call-reclaim';
+      const request = 'request-reclaim';
+      const decision = {'answer': 'persisted before the restart'};
+      tasks.insertTask(
+        record(
+          taskId: 'task-reclaim',
+          toolCallId: call,
+          status: BackgroundToolTaskStatus.awaitingUser,
+        ),
+      );
+      saveCheckpoint(
+        call,
+        requestId: request,
+        status: 'decision_ready',
+        resolvedDecision: decision,
+      );
+
+      expect(tasks.cancelWaitingTask(sessionId, call), isNull);
+      expect(
+        tasks.findTask('task-reclaim')!.status,
+        BackgroundToolTaskStatus.awaitingUser,
+      );
+
+      final reclaimed = runtime.claimBackgroundSuspendedDecision(
+        checkpoint: readCheckpoint(request),
+        reclaimPersistedDecision: true,
+      );
+      expect(reclaimed, isNotNull);
+      expect(reclaimed!.checkpoint.resolvedDecision, decision);
+    });
   });
 
   test('the session foreign key removes its tasks with the session', () {

@@ -175,6 +175,30 @@ class SuspendedCheckpointRepository {
     );
   }
 
+  /// Ends one call's wait only while no decision owns it, and reports whether
+  /// this removal won.
+  ///
+  /// A claimed checkpoint (`decision_ready`, carrying its persisted decision)
+  /// and a command that already started (`executing_tool`) belong to that
+  /// decision: a later Cancel matches nothing and must write nothing. The
+  /// claim's status-checked `UPDATE` and this status-checked `DELETE` contend
+  /// on the same row, so exactly one of them wins.
+  static bool deleteUnresolvedForSessionAndToolCall(
+    Database db,
+    String sessionId,
+    String toolCallId,
+  ) {
+    db.execute(
+      '''
+      DELETE FROM suspended_checkpoints
+      WHERE session_id = ? AND tool_call_id = ?
+        AND status = 'awaiting_permission' AND resolved_decision IS NULL
+      ''',
+      [sessionId, toolCallId],
+    );
+    return db.updatedRows > 0;
+  }
+
   /// Deletes every checkpoint of [sessionId], whatever owns it.
   ///
   /// Session deletion also removes the session's background tasks (foreign

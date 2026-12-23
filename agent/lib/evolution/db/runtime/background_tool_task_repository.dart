@@ -378,12 +378,16 @@ class BackgroundToolTaskRepository {
   }
 
   /// Ends the durable wait of one call in one session and returns the terminal
-  /// record, or null when nothing waits.
+  /// record, or null when nothing waits or a decision already owns the wait.
   ///
-  /// The terminal write and the checkpoint removal commit together. The user
-  /// ended the wait explicitly, so the checkpoint goes even when a work item
-  /// still lists the call; the delivery owner then writes the one entry the
-  /// model sees.
+  /// The terminal write and the checkpoint removal commit together. The
+  /// checkpoint row is the one mutex between this Cancel and a claim: a claim
+  /// moves it to `decision_ready` in a status-checked update, so the
+  /// status-checked removal below only wins while the wait is unresolved. When
+  /// it loses, no terminal record and no second entry is written; the persisted
+  /// decision resumes instead. When it wins, the user ended the wait
+  /// explicitly, so the checkpoint goes even when a work item still lists the
+  /// call; the delivery owner then writes the one entry the model sees.
   BackgroundToolTaskRecord? cancelWaitingTask(
     String sessionId,
     String toolCallId,
@@ -394,17 +398,18 @@ class BackgroundToolTaskRepository {
       transaction: tx,
     );
     if (task == null) return null;
-    final updated = _transitionIn(
+    if (!SuspendedCheckpointRepository.deleteUnresolvedForSessionAndToolCall(
+      tx.db,
+      sessionId,
+      toolCallId,
+    )) {
+      return null;
+    }
+    return _transitionIn(
       tx,
       taskId: task.taskId,
       to: BackgroundToolTaskStatus.cancelled,
     );
-    SuspendedCheckpointRepository.deleteForSessionAndToolCall(
-      tx.db,
-      sessionId,
-      toolCallId,
-    );
-    return updated;
   });
 
   /// Deletes the suspended checkpoint of [task] unless the session's active

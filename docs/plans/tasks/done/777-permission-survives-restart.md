@@ -1,7 +1,7 @@
 ---
 title: "777: An unanswered permission card survives an Agent restart"
 status: "completed"
-current_gate: "G5"
+current_gate: "G6"
 remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
@@ -123,6 +123,39 @@ finding below was fixed with a red test first and its own local commit.
   `ruby scripts/ci/check_done_gates.rb main` exit 0.
 - [x] Local commits only; the `fix/775-restart-answer-state` merge is left to
   the user because that round is still open.
+
+### G6 - Review round 3 (claim vs list Cancel)
+
+The checkpoint row is the one mutex. A claim moves it out of
+`awaiting_permission` in a status-checked update that persists the decision;
+Cancel removes it in a status-checked delete that matches only an unresolved
+wait. Exactly one wins and the loser writes nothing.
+
+Precedence:
+
+- A decision already persisted (allow, deny, answer, skip) wins over a later
+  Cancel of the wait; startup reclaim can still resume it.
+- A Cancel that ends the wait first makes every later claim a no-op.
+- When the persisted decision was `allow` and the command already runs, Cancel
+  is the ordinary stop of a running task through its live cancellation scope,
+  not a second result.
+
+- [x] Red first: both winner orders for allow, deny, answer and skip, plus a
+  decision persisted before startup reclaim, in
+  `background_tool_task_repository_test.dart`; a claimed card's Cancel in
+  `tool_background_registry_test.dart`. Five failed before the repair, all pass
+  after it.
+- [x] `SuspendedCheckpointRepository.deleteUnresolvedForSessionAndToolCall` is
+  the one status-checked removal; `cancelWaitingTask` transitions the task only
+  when it won. Four focused files 67 passed (6290ms); resume, card-answer,
+  coordinator and repository 47 passed (3395ms).
+- [x] Reviewer's after-merge test: a trigger rejecting checkpoint deletion
+  proves both session delete paths roll back the session row, its foreign-key
+  cascades, the attachment row and its bytes.
+- [x] Agent analyzer clean; guards 43 passed (13159ms);
+  `ruby scripts/ci/check_plan_numbers.rb` and
+  `ruby scripts/ci/check_done_gates.rb main` exit 0.
+- [x] Local commit only; no runtime or environment started.
 
 ## Acceptance Criteria
 

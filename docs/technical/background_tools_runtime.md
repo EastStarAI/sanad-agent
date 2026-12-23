@@ -126,6 +126,16 @@ to the delivery owner, which writes exactly one second entry. A second Cancel
 finds nothing and delivers nothing. The wait has no expiry and its execution
 budget stays paused; only an explicit answer, Cancel or Stop ends it.
 
+The checkpoint row is the one mutex between that Cancel and an answer. A claim
+moves it out of `awaiting_permission` with a status-checked update that persists
+the decision; the Cancel removes it with a status-checked delete that only
+matches an unresolved wait. Exactly one wins: a persisted decision (allow,
+deny, answer or skip) keeps the wait, so a later Cancel writes no terminal
+record and no entry, and startup reclaim can still resume the saved decision; a
+Cancel that ends the wait first makes every later claim a no-op. An allowed
+command that already runs is past the wait: Cancel stops it as an ordinary
+running task through its live cancellation scope.
+
 Session deletion is the other end without a live task: `suspended_checkpoints`
 has no foreign key to `sessions`, so both delete paths
 (`SessionRepository.deleteSession` and `AttachmentStore.deleteSessionSync`)
