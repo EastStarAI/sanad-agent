@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -274,4 +274,72 @@ test('watch keeps local events while an unreadable file source stays bounded', {
   // Two seconds hold one retry (at 1s) at most: never one notice per poll.
   assert.ok(notices.length <= 2, `bounded retry notices, got ${notices.length}: ${notices.map((entry) => entry.text).join(' | ')}`);
   assert.ok(notices.every((entry) => /retrying in/.test(entry.text)));
+});
+
+test('a truncated or replaced file persists the lower offset so a restart loses no line and repeats none', () => {
+  const root = fixtureRoot('delegate-external-truncate-test-');
+  const inbox = join(root, 'inbox.log');
+  const original = Array.from({ length: 20 }, (_, i) => `op: #${i + 1} original event line with enough padding to grow past 1KB\n`).join('');
+  assert.ok(Buffer.byteLength(original) > 1000);
+  writeFileSync(inbox, original, 'utf8');
+  const cursor = {};
+
+  const first = createExternalEvents({ spec: { kind: 'file', path: resolve(inbox) }, now: () => 1_000 });
+  first.poll();
+  const initial = first.flushAll();
+  assert.equal(initial.length, 20);
+  first.settle(initial);
+  assert.equal(first.commit(cursor), true);
+  assert.equal(cursor.external.offset, Buffer.byteLength(original));
+
+  // Truncate in place to a single short line (28 bytes < 1000+).
+  const afterTruncate = 'op: #100 after truncate line\n';
+  writeFileSync(inbox, afterTruncate, 'utf8');
+  const polled = first.poll();
+  assert.ok(polled.notices.some((notice) => /truncated/.test(notice.text)), 'truncation is noticed');
+  const truncatedBatch = first.flushAll();
+  assert.deepEqual(truncatedBatch.map((entry) => entry.text), ['op: #100 after truncate line']);
+  first.settle(truncatedBatch);
+  assert.equal(first.commit(cursor), true, 'lower offset must be persisted');
+  assert.equal(cursor.external.offset, Buffer.byteLength(afterTruncate), 'cursor drops to the new end offset');
+  first.stop();
+
+  // Append 19 new lines and restart from the persisted cursor offset.
+  const appended = Array.from({ length: 19 }, (_, i) => `op: #${101 + i} post-truncate event line number ${101 + i} padded\n`).join('');
+  appendFileSync(inbox, appended, 'utf8');
+  const second = createExternalEvents({
+    spec: { kind: 'file', path: resolve(inbox) },
+    startOffset: cursor.external.offset,
+    startFileId: cursor.external.fileId ?? null,
+    now: () => 2_000,
+  });
+  second.poll();
+  const afterRestart = second.flushAll();
+  assert.equal(afterRestart.length, 19, 'all 19 appended lines arrive with none lost and #100 not repeated');
+  assert.equal(afterRestart[0].text, 'op: #101 post-truncate event line number 101 padded');
+  assert.equal(afterRestart[18].text, 'op: #119 post-truncate event line number 119 padded');
+  second.settle(afterRestart);
+  second.commit(cursor);
+  second.stop();
+
+  // Atomic rename with a new file that is larger than the previous offset.
+  const replacementPath = join(root, 'inbox.replacement.log');
+  const replacement = `${'op: #200 replaced file line with padding so size exceeds old offset\n'.repeat(30)}`;
+  assert.ok(Buffer.byteLength(replacement) > cursor.external.offset);
+  writeFileSync(replacementPath, replacement, 'utf8');
+  renameSync(replacementPath, inbox);
+  const third = createExternalEvents({
+    spec: { kind: 'file', path: resolve(inbox) },
+    startOffset: cursor.external.offset,
+    startFileId: cursor.external.fileId ?? null,
+    now: () => 3_000,
+  });
+  const replacedPolled = third.poll();
+  assert.ok(replacedPolled.notices.some((notice) => /replaced/.test(notice.text)), 'replacement is noticed');
+  const replacedBatch = third.flushAll();
+  assert.equal(replacedBatch.length, 30, 'all lines from the replaced file are delivered from byte 0');
+  third.settle(replacedBatch);
+  assert.equal(third.commit(cursor), true);
+  assert.equal(cursor.external.offset, Buffer.byteLength(replacement));
+  third.stop();
 });
