@@ -84,10 +84,10 @@ the expected reason before implementing.
 - [x] **Commit:** `feat(252ab): detach a backgrounded tool and continue the turn`.
 
 ### G4 - Event metadata
-- [ ] **Red:** the tool call event carries the `background` block, and an old parser ignores it.
-- [ ] **Implement:** the projection in the event translator.
-- [ ] **Green:** the translator test and the protocol-skew test.
-- [ ] **Commit:** `feat(252ab): project the background state on the tool event`.
+- [x] **Red:** the tool call event carries the `background` block, and an old parser ignores it.
+- [x] **Implement:** the projection in the event translator.
+- [x] **Green:** the translator test and the protocol-skew test.
+- [x] **Commit:** `feat(252ab): project the background state on the tool event`.
 
 ### G5 - Verification and archive
 - [ ] `dart analyze` on the touched libraries passes.
