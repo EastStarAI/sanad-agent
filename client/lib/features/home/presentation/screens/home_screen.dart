@@ -354,6 +354,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       _leaveHomeWhenNoDeviceSurface();
       _deletedSessionSubscription = context.read<SessionCubit>().deletedSessions.listen((deleted) {
         if (!mounted) return;
+        _rightPanelController.forgetConversation(deleted.deviceId, deleted.sessionId);
         context.read<SessionMessagesCubit>().invalidateDeletedSession(
           deleted.deviceId,
           deleted.sessionId,
