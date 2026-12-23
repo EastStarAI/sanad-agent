@@ -56,7 +56,9 @@ class RightPanelController extends ChangeNotifier {
     final device = deviceId ?? '';
     final session = sessionId ?? '';
     if (device == _deviceId && session == _sessionId) return false;
-    if (_deviceId.isNotEmpty || _sessionId.isNotEmpty) {
+    // An empty state is the default, so storing it would only keep a deleted
+    // conversation's key alive after its cleanup.
+    if ((_deviceId.isNotEmpty || _sessionId.isNotEmpty) && (_tabs.isNotEmpty || _isOpen)) {
       _states[(_deviceId, _sessionId)] = (
         tabs: List<RightPanelTab>.of(_tabs),
         activeTab: _activeTab,
@@ -72,6 +74,48 @@ class RightPanelController extends ChangeNotifier {
     _activeTab = saved?.activeTab;
     _isOpen = saved?.isOpen ?? false;
     return true;
+  }
+
+  /// Drops one deleted conversation's state and closes it when it is current.
+  void forgetConversation(String deviceId, String sessionId) {
+    final removed = _states.remove((deviceId, sessionId)) != null;
+    final isCurrent = deviceId == _deviceId && sessionId == _sessionId;
+    if (isCurrent) _clearCurrent();
+    if (removed || isCurrent) notifyListeners();
+  }
+
+  /// Keeps only the conversations of devices still in the inventory.
+  ///
+  /// Called by the device owner on every inventory change, so a removed
+  /// device leaves nothing behind in this app run.
+  void retainDevices(Iterable<String> deviceIds) {
+    final live = deviceIds.toSet();
+    final previousLength = _states.length;
+    _states.removeWhere((key, _) => !live.contains(key.$1));
+    final currentGone = _deviceId.isNotEmpty && !live.contains(_deviceId);
+    if (currentGone) _clearCurrent();
+    if (_states.length != previousLength || currentGone) notifyListeners();
+  }
+
+  /// Drops everything after sign-out or an account switch; the next account
+  /// starts closed at the default width.
+  void clear() {
+    final changed =
+        _states.isNotEmpty ||
+        _tabs.isNotEmpty ||
+        _isOpen ||
+        _activeTab != null ||
+        _width != RightPanelWidths.preferred;
+    _states.clear();
+    _clearCurrent();
+    _width = RightPanelWidths.preferred;
+    if (changed) notifyListeners();
+  }
+
+  void _clearCurrent() {
+    _tabs.clear();
+    _activeTab = null;
+    _isOpen = false;
   }
 
   /// Opens [tab] and activates it; an already open tab is only activated.

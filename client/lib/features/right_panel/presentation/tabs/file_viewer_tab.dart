@@ -530,6 +530,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
       }
       final view = FileContentView(
         path: widget.path,
+        storageScope: '${widget.device?.id ?? ''}/${widget.sessionId ?? ''}',
         lines: entry.lines,
         contentLength: entry.contentLength,
         maxLineLength: entry.maxLineLength,

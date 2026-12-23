@@ -1,8 +1,8 @@
 ---
 title: "766: right panel forgets what is gone"
 status: "in_progress"
-current_gate: "G1 - Red tests"
-remaining_estimate: "red tests, cleanup wiring, conversation-scoped scroll keys, verification"
+current_gate: "G3 - Verification and landing"
+remaining_estimate: "guards, archive, landing checks, report"
 priority: "normal"
 parent_plan: "../../done/308-right-panel.md"
 base_branch: "main"
@@ -48,19 +48,21 @@ Close the two "After the merge" findings of the 765 review (card 409, parent
 
 ### G1 - Red tests
 
-- [ ] Controller unit tests: a deleted conversation's state is dropped and
+- [x] Controller unit tests: a deleted conversation's state is dropped and
       never restored, a removed device's states are dropped, sign-out drops
-      every conversation and the width.
-- [ ] Widget test: the same file path in a second conversation starts at its
-      own horizontal offset (highlighted code and plain branches).
+      every conversation and the width (red against the base controller: exit
+      1, missing API; 31/31 focused tests green after the fix in 16.9s).
+- [x] Widget test: the same file path in a second conversation starts at its
+      own horizontal offset (highlighted code and plain branches; red before
+      the fix, 12 passed / 1 failed).
 
 ### G2 - Implementation
 
-- [ ] Add `forgetConversation`, `retainDevices`, and `clear` to
+- [x] Add `forgetConversation`, `retainDevices`, and `clear` to
       `RightPanelController`; never store an empty conversation state.
-- [ ] Wire `SessionCubit.deletedSessions` in `HomeScreen`, the `DeviceCubit`
+- [x] Wire `SessionCubit.deletedSessions` in `HomeScreen`, the `DeviceCubit`
       inventory in `AppShell`, and sign-out/account switch in `AppShell`.
-- [ ] Scope both `PageStorageKey`s in `FileContentView` by the conversation
+- [x] Scope both `PageStorageKey`s in `FileContentView` by the conversation
       from `FileViewerTab`.
 
 ### G3 - Verification and landing
