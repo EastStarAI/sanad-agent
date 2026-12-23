@@ -40,6 +40,7 @@ class PendingCardsTail extends StatefulWidget {
     required this.cardsKey,
     required this.sessionId,
     required this.reveal,
+    this.onRevealCard,
     required this.onLayoutChanged,
   });
 
@@ -47,6 +48,7 @@ class PendingCardsTail extends StatefulWidget {
   final GlobalKey cardsKey;
   final String? sessionId;
   final PendingCardRevealController? reveal;
+  final ValueChanged<BuildContext>? onRevealCard;
   final VoidCallback onLayoutChanged;
 
   @override
@@ -105,6 +107,8 @@ class _PendingCardsTailState extends State<PendingCardsTail> {
               key: widget.cardsKey,
               requests: pendingRequestsFor(state, widget.sessionId),
               highlightedRequestId: _highlightedRequestId,
+              revealRevision: _appliedRevision,
+              onRevealCard: widget.onRevealCard,
             ),
           ),
         ),

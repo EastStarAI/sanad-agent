@@ -129,15 +129,24 @@ without a follow-up snapshot.
 The Background tasks tab rows of a waiting task lead back to that card: the
 row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
 session and request id of the card, the conversation scrolls to the tail when
-the lazy tail is unmounted, and the mounted tail highlights that card and
-scrolls exactly it into view; on the phone sheet the tab dismisses the sheet
+the lazy tail is unmounted, and the mounted tail highlights that card once per
+reveal request and reveals it through `StreamRevealTimelineController` using
+viewport reveal offsets (valid even for offstage keep-alive cards) so a card
+that fits shows completely above the composer and a card taller than the visible
+band aligns to its top; on the phone sheet the tab dismisses the sheet
 first. The intent stays in the controller until a destination mounts and
 consumes it, so a request made while the tail is offscreen is not lost, and a
 stale intent never fires in another conversation. A row whose card the Client
-does not hold still expands its details instead. The tab projects through
-`BackgroundTasksProjection`, which gates the per-task work on a cheap change
-signal: the background-relevant events compared by identity plus the awaiting
-calls of the pending cards, so a streamed text delta re-projects nothing.
+does not hold still expands its details instead. When an explicit
+`tool_permission_resolved` ends a waiting card, `PendingCardLifecycle` asks
+`ConversationState.resumeAwaitingBackgroundRow` to move that call's
+`awaiting_user` row back to `running` immediately (mirroring
+`ToolBackgroundRegistry._resumeAfterApproval`) so the row stops saying "Waiting
+for you" live before the terminal `background_result` arrives. The tab projects
+through `BackgroundTasksProjection`, which gates the per-task work on a cheap
+change signal: the background-relevant events compared by identity plus the
+awaiting calls of the pending cards, so a streamed text delta re-projects
+nothing while both live transitions update the row immediately.
 
 A tool row's x cancels only live work: it renders while the call runs or its
 background task still waits (running or awaiting the user), and never on a

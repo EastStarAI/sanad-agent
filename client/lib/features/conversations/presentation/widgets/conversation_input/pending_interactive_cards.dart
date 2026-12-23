@@ -15,10 +15,19 @@ class PendingInteractiveCards extends StatefulWidget {
   /// unambiguous.
   final String? highlightedRequestId;
 
+  /// Monotonic counter identifying each reveal request so the same card can
+  /// be revealed twice without re-scrolling on unrelated rebuilds.
+  final int revealRevision;
+
+  /// Scrolls the highlighted card into the conversation's visible band.
+  final ValueChanged<BuildContext>? onRevealCard;
+
   const PendingInteractiveCards({
     super.key,
     required this.requests,
     this.highlightedRequestId,
+    this.revealRevision = 0,
+    this.onRevealCard,
   });
 
   @override
@@ -27,6 +36,9 @@ class PendingInteractiveCards extends StatefulWidget {
 
 class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
     with AutomaticKeepAliveClientMixin<PendingInteractiveCards> {
+  int _revealedRevision = -1;
+  String? _revealedRequestId;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -56,11 +68,20 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
             Builder(
               builder: (cardContext) {
                 // The card itself is the only context that measures exactly
-                // this card, so a reveal centers it instead of the list end.
-                if (isHighlighted(request)) {
+                // this card; reveal it once per request through the timeline
+                // owner so it fits above the composer (top-aligned if taller).
+                if (isHighlighted(request) &&
+                    (widget.revealRevision != _revealedRevision ||
+                        request.requestId != _revealedRequestId)) {
+                  _revealedRevision = widget.revealRevision;
+                  _revealedRequestId = request.requestId;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (cardContext.mounted) {
-                      Scrollable.ensureVisible(cardContext, alignment: 0.5);
+                    if (!cardContext.mounted) return;
+                    final reveal = widget.onRevealCard;
+                    if (reveal != null) {
+                      reveal(cardContext);
+                    } else {
+                      Scrollable.ensureVisible(cardContext, alignment: 0.0);
                     }
                   });
                 }
