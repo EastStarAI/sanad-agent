@@ -45,6 +45,12 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/title_service.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart'
     show ModelOption;
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_query_handler.dart';
@@ -459,6 +465,7 @@ void main() {
               CommandAuthority.payloadKey: CommandAuthority.owner.value,
               'execution_root': executionRoot.path,
               'allow_all_tools': true,
+              runCommandTurnMetadataKey: true,
             },
           ),
         ),
@@ -476,6 +483,16 @@ void main() {
       expect(metadata['execution_root'], executionRoot.path);
       expect(metadata['allow_all_tools'], isTrue);
       expect(metadata['permission_mode'], 'full_access');
+      expect(
+        metadata['notifications_enabled'],
+        isFalse,
+        reason: 'a new conversation created by sanad run starts silent',
+      );
+      expect(
+        metadata.containsKey(runCommandTurnMetadataKey),
+        isFalse,
+        reason: 'the run marker seeds creation and is never persisted',
+      );
 
       // The durable row agrees with the projection instead of staying empty.
       final row = sessions.getSession(sessionId);
@@ -483,6 +500,10 @@ void main() {
       expect(
         sessions.getSessionMetadata(sessionId)?['execution_root'],
         executionRoot.path,
+      );
+      expect(
+        sessions.getSessionMetadata(sessionId)?['notifications_enabled'],
+        isFalse,
       );
     });
 
@@ -519,12 +540,105 @@ void main() {
       expect(payload['metadata'], isNull);
       expect(sessions.getSession(sessionId)?.workspaceId, isNull);
     });
+
+    Future<void> sendTurn({
+      required String sessionId,
+      required String requestId,
+      bool runCommand = false,
+    }) async {
+      await orchestrator.handleEvent(
+        GatewayEvent(
+          sessionId: sessionId,
+          platformId: 'client',
+          message: Message(role: MessageRole.user, content: 'work'),
+          metadata: {
+            'payload': {'request_id': requestId},
+          },
+          runId: requestId,
+          turnRequest: AgentTurnRequest(
+            sessionId: sessionId,
+            message: 'work',
+            providerInstanceId: providerId,
+            model: modelId,
+            requestId: requestId,
+            metadata: {
+              CommandAuthority.payloadKey: CommandAuthority.owner.value,
+              if (runCommand) runCommandTurnMetadataKey: true,
+            },
+          ),
+        ),
+      );
+      await terminalFor(requestId);
+    }
+
+    test(
+      'a preallocated session id that does not exist yet is a new run conversation',
+      () async {
+        // Delegation allocates the id before the daemon has a row for it.
+        const sessionId = 'delegated-7f3c';
+        expect(sessions.getSession(sessionId), isNull);
+
+        await sendTurn(
+          sessionId: sessionId,
+          requestId: 'req-preallocated',
+          runCommand: true,
+        );
+
+        expect(
+          sessions.getSessionMetadata(sessionId)?['notifications_enabled'],
+          isFalse,
+        );
+      },
+    );
+
+    test('a run turn continuing an app conversation keeps its switch', () async {
+      const sessionId = 'app-conversation';
+      await sendTurn(sessionId: sessionId, requestId: 'req-app');
+      expect(
+        sessions.getSessionMetadata(sessionId)?['notifications_enabled'],
+        isNull,
+      );
+
+      await sendTurn(
+        sessionId: sessionId,
+        requestId: 'req-run',
+        runCommand: true,
+      );
+
+      expect(
+        sessions.getSessionMetadata(sessionId)?['notifications_enabled'],
+        isNull,
+        reason: 'continuing a conversation never changes its switch',
+      );
+    });
+
+    test('an app turn continuing a run conversation keeps it off', () async {
+      const sessionId = 'run-conversation';
+      await sendTurn(
+        sessionId: sessionId,
+        requestId: 'req-run',
+        runCommand: true,
+      );
+      expect(
+        sessions.getSessionMetadata(sessionId)?['notifications_enabled'],
+        isFalse,
+      );
+
+      await sendTurn(sessionId: sessionId, requestId: 'req-app');
+
+      expect(
+        sessions.getSessionMetadata(sessionId)?['notifications_enabled'],
+        isFalse,
+      );
+    });
   });
 
   group('session permission mode command', () {
     late Directory tempDir;
     late SessionManager sessions;
     late SessionQueryHandler handler;
+    late NotificationDispatcher dispatcher;
+    late List<NotificationInstructionMessage> notifications;
 
     setUp(() async {
       tempDir = await Directory.systemTemp.createTemp('session-perm-mode-');
@@ -537,9 +651,16 @@ void main() {
       getIt.registerSingleton<AuthManager>(
         AuthManager(secretStore: MemoryAgentSecretStore()),
       );
+      notifications = [];
+      dispatcher = NotificationDispatcher(
+        sink: notifications.add,
+        presence: _NoPresence(),
+        profiles: ClientInstanceProfiles(),
+      );
       handler = SessionQueryHandler(
         sessionManager: sessions,
         bridge: SanadProtocolBridge(),
+        notifications: dispatcher,
       );
       final now = DateTime.now();
       sessions.db.saveSession(
@@ -642,6 +763,109 @@ void main() {
       expect(payload['code'], 'permission_denied');
       expect(sessions.getSessionMetadata('run-session')!['allow_all_tools'],
           isFalse);
+    });
+
+    CanonicalEvent notificationsCommand(bool enabled) => CanonicalEvent(
+      type: CanonicalEventTypes.updateSessionPreferences,
+      sessionId: 'run-session',
+      payload: {
+        'request_id': 'req-notify',
+        'session_id': 'run-session',
+        'notifications_enabled': enabled,
+      },
+    );
+
+    NotificationAsk askFor(String requestId) => NotificationAsk(
+      sessionId: 'run-session',
+      requestId: requestId,
+      eventId: 'evt-$requestId',
+      kind: NotificationKind.permissionRequest,
+      excerpt: 'shell_execute: git status',
+    );
+
+    int instructionCount(String type) => notifications
+        .where((instruction) => instruction.eventType == type)
+        .length;
+
+    test(
+      'a notifications-only update persists the switch and answers session_updated',
+      () {
+        final envelope = handler.buildSessionPreferencesEnvelope(
+          notificationsCommand(false),
+        );
+
+        expect(envelope, isNotNull);
+        expect(
+          envelope!['event'] ?? envelope['type'],
+          CanonicalEventTypes.sessionUpdated,
+        );
+        final payload = Map<String, dynamic>.from(envelope['payload'] as Map);
+        expect(payload['request_id'], 'req-notify');
+        final metadata = Map<String, dynamic>.from(payload['metadata'] as Map);
+        expect(metadata['notifications_enabled'], isFalse);
+        expect(
+          sessions.getSessionMetadata('run-session')!['notifications_enabled'],
+          isFalse,
+        );
+      },
+    );
+
+    test('a wrong switch type is refused and stored nowhere', () {
+      const storedBefore = {'execution_root': '/work/root'};
+      sessions.saveSessionMetadata('run-session', storedBefore);
+
+      final envelope = handler.buildSessionPreferencesEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.updateSessionPreferences,
+          sessionId: 'run-session',
+          payload: const {
+            'request_id': 'req-notify',
+            'session_id': 'run-session',
+            'notifications_enabled': 'false',
+          },
+        ),
+      );
+
+      expect(envelope, isNull);
+      expect(
+        sessions.getSessionMetadata('run-session'),
+        storedBefore,
+        reason: 'a non-boolean switch value is ignored as if absent',
+      );
+    });
+
+    test('switching off withdraws the shown ask and switching on sends nothing',
+        () {
+      dispatcher.onAskCreated(ask: askFor('ask-1'));
+      expect(instructionCount(CanonicalEventTypes.notificationDispatch), 1);
+
+      handler.buildSessionPreferencesEnvelope(notificationsCommand(false));
+      expect(instructionCount(CanonicalEventTypes.notificationWithdraw), 1);
+
+      handler.buildSessionPreferencesEnvelope(notificationsCommand(true));
+      expect(
+        instructionCount(CanonicalEventTypes.notificationDispatch),
+        1,
+        reason: 'turning the switch on never sends an old ask again',
+      );
+      expect(instructionCount(CanonicalEventTypes.notificationWithdraw), 1);
+    });
+
+    test('a restarted dispatcher reads the durable switch and stays silent', () {
+      handler.buildSessionPreferencesEnvelope(notificationsCommand(false));
+      final afterRestart = <NotificationInstructionMessage>[];
+      final restarted = NotificationDispatcher(
+        sink: afterRestart.add,
+        presence: _NoPresence(),
+        profiles: ClientInstanceProfiles(),
+        notificationsEnabled: (sessionId) => sessionNotificationsEnabled(
+          sessions.getSessionMetadata(sessionId),
+        ),
+      );
+
+      restarted.onAskCreated(ask: askFor('ask-after-restart'));
+
+      expect(afterRestart, isEmpty);
     });
   });
 
@@ -803,6 +1027,8 @@ void main() {
       expect(metadata['allow_all_tools'], isFalse);
       expect(payload['permission_mode'], 'default_mode');
     });
+
+
   });
 }
 
@@ -831,4 +1057,10 @@ class _FixedTitleService implements TitleService {
 
   @override
   final TitleAttemptGate titleAttempts = TitleAttemptGate();
+}
+
+/// No Client instance is attached, so every ask takes the account step.
+class _NoPresence implements NotificationTargetPresence {
+  @override
+  bool isInstanceAttached(String clientInstanceId) => false;
 }

@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/models/message.dart';
 import '../../core/models/persisted_tool_media.dart';
 import '../../core/models/user_attachment.dart';
+import '../../interfaces/notifications/session_notification_switch.dart';
 import '../attachments/attachment_store.dart';
 import '../media/tool_result_media_store.dart';
 import '../models/session_state.dart';
@@ -440,6 +441,17 @@ class SessionForkCommitRepository {
             forkRequestId: requestId,
           );
           _sessions.saveSession(child);
+          // A child takes its conversation's notification switch. An absent
+          // parent value stays absent, which means on.
+          final parentNotifications =
+              _sessions.getSessionMetadata(parent.sessionId)?[
+                notificationsEnabledMetadataKey
+              ];
+          if (parentNotifications != null) {
+            _sessions.saveSessionMetadata(child.sessionId, {
+              notificationsEnabledMetadataKey: parentNotifications,
+            });
+          }
           if (parent.lineageBaseTitle == null ||
               parent.lineageBaseTitle!.trim().isEmpty) {
             _db.execute(

@@ -2058,3 +2058,47 @@ and is never logged. The relay must preserve the instruction envelope's
 contract is the public Client's half of Plan 174e; a deployment that does not
 serve it answers `404`/`405`, which the Client reports as unavailable delivery
 without discarding the browser permission.
+
+### 7.13 Per-conversation notification switch
+
+The switches in §7.10 belong to a device. This one belongs to a conversation,
+so it follows the conversation to every device of the account.
+
+**Storage.** One boolean in the conversation's session metadata under
+`notifications_enabled`. Absent means on. There is no schema migration and no
+new request or event: `update_session_preferences` writes it and
+`session_updated` projects it, because the metadata map is part of that
+projection.
+
+```json
+// update_session_preferences (Client -> Agent)
+"notifications_enabled": false
+```
+
+- The field is optional; a request without it leaves the stored value alone.
+  A value that is not a boolean is ignored as if absent.
+- A request carrying only this field still answers with a normal
+  `session_updated`; its `metadata.notifications_enabled` is the stored value.
+- An Agent that predates the switch answers `null` for such a request. A Client
+  treats a null reply as unsupported and does not assume the value was stored.
+
+**Effect.** The Agent reads the switch once, in `NotificationDispatcher`:
+
+- off suppresses every notification instruction for that conversation on every
+  route (local, cloud, push) and arms no escalation timer;
+- off also withdraws asks already shown for the conversation through the
+  existing withdrawal instruction, with reason `notifications_disabled`; the
+  Client withdraws by session and event id, so the reason is informational;
+- turning it back on never resends a withdrawn ask;
+- the ask card, the attention mark, and in-app conversation state are not
+  affected: the switch only silences notifications. Per-device preferences
+  (§7.10) still apply above it.
+
+**Seeding and inheritance.**
+
+- A conversation created by `sanad run` starts off. A `sanad run --session`
+  that continues an existing conversation never changes its stored value; a
+  preallocated id that names no session yet counts as new.
+- The interactive CLI/TUI starts on.
+- A fork inherits the parent's value at fork time; later changes to either
+  conversation do not propagate.

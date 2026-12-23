@@ -359,6 +359,7 @@ These files are mandatory execution contracts governing subdirectories. Always r
 - [Android Portrait Phone Task](docs/plans/tasks/done/761-android-portrait-phone.md): Card 393 record: the Android activity declares portrait, matching iPhone; Android 16 and later ignore it on large screens so tablets still rotate, while tablets before Android 16 stay in portrait.
 
 - [Remote Workspace Tree Task](docs/plans/tasks/done/732-remote-workspace-tree.md): Card 324 record: the owner's cloud Client lists a registered workspace outside the managed root only through the existing read caller binding (owner, admitted device, session bound to that workspace), confined to that workspace with links refused and the state home unlisted; managed-root browsing, mutations, and every other cloud refusal are unchanged.
+- [Session Notifications Agent Task](docs/plans/tasks/done/764-session-notifications-agent.md): Card 403 record: one per-conversation `notifications_enabled` boolean in session metadata (absent = on) read once at `NotificationDispatcher`, seeded off for a new `sanad run` conversation and inherited by forks, accepted through `update_session_preferences`/`session_updated`, with off withdrawing shown asks and never resending on re-enable; the wire is documented for the Client task and `client/` is untouched.
 
 ## Reference Projects
 

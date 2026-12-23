@@ -41,6 +41,7 @@ import 'package:sanad_agent/evolution/db/runtime/session_route_transition_reposi
 import 'package:sanad_agent/evolution/db/user_secret_metadata_repository.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
@@ -174,6 +175,9 @@ class SanadProtocolBridge {
             : null,
         usageService: getIt.isRegistered<ProviderUsageService>()
             ? getIt<ProviderUsageService>()
+            : null,
+        notifications: getIt.isRegistered<NotificationDispatcher>()
+            ? getIt<NotificationDispatcher>()
             : null,
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,
