@@ -15,7 +15,10 @@ contract as it is now, with the restart rules in one place.
 - `ToolBackgroundRegistry` is the daemon-wide owner of the live tasks: each
   moved call's still-running future, its own `RunCancellationScope`, and its
   hold on the session's busy projection. A call that stays in the foreground
-  writes no record.
+  writes no record. When a moved task's process starts later (for example after
+  a late permission answer or `background: true`), the registry persists the
+  fingerprint to `background_tool_tasks` as soon as it arrives and skips
+  unchanged repeats; before a process exists the column stays `NULL`.
 - `BackgroundResultDeliveryService` is the one owner of the second entry. It
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
@@ -40,6 +43,9 @@ The registry is empty after a restart; the durable records are the only truth.
    - every other unfinished record is marked `interrupted`; a still-running
      command is first terminated from its stored fingerprint through
      `ProcessTreeController.terminatePersisted`, which refuses a reused PID.
+     The entry reports an already-exited tree (`already_exited_after_restart`),
+     an unconfirmed cleanup, or a missing fingerprint honestly rather than
+     claiming a termination that did not happen.
    - a record whose second entry is already in history is never delivered
      again: the real row is kept as it is and the record is marked `delivered`
      with that message id. The delivery owner would rewrite the row from a

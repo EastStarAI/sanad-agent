@@ -1,8 +1,8 @@
 ---
 title: "772: background process fingerprint and honest restart"
-status: "in_progress"
-current_gate: "G0"
-remaining_estimate: "100%"
+status: "completed"
+current_gate: "G4"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 base_branch: "plan/252-background-tools"
@@ -113,35 +113,35 @@ answers once with one true outcome.
 - [x] Commit: `fix(772): report honest restart cleanup and secret outcome`.
 
 ### G3 - Docs, archive, and plan branch sync
-- [ ] Update `docs/technical/background_tools_runtime.md` for late fingerprint
+- [x] Update `docs/technical/background_tools_runtime.md` for late fingerprint
   persistence and honest already-exited wording.
-- [ ] Archive this task file under `docs/plans/tasks/done/` and add its
+- [x] Archive this task file under `docs/plans/tasks/done/` and add its
   `docs/llms.txt` line.
-- [ ] Merge the latest `plan/252-background-tools` into this branch.
-- [ ] Commit: `docs(772): archive task and update runtime doc`.
+- [x] Merge the latest `plan/252-background-tools` into this branch (already up
+  to date at `72131c3a5`, 0 commits behind).
+- [x] Commit: `docs(772): archive task and update runtime doc`.
 
 ### G4 - Verification and report
-- [ ] Analyzer, `agent/test/guards`, focused tests with durations, and root
-  landing checks (`check_plan_numbers.rb`, `check_done_gates.rb main`).
-- [ ] Write compact report (<= 10 lines) listing live-only checks.
+- [x] Analyzer, `agent/test/guards` (43 passed, 15568ms), focused tests (20 + 28 passed, 10159ms + 3217ms), and root landing checks (`check_plan_numbers.rb`, `check_done_gates.rb main`) passed.
+- [x] Write compact report (<= 10 lines) listing live-only checks.
 
 ## Acceptance Criteria
 
-- [ ] A command whose process starts after `move()` writes its fingerprint to
+- [x] A command whose process starts after `move()` writes its fingerprint to
   `background_tool_tasks` immediately; before that the column is `NULL`.
-- [ ] A restart terminates a live fingerprinted tree and never claims
+- [x] A restart terminates a live fingerprinted tree and never claims
   termination for an already-exited, unconfirmed, or fingerprint-less task.
-- [ ] A waiting permission, question or secret card stays preserved across
+- [x] A waiting permission, question or secret card stays preserved across
   restart and answers once with its true outcome (including no
   `permission_denied` on a skipped secret).
-- [ ] The Client-side card closure cause is documented with `file:line` and
+- [x] The Client-side card closure cause is documented with `file:line` and
   left untouched for `write-771-background-card-answer`.
 
 ## Definition of Done
 
-- [ ] Analyzer, focused tests, `agent/test/guards`, and landing checks pass.
-- [ ] `docs/technical/background_tools_runtime.md` and `docs/llms.txt` updated.
-- [ ] Task file moved to `docs/plans/tasks/done/772-background-process-record.md`.
+- [x] Analyzer, focused tests, `agent/test/guards`, and landing checks pass.
+- [x] `docs/technical/background_tools_runtime.md` and `docs/llms.txt` updated.
+- [x] Task file moved to `docs/plans/tasks/done/772-background-process-record.md`.
 
 ## Timing
 
