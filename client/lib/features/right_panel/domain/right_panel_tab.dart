@@ -21,10 +21,13 @@ class RightPanelTab {
 
   const RightPanelTab.conversationDetails() : kind = RightPanelTabKind.conversationDetails, id = conversationDetailsId;
 
+  const RightPanelTab.files() : kind = RightPanelTabKind.files, id = filesId;
+
   /// One tab per workspace-relative [path].
   RightPanelTab.file(String path) : kind = RightPanelTabKind.file, id = path;
 
   static const String conversationDetailsId = 'conversationDetails';
+  static const String filesId = 'files';
 
   @override
   bool operator ==(Object other) => other is RightPanelTab && other.kind == kind && other.id == id;

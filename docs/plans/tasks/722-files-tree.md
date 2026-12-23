@@ -1,7 +1,7 @@
 ---
 title: "722: Files tab - the workspace tree"
 status: "todo"
-current_gate: "G3"
+current_gate: "G4"
 remaining_estimate: "100%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
@@ -65,10 +65,10 @@ existing workspace-tree command, and opens a file tab when a file is tapped.
 - [x] **Commit:** `feat(722): handle tree states`.
 
 ### G3 - File tap and retention
-- [ ] **Red:** a file tap calls `onOpenFile(path)` once; a directory tap never does; a second tap activates the existing tab; dismiss and rotation keep expansion and scroll.
-- [ ] **Implement:** wiring into the controller.
-- [ ] **Green:** controller + widget test.
-- [ ] **Commit:** `feat(722): open a file tab from the tree`.
+- [x] **Red:** a file tap calls `onOpenFile(path)` once; a directory tap never does; a second tap activates the existing tab; dismiss and rotation keep expansion and scroll.
+- [x] **Implement:** wiring into the controller.
+- [x] **Green:** controller + widget test.
+- [x] **Commit:** `feat(722): open a file tab from the tree`.
 
 ### G4 - Phone and RTL
 - [ ] **Red:** at 390x844 in the sheet the tree scrolls with 48 px rows, ellipsized names and mirrored chevrons; paths stay LTR.

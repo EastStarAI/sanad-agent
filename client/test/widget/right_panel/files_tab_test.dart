@@ -7,7 +7,11 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_tree
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../helpers/fake_conversation_repository.dart';
@@ -184,5 +188,107 @@ void main() {
     await tester.tap(find.byKey(const Key('right_panel_files_refresh_btn')));
     await tester.pumpAndSettle();
     expect(transport.browseWorkspaceTreeRequests, hasLength(3));
+  });
+
+  testWidgets('file tap opens one tab, second tap activates, dismiss/rotate keep expansion and scroll', (tester) async {
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async {
+      if (path == '/repo/dir') {
+        return snapshot('/repo/dir', [
+          for (var i = 0; i < 30; i++)
+            WorkspaceTreeEntry(
+              name: 'file_$i.dart',
+              path: '/repo/dir/file_$i.dart',
+              relativePath: 'dir/file_$i.dart',
+              isDirectory: false,
+              size: 100 + i,
+            ),
+        ]);
+      }
+      return snapshot('/repo', [
+        const WorkspaceTreeEntry(name: 'dir', path: '/repo/dir', relativePath: 'dir', isDirectory: true),
+        const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
+      ]);
+    };
+
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    final opened = <String>[];
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.files,
+        builder: (context, tab) => FilesTab(
+          controller: controller,
+          device: device,
+          workspaceId: 'ws-1',
+          onOpenFile: (path) {
+            opened.add(path);
+            panel.open(RightPanelTab.file(path));
+          },
+        ),
+        label: (context, tab) => 'Files',
+      )
+      ..register(
+        RightPanelTabKind.file,
+        builder: (context, tab) => Text('viewer ${tab.id}'),
+        label: (context, tab) => tab.id,
+      );
+    panel.open(const RightPanelTab.files());
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: RightPanelSheetHost(
+          controller: panel,
+          registry: registry,
+          enabled: true,
+          child: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('dir'));
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty, reason: 'directory tap never opens a file tab');
+
+    await tester.drag(find.byType(ListView), const Offset(0, -400));
+    await tester.pumpAndSettle();
+    final savedScroll = controller.scrollOffset;
+    expect(savedScroll, greaterThan(0));
+
+    panel.dismiss();
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(844, 390);
+    panel.open(const RightPanelTab.files());
+    await tester.pumpAndSettle();
+
+    expect(controller.isExpanded('/repo/dir'), isTrue);
+    expect(controller.scrollOffset, savedScroll);
+    expect(tester.widget<ListView>(find.byType(ListView)).controller!.offset, savedScroll);
+    expect(transport.browseWorkspaceTreeRequests, hasLength(2), reason: 'no re-fetch on dismiss/rotate');
+
+    final listRect = tester.getRect(find.byType(ListView));
+    final visibleFileFinder = find.textContaining('file_').evaluate().firstWhere((element) {
+      final rect = tester.getRect(find.byElementPredicate((e) => e == element));
+      return rect.top >= listRect.top && rect.bottom <= listRect.bottom;
+    });
+    final visibleFile = (visibleFileFinder.widget as Text).data!;
+    final expectedPath = 'dir/$visibleFile';
+    await tester.tap(find.text(visibleFile));
+    await tester.pumpAndSettle();
+    expect(opened, [expectedPath]);
+    expect(panel.tabs.where((t) => t.kind == RightPanelTabKind.file), hasLength(1));
+    expect(panel.activeTab, RightPanelTab.file(expectedPath));
+
+    panel.activate(const RightPanelTab.files());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(visibleFile));
+    await tester.pumpAndSettle();
+    expect(panel.tabs.where((t) => t.kind == RightPanelTabKind.file), hasLength(1));
+    expect(panel.activeTab, RightPanelTab.file(expectedPath));
   });
 }
