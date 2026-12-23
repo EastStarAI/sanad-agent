@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 
@@ -39,6 +42,41 @@ class BackgroundToolControlsScope extends InheritedWidget {
       oldWidget.backgroundCapableTools != backgroundCapableTools ||
       oldWidget.onSendToBackground != onSendToBackground ||
       oldWidget.onCancelToolCall != onCancelToolCall;
+}
+
+/// Binds the presented Agent's advertised tools and the conversation commands
+/// to [BackgroundToolControlsScope].
+///
+/// It is mounted once at the conversation surface, not inside the timeline:
+/// the device capability is keyed by the presented device, and reading it here
+/// keeps the tool rows free of device plumbing. A device that advertised no
+/// tools (an older Agent) yields an empty scope and therefore no control.
+class BackgroundToolControlsHost extends StatelessWidget {
+  const BackgroundToolControlsHost({
+    super.key,
+    required this.deviceId,
+    required this.child,
+  });
+
+  final String? deviceId;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tools = context.select<DeviceCapabilitiesCubit, Set<String>>(
+      (cubit) =>
+          cubit.state.getForAgent(deviceId ?? '').backgroundCapableTools,
+    );
+    final input = context.read<ConversationInputCubit>();
+    return BackgroundToolControlsScope(
+      backgroundCapableTools: tools,
+      onSendToBackground: (toolCallId) =>
+          input.requestToolBackground(toolCallId: toolCallId),
+      onCancelToolCall: (toolCallId) =>
+          input.cancelToolCall(toolCallId: toolCallId),
+      child: child,
+    );
+  }
 }
 
 /// The "Send to background" text button and the small x of one tool row.

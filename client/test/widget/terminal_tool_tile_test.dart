@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/event_t
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/copy_button.dart';
 
 void main() {
   testWidgets('displays static runtime duration in tool header when completed without decimal seconds', (tester) async {
@@ -215,6 +216,17 @@ void main() {
 
     expect(find.byKey(const Key('tool_send_to_background_call-1')), findsOneWidget);
     expect(find.byKey(const Key('tool_cancel_call_call-1')), findsOneWidget);
+    final cancelIcon = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const Key('tool_cancel_call_call-1')),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(
+      cancelIcon.size,
+      ConversationActionStyle.iconSize,
+      reason: 'the x shares the copy button action style',
+    );
 
     await tester.tap(find.byKey(const Key('tool_send_to_background_call-1')));
     await tester.tap(find.byKey(const Key('tool_cancel_call_call-1')));

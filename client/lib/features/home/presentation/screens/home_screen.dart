@@ -35,6 +35,7 @@ import 'package:sanad_client/features/conversations/data/repositories/conversati
 import 'package:sanad_client/features/conversations/data/repositories/conversation_media_loader_resolver.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
@@ -862,9 +863,6 @@ class _MainContent extends StatelessWidget {
     final supportsPendingSteerSendNow = context.select<DeviceCapabilitiesCubit, bool>(
       (cubit) => cubit.state.getForAgent(presentedDeviceId ?? '').supportsPendingSteerSendNow,
     );
-    final backgroundCapableTools = context.select<DeviceCapabilitiesCubit, Set<String>>(
-      (cubit) => cubit.state.getForAgent(presentedDeviceId ?? '').backgroundCapableTools,
-    );
 
     final authOwnershipEpoch = context.select<AuthCubit?, String>((auth) {
       if (auth == null) return 'anonymous';
@@ -880,7 +878,9 @@ class _MainContent extends StatelessWidget {
 
     return MarkdownRenderScope(
       scopeKey: markdownScopeKey,
-      child: BrainActivityView(
+      child: BackgroundToolControlsHost(
+        deviceId: presentedDeviceId,
+        child: BrainActivityView(
         key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
         messagesStream: null,
         initialMessages: messagesState.messages,
@@ -904,7 +904,6 @@ class _MainContent extends StatelessWidget {
         pendingSteerCancellationRequestIds: messagesState.pendingSteerCancellationRequestIds,
         pendingSteerSendNowInFlightMessageIds: messagesState.pendingSteerSendNowInFlightMessageIds,
         supportsPendingSteerSendNow: supportsPendingSteerSendNow,
-        backgroundCapableTools: backgroundCapableTools,
         hasOlderHistory: messagesState.hasOlderHistory,
         isOlderHistoryLoading: messagesState.isOlderHistoryLoading,
         olderHistoryError: messagesState.olderHistoryError,
@@ -926,6 +925,7 @@ class _MainContent extends StatelessWidget {
         onStop: () async {
           await inputCubit.stop();
         },
+      ),
       ),
     );
   }
