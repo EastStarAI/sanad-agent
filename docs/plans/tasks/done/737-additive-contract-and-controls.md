@@ -1,8 +1,8 @@
 ---
 title: "252gj: additive background contract, capability, two requests and the Client controls"
-status: "todo"
-current_gate: "G5"
-remaining_estimate: "20%"
+status: "done"
+current_gate: "done"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -78,13 +78,13 @@ requests `tool_background_request` and `tool_cancel_request`, with the tool-row
 - [x] **Commit:** `test(252gj): prove the background wire in both directions`.
 
 ### G5 - Verification and archive
-- [ ] Analyzers pass; every focused file runs through `sanad-dev test`.
-- [ ] Archive this file and add its entry to the plan index.
-- [ ] **Commit:** `docs(252gj): archive the task`.
+- [x] Analyzers pass; every focused file runs through `sanad-dev test`.
+- [x] Archive this file and add its entry to the plan index.
+- [x] **Commit:** `docs(252gj): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] Old Client/new Agent: the tool renders normally, the block is ignored.
-- [ ] New Client/old Agent: no controls, no unknown request sent.
-- [ ] Each control sends exactly one request.
-- [ ] The x matches the copy button's size and design.
+- [x] Old Client/new Agent: the tool renders normally, the block is ignored.
+- [x] New Client/old Agent: no controls, no unknown request sent.
+- [x] Each control sends exactly one request.
+- [x] The x matches the copy button's size and design.
