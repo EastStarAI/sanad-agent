@@ -21,7 +21,15 @@ class WorkspaceToolsUtils {
     final stream = file.openRead(0, 4096);
     final chunks = await stream.take(1).toList();
     if (chunks.isEmpty) return false;
-    final bytes = chunks.first;
+    return looksBinaryBytes(chunks.first);
+  }
+
+  /// The binary heuristic shared by every reader that already holds bytes.
+  ///
+  /// A NUL byte is decisive; otherwise a high share of control characters
+  /// marks the sample as binary.
+  static bool looksBinaryBytes(List<int> bytes) {
+    if (bytes.isEmpty) return false;
     var nonPrintableCount = 0;
     for (final byte in bytes) {
       if (byte == 0) return true;

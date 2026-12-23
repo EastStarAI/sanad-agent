@@ -15,6 +15,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/conversat
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
@@ -170,6 +171,50 @@ void main() {
         epsilon: 1,
       ),
     );
+  });
+
+  testWidgets('a grouped file row opens its own path once', (tester) async {
+    final opened = <String>[];
+    final item = projectConversationTimeline([
+      _tool(
+        'read-a',
+        'file_read',
+        input: {'path': 'lib/a.dart'},
+        output: jsonEncode({
+          'type': 'text',
+          'file': {'content': 'a'},
+        }),
+      ),
+      _tool(
+        'read-b',
+        'file_read',
+        input: {'path': 'lib/b.dart'},
+        output: jsonEncode({
+          'type': 'text',
+          'file': {'content': 'b'},
+        }),
+      ),
+    ]).single;
+
+    await tester.pumpWidget(_toolGroupApp(item, onOpenFile: opened.add));
+    await tester.tap(find.byKey(const Key('tool_group_header_read-a')));
+    await tester.pumpAndSettle();
+    for (var index = 0; index < 2; index++) {
+      final child = find.byType(EventTile).at(index);
+      await tester.tap(
+        find.descendant(of: child, matching: find.byType(InkWell)).first,
+      );
+      await tester.pumpAndSettle();
+      final openButton = find.descendant(
+        of: child,
+        matching: find.byKey(const Key('file_tool_open_btn')),
+      );
+      await tester.ensureVisible(openButton);
+      await tester.tap(openButton);
+      await tester.pump();
+    }
+
+    expect(opened, ['lib/a.dart', 'lib/b.dart']);
   });
 
   testWidgets('group and child expansion survive parent rebuilds', (tester) async {
@@ -783,8 +828,11 @@ Widget _app(Widget child, {double width = 800}) => MaterialApp(
     body: SizedBox(width: width, height: 700, child: child),
   ),
 );
-Widget _toolGroupApp(ConversationTimelineItem item, {double width = 800}) =>
-    _app(_ToolGroupHarness(item: item), width: width);
+Widget _toolGroupApp(ConversationTimelineItem item, {double width = 800, ValueChanged<String>? onOpenFile}) =>
+    RightPanelOpenIntent(
+      openFile: onOpenFile,
+      child: _app(_ToolGroupHarness(item: item), width: width),
+    );
 
 class _ToolGroupHarness extends StatefulWidget {
   const _ToolGroupHarness({required this.item});

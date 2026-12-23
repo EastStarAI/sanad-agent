@@ -5,6 +5,7 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/workspace_path_utils.dart';
 
 class ToolPresentationHelper {
   static String getEventTitle(CanonicalEvent event, {bool isArabic = false}) {
@@ -389,16 +390,7 @@ class ToolPresentationHelper {
   static String _toRelativePath(BuildContext context, String filePath) {
     try {
       final messagesCubit = context.read<SessionMessagesCubit>();
-      final workspacePath = messagesCubit.state.selectedWorkspace?.path;
-      if (workspacePath != null && workspacePath.isNotEmpty) {
-        if (filePath.startsWith(workspacePath)) {
-          String relative = filePath.substring(workspacePath.length);
-          if (relative.startsWith('/') || relative.startsWith('\\')) {
-            relative = relative.substring(1);
-          }
-          return relative.isEmpty ? '.' : relative;
-        }
-      }
+      return workspaceRelativePath(filePath, messagesCubit.state.selectedWorkspace?.path);
     } catch (_) {}
     return filePath;
   }
