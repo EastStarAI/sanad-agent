@@ -179,3 +179,13 @@ with cards 316 and 74 are dropped rather than reimplemented.
 - Analyzer, focused tests, and package guards are green with bounded output.
 - Owning documentation is updated; no new policy rule is added to the tester skill.
 - The branch is committed locally only: no push and no runtime start or stop from this task.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 105.0 | 22.4 | provider limit or slowness, resources or environment, rework round, unclassified | 3 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 7.9m; resources or environment 0.3m; rework round 9m; unclassified 5.3m |
+| reviewer r1 [review-330-ui-keys] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 6.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-330-ui-keys-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 6.6 | 0.4 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0.2m |
+
+Estimate vs actual: time 150m vs 134.7m wall; lines 420 vs 2742; weight 8 vs -; review rounds 2
