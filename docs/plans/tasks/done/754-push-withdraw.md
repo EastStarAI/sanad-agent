@@ -158,6 +158,14 @@ Official documentation for the native behavior (checked while planning):
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| reviewer r1 [review-754-push-withdraw] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 18.3 | 0.3 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0m |
+| reviewer r1 [review-754-push-withdraw-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 4.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-754-push-withdraw-r3] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 8.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-754-push-withdraw-r4] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 7.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-770-ios-silent-push] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-770-ios-silent-push-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 0.6 | 0.0 | - | route terminal-only |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 213.0 | 56.4 | provider limit or slowness, rework round, unclassified | 4 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; route terminal-only; route terminal-only; provider limit or slowness 4m; rework round 49.7m; unclassified 2.7m |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 49.1 | 2.9 | rework round | 2 attempts; route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 240m vs 381m wall; lines 700 vs 2310; weight 5 vs -; review rounds 6
