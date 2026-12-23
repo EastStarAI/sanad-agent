@@ -405,7 +405,15 @@ void setupDI() {
       // from `dispose()`: without this hook the Home kept an endpoint record
       // naming a pid that was gone, and the next Home-selected call reported a
       // Home that stopped cleanly as stale.
-      beforeDaemonExit: LocalGatewayEndpointRecord.removeOwnedOnExit,
+      beforeDaemonExit: () async {
+        await LocalGatewayEndpointRecord.removeOwnedOnExit();
+        // A terminal background record whose write failed gets its last
+        // chance before the process ends; anything still pending is left to
+        // startup reconciliation.
+        if (getIt.isReadySync<ToolBackgroundRegistry>()) {
+          getIt<ToolBackgroundRegistry>().flushPendingTerminalWrites();
+        }
+      },
     ),
   );
   getIt.registerLazySingleton<DeviceSettingsService>(

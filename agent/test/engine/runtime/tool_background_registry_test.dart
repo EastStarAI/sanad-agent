@@ -167,6 +167,81 @@ void main() {
     },
   );
 
+  test(
+    'a failed terminal write stays pending and persists when storage recovers',
+    () async {
+      final reDriven = <String>[];
+      busySessions = SessionBusyProjection(onLastRelease: reDriven.add);
+      registry = ToolBackgroundRegistry(
+        repository: records,
+        busySessions: busySessions,
+      );
+      state.db.execute('''
+      CREATE TABLE terminal_fault (id INTEGER PRIMARY KEY);
+      INSERT INTO terminal_fault (id) VALUES (1);
+      CREATE TABLE terminal_writes (n INTEGER);
+      CREATE TRIGGER reject_background_terminal
+      BEFORE UPDATE ON background_tool_tasks
+      WHEN (SELECT COUNT(*) FROM terminal_fault) > 0
+      BEGIN SELECT RAISE(ABORT, 'test terminal failure'); END;
+    ''');
+      final task = register();
+      // Counts only this task's successful terminal write.
+      state.db.execute('''
+      CREATE TRIGGER count_background_terminal
+      AFTER UPDATE ON background_tool_tasks
+      WHEN NEW.task_id = '${task.taskId}'
+      BEGIN INSERT INTO terminal_writes (n) VALUES (1); END;
+    ''');
+      final result = Completer<ToolExecutionResult>();
+      registry.move(task, future: result.future);
+
+      result.complete(ToolExecutionResult.text('done in background'));
+      await task.settled.future.timeout(const Duration(seconds: 2));
+      expect(
+        records.findTask(task.taskId)!.status,
+        BackgroundToolTaskStatus.running,
+      );
+      expect(reDriven, [sessionId], reason: 'the hold ended exactly once');
+
+      // Storage recovers; the next registry write retries the pending record.
+      // The next task lives in another session so its own release cannot
+      // explain a re-drive of the first one.
+      state.db.execute('DELETE FROM terminal_fault');
+      final next = registry.register(
+        sessionId: SessionManager().createSession('model-252').sessionId,
+        toolCall: ToolCall(
+          id: 'call-next',
+          name: 'shell_execute',
+          arguments: const {},
+        ),
+        runId: 'run-next',
+        generation: 1,
+      );
+      final nextResult = Completer<ToolExecutionResult>();
+      registry.move(next, future: nextResult.future);
+      nextResult.complete(ToolExecutionResult.text('next'));
+      await next.settled.future.timeout(const Duration(seconds: 2));
+
+      expect(
+        records.findTask(task.taskId)!.status,
+        BackgroundToolTaskStatus.done,
+        reason: 'the original status is persisted once storage works',
+      );
+      expect(
+        state.db.select('SELECT COUNT(*) AS n FROM terminal_writes').first['n'],
+        1,
+        reason: 'exactly one terminal write',
+      );
+      expect(busySessions, isNot(contains(sessionId)));
+      expect(
+        reDriven.where((id) => id == sessionId),
+        [sessionId],
+        reason: 'the queue is never blocked again',
+      );
+    },
+  );
+
   test('a terminal write failure is retried once before it is contained',
       () async {
     final failing = _CountingFailureRepository(state);

@@ -102,6 +102,7 @@ class ToolBackgroundRegistry {
   final Duration moveAfter;
   final Uuid _uuid;
   final Map<String, BackgroundToolTask> _tasks = {};
+  final Map<String, _PendingTerminalWrite> _pendingTerminalWrites = {};
 
   ToolBackgroundRegistry({
     required BackgroundToolTaskRepository repository,
@@ -254,6 +255,7 @@ class ToolBackgroundRegistry {
         updatedAt: movedAt,
       ),
     );
+    flushPendingTerminalWrites();
     task
       ..movedAt = movedAt
       ..deadlineAt = deadlineAt
@@ -313,6 +315,7 @@ class ToolBackgroundRegistry {
     BackgroundToolTask task,
     ToolExecutionResult result,
   ) async {
+    flushPendingTerminalWrites();
     if (task.status.isTerminal) return;
     final status = _terminalStatus(task, result);
     task.status = status;
@@ -322,34 +325,58 @@ class ToolBackgroundRegistry {
     if (!task.settled.isCompleted) task.settled.complete();
     if (!persisted) {
       Logger('ToolBackgroundRegistry').warning(
-        'Terminal record for task ${task.taskId} could not be persisted; '
-        'its running row is left for startup reconciliation.',
+        'Terminal record for task ${task.taskId} is pending; it is retried on '
+        'the next registry write or settle and at shutdown, and startup '
+        'reconciliation covers a daemon exit before that.',
       );
     }
   }
 
   /// Writes the terminal record with one retry and never throws, so a storage
   /// failure cannot escape the unawaited listener, skip the hold release or
-  /// strand the task's waiter. The in-memory terminal status is retained for
-  /// both attempts; a second failure leaves the durable row to startup
-  /// reconciliation.
+  /// strand the task's waiter. A second failure keeps the original status
+  /// pending instead of dropping it.
   bool _persistTerminal(
     BackgroundToolTask task,
     BackgroundToolTaskStatus status,
   ) {
+    final write = _PendingTerminalWrite(
+      status: status,
+      processFingerprint: task.processFingerprint,
+    );
     for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        _repository.transition(
-          taskId: task.taskId,
-          to: status,
-          processFingerprint: task.processFingerprint,
-        );
-        return true;
-      } catch (_) {
-        // Retry once with the same retained outcome.
+      if (_writeTerminal(task.taskId, write)) return true;
+    }
+    _pendingTerminalWrites[task.taskId] = write;
+    return false;
+  }
+
+  /// Retries every pending terminal record once: on the next registry write or
+  /// settle, and from the daemon shutdown hook.
+  ///
+  /// Never throws and never touches busy ownership: the hold was already
+  /// released when the task settled, so a retry can never block the queue
+  /// again. An entry still pending when the daemon exits is left to startup
+  /// reconciliation (252f).
+  void flushPendingTerminalWrites() {
+    for (final taskId in _pendingTerminalWrites.keys.toList(growable: false)) {
+      if (_writeTerminal(taskId, _pendingTerminalWrites[taskId]!)) {
+        _pendingTerminalWrites.remove(taskId);
       }
     }
-    return false;
+  }
+
+  bool _writeTerminal(String taskId, _PendingTerminalWrite write) {
+    try {
+      _repository.transition(
+        taskId: taskId,
+        to: write.status,
+        processFingerprint: write.processFingerprint,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   static BackgroundToolTaskStatus _terminalStatus(
@@ -368,6 +395,21 @@ class ToolBackgroundRegistry {
         : BackgroundToolTaskStatus.done;
   }
 
+}
+
+/// One terminal record still owed to storage after both write attempts failed.
+///
+/// It keeps the original status and fingerprint independently of the live task
+/// and of busy ownership, so the next registry write, settle or shutdown can
+/// persist it; at most one entry exists per task id.
+class _PendingTerminalWrite {
+  const _PendingTerminalWrite({
+    required this.status,
+    required this.processFingerprint,
+  });
+
+  final BackgroundToolTaskStatus status;
+  final Map<String, dynamic>? processFingerprint;
 }
 
 /// Marker that the move timer, not the tool, won the race.
