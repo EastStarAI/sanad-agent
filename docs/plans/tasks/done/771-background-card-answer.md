@@ -1,9 +1,9 @@
 ---
 title: "771: Keep a moved card answerable and reachable"
 description: "Fix the live card defects from rows A7/A10/A11/A14: a card owned by a live background task survives every implicit clear, the Background tasks row opens it (phone: sheet first), and the tool-row x disappears once its task settles."
-status: in-progress
+status: done
 current_gate: G4
-remaining_estimate: "1 gate of 4"
+remaining_estimate: "none"
 base_branch: plan/252-background-tools
 merge_into: plan/252-background-tools
 size_class: M
@@ -95,6 +95,6 @@ defects 1 and 3.
 
 ### G4 - Verification and delivery
 
-- [ ] Analyzer, guards and the focused suites pass with durations.
-- [ ] The file is archived under `done/` with its `docs/llms.txt` line.
-- [ ] The report names what only a live run can prove.
+- [x] Analyzer, guards and the focused suites pass with durations.
+- [x] The file is archived under `done/` with its `docs/llms.txt` line.
+- [x] The report names what only a live run can prove.
