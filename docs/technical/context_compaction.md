@@ -1072,10 +1072,17 @@ transactional table rebuild following SQLite's documented order (create the
 replacement from the stored DDL, copy, drop the old table, rename), restoring
 every dependent index and trigger from its stored SQL. Foreign-key enforcement
 is switched off outside the transaction (SQLite ignores the pragma inside one)
-and restored after it; `PRAGMA foreign_key_check` and a copied-row count must
-pass before the commit. The decision is made again under the writer lock, so a
-second starter does not copy the table again. The under-lock recheck is proven
-by a sequential second-starter regression, not by a concurrent race test.
+and restored after it; a copied-row count and
+`PRAGMA foreign_key_check(session_compaction_operations)` must pass before the
+commit. The check is scoped to the rebuilt table: a legacy database can hold
+rows orphaned elsewhere (messages whose session was deleted), and that old
+defect must not refuse the start. A row already orphaned inside the rebuilt
+table is likewise kept, and only a violation the rebuild itself added fails it.
+No table in the schema references the rebuilt table today, so the scoped check
+covers its own references only. The decision is made again under the writer
+lock, so a second starter does not copy the table again. The under-lock recheck
+is proven by a sequential second-starter regression, not by a concurrent race
+test.
 
 ## 9. Orchestration and Protocol Contract (Task 53d)
 

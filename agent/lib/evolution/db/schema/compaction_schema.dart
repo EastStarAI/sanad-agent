@@ -151,9 +151,12 @@ class CompactionSchema {
   /// constraint widened, copy the rows by name, drop the old table, rename the
   /// replacement, then restore every dependent index and trigger from its
   /// stored SQL. Foreign-key enforcement is switched off outside the
-  /// transaction (SQLite ignores the pragma inside one) and restored after,
-  /// and `PRAGMA foreign_key_check` must pass before the commit. The decision
-  /// is made again under the writer lock, so two starters cannot both copy.
+  /// transaction (SQLite ignores the pragma inside one) and restored after.
+  /// Before the commit, `PRAGMA foreign_key_check(session_compaction_operations)`
+  /// must report no violation that the rebuild added: a row orphaned before it
+  /// is an old defect that is copied unchanged, never a reason to refuse the
+  /// start. The decision is made again under the writer lock, so two starters
+  /// cannot both copy.
   /// A failure (including lock contention, which the open-time busy policy
   /// retries) rolls back and leaves the previous table intact.
   static void _widenStatusCheck(Database db) {
@@ -202,6 +205,9 @@ class CompactionSchema {
   static const String _rebuildTable = '${table}_rebuild';
 
   static void _rebuildWithWidenedStatus(Database db) {
+    // Only a violation this rebuild adds may fail the start; a row that was
+    // already orphaned is an old defect it must copy unchanged.
+    final violationsBefore = _foreignKeyViolations(db);
     final stored =
         db
                 .select(
@@ -270,9 +276,30 @@ class CompactionSchema {
     // The canonical indexes belong to the widened shape too, so a conflicting
     // row still rolls the whole rebuild back instead of leaving it committed.
     _createIndexes(db);
-    if (db.select('PRAGMA foreign_key_check').isNotEmpty) {
-      throw StateError('$table rebuild violates a foreign key');
+    final added = _foreignKeyViolations(db).difference(violationsBefore);
+    if (added.isNotEmpty) {
+      throw StateError('$table rebuild added foreign key violations: $added');
     }
+  }
+
+  /// The rebuilt table's own foreign-key violations, keyed by the offending
+  /// row's primary key so a pre-existing orphan stays identifiable after the
+  /// copy reassigns rowids.
+  ///
+  /// `PRAGMA foreign_key_check(table)` checks only that table's outgoing
+  /// references, never a child table pointing at it; no table in the schema
+  /// references [table] today, so a future one must extend this check.
+  static Set<String> _foreignKeyViolations(Database db) {
+    final ids = {
+      for (final row in db.select(
+        'SELECT rowid AS row_id, compaction_id FROM $table',
+      ))
+        row['row_id']: row['compaction_id'],
+    };
+    return {
+      for (final row in db.select('PRAGMA foreign_key_check($table)'))
+        '${ids[row['rowid']] ?? row['rowid']}|${row['parent']}|${row['fkid']}',
+    };
   }
 
   static void _createIndexes(Database db) {
