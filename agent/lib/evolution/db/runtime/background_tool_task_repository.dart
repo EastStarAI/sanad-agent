@@ -297,7 +297,27 @@ class BackgroundToolTaskRepository {
     String? resultMessageId,
     DateTime? deadlineAt,
     DateTime? at,
-  }) => _state.transaction((tx) {
+  }) => _state.transaction(
+    (tx) => _transitionIn(
+      tx,
+      taskId: taskId,
+      to: to,
+      processFingerprint: processFingerprint,
+      resultMessageId: resultMessageId,
+      deadlineAt: deadlineAt,
+      at: at,
+    ),
+  );
+
+  BackgroundToolTaskRecord? _transitionIn(
+    AgentStateTransaction tx, {
+    required String taskId,
+    required BackgroundToolTaskStatus to,
+    Map<String, dynamic>? processFingerprint,
+    String? resultMessageId,
+    DateTime? deadlineAt,
+    DateTime? at,
+  }) {
     final current = findTask(taskId, transaction: tx);
     if (current == null) return null;
     if (!canTransition(current.status, to)) {
@@ -334,6 +354,57 @@ class BackgroundToolTaskRepository {
       deadlineAt: deadlineAt,
       updatedAt: updatedAt,
     );
+  }
+
+  /// The unfinished durable task of one call in one session, or null.
+  BackgroundToolTaskRecord? findUnfinishedTaskForToolCall(
+    String sessionId,
+    String toolCallId, {
+    AgentStateTransaction? transaction,
+  }) {
+    final rows = (transaction?.db ?? _db).select(
+      '''
+      SELECT * FROM $tableName
+      WHERE session_id = ? AND tool_call_id = ?
+        AND status IN ('running', 'awaiting_user')
+      ORDER BY created_at DESC LIMIT 1
+      ''',
+      [sessionId, toolCallId],
+    );
+    if (rows.isEmpty) return null;
+    return BackgroundToolTaskRecord.fromRow(
+      Map<String, dynamic>.from(rows.first),
+    );
+  }
+
+  /// Ends the durable wait of one call in one session and returns the terminal
+  /// record, or null when nothing waits.
+  ///
+  /// The terminal write and the checkpoint removal commit together. The user
+  /// ended the wait explicitly, so the checkpoint goes even when a work item
+  /// still lists the call; the delivery owner then writes the one entry the
+  /// model sees.
+  BackgroundToolTaskRecord? cancelWaitingTask(
+    String sessionId,
+    String toolCallId,
+  ) => _state.transaction((tx) {
+    final task = findUnfinishedTaskForToolCall(
+      sessionId,
+      toolCallId,
+      transaction: tx,
+    );
+    if (task == null) return null;
+    final updated = _transitionIn(
+      tx,
+      taskId: task.taskId,
+      to: BackgroundToolTaskStatus.cancelled,
+    );
+    SuspendedCheckpointRepository.deleteForSessionAndToolCall(
+      tx.db,
+      sessionId,
+      toolCallId,
+    );
+    return updated;
   });
 
   /// Deletes the suspended checkpoint of [task] unless the session's active

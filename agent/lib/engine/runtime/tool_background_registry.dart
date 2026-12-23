@@ -82,6 +82,25 @@ class BackgroundToolTask {
     this.notes = const [],
   }) : holdsQueue = !startedInBackground;
 
+  /// The record-only carrier the delivery owner reads for a task that is
+  /// already dead: identity and nothing that owns a process or a cancellation.
+  factory BackgroundToolTask.fromRecord(BackgroundToolTaskRecord record) =>
+      BackgroundToolTask(
+        taskId: record.taskId,
+        sessionId: record.sessionId,
+        toolCallId: record.toolCallId,
+        toolName: record.toolName,
+        runId: record.runId,
+        generation: record.generation,
+        cancellationScope: RunCancellationScope(
+          sessionId: record.sessionId,
+          runId: record.runId,
+          workItemId: null,
+          generation: record.generation,
+        ),
+        startedAt: record.createdAt,
+      );
+
   bool get isMoved => movedAt != null;
 
   /// Asks the still-foreground call to move now. Returns false once it already
@@ -400,14 +419,29 @@ class ToolBackgroundRegistry {
     return task.requestMove();
   }
 
-  /// Cancels exactly one live call by its tool-call id (the tool-row x).
+  /// Cancels exactly one call by its tool-call id (the tool-row x or the list
+  /// Cancel).
   ///
   /// Returns false for an unknown or terminal call. It never stops the turn or
-  /// a sibling task: only the matching task's own scope is cancelled.
+  /// a sibling task: only the matching task's own scope is cancelled. A wait
+  /// restored after a restart has no live task, so its durable record is ended
+  /// instead and the delivery owner writes its one entry.
   Future<bool> cancelToolCall(String sessionId, String toolCallId) async {
     final task = taskForToolCall(sessionId, toolCallId);
-    if (task == null) return false;
-    await cancel(task.taskId);
+    if (task != null) {
+      await cancel(task.taskId);
+      return true;
+    }
+    final record = _repository.cancelWaitingTask(sessionId, toolCallId);
+    if (record == null) return false;
+    _delivery?.onTaskSettled(
+      BackgroundToolTask.fromRecord(record),
+      ToolExecutionResult.text(
+        'The background task was cancelled before its outcome arrived.',
+        isError: true,
+      ),
+      BackgroundToolTaskStatus.cancelled,
+    );
     return true;
   }
 

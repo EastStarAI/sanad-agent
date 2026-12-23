@@ -15,6 +15,8 @@ import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:test/test.dart';
 
@@ -579,6 +581,94 @@ void main() {
     await outcome.moved!.settled.future;
   });
 
+  test('list Cancel ends a durable waiting task after a restart', () async {
+    final delivery = _RecordingDelivery();
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+      delivery: delivery,
+    );
+    final now = DateTime.utc(2026, 12, 23, 10);
+    records.insertTask(
+      BackgroundToolTaskRecord(
+        taskId: 'task-waiting',
+        sessionId: sessionId,
+        toolCallId: 'call-waiting',
+        toolName: 'shell_execute',
+        runId: 'run-1',
+        generation: 1,
+        status: BackgroundToolTaskStatus.awaitingUser,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    final checkpoints = SuspendedCheckpointRepository(state);
+    checkpoints.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-waiting',
+        sessionId: sessionId,
+        requestId: 'request-waiting',
+        toolCallId: 'call-waiting',
+        toolName: 'shell_execute',
+        status: 'decision_ready',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+
+    expect(await registry.cancelToolCall(sessionId, 'call-waiting'), isTrue);
+
+    expect(
+      records.findTask('task-waiting')!.status,
+      BackgroundToolTaskStatus.cancelled,
+    );
+    expect(checkpoints.listSuspendedCheckpoints(), isEmpty);
+    expect(delivery.settled, hasLength(1));
+    expect(delivery.settled.single.taskId, 'task-waiting');
+    expect(
+      delivery.settled.single.status,
+      BackgroundToolTaskStatus.cancelled,
+    );
+
+    // A second Cancel has nothing left to end and delivers nothing more.
+    expect(await registry.cancelToolCall(sessionId, 'call-waiting'), isFalse);
+    expect(delivery.settled, hasLength(1));
+  });
+
+  test('list Cancel is scoped to the named session', () async {
+    final delivery = _RecordingDelivery();
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+      delivery: delivery,
+    );
+    final other = SessionManager().createSession('model-252-other').sessionId;
+    final now = DateTime.utc(2026, 12, 23, 10);
+    records.insertTask(
+      BackgroundToolTaskRecord(
+        taskId: 'task-other',
+        sessionId: other,
+        toolCallId: 'call-shared',
+        toolName: 'shell_execute',
+        runId: 'run-1',
+        generation: 1,
+        status: BackgroundToolTaskStatus.awaitingUser,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+
+    expect(await registry.cancelToolCall(sessionId, 'call-shared'), isFalse);
+
+    expect(
+      records.findTask('task-other')!.status,
+      BackgroundToolTaskStatus.awaitingUser,
+    );
+    expect(delivery.settled, isEmpty);
+  });
+
   test('the tool-row x cancels exactly the named call', () async {
     final first = register(toolCallId: 'call-a');
     final second = register(toolCallId: 'call-b');
@@ -627,6 +717,20 @@ void main() {
     pending.complete(ToolExecutionResult.text('done'));
     await task.settled.future;
   });
+}
+
+/// Records what the registry hands the second-entry owner.
+class _RecordingDelivery implements BackgroundEntryDelivery {
+  final List<({String taskId, BackgroundToolTaskStatus status})> settled = [];
+
+  @override
+  void onTaskSettled(
+    BackgroundToolTask task,
+    ToolExecutionResult result,
+    BackgroundToolTaskStatus status,
+  ) {
+    settled.add((taskId: task.taskId, status: status));
+  }
 }
 
 /// Counts terminal writes and fails every one, so a test can prove the
