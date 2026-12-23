@@ -29,6 +29,7 @@ class FileContentView extends StatelessWidget {
   const FileContentView({
     super.key,
     required this.path,
+    required this.storageScope,
     required this.lines,
     required this.contentLength,
     required this.maxLineLength,
@@ -38,6 +39,11 @@ class FileContentView extends StatelessWidget {
   });
 
   final String path;
+
+  /// Conversation identity scoping remembered scroll places, so the same path
+  /// open in another conversation starts at its own offset.
+  final String storageScope;
+
   final List<String> lines;
   final int contentLength;
   final int maxLineLength;
@@ -74,7 +80,9 @@ class FileContentView extends StatelessWidget {
         highlightedSpan: span,
         scrollController: scrollController,
         horizontalScrollKey: const Key('right_panel_file_code_horizontal'),
-        horizontalScrollStorageKey: PageStorageKey<String>('right_panel_file_code_horizontal:$path'),
+        horizontalScrollStorageKey: PageStorageKey<String>(
+          'right_panel_file_code_horizontal:$storageScope:$path',
+        ),
         decorated: false,
       );
     }
@@ -94,7 +102,7 @@ class FileContentView extends StatelessWidget {
         builder: (context, constraints) {
           final width = math.max(constraints.maxWidth, estimatedWidth);
           return KeyedSubtree(
-            key: PageStorageKey<String>('right_panel_file_plain_horizontal:$path'),
+            key: PageStorageKey<String>('right_panel_file_plain_horizontal:$storageScope:$path'),
             child: SingleChildScrollView(
               key: const Key('right_panel_file_plain_horizontal'),
               scrollDirection: Axis.horizontal,
