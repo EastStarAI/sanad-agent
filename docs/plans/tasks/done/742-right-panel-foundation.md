@@ -74,6 +74,11 @@ on a running one, and details on tap.
 - **Finding 3 - rebuild storm while output streams.** Reopened G1. The tab
   selects a value-equal projection, so a streamed text delta rebuilds nothing.
 
+Repair commits: `17394fc32` (finding 1), `0cfacd1a6` (finding 2),
+`e500297bf` (finding 3), `d9ec77729` (tab subscription owner), then the
+`plan/252-background-tools` merge `668c6e6ff`. The gates stay unticked until the
+repair is reviewed.
+
 ## Gates
 
 ### G1 - Background tasks tab
