@@ -16,7 +16,7 @@ A legacy database whose compaction status CHECK predates `cancelled` opens again
 ## Locked decisions and scope
 - Measured read-only on a real database: 171 message rows point at deleted sessions, the whole-database `PRAGMA foreign_key_check` refused the upgrade at every start, and it cost 5 s on a 5 GB database while the one-table check cost 0 s.
 - The rebuild verifies only what it can break: `PRAGMA foreign_key_check(session_compaction_operations)`. No table in the schema references it today, so no dependent-table check is added.
-- A row already orphaned inside the rebuilt table is an old defect: it is copied unchanged, and only a violation the rebuild added fails the start (before/after comparison keyed by `compaction_id`).
+- A row already orphaned inside the rebuilt table is an old defect: it is copied unchanged, and only a violation the rebuild added fails the start (before/after violation counts per `(parent, fkid)`, not keyed by rowid or `compaction_id`).
 - No other migration in `agent/lib/evolution/db` runs a whole-database check; `foreign_key_check` appears only in `compaction_schema.dart`.
 - Scope: `agent/lib/evolution/db/schema/compaction_schema.dart`, `agent/lib/evolution/db/schema/schema_migration_support.dart`, `agent/lib/evolution/db/compaction_message_anchor_locator.dart`, `agent/lib/evolution/db/migrations/fork_compaction_endpoint_repair.dart`, their tests, `agent/lib/evolution/db/AGENTS.md`, `docs/technical/context_compaction.md`, and `docs/technical/agent_database_schema.md`. No Client change, no Home access.
 
