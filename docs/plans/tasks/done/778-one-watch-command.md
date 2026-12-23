@@ -27,46 +27,46 @@ Replace the coordinator's private wrapper scripts with one command, `supervisor.
 ## Gates
 
 ### G0 - Task plan
-- [ ] Confirm plan number 778 is free; write and commit `docs/plans/tasks/778-one-watch-command.md`.
+- [x] Confirm plan number 778 is free; write and commit `docs/plans/tasks/778-one-watch-command.md`.
 
 ### G1 - Red tests first
-- [ ] `test/watch_grouped_test.mjs`: eight external comments in one batch are all printed in full and counted (`EVENTS 8`); a held external event plus a timeout prints the event and exits 0; a finished review prints its verdict, its blocking lines, and its report path; the idle alert prints once and again only when the work answer changes; health failure prints once after three failures; explicit options beat the config; `guard` starts from the config cursor.
-- [ ] Watch each test fail for the missing behavior (red), then implement.
+- [x] `test/watch_grouped_test.mjs`: eight external comments in one batch are all printed in full and counted (`EVENTS 8`); a held external event plus a timeout prints the event and exits 0; a finished review prints its verdict, its blocking lines, and its report path; the idle alert prints once and again only when the work answer changes; health failure prints once after three failures; explicit options beat the config; `guard` starts from the config cursor.
+- [x] Watch each test fail for the missing behavior (red: 6 failed, the timeout race already passed as a regression guard), then implement (`7/7` in `7461.088ms`).
 
 ### G2 - Implementation
-- [ ] `supervisor-watch-config.mjs`: config load/validate, seat default, CLI precedence, guard cursor.
-- [ ] `supervisor-external.mjs`: multiple sources, per-source cursor slots, stable item ids.
-- [ ] `supervisor-watch.mjs`: continuous grouped mode, headers and details, hook scheduling, idle alert, post-print acknowledgement unchanged.
-- [ ] `supervisor-summary.mjs`: the one `now:` line with version noise only when behind.
-- [ ] `supervisor.mjs`: repeatable `--external`, `--idle-min`, help text.
+- [x] `supervisor-watch-config.mjs` (163 lines): config load/validate, seat default only when a config exists, CLI precedence, guard cursor.
+- [x] `supervisor-external.mjs`: multiple sources, per-source cursor slots, stable item ids, shared batch decision.
+- [x] `supervisor-watch.mjs`: continuous grouped mode, headers and details, hook scheduling, idle alert, post-print acknowledgement unchanged.
+- [x] `supervisor-summary.mjs`: the one `now:` line with version noise only when behind.
+- [x] `supervisor.mjs`: repeatable `--external`, `--idle-min`, help text.
 
 ### G3 - Skill documentation and bundled output
-- [ ] Replace the watch and watch/guard pair sections in `SKILL.md` (no append) and update `references/watch-and-events.md` and `references/scripts.md`.
-- [ ] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check`.
+- [x] Replace the watch and watch/guard pair sections in `SKILL.md` (no append) and update `references/watch-and-events.md` and `references/scripts.md`.
+- [x] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check` (`8` skills, `79` files, `2889ea81…`).
 
 ### G4 - Verification and delivery
-- [ ] Run the whole skill test directory in bounded parts and record each duration.
-- [ ] Landing checks from the root: `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Archive the task file under `docs/plans/tasks/done/`, add its `docs/llms.txt` line, commit locally (no push, no PR, no attribution lines), and write the 10-line `REPORT.md` with this machine's exact config example.
+- [x] Run the whole skill test directory in bounded parts and record each duration: `75/75` in `11406.173334ms` (watch, external, summary, guard, reminders, card hook), `79/79` in `147670.403708ms` (supervisor), `151/151` in `33341.983875ms` (incident regression, bootstrap, claude, follow, handover, process guard, progress stall, retry, role skills, single instance, stall policy, start-after, timing): 305 pass, 0 fail.
+- [x] Landing checks from the root: `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` (exit 0) and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` (exit 0 after the archive commit).
+- [x] Archive the task file under `docs/plans/tasks/done/`, add its `docs/llms.txt` line, commit locally (no push, no PR, no attribution lines), and write the 10-line `REPORT.md` with this machine's exact config example.
 
 ## Acceptance Criteria
 
-- [ ] `supervisor.mjs watch` with no arguments loads the config, blocks, and prints one grouped batch per event with a complete external comment.
-- [ ] `EVENTS <n>` counts exactly the printed events and names their task and external item ids.
-- [ ] A terminal task's batch shows the verdict line, every merge-blocking line, and the full report path from its own output directory.
-- [ ] An event in the timeout cycle is never dropped, and the process does not claim a timeout when it printed one.
-- [ ] Cursor and external offset advance only after the line is flushed.
-- [ ] `health` fails three times -> one event; unchanged failures never repeat. `after` runs once per batch. The idle `work` answer prints once per distinct answer.
-- [ ] `guard` with no options works from the config cursor; explicit options still win.
-- [ ] No tracker name, no live-state write from tests, no second watch implementation.
+- [x] `supervisor.mjs watch` with no arguments loads the config, blocks, and prints one grouped batch per event with a complete external comment.
+- [x] `EVENTS <n>` counts exactly the printed events and names their task and external item ids.
+- [x] A terminal task's batch shows the verdict line, every merge-blocking line, and the full report path from its own output directory.
+- [x] An event in the timeout cycle is never dropped, and the process does not claim a timeout when it printed one.
+- [x] Cursor and external offset advance only after the line is flushed.
+- [x] `health` fails three times -> one event; unchanged failures never repeat. `after` runs once per batch. The idle `work` answer prints once per distinct answer.
+- [x] `guard` with no options works from the config cursor; explicit options still win.
+- [x] No tracker name, no live-state write from tests, no second watch implementation.
 
 ## Definition of Done
 
-- [ ] All gates ticked and committed in order.
-- [ ] Whole test directory passes with per-file durations recorded.
-- [ ] Both landing checks pass with `LC_ALL=en_US.UTF-8`.
-- [ ] Skill docs updated, bundled skills regenerated and checked.
-- [ ] Task archived in `done/`, `docs/llms.txt` updated, clean worktree, no push and no PR, `REPORT.md` written.
+- [x] All gates ticked and committed in order.
+- [x] Whole test directory passes with per-file durations recorded.
+- [x] Both landing checks pass with `LC_ALL=en_US.UTF-8`.
+- [x] Skill docs updated, bundled skills regenerated and checked.
+- [x] Task archived in `done/`, `docs/llms.txt` updated, clean worktree, no push and no PR, `REPORT.md` written.
 
 ## Timing
 

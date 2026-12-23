@@ -144,13 +144,18 @@ export function createExternalEvents({
 
   let runningCards = new Set();
   let runningStamp = null;
+  // A stable id per external line for the grouped header: the card number when
+  // the producer names one, otherwise this watcher's own line ordinal.
+  let lineSeq = 0;
 
   function externalEventEntry({ at, text, card, level }) {
+    lineSeq += 1;
     return {
       version: WATCH_EVENT_VERSION,
       run: null,
       source: 'external',
       kind: 'external_event',
+      itemId: card != null ? `#${card}` : `ext-${lineSeq}`,
       level,
       card,
       text,
@@ -384,6 +389,11 @@ export function createExternalEvents({
       return { level1, notices: noticeQueue.splice(0) };
     },
 
+    /** What the D49 batch decision needs to know about this source's hold. */
+    pendingInfo() {
+      return { count: pending.length, oldestAt: pending[0]?.firstAt ?? null };
+    },
+
     /** Flush the held batch when D49 allows it, and return what was flushed. */
     flushDecision({ localActions, seatFree }) {
       const decision = decideExternalFlush({
@@ -410,19 +420,23 @@ export function createExternalEvents({
       }
     },
 
-    /** Persist the contiguous settled offset into the watch cursor. */
-    commit(cursor) {
+    /**
+     * Persist the contiguous settled offset into the watch cursor. `key` is the
+     * per-source slot when several external sources share one cursor; the
+     * single-source form keeps the original `external` record.
+     */
+    commit(cursor, key = null) {
       if (spec.kind !== 'file' || !cursor || typeof cursor !== 'object') return false;
-      let offset = cursor.external?.path === spec.path && Number.isInteger(cursor.external.offset)
-        ? cursor.external.offset
-        : 0;
+      const slot = key == null ? cursor.external : cursor.externals?.[key];
+      let offset = slot?.path === spec.path && Number.isInteger(slot.offset) ? slot.offset : 0;
       while (order.length && order[0].settled) {
         const record = order.shift();
         if (record.endOffset > offset) offset = record.endOffset;
       }
-      const previous = cursor.external?.path === spec.path ? cursor.external.offset : null;
+      const previous = slot?.path === spec.path ? slot.offset : null;
       if (previous === offset) return false;
-      cursor.external = { path: spec.path, offset };
+      if (key == null) cursor.external = { path: spec.path, offset };
+      else (cursor.externals ??= {})[key] = { path: spec.path, offset };
       return true;
     },
 

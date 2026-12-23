@@ -12,6 +12,7 @@
 // The wake vocabulary itself is shared with `watch-once.mjs` through
 // `supervisor-events.mjs`; this module only decides when to read the journal.
 
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, watch } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -36,12 +37,67 @@ import {
   isActionableEvent,
 } from './supervisor-events.mjs';
 import { boundCardLine, parseCardHookLine, writeRunningCards } from './supervisor-cards.mjs';
-import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
-import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
+import { buildWatchSummaries, formatNowLine, formatRoute, parseSizeCaps, readTasks, taskArg } from './supervisor-summary.mjs';
+import { createExternalEvents, decideExternalFlush, parseExternalSpec } from './supervisor-external.mjs';
 import { dueReminders as loadDueReminders, markRemindersDelivered, reminderWatchEntry } from './supervisor-reminders.mjs';
 import { coordinatorIdentity, watchPresenceStart } from './supervisor-presence.mjs';
+import { loadWatchSettings } from './supervisor-watch-config.mjs';
+import { clockNowMs } from './supervisor-test-clock.mjs';
 
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
+
+// The one watch command's own rhythm. A quiet minute is a minute with no event
+// and no earlier hook run; three failed health checks in a row are worth one
+// event; a hook is bounded so a stuck command can never freeze the watcher.
+const QUIET_MINUTE_MS = 60_000;
+const HEALTH_FAILURE_THRESHOLD = 3;
+const HOOK_TIMEOUT_MS = 120_000;
+const HOOK_OUTPUT_LIMIT = 8 * 1024;
+const REPORT_NAMES = ['review.md', 'REPORT.md', 'finalMessage'];
+const BLOCKING_LINE = /^\s*(?:[-*]\s*)?(?:blocks?\s+the\s+merge|merge\s+blocker|blocking\b|blocked\b|not\s+ready)\b/i;
+
+function taskOutputDir(runDir, task) {
+  const spec = readTasks(runDir).find((entry) => entry?.id === task?.id);
+  const args = Array.isArray(spec?.args) ? spec.args : [];
+  const named = taskArg(args, '--out-dir') ?? taskArg(args, '--execution-root');
+  if (named) return resolve(named);
+  if (task?.briefPath) return dirname(task.briefPath);
+  if (task?.resultPath) return dirname(task.resultPath);
+  return runDir;
+}
+
+function reportFor(runDir, task) {
+  const dir = taskOutputDir(runDir, task);
+  for (const name of REPORT_NAMES) {
+    const path = join(dir, name);
+    if (!existsSync(path)) continue;
+    try {
+      return { path, text: readFileSync(path, 'utf8') };
+    } catch {
+      continue;
+    }
+  }
+  if (task?.resultPath && existsSync(task.resultPath)) {
+    try {
+      const doc = JSON.parse(readFileSync(task.resultPath, 'utf8'));
+      const final = doc.finalMessage ?? doc.final_message ?? doc.text;
+      if (typeof final === 'string' && final.trim()) return { path: task.resultPath, text: final };
+    } catch {}
+  }
+  return { path: null, text: null, dir };
+}
+
+function taskReportDetails(runDir, task) {
+  const report = reportFor(runDir, task);
+  const lines = String(report.text ?? '').split(/\r?\n/).map((line) => line.trim());
+  const verdict = lines.find(Boolean) ?? null;
+  const blocking = [...new Set(lines.filter((line) => BLOCKING_LINE.test(line)))];
+  const details = [];
+  if (verdict) details.push(`VERDICT  ${verdict.slice(0, 400)}`);
+  if (blocking.length) details.push('BLOCKS THE MERGE', ...blocking);
+  details.push(report.path ? `REPORT  ${report.path}` : `REPORT  none in ${report.dir} (review.md, REPORT.md or finalMessage)`);
+  return { verdict, blocking, reportPath: report.path, details };
+}
 
 function readManifestQuiet(runDir) {
   const path = runPaths(runDir).manifest;
@@ -391,6 +447,7 @@ function enrichWatchEvent(runDir, event) {
       return {
         ...enriched,
         actionable: true,
+        cardHookFailed: !isSucceeded,
         cardHookLine: bounded,
         line: `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook  ${bounded}`,
       };
@@ -440,6 +497,15 @@ function enrichWatchEvent(runDir, event) {
     ? Math.max(0, (parseIsoMillis(finishedAt) ?? Date.now()) - (parseIsoMillis(startedAt) ?? 0))
     : null;
   const result = terminal ? taskResultForView(task) : null;
+  // A finished task is not triaged from its one-line result: the batch carries
+  // the verdict, every merge-blocking line, and where the full report lives.
+  if (terminal && task) {
+    const report = taskReportDetails(runDir, task);
+    enriched.verdict = report.verdict;
+    enriched.blocking = report.blocking;
+    enriched.reportPath = report.reportPath;
+    enriched.details = report.details;
+  }
   enriched.elapsedMs = elapsedMs;
   enriched.elapsed = elapsedMs == null ? null : formatDuration(elapsedMs);
   enriched.attempt = task?.attempt ?? 1;
@@ -479,23 +545,26 @@ function enrichWatchEvent(runDir, event) {
  * lost, and nothing already handled is printed twice.
  */
 export async function watchCommand(options) {
-  const runDirs = [...new Set(options.runs.map((entry) => resolve(entry)))];
-  let externalSpec = null;
-  if (options.external != null) {
+  // Options first, then the machine-local config, then the live seat: the file
+  // only fills what the caller omitted, so every explicit option still wins.
+  const settings = loadWatchSettings({ options });
+  const runDirs = [...new Set(settings.runDirs.map((entry) => resolve(entry)))];
+  const externalSpecs = [];
+  for (const value of settings.external) {
     try {
-      externalSpec = parseExternalSpec(options.external);
+      externalSpecs.push(parseExternalSpec(value));
     } catch (error) {
       fail(error.message);
     }
   }
-  if (!runDirs.length && !externalSpec) fail('watch requires at least one --run or --external');
+  if (!runDirs.length && !externalSpecs.length) fail('watch requires at least one --run or --external');
   for (const runDir of runDirs) {
     if (!existsSync(runDir)) fail(`run directory does not exist: ${runDir}`);
   }
-  if (!options.cursor) fail('watch requires --cursor <file>');
-  const cursorPath = resolve(options.cursor);
+  if (!settings.cursor) fail('watch requires --cursor <file>');
+  const cursorPath = resolve(settings.cursor);
   // Presence is keyed by the cursor, so every watch of this coordinator - a
-  // new process every minute in a caller loop - is the same watch to the guard.
+  // restart, a new process, the same file - is the same watch to the guard.
   const presence = watchPresenceStart({ identity: coordinatorIdentity({ cursor: cursorPath }) });
   if (presence.notice) process.stderr.write(`supervisor: ${presence.notice}\n`);
   const once = options.once === true;
@@ -513,6 +582,12 @@ export async function watchCommand(options) {
     fail(error.message);
   }
   const summaryCache = {};
+  // Grouped output is the configured coordinator interface: one header per
+  // batch, complete events, and one closing line. `--json` keeps its entry
+  // stream for tools, and an unconfigured invocation keeps the old text shape.
+  const grouped = settings.loaded && options.json !== true;
+  const hooks = settings.hooks;
+  const idleMs = settings.idleMs;
 
   const cursor = loadCursor(cursorPath);
   const runs = runDirs.map((runDir) => ({
@@ -532,16 +607,22 @@ export async function watchCommand(options) {
   };
   const waitForWake = () => new Promise((resolvePromise) => { wake = resolvePromise; });
 
-  const events = externalSpec ? createExternalEvents({
-    spec: externalSpec,
-    runningCardsPath: options['running-cards'] ? resolve(options['running-cards']) : null,
-    startOffset: externalSpec.kind === 'file'
-      && cursor.external?.path === externalSpec.path
-      && Number.isInteger(cursor.external.offset)
-      ? cursor.external.offset
-      : 0,
+  // Several sources share one cursor: a single source keeps the original
+  // `external` record, more than one gets a slot per source key.
+  const externalKeys = externalSpecs.map((spec, index) => {
+    if (externalSpecs.length === 1) return null;
+    return spec.kind === 'file' ? spec.path : `command-${index}`;
+  });
+  const externalOffset = (key, path) => {
+    const slot = key == null ? cursor.external : cursor.externals?.[key];
+    return slot?.path === path && Number.isInteger(slot.offset) ? slot.offset : 0;
+  };
+  const externalHandles = externalSpecs.map((spec, index) => createExternalEvents({
+    spec,
+    runningCardsPath: settings.runningCards ? resolve(settings.runningCards) : null,
+    startOffset: spec.kind === 'file' ? externalOffset(externalKeys[index], spec.path) : 0,
     announce,
-  }) : null;
+  }));
 
   const pendingCursor = new Map();
   const pendingReminderIds = new Set();
@@ -551,6 +632,103 @@ export async function watchCommand(options) {
   let drained = null;
   let stopped = false;
   const watchers = [];
+
+  // Hooks are the machine's own commands: the supervisor owns only when they
+  // run and how their outcome is reported, never what they do. Activity is the
+  // last task event, so a long-quiet run is what the idle alert is about.
+  let lastActivityAt = (() => {
+    let last = null;
+    for (const run of runs) {
+      for (const event of readJournalEvents(run.journal) ?? []) {
+        const at = parseIsoMillis(event.at);
+        if (at != null) last = last == null ? at : Math.max(last, at);
+      }
+    }
+    return last ?? clockNowMs();
+  })();
+  let lastHealthAt = lastActivityAt;
+  let lastWorkAt = lastActivityAt;
+  let healthFailures = 0;
+  let lastWorkAnswer = null;
+  let lastAfterFailure = null;
+  const hookQueue = [];
+
+  const runHook = (command) => {
+    const result = spawnSync(command, {
+      shell: true,
+      encoding: 'utf8',
+      timeout: HOOK_TIMEOUT_MS,
+      maxBuffer: HOOK_OUTPUT_LIMIT * 4,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim();
+    return { ok: result.status === 0, output: output.slice(0, HOOK_OUTPUT_LIMIT) };
+  };
+
+  const hookEntry = ({ kind, id, label, text, emphasize = false }) => {
+    const lines = String(text ?? '').split(/\r?\n/).map((line) => line.trimEnd()).filter((line) => line.trim());
+    const [first = '', ...rest] = lines;
+    return {
+      version: WATCH_EVENT_VERSION,
+      run: null,
+      source: 'hook',
+      kind,
+      itemId: id,
+      at: new Date(clockNowMs()).toISOString(),
+      actionable: true,
+      line: `${emphasize ? '!!! ' : ''}${label}  ${first}`,
+      details: rest,
+    };
+  };
+
+  // The after hook is a side effect of a batch, not one of its events: its
+  // output trails the closing line, and an unchanged failure is not repeated.
+  const runAfterHook = () => {
+    if (!hooks.after) return;
+    const result = runHook(hooks.after);
+    const text = result.output.trim();
+    if (!text) return;
+    if (!result.ok && text === lastAfterFailure) return;
+    lastAfterFailure = result.ok ? null : text;
+    const label = result.ok ? 'AFTER' : '!!! AFTER';
+    process.stdout.write(`${label}  ${text.split(/\r?\n/).join('\n  ')}\n`);
+  };
+
+  const runTimedHooks = () => {
+    const now = clockNowMs();
+    if (hooks.health && now - Math.max(lastActivityAt, lastHealthAt) >= QUIET_MINUTE_MS) {
+      lastHealthAt = now;
+      const result = runHook(hooks.health);
+      if (result.ok) {
+        healthFailures = 0;
+      } else {
+        healthFailures += 1;
+        if (healthFailures === HEALTH_FAILURE_THRESHOLD) {
+          hookQueue.push(hookEntry({
+            kind: 'health_failed',
+            id: 'health',
+            label: 'HEALTH',
+            text: [`failed ${healthFailures} times in a row`, result.output].filter(Boolean).join('\n'),
+            emphasize: true,
+          }));
+          announce();
+        }
+      }
+    }
+    if (hooks.work && now - lastActivityAt >= idleMs && now - Math.max(lastActivityAt, lastWorkAt) >= QUIET_MINUTE_MS) {
+      lastWorkAt = now;
+      const result = runHook(hooks.work);
+      const answer = result.output.trim();
+      if (answer !== lastWorkAnswer) {
+        lastWorkAnswer = answer;
+        if (answer) {
+          hookQueue.push(hookEntry({ kind: 'idle_work', id: 'work', label: 'WORK', text: answer }));
+          announce();
+        }
+      }
+    }
+  };
 
   const reportReminderError = (phase, error) => {
     const message = error?.message ?? String(error);
@@ -579,7 +757,9 @@ export async function watchCommand(options) {
       }
     }
     pendingCursor.clear();
-    if (events?.commit(cursor)) changed = true;
+    externalHandles.forEach((handle, index) => {
+      if (handle.commit(cursor, externalKeys[index])) changed = true;
+    });
     if (changed) saveCursor(cursorPath, cursor);
     if (pendingReminderIds.size > 0) {
       const ids = [...pendingReminderIds];
@@ -599,9 +779,16 @@ export async function watchCommand(options) {
   };
 
   const emit = (entry) => {
-    const line = options.json
-      ? `${JSON.stringify(entry)}\n`
-      : `${entry.line}\n${entry.summary ? `summary  ${entry.summary}\n` : ''}`;
+    let line;
+    if (options.json) {
+      line = `${JSON.stringify(entry)}\n`;
+    } else {
+      // A failed card hook stands out, and a finished task's report details
+      // follow its line without being cut.
+      const head = entry.cardHookFailed ? `!!! ${entry.line}` : entry.line;
+      const details = (entry.details ?? []).map((detail) => `  ${detail}\n`).join('');
+      line = `${head}\n${details}${entry.summary ? `summary  ${entry.summary}\n` : ''}`;
+    }
     inFlight += 1;
     // The cursor and reminder delivery advance only after this line is flushed,
     // so a watcher that dies or fails mid-print replays instead of losing it.
@@ -629,6 +816,10 @@ export async function watchCommand(options) {
       for (const event of events) {
         if (event.seq > boundary) boundary = event.seq;
         if (event.seq <= run.handled) continue;
+        // Any new task event is activity: the idle alert is about a run where
+        // nothing has happened, not one whose tasks are busy.
+        const at = parseIsoMillis(event.at);
+        if (at != null) lastActivityAt = Math.max(lastActivityAt, at);
         const enriched = enrichWatchEvent(run.runDir, event);
         for (const entry of Array.isArray(enriched) ? enriched : [enriched]) {
           if (includeAll || entry.actionable) batch.push(entry);
@@ -645,50 +836,79 @@ export async function watchCommand(options) {
     return batch;
   };
 
+  const entryId = (entry) => entry.taskId ?? entry.itemId ?? entry.reminderId ?? entry.kind ?? 'event';
+
   const cycle = async ({ forceExternal = false } = {}) => {
     for (const runDir of runDirs) reconcileRun(runDir);
     const localBatch = scan();
     const dueReminders = readDueReminders();
+    const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
     let batch;
-    if (!events) {
+    if (!externalHandles.length) {
       batch = [...localBatch, ...dueReminders];
     } else {
-      const external = events.poll();
+      const notices = [];
+      const level1 = [];
+      let pendingCount = 0;
+      let oldestPendingAt = null;
+      for (const handle of externalHandles) {
+        const polled = handle.poll();
+        notices.push(...polled.notices);
+        level1.push(...polled.level1);
+        const info = handle.pendingInfo();
+        pendingCount += info.count;
+        if (info.oldestAt != null) {
+          oldestPendingAt = oldestPendingAt == null ? info.oldestAt : Math.min(oldestPendingAt, info.oldestAt);
+        }
+      }
       const actionableLocal = localBatch.filter((entry) => entry.actionable);
       const otherLocal = includeAll ? localBatch.filter((entry) => !entry.actionable) : [];
-      const level3 = forceExternal
-        ? events.flushAll()
-        : events.flushDecision({
-          localActions: actionableLocal.length + dueReminders.length,
-          seatFree: runsHaveFreeSeat(runDirs),
-        });
+      const flush = forceExternal || decideExternalFlush({
+        pendingCount,
+        oldestPendingAt,
+        now: clockNowMs(),
+        seatFree: runsHaveFreeSeat(runDirs),
+        localActions: actionableLocal.length + dueReminders.length,
+      }).flush;
+      const level3 = flush ? externalHandles.flatMap((handle) => handle.flushAll()) : [];
+      if (level1.length || level3.length) lastActivityAt = Math.max(lastActivityAt, clockNowMs());
       // D49 order inside one cycle: source notices, level 1 (local work and due
       // reminders first, then external events touching running cards), level 2,
       // the batched level 3.
-      batch = [...external.notices, ...actionableLocal, ...dueReminders, ...external.level1, ...otherLocal, ...level3];
+      batch = [...notices, ...actionableLocal, ...dueReminders, ...level1, ...otherLocal, ...level3];
     }
+    // Hook events are produced between cycles and join the next batch.
+    batch.push(...hookQueue.splice(0));
     if (batch.length > 0) {
-      const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
-      const summaries = buildWatchSummaries({
-        runDirs,
-        manifests,
-        options,
-        cache: summaryCache,
-        entries: batch,
-      });
-      batch.forEach((entry, index) => {
-        entry.summary = summaries[index];
-      });
+      if (!grouped) {
+        const summaries = buildWatchSummaries({
+          runDirs,
+          manifests,
+          options,
+          cache: summaryCache,
+          entries: batch,
+        });
+        batch.forEach((entry, index) => {
+          entry.summary = summaries[index];
+        });
+      } else {
+        const ids = [...new Set(batch.map(entryId))];
+        process.stdout.write(`EVENTS ${batch.length}${ids.length ? `  ${ids.join(' ')}` : ''}\n`);
+      }
     }
     for (const entry of batch) emit(entry);
     // An external entry is settled only after it is printed: the durable file
     // offset then advances over it.
-    if (events && batch.length > 0) events.settle(batch);
+    for (const handle of externalHandles) handle.settle(batch);
     for (const run of runs) {
       run.handled = Math.max(run.handled, pendingCursor.get(run.runDir) ?? 0);
     }
     await whenDrained();
     if (!writeFailed) flushCursor();
+    if (batch.length > 0 && grouped) {
+      process.stdout.write(`${formatNowLine({ runDirs, manifests, options, cache: summaryCache })}\n`);
+    }
+    if (batch.length > 0) runAfterHook();
     return batch.length;
   };
 
@@ -714,6 +934,7 @@ export async function watchCommand(options) {
   // repairs a run whose supervisor died while no watcher was listening.
   const liveness = setInterval(() => {
     presence.beat();
+    runTimedHooks();
     announce();
   }, 500);
   const stop = () => {
@@ -723,7 +944,7 @@ export async function watchCommand(options) {
     for (const watcher of watchers) {
       try { watcher.close(); } catch {}
     }
-    events?.stop();
+    for (const handle of externalHandles) handle.stop();
   };
 
   const deadline = { handle: null };

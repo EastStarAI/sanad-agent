@@ -113,7 +113,7 @@ Usage:
   supervisor.mjs set-concurrency --run <dir> --max <n> [--json]
   supervisor.mjs close --run <dir> [--abort-queued] [--wait] [--json]
   supervisor.mjs status (--run <dir> [--run <dir> ...]) [--brief] [--json] [--task <id>]
-  supervisor.mjs watch [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...] [--external <command|file:path>] [--running-cards <file>]
+  supervisor.mjs watch [--run <dir> ...] [--cursor <file>] [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...] [--external <command|file:path> ...] [--running-cards <file>] [--idle-min <n>]
   supervisor.mjs guard --cursor <file> [--absent-sec <n>] [--interval-sec <n>]
   supervisor.mjs inspect --run <dir> --task <id>
   supervisor.mjs timeline --run <dir> --task <id> [--follow]
@@ -161,6 +161,14 @@ processes that are gone) is flagged past --queued-stall-ms
 last handled sequence per run in --cursor, replays everything an orchestrator
 missed, and prints exactly one line per actionable event (terminal states,
 blocked/intervention, and stall notices). Plain progress is never a wake-up.
+With no options it reads <configRoot>/delegate-task-supervisor/watch.json (run,
+cursor, external sources, runningCards, idleMin, and the health/after/work
+command hooks) and blocks continuously: no caller loop and no caller timeout.
+The run defaults to the live run of the per-user seat, and explicit options
+always win over the file. In that configured text mode one batch prints
+\`EVENTS <n>\` with its task and external ids, every event complete (a finished
+task also its verdict, merge-blocking lines, and report path), and one closing
+\`now:\` line; --json keeps its entry stream.
 --once prints the current batch and exits, which suits an orchestrator that is
 re-invoked when the watcher exits. Add --linger-sec <n> to keep consuming for n
 seconds after that first batch instead: every alert that arrives in the window is
@@ -254,7 +262,7 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 function parseOptions(argv) {
-  const options = { _: [], runs: [], sizeCaps: [] };
+  const options = { _: [], runs: [], externals: [], sizeCaps: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (!token.startsWith('--')) {
@@ -278,6 +286,10 @@ function parseOptions(argv) {
       // `--size-cap` repeats for `watch`: each entry is one configured file cap.
       options.sizeCaps.push(value);
       options[key] = value;
+    } else if (key === 'external') {
+      // `--external` repeats for `watch`: each entry is one generic source.
+      options.externals.push(value);
+      options.external = value;
     } else {
       options[key] = value;
     }

@@ -8,34 +8,71 @@ Read this when you run `watch` with an external source, use a linger window, or 
 
 **External event source.** `watch --external <command|file:path>` adds one generic source to the same stream (D38: the supervisor holds no tracker code). Each physical line is one event and its first `#<number>` is its card number; `file:<path>` reads an appended file instead of running a command. The coordinator writes the cards that are running work, one per line (`123` or `#123`), to the file given by `--running-cards`, and D49 orders the merge: level 1 at once (local action-needed events first, then external lines touching a running card), level 2 the other local events (`--all`), level 3 the remaining external lines, batched until a seat is free or local events are quiet and never held past ten minutes. A source that fails or exits prints one clear notice and is restarted with bounded exponential backoff; after the bound it stops and local events keep flowing. A file source resumes from the offset recorded in the cursor. In local mode no external source is configured (D42).
 
-## A one-shot watcher is not a daemon
+## One watch command
 
-**A one-shot watcher is not a daemon.** `supervisor.mjs watch --once` prints the current batch and returns by design: everything journaled after it exits stays unread until it is invoked again. On 2026-11-09 (run13) that cost three `blocked` transitions and four `follow_lost` records, which sat unread for 17 minutes after the run had already stopped. For a coordinator that wants to be told, keep the watcher running with an additive linger window instead of re-invoking it by hand:
+`supervisor.mjs watch` with no options reads the machine config
+(`<configRoot>/delegate-task-supervisor/watch.json`) and blocks continuously:
+the coordinator runs no caller loop and sets no caller timeout. The config
+holds `run` (a string or array; default the live run of the per-user seat),
+`cursor`, `external` (one or more `command` / `file:<path>` sources),
+`runningCards`, `idleMin`, and the optional command hooks `health`, `after`, and
+`work`. Explicit options still win over the file. In that configured text mode a
+batch prints `EVENTS <n>` with its task and external ids, every event complete
+(an external comment is never cut), a finished task's verdict, merge-blocking
+lines, and report path, a `!!!` failed card hook, and one closing `now:` line.
 
-```bash
-node "<skill-dir>/scripts/supervisor.mjs" watch \
-  --run <run-directory> \
-  --cursor <cursor-file> \
-  --once --linger-sec 3600 \
-  --summary-command "./scripts/sanad-dev inventory --no-size --no-pr --no-remote"
-```
+The hooks are the machine's own commands: `health` runs on every quiet minute
+and three consecutive failures become one event (an unchanged failure never
+repeats); `after` runs once after an event; `work` is asked when no task event
+has arrived for `idleMin` and its lines print once per changed answer.
 
-`--linger-sec <n>` keeps consuming for `n` seconds after the first batch and prints every later alerting transition as it arrives; with it set, `--timeout-sec` measures "no new actionable event for n seconds" from the last printed batch instead of from the start. Omitting the flag keeps the documented one-shot contract exactly. `--cursor` still advances only after a line is flushed, so a killed watcher replays rather than loses. The optional `--summary-command` above uses the cheap read-only inventory path (no disk scan, no pull-request lookup) to compute the worktree/orphan/test-environment segment once per event batch.
+`--once` keeps the one-shot contract: it prints the current batch and returns,
+so everything journaled after it exits stays unread until it is invoked again.
+On 2026-11-09 (run13) that cost three `blocked` transitions and four
+`follow_lost` records, which sat unread for 17 minutes after the run had already
+stopped. `--linger-sec <n>` keeps consuming for n seconds after the first batch
+instead, and `--timeout-sec <n>` still means "no new actionable event for n
+seconds": an event printed in the timeout cycle is a success, never a timeout.
 
 ## One event, one compact summary
 
-After each printed text event (and attached as `summary` on each `--json` entry), `watch` prints one short `summary` line built from cheap local reads only; a machine-local wrapper script that filtered events and ran these checks is retired. It reports seats `active/max` and `queued`, commits behind the locally known `origin/main` for the delegation CLI the supervisor spawns (`sanad --version` now prints its build `Commit:`; the build SHA is cached while the count is recomputed against the local ref each refresh), the running daemon resolved for the event's task Home and gateway endpoint (live `dev/runtime-launcher-*.json` lease only; `?` when no matching runtime can be identified), and the supervisor code, disk free from a single `statfsSync` call (omitted when the runtime exposes none; no subprocess), and every configured file cap. Two options feed the project-specific parts: `--summary-command <command>` runs one user-configured read-only command once per event batch and condenses its output (inventory-shaped text or JSON reduces to worktrees removable/keep/dirty, test environments, and orphans; any other text is condensed to its last line), and repeatable `--size-cap <path>:<bytes>` reports each file's size against its cap (`ok` or `OVER`). No network is used, no per-session CLI call is made, and no running-test-process count is attempted.
+After each printed text event in an unconfigured invocation (and attached as
+`summary` on each `--json` entry), `watch` prints one short `summary` line built
+from cheap local reads only; a machine-local wrapper script that filtered
+events and ran these checks is retired. In the configured grouped mode the
+summary is one closing `now:` line per batch instead, and the version note
+appears only when a code path is actually behind. It reports seats
+`active/max` and `queued`, commits behind the locally known `origin/main` for
+the delegation CLI the supervisor spawns (`sanad --version` now prints its build
+`Commit:`; the build SHA is cached while the count is recomputed against the
+local ref each refresh), the running daemon resolved for the event's task Home
+and gateway endpoint (live `dev/runtime-launcher-*.json` lease only; `?` when no
+matching runtime can be identified), and the supervisor code, disk free from a
+single `statfsSync` call (omitted when the runtime exposes none; no subprocess),
+and every configured file cap. Two options feed the project-specific parts:
+`--summary-command <command>` runs one user-configured read-only command once
+per event batch and condenses its output (inventory-shaped text or JSON reduces
+to worktrees removable/keep/dirty, test environments, and orphans; any other
+text is condensed to its last line), and repeatable `--size-cap <path>:<bytes>`
+reports each file's size against its cap (`ok` or `OVER`). No network is used, no
+per-session CLI call is made, and no running-test-process count is attempted.
 
 ## Watch guard
 
-A one-shot watcher wakes nobody once it has ended, so a coordinator keeps a `guard` beside its watch and starts both again when either ends. The guard is silent while a watch of the same coordinator runs, tolerates the normal gap between two watches (a caller loop that restarts `watch --once` every minute is continuous watching), and ends with exactly one line when no watch has run for a continuous limit:
+A one-shot watcher wakes nobody once it has ended, so a coordinator keeps a
+`guard` beside its watch and starts both again when either ends. With a watch
+config the guard needs no options either: it takes the same cursor. It is
+silent while a watch of the same coordinator runs, tolerates the normal gap
+between two watches (a caller loop that restarts `watch --once` every minute is
+continuous watching), and ends with exactly one line when no watch has run for a
+continuous limit:
 
 ```bash
-node "<skill-dir>/scripts/supervisor.mjs" guard --cursor <same-cursor-file> [--absent-sec <n>]
+node "<skill-dir>/scripts/supervisor.mjs" guard [--cursor <file>] [--absent-sec <n>]
 ```
 
 - The line names the absent duration, the limit, the action (start the watch and the guard again), and the waiting work: unread events counted from the cursor against each run journal, and due reminders from the machine-local store. `--absent-sec` changes the limit (default 600); `--interval-sec` is the compressed-time diagnostic for tests.
-- Identity is the resolved `--cursor` file (the same file the watch uses), canonicalized through its nearest existing ancestor so a cursor that does not exist yet still matches later under a symlinked folder. Two coordinators never share presence, and a watch for another cursor never satisfies a guard.
+- Identity is the resolved cursor (option or config), canonicalized through its nearest existing ancestor so a cursor that does not exist yet still matches later under a symlinked folder. Two coordinators never share presence, and a watch for another cursor never satisfies a guard.
 - Presence lives outside any run at `<configRoot>/delegate-task-supervisor/presence/<identity-hash>/` as small JSON records with a pid, the process start token, and a five-second heartbeat. A killed process, a reused pid, and a restart are therefore never mistaken for a live watch or guard; a stale record is replaced on the next start, and a broken presence path never stops the watch itself.
 - Waking after a long sleep raises no alarm: the guard restarts its absence count when one loop gap is far larger than the interval, so only awake time counts.
 - A second guard for the same coordinator refuses while the first is live (it names the pid); replacing would only duplicate the alarm line and race on one record.

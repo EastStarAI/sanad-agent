@@ -13,7 +13,8 @@ import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'nod
 import { basename, join, resolve } from 'node:path';
 
 import { codeStaleness } from './supervisor-provenance.mjs';
-import { runPaths } from './supervisor-core.mjs';
+import { formatDuration, parseIsoMillis, runPaths } from './supervisor-core.mjs';
+import { TERMINAL_STATUSES } from './supervisor-events.mjs';
 
 const SUMMARY_COMMAND_TIMEOUT_MS = 10_000;
 const GIT_TIMEOUT_MS = 2_000;
@@ -89,7 +90,7 @@ export function behindOriginMain(cwd, commit) {
   return Number.isInteger(behind) && behind >= 0 ? behind : null;
 }
 
-function readTasks(runDir) {
+export function readTasks(runDir) {
   try {
     const doc = JSON.parse(readFileSync(runPaths(runDir).tasks, 'utf8'));
     return Array.isArray(doc?.tasks) ? doc.tasks : [];
@@ -98,7 +99,7 @@ function readTasks(runDir) {
   }
 }
 
-function taskArg(args, flag) {
+export function taskArg(args, flag) {
   if (!Array.isArray(args)) return null;
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index];
@@ -452,6 +453,35 @@ function formatSummaryLine(shared, daemonBehind) {
   if (shared.disk) parts.push(`disk ${shared.disk}`);
   if (shared.caps) parts.push(`caps ${shared.caps}`);
   return parts.join('  ');
+}
+
+/**
+ * The one closing line of a grouped watch batch: what is running now, and a
+ * version note only when a code path is actually behind. Unknown or current
+ * versions say nothing, so the line stays quiet instead of repeating noise.
+ */
+export function formatNowLine({ runDirs, manifests, options, cache = {} }) {
+  const shared = buildSharedSummary({ runDirs, manifests, options, cache });
+  const now = Date.now();
+  const running = [];
+  for (const manifest of manifests) {
+    for (const task of Object.values(manifest?.tasks ?? {})) {
+      if (!task || TERMINAL_STATUSES.has(task.status) || ['queued', 'held'].includes(task.status)) continue;
+      const since = parseIsoMillis(task.stateSince) ?? parseIsoMillis(task.startedAt);
+      running.push(since == null ? task.id : `${task.id} (${formatDuration(Math.max(0, now - since))})`);
+    }
+  }
+  const parts = [shared.seats];
+  if (shared.situation) parts.push(shared.situation);
+  parts.push(`running: ${running.length ? running.join(', ') : 'none'}`);
+  const firstTask = runDirs.flatMap((runDir) => readTasks(runDir)).find((task) => Array.isArray(task?.args) && task.args.length) ?? null;
+  const daemon = daemonBehindForEvent({ eventTask: firstTask, daemonCache: new Map() });
+  const behind = [];
+  if (Number(shared.cli) > 0) behind.push(`cli=${shared.cli}`);
+  if (Number(daemon) > 0) behind.push(`daemon=${daemon}`);
+  if (Number(shared.sup) > 0) behind.push(`sup=${shared.sup}`);
+  if (behind.length) parts.push(`behind ${behind.join(' ')}`);
+  return `now: ${parts.join('  ')}`;
 }
 
 /**
