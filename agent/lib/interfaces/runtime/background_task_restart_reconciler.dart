@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/tools/system/process_tree_controller.dart';
 import 'package:sanad_agent/capabilities/tools/tool_execution_outcome.dart';
+import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 
 import 'background_result_delivery.dart';
 
@@ -34,15 +37,27 @@ class BackgroundTaskRestartReconciler {
   final BackgroundToolTaskRepository Function() _repository;
   final BackgroundResultDeliveryService _delivery;
   final ProcessTreeTerminator _terminate;
+  final SessionWorkItem? Function(String sessionId) _activeWorkItemFor;
+  final Future<List<SuspendedCheckpoint>> Function() _listSuspendedCheckpoints;
+  final List<Message> Function(String sessionId) _historyFor;
 
   final List<BackgroundToolTaskRecord> _settled = [];
+  final Map<String, List<Message>> _history = {};
+  Future<List<SuspendedCheckpoint>>? _checkpoints;
 
   BackgroundTaskRestartReconciler({
     required BackgroundToolTaskRepository Function() repository,
     required BackgroundResultDeliveryService delivery,
+    required SessionWorkItem? Function(String sessionId) activeWorkItemFor,
+    required Future<List<SuspendedCheckpoint>> Function()
+    listSuspendedCheckpoints,
+    required List<Message> Function(String sessionId) historyFor,
     ProcessTreeTerminator terminate = ProcessTreeController.terminatePersisted,
   }) : _repository = repository,
        _delivery = delivery,
+       _activeWorkItemFor = activeWorkItemFor,
+       _listSuspendedCheckpoints = listSuspendedCheckpoints,
+       _historyFor = historyFor,
        _terminate = terminate;
 
   /// Settles every unsettled durable record.
@@ -53,6 +68,32 @@ class BackgroundTaskRestartReconciler {
     final repository = _repository();
     for (final record in repository.findUnsettledTasks()) {
       if (record.status.isTerminal) continue;
+      // A card that survived the restart keeps its record: the suspended
+      // checkpoint owns the wait (and the record still carries its deadline).
+      if (await _preservesInteractiveWait(record)) {
+        if (record.status == BackgroundToolTaskStatus.running) {
+          repository.transition(
+            taskId: record.taskId,
+            to: BackgroundToolTaskStatus.awaitingUser,
+          );
+        }
+        _logger.info(
+          'Kept background task ${record.taskId} awaiting the user: its card '
+          'is preserved across the restart.',
+        );
+        continue;
+      }
+      // Work still executing in a restored work item is owned by that
+      // recovery path: it replays a replay-safe call or terminalizes an
+      // interrupted one. Delivering here would give one call two outcomes.
+      if (_isOwnedBySessionRecovery(record)) {
+        repository.deleteTask(record.taskId);
+        _logger.info(
+          'Removed background task ${record.taskId}: session recovery owns '
+          'tool call ${record.toolCallId}, so no second entry is delivered.',
+        );
+        continue;
+      }
       final fingerprint = ProcessFingerprint.tryParse(
         record.processFingerprint,
       );
@@ -71,6 +112,29 @@ class BackgroundTaskRestartReconciler {
       );
       if (settled != null) _settled.add(settled);
     }
+  }
+
+  /// Mirrors the startup preservation rule: every executing tool of the work
+  /// item is owned by a suspended user-input checkpoint that never started its
+  /// side effect.
+  Future<bool> _preservesInteractiveWait(BackgroundToolTaskRecord record) async {
+    final checkpoints = await (_checkpoints ??= _listSuspendedCheckpoints());
+    return checkpoints.any(
+      (checkpoint) =>
+          checkpoint.sessionId == record.sessionId &&
+          checkpoint.toolCallId == record.toolCallId &&
+          checkpoint.status != 'executing_tool',
+    );
+  }
+
+  bool _isOwnedBySessionRecovery(BackgroundToolTaskRecord record) {
+    final item = _activeWorkItemFor(record.sessionId);
+    if (item == null) return false;
+    final executing = List<String>.from(
+      item.continuationMetadata['currently_executing_tools'] as List? ??
+          const [],
+    );
+    return executing.contains(record.toolCallId);
   }
 
   /// Delivers every settled record through the one second-entry owner.
@@ -113,7 +177,24 @@ class BackgroundTaskRestartReconciler {
           generation: record.generation,
         ),
         startedAt: record.createdAt,
+        arguments: _argumentsFor(record),
       );
+
+  /// The call's input arguments from the durable conversation, so the entry
+  /// keeps its command line. The record stores no arguments of its own.
+  Map<String, dynamic> _argumentsFor(BackgroundToolTaskRecord record) {
+    final history = _history[record.sessionId] ??= _historyFor(
+      record.sessionId,
+    );
+    for (final message in history.reversed) {
+      final calls = message.toolCalls;
+      if (message.role != MessageRole.assistant || calls == null) continue;
+      for (final call in calls) {
+        if (call.id == record.toolCallId) return call.arguments;
+      }
+    }
+    return const {};
+  }
 
   /// The entry's output line: the real output died with the process, so the
   /// entry states only what the durable record proves.

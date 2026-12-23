@@ -70,6 +70,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gate
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
@@ -228,6 +229,15 @@ void setupDI() {
       repository: () =>
           getIt<PersistedRuntimeStateRepository>().backgroundTasks,
       delivery: getIt<BackgroundResultDeliveryService>(),
+      activeWorkItemFor: (sessionId) =>
+          getIt<PersistedRuntimeStateRepository>().findActiveWorkItem(
+            sessionId,
+          ),
+      listSuspendedCheckpoints: () =>
+          getIt.isRegistered<SuspendedCheckpointStore>()
+          ? getIt<SuspendedCheckpointStore>().listRecoverable()
+          : Future<List<SuspendedCheckpoint>>.value(const []),
+      historyFor: (sessionId) => getIt<SessionManager>().getMessages(sessionId),
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(

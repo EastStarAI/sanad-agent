@@ -1,8 +1,8 @@
 ---
 title: "252f: restart reconciliation per tool kind"
 status: "todo"
-current_gate: "G2"
-remaining_estimate: "75%"
+current_gate: "G3"
+remaining_estimate: "50%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252cd"
@@ -50,10 +50,10 @@ After a daemon restart every background record settles honestly: process tasks a
 - [x] **Commit:** `feat(252f): reconcile background records at startup`.
 
 ### G2 - Per-kind matrix
-- [ ] **Red:** command, waiting card, replay-safe call each land in exactly their expected outcome; no adoption is attempted.
-- [ ] **Implement:** the per-kind branches.
-- [ ] **Green:** the matrix test.
-- [ ] **Commit:** `feat(252f): settle every tool kind`.
+- [x] **Red:** command, waiting card, replay-safe call each land in exactly their expected outcome; no adoption is attempted.
+- [x] **Implement:** the per-kind branches.
+- [x] **Green:** the matrix test.
+- [x] **Commit:** `feat(252f): settle every tool kind`.
 
 ### G3 - No duplicate delivery
 - [ ] **Red:** a crash after append but before delivered delivers once; a delivered record is skipped.

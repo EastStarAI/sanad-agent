@@ -5,10 +5,12 @@ library;
 import 'package:sanad_agent/capabilities/tools/system/process_tree_controller.dart';
 import 'package:sanad_agent/capabilities/tools/tool_execution_outcome.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:test/test.dart';
@@ -39,6 +41,8 @@ void main() {
   late PersistedRuntimeStateRepository persisted;
   late _RecordingAppender appender;
   late List<ProcessFingerprint> terminated;
+  late List<SuspendedCheckpoint> checkpoints;
+  late Map<String, List<Message>> histories;
   late BackgroundTaskRestartReconciler reconciler;
 
   setUp(() {
@@ -50,6 +54,8 @@ void main() {
     );
     appender = _RecordingAppender();
     terminated = [];
+    checkpoints = [];
+    histories = {};
     final delivery = BackgroundResultDeliveryService(
       repository: () => persisted.backgroundTasks,
       serializeOperation: _direct,
@@ -65,6 +71,9 @@ void main() {
     reconciler = BackgroundTaskRestartReconciler(
       repository: () => persisted.backgroundTasks,
       delivery: delivery,
+      activeWorkItemFor: (session) => persisted.findActiveWorkItem(session),
+      listSuspendedCheckpoints: () async => checkpoints,
+      historyFor: (session) => histories[session] ?? const [],
       terminate: (fingerprint) async {
         terminated.add(fingerprint);
         return ToolProcessCleanupReport(
@@ -77,22 +86,33 @@ void main() {
 
   tearDown(() => state.dispose());
 
+  Map<String, dynamic> fingerprint(int pid) => {
+    'pid': pid,
+    'captured_at': '2026-12-23T00:00:00.000Z',
+    'start_identity': 'start-$pid',
+    'containment_identity': 'pid:$pid',
+    'process_group_id': null,
+    'uses_process_group': false,
+  };
+
   void insertTask(
     String taskId, {
+    String toolCallId = 'call',
+    String toolName = 'shell_execute',
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running,
-    Map<String, dynamic>? fingerprint,
+    Map<String, dynamic>? processFingerprint,
   }) {
     persisted.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
         taskId: taskId,
         sessionId: sessionId,
-        toolCallId: 'call-$taskId',
-        toolName: 'shell_execute',
+        toolCallId: toolCallId,
+        toolName: toolName,
         runId: 'run-1',
         generation: 1,
         status: status,
         movedAt: DateTime.utc(2026, 12, 23),
-        processFingerprint: fingerprint,
+        processFingerprint: processFingerprint,
         createdAt: DateTime.utc(2026, 12, 23),
         updatedAt: DateTime.utc(2026, 12, 23),
       ),
@@ -108,14 +128,8 @@ void main() {
       'interrupted entry', () async {
     insertTask(
       'task-1',
-      fingerprint: {
-        'pid': 4242,
-        'captured_at': '2026-12-23T00:00:00.000Z',
-        'start_identity': 'start-4242',
-        'containment_identity': 'pid:4242',
-        'process_group_id': null,
-        'uses_process_group': false,
-      },
+      toolCallId: 'call-1',
+      processFingerprint: fingerprint(4242),
     );
 
     await reconcile();
@@ -134,14 +148,8 @@ void main() {
   test('a second start is a no-op', () async {
     insertTask(
       'task-1',
-      fingerprint: {
-        'pid': 4242,
-        'captured_at': '2026-12-23T00:00:00.000Z',
-        'start_identity': 'start-4242',
-        'containment_identity': 'pid:4242',
-        'process_group_id': null,
-        'uses_process_group': false,
-      },
+      toolCallId: 'call-1',
+      processFingerprint: fingerprint(4242),
     );
 
     await reconcile();
@@ -149,5 +157,86 @@ void main() {
 
     expect(terminated, hasLength(1));
     expect(appender.rows, hasLength(1));
+  });
+
+  test('command, waiting card and replay-safe call each keep exactly one '
+      'owner', () async {
+    insertTask(
+      'task-command',
+      toolCallId: 'call-command',
+      processFingerprint: fingerprint(4242),
+    );
+    insertTask(
+      'task-card',
+      toolCallId: 'call-card',
+      toolName: 'system_ask_user',
+      status: BackgroundToolTaskStatus.awaitingUser,
+    );
+    checkpoints = [
+      SuspendedCheckpoint(
+        checkpointId: 'cp-card',
+        sessionId: sessionId,
+        requestId: 'req-card',
+        toolCallId: 'call-card',
+        toolName: 'system_ask_user',
+        status: 'awaiting_permission',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: DateTime.utc(2026, 12, 23),
+        updatedAt: DateTime.utc(2026, 12, 23),
+      ),
+    ];
+    insertTask(
+      'task-replay',
+      toolCallId: 'call-replay',
+      toolName: 'read_file',
+      processFingerprint: fingerprint(5252),
+    );
+    persisted.executionState.enqueueWorkItem(
+      workItemId: 'work-replay',
+      sessionId: sessionId,
+      state: SessionWorkState.running,
+      continuationMetadata: const {
+        'currently_executing_tools': ['call-replay'],
+        'tool_replay_safety': {'call-replay': true},
+      },
+    );
+    histories[sessionId] = [
+      Message(
+        role: MessageRole.assistant,
+        toolCalls: [
+          ToolCall(
+            id: 'call-command',
+            name: 'shell_execute',
+            arguments: const {'command': 'echo hi'},
+          ),
+        ],
+      ),
+    ];
+
+    await reconcile();
+
+    // The one process interaction is the dead command's own fingerprint.
+    expect(
+      terminated.map((f) => f.pid),
+      [4242],
+      reason: 'the card and the replay-owned call are never adopted or killed',
+    );
+    expect(
+      persisted.backgroundTasks.findTask('task-command')!.status,
+      BackgroundToolTaskStatus.delivered,
+    );
+    expect(
+      persisted.backgroundTasks.findTask('task-card')!.status,
+      BackgroundToolTaskStatus.awaitingUser,
+      reason: 'the preserved card keeps its record and its deadline',
+    );
+    expect(
+      persisted.backgroundTasks.findTask('task-replay'),
+      isNull,
+      reason: 'the replay owner produces the call outcome, so no entry is owed',
+    );
+    expect(appender.rows, hasLength(1));
+    expect(appender.rows.single.content, contains('Command: echo hi'));
   });
 }
