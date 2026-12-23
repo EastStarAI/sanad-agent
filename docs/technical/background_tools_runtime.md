@@ -23,6 +23,10 @@ contract as it is now, with the restart rules in one place.
   exists the column stays `NULL`. A restored background approval reattaches to
   its claimed durable task id (`attachClaimed` / `detachClaimed`) before
   execution starts so spawn identity and cancellation belong to that task.
+  When the claimed call actually runs, the timeout reserved by the original
+  call is re-armed as its budget (`armClaimedDeadline`); the pre-restart running
+  time is not durable, so the whole reserved timeout is armed again - never
+  shorter than what really remained - and the approval wait is not counted.
 - `BackgroundResultDeliveryService` is the one owner of the second entry. It
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
@@ -94,7 +98,14 @@ every answer kind - question answer, secret skip, allow and deny - so the
 Client ends the row from the event that carries the result. No second history
 entry and no second model message is produced, and an allowed command reports
 the state of its own end (`done`, `error`, `timedOut` or `cancelled`), never a
-terminal state written at the answer. After that the
+terminal state written at the answer. When that call's own scope closes while it
+runs (Stop of the task or its re-armed deadline), its late output is not
+published: the coordinator ends it once with the authoritative cancellation
+(`cancelled` or `timedOut`) and commits that terminal block on the same real
+result row before publishing the event, so a crash between the two leaves the
+outcome in history instead of a Client-shown state no row holds. The row carries
+the block in its own metadata, so a reopened conversation keeps the terminal
+task identity after the record is gone. After that the
 record is superseded by `BackgroundCardAnswerCoordinator`, which is the same
 settlement startup reconciliation applies to a record whose outcome is already
 in history (marking it terminal instead would give it a synthetic second entry
@@ -142,7 +153,10 @@ does not hold still expands its details instead. When an explicit
 `ConversationState.resumeAwaitingBackgroundRow` to move that call's
 `awaiting_user` row back to `running` immediately (mirroring
 `ToolBackgroundRegistry._resumeAfterApproval`) so the row stops saying "Waiting
-for you" live before the terminal `background_result` arrives. The tab projects
+for you" live before the terminal `background_result` arrives. A moved call's
+placeholder row accepts a later terminal `background` state only for its own
+task id - never another task's - so the row that first said running or waiting
+ends from its real result, while ordinary tool-call precedence is unchanged. The tab projects
 through `BackgroundTasksProjection`, which gates the per-task work on a cheap
 change signal: the background-relevant events compared by identity plus the
 awaiting calls of the pending cards, so a streamed text delta re-projects

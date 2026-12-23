@@ -1,7 +1,7 @@
 ---
 title: "775: A card answered after a restart ends its task row"
 status: "completed"
-current_gate: "G4"
+current_gate: "G5"
 remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
@@ -58,7 +58,10 @@ Found by the review of card 424 (card 425).
 ## Locked decisions and scope
 
 - Agent only. No Client file: the Client already reads a terminal `background`
-  block on a tool event, so no Client change is needed for this fix.
+  block on a tool event, so no Client change is needed for this fix. (Round 2:
+  the review found the moved placeholder did not accept its own task's terminal
+  state after `fix/774-waiting-row-reveal`, so one Client file was reopened and
+  fixed - see G5.)
 - The terminal state rides the call's one real tool result event. Never a
   second history entry, never a second message to the model, never a
   `background_result` machine entry.
@@ -105,13 +108,52 @@ Found by the review of card 424 (card 425).
   `docs/llms.txt` line.
 
 ### G4 - Verification
-- [x] Agent analyzer clean; `agent/test/guards` 43 passed (12507ms);
-  `suspended_resume_restart_test.dart` 9 passed (2232ms); the related resume
-  files 15 passed (5650ms); `tool_execution_result_test.dart` 7 passed
+- [x] Agent analyzer clean; `agent/test/guards` 43 passed (11759ms);
+  `suspended_resume_restart_test.dart` 12 passed (2714ms);
+  `background_task_restart_reconciler_test.dart` 17 passed (2052ms); the related
+  resume files 15 passed (5650ms); `tool_execution_result_test.dart` 7 passed
   (1370ms).
+- [x] Client analyzer clean after `fvm flutter gen-l10n`; `client/test/guards`
+  32 passed (8788ms); `conversation_state_streaming_test.dart` 5 passed
+  (3504ms).
 - [x] `ruby scripts/ci/check_plan_numbers.rb` and
   `ruby scripts/ci/check_done_gates.rb main` exit 0.
 - [x] Report names what only a live run can prove.
+
+### G5 - Review repair (round 2, card 425)
+The review at `review-775-restart-answer-state/review.md` found four blocking
+items. Each was reopened here, fixed at its owner with a red-first test, and
+committed locally on its own.
+- [x] **Client moved placeholder.** After merging `fix/774-waiting-row-reveal`,
+  `CanonicalEvent.endsMatchingBackgroundTask` accepts a terminal `background`
+  state only for the same task id whose row was running; ordinary tool
+  precedence is untouched. Red test
+  `conversation_state_streaming_test.dart` "a moved placeholder accepts its
+  matching task terminal background state" failed
+  `Expected 'done' Actual 'awaiting_user'`; green 5 passed (3504ms). Commit
+  `302538842`.
+- [x] **Adopted call ends once.** `ToolExecutionCoordinator` no longer returns
+  before append/emit when the claimed task's scope closed; it ends the call
+  once with `claimedCancellationOutcome` (authoritative `cancelled`/`timedOut`)
+  and never publishes the tool's late output. Red real-executor test "a claimed
+  call cancelled while it runs ends once with its cancelled state instead of
+  its late output" had no tool result; green 1 passed (2037ms). Commit
+  `759090e5`.
+- [x] **Restored approval arms its budget.**
+  `ToolBackgroundRegistry.armClaimedDeadline` re-arms the reserved `timeout_ms`
+  when the claimed call runs (the pre-restart running time is not durable, so
+  the full timeout is armed again - never shorter - and the approval wait is not
+  counted). Red real test timed out waiting for the deadline; green 1 passed
+  (2483ms). Commit `50a3985c`.
+- [x] **Terminal block committed before publish.** The result row carries the
+  block in its metadata (`buildToolResultMessage` / typed callbacks) and is
+  appended before the event. Red test "a terminal background block is committed
+  on its history row before it is published" failed
+  `Expected ['append','event'] Actual ['event','append']`; green 1 passed
+  (2368ms). A crash after the append settles the record from history with no
+  second entry, delivery or wake (reconciler test 17 passed, 2052ms); a crash
+  before it recovers exactly one interrupted entry (existing test). File-size
+  ratchet kept by moving the outcome to the registry owner. Commit `815ee4cc5`.
 
 ## Acceptance Criteria
 
