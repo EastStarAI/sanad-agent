@@ -179,6 +179,37 @@ void main() {
         expect(skill.upstream, contains('EastStarAI/sanad-agent'));
       }
     });
+
+    test(
+      'sanad-orchestrator SKILL.md stays within 9000 chars and names existing references',
+      () {
+        final skillDir = _repoRoot().resolve(
+          '.agents/skills/sanad-orchestrator/',
+        );
+        final text = File.fromUri(
+          skillDir.resolve('SKILL.md'),
+        ).readAsStringSync().replaceAll('\r\n', '\n');
+        expect(
+          text.runes.length,
+          lessThanOrEqualTo(9000),
+          reason:
+              'sanad-orchestrator/SKILL.md must stay <= 9000 characters '
+              '(got ${text.runes.length})',
+        );
+        final refs = RegExp(r'references/[A-Za-z0-9._-]+\.md')
+            .allMatches(text)
+            .map((match) => match.group(0)!)
+            .toSet();
+        expect(refs, isNotEmpty);
+        for (final ref in refs) {
+          expect(
+            File.fromUri(skillDir.resolve(ref)).existsSync(),
+            isTrue,
+            reason: 'missing referenced file: $ref',
+          );
+        }
+      },
+    );
   });
 
   group('line-ending stability', () {
