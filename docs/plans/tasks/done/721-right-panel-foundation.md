@@ -114,6 +114,10 @@ This task lands alone on `main`.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) → 6982859f-48cb-4025-9821-1326b7d332bf (terminal) | 162.3 | 37.2 | provider limit or slowness, seat wait, resources or environment, rework round, unclassified | attempt 1: 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal); attempt 2: 6982859f-48cb-4025-9821-1326b7d332bf (terminal); attempt 3: 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal); cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 5.3m; seat wait 0m; resources or environment 0.8m; rework round 24m; unclassified 7.1m |
+| reviewer r1 [review-721-right-panel] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 0.0 | 0.4 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-721-right-panel] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.7 | 3.8 | provider limit or slowness, seat wait, rework round, unclassified | cause retrying; route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only; provider limit or slowness 0.3m; seat wait 2.9m; rework round 0.2m; unclassified 0.4m |
+| reviewer r3 [review-721-right-panel] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 8.6 | 103.5 | provider limit or slowness, rework round, unclassified | cause retrying; cause retrying; cause retrying; route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only; provider limit or slowness 0.8m; rework round 102.5m; unclassified 0.2m |
 
-Estimate vs actual: time 6h estimate vs 69 min of gate commits; lines 480 estimated vs 2,371 inserted over 26 files; weight 5; review rounds 2 (round 2 net -8 production panel lines).
+Estimate vs actual: time 360m vs 209.4m wall; lines 480 vs 5751; weight 5 vs -; review rounds 3
