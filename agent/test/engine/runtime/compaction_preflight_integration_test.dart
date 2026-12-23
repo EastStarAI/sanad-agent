@@ -1881,6 +1881,113 @@ compaction:
     );
 
     test(
+      'card 339: a volatile memory update between turns keeps the confirmed baseline usable',
+      () async {
+        const sessionId = 'session-generic-volatile-memory';
+        final now = DateTime.utc(2026, 8, 31);
+        sessions.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            providerId: routeProvider,
+            model: routeModel,
+            thinkingMode: 'max',
+            createdAt: now,
+            updatedAt: now,
+            lastUserMessageAt: now,
+          ),
+        );
+        sessions.replaceMessages(sessionId, [
+          Message(
+            role: MessageRole.user,
+            content: 'Keep the code word for later.\n\n${'context ' * 26017}',
+          ),
+        ]);
+        final client = MockClient((request) async {
+          final sseData = [
+            'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"OK"},"finish_reason":null}]}',
+            '',
+            'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":31497,"completion_tokens":3,"total_tokens":31500}}',
+            '',
+            'data: [DONE]',
+            '',
+          ].join('\n\n');
+          return http.Response(
+            sseData,
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          );
+        });
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+
+        await producer
+            .streamMessage(
+              'read the context and reply exactly OK',
+              providerId: routeProvider,
+              model: routeModel,
+            )
+            .toList();
+
+        final snapshot = await producer.getContextUsageSnapshot();
+        expect(snapshot?['input_tokens'], 31497);
+        expect(
+          RequestPressureEvaluator.isValidWireProof(
+            snapshot?['wire_proof']?.toString(),
+          ),
+          isTrue,
+          reason: 'the persisted receipt must carry a bound wire proof',
+        );
+        producer.attachMetadataToLastAssistantMessage({
+          'provider': routeProvider,
+          'model': routeModel,
+          'context_usage': snapshot,
+        });
+
+        // The memory tool writes during the turn; the next turn assembles the
+        // changed volatile tail into the same system prompt (live row-6 shape).
+        producer.memoryStore.add(
+          'user',
+          'User asked to remember code word ZEBRA42 for later.',
+        );
+
+        sessions.replaceMessages(sessionId, [
+          ...sessions.getMessages(sessionId),
+          Message(
+            role: MessageRole.user,
+            content: 'More context.\n\n${'context ' * 26005}',
+          ),
+        ]);
+
+        final restarted = openAiRunner(sessionId: sessionId, client: client);
+        await restarted.debugPrepareProviderHistory();
+
+        final pressure = restarted.debugLastPreflightPressure;
+        expect(pressure, isNotNull);
+        expect(
+          pressure!.confirmedInputTokens,
+          31497,
+          reason:
+              'a memory write changes only the volatile prompt tail; the '
+              'same-route confirmed input must stay usable',
+        );
+        expect(
+          pressure.measurementKind,
+          CompactionMeasurementKind.mixed,
+          reason:
+              'only the appended suffix is estimated on top of the confirmed '
+              'value (today the whole request falls back to estimated)',
+        );
+        expect(
+          pressure.estimatedRequestTokens,
+          lessThan(89500),
+          reason:
+              'the full wire estimate is far above the 89500 threshold '
+              '(0.25 x 358000) while the confirmed value plus the suffix is '
+              'below it',
+        );
+      },
+    );
+
+    test(
       'Task 118 Stage3B: after a completed compaction and a restart the pre-boundary receipt is not restored and does not repeat compaction',
       () async {
         const sessionId = 'session-generic-post-boundary-restart';

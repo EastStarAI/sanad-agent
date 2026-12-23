@@ -73,14 +73,14 @@ append extends the measurement, but every turn can change the volatile tail.
 
 ### G2 - Red preflight integration test
 
-- [ ] One integration test in
+- [x] One integration test in
       `agent/test/engine/runtime/compaction_preflight_integration_test.dart`
       reproduces the live shape: a real `BaseOpenAIAdapter` answer confirms
       about 31k input, memory changes, a new user turn is appended, and the next
       preflight must report `mixed` with the confirmed value and an estimate
       below 89500.
-- [ ] The test fails on the current code (`estimated`, full wire estimate) and
-      its failure is recorded before the repair.
+- [x] The test fails on the current code and its failure is recorded before the
+      repair: `confirmedInputTokens` null, `estimated`, 105039 tokens.
 
 ### G3 - Smallest repair
 
