@@ -44,6 +44,9 @@ class SessionCubit extends Cubit<SessionState> {
   final Map<String, StreamSubscription> _sessionCreatedSubscriptions = {};
   final Map<String, StreamSubscription> _processingSubscriptions = {};
   final Map<String, StreamSubscription> _attentionSubscriptions = {};
+  /// Per-conversation notification switch bookkeeping, shared with the
+  /// switch coordinator in the messages cubit.
+  final Map<String, SessionNotificationSwitchState> notificationSwitches = {};
   final Map<String, StreamSubscription> _routeSubscriptions = {};
   late final bool _ownsProcessingStore;
   StreamSubscription? _agentStateSubscription;
@@ -455,8 +458,9 @@ class SessionCubit extends Cubit<SessionState> {
   /// Applies a raw `notifications_enabled` metadata value to [sessionId].
   ///
   /// A null [rawValue] removes the key, restoring the unset default. Returns
-  /// the replaced raw value so a refused request restores it exactly.
-  Object? applySessionNotificationsEnabled(String sessionId, Object? rawValue) {
+  /// the Agent-confirmed value, which a refused request restores exactly;
+  /// [confirm] records [rawValue] as that confirmed value.
+  Object? applySessionNotificationsEnabled(String sessionId, Object? rawValue, {bool confirm = false}) {
     final previous = _projectSession(sessionId, (s) {
       final metadata = <String, dynamic>{...?s.metadata};
       if (rawValue == null) {
@@ -466,7 +470,10 @@ class SessionCubit extends Cubit<SessionState> {
       }
       return s.copyWith(metadata: metadata);
     });
-    return previous?.metadata?['notifications_enabled'];
+    final switchState = notificationSwitches.putIfAbsent(sessionId, SessionNotificationSwitchState.new);
+    final confirmed = switchState.hasConfirmed ? switchState.confirmed : previous?.metadata?['notifications_enabled'];
+    switchState..confirmed = confirm ? rawValue : confirmed..hasConfirmed = true;
+    return confirmed;
   }
 
   /// Replaces every copy of [sessionId] with the result of [update].
@@ -476,24 +483,21 @@ class SessionCubit extends Cubit<SessionState> {
   /// the session as it was before the update, or null when nothing matched.
   Session? _projectSession(String sessionId, Session Function(Session) update) {
     final selected = state.selectedSession;
+    final target = selected?.id == sessionId
+        ? selected
+        : state.agentSessions.values
+            .expand((sessions) => sessions)
+            .where((session) => session.id == sessionId)
+            .firstOrNull;
+    final deviceId = target?.deviceId;
 
-    String? foundDeviceId = selected?.id == sessionId ? selected?.deviceId : null;
-    if (foundDeviceId == null) {
-      for (final entry in state.agentSessions.entries) {
-        if (entry.value.any((s) => s.id == sessionId)) {
-          foundDeviceId = entry.key;
-          break;
-        }
-      }
-    }
-
-    if (conversationCacheRepository != null && foundDeviceId != null) {
-      final list = conversationCacheRepository!.sessionsForDevice(foundDeviceId);
+    if (conversationCacheRepository != null && deviceId != null) {
+      final list = conversationCacheRepository!.sessionsForDevice(deviceId);
       final index = list.indexWhere((s) => s.id == sessionId);
       if (index != -1) {
         final previous = list[index];
         final updated = update(previous);
-        conversationCacheRepository!.applySessionUpdated(foundDeviceId, updated);
+        conversationCacheRepository!.applySessionUpdated(deviceId, updated);
         if (selected?.id == sessionId) {
           emit(state.copyWith(selectedSession: updated));
         }
@@ -510,7 +514,7 @@ class SessionCubit extends Cubit<SessionState> {
     };
     final updatedSelected = selected?.id == sessionId ? update(selected!) : selected;
     emit(state.copyWith(selectedSession: updatedSelected, agentSessions: sessionsByAgent));
-    return selected?.id == sessionId ? selected : null;
+    return target;
   }
 
   void applyThinkingMode(String sessionId, String? thinkingMode) {
@@ -901,6 +905,10 @@ class SessionCubit extends Cubit<SessionState> {
   }
 
   Session _applySessionUpdatePayload(Session existing, Map<String, dynamic> payload) {
+    final metadata = payload['metadata'];
+    if (metadata is Map && metadata.containsKey('notifications_enabled')) {
+      notificationSwitches[existing.id]?..confirmed = metadata['notifications_enabled']..hasConfirmed = true;
+    }
     final title = payload['title'] as String?;
     final model = payload['model'] as String?;
     final modelProvider =

@@ -245,10 +245,13 @@ void main() {
       onNotificationsChanged: (value) => changedTo = value,
     );
 
-    final row = find.byKey(const ValueKey('right-panel-detail-notifications'));
+    final target = find
+        .ancestor(of: find.text('Notifications'), matching: find.byType(InkWell))
+        .first;
     expect(
-      tester.getSize(row).height,
+      tester.getSize(target).height,
       greaterThanOrEqualTo(RightPanelSheet.minTargetSize),
+      reason: 'the row itself is the touch target, not only the Switch',
     );
 
     // The whole row is the target, not only the switch.

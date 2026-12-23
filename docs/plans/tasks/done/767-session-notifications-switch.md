@@ -68,6 +68,7 @@ device, and starts off for a conversation `sanad run` created.
 - [x] `SessionMessagesCubit.setNotificationsEnabled` sends the one key and reverts on failure.
 - [x] The transport chain carries the optional `notificationsEnabled` field; no other payload key is added.
 - [x] The switch row in the details tab and its connector wiring, with `en`/`ar` texts.
+- [x] Round 2 repair (review): the coordinator serializes requests per conversation and restores the Agent-confirmed value (last report or acceptance), so a burst ends on the last choice when accepted and on the confirmed value when refused; `_projectSession` returns the matched session on the non-selected, non-cached path; the phone target test measures the InkWell.
 
 ### G3 - Documentation
 - [x] `docs/technical/communication_protocols.md` §7.13 records the capability and the Client row behavior.

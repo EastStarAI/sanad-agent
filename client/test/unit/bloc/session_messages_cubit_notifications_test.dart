@@ -132,4 +132,66 @@ void main() {
     expect(result, contains('Failed to update session preferences'));
     expect(messagesCubit.state.error, contains('Failed to update session preferences'));
   });
+
+  test('two refused taps end on the Agent value, not the first optimistic one', () async {
+    await open(conversation());
+    conversationRepository.updateSessionPreferencesError = StateError('refused');
+
+    final first = messagesCubit.setNotificationsEnabled(false);
+    final second = messagesCubit.setNotificationsEnabled(true);
+
+    expect(await first, contains('refused'));
+    expect(await second, contains('refused'));
+    final restored = sessionCubit.state.selectedSession!;
+    expect(restored.notificationsEnabled, isTrue);
+    expect(
+      restored.metadata?.containsKey('notifications_enabled'),
+      isFalse,
+      reason: 'the Agent never stored a value',
+    );
+  });
+
+  test('an accepted off tap stays off when the next tap is refused', () async {
+    await open(conversation());
+    final gate = conversationRepository.updateSessionPreferencesGate = Completer<void>();
+
+    final first = messagesCubit.setNotificationsEnabled(false);
+    final second = messagesCubit.setNotificationsEnabled(true);
+    gate.complete();
+    expect(await first, isNull);
+    conversationRepository.updateSessionPreferencesError = StateError('refused');
+
+    expect(await second, contains('refused'));
+    expect(sessionCubit.state.selectedSession?.notificationsEnabled, isFalse);
+  });
+
+  test('an update from another device during the wait is what a refusal restores', () async {
+    await open(conversation(metadata: const {'notifications_enabled': false}));
+    final gate = conversationRepository.updateSessionPreferencesGate = Completer<void>();
+
+    final request = messagesCubit.setNotificationsEnabled(true);
+    await pumpEventQueue();
+    expect(sessionCubit.state.selectedSession?.notificationsEnabled, isTrue);
+
+    // Another device turns the conversation on while our request waits.
+    socket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': localAgent.id,
+      'payload': {
+        'session_id': 'sess-1',
+        'metadata': {'notifications_enabled': true},
+      },
+    });
+    await pumpEventQueue();
+    conversationRepository.updateSessionPreferencesError = StateError('refused');
+    gate.complete();
+
+    expect(await request, contains('refused'));
+    expect(
+      sessionCubit.state.selectedSession?.metadata?['notifications_enabled'],
+      isTrue,
+      reason: 'the other device value is the Agent truth, not the pre-tap value',
+    );
+  });
 }
