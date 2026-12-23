@@ -182,8 +182,8 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
             // both platforms answer the same channel contract.
             result(nil)
         case "deliveredAsks":
-            // Identity only: the Dart side decides which of these asks are
-            // answered from the state it already loads.
+            // Identity only: the Dart side removes the asks of the
+            // conversation that becomes visible.
             UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
                 let records: [[String: String]] = delivered.compactMap { entry in
                     guard

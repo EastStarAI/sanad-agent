@@ -299,8 +299,9 @@ class NotificationService {
     // belongs to this device, and every route — local socket, cloud socket, or
     // a future push — converges on this one presentation call.
     // The Android tray identity is the ask's own tag. Posting it here is what
-    // lets a withdrawal (or the resume pass) find a locally presented ask by
-    // ask identity instead of the shared session-and-kind prefix.
+    // lets a withdrawal or visible-conversation removal find a locally
+    // presented ask by ask identity instead of the shared session-and-kind
+    // prefix.
     final tag = payload.kind.isAsk
         ? DeliveredPushAsk.tagFor(
             sessionId: payload.sessionId,

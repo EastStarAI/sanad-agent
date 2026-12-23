@@ -49,8 +49,8 @@ enum NotificationKind {
   /// Whether the run is blocked on the user, so the notification represents an
   /// ask that a resolution or an answer ends.
   ///
-  /// Only these are withdrawn on resume: a result notification is not waiting
-  /// for anyone.
+  /// Only these are withdrawn or removed when their conversation opens: a
+  /// result notification is not waiting for anyone.
   bool get isAsk =>
       this == NotificationKind.permissionRequest ||
       this == NotificationKind.userQuestion;

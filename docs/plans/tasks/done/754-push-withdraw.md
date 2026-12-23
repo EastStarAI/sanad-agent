@@ -58,7 +58,7 @@ notification, and opening the ask's conversation removes its delivered notificat
       withdrawal data carries `request_id`, so a late withdrawal names its own ask.
       The withdrawal stays at NORMAL priority: it retires a notification instead of
       interrupting, so it never takes a high-priority wake-up; Doze may delay it and
-      open/resume is the bounded fallback.
+      opening the conversation is the bounded fallback.
 - [x] Add backend unit tests (payload, headers, allowlist, kill switch) and update the
       owning backend documentation.
 
@@ -147,8 +147,8 @@ Official documentation for the native behavior (checked while planning):
       `docs/technical/communication_protocols.md` §7.9,
       `client/lib/features/notifications/AGENTS.md`,
       `docs/technical/hosted_push_delivery.md`, and `backend/AGENTS.md` state the final
-      identity tag, the local-ask removal, the authoritative resume rule, and the
-      NORMAL-priority reason.
+      identity tag, the local-ask removal, the NORMAL-priority reason, and the
+      conversation-open removal rule added in Round 4.
 - [x] No deployment, server access, push, tracker update, or signed build.
 
 ## Timing
