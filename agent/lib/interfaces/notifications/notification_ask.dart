@@ -156,5 +156,6 @@ abstract final class NotificationWithdrawReason {
   static const resolved = 'resolved';
   static const alreadyResolved = 'already_resolved';
   static const sessionTerminal = 'session_terminal';
+  static const notificationsDisabled = 'notifications_disabled';
   static const disposed = 'disposed';
 }

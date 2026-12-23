@@ -22,6 +22,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
@@ -30,6 +31,7 @@ import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 import '../sanad_protocol_bridge.dart';
 import 'session_history/history_row_placement.dart';
 import 'session_history/session_history_projector.dart';
+import 'support/session_notification_preference.dart';
 import 'support/session_provider_usage_projection.dart';
 import 'support/session_runtime_projection.dart';
 
@@ -57,6 +59,7 @@ class SessionQueryHandler {
   final SessionSearchExecutor? _searchExecutor;
   final ProviderUsageService? _usageService;
   final SessionRuntimeProjection _runtimeProjection;
+  final NotificationDispatcher? _notifications;
 
   static final Logger _logger = Logger('SessionQueryHandler');
 
@@ -76,6 +79,7 @@ class SessionQueryHandler {
     SessionSearchExecutor? searchExecutor,
     PlatformRuntimeBridge? runtimeBridge,
     ProviderUsageService? usageService,
+    NotificationDispatcher? notifications,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _broadcastFamilyEvent = broadcastFamilyEvent,
@@ -90,6 +94,7 @@ class SessionQueryHandler {
        _searchExecutor = searchExecutor,
        _runtimeBridge = runtimeBridge,
        _usageService = usageService,
+       _notifications = notifications,
        _runtimeProjection = SessionRuntimeProjection(
          sessionManager: sessionManager,
          orchestrator: orchestrator,
@@ -851,18 +856,31 @@ class SessionQueryHandler {
             as String?;
     final thinkingMode = event.payload['thinking_mode'] as String?;
     final hasThinkingModeKey = event.payload.containsKey('thinking_mode');
+    final notificationsEnabled = event.payload['notifications_enabled'];
     final requestId = event.payload['request_id'] as String?;
 
     if (sessionId == null) {
       return null;
     }
-    if (model == null && !hasThinkingModeKey && requestedProvider == null) {
+    if (model == null &&
+        !hasThinkingModeKey &&
+        requestedProvider == null &&
+        notificationsEnabled is! bool) {
       return null;
     }
 
     final session = _sessionManager.getSession(sessionId);
     if (session == null) {
       return null;
+    }
+
+    if (notificationsEnabled is bool) {
+      applySessionNotificationPreference(
+        sessionManager: _sessionManager,
+        notifications: _notifications,
+        sessionId: sessionId,
+        enabled: notificationsEnabled,
+      );
     }
 
     String? effectiveThinkingMode;
