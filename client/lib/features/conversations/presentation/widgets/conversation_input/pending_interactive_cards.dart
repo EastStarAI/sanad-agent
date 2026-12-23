@@ -39,6 +39,8 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
     String titleFor(DeviceSuspendedRequest r) => r.toolName == 'system_ask_user'
         ? l10n.clarifyingQuestionHeader(1, r.questions.length)
         : r.isSecretRequest ? l10n.secretRequestTitle : PermissionRequestPresentation.fromRequest(r, l10n).title;
+    bool isHighlighted(DeviceSuspendedRequest request) =>
+        widget.highlightedToolCallId != null && request.toolCallId == widget.highlightedToolCallId;
     return Semantics(
       key: const Key('pending_interactive_cards_live_region'),
       container: true,
@@ -55,12 +57,12 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
               margin: const EdgeInsets.only(top: 8),
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: request.toolCallId == widget.highlightedToolCallId
+                color: isHighlighted(request)
                     ? scheme.primary.withValues(alpha: 0.06)
                     : scheme.surface,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: request.toolCallId == widget.highlightedToolCallId
+                  color: isHighlighted(request)
                       ? scheme.primary
                       : scheme.outline.withValues(alpha: 0.30),
                 ),

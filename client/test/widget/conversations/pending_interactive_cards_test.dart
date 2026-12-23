@@ -268,7 +268,11 @@ void main() {
         ),
       ];
       await pumpView(tester, initialMessages: messages, pending: [request], onSendMessage: sent.add);
-      expect(find.byKey(ValueKey('pending_card:${request.requestId}')), findsOneWidget);
+      final card = find.byKey(ValueKey('pending_card:${request.requestId}'));
+      expect(card, findsOneWidget);
+      final scheme = Theme.of(tester.element(card)).colorScheme;
+      final decoration = tester.widget<Container>(card).decoration! as BoxDecoration;
+      expect((decoration.border! as Border).top.color, scheme.outline.withValues(alpha: 0.30));
       expect(find.byKey(const Key('chat_input')), findsOneWidget);
       await tester.enterText(find.byKey(const Key('chat_input')), 'hello $kind');
       await tester.pump();
