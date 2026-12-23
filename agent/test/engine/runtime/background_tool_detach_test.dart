@@ -470,4 +470,75 @@ void main() {
     expect(task.cancellationScope.reason, isNull);
     expect(background.task(task.taskId), same(task));
   });
+
+  test('a foreground background:true call never releases another task hold',
+      () {
+    final holder = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-holder', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    final backgrounded = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-bg', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+      startedInBackground: true,
+    );
+    expect(holder.holdsQueue, isTrue);
+    expect(backgrounded.holdsQueue, isFalse);
+
+    background.release(backgrounded);
+
+    expect(background.hasRunningTasksFor(sessionId), isTrue);
+  });
+
+  test('a settled background:true task never releases another task hold',
+      () async {
+    final holder = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-holder', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    final backgrounded = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-bg', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+      startedInBackground: true,
+    );
+    final gate = Completer<ToolExecutionResult>();
+    background.move(backgrounded, future: gate.future);
+    gate.complete(ToolExecutionResult.text('done'));
+    await backgrounded.settled.future;
+
+    expect(holder.holdsQueue, isTrue);
+    expect(background.hasRunningTasksFor(sessionId), isTrue);
+  });
+
+  test('a released task never releases a newer task hold when it settles',
+      () async {
+    final released = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-old', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    background.releaseQueueHoldForSession(sessionId);
+    final newer = background.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-new', name: 'shell', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    final gate = Completer<ToolExecutionResult>();
+    background.move(released, future: gate.future);
+    gate.complete(ToolExecutionResult.text('done'));
+    await released.settled.future;
+
+    expect(newer.holdsQueue, isTrue);
+    expect(background.hasRunningTasksFor(sessionId), isTrue);
+  });
 }

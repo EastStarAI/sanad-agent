@@ -336,7 +336,7 @@ class ToolBackgroundRegistry {
     if (task.isMoved || !identical(_tasks[task.taskId], task)) return;
     _tasks.remove(task.taskId);
     task.cancellationScope.markCompleted();
-    _busySessions.releaseTask(task.sessionId);
+    _releaseHold(task);
     if (!task.settled.isCompleted) task.settled.complete();
   }
 
@@ -376,7 +376,7 @@ class ToolBackgroundRegistry {
     task.status = status;
     final persisted = _persistTerminal(task, status);
     _tasks.remove(task.taskId);
-    _busySessions.releaseTask(task.sessionId);
+    _releaseHold(task);
     if (!task.settled.isCompleted) task.settled.complete();
     if (persisted) {
       _delivery?.onTaskSettled(task, result, status);
