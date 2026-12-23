@@ -1,9 +1,9 @@
 ---
 title: "727: read_workspace_file command and Client transport"
 description: "The Client-addressable read_workspace_file gateway command, negotiated support, the Client model/transport/repository method, the joint decoder test and the threat model for the bounded workspace file reader from 723."
-status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+status: "done"
+current_gate: "G3"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "723"
@@ -70,42 +70,45 @@ fallback.
 
 ### G1 - Gateway command and protocol
 
-- [ ] **Red:** the command round-trips through the real handler; a refusal carries a typed error only; an old peer gets a proven unsupported response.
-- [ ] **Implement:** handler branch, protocol entries, negotiation.
-- [ ] **Green:** handler tests.
-- [ ] **Commit:** `feat(727): add the read_workspace_file command`.
+- [x] **Red:** the command round-trips through the real handler; a refusal carries a typed error only; an old peer gets a proven unsupported response.
+- [x] **Implement:** handler branch, protocol entries, negotiation.
+- [x] **Green:** handler tests.
+- [x] **Commit:** `feat(727): add the read_workspace_file command`.
 
 ### G2 - Client transport and joint test
 
-- [ ] **Red:** the real Client decoder parses a real Agent handler response; each error maps to a state; no local fallback exists.
-- [ ] **Implement:** transport, model, repository method.
-- [ ] **Green:** joint test.
-- [ ] **Commit:** `feat(727): read workspace files from the client`.
+- [x] **Red:** the real Client decoder parses a real Agent handler response; each error maps to a state; no local fallback exists.
+- [x] **Implement:** transport, model, repository method.
+- [x] **Green:** joint test.
+- [x] **Commit:** `feat(727): read workspace files from the client`.
 
 ### G3 - Threat model, review and archive
 
-- [ ] Write the threat model and protocol section; record the owner-only stance (static confinement plus best-effort change checks, no operating-system-bound open, no snapshot guarantee, hard links and same-rights swaps as a written limit) and the disabled-target behavior.
-- [ ] Security review is required before merge; address findings.
-- [ ] `fvm flutter analyze` on the Client, agent analyze and tests; the 390x844 panel smoke test from 721 still passes (no UI here); archive with timing; update `docs/llms.txt`.
-- [ ] **Commit:** `docs(727): archive the task`.
+- [x] Write the threat model and protocol section; record the owner-only stance (static confinement plus best-effort change checks, no operating-system-bound open, no snapshot guarantee, hard links and same-rights swaps as a written limit) and the disabled-target behavior.
+- [x] Security review is required before merge; address findings.
+- [x] `fvm flutter analyze` on the Client, agent analyze and tests; the 390x844 panel smoke test from 721 still passes (no UI here); archive with timing; update `docs/llms.txt`.
+- [x] **Commit:** `docs(727): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] The model's authority is never consulted or inherited at the handler.
-- [ ] An old Agent yields one clear unsupported state, never a model turn or a local read.
-- [ ] Every refusal carries a typed error and no content or file metadata.
-- [ ] The real Client decoder is exercised against a real Agent handler response.
-- [ ] Phone-width check: the 390x844 panel smoke test from 721 still passes (no UI here).
+- [x] The model's authority is never consulted or inherited at the handler.
+- [x] An old Agent yields one clear unsupported state, never a model turn or a local read.
+- [x] Every refusal carries a typed error and no content or file metadata.
+- [x] The real Client decoder is exercised against a real Agent handler response.
+- [x] Phone-width check: the 390x844 panel smoke test from 721 still passes (no UI here).
 
 ## Definition of Done
 
-- [ ] Analyzers of both packages and focused tests are green.
-- [ ] The protocol and threat model are documented and `docs/llms.txt` is updated.
-- [ ] The task plan is moved to `docs/plans/tasks/done/` and the plan's task list records it.
+- [x] Analyzers of both packages and focused tests are green.
+- [x] The protocol and threat model are documented and `docs/llms.txt` is updated.
+- [x] The task plan is moved to `docs/plans/tasks/done/` and the plan's task list records it.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 60.8 | 9.0 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 5.3m; unclassified 3.7m |
+| reviewer r1 [review-727-read-command] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 14.7 | 2.9 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 2m; unclassified 0.9m |
+| reviewer r2 [review-727-read-command] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 2.0 | 0.6 | rework round | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 300m vs 90.4m wall; lines 420 vs 1263; weight 5 vs -; review rounds 2

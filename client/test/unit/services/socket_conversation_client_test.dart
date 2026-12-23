@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/data/clients/socket_conversa
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/fake_socket.dart';
@@ -122,6 +123,19 @@ void main() {
     final thinkCommand = socket.capturedCommands.where((entry) => entry['command'] == 'think').single;
     expect(thinkCommand['command'], 'think');
     expect((thinkCommand['payload'] as Map)['workspace_id'], 'workspace-1');
+  });
+
+  test('an unadvertised Agent resolves unsupported without a request', () async {
+    final result = await client.readWorkspaceFile(
+      'session-1',
+      workspaceId: 'workspace-1',
+      path: 'notes.txt',
+    );
+
+    expect(result.state, WorkspaceFileReadState.unsupported);
+    expect(result.path, 'notes.txt');
+    expect(result.content, isEmpty);
+    expect(commandsNamed('read_workspace_file'), isEmpty);
   });
 
   test('daemon user events move a queued message into the main conversation', () async {

@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_command_failure.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -530,6 +531,47 @@ void main() {
     expect(snapshot.parentPath, '/repo');
     expect(snapshot.entries.single.name, 'sanad-client');
     expect(snapshot.entries.single.isDirectory, isTrue);
+  });
+
+  test('readWorkspaceFile sends the bounded page request and decodes the reply', () async {
+    final future = commands.readWorkspaceFile(
+      sessionId: 'session-1',
+      workspaceId: 'workspace-1',
+      path: 'notes.txt',
+      offset: 2,
+      limit: 5,
+      expectedRevision: 'rev-1',
+    );
+
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'read_workspace_file');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload['session_id'], 'session-1');
+    expect(payload['workspace_id'], 'workspace-1');
+    expect(payload['path'], 'notes.txt');
+    expect(payload['offset'], 2);
+    expect(payload['limit'], 5);
+    expect(payload['expected_revision'], 'rev-1');
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'workspace_file_content',
+      'payload': {
+        'request_id': payload['request_id'],
+        'content': 'hello',
+        'size': 6,
+        'modified_at': '2026-01-02T03:04:05.000Z',
+        'binary': false,
+        'redacted': false,
+        'truncated': false,
+        'next_offset': null,
+        'revision': 'rev-2',
+      },
+    });
+
+    final page = await future;
+    expect(page.state, WorkspaceFileReadState.content);
+    expect(page.content, 'hello');
+    expect(page.revision, 'rev-2');
   });
 
   test('createWorkspace sends a name without a path for managed remote create', () async {
