@@ -71,6 +71,7 @@ void main() {
     FocusNode? focusNode,
     Locale locale = const Locale('en'),
     VoidCallback? onEscape,
+    Widget? child,
   }) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
@@ -81,7 +82,7 @@ void main() {
       rightPanelTabRegistry: buildTestRightPanelRegistry(),
       child: Focus(
         focusNode: focusNode,
-        child: const SizedBox.expand(key: Key('conversation_content')),
+        child: child ?? const SizedBox.expand(key: Key('conversation_content')),
       ),
     );
     await pumpTestApp(
@@ -157,6 +158,111 @@ void main() {
     expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
     expect(controller.tabs, hasLength(2));
     expect(controller.isOpen, isTrue);
+  });
+
+  testWidgets('drags the dock between 320 and 380', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller);
+    final handle = find.byKey(const Key('right_panel_resize_handle'));
+    expect(handle, findsOneWidget);
+    expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 380);
+
+    // LTR: dragging toward the conversation (right) shrinks the panel.
+    await tester.drag(handle, const Offset(40, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 340);
+    expect(controller.width, 340);
+
+    await tester.drag(handle, const Offset(300, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 320);
+
+    // Growing stops at 380 even though the pointer keeps moving.
+    await tester.drag(handle, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 380);
+  });
+
+  testWidgets('RTL mirrors the drag delta', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+
+    await pumpWorkspace(
+      tester,
+      size: const Size(1350, 800),
+      controller: controller,
+      direction: TextDirection.rtl,
+      locale: const Locale('ar'),
+    );
+    await tester.drag(find.byKey(const Key('right_panel_resize_handle')), const Offset(-40, 0));
+    await tester.pumpAndSettle();
+
+    expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 340);
+  });
+
+  testWidgets('the budget clamp stops a drag at a 360 conversation', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+
+    // 1000 - 300 sidebar - 10 divider - 360 conversation leaves a 330 dock.
+    await pumpWorkspace(tester, size: const Size(1000, 800), controller: controller);
+    final dock = find.byKey(const Key('right_panel_dock'));
+    expect(tester.getSize(dock).width, 330);
+
+    await tester.drag(find.byKey(const Key('right_panel_resize_handle')), const Offset(-200, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(dock).width, 330, reason: 'the drag never takes room from the conversation');
+    expect(
+      tester.getSize(find.byKey(const Key('conversation_content'))).width,
+      greaterThanOrEqualTo(360),
+    );
+  });
+
+  testWidgets('a drag resizes the dock without rebuilding the conversation', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    var builds = 0;
+    final conversation = _BuildCounter(onBuild: () => builds++);
+
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller, child: conversation);
+    expect(builds, 1);
+
+    await tester.drag(find.byKey(const Key('right_panel_resize_handle')), const Offset(40, 0));
+    await tester.pumpAndSettle();
+
+    expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 340);
+    expect(builds, 1, reason: 'the conversation subtree stays untouched while the dock resizes');
+  });
+
+  testWidgets('hiding the pinned sidebar widens the dock and re-pinning restores the 360 conversation', (
+    tester,
+  ) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+
+    // 1000 - 300 sidebar - 10 divider - 360 conversation leaves a 330 dock.
+    await pumpWorkspace(tester, size: const Size(1000, 800), controller: controller);
+    final dock = find.byKey(const Key('right_panel_dock'));
+    final conversation = find.byKey(const Key('conversation_content'));
+    expect(tester.getSize(dock).width, 330);
+    expect(tester.getSize(conversation).width, 360);
+
+    await tester.tap(find.byKey(const Key('sidebar_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(dock).width, 380, reason: 'the freed sidebar room lets the dock reach the owner width');
+    expect(tester.getSize(conversation).width, greaterThanOrEqualTo(360));
+
+    await tester.tap(find.byKey(const Key('sidebar_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(dock).width, 330);
+    expect(tester.getSize(conversation).width, 360);
   });
 
   testWidgets('RTL docks the panel at the physical left', (tester) async {
@@ -245,5 +351,18 @@ void main() {
 
     expect(find.byKey(const Key('right_panel_dock')), findsNothing);
     expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_resize_handle')), findsNothing);
   });
+}
+
+class _BuildCounter extends StatelessWidget {
+  final VoidCallback onBuild;
+
+  const _BuildCounter({required this.onBuild});
+
+  @override
+  Widget build(BuildContext context) {
+    onBuild();
+    return const SizedBox.expand(key: Key('conversation_content'));
+  }
 }
