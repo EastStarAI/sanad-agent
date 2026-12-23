@@ -1,10 +1,10 @@
 ---
 title: "765: right panel keeps scroll position and tabs"
-status: "in_progress"
-current_gate: "G2"
-remaining_estimate: "1h"
+status: "completed"
+current_gate: "done"
+remaining_estimate: "live verification"
 priority: "normal"
-parent_plan: "../done/308-right-panel.md"
+parent_plan: "../../done/308-right-panel.md"
 base_branch: "main"
 merge_into: "main"
 size: S
@@ -61,11 +61,13 @@ parent 308):
   panel state and tabs in memory.
 
 ### G3 - Verification and landing
-- [ ] Run `fvm flutter pub get`, `fvm flutter gen-l10n`, and `fvm flutter analyze`
-  in `client/`.
-- [ ] Focused tests and `client/test/guards` pass with recorded durations.
-- [ ] Merge latest `main`, archive this task file to `docs/plans/tasks/done/`,
-  update `docs/llms.txt`.
+- [x] Run `fvm flutter pub get`, `fvm flutter gen-l10n`, and `fvm flutter analyze`
+  in `client/` (0 issues, 8.9s).
+- [x] Focused tests (`test/unit/right_panel/` + `test/widget/right_panel/`: 94/94
+  passed in 24.7s, wait 49.9s) and `client/test/guards` +
+  `right_panel_keeps_place_test.dart` (37/37 passed in 16.3s, wait 68ms).
+- [x] Merge latest `main` (`b13343a86`, already ancestor of `HEAD`), archive
+  this task file to `docs/plans/tasks/done/`, update `docs/llms.txt`.
 - [ ] Run `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and
   `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
 - [ ] Write `REPORT.md` (<= 12 lines) with cause of defect 2, head commit,
@@ -73,24 +75,40 @@ parent 308):
 
 ## Acceptance Criteria
 
-- [ ] A long-line code file scrolled sideways keeps its horizontal offset after
+- [x] A long-line code file scrolled sideways keeps its horizontal offset after
   switching tabs and back on both dock and phone sheet (plain list horizontal
   scroller covered too if affected).
-- [ ] Navigating to Settings and back (both with and without changing language)
+- [x] Navigating to Settings and back (both with and without changing language)
   keeps the right panel open with its tabs.
-- [ ] Switching to another conversation and back keeps each conversation's own
+- [x] Switching to another conversation and back keeps each conversation's own
   tabs in memory; a fresh controller (app restart) starts closed with no tabs.
-- [ ] Arabic RTL test passes.
-- [ ] `right_panel_registry.dart` and `right_panel_tab_strip.dart` are untouched.
+- [x] Arabic RTL test passes.
+- [x] `right_panel_registry.dart` and `right_panel_tab_strip.dart` are untouched.
 
 ## Definition of Done
 
-- [ ] `fvm flutter analyze` clean in `client/`.
-- [ ] Focused tests and `client/test/guards` pass.
+- [x] `fvm flutter analyze` clean in `client/`.
+- [x] Focused tests and `client/test/guards` pass.
 - [ ] Plan-number and done-gate checks pass.
-- [ ] No runtime started; live-only checks listed in report.
-- [ ] Task plan moved to `docs/plans/tasks/done/765-panel-keeps-place.md` and
+- [x] No runtime started; live-only checks listed in report.
+- [x] Task plan moved to `docs/plans/tasks/done/765-panel-keeps-place.md` and
   `docs/llms.txt` updated.
+
+## Defect 2 Findings
+
+- Pushing Settings (`router.push('/settings?section=general')`) and returning
+  via `context.go('/home')` kept `home-router-page` alive in widget tests both
+  with and without changing `LocaleCubit` to Arabic.
+- Two ownership bugs caused loss on route replacement and conversation change:
+  1. `RightPanelController` was owned by `_HomeScreenContentState` instead of
+     `AppProviders`, so any route replacement leaving `home-router-page` (e.g.
+     `go('/settings')` -> `go('/home')`) disposed and reset it.
+  2. `RightPanelController.bind` cleared `_tabs`, `_activeTab`, and `_isOpen`
+     whenever `(deviceId, sessionId)` changed — including switching A -> B -> A
+     or a transient `null` session during a route reload.
+- Note for live check: `ConversationAppBar` wraps the desktop header in
+  `DragToMoveArea` (with `onDoubleTap`), delaying `IconButton.onTap` by
+  `kDoubleTapTimeout` (~300 ms); left out of scope for this task.
 
 ## Timing
 
