@@ -39,25 +39,25 @@ Retry failed or timed-out card hook calls in the background a bounded number of 
 - [x] Regenerate bundled skills with `cd agent && fvm dart run tool/generate_bundled_skills.dart` and verify with `--check`.
 
 ### G4 — Verification and delivery
-- [ ] Run supervisor tests (`node --test test/*_test.mjs`) reporting each run's duration.
-- [ ] Merge latest local `main` (re-running affected tests if updated).
-- [ ] Run landing checks: agent guards (`sanad-dev test -- test/guards`), `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`, and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Archive task file to `docs/plans/tasks/done/755-card-hook-retry.md`, update `docs/llms.txt`, commit, and write `REPORT.md`.
+- [x] Run supervisor tests (`node --test test/*_test.mjs`) reporting each run's duration.
+- [x] Merge latest local `main` (re-running affected tests if updated).
+- [x] Run landing checks: agent guards (`sanad-dev test -- test/guards`), `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`, and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
+- [x] Archive task file to `docs/plans/tasks/done/755-card-hook-retry.md`, update `docs/llms.txt`, commit, and write `REPORT.md`.
 
 ## Acceptance Criteria
 
-- [ ] A hook that fails twice then succeeds runs 3 times with growing pauses, writes one first-failure event keeping present wording, nothing in between, and one final success-after-3-tries event.
-- [ ] A hook that always fails stops after the bounded retry limit (`maxRetries` retries after the initial attempt), writes one first-failure event, nothing in between, and one final given-up event.
-- [ ] A newer card move for the same card voids the older pending retry so the old move never runs after the newer one (and leaves non-overtaken sibling cards retrying).
-- [ ] Task start does not wait for the hook or retries, and pending retry timers are `unref()`'d so supervisor exit never waits for them.
-- [ ] Skill reference docs, regenerated bundled skills (`--check`), supervisor tests, agent guards, plan-number check, and done-gate check all pass.
+- [x] A hook that fails twice then succeeds runs 3 times with growing pauses, writes one first-failure event keeping present wording, nothing in between, and one final success-after-3-tries event.
+- [x] A hook that always fails stops after the bounded retry limit (`maxRetries` retries after the initial attempt), writes one first-failure event, nothing in between, and one final given-up event.
+- [x] A newer card move for the same card voids the older pending retry so the old move never runs after the newer one (and leaves non-overtaken sibling cards retrying).
+- [x] Task start does not wait for the hook or retries, and pending retry timers are `unref()`'d so supervisor exit never waits for them.
+- [x] Skill reference docs, regenerated bundled skills (`--check`), supervisor tests, agent guards, plan-number check, and done-gate check all pass.
 
 ## Definition of Done
 
-- [ ] All gates ticked and committed in order.
-- [ ] All verification and landing checks pass with bounded output.
-- [ ] Task file moved to `docs/plans/tasks/done/755-card-hook-retry.md` and `docs/llms.txt` updated.
-- [ ] Clean worktree with no push and no PR; report written.
+- [x] All gates ticked and committed in order.
+- [x] All verification and landing checks pass with bounded output.
+- [x] Task file moved to `docs/plans/tasks/done/755-card-hook-retry.md` and `docs/llms.txt` updated.
+- [x] Clean worktree with no push and no PR; report written.
 
 ## Timing
 
