@@ -1,0 +1,73 @@
+---
+base_branch: main
+merge_into: main
+size: M
+weight: 3
+estimate_lines: 700
+estimate_time: 60m
+estimate_rationale: "M across one new presence module, small hooks in supervisor/watch, a full fake-clock test file, three skill references, and bundled skill regeneration; weight 3 by process-presence races, sleep handling, and multi-coordinator identity."
+---
+
+## Goal
+
+Give the coordinator a second background command, `guard`, that ends with one clear line when no `watch` of the same coordinator has run for a continuous limit (default 10 minutes), so a session that forgot to restart its watcher is still woken.
+
+## Locked Decisions and Scope
+
+1. `guard` is one new supervisor command: `supervisor.mjs guard (--cursor <file> | --run <dir> [--run <dir> ...]) [--absent-sec <n>] [--interval-sec <n>]`. It waits quietly, checks cheaply every few seconds, and on expiry prints exactly one line naming the absent duration, the action (start the watch and the guard again), and the waiting unread events and due reminders; it then exits 0. `--absent-sec` is the one user option (default 600); `--interval-sec` is the compressed-time diagnostic knob, mirroring `--progress-stall-ms`.
+2. Coordinator identity is the resolved `--cursor` file when given, otherwise the sorted resolved run directories. Two cursors (two coordinators) never share presence, and a watch for another cursor never satisfies a guard.
+3. Presence is a machine-local record under `<configRoot>/delegate-task-supervisor/presence/<sha256(identity)[:24]>/` (`watch.json`, `guard.json`, `notice.json`), written with `writeJsonAtomic` and heartbeats from the existing loops. A record is live only while its pid is alive and either its heartbeat is fresh or its recorded process start token (`ps -p <pid> -o lstart=` on POSIX) still matches; a killed process, a reused pid, or a restart is therefore never mistaken for a live watch or guard. A stale record is replaced on the next start.
+4. Sleep is not absence: the guard measures each loop gap and, when a gap exceeds the interval by a large threshold, restarts the absence count instead of charging suspended time. Waking after a long sleep therefore raises no alarm, and a still-running watch is seen as present again once it resumes.
+5. A second guard for the same coordinator refuses to start while the first is live (clear message with its pid) and replaces only a stale record. Refusing is chosen over replacing because two guards would print duplicate alarm lines and race on the same record, while the stale case (restart) is already handled automatically.
+6. Each watch start prints one short stderr line when no live guard exists for its identity, and only then; `notice.json` records the last notice and the last guard sighting, so the p1 shell loop that restarts `watch --once` every minute prints it once per guard-absence episode, not every minute. The line never enters the event stream, never ends the watch, and never changes its exit status. A watch started before the guard is fine.
+7. Reuse `supervisor-core.mjs` (`fail`, `processIsAlive`, `writeJsonAtomic`, `sha256`, `formatDuration`, `secondsOption`, `sleepSync`), `supervisor-registry.mjs` (`configRoot`), `supervisor-reminders.mjs` (`dueReminders`), and `supervisor-test-clock.mjs` (`clockNowMs`). No daemon, OS scheduler, network, new dependency, or extra polling loop.
+8. Skills: `delegate-task-supervisor` owns the command and its use (start both, start both again after either ends) in `SKILL.md`, `references/watch-and-events.md`, and `references/scripts.md`; `sanad-orchestrator` gets at most one sentence pointing to it. Regenerate bundled skills and verify `--check`.
+9. Out of scope: push, PR, tracker, attribution lines, any live runtime or environment, and any change to the running supervisor, its run folder, or `~/.sanad-delegate` beyond the report.
+
+## Gates
+
+### G0 — Task plan
+- [x] Confirm plan number 759 is free on `main`, every local/remote branch, and open PRs (checked: main, all local/remote branches, open PR titles/branches); write and commit `docs/plans/tasks/759-watch-guard.md`.
+
+### G1 — Tests first
+- [ ] Add fake-clock tests in `.agents/skills/delegate-task-supervisor/test/guard_test.mjs`: silent over normal watch gaps; ends after the limit with one line and waiting counts; killed watch; killed guard; once-a-minute watch loop prints the no-guard line once; two coordinators stay independent; second guard refuses; sleep jump raises no false alarm; reused pid is not presence.
+
+### G2 — Implementation
+- [ ] Add `scripts/supervisor-presence.mjs`: identity, presence records and liveness, notice marker, sleep-aware absence loop, alarm line, and the `guard` CLI handler.
+- [ ] Hook watch presence heartbeat and the one-time no-guard notice into `scripts/supervisor-watch.mjs` without touching the event stream, exit codes, or the timeout contract.
+- [ ] Register `guard` in `scripts/supervisor.mjs` (dispatch and help).
+
+### G3 — Skills and bundled output
+- [ ] Update `.agents/skills/delegate-task-supervisor/SKILL.md`, `references/watch-and-events.md`, and `references/scripts.md`.
+- [ ] Add one pointer sentence in `.agents/skills/sanad-orchestrator/SKILL.md`.
+- [ ] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check`.
+
+### G4 — Verification and delivery
+- [ ] Run the focused `guard_test.mjs` while working and the whole supervisor suite once at the end; record durations.
+- [ ] Merge the latest `main` into the branch.
+- [ ] Run landing checks: `test/guards` of every changed package, `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`, and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
+- [ ] Archive the task file to `docs/plans/tasks/done/759-watch-guard.md`, update `docs/llms.txt`, commit, and write `REPORT.md`.
+
+## Acceptance Criteria
+
+- [ ] While a watch of the same coordinator runs, the guard stays silent; a gap between two watches shorter than the limit is tolerated, including the once-a-minute restart loop of the real caller.
+- [ ] With no watch for a continuous limit, the guard prints exactly one line with the duration, the instruction to start the watch and the guard again, and the unread-event and due-reminder counts, then exits.
+- [ ] A killed watch, a killed guard, a reused pid, and a restart never leave a live-looking presence record.
+- [ ] A long clock jump (sleep) does not raise an alarm, and absence after it counts only awake time.
+- [ ] Two coordinators (two cursors) or two runs never hide each other, and a second guard for one coordinator refuses while the first is live.
+- [ ] The no-guard notice prints on watch start only when no guard is live, once per absence episode, on stderr, without ending the watch or becoming an event.
+- [ ] No daemon, OS scheduler, network, new dependency, or second polling loop is added.
+
+## Definition of Done
+
+- [ ] All gates ticked and committed in order.
+- [ ] Focused tests, full supervisor suite, landing checks, and bundled-skill `--check` pass with durations recorded.
+- [ ] Owning skill documentation updated and regenerated bundled output committed.
+- [ ] Task file moved to `docs/plans/tasks/done/759-watch-guard.md`, `docs/llms.txt` updated, clean worktree, no push and no PR, `REPORT.md` written.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
