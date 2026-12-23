@@ -48,11 +48,17 @@ class _BackgroundTestTool extends BaseTool {
   @override
   bool get restartReplaySafe => true;
 
+  /// How many times the tool body started; a moved call must never re-run it.
+  int starts = 0;
+
   @override
   Future<ToolExecutionResult> executeResult(
     Map<String, dynamic> args, {
     ToolContext? context,
-  }) => run(context!);
+  }) {
+    starts++;
+    return run(context!);
+  }
 
   @override
   Future<String> execute(
@@ -270,6 +276,7 @@ void main() {
       BackgroundToolTaskStatus.cancelled,
     );
     expect(background.hasRunningTasksFor(sessionId), isFalse);
+    expect(tool.starts, 1, reason: 'the moved call is never re-run');
   });
 
   test('a foreground call is unchanged with a registry present', () async {
