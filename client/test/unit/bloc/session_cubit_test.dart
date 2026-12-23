@@ -1779,6 +1779,50 @@ void main() {
     await cubit.close();
   });
 
+  test('session_updated updates a selected placeholder session even when absent from the list', () async {
+    socket.setConnected(true);
+    localSocket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final resolver = DeviceConnectionCoordinator(
+      cloudSocketService: socket,
+      localSocketService: localSocket,
+      currentDeviceId: 'test-device-id',
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      connectionCoordinator: resolver,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final placeholder = Session(
+      id: 'missing-from-list',
+      deviceId: agent.id,
+      title: 'Loading...',
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    cubit.markSessionSelectedSync(placeholder);
+    expect(cubit.state.selectedSession?.title, 'Loading...');
+
+    localSocket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_updated',
+      'device_id': agent.id,
+      'payload': {
+        'session_id': placeholder.id,
+        'title': 'Real conversation title',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(cubit.state.selectedSession?.title, 'Real conversation title');
+
+    resolver.dispose();
+    await cubit.close();
+  });
+
   test('session_updated with thinking_correction clears invalid thinking mode', () async {
     final thinkingSession = session.copyWith(thinkingMode: 'max');
     final thinkingClient = _FakeDeviceClient(

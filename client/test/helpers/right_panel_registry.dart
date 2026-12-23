@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 
@@ -10,6 +11,19 @@ RightPanelTabRegistry buildTestRightPanelRegistry() {
       RightPanelTabKind.conversationDetails,
       builder: (context, tab) => const Text('details body'),
       label: (context, tab) => 'Details',
+      menu: const RightPanelTabMenuEntry(
+        icon: Symbols.info,
+        tab: RightPanelTab.conversationDetails(),
+      ),
+    )
+    ..register(
+      RightPanelTabKind.files,
+      builder: (context, tab) => const Text('files body'),
+      label: (context, tab) => 'Files',
+      menu: const RightPanelTabMenuEntry(
+        icon: Symbols.folder,
+        tab: RightPanelTab.files(),
+      ),
     )
     ..register(
       RightPanelTabKind.file,

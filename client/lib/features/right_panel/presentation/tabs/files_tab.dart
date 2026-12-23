@@ -1,11 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../../l10n/app_localizations.dart';
 import '../../../../core/presentation/widgets/app_progress_indicator.dart';
-import '../../../../utils/app_platform.dart';
 import '../../../conversations/data/repositories/conversation_cache_repository.dart';
 import '../../../conversations/domain/models/session_workspace_scope.dart';
 import '../../../conversations/domain/models/workspace_tree_entry.dart';
@@ -157,15 +157,29 @@ class FilesTab extends StatefulWidget {
 }
 
 class _FilesTabState extends State<FilesTab> {
-  late ScrollController _scrollController;
+  ScrollController? _scrollController;
+  bool _isSheet = false;
+  bool _restoredScroll = false;
 
   @override
   void initState() {
     super.initState();
-    _scrollController = ScrollController(initialScrollOffset: widget.controller.scrollOffset)
-      ..addListener(_saveScroll);
+    _isSheet = RightPanelSheet.isInSheet(context);
+    if (!_isSheet) {
+      _scrollController = ScrollController(initialScrollOffset: widget.controller.scrollOffset)
+        ..addListener(_saveScroll);
+    }
     widget.controller.bind(device: widget.device, workspaceId: widget.workspaceId);
     widget.controller.ensureRootLoaded(notifyStart: false);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_isSheet && !_restoredScroll) {
+      _restoredScroll = true;
+      RightPanelSheet.restoreScroll(context, widget.controller.scrollOffset, PrimaryScrollController.maybeOf(context));
+    }
   }
 
   @override
@@ -177,12 +191,13 @@ class _FilesTabState extends State<FilesTab> {
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _scrollController?.dispose();
     super.dispose();
   }
 
   void _saveScroll() {
-    if (_scrollController.hasClients) widget.controller.scrollOffset = _scrollController.offset;
+    final c = _scrollController;
+    if (c != null && c.hasClients) widget.controller.scrollOffset = c.offset;
   }
 
   List<_TreeNode> _visibleNodes(String parentKey, int depth) {
@@ -208,7 +223,8 @@ class _FilesTabState extends State<FilesTab> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final controller = widget.controller;
-    final isSheet = AppPlatform.isMobile || context.findAncestorWidgetOfExactType<RightPanelSheet>() != null;
+    final isSheet = _isSheet;
+    final sheetController = isSheet ? PrimaryScrollController.maybeOf(context) : null;
     final minTarget = isSheet ? RightPanelSheet.minTargetSize : 32.0;
     final minRowHeight = isSheet ? RightPanelSheet.minTargetSize : 36.0;
 
@@ -247,7 +263,17 @@ class _FilesTabState extends State<FilesTab> {
                   ],
                 ),
               ),
-            Expanded(child: _buildBody(context, root, nodes, l10n, theme, minRowHeight: minRowHeight)),
+            Expanded(
+              child: _buildBody(
+                context,
+                root,
+                nodes,
+                l10n,
+                theme,
+                minRowHeight: minRowHeight,
+                sheetController: sheetController,
+              ),
+            ),
             if (controller.anyTruncated)
               Padding(
                 key: const Key('right_panel_files_truncated'),
@@ -270,42 +296,54 @@ class _FilesTabState extends State<FilesTab> {
     AppLocalizations l10n,
     ThemeData theme, {
     required double minRowHeight,
+    required ScrollController? sheetController,
   }) {
     final controller = widget.controller;
     if (!controller.hasWorkspace) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+      return RightPanelSheet.wrapNonScrollable(
+        sheetController,
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              l10n.rightPanelFilesUnavailable,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ),
+        ),
+      );
+    }
+    if (controller.isLoading('') && root == null) {
+      return RightPanelSheet.wrapNonScrollable(sheetController, const Center(child: AppProgressIndicator()));
+    }
+    if (controller.errorFor('') != null && root == null) {
+      return RightPanelSheet.wrapNonScrollable(
+        sheetController,
+        Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(l10n.rightPanelFilesError, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+              TextButton(onPressed: () => controller.retry(''), child: Text(l10n.retry)),
+            ],
+          ),
+        ),
+      );
+    }
+    if (nodes.isEmpty) {
+      return RightPanelSheet.wrapNonScrollable(
+        sheetController,
+        Center(
           child: Text(
-            l10n.rightPanelFilesUnavailable,
-            textAlign: TextAlign.center,
+            l10n.rightPanelFilesEmpty,
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),
       );
     }
-    if (controller.isLoading('') && root == null) return const Center(child: AppProgressIndicator());
-    if (controller.errorFor('') != null && root == null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(l10n.rightPanelFilesError, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
-            TextButton(onPressed: () => controller.retry(''), child: Text(l10n.retry)),
-          ],
-        ),
-      );
-    }
-    if (nodes.isEmpty) {
-      return Center(
-        child: Text(
-          l10n.rightPanelFilesEmpty,
-          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-        ),
-      );
-    }
-    return ListView.builder(
-      controller: _scrollController,
+    final list = ListView.builder(
+      controller: sheetController ?? _scrollController,
       itemCount: nodes.length,
       itemBuilder: (context, index) {
         final node = nodes[index];
@@ -325,6 +363,16 @@ class _FilesTabState extends State<FilesTab> {
           },
         );
       },
+    );
+    if (sheetController == null) return list;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
+          controller.scrollOffset = math.max(0.0, notification.metrics.pixels);
+        }
+        return false;
+      },
+      child: list,
     );
   }
 

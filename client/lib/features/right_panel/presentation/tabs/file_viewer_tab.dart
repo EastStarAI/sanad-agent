@@ -15,7 +15,6 @@ import 'package:sanad_client/features/right_panel/presentation/widgets/file_tree
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
-import 'package:sanad_client/utils/app_platform.dart';
 
 /// Control and bidi-override characters that could disguise a name or path.
 final RegExp _unsafeDisplayChars = RegExp(
@@ -313,16 +312,21 @@ class FileViewerTab extends StatefulWidget {
 
 class _FileViewerTabState extends State<FileViewerTab> {
   final CodeHighlightCache _highlightCache = CodeHighlightCache();
-  late ScrollController _scrollController;
+  ScrollController? _scrollController;
+  bool _isSheet = false;
+  bool _restoredScroll = false;
   bool? _lastIsDark;
   String? _lastRevision;
 
   @override
   void initState() {
     super.initState();
+    _isSheet = RightPanelSheet.isInSheet(context);
     widget.store.bind(device: widget.device, sessionId: widget.sessionId, workspaceId: widget.workspaceId);
     final entry = widget.store.entryFor(widget.path);
-    _scrollController = ScrollController(initialScrollOffset: entry.scrollOffset)..addListener(_saveScroll);
+    if (!_isSheet) {
+      _scrollController = ScrollController(initialScrollOffset: entry.scrollOffset)..addListener(_saveScroll);
+    }
     widget.store.ensureLoaded(widget.path, notifyStart: false);
   }
 
@@ -333,6 +337,14 @@ class _FileViewerTabState extends State<FileViewerTab> {
     if (_lastIsDark != isDark) {
       _lastIsDark = isDark;
       _highlightCache.clear();
+    }
+    if (_isSheet && !_restoredScroll) {
+      _restoredScroll = true;
+      RightPanelSheet.restoreScroll(
+        context,
+        widget.store.entryFor(widget.path).scrollOffset,
+        PrimaryScrollController.maybeOf(context),
+      );
     }
   }
 
@@ -346,9 +358,13 @@ class _FileViewerTabState extends State<FileViewerTab> {
     );
     if (oldWidget.store != widget.store || oldWidget.path != widget.path) {
       _highlightCache.clear();
-      _scrollController.dispose();
       final entry = widget.store.entryFor(widget.path);
-      _scrollController = ScrollController(initialScrollOffset: entry.scrollOffset)..addListener(_saveScroll);
+      if (_isSheet) {
+        RightPanelSheet.restoreScroll(context, entry.scrollOffset, PrimaryScrollController.maybeOf(context));
+      } else {
+        _scrollController?.dispose();
+        _scrollController = ScrollController(initialScrollOffset: entry.scrollOffset)..addListener(_saveScroll);
+      }
       widget.store.ensureLoaded(widget.path, notifyStart: false);
     } else if (changedScope) {
       _highlightCache.clear();
@@ -358,13 +374,14 @@ class _FileViewerTabState extends State<FileViewerTab> {
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _scrollController?.dispose();
     super.dispose();
   }
 
   void _saveScroll() {
-    if (_scrollController.hasClients) {
-      widget.store.entryFor(widget.path).scrollOffset = _scrollController.offset;
+    final c = _scrollController;
+    if (c != null && c.hasClients) {
+      widget.store.entryFor(widget.path).scrollOffset = c.offset;
     }
   }
 
@@ -372,7 +389,8 @@ class _FileViewerTabState extends State<FileViewerTab> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final isSheet = AppPlatform.isMobile || context.findAncestorWidgetOfExactType<RightPanelSheet>() != null;
+    final isSheet = _isSheet;
+    final sheetController = isSheet ? PrimaryScrollController.maybeOf(context) : null;
     final minTarget = isSheet ? RightPanelSheet.minTargetSize : 32.0;
     final name = fileTabLabel(widget.path);
 
@@ -397,7 +415,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
                   style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
               ),
-            Expanded(child: _buildBody(entry, name, l10n, theme)),
+            Expanded(child: _buildBody(entry, name, l10n, theme, sheetController)),
             if (entry.status == FileViewerStatus.content && entry.truncated)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -490,53 +508,74 @@ class _FileViewerTabState extends State<FileViewerTab> {
     String name,
     AppLocalizations l10n,
     ThemeData theme,
+    ScrollController? sheetController,
   ) {
     final scheme = theme.colorScheme;
     if (entry.status == FileViewerStatus.loading) {
-      return const Center(key: Key('right_panel_file_loading'), child: AppProgressIndicator());
+      return RightPanelSheet.wrapNonScrollable(
+        sheetController,
+        const Center(key: Key('right_panel_file_loading'), child: AppProgressIndicator()),
+      );
     }
     if (entry.status == FileViewerStatus.content) {
       if (entry.contentLength == 0 && !entry.truncated) {
-        return _messageState(
-          const Key('right_panel_file_empty'),
-          l10n.rightPanelFileEmpty,
-          theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+        return RightPanelSheet.wrapNonScrollable(
+          sheetController,
+          _messageState(
+            const Key('right_panel_file_empty'),
+            l10n.rightPanelFileEmpty,
+            theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
         );
       }
-      return FileContentView(
+      final view = FileContentView(
         path: widget.path,
         lines: entry.lines,
         contentLength: entry.contentLength,
         maxLineLength: entry.maxLineLength,
-        scrollController: _scrollController,
+        scrollController: sheetController ??
+            (_scrollController ??= ScrollController(initialScrollOffset: entry.scrollOffset)..addListener(_saveScroll)),
         highlightCache: _highlightCache,
         smallContent: entry.smallContent,
       );
+      if (sheetController == null) return view;
+      return NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification.metrics.axis == Axis.vertical && notification.metrics.maxScrollExtent > 0) {
+            entry.scrollOffset = math.max(0.0, notification.metrics.pixels);
+          }
+          return false;
+        },
+        child: view,
+      );
     }
     if (entry.status == FileViewerStatus.binary) {
-      return Center(
-        key: const Key('right_panel_file_binary'),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FileExtensionIcon(fileName: name, size: 28),
-              const SizedBox(height: 8),
-              Text(name, textDirection: TextDirection.ltr, style: theme.textTheme.bodyMedium),
-              const SizedBox(height: 4),
-              Text(
-                FileTreeRow.formatSize(l10n, entry.size),
-                textDirection: TextDirection.ltr,
-                style: AppTypography.mono(textStyle: theme.textTheme.labelSmall, color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                l10n.rightPanelFileBinary,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ],
+      return RightPanelSheet.wrapNonScrollable(
+        sheetController,
+        Center(
+          key: const Key('right_panel_file_binary'),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FileExtensionIcon(fileName: name, size: 28),
+                const SizedBox(height: 8),
+                Text(name, textDirection: TextDirection.ltr, style: theme.textTheme.bodyMedium),
+                const SizedBox(height: 4),
+                Text(
+                  FileTreeRow.formatSize(l10n, entry.size),
+                  textDirection: TextDirection.ltr,
+                  style: AppTypography.mono(textStyle: theme.textTheme.labelSmall, color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  l10n.rightPanelFileBinary,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -583,12 +622,15 @@ class _FileViewerTabState extends State<FileViewerTab> {
         true,
       ),
     };
-    return _messageState(
-      key,
-      message,
-      theme.textTheme.bodySmall?.copyWith(color: canRetry ? scheme.error : scheme.onSurfaceVariant),
-      onRetry: canRetry ? () => widget.store.refresh(widget.path) : null,
-      retryLabel: l10n.retry,
+    return RightPanelSheet.wrapNonScrollable(
+      sheetController,
+      _messageState(
+        key,
+        message,
+        theme.textTheme.bodySmall?.copyWith(color: canRetry ? scheme.error : scheme.onSurfaceVariant),
+        onRetry: canRetry ? () => widget.store.refresh(widget.path) : null,
+        retryLabel: l10n.retry,
+      ),
     );
   }
 

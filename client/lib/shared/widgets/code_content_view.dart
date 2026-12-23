@@ -11,6 +11,7 @@ class CodeContentView extends StatelessWidget {
     this.highlightedSpan,
     this.startLine = 1,
     this.scrollController,
+    this.horizontalScrollKey,
     this.height,
     this.decorated = true,
   });
@@ -19,6 +20,7 @@ class CodeContentView extends StatelessWidget {
   final TextSpan? highlightedSpan;
   final int startLine;
   final ScrollController? scrollController;
+  final Key? horizontalScrollKey;
   final double? height;
   final bool decorated;
 
@@ -55,6 +57,7 @@ class CodeContentView extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: SingleChildScrollView(
+                key: horizontalScrollKey,
                 scrollDirection: Axis.horizontal,
                 child: SelectableText.rich(
                   highlightedSpan ?? TextSpan(text: code, style: defaultStyle),

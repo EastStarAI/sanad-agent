@@ -1,9 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../right_panel_controller.dart';
 import '../right_panel_registry.dart';
@@ -74,8 +75,6 @@ class _RightPanelSheetHostState extends State<RightPanelSheetHost> {
     super.dispose();
   }
 
-  /// Route changes are illegal while the frame builds, so lifecycle-driven
-  /// syncs wait for the frame to end; user-driven ones run immediately.
   void _scheduleSync() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _sync();
@@ -103,7 +102,8 @@ class _RightPanelSheetHostState extends State<RightPanelSheetHost> {
       builder: (context) => content,
       capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
       isScrollControlled: true,
-      showDragHandle: true,
+      enableDrag: false,
+      showDragHandle: false,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
@@ -112,12 +112,8 @@ class _RightPanelSheetHostState extends State<RightPanelSheetHost> {
     unawaited(
       navigator.push(route).then((_) {
         if (!mounted) return;
-        // The host already removed or replaced this route: only a route that
-        // is still its own can read the completion as a user dismissal.
         if (!identical(_route, route)) return;
         _route = null;
-        // A user dismissal (swipe, barrier, Back) closes the intent but keeps
-        // the tabs, and a dismissed sheet is never reopened by itself.
         if (widget.controller.isOpen) widget.controller.dismiss();
       }),
     );
@@ -129,8 +125,6 @@ class _RightPanelSheetHostState extends State<RightPanelSheetHost> {
     _route = null;
     final navigator = route.navigator;
     if (navigator == null || !route.isActive) return;
-    // Route changes are illegal while the frame builds, so the removal runs
-    // right after it; a microtask needs no extra frame to be scheduled.
     scheduleMicrotask(() {
       if (navigator.mounted && route.isActive) navigator.removeRoute(route);
     });
@@ -140,9 +134,10 @@ class _RightPanelSheetHostState extends State<RightPanelSheetHost> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// The phone and narrow-width presentation: a modal sheet holding the same
-/// tab strip and tab bodies as the docked host.
-class RightPanelSheet extends StatelessWidget {
+/// The phone and narrow-width presentation: a two-stop modal sheet
+/// (`2/3` and full height below the status bar) holding the same compact tab
+/// row and tab bodies as the docked host.
+class RightPanelSheet extends StatefulWidget {
   final RightPanelController controller;
   final RightPanelTabRegistry registry;
 
@@ -155,130 +150,198 @@ class RightPanelSheet extends StatelessWidget {
   /// Tap targets inside the sheet stay touch sized.
   static const double minTargetSize = 48;
 
-  /// The smallest body the sheet keeps before the whole content becomes
-  /// scrollable instead of shrinking the body to zero.
+  /// Visual height of the tab chip inside the 48 px touch row.
+  static const double chipHeight = 34;
+
+  /// Lower fixed stop as a fraction of the available height.
+  static const double lowerStop = 2 / 3;
+
+  static const double _handleHeight = 16;
+  static const double _chromeHeight = _handleHeight + minTargetSize;
   static const double _minBodyHeight = 120;
+  static const List<double> _stops = <double>[0.0, lowerStop, 1.0];
+
+  static bool isInSheet(BuildContext context) =>
+      AppPlatform.isMobile || context.findAncestorWidgetOfExactType<RightPanelSheet>() != null;
+
+  static void restoreScroll(BuildContext context, double savedOffset, ScrollController? controller) {
+    if (savedOffset <= 0 || controller == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!context.mounted || controller.positions.length != 1) return;
+      final pos = controller.position;
+      if (pos.pixels == 0) pos.jumpTo(savedOffset.clamp(0.0, pos.maxScrollExtent));
+    });
+  }
+
+  static Widget wrapNonScrollable(ScrollController? sheetController, Widget child) => sheetController == null
+      ? child
+      : CustomScrollView(controller: sheetController, slivers: [SliverFillRemaining(hasScrollBody: false, child: child)]);
+
+  @override
+  State<RightPanelSheet> createState() => _RightPanelSheetState();
+}
+
+class _RightPanelSheetState extends State<RightPanelSheet> {
+  final DraggableScrollableController _sheetController = DraggableScrollableController();
+  String? _checkedTabId;
+  bool _needsFallbackScroll = false;
+
+  @override
+  void dispose() {
+    _sheetController.dispose();
+    super.dispose();
+  }
+
+  void _syncFallbackScroll(String? activeId, ScrollController scrollController) {
+    if (_checkedTabId == activeId) return;
+    _checkedTabId = activeId;
+    _needsFallbackScroll = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _checkedTabId != activeId || scrollController.hasClients) return;
+      setState(() => _needsFallbackScroll = true);
+    });
+  }
+
+  void _dragSheet(double dy, double availableHeight) {
+    if (availableHeight <= 0 || !_sheetController.isAttached) return;
+    _sheetController.jumpTo((_sheetController.size - dy / availableHeight).clamp(0.0, 1.0));
+  }
+
+  void _snapSheet(double velocity) {
+    if (!_sheetController.isAttached) return;
+    final current = _sheetController.size;
+    final target = velocity < -300
+        ? RightPanelSheet._stops.firstWhere((s) => s > current + 0.001, orElse: () => 1.0)
+        : velocity > 300
+            ? RightPanelSheet._stops.lastWhere((s) => s < current - 0.001, orElse: () => 0.0)
+            : RightPanelSheet._stops.reduce((a, b) => (a - current).abs() <= (b - current).abs() ? a : b);
+    unawaited(_sheetController.animateTo(target, duration: const Duration(milliseconds: 180), curve: Curves.easeOut));
+  }
+
+  Widget _buildHeader(ThemeData theme, AppLocalizations l10n) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            key: const Key('right_panel_drag_handle'),
+            height: RightPanelSheet._handleHeight,
+            child: Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(2)),
+                child: const SizedBox(width: 32, height: 4),
+              ),
+            ),
+          ),
+          RightPanelTabStrip(
+            controller: widget.controller,
+            registry: widget.registry,
+            minTargetSize: RightPanelSheet.minTargetSize,
+            height: RightPanelSheet.minTargetSize,
+            chipHeight: RightPanelSheet.chipHeight,
+            onClosePanel: widget.controller.dismiss,
+            closeButtonKey: const Key('right_panel_sheet_close_btn'),
+            closeTooltip: l10n.rightPanelCloseTooltip,
+          ),
+        ],
+      );
+
+  Widget _buildSheetContent(
+    BuildContext context, {
+    required bool bodyTooShort,
+    required double availableHeight,
+    required Widget header,
+    required Widget body,
+    required ScrollController scrollController,
+  }) {
+    if (bodyTooShort || _needsFallbackScroll || widget.controller.activeTab == null) {
+      return CustomScrollView(
+        controller: scrollController,
+        slivers: [
+          SliverToBoxAdapter(child: header),
+          if (bodyTooShort)
+            SliverToBoxAdapter(child: SizedBox(height: RightPanelSheet._minBodyHeight, child: PrimaryScrollController.none(child: body)))
+          else
+            SliverFillRemaining(hasScrollBody: false, child: PrimaryScrollController.none(child: body)),
+        ],
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, sheetConstraints) {
+        // Below this height the sheet is closing: clip the body, never squeeze it.
+        final h = math.max(sheetConstraints.maxHeight, RightPanelSheet._chromeHeight + RightPanelSheet._minBodyHeight);
+        return OverflowBox(
+          alignment: Alignment.topCenter,
+          minHeight: h,
+          maxHeight: h,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onVerticalDragUpdate: (d) => _dragSheet(d.delta.dy, availableHeight),
+            onVerticalDragEnd: (d) => _snapSheet(d.primaryVelocity ?? 0),
+            child: Column(children: [header, Expanded(child: PrimaryScrollController(controller: scrollController, child: body))]),
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final screenHeight = MediaQuery.sizeOf(context).height;
-
+    final controller = widget.controller;
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
         final active = controller.activeTab;
-        final maxHeight = screenHeight * (controller.canCloseActiveFileTab ? 1.0 : 0.76);
         return PopScope(
-          // Back closes the active file tab only while another file tab
-          // remains; otherwise it dismisses the sheet, never the conversation.
+          // Back closes the active file tab only while another file tab remains; otherwise dismisses the sheet.
           canPop: !(controller.canCloseActiveFileTab && controller.hasAnotherFileTab),
           onPopInvokedWithResult: (didPop, _) {
             if (!didPop) controller.closeActiveFileTab();
           },
           child: CallbackShortcuts(
-            bindings: <ShortcutActivator, VoidCallback>{
-              // maybePop would be intercepted by Back's PopScope and close a
-              // file tab; Escape always dismisses the sheet.
-              const SingleActivator(LogicalKeyboardKey.escape): controller.dismiss,
-            },
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): controller.dismiss},
             child: Focus(
               autofocus: true,
               child: Padding(
-                padding: EdgeInsets.only(bottom: keyboardInset),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: maxHeight),
-                  child: Material(
-                    key: const Key('right_panel_sheet'),
-                    color: theme.colorScheme.surface,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(16),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: SafeArea(
-                      top: false,
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          // Less height than the fixed chrome plus a usable
-                          // body: scroll the whole content instead of
-                          // overflowing, so every control stays reachable and
-                          // keeps its touch target.
-                          final needsScroll = constraints.maxHeight < minTargetSize * 2 + _minBodyHeight;
-                          final body = active == null
-                              ? const SizedBox.shrink()
-                              : KeyedSubtree(
-                                  key: ValueKey('right_panel_sheet_body_${active.id}'),
-                                  child: registry.build(context, active),
-                                );
-                          final column = Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  start: 4,
-                                  end: 4,
-                                ),
-                                child: Row(
-                                  children: [
-                                    if (controller.canCloseActiveFileTab)
-                                      IconButton(
-                                        key: const Key('right_panel_chevron_btn'),
-                                        tooltip: l10n.rightPanelBackTooltip,
-                                        onPressed: controller.closeActiveFileTab,
-                                        icon: Transform.flip(
-                                          flipX: Directionality.of(context) == TextDirection.rtl,
-                                          child: const Icon(Symbols.chevron_left, size: 20),
-                                        ),
-                                        color: theme.colorScheme.onSurfaceVariant,
-                                        constraints: const BoxConstraints(
-                                          minWidth: minTargetSize,
-                                          minHeight: minTargetSize,
-                                        ),
-                                      ),
-                                    Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsetsDirectional.only(
-                                          start: 8,
-                                        ),
-                                        child: Text(
-                                          l10n.rightPanelTitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.labelSmall?.copyWith(
-                                            color: theme.colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      key: const Key('right_panel_sheet_close_btn'),
-                                      tooltip: l10n.rightPanelCloseTooltip,
-                                      onPressed: controller.dismiss,
-                                      icon: const Icon(Symbols.close, size: 20),
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                      constraints: const BoxConstraints(
-                                        minWidth: minTargetSize,
-                                        minHeight: minTargetSize,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              RightPanelTabStrip(
-                                controller: controller,
-                                registry: registry,
-                                minTargetSize: minTargetSize,
-                              ),
-                              if (needsScroll) SizedBox(height: _minBodyHeight, child: body) else Flexible(child: body),
-                            ],
-                          );
-                          return needsScroll ? SingleChildScrollView(child: column) : column;
-                        },
-                      ),
-                    ),
-                  ),
+                padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final availableHeight = constraints.maxHeight;
+                    final bodyTooShort = availableHeight < RightPanelSheet._chromeHeight + RightPanelSheet._minBodyHeight;
+                    final body = active == null
+                        ? const SizedBox.shrink()
+                        : KeyedSubtree(key: ValueKey('right_panel_sheet_body_${active.id}'), child: widget.registry.build(context, active));
+                    return DraggableScrollableSheet(
+                      controller: _sheetController,
+                      expand: false,
+                      initialChildSize: RightPanelSheet.lowerStop,
+                      minChildSize: 0.0,
+                      maxChildSize: 1.0,
+                      snap: true,
+                      snapSizes: const <double>[RightPanelSheet.lowerStop, 1.0],
+                      shouldCloseOnMinExtent: true,
+                      builder: (context, scrollController) {
+                        if (!bodyTooShort && active != null) _syncFallbackScroll(active.id, scrollController);
+                        return Material(
+                          key: const Key('right_panel_sheet'),
+                          color: theme.colorScheme.surface,
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+                          clipBehavior: Clip.antiAlias,
+                          child: SafeArea(
+                            top: false,
+                            child: _buildSheetContent(
+                              context,
+                              bodyTooShort: bodyTooShort,
+                              availableHeight: availableHeight,
+                              header: _buildHeader(theme, l10n),
+                              body: body,
+                              scrollController: scrollController,
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
                 ),
               ),
             ),
