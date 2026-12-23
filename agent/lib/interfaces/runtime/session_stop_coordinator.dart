@@ -13,6 +13,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 import 'manual_compaction_reservation.dart';
+import 'background_result_delivery.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
@@ -641,6 +642,7 @@ class SessionStopCoordinator {
       _turnExecutor.removeActiveRun(sessionId);
       _busySessions.remove(sessionId);
       _drainNextQueuedEvent(sessionId);
+      BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
     }
   }
 

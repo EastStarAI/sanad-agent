@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
@@ -84,6 +85,25 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         .putIfAbsent(task.sessionId, () => [])
         .add(_PendingResult(task, result, status));
     _schedule(task.sessionId);
+  }
+
+  /// Whether a settled task still waits for its row or for the turn's safe
+  /// point.
+  bool hasPendingDelivery(String sessionId) =>
+      _pending[sessionId]?.isNotEmpty ?? false;
+
+  /// Schedules a kept delivery after Stop or Send now released the turn.
+  ///
+  /// The entry queued on the discarded runner is not lost: its durable record
+  /// is still terminal, so the retry appends it idle and wakes the session, or
+  /// joins the successor turn once that has started.
+  static void scheduleKeptDeliveryRetry(String sessionId) {
+    if (!getIt.isRegistered<BackgroundResultDeliveryService>()) return;
+    final delivery = getIt<BackgroundResultDeliveryService>();
+    if (!delivery.hasPendingDelivery(sessionId)) return;
+    // The released run's successor (if any) starts in a microtask; one event
+    // turn later the retry either joins it or sees an idle session.
+    unawaited(Future<void>(() => delivery.retry(sessionId)));
   }
 
   /// Delivers every entry kept for [sessionId] that is still owed, and waits
@@ -182,8 +202,8 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
           active.queueMachineEntry(
             message,
             onAppended: () {
-              _removePending(sessionId, item.pending);
               _markDelivered(item.record.taskId, message);
+              _removePending(sessionId, item.pending);
             },
           );
           continue;

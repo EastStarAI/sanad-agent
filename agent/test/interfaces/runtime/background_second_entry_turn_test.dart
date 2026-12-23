@@ -60,9 +60,13 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
 
 /// A foreground tool that settles a background task while it is executing.
 class _SettlingTool extends BaseTool {
-  _SettlingTool(this.onExecute);
+  _SettlingTool(this.onExecute, {this.release});
 
   final void Function() onExecute;
+
+  /// When set, the call blocks until the test releases it or the run cancels.
+  final Completer<void>? release;
+  final Completer<void> started = Completer<void>();
 
   @override
   ToolSchema get schema =>
@@ -74,6 +78,18 @@ class _SettlingTool extends BaseTool {
     ToolContext? context,
   }) async {
     onExecute();
+    if (!started.isCompleted) started.complete();
+    final gate = release;
+    if (gate != null) {
+      final scope = context?.cancellationScope;
+      await Future.any<void>([
+        gate.future,
+        if (scope != null) scope.whenCancelled,
+      ]);
+      if (scope != null && !scope.isPublicationOpen) {
+        return ToolExecutionResult.text('cancelled while running', isError: true);
+      }
+    }
     return ToolExecutionResult.text('tool result');
   }
 
@@ -172,6 +188,7 @@ void main() {
   late SessionRunOrchestrator orchestrator;
   late StreamSubscription<GatewayResponse> responseSub;
   late List<GatewayResponse> responses;
+  late _SettlingTool settlingTool;
   BackgroundResultDeliveryService? delivery;
 
   BackgroundToolTask task(String taskId) => BackgroundToolTask(
@@ -249,19 +266,17 @@ void main() {
     );
 
     adapter = _ScriptedAdapter();
+    settlingTool = _SettlingTool(
+      () => delivery?.onTaskSettled(
+        task('task-1'),
+        ToolExecutionResult.text('server ready'),
+        BackgroundToolTaskStatus.done,
+      ),
+    );
     getIt.registerFactoryParam<AgentRunner, String?, dynamic>(
       (runnerSessionId, _) => AgentRunner(
         adapter,
-        ToolsRegistry()
-          ..registerTool(
-            _SettlingTool(
-              () => delivery?.onTaskSettled(
-                task('task-1'),
-                ToolExecutionResult.text('server ready'),
-                BackgroundToolTaskStatus.done,
-              ),
-            ),
-          ),
+        ToolsRegistry()..registerTool(settlingTool),
         sessions,
         existingSessionId: runnerSessionId,
         attachmentStore: attachmentStore,
@@ -356,6 +371,31 @@ void main() {
       },
     },
   );
+
+  GatewayEvent steer(String requestId, String message) => GatewayEvent(
+    sessionId: sessionId,
+    platformId: 'cli_client',
+    type: 'steer',
+    message: Message(role: MessageRole.user, content: message),
+    runId: requestId,
+    turnRequest: request(requestId, message),
+    metadata: {
+      'command': 'steer',
+      'payload': {
+        'session_id': sessionId,
+        'request_id': requestId,
+        'message': message,
+      },
+    },
+  );
+
+  bool isMachine(Message message) =>
+      message.metadata?['message_id'] == 'background:task-1';
+
+  List<MessageRole> rolesOf(List<Message> request) => [
+    for (final message in request)
+      if (message.role != MessageRole.system) message.role,
+  ];
 
   Future<void> waitFor(bool Function() condition, {String? reason}) async {
     for (var i = 0; i < 600; i++) {
@@ -523,6 +563,124 @@ void main() {
       final record = runtime.backgroundTasks.findTask('task-1')!;
       expect(record.status, BackgroundToolTaskStatus.delivered);
       expect(record.resultMessageId, 'background:task-1');
+    },
+  );
+
+  test(
+    'Stop keeps the queued machine entry and delivers it after the run is '
+    'released',
+    () async {
+      insertTask('task-1');
+      final gate = Completer<void>();
+      settlingTool = _SettlingTool(
+        () => delivery?.onTaskSettled(
+          task('task-1'),
+          ToolExecutionResult.text('server ready'),
+          BackgroundToolTaskStatus.done,
+        ),
+        release: gate,
+      );
+      delivery = deliveryFor(wake: true);
+      getIt.registerSingleton<BackgroundResultDeliveryService>(delivery!);
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-stop', 'Use settling tool'),
+      );
+      await settlingTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.requestStop(sessionId).timeout(
+        const Duration(seconds: 8),
+      );
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => adapter.providerRequests.length >= 2,
+        reason: 'the kept entry wakes the released session',
+      );
+
+      expect(adapter.providerRequests.first.where(isMachine), isEmpty);
+      final wakeRequest = adapter.providerRequests[1];
+      expect(wakeRequest.where(isMachine), hasLength(1));
+      expect(rolesOf(wakeRequest), [
+        MessageRole.user,
+        MessageRole.assistant,
+        MessageRole.tool,
+        MessageRole.user,
+      ]);
+      expect(adapter.answers, contains('background result handled'));
+      expect(
+        runtime.backgroundTasks.findTask('task-1')!.status,
+        BackgroundToolTaskStatus.delivered,
+      );
+      expect(
+        getIt<AgentRunner>(param1: sessionId).history.where(isMachine),
+        hasLength(1),
+      );
+      if (!gate.isCompleted) gate.complete();
+    },
+  );
+
+  test(
+    'Send now keeps the queued machine entry after the user message',
+    () async {
+      insertTask('task-1');
+      final gate = Completer<void>();
+      settlingTool = _SettlingTool(
+        () => delivery?.onTaskSettled(
+          task('task-1'),
+          ToolExecutionResult.text('server ready'),
+          BackgroundToolTaskStatus.done,
+        ),
+        release: gate,
+      );
+      delivery = deliveryFor(wake: true);
+      getIt.registerSingleton<BackgroundResultDeliveryService>(delivery!);
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-send-now', 'Use settling tool'),
+      );
+      await settlingTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(steer('req-steer', 'steer text'));
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-steer') != null,
+        reason: 'the steer is pending',
+      );
+      final pending = runtime.pendingInputs.find(sessionId, 'req-steer')!;
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-now',
+          )
+          .timeout(const Duration(seconds: 8));
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => adapter.providerRequests.any(
+          (request) => request.any(isMachine),
+        ),
+        reason: 'the kept entry reaches a request',
+      );
+
+      final withMachine = adapter.providerRequests.firstWhere(
+        (request) => request.any(isMachine),
+      );
+      final steerIndex = withMachine.indexWhere(
+        (message) => message.content == 'steer text',
+      );
+      final machineIndex = withMachine.indexWhere(isMachine);
+      expect(steerIndex, greaterThanOrEqualTo(0));
+      expect(machineIndex, greaterThan(steerIndex));
+      for (final request in adapter.providerRequests) {
+        expect(request.where(isMachine).length, lessThanOrEqualTo(1));
+      }
+      expect(adapter.answers, contains('background result handled'));
+      expect(
+        runtime.backgroundTasks.findTask('task-1')!.status,
+        BackgroundToolTaskStatus.delivered,
+      );
+      expect(
+        getIt<AgentRunner>(param1: sessionId).history.where(isMachine),
+        hasLength(1),
+      );
+      if (!gate.isCompleted) gate.complete();
     },
   );
 }

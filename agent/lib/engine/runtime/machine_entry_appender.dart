@@ -86,6 +86,7 @@ mixin RunnerMachineEntry
     final batch = List<MachineEntryPending>.of(_pendingMachineEntries);
     _pendingMachineEntries.clear();
     final added = <Message>[];
+    final rewritten = <int, Message>{};
     try {
       for (final pending in batch) {
         final message = pending.message;
@@ -98,13 +99,22 @@ mixin RunnerMachineEntry
           history.add(message);
           added.add(message);
         } else if (history[existing].content != message.content) {
+          rewritten[existing] = history[existing];
           history[existing] = message;
         }
       }
-      if (added.isNotEmpty) {
+      // A rewrite is a durable change too: without the save a retry would call
+      // onAppended and mark the record delivered with no durable row.
+      if (added.isNotEmpty || rewritten.isNotEmpty) {
         saveHistory();
       }
     } catch (error) {
+      // The save did not land: undo the in-memory rows so the retry saves them
+      // again instead of finding them present and skipping the save.
+      for (final message in added) {
+        history.remove(message);
+      }
+      rewritten.forEach((index, previous) => history[index] = previous);
       _pendingMachineEntries.insertAll(0, batch);
       rethrow;
     }
