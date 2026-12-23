@@ -36,7 +36,7 @@ class FileTreeRow extends StatelessWidget {
     };
   }
 
-  static String _formatSize(AppLocalizations l10n, int bytes) {
+  static String formatSize(AppLocalizations l10n, int bytes) {
     if (bytes < 1024) return l10n.rightPanelFilesSizeBytes(bytes.toString());
     final kb = bytes / 1024;
     if (kb < 1024) return l10n.rightPanelFilesSizeKb(kb.toStringAsFixed(1));
@@ -52,7 +52,7 @@ class FileTreeRow extends StatelessWidget {
     final fileMeta = entry.isDirectory
         ? null
         : [
-            _formatSize(l10n, entry.size),
+            formatSize(l10n, entry.size),
             if (entry.modifiedAt != null) formatLocaleDateTime(context, entry.modifiedAt!, 'MMM d, HH:mm'),
           ].join(' · ');
 

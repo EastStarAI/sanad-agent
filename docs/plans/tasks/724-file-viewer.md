@@ -1,7 +1,7 @@
 ---
 title: "724: file tabs and the file viewer"
 status: "todo"
-current_gate: "G1"
+current_gate: "G2"
 remaining_estimate: "100%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
@@ -55,10 +55,10 @@ without reprocessing, and explicit about everything that is not simple text.
 - [x] **Commit:** `refactor(724): share the code content view`.
 
 ### G2 - Viewer states
-- [ ] **Red:** each state renders its own widget and no state leaks another's actions; a stale reply is ignored; "load more" appends once.
-- [ ] **Implement:** the viewer tab.
-- [ ] **Green:** state tests with a fake transport.
-- [ ] **Commit:** `feat(724): render file contents`.
+- [x] **Red:** each state renders its own widget and no state leaks another's actions; a stale reply is ignored; "load more" appends once.
+- [x] **Implement:** the viewer tab.
+- [x] **Green:** state tests with a fake transport.
+- [x] **Commit:** `feat(724): render file contents`.
 
 ### G3 - Tabs and refresh
 - [ ] **Red:** opening the same path twice activates one tab; refresh replaces content; closing the last tab removes the strip.

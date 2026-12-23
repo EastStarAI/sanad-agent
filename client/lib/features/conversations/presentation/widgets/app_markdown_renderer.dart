@@ -31,6 +31,9 @@ class AppMarkdownRenderer extends StatelessWidget {
   /// keep the locked renderer without attaching the measurement probe.
   final bool assistantProbe;
 
+  /// Disables link callbacks and image loading for untrusted file content.
+  final bool safeMode;
+
   const AppMarkdownRenderer({
     super.key,
     required this.data,
@@ -41,7 +44,14 @@ class AppMarkdownRenderer extends StatelessWidget {
     this.textView,
     this.containsRtl,
     this.assistantProbe = false,
+    this.safeMode = false,
   });
+
+  static Widget _safeImageBuilder(Uri uri, String? title, String? alt) {
+    final label = alt?.trim();
+    if (label == null || label.isEmpty) return const SizedBox.shrink();
+    return Text(label);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -77,14 +87,15 @@ class AppMarkdownRenderer extends StatelessWidget {
           return MarkdownBody(
             data: data,
             styleSheet: markdownStyle,
-            onTapLink: onTapLink,
+            onTapLink: safeMode ? null : onTapLink,
+            imageBuilder: safeMode ? _safeImageBuilder : null,
             builders: effectiveBuilders,
           );
         }
         return _ProbedMarkdownBody(
           data: data,
           styleSheet: markdownStyle,
-          onTapLink: onTapLink,
+          onTapLink: safeMode ? null : onTapLink,
           builders: effectiveBuilders,
           probe: scopeProbe,
         );

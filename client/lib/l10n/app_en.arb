@@ -2728,5 +2728,18 @@
   "rightPanelFilesError": "Could not load files.",
   "rightPanelFilesSizeBytes": "{size} B",
   "rightPanelFilesSizeKb": "{size} KB",
-  "rightPanelFilesSizeMb": "{size} MB"
+  "rightPanelFilesSizeMb": "{size} MB",
+  "rightPanelFileRefreshTooltip": "Refresh file",
+  "rightPanelFileEmpty": "This file is empty.",
+  "rightPanelFileBinary": "Binary or image file. Preview is not available.",
+  "rightPanelFileOutsideWorkspace": "This file is outside the workspace.",
+  "rightPanelFileMissing": "This file no longer exists.",
+  "rightPanelFileTooLarge": "This file is too large to display.",
+  "rightPanelFileUnsupported": "The connected Agent does not support reading files.",
+  "rightPanelFileRefused": "Access to this file was refused.",
+  "rightPanelFileError": "Could not load this file.",
+  "rightPanelFileUnavailable": "No registered workspace is selected for this conversation.",
+  "rightPanelFileLoadMore": "Load more",
+  "rightPanelFileDisplayCap": "Display limit reached. Refresh to read from the start.",
+  "rightPanelFileRedacted": "Sensitive values are redacted."
 }
