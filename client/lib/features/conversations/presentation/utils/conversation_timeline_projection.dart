@@ -80,7 +80,7 @@ List<ConversationTimelineItem> projectConversationTimeline(
     for (final item in previousItems) item.id: item,
   };
   final currentTurnStart = events.lastIndexWhere(
-    (event) => event.kind == EventKind.userMessage,
+    (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1).toList(growable: false);
 
@@ -109,9 +109,9 @@ List<ConversationTimelineItem> projectConversationTimeline(
   }
 
   for (final event in events) {
-    if (event.isFailedTurn) {
-      // A failed-turn card is a durable terminal row, never collapsed into a
-      // tool group or replaced by running activity.
+    if (event.isFailedTurn || event.isBackgroundResult) {
+      // A failed-turn card or machine-origin background result is a standalone
+      // row, never collapsed into a tool group or replaced by running activity.
       flushTools();
       items.add(reuseOrCreate([event], asGroup: false));
       continue;
@@ -163,7 +163,7 @@ ConversationActivity? resolveCurrentActivity(
   if (!activityEligible || events.isEmpty) return null;
 
   final currentTurnStart = events.lastIndexWhere(
-    (event) => event.kind == EventKind.userMessage,
+    (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1).toList(growable: false);
   if (currentTurnEvents.isEmpty) return null;
@@ -198,7 +198,7 @@ ConversationActivity? resolveCurrentActivity(
 
 String? resolveLatestToolDescription(List<CanonicalEvent> events) {
   final currentTurnStart = events.lastIndexWhere(
-    (event) => event.kind == EventKind.userMessage,
+    (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1);
   for (final event in currentTurnEvents.toList().reversed) {
@@ -224,7 +224,9 @@ String? resolveLatestToolDescription(List<CanonicalEvent> events) {
 
 bool resolveConversationIsRtl(List<CanonicalEvent> events) {
   for (final event in events.reversed) {
-    if (event.kind == EventKind.userMessage && event.text.trim().isNotEmpty) {
+    if (event.kind == EventKind.userMessage &&
+        !event.isBackgroundResult &&
+        event.text.trim().isNotEmpty) {
       return TextUtils.getTextDirection(event.text) == TextDirection.rtl;
     }
   }

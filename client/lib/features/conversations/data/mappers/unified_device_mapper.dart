@@ -118,6 +118,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           'tool_result': row['tool_result'] ?? metadata['tool_result'],
         if (row['errorCode'] != null || metadata['errorCode'] != null)
           'errorCode': row['errorCode'] ?? metadata['errorCode'],
+        if (row['background'] is Map) 'background': row['background'],
       },
       'tool_call' => <String, dynamic>{
         'tool': row['tool'] ?? toolMetadata ?? _historyToolName(metadata['tool']),
@@ -212,6 +213,28 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       case 'user_message':
       // Legacy rows persisted as 'text' before the refactor.
       case 'text':
+        if (metadata?['origin_kind']?.toString().trim() == 'background_result') {
+          final backgroundMessageId = _stringId(metadata?['message_id']);
+          return CanonicalEvent(
+            id: backgroundMessageId ??
+                eventId ??
+                'background_${timestamp.microsecondsSinceEpoch}',
+            kind: EventKind.informational,
+            status: _backgroundResultStatus(
+              metadata?['background_task_status'],
+            ),
+            text: text,
+            timestamp: timestamp,
+            sessionId: sessionId,
+            runId: runId,
+            eventId: eventId,
+            metadata: {
+              ...?metadata,
+              'informational': true,
+              'informational_kind': 'background_result',
+            },
+          );
+        }
         return CanonicalEvent(
           id:
               eventId ??
@@ -736,6 +759,13 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     return '';
   }
 
+  EventStatus _backgroundResultStatus(Object? raw) => switch (raw?.toString()) {
+    'cancelled' => EventStatus.cancelled,
+    'error' || 'failed' || 'timedOut' || 'timed_out' || 'interrupted' =>
+      EventStatus.error,
+    _ => EventStatus.done,
+  };
+
   EventStatus? _extractStatus(dynamic value) {
     switch (value) {
       case 'running':
@@ -819,6 +849,11 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       // Additive background state of a moved call (Plan 252). An older Client
       // ignores the key and keeps the event's own status.
       if (event['background'] is Map) 'background': event['background'],
+      if (event['origin_kind'] != null) 'origin_kind': event['origin_kind'],
+      if (event['background_task_id'] != null)
+        'background_task_id': event['background_task_id'],
+      if (event['background_task_status'] != null)
+        'background_task_status': event['background_task_status'],
       if (event['cleanup_outcome'] != null) 'cleanup_outcome': event['cleanup_outcome'],
       // A typed refusal (`turn_failed`, a thinking-selection rejection, ...) is
       // the terminal outcome of a turn that never completed. It stays typed so

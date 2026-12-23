@@ -1,8 +1,8 @@
 ---
 title: "252i: Client timeline - the two appearances of one background call"
-status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+status: "in_progress"
+current_gate: "G2"
+remaining_estimate: "60%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252gj, 252cd"
@@ -48,10 +48,10 @@ frozen; the second is a machine row, never a user bubble.
 ## Gates
 
 ### G1 - Projection
-- [ ] **Red:** one call with a background block and a later machine entry projects two rows with distinct ids in order; a foreground call projects one; the group count is right.
-- [ ] **Implement:** the projection.
-- [ ] **Green:** the projection test.
-- [ ] **Commit:** `feat(252i): project the two appearances`.
+- [x] **Red:** one call with a background block and a later machine entry projects two rows with distinct ids in order; a foreground call projects one; the group count is right.
+- [x] **Implement:** the projection.
+- [x] **Green:** the projection test.
+- [x] **Commit:** `feat(252i): project the two appearances`.
 
 ### G2 - Rendering
 - [ ] **Red:** the machine row is not a user bubble, the background row shows the chip and id, and the first row does not change when the second arrives.

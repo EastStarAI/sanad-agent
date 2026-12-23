@@ -226,4 +226,91 @@ void main() {
       expectUtcWireInstant(row['created_at'], expectedUtc: local.toUtc());
     });
   });
+
+  group('SessionHistoryProjector background two appearances', () {
+    test('projects the background block on tool_result and preserves machine origin metadata', () {
+      const movedAt = '2026-12-23T10:00:30.000Z';
+      final projector = SessionHistoryProjector(
+        toolCallOriginLookup: _noToolOrigin,
+        backgroundBlocksLookup: (sessionId) => sessionId == 'session-1'
+            ? {
+                'call-bg': {
+                  'state': 'delivered',
+                  'task_id': 'task-bg-1',
+                  'moved_at': movedAt,
+                },
+              }
+            : const {},
+      );
+      final projection = projector.project(
+        sessionId: 'session-1',
+        persistedMessages: [
+          PersistedMessage(
+            rowId: 1,
+            message: Message(
+              role: MessageRole.assistant,
+              content: '',
+              toolCalls: [
+                ToolCall(
+                  id: 'call-bg',
+                  name: 'shell_execute',
+                  arguments: const {'command': 'sleep 5'},
+                ),
+              ],
+            ),
+          ),
+          PersistedMessage(
+            rowId: 2,
+            message: Message(
+              role: MessageRole.tool,
+              toolCallId: 'call-bg',
+              content: 'Still running in the background as task task-bg-1.',
+              metadata: const {
+                'tool_call_id': 'call-bg',
+                'is_error': false,
+                'terminal_at': movedAt,
+              },
+            ),
+          ),
+          PersistedMessage(
+            rowId: 3,
+            message: Message(
+              role: MessageRole.user,
+              content: 'Background task task-bg-1 finished.',
+              metadata: const {
+                'message_id': 'background:task-bg-1',
+                'origin_kind': 'background_result',
+                'background_task_id': 'task-bg-1',
+                'background_task_status': 'done',
+                'received_at': '2026-12-23T10:01:00.000Z',
+              },
+            ),
+          ),
+        ],
+        followingMessage: null,
+        baseTime: DateTime.utc(2026, 12, 23, 10),
+        sessionMetadata: null,
+        activeContinuation: const {},
+      );
+
+      final toolResult = projection.messages.firstWhere(
+        (row) => row['type'] == 'tool_result',
+      );
+      expect(toolResult['background'], {
+        'state': 'delivered',
+        'task_id': 'task-bg-1',
+        'moved_at': movedAt,
+      });
+
+      final secondEntry = projection.messages.firstWhere(
+        (row) =>
+            row['type'] == 'user_message' &&
+            (row['metadata'] as Map?)?['origin_kind'] == 'background_result',
+      );
+      final meta = secondEntry['metadata'] as Map;
+      expect(meta['message_id'], 'background:task-bg-1');
+      expect(meta['background_task_id'], 'task-bg-1');
+      expect(meta['background_task_status'], 'done');
+    });
+  });
 }

@@ -101,6 +101,13 @@ class SessionQueryHandler {
        ),
        _historyProjector = SessionHistoryProjector(
          toolCallOriginLookup: sessionManager.db.findOriginatingToolCall,
+         backgroundBlocksLookup: persistedState == null
+             ? null
+             : (sessionId) => {
+                 for (final task in persistedState.backgroundTasks
+                     .findTasksForSession(sessionId))
+                   task.toolCallId: task.toEventBlock(),
+               },
        );
 
   Map<String, dynamic> buildHistoryEnvelope(CanonicalEvent event) {
