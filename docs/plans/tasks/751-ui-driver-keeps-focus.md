@@ -38,11 +38,15 @@ background driver run gives the front back to the application that had it.
 ## Gates
 
 ### G0 — Discovery
-- [ ] Record how the pinned engine and framework react to occlusion: macOS
-  sends `hidden`, `SchedulerBinding` disables frames, `scheduleFrame` refuses,
-  and `endOfFrame` never completes; the vsync waiter has no visibility gate.
-- [ ] Confirm the two raise causes (Flutter tools' `open` on attach and the
-  Client bootstrap's show/focus) and check the hot-restart path.
+- [x] Record how the pinned engine and framework react to occlusion: macOS
+  sends `hidden` (`FlutterEngine.mm:1688-1700`), `SchedulerBinding` disables
+  frames (`binding.dart:414-426`), `scheduleFrame` refuses (`binding.dart:947`),
+  and `endOfFrame` never completes (`binding.dart:847`, awaited by
+  `interaction_extensions.dart:227`); the vsync waiter has no visibility gate.
+- [x] Confirm the two raise causes (Flutter tools' `open` on attach,
+  `macos_device.dart:92`, and the Client bootstrap's show/focus,
+  `window_manager_service.dart:284-285`) and check the hot-restart path: `R`
+  re-runs startup, so the bootstrap raises the window.
 
 ### G1 — Activation is opt-in
 - [ ] Default `planUiDriverRun` to no activation, keep `--activate` as the only
