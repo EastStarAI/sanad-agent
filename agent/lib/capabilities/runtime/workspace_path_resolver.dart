@@ -212,13 +212,57 @@ class WorkspacePathResolver {
   }) {
     final normalizedWorkspace = normalizeWorkspaceRoot(workspaceRoot);
     final normalizedPath = p.normalize(resolvedPath);
-    if (p.equals(normalizedWorkspace, normalizedPath)) {
-      return '.';
+    return relativeIdentity(root: normalizedWorkspace, target: normalizedPath) ??
+        normalizedPath;
+  }
+
+  /// The workspace-relative name of [target] under [root] in [context].
+  ///
+  /// Both paths are expected to be normalized already. Returns null when
+  /// [target] is outside [root] or the name would be absolute or `..`. It never
+  /// folds case and never treats a separator [context] does not define.
+  static String? relativeIdentity({
+    required String root,
+    required String target,
+    p.Context? context,
+  }) {
+    final paths = context ?? p.context;
+    if (paths.equals(root, target)) return '.';
+    if (!paths.isWithin(root, target)) return null;
+    final relative = paths.relative(target, from: root);
+    if (paths.isAbsolute(relative) ||
+        relative == '..' ||
+        relative.startsWith('..${paths.separator}')) {
+      return null;
     }
-    if (p.isWithin(normalizedWorkspace, normalizedPath)) {
-      return p.relative(normalizedPath, from: normalizedWorkspace);
+    return relative;
+  }
+
+  /// The workspace-relative identity of [inputPath] under [workspaceRoot], or
+  /// null when it is missing, unresolvable, or outside the workspace.
+  ///
+  /// Both sides are canonicalized first, so a registered alias, the canonical
+  /// path, and a differently-cased path on a case-insensitive volume yield one
+  /// identity. It never returns an absolute or `..` name.
+  String? workspaceRelativeToolPath({
+    required String workspaceRoot,
+    required String inputPath,
+  }) {
+    try {
+      final resolution = classifyPathAllowMissing(
+        workspaceRoot: workspaceRoot,
+        inputPath: inputPath,
+      );
+      final relative = relativeIdentity(
+        root: resolution.workspaceRoot,
+        target: resolution.resolvedPath,
+      );
+      return relative == null || relative == '.' ? null : relative;
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
     }
-    return normalizedPath;
   }
 
   String relativeToWorkspace({

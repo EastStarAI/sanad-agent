@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:sanad_agent/capabilities/runtime/workspace_tool_path_identity.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/persisted_tool_media.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
@@ -211,6 +212,11 @@ class SessionHistoryProjector {
             matchingResult?.metadata?['terminal_at'],
           )?.toString();
           final matchingRuntimeMs = matchingResult?.metadata?['runtime_ms'];
+          final workspaceRelativePath = WorkspaceToolPathIdentity.resolve(
+            workspaceRoot: sessionMetadata?['workspace_path']?.toString(),
+            toolName: toolCall.name,
+            arguments: toolCall.arguments,
+          );
 
           historyMessages.add({
             'id': index,
@@ -222,6 +228,7 @@ class SessionHistoryProjector {
             'run_id': ?runId,
             'model_step_id': ?modelStepId,
             'tool_call_id': toolCall.id,
+            'workspace_relative_path': ?workspaceRelativePath,
             if (message.metadata?['context_usage'] != null)
               'context_usage': message.metadata!['context_usage'],
             'created_at': toolCreatedAt,

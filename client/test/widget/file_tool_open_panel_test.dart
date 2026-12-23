@@ -85,7 +85,7 @@ void main() {
       BlocProvider<SessionMessagesCubit>.value(
         value: _FakeMessagesCubit(
           SessionMessagesState(
-            selectedWorkspace: DeviceWorkspace(id: 'ws-1', name: 'repo', path: '/repo'),
+            selectedWorkspace: DeviceWorkspace(id: 'ws-1', name: 'repo', path: '/alias/repo'),
           ),
         ),
         child: RightPanelOpenIntent(
@@ -113,7 +113,8 @@ void main() {
                         timestamp: DateTime.utc(2026, 12, 15),
                         tool: {
                           'name': 'file_read',
-                          'input': {'path': '/repo/lib/a.dart'},
+                          'input': {'path': '/real/repo/lib/a.dart'},
+                          'workspace_relative_path': 'lib/a.dart',
                           'output': jsonEncode({
                             'type': 'text',
                             'file': {'content': 'x'},
@@ -142,6 +143,22 @@ void main() {
     expect(panel.activeTab, RightPanelTab.file('lib/a.dart'));
   });
 
+  testWidgets('an Agent field that is not workspace-relative is ignored', (tester) async {
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+
+    await _pumpRow(
+      tester,
+      panel,
+      workspacePath: '/repo',
+      path: '/repo/lib/a.dart',
+      agentRelativePath: '../escape.dart',
+    );
+    await _tapOpen(tester);
+
+    expect(panel.activeTab, RightPanelTab.file('lib/a.dart'));
+  });
+
   testWidgets('an outside path reaches the viewer unchanged so the Agent refuses it', (tester) async {
     final panel = RightPanelController();
     addTearDown(panel.dispose);
@@ -158,6 +175,7 @@ Future<void> _pumpRow(
   RightPanelController panel, {
   required String workspacePath,
   required String path,
+  String? agentRelativePath,
 }) async {
   await tester.pumpWidget(
     BlocProvider<SessionMessagesCubit>.value(
@@ -182,6 +200,8 @@ Future<void> _pumpRow(
                   tool: {
                     'name': 'file_read',
                     'input': {'path': path},
+                    if (agentRelativePath != null)
+                      'workspace_relative_path': agentRelativePath,
                     'output': jsonEncode({
                       'type': 'text',
                       'file': {'content': 'x'},

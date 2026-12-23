@@ -28,7 +28,9 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 - The workspace tree is the one owner of tree-relative names: it resolves the
   registered workspace root to its canonical folder and names every entry from
   that root. A tree row, the reader, and a tool row then carry one
-  workspace-relative string, so one file is one tab.
+  workspace-relative string, so one file is one tab. A tool row's identity is
+  resolved by the Agent, the only side that knows the file system, and carried
+  additively on the wire; the Client never re-derives it from path text.
 - Containment stays fail-closed: an entry resolving outside the root is omitted,
   and the reader still refuses every `..`, absolute, or drive-prefixed path.
 - Details keeps the approved look. The model row uses the composer's provider
@@ -45,7 +47,7 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 
 - [x] **Red:** with a real symlinked workspace root in a temporary folder, the tree's `relative_path` for a file equals the path the workspace file reader accepts; no row carries a `..` path.
 - [x] **Implement:** canonicalize the registered root once in the tree owner and derive every relative path from it; omit an entry that resolves outside.
-- [x] **Green:** coordinator test with the real symlink and the reader; client test that the tree and a tool row open one tab.
+- [x] **Green:** coordinator test with the real symlink and the reader; client test that the tree and a tool row open one tab. Round 2: unticked because the tool-row test used the registered root and missed the live symlink case; re-ticked after the Agent resolves the file's workspace identity and the Client prefers it.
 - [x] **Commit:** `fix(747): name workspace tree entries from the canonical root`.
 
 ### G2 - Details names the route and exposes its values
@@ -72,7 +74,7 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 ## Acceptance criteria
 
 - [x] A workspace registered through a symbolic link lists files with workspace-relative names that the reader accepts.
-- [x] The same file opened from the tree and from a tool row is one tab.
+- [x] The same file opened from the tree and from a tool row is one tab. Round 2: unticked while the Client still guessed from path text with the registered root; re-ticked after the additively carried Agent identity.
 - [x] Details shows the provider-qualified model, a keyed and fully readable workspace path, and keyed values.
 - [x] The home screen keeps one stable open-file callback.
 
@@ -88,4 +90,4 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time -; lines -; weight -; review rounds 2
