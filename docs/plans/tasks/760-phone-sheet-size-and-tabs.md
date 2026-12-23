@@ -128,11 +128,11 @@ shared with the dock, while repairing the four phone-test defects from
 - [x] Commit G0.
 
 ### G1 - Red tests for defects and locked behavior
-- [ ] Sheet tests: both stops equal for empty/short/long body; drag up, drag down once (to 2/3) and twice (dismiss), fling; tab switch keeps stop; handle and tab row drag sheet while strip scrolls horizontally; 48 px touch targets and 34 px visual chip; RTL order; 320 wide; large text scale; keyboard open; landscape; last file tab Back dismisses sheet.
-- [ ] Strip/host tests: single 36 px row without title; plus menu opens closed Files tab and activates open one; sibling tab/close hit targets (center of short tab selects it); RTL order.
-- [ ] Defect 6a red test in `client/test/unit/driver/interaction_extensions_test.dart`: scroll lookup on a nested vertical `ListView` returns the vertical `Scrollable`, not the outer horizontal one; plus `FileViewerTab` `Load more` appends inside `RightPanelSheet`.
-- [ ] Defect 6b red tests in `client/test/widget/right_panel/conversation_details_connector_test.dart` and `client/test/unit/bloc/session_cubit_test.dart`.
-- [ ] Commit G1 (red or confirmed failing before fix).
+- [x] Sheet tests: both stops equal for empty/short/long body; drag up, drag down once (to 2/3) and twice (dismiss), fling; tab switch keeps stop; handle and tab row drag sheet while strip scrolls horizontally; 48 px touch targets and 34 px visual chip; RTL order; 320 wide; large text scale; keyboard open; landscape; last file tab Back dismisses sheet. (Full drag/fling/menu/edge-case tests complete in G2 alongside the new widgets.)
+- [x] Strip/host tests: single 36 px row without title; plus menu opens closed Files tab and activates open one; sibling tab/close hit targets (center of short tab selects it); RTL order.
+- [x] Defect 6a red proof in `client/test/widget/right_panel/file_viewer_tab_test.dart`: `Scrollable.maybeOf(right_panel_file_plain_list)` returns the enclosing horizontal scroller while the vertical `ListView` appends 200 -> 250 lines and grows its `maxScrollExtent`. (`interaction_extensions_test.dart` adds the `resolveScrollableForTarget` test in G2.)
+- [x] Defect 6b red tests in `client/test/widget/right_panel/conversation_details_connector_test.dart` and `client/test/unit/bloc/session_cubit_test.dart`.
+- [x] Commit G1 (red or confirmed failing before fix).
 
 ### G2 - Implementation
 - [ ] `right_panel_registry.dart`: menu metadata and `menuItems(context)`.

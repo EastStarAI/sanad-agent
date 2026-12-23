@@ -229,4 +229,59 @@ void main() {
       reason: 'Escape dismisses the sheet, it never closes a tab',
     );
   });
+
+  testWidgets('short tab center selects the tab instead of closing it', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(RightPanelTab.file('a'));
+    controller.open(RightPanelTab.file('b'));
+
+    await pumpSheetHost(tester, controller: controller);
+
+    await tester.tap(find.byKey(const Key('right_panel_tab_a')));
+    await tester.pumpAndSettle();
+
+    expect(controller.tabs.map((tab) => tab.id), ['a', 'b'], reason: 'tapping tab center must never close it');
+    expect(controller.activeTab?.id, 'a');
+
+    await tester.tap(find.byKey(const Key('right_panel_tab_close_a')));
+    await tester.pumpAndSettle();
+    expect(controller.tabs.map((tab) => tab.id), ['b']);
+  });
+
+  testWidgets('last file tab Back dismisses sheet and no Back chevron tooltip exists', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    controller.open(const RightPanelTab.files());
+    controller.open(RightPanelTab.file('a.dart'));
+
+    await pumpSheetHost(tester, controller: controller);
+    expect(find.byKey(const Key('right_panel_chevron_btn')), findsNothing);
+    expect(find.byTooltip('Back'), findsNothing);
+
+    await sendSystemBack(tester);
+    expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
+    expect(controller.isOpen, isFalse);
+    expect(controller.tabs, hasLength(3), reason: 'Back on last file tab dismisses sheet and keeps tabs');
+  });
+
+  testWidgets('opens at 2/3 and snaps to full height regardless of body length', (tester) async {
+    final heights = <double>[];
+    for (final tab in [
+      RightPanelTab.file('empty'),
+      RightPanelTab.file('short'),
+      RightPanelTab.file('long'),
+    ]) {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      controller.open(tab);
+      await pumpSheetHost(tester, controller: controller);
+      heights.add(tester.getRect(find.byKey(const Key('right_panel_sheet'))).height);
+    }
+
+    expect(heights[0], closeTo(844 * 2 / 3, 2));
+    expect(heights[1], closeTo(heights[0], 1));
+    expect(heights[2], closeTo(heights[0], 1));
+  });
 }

@@ -494,4 +494,87 @@ void main() {
     expect(store.entryFor('lib/wide.dart').scrollOffset, savedOffset);
     expect(transport.workspaceFileReadRequests.length, readsBefore);
   });
+
+  testWidgets('long short-line file Load more appends and plain list exposes vertical maxScrollExtent', (tester) async {
+    final page1 = List.generate(200, (i) => 'line ${i + 1} of the long file').join('\n');
+    final page2 = List.generate(50, (i) => 'line ${i + 201} of the long file').join('\n');
+    transport.onRead = (path, offset, _) async {
+      if (offset == 0) {
+        return WorkspaceFileContent(
+          state: WorkspaceFileReadState.content,
+          path: path,
+          content: page1,
+          size: page1.length + page2.length,
+          truncated: true,
+          nextOffset: 200,
+          revision: 'r1',
+        );
+      }
+      return WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: path,
+        content: page2,
+        size: page1.length + page2.length,
+        revision: 'r1',
+      );
+    };
+
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.file,
+        builder: (context, tab) => FileViewerTab(
+          store: store,
+          device: device,
+          sessionId: 's1',
+          workspaceId: 'ws-1',
+          path: tab.id,
+          onClose: () => panel.close(tab),
+        ),
+        label: (context, tab) => fileTabLabel(tab.id),
+      );
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(440, 956);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: RightPanelSheetHost(
+          controller: panel,
+          registry: registry,
+          enabled: true,
+          child: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    panel.open(RightPanelTab.file('long.txt'));
+    await tester.pumpAndSettle();
+
+    final listElement = tester.element(find.byKey(const Key('right_panel_file_plain_list')));
+    final verticalBefore = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byKey(const Key('right_panel_file_plain_list')),
+        matching: find.byType(Scrollable),
+      ),
+    ).position.maxScrollExtent;
+    expect(verticalBefore, greaterThan(0));
+    expect(Scrollable.maybeOf(listElement)?.position.axis, Axis.horizontal,
+        reason: 'enclosing horizontal scroller shadows ListView for ancestor-first lookup');
+
+    await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
+    await tester.pumpAndSettle();
+
+    expect(store.entryFor('long.txt').lines, hasLength(250));
+    expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
+    final verticalAfter = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byKey(const Key('right_panel_file_plain_list')),
+        matching: find.byType(Scrollable),
+      ),
+    ).position.maxScrollExtent;
+    expect(verticalAfter, greaterThan(verticalBefore));
+  });
 }

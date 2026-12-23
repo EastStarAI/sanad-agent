@@ -82,4 +82,43 @@ void main() {
     expect(find.text('اللوحة'), findsOneWidget);
     expect(Directionality.of(tester.element(find.byKey(const Key('right_panel_dock')))), TextDirection.rtl);
   });
+
+  testWidgets('dock uses a 36 px single header row without title and selects short tab center', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(RightPanelTab.file('a'));
+    controller.open(RightPanelTab.file('b'));
+
+    await pumpHost(tester, controller: controller, registry: buildTestRightPanelRegistry());
+
+    expect(find.text('Panel'), findsNothing);
+    expect(find.byKey(const Key('right_panel_add_tab_btn')), findsOneWidget);
+    expect(tester.getSize(find.byKey(const Key('right_panel_tab_strip'))).height, 36);
+
+    // Center of a short tab selects it instead of hitting its close button.
+    await tester.tap(find.byKey(const Key('right_panel_tab_a')));
+    await tester.pump();
+    expect(controller.tabs, hasLength(2));
+    expect(controller.activeTab?.id, 'a');
+  });
+
+  testWidgets('dock plus menu sits at the start edge in RTL and mirrors close at end', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+
+    await pumpHost(
+      tester,
+      controller: controller,
+      registry: buildTestRightPanelRegistry(),
+      locale: const Locale('ar'),
+    );
+
+    expect(find.text('اللوحة'), findsNothing);
+    final addRect = tester.getRect(find.byKey(const Key('right_panel_add_tab_btn')));
+    final stripRect = tester.getRect(find.byKey(const Key('right_panel_tab_strip')));
+    final closeRect = tester.getRect(find.byKey(const Key('right_panel_close_btn')));
+    expect(addRect.left, greaterThanOrEqualTo(stripRect.right - 1));
+    expect(closeRect.right, lessThanOrEqualTo(stripRect.left + 1));
+  });
 }
