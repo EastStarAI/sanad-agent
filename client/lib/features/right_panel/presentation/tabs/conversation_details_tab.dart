@@ -5,6 +5,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../features/conversations/domain/models/llm_usage_snapshot.dart';
 import '../../../../features/conversations/domain/models/session.dart';
 import '../../../../features/conversations/domain/models/session_execution_snapshot.dart';
+import '../../../../features/conversations/presentation/utils/provider_route_label.dart';
 import '../../../../features/devices/domain/models/device_config.dart';
 import '../../../../features/devices/presentation/utils/device_ui_mapper.dart';
 import '../../../../l10n/app_localizations.dart';
@@ -21,12 +22,17 @@ class ConversationDetailsTab extends StatelessWidget {
     this.device,
     this.execution,
     this.usage,
+    this.providerDisplayNames = const {},
   });
 
   final Session? session;
   final DeviceConfig? device;
   final SessionExecutionSnapshot? execution;
   final LlmUsageSnapshot? usage;
+
+  /// Provider display names of the conversation's logical device, the same
+  /// projection the composer names a model route with.
+  final Map<String, String> providerDisplayNames;
 
   static String _number(int value) => intl.NumberFormat.decimalPattern().format(value);
 
@@ -61,7 +67,15 @@ class ConversationDetailsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final title = _text(session?.title);
-    final model = _text(session?.modelDisplay) ?? _text(session?.model);
+    final model =
+        modelRouteLabel(
+          session: session,
+          providerId: session?.modelProvider,
+          modelId: _text(session?.model),
+          providerDisplayNames: providerDisplayNames,
+        ) ??
+        _text(session?.modelDisplay) ??
+        _text(session?.model);
     final workspace =
         _text(session?.workspacePath) ?? _text(session?.workspaceName);
     final deviceName = device == null ? null : _text(device!.displayName(l10n));
@@ -88,6 +102,7 @@ class ConversationDetailsTab extends StatelessWidget {
               value: workspace,
               monospace: true,
               latin: true,
+              tooltip: true,
             ),
           if (deviceName != null)
             _DetailRow(
@@ -118,6 +133,7 @@ class _DetailRow extends StatelessWidget {
     required this.value,
     this.monospace = false,
     this.latin = false,
+    this.tooltip = false,
   });
 
   final String label;
@@ -125,9 +141,22 @@ class _DetailRow extends StatelessWidget {
   final bool monospace;
   final bool latin;
 
+  /// Whether the full value stays reachable when the two-line row ellipsizes.
+  final bool tooltip;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final valueText = Text(
+      value,
+      key: ValueKey('right-panel-detail-value-$label'),
+      style: monospace
+          ? AppTypography.mono(textStyle: theme.textTheme.bodyMedium)
+          : theme.textTheme.bodyMedium,
+      textDirection: latin ? TextDirection.ltr : null,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
     return Padding(
       key: ValueKey('right-panel-detail-$label'),
       padding: const EdgeInsets.only(bottom: 10),
@@ -141,15 +170,7 @@ class _DetailRow extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            value,
-            style: monospace
-                ? AppTypography.mono(textStyle: theme.textTheme.bodyMedium)
-                : theme.textTheme.bodyMedium,
-            textDirection: latin ? TextDirection.ltr : null,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
+          if (tooltip) Tooltip(message: value, child: valueText) else valueText,
         ],
       ),
     );

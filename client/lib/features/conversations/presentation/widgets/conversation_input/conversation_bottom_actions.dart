@@ -394,26 +394,13 @@ class _ConversationBottomActionsState extends State<ConversationBottomActions> {
       return _firstModelLabel();
     }
 
-    var cleanModelName = activeModelId;
-    if (activeProviderId != null && activeProviderId.isNotEmpty) {
-      final prefix = '${activeProviderId.toLowerCase()}/';
-      if (cleanModelName.toLowerCase().startsWith(prefix)) {
-        cleanModelName = cleanModelName.substring(prefix.length);
-      }
-    }
-    if (cleanModelName.contains('/')) {
-      cleanModelName = cleanModelName.split('/').last;
-    }
-
-    final providerDisplayName = resolveProviderDisplayName(
-      session: session,
-      providerId: activeProviderId,
-      providerDisplayNames: providerDisplayNames,
-    );
-    if (providerDisplayName != null && providerDisplayName.isNotEmpty) {
-      return '$providerDisplayName | $cleanModelName';
-    }
-    return cleanModelName;
+    return modelRouteLabel(
+          session: session,
+          providerId: activeProviderId,
+          modelId: activeModelId,
+          providerDisplayNames: providerDisplayNames,
+        ) ??
+        _firstModelLabel();
   }
 
   String? _activeProviderId(Session? session) {

@@ -38,6 +38,7 @@ void main() {
     DeviceConfig? device,
     SessionExecutionSnapshot? execution,
     LlmUsageSnapshot? usage,
+    Map<String, String> providerDisplayNames = const {},
     Locale locale = const Locale('en'),
   }) async {
     tester.view.devicePixelRatio = 1.0;
@@ -54,6 +55,7 @@ void main() {
             device: device,
             execution: execution,
             usage: usage,
+            providerDisplayNames: providerDisplayNames,
           ),
         ),
       ),
@@ -87,6 +89,25 @@ void main() {
     expect(progress.value, closeTo(0.225, 0.0001));
   });
 
+  testWidgets('names the model route as the composer does', (tester) async {
+    final routed = Session(
+      id: 's1',
+      title: 'Quarterly planning',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      modelProvider: 'opencode-go',
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 2),
+    );
+
+    await pumpDetails(
+      tester,
+      session: routed,
+      providerDisplayNames: const {'opencode-go': 'OpenCode Go'},
+    );
+
+    expect(find.text('OpenCode Go | deepseek-v4.1-flash'), findsOneWidget);
+  });
+
   testWidgets('omits every field without a source', (tester) async {
     await pumpDetails(
       tester,
@@ -116,16 +137,30 @@ void main() {
     expect(progress.value, 1.0);
   });
 
-  testWidgets('keeps a long workspace path on one ellipsized LTR line', (
+  testWidgets('keeps a long workspace path readable and LTR', (
     tester,
   ) async {
     await pumpDetails(tester, session: session);
 
     final pathText = tester.widget<Text>(
-      find.text(session.workspacePath!),
+      find.byKey(const ValueKey('right-panel-detail-value-Workspace')),
     );
     expect(pathText.textDirection, TextDirection.ltr);
     expect(pathText.overflow, TextOverflow.ellipsis);
+    expect(pathText.data, session.workspacePath);
+    expect(find.byTooltip(session.workspacePath!), findsOneWidget);
+  });
+
+  testWidgets('keys each value so the driver can read it', (tester) async {
+    await pumpDetails(tester, session: session, device: device, execution: execution);
+
+    for (final label in ['Conversation', 'State', 'Workspace', 'Device']) {
+      expect(
+        find.byKey(ValueKey('right-panel-detail-value-$label')),
+        findsOneWidget,
+        reason: '$label value must be a keyed element',
+      );
+    }
   });
 
   testWidgets('renders Arabic RTL on a phone surface', (tester) async {

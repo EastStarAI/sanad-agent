@@ -50,10 +50,10 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 
 ### G2 - Details names the route and exposes its values
 
-- [ ] **Red:** the model row shows the provider as the composer does; the workspace value is keyed and its full path is readable; every value has a driver-readable key.
-- [ ] **Implement:** share the composer's model-label resolution with Details, key each value, and add a tooltip carrying the full workspace path.
-- [ ] **Green:** details widget test.
-- [ ] **Commit:** `fix(747): name the model route and key details values`.
+- [x] **Red:** the model row shows the provider as the composer does; the workspace value is keyed and its full path is readable; every value has a driver-readable key.
+- [x] **Implement:** share the composer's model-label resolution with Details, key each value, and add a tooltip carrying the full workspace path.
+- [x] **Green:** details widget test.
+- [x] **Commit:** `fix(747): name the model route and key details values`.
 
 ### G3 - Stable panel callback
 
@@ -73,7 +73,7 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 
 - [x] A workspace registered through a symbolic link lists files with workspace-relative names that the reader accepts.
 - [x] The same file opened from the tree and from a tool row is one tab.
-- [ ] Details shows the provider-qualified model, a keyed and fully readable workspace path, and keyed values.
+- [x] Details shows the provider-qualified model, a keyed and fully readable workspace path, and keyed values.
 - [ ] The home screen keeps one stable open-file callback.
 
 ## Definition of Done
