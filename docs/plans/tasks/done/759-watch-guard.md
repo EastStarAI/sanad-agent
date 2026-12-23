@@ -69,6 +69,9 @@ Give the coordinator a second background command, `guard`, that ends with one cl
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 66.7 | 0.9 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0.7m |
+| reviewer r1 [review-759-watch-guard] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 7.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-759-watch-guard-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 1.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines 923 (+223); weight 3; review rounds 1
+Estimate vs actual: time 60m vs 69.3m wall; lines 700 vs 1154; weight 3 vs -; review rounds 2
