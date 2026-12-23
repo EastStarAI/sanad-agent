@@ -107,29 +107,87 @@ Future<bool> activateApplicationPid(
   }
 }
 
-/// Gives the front back to [previousPid] once, after the Client took it.
+/// Pid of the first application behind [frontPid] in macOS's front-to-back
+/// window order, or null when it cannot be known.
 ///
-/// Waits at most [window] for [clientPid] to be the frontmost application, then
-/// activates [previousPid] exactly once. Nothing is activated when the Client
-/// never came to the front, so a user who already moved on keeps the window
-/// they chose.
-Future<bool> restorePreviousFrontmostApplication({
-  required int? previousPid,
+/// [windowList] is one `owner pid:owner name` line per on-screen layer-0
+/// window, front first, as [readApplicationBehindPid] obtains it.
+int? applicationBehindPid({required String windowList, required int frontPid}) {
+  final pids = <int>[];
+  for (final line in windowList.split('\n')) {
+    final pid = int.tryParse(line.split(':').first.trim());
+    if (pid != null && pid > 0) pids.add(pid);
+  }
+  final index = pids.lastIndexOf(frontPid);
+  if (index < 0) return null;
+  for (var next = index + 1; next < pids.length; next++) {
+    if (pids[next] != frontPid) return pids[next];
+  }
+  return null;
+}
+
+const String _frontToBackWindowOrderScript =
+    'ObjC.import("CoreGraphics"); '
+    'const options = \$.kCGWindowListOptionOnScreenOnly | '
+    '\$.kCGWindowListExcludeDesktopElements; '
+    'const ref = \$.CGWindowListCopyWindowInfo(options, \$.kCGNullWindowID); '
+    'const windows = ObjC.deepUnwrap(ObjC.castRefToObject(ref)); '
+    'windows.filter(w => w.kCGWindowLayer === 0)'
+    '.map(w => w.kCGWindowOwnerPID + ":" + w.kCGWindowOwnerName)'
+    '.join("\\n")';
+
+/// Reads the application directly behind [frontPid] with one AppKit window
+/// order read, or null when the order cannot be read.
+Future<int?> readApplicationBehindPid(
+  int frontPid, {
+  bool? isMacOS,
+  Future<ProcessResult> Function(String, List<String>)? runCommand,
+}) async {
+  if (!(isMacOS ?? Platform.isMacOS) || frontPid <= 0) return null;
+  final run = _uiDriverCommandRunner(runCommand);
+  try {
+    final result = await run('osascript', [
+      '-l',
+      'JavaScript',
+      '-e',
+      _frontToBackWindowOrderScript,
+    ]);
+    if (result.exitCode != 0) return null;
+    return applicationBehindPid(
+      windowList: result.stdout.toString(),
+      frontPid: frontPid,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Gives the front back to the application directly behind the Client once.
+///
+/// Waits at most [window] for [clientPid] to be frontmost, then activates the
+/// application macOS reports immediately behind it and returns that pid.
+/// Returns null without activating anything when the Client never came
+/// forward or the application behind it cannot be known.
+Future<int?> restoreApplicationBehindClient({
   required int clientPid,
   Duration window = const Duration(seconds: 10),
   Duration interval = const Duration(milliseconds: 500),
   Future<int?> Function()? readFrontmostPid,
+  Future<int?> Function(int frontPid)? readBehindPid,
   Future<bool> Function(int pid)? activatePid,
 }) async {
-  if (previousPid == null || previousPid <= 0 || previousPid == clientPid) {
-    return false;
-  }
-  final read = readFrontmostPid ?? frontmostApplicationPid;
+  if (clientPid <= 0) return null;
+  final readFront = readFrontmostPid ?? frontmostApplicationPid;
+  final readBehind = readBehindPid ?? readApplicationBehindPid;
   final activate = activatePid ?? activateApplicationPid;
   final deadline = DateTime.now().add(window);
   while (true) {
-    if (await read() == clientPid) return activate(previousPid);
-    if (!DateTime.now().isBefore(deadline)) return false;
+    if (await readFront() == clientPid) {
+      final behind = await readBehind(clientPid);
+      if (behind == null || behind <= 0 || behind == clientPid) return null;
+      return await activate(behind) ? behind : null;
+    }
+    if (!DateTime.now().isBefore(deadline)) return null;
     await Future<void>.delayed(interval);
   }
 }

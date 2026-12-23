@@ -67,9 +67,10 @@ background driver run gives the front back to the application that had it.
 ### G3 — Background driver run restores the front once
 - [x] Add AppKit-pid helpers (read frontmost, activate one pid) to
   `developer_ui_driver_activation.dart`.
-- [x] In `handleRun`, for `--background --driver`, capture the frontmost pid
-  before the Client starts and, after managed readiness, give it back once only
-  when the Client is frontmost; bounded wait, no prompt.
+- [x] In `handleRun`, for `--background --driver`, give the front back once
+  after managed readiness to the application macOS reports directly behind the
+  Client (read at restore time, not before the build), only when the Client is
+  frontmost; bounded wait, no prompt, nothing when the order is unknown.
 - [x] Unit-test the helpers and the restore decision with injected commands.
 
 ### G4 — Hot restart keeps the window in place
@@ -132,10 +133,13 @@ background driver run gives the front back to the application that had it.
   `flutter_driver_cli_test.dart` and the driver-only guard: 129 passed
   (duration 50808 ms, wait 21830 ms); `fvm flutter analyze` in `client/`: no
   issues (8.0 s).
-- Round 2 live (background driver, throwaway Home, cloud off): managed start;
-  `snapshot --compact` returned the tree; `tap --key provider_setup_gate_close`
-  succeeded without `--activate` (462 ms); `restart client` then snapshot
-  returned generation 4; `stop` reported stopped.
+- Round 3 live defect: the restore used a pid read before the build, so it
+  activated the app that was in front 30 s earlier. The restore now reads the
+  layer-0 front-to-back window order once at restore time and activates the
+  app directly behind the Client, or nothing when unknown.
+- Round 3 tests: `sanad-dev test --
+  test/developer/sanad_dev_ui_driver_lifecycle_test.dart`: 21 passed
+  (duration 4642 ms, wait 72 ms).
 
 ## Definition of Done
 

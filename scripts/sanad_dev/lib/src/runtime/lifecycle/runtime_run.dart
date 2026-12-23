@@ -32,11 +32,10 @@ String _newRuntimeOwnershipToken() {
 }
 
 Future<void> _restoreFrontmostAfterDriverStart({
-  required int? previousPid,
   required int? clientPid,
   required String clientDirectory,
 }) async {
-  if (previousPid == null || clientPid == null) return;
+  if (clientPid == null) return;
   try {
     final ps = await Process.run('ps', ['-ww', '-axo', 'pid=,ppid=,comm=']);
     if (ps.exitCode != 0) return;
@@ -46,10 +45,7 @@ Future<void> _restoreFrontmostAfterDriverStart({
       clientDirectory: clientDirectory,
     );
     if (appPid == null) return;
-    await restorePreviousFrontmostApplication(
-      previousPid: previousPid,
-      clientPid: appPid,
-    );
+    await restoreApplicationBehindClient(clientPid: appPid);
   } catch (_) {
     // Focus restoration is best effort: it must never fail a managed run.
   }
@@ -457,12 +453,10 @@ Future<void> handleRun({
   if (startsAgent) unawaited(prepareNativeDictation(agentDirectory));
 
   // A background driver run opens the Client window, which takes the front
-  // from the owner. Remember who had it so one AppKit activation can give it
-  // back after the window settles.
-  final int? frontmostBeforeClient =
-      backgroundMode && driverMode && startsClient && Platform.isMacOS
-      ? await frontmostApplicationPid()
-      : null;
+  // from the owner; after it is managed, one AppKit activation hands the front
+  // back to the application macOS reports directly behind it.
+  final restoresFront =
+      backgroundMode && driverMode && startsClient && Platform.isMacOS;
 
   try {
     final agentStart = startsAgent
@@ -665,9 +659,8 @@ Future<void> handleRun({
   );
   await cancelStartupSignals();
 
-  if (frontmostBeforeClient != null) {
+  if (restoresFront) {
     await _restoreFrontmostAfterDriverStart(
-      previousPid: frontmostBeforeClient,
       clientPid: discoveredClient?.pid,
       clientDirectory: clientDirectory,
     );

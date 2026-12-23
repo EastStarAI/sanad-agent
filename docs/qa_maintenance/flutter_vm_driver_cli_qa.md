@@ -119,7 +119,7 @@ description: "Static, managed-runtime, live interaction, and platform compatibil
 | Selected macOS window covered while two other Sanad windows are open | No window is activated for any command; the covered driver keeps drawing and answering (`hidden` lifecycle unchanged for the app), and only `--activate` may raise the selected app PID, never before snapshot, find, wait-for, screenshot, or hover; no system prompt or new Client instance |
 | Selected macOS app missing or ambiguous, or activation refused or timed out | One stderr warning; the UI action still runs |
 | Activation opt-in | `--activate` enables activation for UI-changing commands without changing the forwarded action; without it no activation command runs |
-| Background driver start | `sanad-dev run --background --driver` gives the front back once to the application that had it before, only after the Client took it, and never shows an Accessibility or Automation prompt |
+| Background driver start | `sanad-dev run --background --driver` gives the front back once to the application directly behind the Client at restore time, only after the Client took it (nothing is activated when that order cannot be read), and never shows an Accessibility or Automation prompt |
 | Driver hot restart | `sanad-dev restart client` on a driver runtime does not raise the Client window |
 | Missing Client package configuration | Fails closed with the setup recovery command instead of a compile error |
 
