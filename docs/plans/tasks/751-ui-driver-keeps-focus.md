@@ -61,12 +61,12 @@ background driver run gives the front back to the application that had it.
 - [x] Extend the client driver test that guards `driver_main.dart` wiring.
 
 ### G3 — Background driver run restores the front once
-- [ ] Add AppKit-pid helpers (read frontmost, activate one pid) to
+- [x] Add AppKit-pid helpers (read frontmost, activate one pid) to
   `developer_ui_driver_activation.dart`.
-- [ ] In `handleRun`, for `--background --driver`, capture the frontmost pid
+- [x] In `handleRun`, for `--background --driver`, capture the frontmost pid
   before the Client starts and, after managed readiness, give it back once only
   when the Client is frontmost; bounded wait, no prompt.
-- [ ] Unit-test the helpers and the restore decision with injected commands.
+- [x] Unit-test the helpers and the restore decision with injected commands.
 
 ### G4 — Hot restart keeps the window in place
 - [ ] Suppress the Client's startup show/focus in driver builds on macOS so a

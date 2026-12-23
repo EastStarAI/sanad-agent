@@ -351,18 +351,24 @@ void main() {
     test('only UI-changing commands may take focus with --activate', () {
       for (final command in ['tap', 'enter-text', 'scroll', 'batch']) {
         expect(
-          sanad_dev
-              .planUiDriverRun([command, '--key', 'k', '--activate'])
-              .activatesUi,
+          sanad_dev.planUiDriverRun([
+            command,
+            '--key',
+            'k',
+            '--activate',
+          ]).activatesUi,
           isTrue,
           reason: '$command changes the UI',
         );
       }
       for (final command in ['snapshot', 'find', 'wait-for', 'screenshot']) {
         expect(
-          sanad_dev
-              .planUiDriverRun([command, '--key', 'k', '--activate'])
-              .activatesUi,
+          sanad_dev.planUiDriverRun([
+            command,
+            '--key',
+            'k',
+            '--activate',
+          ]).activatesUi,
           isFalse,
           reason: '$command is read-only',
         );
@@ -387,6 +393,114 @@ void main() {
       );
       expect(activated, isFalse);
       expect(commands, isEmpty);
+    });
+
+    test('reads the frontmost application pid through AppKit', () async {
+      final commands = <(String, List<String>)>[];
+      final pid = await sanad_dev.frontmostApplicationPid(
+        isMacOS: true,
+        runCommand: (executable, arguments) async {
+          commands.add((executable, arguments));
+          return ProcessResult(0, 0, '4242\n', '');
+        },
+      );
+      expect(pid, 4242);
+      expect(commands.single.$1, 'osascript');
+      expect(commands.single.$2.take(3), ['-l', 'JavaScript', '-e']);
+      expect(commands.single.$2[3], contains('frontmostApplication'));
+      expect(await sanad_dev.frontmostApplicationPid(isMacOS: false), isNull);
+      expect(
+        await sanad_dev.frontmostApplicationPid(
+          isMacOS: true,
+          runCommand: (_, _) async => ProcessResult(0, 1, '', 'refused'),
+        ),
+        isNull,
+      );
+      expect(
+        await sanad_dev.frontmostApplicationPid(
+          isMacOS: true,
+          runCommand: (_, _) async => ProcessResult(0, 0, 'not-a-pid', ''),
+        ),
+        isNull,
+      );
+    });
+
+    test('activates one AppKit pid and refuses an absent one', () async {
+      final commands = <(String, List<String>)>[];
+      expect(
+        await sanad_dev.activateApplicationPid(
+          4242,
+          isMacOS: true,
+          runCommand: (executable, arguments) async {
+            commands.add((executable, arguments));
+            return ProcessResult(0, 0, 'true\n', '');
+          },
+        ),
+        isTrue,
+      );
+      expect(commands.single.$1, 'osascript');
+      expect(
+        commands.single.$2[3],
+        contains('runningApplicationWithProcessIdentifier(4242)'),
+      );
+      expect(commands.single.$2[3], contains('activateWithOptions(3)'));
+      expect(await sanad_dev.activateApplicationPid(0, isMacOS: true), isFalse);
+      expect(
+        await sanad_dev.activateApplicationPid(4242, isMacOS: false),
+        isFalse,
+      );
+    });
+
+    test('gives the front back once only when the Client took it', () async {
+      final activations = <int>[];
+      final reads = <int>[7, 4242];
+      final restored = await sanad_dev
+          .restorePreviousFrontmostApplication(
+            previousPid: 7,
+            clientPid: 4242,
+            interval: Duration.zero,
+            readFrontmostPid: () async => reads.removeAt(0),
+            activatePid: (pid) async {
+              activations.add(pid);
+              return true;
+            },
+          )
+          .timeout(const Duration(seconds: 5));
+      expect(restored, isTrue);
+      expect(activations, [7]);
+
+      // The Client never came forward: the user keeps what they chose.
+      expect(
+        await sanad_dev
+            .restorePreviousFrontmostApplication(
+              previousPid: 7,
+              clientPid: 4242,
+              window: Duration.zero,
+              readFrontmostPid: () async => 9,
+              activatePid: (pid) async {
+                activations.add(pid);
+                return true;
+              },
+            )
+            .timeout(const Duration(seconds: 5)),
+        isFalse,
+      );
+      expect(activations, [7]);
+
+      expect(
+        await sanad_dev.restorePreviousFrontmostApplication(
+          previousPid: null,
+          clientPid: 4242,
+        ),
+        isFalse,
+      );
+      expect(
+        await sanad_dev.restorePreviousFrontmostApplication(
+          previousPid: 4242,
+          clientPid: 4242,
+        ),
+        isFalse,
+      );
     });
   });
 }

@@ -33,13 +33,16 @@ void main() {
       expect(plan.hasExplicitVmUrl, isFalse);
     });
 
-    test('defaults to a 30s action plus grace and never activates the window', () {
-      final plan = sanad_dev.planUiDriverRun(['snapshot', '--json']);
-      expect(plan.wallTimeout, const Duration(seconds: 40));
-      expect(plan.activateWindow, isFalse);
-      // Read-only commands never take focus from the user.
-      expect(plan.activatesUi, isFalse);
-    });
+    test(
+      'defaults to a 30s action plus grace and never activates the window',
+      () {
+        final plan = sanad_dev.planUiDriverRun(['snapshot', '--json']);
+        expect(plan.wallTimeout, const Duration(seconds: 40));
+        expect(plan.activateWindow, isFalse);
+        // Read-only commands never take focus from the user.
+        expect(plan.activatesUi, isFalse);
+      },
+    );
 
     test('honours an explicit per-action timeout', () {
       final plan = sanad_dev.planUiDriverRun([
@@ -205,10 +208,7 @@ void main() {
       final plan = sanad_dev.planUiDriverRun(
         ['batch', '--file', 'recipe.json'],
         batchSteps: const [
-          sanad_dev.UiDriverBatchStepBudget(
-            action: 'tap',
-            timeoutSeconds: 60,
-          ),
+          sanad_dev.UiDriverBatchStepBudget(action: 'tap', timeoutSeconds: 60),
           sanad_dev.UiDriverBatchStepBudget(action: 'sleep', sleepMs: 5000),
           sanad_dev.UiDriverBatchStepBudget(action: 'wait_for'),
         ],
@@ -281,14 +281,18 @@ void main() {
 
     test('detects explicit VM endpoints and help requests', () {
       expect(
-        sanad_dev
-            .planUiDriverRun(['tap', '--vm-url', 'http://127.0.0.1:5/t'])
-            .hasExplicitVmUrl,
+        sanad_dev.planUiDriverRun([
+          'tap',
+          '--vm-url',
+          'http://127.0.0.1:5/t',
+        ]).hasExplicitVmUrl,
         isTrue,
       );
       expect(
-        sanad_dev.planUiDriverRun(['tap', '-u=http://127.0.0.1:5/t'])
-            .hasExplicitVmUrl,
+        sanad_dev.planUiDriverRun([
+          'tap',
+          '-u=http://127.0.0.1:5/t',
+        ]).hasExplicitVmUrl,
         isTrue,
       );
       expect(sanad_dev.planUiDriverRun([]).isHelpRequest, isTrue);
@@ -342,11 +346,7 @@ void main() {
     });
 
     test('attach keeps its --path value and never activates the window', () {
-      final plan = sanad_dev.planUiDriverRun([
-        'attach',
-        '--path',
-        '--home',
-      ]);
+      final plan = sanad_dev.planUiDriverRun(['attach', '--path', '--home']);
       expect(plan.driverArguments, ['attach', '--path', '--home']);
       expect(plan.activatesUi, isFalse);
 
@@ -370,7 +370,8 @@ void main() {
       expect(
         plan.wallTimeout,
         const Duration(
-          seconds: sanad_dev.uiDriverDefaultActionTimeoutSeconds +
+          seconds:
+              sanad_dev.uiDriverDefaultActionTimeoutSeconds +
               sanad_dev.uiDriverChildGraceSeconds,
           milliseconds:
               sanad_dev.uiDriverDefaultDelayMs +
@@ -464,13 +465,15 @@ void main() {
 
     setUp(() {
       root = Directory.systemTemp.createTempSync('sanad-dev-ui-artifact');
-      Directory('${root.path}/scripts/flutter_driver_cli').createSync(
-        recursive: true,
-      );
-      File('${root.path}/scripts/flutter_driver_cli.dart')
-          .writeAsStringSync('void main() {}');
-      File('${root.path}/scripts/flutter_driver_cli/cli_runner.dart')
-          .writeAsStringSync('// runner');
+      Directory(
+        '${root.path}/scripts/flutter_driver_cli',
+      ).createSync(recursive: true);
+      File(
+        '${root.path}/scripts/flutter_driver_cli.dart',
+      ).writeAsStringSync('void main() {}');
+      File(
+        '${root.path}/scripts/flutter_driver_cli/cli_runner.dart',
+      ).writeAsStringSync('// runner');
     });
 
     tearDown(() {
@@ -507,10 +510,7 @@ void main() {
         isWindows: true,
       );
 
-      expect(
-        posix,
-        '/repo/.dart_tool/sanad-dev/flutter-driver-cli-abc123',
-      );
+      expect(posix, '/repo/.dart_tool/sanad-dev/flutter-driver-cli-abc123');
       expect(windows, endsWith('.exe'));
     });
 
@@ -539,58 +539,63 @@ void main() {
       expect(compileCount, 1);
     });
 
-    test('a source change produces a new artifact and prunes the stale one',
-        () async {
-      Future<bool> compile(String outputPath) async {
-        File(outputPath).writeAsStringSync('artifact');
-        return true;
-      }
+    test(
+      'a source change produces a new artifact and prunes the stale one',
+      () async {
+        Future<bool> compile(String outputPath) async {
+          File(outputPath).writeAsStringSync('artifact');
+          return true;
+        }
 
-      final stale = await sanad_dev.ensureUiDriverArtifact(
-        repositoryRoot: root.path,
-        compile: compile,
-        isWindows: false,
-      );
-      File('${root.path}/scripts/flutter_driver_cli/cli_runner.dart')
-          .writeAsStringSync('// runner changed');
-      final fresh = await sanad_dev.ensureUiDriverArtifact(
-        repositoryRoot: root.path,
-        compile: compile,
-        isWindows: false,
-      );
+        final stale = await sanad_dev.ensureUiDriverArtifact(
+          repositoryRoot: root.path,
+          compile: compile,
+          isWindows: false,
+        );
+        File(
+          '${root.path}/scripts/flutter_driver_cli/cli_runner.dart',
+        ).writeAsStringSync('// runner changed');
+        final fresh = await sanad_dev.ensureUiDriverArtifact(
+          repositoryRoot: root.path,
+          compile: compile,
+          isWindows: false,
+        );
 
-      expect(fresh, isNotNull);
-      expect(fresh, isNot(stale));
-      expect(File(stale!).existsSync(), isFalse);
-      expect(File(fresh!).existsSync(), isTrue);
-    });
+        expect(fresh, isNotNull);
+        expect(fresh, isNot(stale));
+        expect(File(stale!).existsSync(), isFalse);
+        expect(File(fresh!).existsSync(), isTrue);
+      },
+    );
 
-    test('a failed compilation falls back without leaving a partial file',
-        () async {
-      final artifact = await sanad_dev.ensureUiDriverArtifact(
-        repositoryRoot: root.path,
-        compile: (outputPath) async {
-          File(outputPath).writeAsStringSync('broken');
-          return false;
-        },
-        isWindows: false,
-      );
+    test(
+      'a failed compilation falls back without leaving a partial file',
+      () async {
+        final artifact = await sanad_dev.ensureUiDriverArtifact(
+          repositoryRoot: root.path,
+          compile: (outputPath) async {
+            File(outputPath).writeAsStringSync('broken');
+            return false;
+          },
+          isWindows: false,
+        );
 
-      expect(artifact, isNull);
-      final leftovers = Directory('${root.path}/.dart_tool/sanad-dev')
-          .existsSync()
-          ? Directory('${root.path}/.dart_tool/sanad-dev')
-                .listSync()
-                .map((entity) => entity.path)
-                .toList()
-          : <String>[];
-      expect(leftovers, isEmpty);
-    });
+        expect(artifact, isNull);
+        final leftovers =
+            Directory('${root.path}/.dart_tool/sanad-dev').existsSync()
+            ? Directory(
+                '${root.path}/.dart_tool/sanad-dev',
+              ).listSync().map((entity) => entity.path).toList()
+            : <String>[];
+        expect(leftovers, isEmpty);
+      },
+    );
 
     test('a dependency change rebuilds the artifact', () async {
       Directory('${root.path}/client/.dart_tool').createSync(recursive: true);
-      File('${root.path}/client/.dart_tool/package_config.json')
-          .writeAsStringSync('{"packages":[]}');
+      File(
+        '${root.path}/client/.dart_tool/package_config.json',
+      ).writeAsStringSync('{"packages":[]}');
       File(
         '${root.path}/client/pubspec.lock',
       ).writeAsStringSync('flutter_driver: 0.1.0');
@@ -618,8 +623,9 @@ void main() {
       expect(second, first);
       expect(compileCount, 1);
 
-      File('${root.path}/client/pubspec.lock')
-          .writeAsStringSync('flutter_driver: 0.2.0');
+      File(
+        '${root.path}/client/pubspec.lock',
+      ).writeAsStringSync('flutter_driver: 0.2.0');
       final afterDependency = await sanad_dev.ensureUiDriverArtifact(
         repositoryRoot: root.path,
         compile: compile,
@@ -651,25 +657,27 @@ void main() {
       expect(compileCount, 4);
     });
 
-    test('fingerprint covers the SDK and the resolved package configuration',
-        () {
-      final sources = sanad_dev.readUiDriverSources(root.path);
-      expect(sources.keys, contains('dart-sdk'));
+    test(
+      'fingerprint covers the SDK and the resolved package configuration',
+      () {
+        final sources = sanad_dev.readUiDriverSources(root.path);
+        expect(sources.keys, contains('dart-sdk'));
 
-      Directory('${root.path}/client').createSync(recursive: true);
-      File('${root.path}/client/.dart_tool/package_config.json')
-        ..createSync(recursive: true)
-        ..writeAsStringSync('{"packages":[]}');
-      final withConfig = sanad_dev.readUiDriverSources(root.path);
-      expect(
-        withConfig.keys,
-        contains('client/.dart_tool/package_config.json'),
-      );
-      expect(
-        sanad_dev.uiDriverSourceFingerprint(withConfig),
-        isNot(sanad_dev.uiDriverSourceFingerprint(sources)),
-      );
-    });
+        Directory('${root.path}/client').createSync(recursive: true);
+        File('${root.path}/client/.dart_tool/package_config.json')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{"packages":[]}');
+        final withConfig = sanad_dev.readUiDriverSources(root.path);
+        expect(
+          withConfig.keys,
+          contains('client/.dart_tool/package_config.json'),
+        );
+        expect(
+          sanad_dev.uiDriverSourceFingerprint(withConfig),
+          isNot(sanad_dev.uiDriverSourceFingerprint(sources)),
+        );
+      },
+    );
 
     test('prune keeps another live invocation staging file', () async {
       final artifact = await sanad_dev.ensureUiDriverArtifact(
@@ -684,8 +692,9 @@ void main() {
         '${File(artifact!).parent.path}/flutter-driver-cli-other.$pid.tmp',
       )..writeAsStringSync('in-flight');
 
-      File('${root.path}/scripts/flutter_driver_cli/cli_runner.dart')
-          .writeAsStringSync('// runner changed again');
+      File(
+        '${root.path}/scripts/flutter_driver_cli/cli_runner.dart',
+      ).writeAsStringSync('// runner changed again');
       await sanad_dev.ensureUiDriverArtifact(
         repositoryRoot: root.path,
         compile: (outputPath) async {
