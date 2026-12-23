@@ -38,6 +38,7 @@ import { boundCardLine, parseCardHookLine, writeRunningCards } from './superviso
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
 import { dueReminders as loadDueReminders, markRemindersDelivered, reminderWatchEntry } from './supervisor-reminders.mjs';
+import { coordinatorIdentity, watchPresenceStart } from './supervisor-presence.mjs';
 
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
 // Reading the whole journal is deliberate: run journals are small (one record
@@ -517,6 +518,10 @@ export async function watchCommand(options) {
   }
   if (!options.cursor) fail('watch requires --cursor <file>');
   const cursorPath = resolve(options.cursor);
+  // Presence is keyed by the cursor, so every watch of this coordinator - a
+  // new process every minute in a caller loop - is the same watch to the guard.
+  const presence = watchPresenceStart({ identity: coordinatorIdentity({ cursor: cursorPath, runs: runDirs }) });
+  if (presence.notice) process.stderr.write(`supervisor: ${presence.notice}\n`);
   const once = options.once === true;
   const includeAll = options.all === true;
   const timeoutMs = secondsOption(options, 'timeout-sec', 0, '--timeout-sec');
@@ -731,7 +736,10 @@ export async function watchCommand(options) {
   }
   // Filesystem events are the primary wake-up path; this bounded rescan also
   // repairs a run whose supervisor died while no watcher was listening.
-  const liveness = setInterval(announce, 500);
+  const liveness = setInterval(() => {
+    presence.beat();
+    announce();
+  }, 500);
   const stop = () => {
     if (stopped) return;
     stopped = true;
