@@ -8,6 +8,7 @@ import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../evolution/db/runtime/background_tool_task_repository.dart';
 import 'run_cancellation_scope.dart';
+import 'session_busy_projection.dart';
 
 /// One live background tool task.
 ///
@@ -97,19 +98,18 @@ class ToolBackgroundRegistry {
   static const Duration defaultMoveAfter = Duration(seconds: 30);
 
   final BackgroundToolTaskRepository _repository;
-  final Set<String> _busySessions;
+  final SessionBusyProjection _busySessions;
   final Duration moveAfter;
   final Uuid _uuid;
   final Map<String, BackgroundToolTask> _tasks = {};
-  final Map<String, int> _heldSessions = {};
 
   ToolBackgroundRegistry({
     required BackgroundToolTaskRepository repository,
-    Set<String>? busySessions,
+    SessionBusyProjection? busySessions,
     this.moveAfter = defaultMoveAfter,
     Uuid uuid = const Uuid(),
   }) : _repository = repository,
-       _busySessions = busySessions ?? <String>{},
+       _busySessions = busySessions ?? SessionBusyProjection(),
        _uuid = uuid;
 
   /// Creates the live task of one call: its own cancellation scope and its
@@ -138,19 +138,14 @@ class ToolBackgroundRegistry {
       startedAt: startedAt ?? DateTime.now().toUtc(),
     );
     _tasks[task.taskId] = task;
-    _heldSessions.update(
-      task.sessionId,
-      (count) => count + 1,
-      ifAbsent: () => 1,
-    );
-    _busySessions.add(task.sessionId);
+    _busySessions.holdTask(task.sessionId);
     return task;
   }
 
   BackgroundToolTask? task(String taskId) => _tasks[taskId];
 
   bool hasRunningTasksFor(String sessionId) =>
-      (_heldSessions[sessionId] ?? 0) > 0;
+      _busySessions.hasTaskHold(sessionId);
 
   /// Runs one call and moves it when it is still running after [moveAfter].
   ///
@@ -284,7 +279,7 @@ class ToolBackgroundRegistry {
     if (task.isMoved) return;
     task.cancellationScope.markCompleted();
     _tasks.remove(task.taskId);
-    _releaseSession(task.sessionId);
+    _busySessions.releaseTask(task.sessionId);
     if (!task.settled.isCompleted) task.settled.complete();
   }
 
@@ -327,7 +322,7 @@ class ToolBackgroundRegistry {
       processFingerprint: task.processFingerprint,
     );
     _tasks.remove(task.taskId);
-    _releaseSession(task.sessionId);
+    _busySessions.releaseTask(task.sessionId);
     if (!task.settled.isCompleted) task.settled.complete();
   }
 
@@ -347,15 +342,6 @@ class ToolBackgroundRegistry {
         : BackgroundToolTaskStatus.done;
   }
 
-  void _releaseSession(String sessionId) {
-    final count = (_heldSessions[sessionId] ?? 1) - 1;
-    if (count > 0) {
-      _heldSessions[sessionId] = count;
-      return;
-    }
-    _heldSessions.remove(sessionId);
-    _busySessions.remove(sessionId);
-  }
 }
 
 /// Marker that the move timer, not the tool, won the race.

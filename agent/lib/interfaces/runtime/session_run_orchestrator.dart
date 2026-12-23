@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.d
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -66,7 +67,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   final _logger = Logger('SessionRunOrchestrator');
 
   final Map<String, SuspendedRun> _suspendedEvents = {};
-  final Set<String> _busySessions = {};
+  // One busy projection: turns own plain entries and background tasks own
+  // counted holds whose last release re-drives the session queue.
+  late final SessionBusyProjection _busySessions = SessionBusyProjection(
+    onLastRelease: _drainNextQueuedEvent,
+  );
   final Set<String> _sendNowInFlight = {};
   final Map<String, ManualCompactionReservation> _compactingSessionOwners = {};
   final Set<String> _resumingSessions = {};
@@ -342,7 +347,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   /// The one busy projection. Background tasks hold their session here while
   /// they run, so no second busy flag exists.
-  Set<String> get busySessions => _busySessions;
+  SessionBusyProjection get busySessions => _busySessions;
 
   /// Whether deferred database maintenance must pause before its next batch.
   /// This projection is checked only after durable startup restoration.

@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -23,14 +24,14 @@ void main() {
 
   late AgentStateDatabase state;
   late BackgroundToolTaskRepository records;
-  late Set<String> busySessions;
+  late SessionBusyProjection busySessions;
   late ToolBackgroundRegistry registry;
   late String sessionId;
 
   setUp(() {
     state = AgentStateDatabase();
     records = PersistedRuntimeStateRepository.fromState(state).backgroundTasks;
-    busySessions = <String>{};
+    busySessions = SessionBusyProjection();
     registry = ToolBackgroundRegistry(
       repository: records,
       busySessions: busySessions,
@@ -60,6 +61,38 @@ void main() {
     registry.release(task);
     expect(busySessions, isNot(contains(sessionId)));
     expect(registry.hasRunningTasksFor(sessionId), isFalse);
+  });
+
+  test('a turn release never erases a task hold', () {
+    register();
+    // Stop, turn completion or Send now releases its own turn entry.
+    expect(busySessions.add(sessionId), isTrue);
+    expect(busySessions.remove(sessionId), isTrue);
+    expect(
+      busySessions,
+      contains(sessionId),
+      reason: 'the live background task still holds the session',
+    );
+  });
+
+  test('the last hold re-drives the queue once, an earlier one does not', () {
+    final reDriven = <String>[];
+    busySessions = SessionBusyProjection(onLastRelease: reDriven.add);
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+    );
+    final first = register(toolCallId: 'call-a');
+    final second = register(toolCallId: 'call-b');
+    // A turn holds beside the tasks and releases its own entry.
+    busySessions.add(sessionId);
+    busySessions.remove(sessionId);
+
+    registry.release(first);
+    expect(reDriven, isEmpty);
+
+    registry.release(second);
+    expect(reDriven, [sessionId]);
   });
 
   test(
