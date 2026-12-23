@@ -74,3 +74,10 @@ opens, so the tree is not the only entry point.
 - [ ] Tree and conversation are the two entry points to the same tab.
 - [ ] Tool rows are unchanged apart from the new action.
 - [ ] Phone-width test at 390x844 passes.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -

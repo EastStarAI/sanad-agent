@@ -116,4 +116,4 @@ This task lands alone on `main`.
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---|---|---|---|
 
-Estimate vs actual:
+Estimate vs actual: time 6h estimate vs 69 min of gate commits; lines 480 estimated vs 2,371 inserted over 26 files; weight 5; review rounds 2 (round 2 net -7 production panel lines).
