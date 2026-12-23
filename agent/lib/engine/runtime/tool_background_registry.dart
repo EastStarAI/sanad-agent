@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../capabilities/tools/background_call_arguments.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../evolution/db/runtime/background_tool_task_repository.dart';
@@ -50,6 +51,9 @@ class BackgroundToolTask {
   /// Whether the model started this call directly in the background.
   final bool startedInBackground;
 
+  /// What the model must be told about clamped reserved arguments.
+  final List<String> notes;
+
   BackgroundToolTask({
     required this.taskId,
     required this.sessionId,
@@ -61,6 +65,7 @@ class BackgroundToolTask {
     required this.startedAt,
     this.arguments = const {},
     this.startedInBackground = false,
+    this.notes = const [],
   }) : holdsQueue = !startedInBackground;
 
   bool get isMoved => movedAt != null;
@@ -100,7 +105,8 @@ class BackgroundToolTask {
         'for it. Go on with work that does not depend on it, or end your '
         'reply; you will continue when it arrives.';
     final output = partialOutput.trimRight();
-    return output.isEmpty ? notice : '$output\n$notice';
+    final text = output.isEmpty ? notice : '$output\n$notice';
+    return notes.isEmpty ? text : '${notes.join('\n')}\n$text';
   }
 
   /// The additive `background` block the live tool event carries.
@@ -153,6 +159,7 @@ class ToolBackgroundRegistry {
     String? workItemId,
     DateTime? startedAt,
     bool startedInBackground = false,
+    List<String> notes = const [],
   }) {
     final task = BackgroundToolTask(
       taskId: _uuid.v4(),
@@ -170,6 +177,7 @@ class ToolBackgroundRegistry {
       startedAt: startedAt ?? DateTime.now().toUtc(),
       arguments: toolCall.arguments,
       startedInBackground: startedInBackground,
+      notes: notes,
     );
     _tasks[task.taskId] = task;
     if (task.holdsQueue) _busySessions.holdTask(task.sessionId);
@@ -257,6 +265,7 @@ class ToolBackgroundRegistry {
     required String sessionId,
     required ToolCall toolCall,
     required RunCancellationScope runScope,
+    BackgroundCallArguments? options,
     required Future<ToolExecutionResult> Function(
       RunCancellationScope taskScope,
       void Function(Map<String, dynamic> progress) onProgress,
@@ -264,6 +273,8 @@ class ToolBackgroundRegistry {
     run,
     required void Function(Map<String, dynamic> progress) onForegroundProgress,
   }) async {
+    final effectiveOptions =
+        options ?? BackgroundCallArguments(moveAfter: moveAfter);
     final task = register(
       sessionId: sessionId,
       toolCall: toolCall,
@@ -272,7 +283,8 @@ class ToolBackgroundRegistry {
       workItemId: runScope.workItemId,
       // The hold rule belongs here: a call the model started in the
       // background never blocks the next message.
-      startedInBackground: toolCall.arguments['background'] == true,
+      startedInBackground: effectiveOptions.startsInBackground,
+      notes: effectiveOptions.notes,
     );
     final runHandle = runScope.register(
       'background_task:${task.taskId}',
@@ -289,9 +301,33 @@ class ToolBackgroundRegistry {
     });
 
     final moveGate = Completer<void>();
-    final timer = Timer(moveAfter, () {
-      if (!moveGate.isCompleted) moveGate.complete();
-    });
+    Timer? timer;
+    if (effectiveOptions.startsInBackground) {
+      // background: true starts at once; background_after_ms is ignored.
+      if (!runScope.isPublicationOpen) {
+        return (result: await toolFuture, moved: null);
+      }
+      try {
+        move(task, future: toolFuture);
+      } on SqliteException {
+        Logger('ToolBackgroundRegistry').warning(
+          'Could not persist background handoff; keeping the tool in the foreground.',
+        );
+        return (result: await toolFuture, moved: null);
+      }
+      return (
+        result: ToolExecutionResult.text(task.firstEntryText()),
+        moved: task,
+      );
+    }
+    timer = Timer(
+      effectiveOptions.hasExplicitMoveAfter
+          ? effectiveOptions.moveAfter
+          : moveAfter,
+      () {
+        if (!moveGate.isCompleted) moveGate.complete();
+      },
+    );
     try {
       final winner = await Future.any<Object?>([
         toolFuture,

@@ -319,7 +319,7 @@ class DirectExecutionBackend implements ExecutionBackend {
             isError: true,
             output: _appendTerminalMessage(
               partialOutput,
-              'Command timed out after ${request.timeoutMs} ms.',
+              'Command timed out after ${request.timeoutMs!} ms.',
             ),
             cleanup: cleanup,
             terminalReason: 'timed_out',
@@ -408,7 +408,7 @@ class DirectExecutionBackend implements ExecutionBackend {
 
   Future<_ShellWaitOutcome> _waitForOutcome({
     required Process process,
-    required int timeoutMs,
+    required int? timeoutMs,
     required RunCancellationScope? cancellationScope,
     required bool Function(ToolExecutionTerminalReason reason) trySetTerminal,
   }) async {
@@ -421,11 +421,13 @@ class DirectExecutionBackend implements ExecutionBackend {
       completer.complete(outcome);
     }
 
-    timeoutTimer = Timer(Duration(milliseconds: timeoutMs), () {
-      if (trySetTerminal(ToolExecutionTerminalReason.timedOut)) {
-        complete(const _ShellWaitTimedOut());
-      }
-    });
+    if (timeoutMs != null) {
+      timeoutTimer = Timer(Duration(milliseconds: timeoutMs), () {
+        if (trySetTerminal(ToolExecutionTerminalReason.timedOut)) {
+          complete(const _ShellWaitTimedOut());
+        }
+      });
+    }
 
     if (cancellationScope != null) {
       unawaited(

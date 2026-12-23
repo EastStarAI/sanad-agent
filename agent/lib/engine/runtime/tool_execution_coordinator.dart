@@ -7,6 +7,7 @@ import '../../core/models/tool_execution_result.dart';
 import '../../core/models/view_image_media_metadata.dart';
 import '../../capabilities/permissions/permission_manager.dart';
 import '../../capabilities/registry/tools_registry.dart';
+import '../../capabilities/tools/background_call_arguments.dart';
 import '../../capabilities/tools/base_tool.dart';
 import '../../core/di.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
@@ -240,7 +241,10 @@ class ToolExecutionCoordinator {
     if (toolCallsToRun.isNotEmpty) {
       final executedResults = parallel
           ? await _executeParallel(
-              toolCallsToRun,
+              // Reserved background arguments never reach a tool.
+              toolCallsToRun
+                  .map(BackgroundCallArguments.withoutReserved)
+                  .toList(growable: false),
               callbacks: callbacks,
               ctx: ctx,
               typedResults: typedResults,
@@ -439,7 +443,9 @@ class ToolExecutionCoordinator {
     final results = <String, String>{};
     for (final toolCall in toolCallsToRun) {
       if (!_canPublishToolEvents(cancellationScope)) return results;
-      final argumentsString = _eventInputFor(toolCall);
+      // Reserved background arguments never reach the tool or the event.
+      final effectiveCall = BackgroundCallArguments.withoutReserved(toolCall);
+      final argumentsString = _eventInputFor(effectiveCall);
       _logger.info('🛠️ [Agent] Requesting tool call: ${toolCall.name}');
       final startedAt = DateTime.now().toUtc();
       if (onToolEvent != null && toolCall.name != 'view_image') {
@@ -467,7 +473,7 @@ class ToolExecutionCoordinator {
       );
 
       final execution = await _executeSingleToolCall(
-        toolCall,
+        effectiveCall,
         callbacks: callbacks,
         cancellationScope: cancellationScope,
         onToolEvent: onToolEvent,
@@ -763,7 +769,14 @@ class ToolExecutionCoordinator {
     DateTime? startedAtOverride,
     bool allowBackgroundMove = false,
   }) async {
-    final argumentsString = _eventInputFor(toolCall);
+    // The reserved background arguments are read once and never reach the
+    // tool: the shared wrapper owns their defaults and clamping.
+    final effectiveToolCall = BackgroundCallArguments.withoutReserved(toolCall);
+    final backgroundOptions = BackgroundCallArguments.read(
+      toolCall.arguments,
+      execution: registry.getSpec(toolCall.name)?.execution ?? const {},
+    );
+    final argumentsString = _eventInputFor(effectiveToolCall);
     final startedAt = startedAtOverride ?? DateTime.now().toUtc();
     if (emitStartEvent && onToolEvent != null) {
       await _maybeEmitToolEvent(
@@ -799,7 +812,7 @@ class ToolExecutionCoordinator {
             (forcedIsError ? ToolResultErrorCode.executionFailed : null),
       );
     } else {
-      final resolution = registry.resolveCall(toolCall);
+      final resolution = registry.resolveCall(effectiveToolCall);
       if (resolution == null) {
         typedResult = ToolExecutionResult.text(
           'Error: Tool ${toolCall.name} not found',
@@ -809,7 +822,8 @@ class ToolExecutionCoordinator {
       } else {
         try {
           final execution = await _executeWithOptionalBackground(
-            toolCall,
+            effectiveToolCall,
+            backgroundOptions: backgroundOptions,
             callbacks: callbacks,
             cancellationScope: cancellationScope,
             allowBackgroundMove:
@@ -915,6 +929,7 @@ class ToolExecutionCoordinator {
   Future<({ToolExecutionResult result, BackgroundToolTask? moved})>
   _executeWithOptionalBackground(
     ToolCall toolCall, {
+    BackgroundCallArguments? backgroundOptions,
     required ToolExecutionCallbacks callbacks,
     required RunCancellationScope? cancellationScope,
     required bool allowBackgroundMove,
@@ -942,6 +957,7 @@ class ToolExecutionCoordinator {
       sessionId: sessionId,
       toolCall: toolCall,
       runScope: runScope,
+      options: backgroundOptions,
       run: run,
       onForegroundProgress: (progress) =>
           checkpointCoordinator.saveExecutingToolProgress(toolCall.id, progress),

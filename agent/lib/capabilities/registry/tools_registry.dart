@@ -1,5 +1,6 @@
 import 'package:sanad_agent/capabilities/discovery/discovery_bridges.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/tools/background_call_arguments.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
@@ -176,6 +177,16 @@ class ToolsRegistry {
   }
 
   LocalToolSpec _resolveSpec(BaseTool tool) {
+    final spec = _baseSpec(tool);
+    // One shared wrapper advertises the reserved background arguments, so a
+    // capable tool declares only its own parameters and the model sees the
+    // same three keys and texts on every one of them.
+    return tool.backgroundCapable
+        ? BackgroundCallArguments.advertised(spec)
+        : spec;
+  }
+
+  static LocalToolSpec _baseSpec(BaseTool tool) {
     if (tool is ToolSpecProvider) {
       return (tool as ToolSpecProvider).toolSpec;
     }
