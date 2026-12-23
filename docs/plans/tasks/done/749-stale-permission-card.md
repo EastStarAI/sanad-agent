@@ -58,5 +58,11 @@ Clear stale answered or timed-out permission cards on reconnect and on older Age
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 6.9 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-343-stale-card] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 10.0 | 0.8 | provider limit or slowness, unclassified | cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.5m; unclassified 0.3m |
+| writer | gemini-helium-high (terminal) | 4.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-343-stale-card-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11 (terminal) | 0.0 | 2.4 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-343-stale-card-r2] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.0 | 0.5 | provider limit or slowness, rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11 to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only; provider limit or slowness 0.3m; rework round 0.2m |
+| reviewer r3 [review-343-stale-card-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.6 | 0.6 | provider limit or slowness, rework round, unclassified | cause retrying; route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only; provider limit or slowness 0.3m; rework round 0.3m; unclassified 0.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 37.3m wall; lines 120 vs 1140; weight 3 vs -; review rounds 4
