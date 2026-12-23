@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_file
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
+import 'package:sanad_client/features/conversations/data/repositories/workspace_tree_requests.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
 /// Intent-based facade over [ConversationCacheStore] plus the daemon-backed
@@ -37,7 +38,7 @@ class ConversationCacheRepository {
   final Map<String, Future<void>> _deviceSidebarRefreshInFlight = {};
   final Map<String, Future<void>> _sectionRefreshInFlight = {};
   final Map<String, Future<void>> _loadMoreInFlight = {};
-  final Map<(String, String, String), Future<WorkspaceTreeSnapshot>> _workspaceTreeInFlight = {};
+  late final WorkspaceTreeRequests _workspaceTreeRequests = WorkspaceTreeRequests(_transport);
   final Map<String, DateTime> _lastSectionRefreshStartedAt = {};
   final Map<String, DateTime> _lastDeviceSidebarRefreshStartedAt = {};
   final Map<String, StreamSubscription<List<Session>>> _sessionPublications = {};
@@ -501,25 +502,7 @@ class ConversationCacheRepository {
     DeviceConfig device, {
     String? workspaceId,
     String? path,
-  }) {
-    final normalizedWorkspaceId = workspaceId?.trim() ?? '';
-    final normalizedPath = path?.trim() ?? '';
-    final key = (device.id, normalizedWorkspaceId, normalizedPath);
-    final existing = _workspaceTreeInFlight[key];
-    if (existing != null) return existing;
-
-    final future = _transport.browseWorkspaceTree(
-      device,
-      workspaceId: normalizedWorkspaceId.isEmpty ? null : normalizedWorkspaceId,
-      path: normalizedPath.isEmpty ? null : normalizedPath,
-    );
-    _workspaceTreeInFlight[key] = future;
-    return future.whenComplete(() {
-      if (identical(_workspaceTreeInFlight[key], future)) {
-        unawaited(_workspaceTreeInFlight.remove(key));
-      }
-    });
-  }
+  }) => _workspaceTreeRequests.browse(device, workspaceId: workspaceId, path: path);
 
   Future<WorkspaceFileContent> readWorkspaceFile(
     DeviceConfig device,
@@ -985,6 +968,7 @@ class ConversationCacheRepository {
     _lastSectionRefreshStartedAt.removeWhere((k, _) => k.startsWith(prefix));
     _pendingUnknownSessionRevalidations.removeWhere((k) => k.startsWith(prefix));
     _unscopedAdmissionSeen.remove(deviceId);
+    _workspaceTreeRequests.clearDevice(deviceId);
     _cache.clearDevice(deviceId);
   }
 
