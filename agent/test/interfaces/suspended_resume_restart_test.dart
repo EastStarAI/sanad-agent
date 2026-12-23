@@ -21,6 +21,7 @@ import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -369,7 +370,16 @@ void main() {
             onThoughtDelta: anyNamed('onThoughtDelta'),
             onReasoningDelta: anyNamed('onReasoningDelta'),
           ),
-        ).thenAnswer((_) async* {
+        ).thenAnswer((invocation) async* {
+          final onToolEvent =
+              invocation.namedArguments[#onToolEvent] as ToolEventCallback?;
+          await onToolEvent?.call(
+            toolName: 'system_ask_user',
+            output: 'fresh answer result',
+            isError: false,
+            isStart: false,
+            toolRunId: toolCallId,
+          );
           yield 'fresh turn completed';
         });
 
@@ -418,6 +428,15 @@ void main() {
         expect(
           freshResponses.last.message.content,
           equals('fresh turn completed'),
+        );
+        expect(
+          freshResponses
+              .where((response) => response.isToolResult)
+              .single
+              .message
+              .metadata?['background'],
+          isNull,
+          reason: 'an ordinary resume carries no background state',
         );
         expect(
           repo.findWorkItem('work-awaiting-check')?.state,
@@ -1487,6 +1506,209 @@ void main() {
         expect(repo.backgroundTasks.findTask(taskSettled), isNull);
         expect(sessionDb.getSuspendedCheckpointByRequestId(reqReclaim), isNull);
         expect(appender.rows, isEmpty);
+      },
+    );
+
+    test(
+      'a background-owned resume ends its task row on the real result',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-terminal';
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final sessionDb = SessionDB.fromState(stateDb);
+        final bgRegistry = ToolBackgroundRegistry(
+          repository: repo.backgroundTasks,
+        );
+        when(
+          mockSessionManager.updateSuspendedCheckpointStatus(
+            requestId: anyNamed('requestId'),
+            status: anyNamed('status'),
+          ),
+        ).thenAnswer((invocation) {
+          sessionDb.updateSuspendedCheckpointStatus(
+            requestId: invocation.namedArguments[#requestId] as String,
+            status: invocation.namedArguments[#status] as String,
+          );
+        });
+        final service = SuspendedResumeService(
+          checkpointStore: SuspendedCheckpointStore(
+            sessionManager: mockSessionManager,
+          ),
+          sessionManager: mockSessionManager,
+          runtimeCatalog: runtimeCatalog,
+          runtimeContextBuilder: const RuntimeContextBuilder(
+            skillRegistry: SkillRegistry(),
+          ),
+          workspaceRuntimeService: workspaceRuntimeService,
+          permissionManager: getIt<PermissionManager>(),
+          persistedState: repo,
+          backgroundTasks: bgRegistry,
+        );
+
+        // Every answer kind a moved card can send: the real result event must
+        // carry the task's terminal state, and an allowed command reports the
+        // state of its own end.
+        final cases =
+            <
+              ({
+                String name,
+                String toolName,
+                Map<String, dynamic> decision,
+                bool isError,
+                String? errorCode,
+                String expected,
+                RunCancellationReason? reason,
+              })
+            >[
+              (
+                name: 'question',
+                toolName: 'system_ask_user',
+                decision: const {'answer': 'README.md'},
+                isError: false,
+                errorCode: null,
+                expected: 'done',
+                reason: null,
+              ),
+              (
+                name: 'secret-skip',
+                toolName: SecretToolNames.request,
+                decision: const {
+                  'allowed': false,
+                  SecretAcquisition.outcomeKey: 'skipped',
+                },
+                isError: false,
+                errorCode: null,
+                expected: 'done',
+                reason: null,
+              ),
+              (
+                name: 'allow',
+                toolName: 'shell_execute',
+                decision: const {'allowed': true},
+                isError: false,
+                errorCode: null,
+                expected: 'done',
+                reason: null,
+              ),
+              (
+                name: 'allow-timeout',
+                toolName: 'shell_execute',
+                decision: const {'allowed': true},
+                isError: true,
+                errorCode: 'timed_out',
+                expected: 'timedOut',
+                reason: RunCancellationReason.timeout,
+              ),
+              (
+                name: 'deny',
+                toolName: 'shell_execute',
+                decision: const {'allowed': false},
+                isError: true,
+                errorCode: 'permission_denied',
+                expected: 'error',
+                reason: null,
+              ),
+            ];
+
+        for (final answer in cases) {
+          final requestId = 'req-${answer.name}';
+          final toolCallId = 'call-${answer.name}';
+          final taskId = 'task-${answer.name}';
+          final runId = 'run-${answer.name}';
+          final checkpoint = SuspendedCheckpoint(
+            checkpointId: 'cp-${answer.name}',
+            sessionId: sessionId,
+            requestId: requestId,
+            toolCallId: toolCallId,
+            toolName: answer.toolName,
+            status: 'awaiting_permission',
+            toolArguments: const {'command': 'true'},
+            permissionPayload: const {'command': 'true'},
+            createdAt: now,
+            updatedAt: now,
+          );
+          sessionDb.saveSuspendedCheckpoint(checkpoint);
+          repo.backgroundTasks.insertTask(
+            BackgroundToolTaskRecord(
+              taskId: taskId,
+              sessionId: sessionId,
+              toolCallId: toolCallId,
+              toolName: answer.toolName,
+              runId: runId,
+              generation: 1,
+              status: BackgroundToolTaskStatus.awaitingUser,
+              movedAt: now,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          when(
+            mockSessionManager.getSuspendedCheckpointByRequestId(requestId),
+          ).thenAnswer(
+            (_) => sessionDb.getSuspendedCheckpointByRequestId(requestId),
+          );
+          when(
+            mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId),
+          ).thenAnswer((_) {
+            sessionDb.deleteSuspendedCheckpointByRequestId(requestId);
+          });
+          when(
+            mockAgentRunner.beginAuthoritativeRun(runId, generation: 1),
+          ).thenReturn(null);
+          when(mockAgentRunner.endAuthoritativeRun(runId)).thenReturn(null);
+          when(
+            mockAgentRunner.resumeAfterToolCall(
+              toolCallId: toolCallId,
+              toolName: answer.toolName,
+              arguments: anyNamed('arguments'),
+              runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+              forcedOutput: anyNamed('forcedOutput'),
+              forcedIsError: anyNamed('forcedIsError'),
+              forcedErrorCode: anyNamed('forcedErrorCode'),
+              onToolEvent: anyNamed('onToolEvent'),
+              onThoughtDelta: anyNamed('onThoughtDelta'),
+              onReasoningDelta: anyNamed('onReasoningDelta'),
+            ),
+          ).thenAnswer((invocation) async* {
+            final onToolEvent =
+                invocation.namedArguments[#onToolEvent] as ToolEventCallback?;
+            if (answer.reason != null) {
+              bgRegistry
+                  .taskForToolCall(sessionId, toolCallId)!
+                  .cancellationScope
+                  .invalidate(reason: answer.reason!);
+            }
+            await onToolEvent?.call(
+              toolName: answer.toolName,
+              output: 'real result of ${answer.name}',
+              isError: answer.isError,
+              isStart: false,
+              toolRunId: toolCallId,
+              errorCode: answer.errorCode,
+            );
+            yield 'turn after ${answer.name}';
+          });
+
+          final responses = <GatewayResponse>[];
+          final resumed = await service.resumeBackgroundDecision(
+            requestId: requestId,
+            decision: answer.decision,
+            emitResponse: (response) async => responses.add(response),
+          );
+
+          expect(resumed, isTrue, reason: answer.name);
+          final toolResult = responses
+              .where((response) => response.isToolResult)
+              .single;
+          final background =
+              toolResult.message.metadata?['background'] as Map?;
+          expect(background?['task_id'], taskId, reason: answer.name);
+          expect(background?['state'], answer.expected, reason: answer.name);
+        }
       },
     );
   });

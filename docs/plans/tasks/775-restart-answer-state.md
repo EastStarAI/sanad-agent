@@ -1,8 +1,8 @@
 ---
 title: "775: A card answered after a restart ends its task row"
 status: "in-progress"
-current_gate: "G0"
-remaining_estimate: "100%"
+current_gate: "G3"
+remaining_estimate: "35%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 base_branch: "fix/771-background-card-answer"
@@ -78,22 +78,24 @@ Found by the review of card 424 (card 425).
   ordered gates.
 
 ### G1 - Red test
-- [ ] A focused test proves that a background-owned resume of a question,
+- [x] A focused test proves that a background-owned resume of a question,
   secret skip, allow and deny emits its real tool result with a terminal
   `background` block naming the task id, and that an allowed call cancelled for
   its deadline reports `timedOut`.
-- [ ] The test is red before the fix for the right reason (no block), and the
-  ordinary resume without a background record still emits none.
+- [x] The test is red before the fix for the right reason (no block), and the
+  ordinary resume without a background record still emits none. Red run
+  `suspended_resume_restart_test.dart` failed at `task-question` with
+  `background` null (5927ms); green after the fix (9 passed, 2232ms).
 
 ### G2 - Implementation
-- [ ] `SuspendedResumeService` attaches the terminal block to the resumed
+- [x] `SuspendedResumeService` attaches the terminal block to the resumed
   call's result event only (matching tool call id, not a later call, not the
   start event), from the claimed task when one exists and from the durable
   record otherwise.
-- [ ] State is derived from the real outcome: timeout reason or timed-out
+- [x] State is derived from the real outcome: timeout reason or timed-out
   error is `timedOut`, another cancellation reason is `cancelled`, an error is
   `error`, otherwise `done`.
-- [ ] No delivery, no history append, no wake, no model message is added by
+- [x] No delivery, no history append, no wake, no model message is added by
   this block.
 
 ### G3 - Documentation and archive

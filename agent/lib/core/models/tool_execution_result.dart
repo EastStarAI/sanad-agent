@@ -16,7 +16,10 @@ enum ToolResultErrorCode {
   timedOut,
   processingFailed,
   executionFailed,
-  batchImageBudgetExceeded,
+  batchImageBudgetExceeded;
+
+  /// The stable wire value of this code, for a caller that carries only it.
+  String get wireValue => _errorCodeWireValues[this]!;
 }
 
 /// One ordered content block in a [ToolExecutionResult].

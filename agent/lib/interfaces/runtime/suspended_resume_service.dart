@@ -11,12 +11,14 @@ import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'local_workspace_runtime_service.dart';
 import 'session_run_orchestrator.dart';
 import 'session_turn_executor.dart';
@@ -374,7 +376,18 @@ class SuspendedResumeService {
                       'terminal_at': ?terminalAt?.toIso8601String(),
                       'runtime_ms': ?runtimeMs,
                       if (!isStart) 'error_code': ?errorCode,
-                      if (!isStart) 'background': ?background,
+                      if (!isStart)
+                        'background': ?(background ??
+                            _terminalBackgroundBlock(
+                              eventToolCallId:
+                                  toolRunId ?? checkpoint.toolCallId,
+                              toolCallId: checkpoint.toolCallId,
+                              isStart: isStart,
+                              isError: isError,
+                              errorCode: errorCode,
+                              claimedTask: claimedBackgroundTask,
+                              backgroundTaskId: resumeOwner?.backgroundTaskId,
+                            )),
                     },
                   ),
                   isComplete: false,
@@ -516,6 +529,40 @@ class SuspendedResumeService {
         _onTerminalCommitted?.call(checkpoint.sessionId);
       }
     }
+  }
+
+  /// The terminal `background` block of a card answered after a restart.
+  ///
+  /// The resumed call's real result is already its one history row, so no
+  /// second entry is delivered and no second message reaches the model: the
+  /// block rides that same tool event and only ends the Client's task row.
+  /// Only the resumed call's result event carries it, never a start event and
+  /// never a later call of the continuation. The state is derived after the
+  /// call ends, never at the answer, so an allowed command reports the state
+  /// of its own end.
+  Map<String, dynamic>? _terminalBackgroundBlock({
+    required String eventToolCallId,
+    required String toolCallId,
+    required bool isStart,
+    required bool isError,
+    required String? errorCode,
+    required BackgroundToolTask? claimedTask,
+    required String? backgroundTaskId,
+  }) {
+    if (isStart || eventToolCallId != toolCallId) return null;
+    final taskId = claimedTask?.taskId ?? backgroundTaskId;
+    if (taskId == null) return null;
+    final reason = claimedTask?.cancellationScope.reason;
+    final status =
+        reason == RunCancellationReason.timeout ||
+            errorCode == ToolResultErrorCode.timedOut.wireValue
+        ? BackgroundToolTaskStatus.timedOut
+        : reason != null
+        ? BackgroundToolTaskStatus.cancelled
+        : isError
+        ? BackgroundToolTaskStatus.error
+        : BackgroundToolTaskStatus.done;
+    return {'state': status.storageName, 'task_id': taskId};
   }
 
   void _clearStaleRecoveryNotice(String sessionId) {
