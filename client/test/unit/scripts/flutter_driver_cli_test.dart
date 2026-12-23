@@ -3480,6 +3480,30 @@ void main() {
       },
     );
 
+    test('driver_main installs one binding and keeps frames while hidden', () {
+      final driverSource = File('lib/driver_main.dart').readAsStringSync();
+      expect(driverSource, contains('enableTextEntryEmulation: false'));
+      // flutter_driver creates the binding itself; a second one asserts and
+      // kills the driver before any extension is registered.
+      expect(driverSource, isNot(contains('WidgetsFlutterBinding')));
+      expect(
+        driverSource.indexOf('startDriverBinding();'),
+        lessThan(driverSource.indexOf('app.main()')),
+      );
+      expect(
+        driverSource.indexOf('DriverHiddenFrameKeeper(WidgetsBinding.instance)'),
+        greaterThan(driverSource.indexOf('enableFlutterDriverExtension(')),
+      );
+    });
+
+    test('driver_main suppresses the startup window activation', () {
+      final driverSource = File('lib/driver_main.dart').readAsStringSync();
+      expect(
+        driverSource,
+        contains('WindowManagerService.activateWindowAtStartup = false'),
+      );
+    });
+
     test('batch step accepts documented aliases', () {
       final step = BatchStep.fromJson(const {
         'action': 'scroll',
