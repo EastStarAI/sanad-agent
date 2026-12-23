@@ -298,6 +298,48 @@ void main() {
     );
   });
 
+  test('the stored deadline follows an approval pause and resume', () async {
+    var wallClock = DateTime.utc(2026, 12, 23, 12);
+    final registry = registryWith(
+      const Duration(milliseconds: 20),
+      clock: () => wallClock,
+    );
+    final gate = Completer<ToolExecutionResult>();
+
+    final outcome = await registry.runOrMove(
+      sessionId: sessionId,
+      toolCall: call('call-stored-deadline'),
+      runScope: runScope(),
+      options: const BackgroundCallArguments(
+        timeout: Duration(milliseconds: 500),
+      ),
+      run: (scope, _) => waitsForCleanup(scope, gate),
+      onForegroundProgress: (_) {},
+    );
+    final task = outcome.moved!;
+    addTearDown(() => registry.cancel(task.taskId));
+    final initial = records.findTask(task.taskId)!.deadlineAt!;
+    expect(initial, wallClock.add(const Duration(milliseconds: 500)));
+
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    registry.pauseDeadlineForApproval(sessionId, 'call-stored-deadline');
+    final paused = records.findTask(task.taskId)!.deadlineAt!;
+    expect(
+      paused.isBefore(initial),
+      isTrue,
+      reason: 'the stored deadline is rewritten from the remaining budget',
+    );
+
+    wallClock = wallClock.add(const Duration(hours: 1));
+    registry.resumeDeadlineAfterApproval(sessionId, 'call-stored-deadline');
+    final resumed = records.findTask(task.taskId)!.deadlineAt!;
+    expect(
+      resumed.isAfter(initial.add(const Duration(minutes: 30))),
+      isTrue,
+      reason: 'a restart reconciles from the resumed deadline, not the old one',
+    );
+  });
+
   test('a background:true call on a closed run scope releases its task',
       () async {
     final registry = registryWith(const Duration(minutes: 10));
@@ -386,9 +428,11 @@ void main() {
     await execution.timeout(const Duration(seconds: 5));
     expect(task.cancellationScope.reason, RunCancellationReason.timeout);
     expect(
-      task.deadlineAt,
-      task.startedAt.add(const Duration(milliseconds: 300)),
-      reason: 'deadline_at stays the recorded information',
+      task.deadlineAt!.isBefore(
+        task.startedAt.add(const Duration(milliseconds: 300)),
+      ),
+      isFalse,
+      reason: 'a forward clock step never shortens the recorded deadline',
     );
   });
 

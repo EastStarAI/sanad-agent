@@ -252,6 +252,7 @@ class ToolBackgroundRegistry {
     task.activeTime.stop();
     task.deadlineTimer?.cancel();
     task.deadlineTimer = null;
+    _refreshDeadline(task);
     markAwaitingUser(task.taskId);
   }
 
@@ -271,7 +272,26 @@ class ToolBackgroundRegistry {
     if (task.status.isTerminal) return;
     task.activeTime.start();
     _resumeAfterApproval(task);
+    _refreshDeadline(task);
     _armDeadline(task);
+  }
+
+  /// Rewrites the recorded deadline from the monotonic budget: the time left
+  /// is the budget minus the running time, so a pause or a resume is reflected
+  /// in the durable row a restart reconciles from.
+  void _refreshDeadline(BackgroundToolTask task) {
+    final budget = task.budget;
+    if (budget == null) return;
+    final remaining = budget - task.activeTime.elapsed;
+    task.deadlineAt = _clock().add(
+      remaining.isNegative ? Duration.zero : remaining,
+    );
+    if (!task.isMoved) return;
+    _repository.transition(
+      taskId: task.taskId,
+      to: task.status,
+      deadlineAt: task.deadlineAt,
+    );
   }
 
   /// Ends one approval wait on the task itself: back to running, holding the

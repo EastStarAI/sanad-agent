@@ -264,6 +264,7 @@ class BackgroundToolTaskRepository {
     required BackgroundToolTaskStatus to,
     Map<String, dynamic>? processFingerprint,
     String? resultMessageId,
+    DateTime? deadlineAt,
     DateTime? at,
   }) => _state.transaction((tx) {
     final current = findTask(taskId, transaction: tx);
@@ -281,6 +282,7 @@ class BackgroundToolTaskRepository {
         status = ?,
         process_fingerprint = COALESCE(?, process_fingerprint),
         result_message_id = COALESCE(?, result_message_id),
+        deadline_at = COALESCE(?, deadline_at),
         updated_at = ?
       WHERE task_id = ?
       ''',
@@ -288,6 +290,7 @@ class BackgroundToolTaskRepository {
         to.storageName,
         processFingerprint == null ? null : jsonEncode(processFingerprint),
         resultMessageId,
+        deadlineAt?.toUtc().toIso8601String(),
         updatedAt.toIso8601String(),
         taskId,
       ],
@@ -296,6 +299,7 @@ class BackgroundToolTaskRepository {
       status: to,
       processFingerprint: processFingerprint,
       resultMessageId: resultMessageId,
+      deadlineAt: deadlineAt,
       updatedAt: updatedAt,
     );
   });
