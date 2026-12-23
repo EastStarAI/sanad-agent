@@ -36,7 +36,7 @@ Sort every finding into one of two classes and give the verdict from the first c
 - **Blocks the merge:** data loss, a security hole or exposed secret, an application that crashes or stops, or an acceptance criterion of the card that does not work.
 - **After the merge:** everything else, however useful. The Coordinator turns each one into a card; it never holds the merge. When unsure, name the concrete user-visible harm; without one, the finding belongs here.
 
-A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A second review round checks only whether the blocking findings are fixed and what those fixes changed.
+A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A later review round checks only whether the previous round's blocking findings are fixed and what those fixes changed.
 
 Each finding includes a precise path/location, impact, evidence, and actionable correction. If no finding remains, state the residual risks and exact verification reviewed. Do not claim approval for a security-sensitive change solely because this skill produced no findings.
 
@@ -44,7 +44,7 @@ The findings go to one destination: the review report file `<out-dir>/review.md`
 
 ## Repair Authority (Delegated Workflow)
 
-Inside the delegated workflow, the reviewer may repair a finding itself only when the fix weighs 1 or 2 on the D44 scale (the Fibonacci scale 1, 2, 3, 5, 8, 13 of effort, complexity, uncertainty and risk; 1–2 means a small, clear, low-risk fix), needs no design or owner decision, and comes with a failing-then-passing test where code changes (D56); it commits, pushes, and updates the Draft PR so CI re-validates. Anything larger returns to the writer. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Report larger findings to the writer (or to the coordinator for dispatch); the critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
+Inside the delegated workflow, weigh all blocking findings together on the D44 scale (the Fibonacci scale 1, 2, 3, 5, 8, 13 of effort, complexity, uncertainty and risk; 1–2 means a small, clear, low-risk fix). When they weigh 1 or 2, need no design or owner decision, and you can test them, you MUST repair them yourself in the same round with a `review:` commit and a failing-then-passing test where code changes (D56), then approve. Otherwise you reject, and your report carries one fixed line, `Weight left: <n>`, the weight of all blocking repairs together as you judge it. Anything larger returns to the writer. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing; commit, push, and update the Draft PR so CI re-validates. Report larger findings to the writer (or to the coordinator for dispatch); the critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
 
 ## Maintainability Findings
 

@@ -29,15 +29,15 @@ One rule decides review rounds by the weight left: the reviewer repairs a weight
 - [x] Task file written with the rule, placement, and checks.
 
 ### G1 — Rule
-- [ ] Review skill states the MUST repair and the `Weight left` line.
-- [ ] Orchestrator §4 trigger and `references/review-acceptance-merge.md` detail replace the two-round cap.
-- [ ] Checklist reviewer row matches.
-- [ ] `sanad-orchestrator/SKILL.md` is at most 9000 characters.
+- [x] Review skill states the MUST repair and the `Weight left` line.
+- [x] Orchestrator §4 trigger and `references/review-acceptance-merge.md` detail replace the two-round cap.
+- [x] Checklist reviewer row matches.
+- [x] `sanad-orchestrator/SKILL.md` is at most 9000 characters.
 
 ### G2 — Bundle and tests
-- [ ] `fvm dart run tool/generate_bundled_skills.dart` regenerated.
-- [ ] `fvm dart run tool/generate_bundled_skills.dart --check` clean.
-- [ ] Skill tests pass with their durations recorded.
+- [x] `fvm dart run tool/generate_bundled_skills.dart` regenerated.
+- [x] `fvm dart run tool/generate_bundled_skills.dart --check` clean.
+- [x] Skill tests pass with their durations recorded.
 
 ### G3 — Landing checks and archive
 - [ ] `test/guards` of `agent/`.
