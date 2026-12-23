@@ -6,6 +6,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/canonical_to_agent.dart';
@@ -400,6 +401,36 @@ void main() {
       );
     },
   );
+
+  test('session deletion removes only that session checkpoint', () async {
+    final sessions = SessionDB.fromState(state);
+    final now = DateTime.parse('2026-08-30T00:00:00Z');
+    for (final owner in ['session-a', 'session-b']) {
+      sessions.saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'checkpoint-$owner',
+          sessionId: owner,
+          requestId: 'request-$owner',
+          toolCallId: 'call-$owner',
+          toolName: 'shell_execute',
+          status: 'decision_ready',
+          toolArguments: const {},
+          permissionPayload: const {},
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+
+    await store.deleteSession('session-a');
+
+    expect(
+      sessions
+          .listSuspendedCheckpoints()
+          .map((checkpoint) => checkpoint.sessionId),
+      ['session-b'],
+    );
+  });
 
   test(
     'message persistence and attachment claim are atomic and retry-safe',

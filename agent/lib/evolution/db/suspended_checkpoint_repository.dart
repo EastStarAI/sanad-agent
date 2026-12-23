@@ -175,6 +175,17 @@ class SuspendedCheckpointRepository {
     );
   }
 
+  /// Deletes every checkpoint of [sessionId], whatever owns it.
+  ///
+  /// Session deletion also removes the session's background tasks (foreign
+  /// key), so no checkpoint may outlive the session that answers it.
+  static void deleteAllForSession(Database db, String sessionId) {
+    db.execute(
+      'DELETE FROM suspended_checkpoints WHERE session_id = ?',
+      [sessionId],
+    );
+  }
+
   /// Deletes the checkpoints of [sessionId] that no live background task owns.
   ///
   /// An explicit Stop terminalizes the session's interactive waits, so a

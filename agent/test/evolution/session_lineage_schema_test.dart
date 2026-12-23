@@ -6,6 +6,7 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -217,11 +218,67 @@ void main() {
         SELECT RAISE(ABORT, 'parent deletion rejected');
       END;
     ''');
+    final now = DateTime.parse('2026-08-30T00:00:00Z');
+    db.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-parent',
+        sessionId: 'parent',
+        requestId: 'request-parent',
+        toolCallId: 'call-parent',
+        toolName: 'shell_execute',
+        status: 'decision_ready',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
 
     expect(() => db.deleteSession('parent'), throwsA(isA<SqliteException>()));
 
     expect(db.getSession('parent'), isNotNull);
     expect(db.getSession('child')!.parentSessionId, 'parent');
+    expect(
+      db.listSuspendedCheckpoints().map((checkpoint) => checkpoint.requestId),
+      ['request-parent'],
+      reason: 'the failed delete rolled its checkpoint removal back',
+    );
+  });
+
+  test('session deletion removes its checkpoints and keeps a sibling', () {
+    final state = AgentStateDatabase();
+    addTearDown(state.dispose);
+    final db = SessionDB.fromState(state);
+    db.saveSession(session(id: 'parent', title: 'Refactor auth'));
+    db.saveSession(session(id: 'sibling', title: 'Other'));
+
+    void saveCheckpoint(String owner, String request) {
+      final now = DateTime.parse('2026-08-30T00:00:00Z');
+      db.saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'checkpoint-$request',
+          sessionId: owner,
+          requestId: request,
+          toolCallId: 'call-$request',
+          toolName: 'shell_execute',
+          status: 'decision_ready',
+          toolArguments: const {},
+          permissionPayload: const {},
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+
+    saveCheckpoint('parent', 'request-parent');
+    saveCheckpoint('sibling', 'request-sibling');
+
+    db.deleteSession('parent');
+
+    expect(
+      db.listSuspendedCheckpoints().map((checkpoint) => checkpoint.requestId),
+      ['request-sibling'],
+    );
   });
 
   test('deleting a child leaves the parent unchanged', () {
