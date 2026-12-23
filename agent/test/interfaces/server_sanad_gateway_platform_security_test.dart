@@ -25,6 +25,7 @@ import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_session_channel.dart';
 import 'package:sanad_auth_lock/sanad_auth_lock.dart';
 import 'package:socket_io_client/socket_io_client.dart' as socket_io;
@@ -238,6 +239,7 @@ class TrackingWorkspaceRuntimeService extends LocalWorkspaceRuntimeService {
     String? path,
     int maxEntries = 200,
     bool managedRemote = false,
+    String? remoteWorkspaceRoot,
   }) async {
     lastManagedRemote = managedRemote;
     calls.add(CanonicalEventTypes.browseWorkspaceTree);
@@ -793,6 +795,41 @@ void main() {
           expect(workspaceRuntime.lastManagedRemote, isTrue, reason: command);
         }
         expect(runtimeBridge.registeredSessionCount, 0);
+      },
+    );
+
+    test(
+      'reads a bound session workspace file for a cloud caller',
+      () async {
+        await File('${tempDir.path}/notes.txt').writeAsString('hello cloud');
+        getIt.registerSingleton<WorkspaceFileContentReader>(
+          WorkspaceFileContentReader(
+            resolveTrustedRoot: (id) async => tempDir.path,
+            sessionWorkspaceId: (id) => id == 'sess-123' ? 'ws-1' : null,
+            acceptedDeviceIds: () => {'test-device-id'},
+            protectedRoots: () => const [],
+          ),
+        );
+
+        await socket.trigger('execute_command', {
+          'command': CanonicalEventTypes.readWorkspaceFile,
+          'device_id': 'test-device-id',
+          'payload': {
+            'request_id': 'req-read-remote',
+            'session_id': 'sess-123',
+            'workspace_id': 'ws-1',
+            'path': 'notes.txt',
+          },
+        });
+
+        final emitted = socket.emittedEvents.singleWhere(
+          (entry) => entry['event'] == 'device_event',
+        );
+        final data = emitted['data'] as Map<String, dynamic>;
+        expect(data['event'], CanonicalEventTypes.workspaceFileContent);
+        final payload = data['payload'] as Map;
+        expect(payload['request_id'], 'req-read-remote');
+        expect(payload['content'], 'hello cloud');
       },
     );
 

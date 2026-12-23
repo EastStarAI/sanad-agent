@@ -62,6 +62,8 @@ export const ACTIONABLE_KINDS = new Set([
   // ended without a READY report, so the coordinator must cancel, change, or
   // start the waiter deliberately.
   'start_after_unmet',
+  // A machine-local card reminder reached its due time and was claimed once.
+  'reminder_due',
 ]);
 
 // States an orchestrator must react to: terminal outcomes plus every stop that
@@ -94,6 +96,7 @@ export const WATCH_STATUSES = new Set([
   'route_changed',
   'provider_wait',
   'start_after_unmet',
+  'reminder_due',
 ]);
 
 /**

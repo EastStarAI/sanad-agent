@@ -1031,20 +1031,30 @@ void main() {
       addTearDown(manager.dispose);
       final firstClient = _FakeClient('gmail');
       final secondClient = _FakeClient('gmail');
+      for (final client in [firstClient, secondClient]) {
+        client.onCallTool = (tool, args) async =>
+            const _FakeResult(content: [_FakeText('sent')]);
+      }
 
-      final first = manager.listToolSpecs();
-      final second = manager.listToolSpecs();
+      // A turn listing the connector races another caller executing its tool:
+      // two cold attempts for one configuration that share no listing.
+      final listing = manager.listToolSpecs();
+      final execution = manager.executeTool(
+        'mcp__gmail__send_email',
+        const {'to': 'person@example.com'},
+      );
       await manager.twoConnectsStarted;
       manager.pendingConnects[0].complete(firstClient);
       await Future<void>.delayed(Duration.zero);
       manager.pendingConnects[1].complete(secondClient);
 
-      final results = await Future.wait([first, second]);
-      for (final specs in results) {
-        expect(specs.map((spec) => spec.name), ['mcp__gmail__send_email']);
-      }
+      final specs = await listing;
+      await execution;
+      expect(specs.map((spec) => spec.name), ['mcp__gmail__send_email']);
       expect(
-        [firstClient, secondClient].where((client) => !client.disconnected),
+        [firstClient, secondClient]
+            .where((client) => !client.disconnected)
+            .toList(),
         hasLength(1),
       );
     });

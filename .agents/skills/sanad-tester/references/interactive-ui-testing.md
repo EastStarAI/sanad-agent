@@ -54,7 +54,7 @@ fvm dart --packages=client/.dart_tool/package_config.json scripts/flutter_driver
 - `enter-text` uses the Sanad text-entry extension and keeps the operating-system text channel active. Verify the same keyed field afterward; when physical typing behavior changed, include a human typing check before closing the live gate.
 - Do not hardcode machine-specific dynamic selector paths. Discover or inject them.
 - Do not cancel a driver action mid-flight. On a `Guarded function conflict`, use `sanad-dev restart client`, re-observe, and resume only from a safe phase.
-- On macOS, a fully covered Client window stops drawing (`app.lifecycle state=hidden` in the Client log). `sanad-dev ui` brings the selected Client window forward before UI-changing actions and prints a stderr warning if it cannot; when that happens, uncover the window before retrying.
+- On macOS, a covered Client window reports `app.lifecycle state=hidden`, but the driver build keeps drawing and answering while hidden, so `sanad-dev ui` never raises the window: it runs UI actions without taking the owner's focus. `--activate` is the explicit opt-in for the rare action that needs the window in front. Leave the owner's window where it is; do not uncover the Client just to drive it.
 - Prefer static scaffolds over Sliver descendants when a Sliver action can hang on macOS.
 - Legacy Flutter Driver actions on screens with ongoing animations or streams belong inside `driver.runUnsynchronized`; do not globally enable mocked text entry around the Sanad extension.
 

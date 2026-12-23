@@ -1,15 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/shared/widgets/code_content_view.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:path/path.dart' as p;
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/code_highlighting.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/diff/diff_block_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/diff/unified_diff_parser.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/workspace_path_utils.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/link_utils.dart';
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
@@ -18,10 +22,16 @@ class FileToolTile extends StatefulWidget {
   final CanonicalEvent event;
   final bool isFullyExpanded;
 
+  /// Opens the row's file in the right panel. The path is text from the
+  /// conversation, so it is only ever handed to the Agent through the viewer's
+  /// request; nothing here reads it locally.
+  final ValueChanged<String>? onOpenFile;
+
   const FileToolTile({
     super.key,
     required this.event,
     this.isFullyExpanded = true,
+    this.onOpenFile,
   });
 
   @override
@@ -121,20 +131,45 @@ class _FileToolTileState extends State<FileToolTile> {
   }
 
   String _toRelativePath(BuildContext context, String filePath) {
+    // The Agent resolved the file's workspace identity; prefer it over any
+    // text heuristic. An older Agent sends no field and keeps the fallback.
+    final fromAgent = event.tool?['workspace_relative_path']?.toString().trim();
+    if (fromAgent != null &&
+        fromAgent.isNotEmpty &&
+        !p.isAbsolute(fromAgent) &&
+        !p.split(fromAgent).contains('..')) {
+      return fromAgent;
+    }
     try {
       final messagesCubit = context.read<SessionMessagesCubit>();
-      final workspacePath = messagesCubit.state.selectedWorkspace?.path;
-      if (workspacePath != null && workspacePath.isNotEmpty) {
-        if (filePath.startsWith(workspacePath)) {
-          String relative = filePath.substring(workspacePath.length);
-          if (relative.startsWith('/') || relative.startsWith('\\')) {
-            relative = relative.substring(1);
-          }
-          return relative.isEmpty ? '.' : relative;
-        }
-      }
-    } catch (_) {}
-    return filePath;
+      return workspaceRelativePath(filePath, messagesCubit.state.selectedWorkspace?.path);
+    } catch (_) {
+      return filePath;
+    }
+  }
+
+  /// One labelled path row with the explicit open action beside it.
+  ///
+  /// The path shown is the same key the right panel uses for the file tab, so
+  /// the tree and this row open one tab, not two.
+  Widget _buildPathRow(BuildContext context, String label, String path, {Widget? trailing}) {
+    final relative = _toRelativePath(context, path);
+    final onOpenFile = widget.onOpenFile;
+    final canOpen = onOpenFile != null && relative.trim().isNotEmpty;
+    return Row(
+      children: [
+        Expanded(child: _buildInfoRow(context, label, relative)),
+        if (trailing != null) trailing,
+        if (canOpen)
+          IconButton(
+            key: const Key('file_tool_open_btn'),
+            tooltip: AppLocalizations.of(context)!.openFileInPanel,
+            onPressed: () => onOpenFile(relative),
+            icon: const Icon(Symbols.open_in_new, size: 18),
+            padding: EdgeInsets.zero,
+          ),
+      ],
+    );
   }
 
   Widget _buildRunningIndicator(BuildContext context) {
@@ -315,20 +350,16 @@ class _FileToolTileState extends State<FileToolTile> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (path.toString().isNotEmpty) ...[
-          Row(
-            children: [
-              Expanded(
-                child: _buildInfoRow(
-                  context,
-                  'Target Path',
-                  _toRelativePath(context, path.toString()),
-                ),
-              ),
-              if (isMarkdown) ...[
-                const SizedBox(width: 12),
-                _buildReadViewSwitch(context),
-              ],
-            ],
+          _buildPathRow(
+            context,
+            'Target Path',
+            path.toString(),
+            trailing: isMarkdown
+                ? Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 12),
+                    child: _buildReadViewSwitch(context),
+                  )
+                : null,
           ),
           const SizedBox(height: 8),
         ],
@@ -431,110 +462,19 @@ class _FileToolTileState extends State<FileToolTile> {
       color: Theme.of(context).colorScheme.onSurface,
       height: 1.5,
     );
-
-    if (!widget.isFullyExpanded) {
-      final lineCount = '\n'.allMatches(code).length + 1;
-      final lineNumbers = List.generate(lineCount, (i) => '${startLine + i}').join('\n');
-
-      final lineNumbersStyle = AppTypography.mono(
-        fontSize: 11,
-        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-        height: 1.5,
-      );
-
-      return SizedBox(
-        height: height,
-        width: double.infinity,
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: isDark
-                ? Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.1)
-                : Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
-            ),
-          ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.vertical,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  lineNumbers,
-                  style: lineNumbersStyle,
-                  textAlign: TextAlign.right,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SelectableText.rich(
-                      TextSpan(text: code, style: defaultStyle),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    final codeBlockSpan = _highlightCache.codeBlockSpan(
-      code,
-      filePath,
-      baseStyle: defaultStyle,
-      isDark: isDark,
-    );
-
-    final lineCount = '\n'.allMatches(code).length + 1;
-    final lineNumbers = List.generate(lineCount, (i) => '${startLine + i}').join('\n');
-
-    final lineNumbersStyle = AppTypography.mono(
-      fontSize: 11,
-      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
-      height: 1.5,
-    );
-
-    return SizedBox(
+    final span = widget.isFullyExpanded
+        ? _highlightCache.codeBlockSpan(
+            code,
+            filePath,
+            baseStyle: defaultStyle,
+            isDark: isDark,
+          )
+        : null;
+    return CodeContentView(
+      code: code,
+      highlightedSpan: span,
+      startLine: startLine,
       height: height,
-      width: double.infinity,
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: isDark
-              ? Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.1)
-              : Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
-          ),
-        ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.vertical,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                lineNumbers,
-                style: lineNumbersStyle,
-                textAlign: TextAlign.right,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SelectableText.rich(
-                    codeBlockSpan,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 
@@ -551,7 +491,7 @@ class _FileToolTileState extends State<FileToolTile> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (path.toString().isNotEmpty) ...[
-          _buildInfoRow(context, actionLabel, _toRelativePath(context, path.toString())),
+          _buildPathRow(context, actionLabel, path.toString()),
           const SizedBox(height: 8),
         ],
         if (patch != null && patch.trim().isNotEmpty) ...[
@@ -648,7 +588,7 @@ class _FileToolTileState extends State<FileToolTile> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (path.toString().isNotEmpty) ...[
-          _buildInfoRow(context, 'Edited File', _toRelativePath(context, path.toString())),
+          _buildPathRow(context, 'Edited File', path.toString()),
           const SizedBox(height: 8),
         ],
         if (rawEdits is List && rawEdits.isNotEmpty) ...[
@@ -873,6 +813,9 @@ class _FileToolTileState extends State<FileToolTile> {
           ),
         ],
       ),
+      // Paths, patterns and arguments are Agent-side text: they stay LTR even
+      // inside an RTL conversation, and the English label follows them.
+      textDirection: TextDirection.ltr,
     );
   }
 

@@ -27,6 +27,7 @@ import 'package:sanad_agent/engine/request_dump_retention.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/search/search_projection_backfill.dart';
+import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/core/termination_cleanup.dart';
 
@@ -177,6 +178,11 @@ Future<void> main(List<String> args) async {
   // idempotent import for a workspace registered later.
   await runWorkspaceSettingsMigrationSafely();
 
+  // Task 757 - the connector listing starts once the daemon is ready, so the
+  // first message after a restart finds it done or joins the request already
+  // running instead of paying the whole discovery in front of its echo.
+  unawaited(_startMcpDiscoveryWarmUpSafely());
+
   // Keep the process alive if needed, though CliPlatform has its own loop.
   // ProcessSignal.sigint.watch().listen((_) async {
   //   print('\nShutting down...');
@@ -296,6 +302,28 @@ Future<void> runWorkspaceSettingsMigrationSafely({Logger? logger}) async {
       error,
       stack,
     );
+  }
+}
+
+/// Starts the connector tool listing in the background once the daemon is
+/// ready.
+///
+/// The default scope and every registered workspace are warmed one after the
+/// other, so the first message finds an answer or joins a running request. It
+/// never delays startup, never opens a disabled connector, never starts a
+/// sign-in or shows a card, and a failure stays silent: the first turn lists
+/// whatever is still missing.
+Future<void> _startMcpDiscoveryWarmUpSafely() async {
+  try {
+    final workspacePaths = <String?>{
+      null,
+      for (final record in getIt<SessionManager>().db.getStoredWorkspaces())
+        record['path']?.toString(),
+    }..removeWhere((path) => path != null && path.trim().isEmpty);
+    await getIt<LocalWorkspaceRuntimeService>().mcpRuntimeManager
+        .warmUpToolSpecs(workspacePaths: workspacePaths);
+  } catch (_) {
+    // Opportunistic warm-up: never a startup failure and never user-visible.
   }
 }
 

@@ -5,6 +5,29 @@ import 'package:sanad_client/features/conversations/domain/models/llm_usage_snap
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 
 void main() {
+  test('maps workspace file identity on live and history tool rows', () {
+    final mapper = UnifiedDeviceMapper();
+    const row = {
+      'type': 'tool_use',
+      'tool': 'file_read',
+      'input': {'path': '/real/repo/lib/a.dart'},
+      'workspace_relative_path': 'lib/a.dart',
+    };
+    expect(
+      mapper.mapLiveEvent({'event': 'tool_use', 'payload': row})?.tool?['workspace_relative_path'],
+      'lib/a.dart',
+      reason: 'live tool_use',
+    );
+    expect(
+      mapper.mapHistory([row]).single.tool?['workspace_relative_path'],
+      'lib/a.dart',
+      reason: 'history tool_use',
+    );
+    final legacy = {...row}..remove('workspace_relative_path');
+    expect(mapper.mapLiveEvent(legacy)?.tool?.containsKey('workspace_relative_path'), isFalse);
+    expect(mapper.mapHistory([legacy]).single.tool?.containsKey('workspace_relative_path'), isFalse);
+  });
+
   test('maps latest context usage and cached input without cache write', () {
     final event = UnifiedDeviceMapper().mapLiveEvent({
       'event': 'tool_use',

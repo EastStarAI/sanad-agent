@@ -21,6 +21,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_search
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
@@ -459,6 +460,18 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
 
   @override
   Future<WorkspaceTreeSnapshot> browseWorkspaceTree({String? workspaceId, String? path}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) {
     throw UnimplementedError();
   }
 
