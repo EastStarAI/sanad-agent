@@ -586,19 +586,6 @@ class ToolExecutionCoordinator {
     final startedAtByTool = <String, DateTime>{
       for (final tc in toolCallsToRun) tc.id: DateTime.now().toUtc(),
     };
-    // The reserved background arguments are read once per call and never
-    // reach the tool or its start event, exactly as on the sequential path.
-    final prepared = <
-      String,
-      ({ToolCall call, BackgroundCallArguments options})
-    >{
-      for (final tc in toolCallsToRun)
-        tc.id: BackgroundCallArguments.split(
-          tc,
-          execution: registry.getSpec(tc.name)?.execution ?? const {},
-        ),
-    };
-
     if (onToolEvent != null) {
       await Future.wait(
         toolCallsToRun.map((toolCall) {
@@ -606,7 +593,9 @@ class ToolExecutionCoordinator {
             cancellationScope,
             emit: () => onToolEvent(
               toolName: toolCall.name,
-              input: _eventInputFor(prepared[toolCall.id]!.call),
+              input: _eventInputFor(
+                BackgroundCallArguments.withoutReserved(toolCall),
+              ),
               isError: false,
               isStart: true,
               toolRunId: toolCall.id,
@@ -701,68 +690,28 @@ class ToolExecutionCoordinator {
         );
         final startedAt =
             startedAtByTool[toolCall.id] ?? DateTime.now().toUtc();
-        final preparedCall = prepared[toolCall.id]!;
-        final resolution = registry.resolveCall(preparedCall.call);
-        if (resolution == null) {
-          // A call that resolves to nothing is either unknown or withheld by
-          // the workspace's tool group policy; the rejection names which.
-          await finishCall(
-            toolCall,
-            ToolRejection.forCall(registry, toolCall.name),
-            startedAt,
-          );
-          return;
-        }
-        ToolExecutionResult typedResult;
-        BackgroundToolTask? movedTask;
-        try {
-          // The same wrapper as the sequential path: one owner of the move,
-          // the deadline, the hold and the first entry.
-          final execution = await runOrMoveWhenPossible(
-            registry: resolution.tool.backgroundCapable
-                ? _backgroundRegistry
-                : null,
-            sessionId: sessionId,
-            toolCall: preparedCall.call,
-            runScope: cancellationScope,
-            options: preparedCall.options,
-            run: (scope, onProgress) => resolution.tool.executeResult(
-              resolution.arguments,
-              context: _toolContextFor(
-                toolCall,
-                callbacks: callbacks,
-                cancellationScope: scope,
-                onExecutionProgress: onProgress,
-              ),
-            ),
-            onForegroundProgress: (progress) => checkpointCoordinator
-                .saveExecutingToolProgress(toolCall.id, progress),
-          );
-          movedTask = execution.moved;
-          typedResult = ToolOutputGuard.guardTypedResult(
-            checkpointCoordinator.isolateLateResult(
-              toolCall.id,
-              execution.result,
-            ),
-          );
-        } catch (e) {
-          typedResult = ToolOutputGuard.guardTypedResult(
-            ToolExecutionResult.text(
-              'Error executing tool: $e',
-              isError: true,
-              errorCode: _errorCodeFor(e),
-            ),
-          );
-        }
+        // The same single-call executor as the sequential path owns the
+        // reserved arguments, the move, the deadline and the hold. Its own
+        // completion event is suppressed: finishCall publishes after the
+        // sibling checkpoint write.
+        final execution = await _executeSingleToolCall(
+          toolCall,
+          callbacks: callbacks,
+          cancellationScope: cancellationScope,
+          emitStartEvent: false,
+          appendToHistory: false,
+          startedAtOverride: startedAt,
+          allowBackgroundMove: true,
+        );
         if (!_canPublishToolEvents(cancellationScope)) {
           toolTiming?[toolCall.id] = _toolTimingFor(startedAt);
           return;
         }
         await finishCall(
           toolCall,
-          typedResult,
+          execution.result,
           startedAt,
-          movedTask: movedTask,
+          movedTask: execution.moved,
         );
       }),
     );
@@ -799,7 +748,8 @@ class ToolExecutionCoordinator {
     return execution.result.displayText;
   }
 
-  Future<({ToolExecutionResult result})> _executeSingleToolCall(
+  Future<({ToolExecutionResult result, BackgroundToolTask? moved})>
+  _executeSingleToolCall(
     ToolCall toolCall, {
     required ToolExecutionCallbacks callbacks,
     RunCancellationScope? cancellationScope,
@@ -843,6 +793,7 @@ class ToolExecutionCoordinator {
           isError: true,
           errorCode: ToolResultErrorCode.executionFailed,
         ),
+        moved: null,
       );
     }
 
@@ -901,7 +852,7 @@ class ToolExecutionCoordinator {
     final terminalAt = DateTime.now().toUtc();
     final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
     if (!_canPublishToolEvents(cancellationScope)) {
-      return (result: typedResult);
+      return (result: typedResult, moved: null);
     }
 
     final isDeferredResult =
@@ -962,7 +913,7 @@ class ToolExecutionCoordinator {
         runtimeMs: runtimeMs,
       );
     }
-    return (result: typedResult);
+    return (result: typedResult, moved: movedTask);
   }
 
   static Future<void> _appendToolMessage(
