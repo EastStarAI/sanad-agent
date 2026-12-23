@@ -88,7 +88,13 @@ when a non-terminal `background_tool_tasks` record owns the checkpoint's call
 `SuspendedResumeService.resumeBackgroundDecision`; every foreground card keeps
 the work-item route. The claim is atomic, so two devices answering produce one
 resume and the other gets `already_resolved`. The resumed call executes the
-tool once, appends its real tool row, and continues the turn; after that the
+tool once, appends its real tool row, and continues the turn; that same result
+event carries the task's terminal `background` block (state and task id) for
+every answer kind - question answer, secret skip, allow and deny - so the
+Client ends the row from the event that carries the result. No second history
+entry and no second model message is produced, and an allowed command reports
+the state of its own end (`done`, `error`, `timedOut` or `cancelled`), never a
+terminal state written at the answer. After that the
 record is superseded by `BackgroundCardAnswerCoordinator`, which is the same
 settlement startup reconciliation applies to a record whose outcome is already
 in history (marking it terminal instead would give it a synthetic second entry

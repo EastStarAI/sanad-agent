@@ -1,8 +1,8 @@
 ---
 title: "775: A card answered after a restart ends its task row"
-status: "in-progress"
-current_gate: "G3"
-remaining_estimate: "35%"
+status: "completed"
+current_gate: "G4"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 base_branch: "fix/771-background-card-answer"
@@ -99,35 +99,37 @@ Found by the review of card 424 (card 425).
   this block.
 
 ### G3 - Documentation and archive
-- [ ] `docs/technical/background_tools_runtime.md` states the terminal block
+- [x] `docs/technical/background_tools_runtime.md` states the terminal block
   on the real result.
-- [ ] This file is archived under `docs/plans/tasks/done/` with its
+- [x] This file is archived under `docs/plans/tasks/done/` with its
   `docs/llms.txt` line.
 
 ### G4 - Verification
-- [ ] Agent analyzer, `agent/test/guards`, and the focused test files with
-  durations.
-- [ ] `ruby scripts/ci/check_plan_numbers.rb` and
-  `ruby scripts/ci/check_done_gates.rb main`.
-- [ ] Report names what only a live run can prove.
+- [x] Agent analyzer clean; `agent/test/guards` 43 passed (12507ms);
+  `suspended_resume_restart_test.dart` 9 passed (2232ms); the related resume
+  files 15 passed (5650ms); `tool_execution_result_test.dart` 7 passed
+  (1370ms).
+- [x] `ruby scripts/ci/check_plan_numbers.rb` and
+  `ruby scripts/ci/check_done_gates.rb main` exit 0.
+- [x] Report names what only a live run can prove.
 
 ## Acceptance Criteria
 
-- [ ] Given a moved card answered after a restart, when the user answers with a
+- [x] Given a moved card answered after a restart, when the user answers with a
   question answer, a secret skip, an allow or a deny, then the real tool result
   event carries a terminal `background` block with the task id and no second
   history entry or model message is produced.
-- [ ] Given an allowed command that only starts running now, then its reported
+- [x] Given an allowed command that only starts running now, then its reported
   state is the state of its end (done, error, timedOut or cancelled), never a
   terminal state written at the answer.
-- [ ] Given an ordinary card without a background record, then its resume event
+- [x] Given an ordinary card without a background record, then its resume event
   carries no added `background` block.
 
 ## Definition of Done
 
-- [ ] Analyzer, guards and focused tests pass with durations.
-- [ ] Owning documentation is updated and the task file is archived.
-- [ ] Local commits only; no push, no PR.
+- [x] Analyzer, guards and focused tests pass with durations.
+- [x] Owning documentation is updated and the task file is archived.
+- [x] Local commits only; no push, no PR.
 
 ## Timing
 
