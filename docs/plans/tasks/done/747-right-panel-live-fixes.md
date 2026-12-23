@@ -1,8 +1,8 @@
 ---
 title: "747: right panel live fixes"
-status: "in_progress"
-current_gate: "G2"
-remaining_estimate: "G2, G3, landing"
+status: "done"
+current_gate: "complete"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 base_branch: "plan/308-right-panel"
@@ -64,10 +64,10 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 
 ### G4 - Verification and archive
 
-- [ ] Analyzer for both packages, affected test files in one command, landing guards.
-- [ ] Owning docs updated.
-- [ ] Move this task to `docs/plans/tasks/done/` and record it in `docs/llms.txt`.
-- [ ] **Commit:** `docs(747): archive the task`.
+- [x] Analyzer for both packages, affected test files in one command, landing guards.
+- [x] Owning docs updated.
+- [x] Move this task to `docs/plans/tasks/done/` and record it in `docs/llms.txt`.
+- [x] **Commit:** `docs(747): archive the task`.
 
 ## Acceptance criteria
 
@@ -78,10 +78,10 @@ and exposes its values, and the home screen keeps one stable open-file callback.
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` are clean.
-- [ ] Affected test files pass in one run per package.
-- [ ] `test/guards` of every changed package and the plan-number and done-gate checks pass.
-- [ ] Owning documentation is updated and this task file is archived.
+- [x] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` are clean.
+- [x] Affected test files pass in one run per package.
+- [x] `test/guards` of every changed package and the plan-number and done-gate checks pass.
+- [x] Owning documentation is updated and this task file is archived.
 
 ## Timing
 
