@@ -75,6 +75,8 @@ One command in `agent/tool/` rehearses every agent-state database upgrade on a p
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---:|---:|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 33.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-782-database-upgrade-rehearsal-r1b] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 16.6 | 0.3 | unclassified | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 90m vs 73.4m wall; lines 700 vs 1232; weight 3 vs -; review rounds 1
