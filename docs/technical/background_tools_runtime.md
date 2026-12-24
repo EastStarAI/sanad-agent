@@ -228,6 +228,22 @@ change signal: the background-relevant events compared by identity plus the
 awaiting calls of the pending cards, so a streamed text delta re-projects
 nothing while both live transitions update the row immediately.
 
+A moved call's timeline row presents its state from that same structured
+`background` block, never from the first entry's model-directed text. An
+awaiting question renders its question with the localized waiting line; an
+awaiting secret or permission row renders its localized waiting line in place
+of the tool body; and a cancelled, timed out or interrupted task renders its
+localized outcome. A parsed answer always wins over the state, so the row shows
+the real answer live and after a reload, and an older row without the block
+keeps the neutral fallback instead of a new guess.
+
+The pending cards share the composer's material through `ComposerSurface`,
+which owns the fill opacity, outline alpha, radius and blur radius once. Cards
+inside the scrolling timeline take the same translucent fill without the
+backdrop filter: a filtered layer there captures its backdrop on every frame it
+repaints. A revealed card blends its highlight over that fill and keeps the
+primary outline.
+
 A tool row's x cancels only live work: it renders while the call runs or its
 background task still waits (running or awaiting the user), and never on a
 settled task even when the Background tasks entry icon remains. On narrow rows
