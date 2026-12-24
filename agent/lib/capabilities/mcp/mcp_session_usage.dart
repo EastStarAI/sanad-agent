@@ -7,11 +7,10 @@ import 'sanad_settings_store.dart';
 
 /// Owns the session consequence of a connector mutation.
 ///
-/// The connection pool is keyed by connector name and shared by every
-/// workspace, so one workspace's change may not cut a session another
-/// workspace still resolves. Whether a session is still used is answered from
-/// the effective connector configurations themselves; no separate usage
-/// counter is kept.
+/// The connection pool is keyed by connector name and shared by every scope,
+/// so one scope's change may not cut a session another scope still resolves.
+/// Whether a session is still used is answered from the effective connector
+/// configurations themselves; no separate usage counter is kept.
 class McpSessionUsage {
   McpSessionUsage({
     required McpRuntimeManager runtimeManager,
@@ -29,7 +28,7 @@ class McpSessionUsage {
   /// The session consequence of storing [after] over [before].
   ///
   /// A changed configuration fences a running listing; a connector that is off
-  /// afterwards releases its session when no workspace resolves it any more.
+  /// afterwards releases its session when nobody resolves it any more.
   Future<void> apply({
     required McpServerConfig? before,
     required McpServerConfig after,
@@ -40,38 +39,42 @@ class McpSessionUsage {
     if (!after.enabled) await releaseIfUnused(after.name);
   }
 
-  /// Closes [serverName]'s session unless a registered workspace resolves it.
+  /// Closes [serverName]'s session unless another scope still resolves it.
   Future<void> releaseIfUnused(String serverName) async {
-    if (await _enabledInAnyWorkspace(serverName)) return;
+    if (await _enabledInAnyScope(serverName)) return;
     await _runtimeManager.forgetServer(serverName);
   }
 
-  /// Whether any registered workspace resolves [serverName] enabled.
+  /// Whether any scope that can use [serverName] resolves it enabled.
   ///
-  /// An unreadable document answers `true`: a workspace that may still use the
+  /// A conversation without a workspace resolves the device-level connector
+  /// document, so that scope is one user beside every registered workspace.
+  ///
+  /// An unreadable document answers `true`: a scope that may still use the
   /// session is never cut.
-  Future<bool> _enabledInAnyWorkspace(String serverName) async {
+  Future<bool> _enabledInAnyScope(String serverName) async {
     final key = serverName.trim().toLowerCase();
+    bool resolves(McpServerConfig server) =>
+        server.name.trim().toLowerCase() == key && server.enabled;
     try {
       final settingsStore = SanadSettingsStore(
         homeDirectoryPath: _getSanadHome(),
       );
+      if ((await settingsStore.readEffectiveMcpServers()).any(resolves)) {
+        return true;
+      }
       for (final record in await _readStoredWorkspaces()) {
         final path = record['path']?.toString().trim() ?? '';
         if (path.isEmpty) continue;
         final servers = await settingsStore.readEffectiveMcpServers(
           workspacePath: path,
         );
-        for (final server in servers) {
-          if (server.name.trim().toLowerCase() == key && server.enabled) {
-            return true;
-          }
-        }
+        if (servers.any(resolves)) return true;
       }
       return false;
     } catch (error) {
       _logger.warning(
-        'Kept the MCP session: workspace connector documents could not be '
+        'Kept the MCP session: connector documents could not be '
         'read (${error.runtimeType}).',
       );
       return true;
