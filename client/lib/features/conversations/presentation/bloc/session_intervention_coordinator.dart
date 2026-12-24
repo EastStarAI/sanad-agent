@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -315,16 +316,25 @@ class SessionInterventionCoordinator {
   }
 
   /// Cancels exactly one live tool call, foreground or background.
-  Future<void> cancelToolCall({required String toolCallId}) async {
+  ///
+  /// Returns whether the cancel request left the Client; the row is never
+  /// removed here, so a failed send keeps it and the caller says so.
+  Future<bool> cancelToolCall({required String toolCallId}) async {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
-    if (agent == null || sessionId == null || toolCallId.isEmpty) return;
-    if (getSupportsBackgroundTools?.call() != true) return;
-    await conversationRepository.cancelToolCall(
-      agent,
-      sessionId: sessionId,
-      toolCallId: toolCallId,
-    );
+    if (agent == null || sessionId == null || toolCallId.isEmpty) return false;
+    if (getSupportsBackgroundTools?.call() != true) return false;
+    try {
+      final requestId = await conversationRepository.cancelToolCall(
+        agent,
+        sessionId: sessionId,
+        toolCallId: toolCallId,
+      );
+      return requestId != null;
+    } catch (e) {
+      emit(getState().copyWith(error: e.toString()));
+      return false;
+    }
   }
 
   Future<void> stop() async {
@@ -678,29 +688,21 @@ class SessionInterventionCoordinator {
     );
   }
 
-  Future<void> respondToSuspendedRequest(
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) async {
+  /// Sends one answer and reports whether it left the Client.
+  ///
+  /// The pending request is removed only after the command was sent: an
+  /// unreachable Agent keeps the card and surfaces the error.
+  Future<bool> respondToSuspendedRequest(
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) async {
     final agent = getCurrentAgent();
-    if (agent == null) return;
+    if (agent == null) return false;
     try {
       await conversationRepository.respondToSuspendedRequest(
         agent,
         request,
-        allow: allow,
-        scope: scope,
-        comment: comment,
-        answer: answer,
-        secretValues: secretValues,
-        elicitationAction: elicitationAction,
-        elicitationContent: elicitationContent,
+        response,
       );
       final remaining = getState().effectivePendingSuspendedRequests
           .where((item) => item.requestId != request.requestId)
@@ -712,8 +714,10 @@ class SessionInterventionCoordinator {
           clearPendingSuspendedRequest: remaining.isEmpty,
         ),
       );
+      return true;
     } catch (e) {
       emit(getState().copyWith(error: e.toString()));
+      return false;
     }
   }
 

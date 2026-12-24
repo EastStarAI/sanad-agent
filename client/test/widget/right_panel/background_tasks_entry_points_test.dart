@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/event_t
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_menu_entry.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/background_tasks_status_indicator.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -170,6 +171,56 @@ void main() {
       );
       expect(icon.size, ConversationActionStyle.iconSize);
     }
+  });
+
+  testWidgets('the status indicator names only the non-zero counts and opens on tap', (tester) async {
+    var opened = 0;
+    Widget host({required int running, required int waiting}) => MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: BackgroundTasksStatusIndicator(
+          runningCount: running,
+          waitingCount: waiting,
+          onTap: () => opened++,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(host(running: 2, waiting: 3));
+    expect(find.text('2 running in the background, 3 waiting for you'), findsOneWidget);
+
+    await tester.pumpWidget(host(running: 0, waiting: 3));
+    expect(find.text('3 waiting for you'), findsOneWidget);
+
+    await tester.pumpWidget(host(running: 1, waiting: 0));
+    expect(find.text('1 running in the background'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('background_tasks_status_indicator')));
+    expect(opened, 1);
+  });
+
+  testWidgets('the status indicator is Arabic and RTL', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: BackgroundTasksStatusIndicator(
+            runningCount: 2,
+            waitingCount: 3,
+            onTap: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('2 يعمل في الخلفية، 3 ينتظرك'), findsOneWidget);
+    expect(
+      Directionality.of(tester.element(find.byKey(const Key('background_tasks_status_indicator')))),
+      TextDirection.rtl,
+    );
   });
 
   for (final (label, includeSession, includeCapabilities, expectedType) in const [

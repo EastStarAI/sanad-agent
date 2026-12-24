@@ -627,7 +627,7 @@ void main() {
                 },
               ),
           ]),
-          onCancelTask: (_) {},
+          onCancelTask: (_) async => true,
         ),
         label: (context, tab) => 'Background tasks',
       );

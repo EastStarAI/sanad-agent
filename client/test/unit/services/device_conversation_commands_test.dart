@@ -11,6 +11,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
@@ -219,19 +220,20 @@ void main() {
 
   test('tool controls send nothing while disconnected or unnamed', () async {
     socket.setConnected(false);
-    expect(
-      await commands.requestToolBackground(
+    // An unreachable Agent is reported, never mistaken for a sent request.
+    await expectLater(
+      commands.requestToolBackground(
         sessionId: 'session-1',
         toolCallId: 'call-1',
       ),
-      isNull,
+      throwsStateError,
     );
-    expect(
-      await commands.cancelToolCall(
+    await expectLater(
+      commands.cancelToolCall(
         sessionId: 'session-1',
         toolCallId: 'call-1',
       ),
-      isNull,
+      throwsStateError,
     );
     socket.setConnected(true);
     expect(
@@ -2903,9 +2905,11 @@ void main() {
 
     await commands.respondToSuspendedRequest(
       store.currentPendingSuspendedRequest!,
-      allow: false,
-      scope: 'workspace',
-      comment: 'Use ls instead',
+      const SuspendedRequestResponse(
+        allow: false,
+        scope: 'workspace',
+        comment: 'Use ls instead',
+      ),
     );
 
     final emitted = socket.capturedCommands.last;
@@ -2919,6 +2923,134 @@ void main() {
       'comment': 'Use ls instead',
     });
     expect(store.currentPendingSuspendedRequest, isNotNull);
+  });
+
+  test('a skipped request sends allowed false with decision skip', () async {
+    store.activateSession('session-1');
+    const request = DeviceSuspendedRequest(
+      requestId: 'permission-2',
+      sessionId: 'session-1',
+      toolName: 'shell_execute',
+      permissionClass: 'shell_execution',
+      scope: 'once',
+      workspaceId: 'workspace-1',
+      workspaceName: 'desktop-agent',
+      workspacePath: '/repo',
+      toolInput: {'command': 'rm -rf build'},
+      tool: {'name': 'shell_execute'},
+    );
+
+    await commands.respondToSuspendedRequest(
+      request,
+      SuspendedRequestResponse.skip(request),
+    );
+
+    final emitted = socket.capturedCommands.last;
+    expect(emitted['command'], 'tool_permission_response');
+    expect(emitted['payload'], {
+      'session_id': 'session-1',
+      'request_id': 'permission-2',
+      'allowed': false,
+      'scope': 'once',
+      'decision': 'skip',
+    });
+  });
+
+  test('a skipped waiting request names the action each kind needs', () async {
+    store.activateSession('session-1');
+    const requests = <String, DeviceSuspendedRequest>{
+      'question': DeviceSuspendedRequest(
+        requestId: 'question-1',
+        sessionId: 'session-1',
+        toolName: 'system_ask_user',
+        permissionClass: '',
+        scope: 'once',
+        workspaceId: null,
+        workspaceName: null,
+        workspacePath: null,
+        toolInput: {},
+        tool: {},
+      ),
+      'permission': DeviceSuspendedRequest(
+        requestId: 'permission-3',
+        sessionId: 'session-1',
+        toolName: 'shell_execute',
+        permissionClass: 'shell_execution',
+        scope: 'once',
+        workspaceId: null,
+        workspaceName: null,
+        workspacePath: null,
+        toolInput: {},
+        tool: {},
+      ),
+      'secret': DeviceSuspendedRequest(
+        requestId: 'secret-2',
+        sessionId: 'session-1',
+        toolName: 'system_request_secret',
+        permissionClass: '',
+        scope: 'once',
+        workspaceId: null,
+        workspaceName: null,
+        workspacePath: null,
+        toolInput: {},
+        tool: {},
+      ),
+      'elicitation': DeviceSuspendedRequest(
+        requestId: 'elicit-3',
+        sessionId: 'session-1',
+        toolName: 'mcp_elicitation',
+        permissionClass: 'mcp_elicitation',
+        scope: 'once',
+        workspaceId: null,
+        workspaceName: null,
+        workspacePath: null,
+        toolInput: {},
+        tool: {},
+      ),
+    };
+
+    for (final entry in requests.entries) {
+      await commands.respondToSuspendedRequest(
+        entry.value,
+        SuspendedRequestResponse.skip(entry.value),
+      );
+      final payload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+      expect(payload['allowed'], isFalse, reason: entry.key);
+      expect(payload['decision'], 'skip', reason: entry.key);
+      // The Agent rejects an elicitation without one of its own actions, so a
+      // skipped connector question declines instead of sending none.
+      expect(
+        payload['elicitation_action'],
+        entry.key == 'elicitation' ? 'decline' : isNull,
+        reason: entry.key,
+      );
+    }
+  });
+
+  test('an unreachable Agent leaves a suspended response unsent', () async {
+    socket.setConnected(false);
+    const request = DeviceSuspendedRequest(
+      requestId: 'permission-4',
+      sessionId: 'session-1',
+      toolName: 'shell_execute',
+      permissionClass: 'shell_execution',
+      scope: 'once',
+      workspaceId: null,
+      workspaceName: null,
+      workspacePath: null,
+      toolInput: {},
+      tool: {},
+    );
+
+    await expectLater(
+      commands.respondToSuspendedRequest(
+        request,
+        SuspendedRequestResponse.skip(request),
+      ),
+      throwsStateError,
+    );
+
+    expect(socket.capturedCommands, isEmpty, reason: 'nothing was sent, so nothing may be claimed');
   });
 
   test('a secret response carries secret_values untrimmed and never an answer', () async {
@@ -2938,8 +3070,10 @@ void main() {
 
     await commands.respondToSuspendedRequest(
       request,
-      allow: true,
-      secretValues: const {'DEMO_TOKEN': ' dummy value '},
+      const SuspendedRequestResponse(
+        allow: true,
+        secretValues: {'DEMO_TOKEN': ' dummy value '},
+      ),
     );
 
     final emitted = socket.capturedCommands.last;
@@ -3058,13 +3192,15 @@ void main() {
 
     await commands.respondToSuspendedRequest(
       request,
-      allow: true,
-      scope: 'once',
-      elicitationAction: 'accept',
-      elicitationContent: const {
-        'recipient': 'person@example.com',
-        'access_token': 'dummy-secret-546',
-      },
+      const SuspendedRequestResponse(
+        allow: true,
+        scope: 'once',
+        elicitationAction: 'accept',
+        elicitationContent: {
+          'recipient': 'person@example.com',
+          'access_token': 'dummy-secret-546',
+        },
+      ),
     );
 
     final emitted = socket.capturedCommands.last;
@@ -3101,10 +3237,12 @@ void main() {
     for (final action in ['decline', 'cancel']) {
       await commands.respondToSuspendedRequest(
         request,
-        allow: false,
-        scope: 'once',
-        elicitationAction: action,
-        elicitationContent: const {'access_token': 'dummy-secret-546'},
+        SuspendedRequestResponse(
+          allow: false,
+          scope: 'once',
+          elicitationAction: action,
+          elicitationContent: const {'access_token': 'dummy-secret-546'},
+        ),
       );
       final payload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
       expect(payload, {

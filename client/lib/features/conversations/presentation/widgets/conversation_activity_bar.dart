@@ -23,6 +23,8 @@ class ConversationActivityBar extends StatefulWidget {
     this.random,
     this.now,
     this.clock,
+    this.showActivity = true,
+    this.waitingIndicator,
   });
 
   final ConversationActivity? activity;
@@ -32,6 +34,14 @@ class ConversationActivityBar extends StatefulWidget {
   final Random? random;
   final DateTime Function()? now;
   final ValueListenable<DateTime>? clock;
+
+  /// Whether the Agent's activity (dots, line, timer) is shown. False keeps
+  /// the bar for its [waitingIndicator] alone while the Agent is idle.
+  final bool showActivity;
+
+  /// The waiting/background entry point rendered beside the timer, or alone
+  /// when [showActivity] is false.
+  final Widget? waitingIndicator;
 
   static const List<String> arabicPhrases = [
     'أفكر في الحل الأنسب…',
@@ -86,7 +96,19 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
   @override
   void initState() {
     super.initState();
-    _scheduleNextPhrase();
+    if (widget.showActivity) _scheduleNextPhrase();
+  }
+
+  @override
+  void didUpdateWidget(covariant ConversationActivityBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.showActivity == widget.showActivity) return;
+    if (widget.showActivity) {
+      _scheduleNextPhrase();
+    } else {
+      _phraseTimer?.cancel();
+      _phraseTimer = null;
+    }
   }
 
   @override
@@ -195,7 +217,9 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final text = _currentText(context);
+    final showActivity = widget.showActivity;
+    final text = showActivity ? _currentText(context) : null;
+    final waitingIndicator = widget.waitingIndicator;
 
     final isDark = theme.brightness == Brightness.dark;
     final containerColor = isDark
@@ -203,25 +227,25 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
         : colors.surfaceContainerHigh.withValues(alpha: 0.68);
     final borderColor = colors.outline.withValues(alpha: isDark ? 0.38 : 0.32);
 
-    return Semantics(
-      label: AppLocalizations.of(context)!.sessionActivitySemantics(text),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: GlassBackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-          child: Container(
-            decoration: BoxDecoration(
-              color: containerColor,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: borderColor,
-                width: 1.0,
-              ),
+    final content = ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: GlassBackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+        child: Container(
+          decoration: BoxDecoration(
+            color: containerColor,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: borderColor,
+              width: 1.0,
             ),
-            padding: const EdgeInsets.fromLTRB(14, 9, 14, 23),
-            child: Row(
-              mainAxisSize: MainAxisSize.max,
-              children: [
+          ),
+          padding: const EdgeInsets.fromLTRB(14, 9, 14, 23),
+          child: Row(
+            mainAxisSize: MainAxisSize.max,
+            mainAxisAlignment: showActivity ? MainAxisAlignment.start : MainAxisAlignment.end,
+            children: [
+              if (showActivity) ...[
                 SizedBox.square(
                   dimension: kActivityDotsStatusSize,
                   child: ActivityDotsIndicator(
@@ -232,7 +256,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    text,
+                    text!,
                     key: const Key('conversation_activity_text'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -247,11 +271,20 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
                   ),
                 ),
                 _buildElapsedText(context, colors),
+                if (waitingIndicator != null) const SizedBox(width: 8),
               ],
-            ),
+              // Bounded beside the activity text and on the idle bar, so the
+              // indicator ellipsizes instead of overflowing a narrow RTL bar.
+              if (waitingIndicator != null) Flexible(child: waitingIndicator),
+            ],
           ),
         ),
       ),
+    );
+    if (!showActivity) return content;
+    return Semantics(
+      label: AppLocalizations.of(context)!.sessionActivitySemantics(text!),
+      child: content,
     );
   }
 }

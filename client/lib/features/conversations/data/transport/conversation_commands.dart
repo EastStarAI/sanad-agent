@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_command_rejection.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
@@ -304,7 +305,9 @@ class ConversationCommands {
     required String sessionId,
     required String toolCallId,
   }) async {
-    if (!_gateway.isConnected) return null;
+    if (!_gateway.isConnected) {
+      throw StateError('The Agent is not reachable; the request was not sent.');
+    }
     if (sessionId.isEmpty || toolCallId.isEmpty) return null;
     final requestId = generateConversationRequestId();
     _gateway.sendCommand(
@@ -902,37 +905,41 @@ class ConversationCommands {
   }
 
   Future<void> respondToSuspendedRequest(
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) async {
-    if (!_gateway.isConnected) return;
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) async {
+    // Nothing may claim this answer later: an unreachable Agent means no
+    // command left, so the caller keeps the request pending and says so.
+    if (!_gateway.isConnected) {
+      throw StateError('The Agent is not reachable; the response was not sent.');
+    }
 
     _gateway.sendCommand(
       command: 'tool_permission_response',
       payload: {
         'session_id': request.sessionId,
         'request_id': request.requestId,
-        'allowed': allow,
-        'scope': scope ?? request.scope,
-        if (comment != null && comment.trim().isNotEmpty) 'comment': comment.trim(),
-        if (answer != null && answer.trim().isNotEmpty) 'answer': answer.trim(),
+        'allowed': response.allow,
+        'scope': response.scope ?? request.scope,
+        // A skip is an explicit refusal: the Agent words it differently from a
+        // plain deny while never running the tool.
+        if (response.decision != null) 'decision': response.decision,
+        if (response.comment != null && response.comment!.trim().isNotEmpty)
+          'comment': response.comment!.trim(),
+        if (response.answer != null && response.answer!.trim().isNotEmpty)
+          'answer': response.answer!.trim(),
         // Secret values are sent exactly as typed and only in this field;
         // they are never logged, cached or projected into the timeline.
-        if (secretValues != null && secretValues.isNotEmpty) 'secret_values': secretValues,
+        if (response.secretValues != null && response.secretValues!.isNotEmpty)
+          'secret_values': response.secretValues,
         // Elicitation answers travel only with this response command. Submitted
         // values are included only for an explicit accept, never on dismiss.
-        if (elicitationAction != null && elicitationAction.isNotEmpty)
-          'elicitation_action': elicitationAction,
-        if (elicitationAction == 'accept' &&
-            elicitationContent != null &&
-            elicitationContent.isNotEmpty)
-          'elicitation_content': elicitationContent,
+        if (response.elicitationAction != null && response.elicitationAction!.isNotEmpty)
+          'elicitation_action': response.elicitationAction,
+        if (response.elicitationAction == 'accept' &&
+            response.elicitationContent != null &&
+            response.elicitationContent!.isNotEmpty)
+          'elicitation_content': response.elicitationContent,
       },
     );
   }

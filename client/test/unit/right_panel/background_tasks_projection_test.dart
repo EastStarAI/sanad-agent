@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
 
 /// The first entry of a call that moved to the background: a tool event that
@@ -54,6 +55,25 @@ CanonicalEvent resultEntry({
     },
   );
 }
+
+DeviceSuspendedRequest waitingRequest({
+  required String id,
+  String sessionId = 'session-1',
+  String? toolCallId,
+  String tool = 'shell_execute',
+}) => DeviceSuspendedRequest(
+  requestId: id,
+  sessionId: sessionId,
+  toolCallId: toolCallId,
+  toolName: tool,
+  permissionClass: 'shell_execution',
+  scope: 'once',
+  workspaceId: 'ws-1',
+  workspaceName: 'repo',
+  workspacePath: '/repo',
+  toolInput: const {},
+  tool: const {},
+);
 
 CanonicalEvent plainEvent({String id = 'plain', DateTime? at}) => CanonicalEvent(
   id: id,
@@ -163,6 +183,102 @@ void main() {
 
     expect(tasks, hasLength(1));
     expect(tasks.single.state, BackgroundTaskState.cancelled);
+  });
+
+  group('BackgroundTasksView', () {
+    test('carries the waiting requests and counts only running work', () {
+      final view = BackgroundTasksView.fromState(
+        [
+          movedCall(taskId: 'task-a', toolCallId: 'call-a'),
+          movedCall(
+            taskId: 'task-b',
+            toolCallId: 'call-b',
+            at: DateTime.utc(2026, 1, 1, 12, 2),
+          ),
+          resultEntry(taskId: 'task-b', status: 'done'),
+        ],
+        pendingRequests: [
+          waitingRequest(id: 'req-1'),
+          waitingRequest(id: 'req-2'),
+        ],
+      );
+
+      expect(view.waitingRequests.map((request) => request.requestId), [
+        'req-1',
+        'req-2',
+      ]);
+      expect(view.waitingCount, 2);
+      expect(view.runningTasks.map((task) => task.taskId), ['task-a']);
+      expect(view.runningCount, 1);
+      expect(view.hasCounts, isTrue);
+    });
+
+    test('a moved call with its waiting card is waiting, never running', () {
+      final view = BackgroundTasksView.fromState(
+        [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
+        pendingRequests: [waitingRequest(id: 'req-1', toolCallId: 'call-a')],
+      );
+
+      expect(view.runningTasks, isEmpty);
+      expect(view.runningCount, 0);
+      expect(view.waitingRequests.single.requestId, 'req-1');
+      expect(view.waitingCount, 1);
+    });
+
+    test('a finished task leaves the running section but stays projected', () {
+      final view = BackgroundTasksView.fromState([
+        movedCall(taskId: 'task-a', toolCallId: 'call-a'),
+        resultEntry(taskId: 'task-a', status: 'done'),
+      ]);
+
+      expect(view.tasks, hasLength(1));
+      expect(view.runningTasks, isEmpty);
+      expect(view.hasCounts, isFalse);
+    });
+
+    test('a waiting task without a held card stays listed and counted', () {
+      final view = BackgroundTasksView.fromState([
+        movedCall(taskId: 'task-a', toolCallId: 'call-a', state: 'awaiting_user'),
+      ]);
+
+      expect(view.runningTasks, isEmpty);
+      expect(view.unheldWaitingTasks.map((task) => task.taskId), ['task-a']);
+      expect(view.waitingCount, 1);
+      expect(view.hasCounts, isTrue);
+    });
+
+    test('a waiting task with its held card is listed once, by the card', () {
+      final view = BackgroundTasksView.fromState(
+        [movedCall(taskId: 'task-a', toolCallId: 'call-a', state: 'awaiting_user')],
+        pendingRequests: [waitingRequest(id: 'req-1', toolCallId: 'call-a')],
+      );
+
+      expect(view.unheldWaitingTasks, isEmpty);
+      expect(view.waitingRequests.single.requestId, 'req-1');
+      expect(view.waitingCount, 1);
+    });
+
+    test('another session\'s waiting requests are not listed', () {
+      final view = BackgroundTasksView.fromState(
+        const [],
+        pendingRequests: [
+          waitingRequest(id: 'req-mine'),
+          waitingRequest(id: 'req-other', sessionId: 'session-2'),
+        ],
+        sessionId: 'session-1',
+      );
+
+      expect(view.waitingRequests.map((request) => request.requestId), [
+        'req-mine',
+      ]);
+    });
+
+    test('no waiting request and no running task means no counts', () {
+      final view = BackgroundTasksView.fromState(const []);
+
+      expect(view.hasCounts, isFalse);
+      expect(view.isEmpty, isTrue);
+    });
   });
 
   test('a plain tool event projects no task', () {

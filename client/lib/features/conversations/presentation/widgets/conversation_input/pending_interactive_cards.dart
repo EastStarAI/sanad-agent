@@ -1,15 +1,43 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../../domain/models/device_suspended_request.dart';
+import '../../bloc/conversation_input_state.dart';
 import 'composer_surface.dart';
 import 'conversation_permission_card.dart';
 import 'permission_request_presentation.dart';
+
+/// The waiting cards of [sessionId] in [state], in request order.
+List<DeviceSuspendedRequest> pendingRequestsFor(
+  ConversationInputState state,
+  String? sessionId,
+) => sessionId == null
+    ? const []
+    : state.effectivePendingSuspendedRequests
+        .where((request) => request.sessionId == sessionId)
+        .toList(growable: false);
+
+/// Whether [current] changes the waiting cards shown for [sessionId].
+bool pendingRequestsChanged(
+  ConversationInputState previous,
+  ConversationInputState current,
+  String? sessionId,
+) => !listEquals(
+  pendingRequestsFor(previous, sessionId),
+  pendingRequestsFor(current, sessionId),
+);
 
 /// Trailing conversation-scroll cards for pending requests, kept alive across
 /// timeline scrolling and announced via a semantics live region.
 class PendingInteractiveCards extends StatefulWidget {
   final List<DeviceSuspendedRequest> requests;
+
+  /// One stable place per request id, owned by the timeline: when a card moves
+  /// between the tail run and its call's row (or either row is rebuilt), the
+  /// same key carries the card's state - including a typed secret - instead of
+  /// starting a fresh card.
+  final Map<String, GlobalKey> cardKeys;
 
   /// The request whose card the Background tasks tab asked for; its card is
   /// outlined and scrolled into view so a tail with several cards is
@@ -27,13 +55,19 @@ class PendingInteractiveCards extends StatefulWidget {
   /// composer's own blur is off and its surface is solid.
   final bool translucent;
 
+  /// Called after the card group changes its laid-out size, so the timeline
+  /// can reveal the newest card through its bounded follow path.
+  final VoidCallback? onLayoutChanged;
+
   const PendingInteractiveCards({
     super.key,
     required this.requests,
+    this.cardKeys = const {},
     this.highlightedRequestId,
     this.revealRevision = 0,
     this.onRevealCard,
     this.translucent = true,
+    this.onLayoutChanged,
   });
 
   @override
@@ -55,9 +89,6 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
     if (requests.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context)!;
-    String titleFor(DeviceSuspendedRequest r) => r.toolName == 'system_ask_user'
-        ? l10n.clarifyingQuestionHeader(1, r.questions.length)
-        : r.isSecretRequest ? l10n.secretRequestTitle : PermissionRequestPresentation.fromRequest(r, l10n).title;
     bool isHighlighted(DeviceSuspendedRequest request) =>
         widget.highlightedRequestId != null &&
         request.requestId == widget.highlightedRequestId;
@@ -65,13 +96,25 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
       key: const Key('pending_interactive_cards_live_region'),
       container: true,
       liveRegion: true,
-      label: requests.map(titleFor).join('. '),
-      child: Column(
-        key: const Key('pending_interactive_cards'),
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      label: requests.map((request) => suspendedRequestTitle(request, l10n)).join('. '),
+      child: NotificationListener<SizeChangedLayoutNotification>(
+        onNotification: (_) {
+          widget.onLayoutChanged?.call();
+          return false;
+        },
+        child: SizeChangedLayoutNotifier(
+          child: Column(
+            key: const Key('pending_interactive_cards'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
           for (final request in requests)
             Builder(
+              // The column's immediate child carries the request identity:
+              // answering one request reorders the rest by key instead of
+              // rebuilding the survivor's card (and dropping its draft).
+              key:
+                  widget.cardKeys[request.requestId] ??
+                  ValueKey('pending_card_slot:${request.requestId}'),
               builder: (cardContext) {
                 // The card itself is the only context that measures exactly
                 // this card; reveal it once per request through the timeline
@@ -123,7 +166,9 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
                 );
               },
             ),
-        ],
+          ],
+          ),
+        ),
       ),
     );
   }

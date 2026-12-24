@@ -1,0 +1,39 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+/// The one-second clock the activity bar's elapsed timer reads.
+///
+/// It ticks only while there is running work, so an idle conversation holds no
+/// timer, and it is the single owner of the [notifier] both activity rows
+/// listen to.
+class TimelineClock {
+  TimelineClock({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
+  late final ValueNotifier<DateTime> notifier = ValueNotifier<DateTime>(_now());
+  Timer? _timer;
+  bool _disposed = false;
+
+  /// Starts ticking when [hasRunningWork] is true and stops otherwise.
+  void sync({required bool hasRunningWork}) {
+    if (hasRunningWork) {
+      if (_timer == null || !_timer!.isActive) {
+        _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (_disposed) return;
+          notifier.value = _now();
+        });
+      }
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    _timer = null;
+    notifier.dispose();
+  }
+}
