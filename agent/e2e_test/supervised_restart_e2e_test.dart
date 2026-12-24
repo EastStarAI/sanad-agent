@@ -15,7 +15,7 @@ void main() {
         arguments: const ['run', 'bin/sanad_agent.dart', 'daemon'],
       );
     },
-    timeout: const Timeout(Duration(minutes: 2)),
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 
   final compiledExecutable = Platform.environment['SANAD_COMPILED_AGENT_EXE'];
@@ -30,7 +30,7 @@ void main() {
     skip: compiledExecutable == null
         ? 'Set SANAD_COMPILED_AGENT_EXE to verify a compiled binary.'
         : false,
-    timeout: const Timeout(Duration(minutes: 2)),
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 }
 
@@ -135,7 +135,9 @@ Future<void> _waitForHealth(
   String sanadHomePath, {
   required List<String> logs,
 }) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 25));
+  // A source daemon compiles before it listens; a loaded CI runner needs well
+  // over the few seconds a workstation takes.
+  final deadline = DateTime.now().add(const Duration(seconds: 90));
   while (DateTime.now().isBefore(deadline)) {
     final client = HttpClient();
     try {
