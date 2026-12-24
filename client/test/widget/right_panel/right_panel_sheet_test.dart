@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_tree
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_tab.dart';
@@ -80,8 +81,8 @@ void main() {
 
   RightPanelTabRegistry sizedBodiesRegistry() => RightPanelTabRegistry()
     ..register(
-      RightPanelTabKind.file,
-      builder: (context, tab) => switch (tab.id) {
+      RightPanelTabKind.files,
+      builder: (context, tab) => switch (tab.filePath) {
         'empty' => const SizedBox.shrink(),
         'short' => const Text('short'),
         _ => ListView.builder(
@@ -89,7 +90,7 @@ void main() {
             itemBuilder: (context, i) => SizedBox(height: 36, child: Text('row $i')),
           ),
       },
-      label: (context, tab) => tab.id,
+      label: (context, tab) => tab.filePath ?? 'Files',
     );
 
   Future<void> sendSystemBack(WidgetTester tester) async {
@@ -270,7 +271,9 @@ void main() {
     expect(tester.getRect(find.byKey(const Key('right_panel_sheet'))).height, closeTo(844, 2));
   });
 
-  testWidgets('plus menu opens a closed Files tab and activates an open one without listing file tabs', (tester) async {
+  testWidgets('plus menu adds the Files tab without listing file tabs, then activates it instead of duplicating', (
+    tester,
+  ) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
     controller.open(const RightPanelTab.conversationDetails());
@@ -289,14 +292,15 @@ void main() {
     expect(controller.tabs, contains(const RightPanelTab.files()));
     expect(controller.activeTab, const RightPanelTab.files());
 
-    // Choosing an already open kind activates it instead of duplicating.
+    // Choosing the same tree-only Files tab again activates it instead of duplicating.
     controller.activate(RightPanelTab.file('a.dart'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('right_panel_add_tab_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('right_panel_add_files')));
     await tester.pumpAndSettle();
-    expect(controller.tabs.where((t) => t.kind == RightPanelTabKind.files), hasLength(1));
+    expect(controller.tabs.where((t) => t.kind == RightPanelTabKind.files), hasLength(2));
+    expect(controller.tabs.where((t) => t.kind == RightPanelTabKind.files && t.filePath == null), hasLength(1));
     expect(controller.activeTab, const RightPanelTab.files());
   });
 
@@ -518,8 +522,9 @@ void main() {
     };
 
     final repository = ConversationCacheRepository(cache: ConversationCacheStore(), transport: transport);
-    final filesController = FilesTreeController(repository: repository);
-    final fileStore = FileViewerStore(repository: repository);
+    final fileSource = RepositoryWorkspaceFileSource(repository);
+    final filesController = FilesTreeController(source: fileSource);
+    final fileStore = FileViewerStore(source: fileSource);
     final panel = RightPanelController();
     addTearDown(filesController.dispose);
     addTearDown(fileStore.dispose);
@@ -539,24 +544,15 @@ void main() {
       ..register(
         RightPanelTabKind.files,
         builder: (context, tab) => FilesTab(
-          controller: filesController,
-          device: device,
-          workspaceId: 'ws-1',
-          onOpenFile: (path) => panel.open(RightPanelTab.file(path)),
-        ),
-        label: (context, tab) => 'Files',
-      )
-      ..register(
-        RightPanelTabKind.file,
-        builder: (context, tab) => FileViewerTab(
-          store: fileStore,
+          treeController: filesController,
+          fileStore: fileStore,
+          panel: panel,
           device: device,
           sessionId: 's1',
           workspaceId: 'ws-1',
-          path: tab.id,
-          onClose: () => panel.close(tab),
+          tab: tab,
         ),
-        label: (context, tab) => tab.id,
+        label: (context, tab) => tab.filePath ?? 'Files',
       )
       ..register(
         RightPanelTabKind.conversationDetails,
@@ -578,8 +574,11 @@ void main() {
       (
         'file tree',
         const RightPanelTab.files(),
-        () => find.descendant(of: find.byType(FilesTab), matching: find.byType(ListView)),
-        () => find.descendant(of: find.byType(FilesTab), matching: find.byType(Scrollable)).first,
+        () => find.descendant(of: find.byKey(const Key('right_panel_files_tree_pane')), matching: find.byType(ListView)),
+        () => find.descendant(
+          of: find.descendant(of: find.byKey(const Key('right_panel_files_tree_pane')), matching: find.byType(ListView)),
+          matching: find.byType(Scrollable),
+        ),
         true,
         false,
       ),
@@ -713,10 +712,14 @@ void main() {
     ctx.panel.open(const RightPanelTab.files());
     await pumpSheetHost(tester, controller: ctx.panel, registry: ctx.registry, platform: TargetPlatform.iOS);
 
-    final filesScroll = find.descendant(of: find.byType(FilesTab), matching: find.byType(Scrollable)).first;
-    await tester.drag(filesScroll, const Offset(0, -320));
+    final filesList = find.descendant(
+      of: find.byKey(const Key('right_panel_files_tree_pane')),
+      matching: find.byType(ListView),
+    );
+    final filesScroll = find.descendant(of: filesList, matching: find.byType(Scrollable));
+    await tester.drag(filesList, const Offset(0, -320));
     await tester.pumpAndSettle();
-    await tester.drag(filesScroll, const Offset(0, -240));
+    await tester.drag(filesList, const Offset(0, -240));
     await tester.pumpAndSettle();
     final savedFilesOffset = ctx.filesController.scrollOffset;
     expect(savedFilesOffset, greaterThan(0));

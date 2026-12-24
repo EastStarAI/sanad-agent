@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 
 import '../../domain/right_panel_tab.dart';
 import '../right_panel_controller.dart';
@@ -270,13 +271,24 @@ class _RightPanelTabPillState extends State<_RightPanelTabPill> {
                     widthFactor: 1,
                     child: Padding(
                       padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
-                      child: Text(
-                        widget.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: widget.isActive ? scheme.onSurface : scheme.onSurfaceVariant,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (widget.tab.filePath != null) ...[
+                            FileExtensionIcon(fileName: widget.label, size: 14),
+                            const SizedBox(width: 4),
+                          ],
+                          Flexible(
+                            child: Text(
+                              widget.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: widget.isActive ? scheme.onSurface : scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

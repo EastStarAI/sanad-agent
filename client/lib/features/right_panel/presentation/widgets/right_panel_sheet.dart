@@ -310,7 +310,10 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
                     final bodyTooShort = availableHeight < RightPanelSheet._chromeHeight + RightPanelSheet._minBodyHeight;
                     final body = active == null
                         ? const SizedBox.shrink()
-                        : KeyedSubtree(key: ValueKey('right_panel_sheet_body_${active.id}'), child: widget.registry.build(context, active));
+                        : KeyedSubtree(
+                            key: ValueKey('right_panel_sheet_body_${active.kind.name}'),
+                            child: widget.registry.build(context, active),
+                          );
                     return DraggableScrollableSheet(
                       controller: _sheetController,
                       expand: false,
