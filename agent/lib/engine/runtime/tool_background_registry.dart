@@ -8,134 +8,12 @@ import '../../capabilities/tools/background_call_arguments.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../evolution/db/runtime/background_tool_task_repository.dart';
+import '../../evolution/db/suspended_checkpoint_repository.dart';
+import 'background_tool_task.dart';
 import 'run_cancellation_scope.dart';
 import 'session_busy_projection.dart';
 
-/// One live background tool task.
-///
-/// It owns the still-running call's future, the task's own
-/// [RunCancellationScope] (the execution backend registers its process cleanup
-/// there), the move/deadline times, and the last execution progress, which
-/// carries the process fingerprint. The durable row is written when the task
-/// moves, so a call that stays in the foreground leaves no record.
-class BackgroundToolTask {
-  final String taskId;
-  final String sessionId;
-  final String toolCallId;
-  final String toolName;
-  final String runId;
-  final int generation;
-  final RunCancellationScope cancellationScope;
-  final DateTime startedAt;
-
-  /// The call's input arguments, for the second entry's command line.
-  final Map<String, dynamic> arguments;
-  final Completer<void> settled = Completer<void>();
-
-  /// Completed when a Client asks this still-foreground call to move now.
-  final Completer<void> moveRequested = Completer<void>();
-  DateTime? movedAt;
-
-  /// The durable deadline, recorded information only: timers are armed from
-  /// [budget] and [activeTime], never from this wall-clock instant.
-  DateTime? deadlineAt;
-
-  /// The call's total budget from `timeout_ms`, or null when it has none.
-  Duration? budget;
-
-  /// Monotonic running time of the call, stopped while it waits for an
-  /// approval, so a wall-clock step can neither shorten nor extend the
-  /// deadline.
-  final Stopwatch activeTime = Stopwatch();
-
-  /// The armed task deadline, or null while none is armed.
-  Timer? deadlineTimer;
-  Future<ToolExecutionResult>? future;
-  Map<String, dynamic> lastProgress = const {};
-  BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running;
-
-  /// Whether this task currently holds its session's queue.
-  ///
-  /// A task started by the model with `background: true` never holds it (a
-  /// server or watcher does not block the next message), and an interactive
-  /// task releases it as soon as it waits for the user. Send now releases it
-  /// without cancelling the task.
-  bool holdsQueue;
-
-  /// Whether the model started this call directly in the background.
-  final bool startedInBackground;
-
-  /// What the model must be told about clamped reserved arguments.
-  final List<String> notes;
-
-  BackgroundToolTask({
-    required this.taskId,
-    required this.sessionId,
-    required this.toolCallId,
-    required this.toolName,
-    required this.runId,
-    required this.generation,
-    required this.cancellationScope,
-    required this.startedAt,
-    this.arguments = const {},
-    this.startedInBackground = false,
-    this.notes = const [],
-  }) : holdsQueue = !startedInBackground;
-
-  bool get isMoved => movedAt != null;
-
-  /// Asks the still-foreground call to move now. Returns false once it already
-  /// moved (or the request was made), so a repeated request is a no-op.
-  bool requestMove() {
-    if (isMoved || moveRequested.isCompleted) return false;
-    moveRequested.complete();
-    return true;
-  }
-
-  /// The process fingerprint the last progress report carried, in the exact
-  /// shape `ProcessFingerprint.toJson` writes.
-  Map<String, dynamic>? get processFingerprint {
-    final process = lastProgress['process'];
-    if (process is! Map) return null;
-    return Map<String, dynamic>.from(process);
-  }
-
-  /// The bounded partial output the command produced before the move.
-  String get partialOutput {
-    final stdout = lastProgress['stdout']?.toString() ?? '';
-    final stderr = lastProgress['stderr']?.toString() ?? '';
-    if (stderr.isEmpty) return stdout;
-    if (stdout.isEmpty) return 'STDERR:\n$stderr';
-    return '$stdout\nSTDERR:\n$stderr';
-  }
-
-  /// The first entry the model reads: the partial output, then the move notice
-  /// naming this task. Exact copy is pinned by the plan appendix and a spec
-  /// test.
-  String firstEntryText() {
-    final notice =
-        'Still running in the background as task $taskId. The result will '
-        'arrive in this conversation by itself. Do not wait, sleep or check '
-        'for it. Go on with work that does not depend on it, or end your '
-        'reply; you will continue when it arrives.';
-    final output = partialOutput.trimRight();
-    final text = output.isEmpty ? notice : '$output\n$notice';
-    return notes.isEmpty ? text : '${notes.join('\n')}\n$text';
-  }
-
-  /// The additive `background` block the live tool event carries.
-  ///
-  /// [state] reports a terminal state the durable row deliberately does not
-  /// hold yet: a claimed call whose own scope closed while it ran is ended by
-  /// the event's row, not by a terminal record that a restart would deliver
-  /// again.
-  Map<String, dynamic> toEventBlock({BackgroundToolTaskStatus? state}) => {
-    'state': (state ?? status).storageName,
-    'task_id': taskId,
-    'moved_at': ?movedAt?.toIso8601String(),
-    'deadline_at': ?deadlineAt?.toIso8601String(),
-  };
-}
+export 'background_tool_task.dart';
 
 /// Daemon-wide owner of the live background tool tasks, per session.
 ///
@@ -156,6 +34,13 @@ class ToolBackgroundRegistry {
   final BackgroundEntryDelivery? _delivery;
   final Map<String, BackgroundToolTask> _tasks = {};
   static const int _maxFingerprintWriteFailures = 3;
+
+  /// Request ids of restored waits ended by Cancel, mapped to their session.
+  /// A late answer that arrives after the checkpoint row is gone reads this to
+  /// get the ordinary already-resolved outcome instead of not-found. Bounded
+  /// because a daemon keeps serving requests after the client gave up.
+  static const int _maxRememberedCancelledWaits = 256;
+  final Map<String, String> _cancelledWaitSessions = {};
   final Map<String, Map<String, dynamic>> _persistedFingerprints = {};
   final Map<String, ({Map<String, dynamic> fingerprint, int count})>
   _fingerprintWriteFailures = {};
@@ -253,7 +138,8 @@ class ToolBackgroundRegistry {
     )
       ..movedAt = record.movedAt ?? record.createdAt
       ..deadlineAt = record.deadlineAt
-      ..status = status;
+      ..status = status
+      ..waitPhase = BackgroundToolWaitPhase.settling;
     if (record.processFingerprint != null) {
       task.lastProgress = {'process': record.processFingerprint};
       _persistedFingerprints[record.taskId] = record.processFingerprint!;
@@ -449,14 +335,44 @@ class ToolBackgroundRegistry {
     return task.requestMove();
   }
 
-  /// Cancels exactly one live call by its tool-call id (the tool-row x).
+  /// Cancels exactly one call by its tool-call id (the tool-row x or the list
+  /// Cancel).
   ///
   /// Returns false for an unknown or terminal call. It never stops the turn or
-  /// a sibling task: only the matching task's own scope is cancelled.
+  /// a sibling task: only the matching task's own scope is cancelled. A wait
+  /// restored after a restart has no live task, so its durable record is ended
+  /// instead and the delivery owner writes its one entry.
   Future<bool> cancelToolCall(String sessionId, String toolCallId) async {
     final task = taskForToolCall(sessionId, toolCallId);
-    if (task == null) return false;
-    await cancel(task.taskId);
+    if (task != null) {
+      if (task.waitPhase == BackgroundToolWaitPhase.settling) return false;
+      final wait = _repository.cancelUnresolvedWait(sessionId, toolCallId);
+      if (task.waitPhase == BackgroundToolWaitPhase.waiting &&
+          wait.outcome == WaitCancellationOutcome.alreadyResolved) {
+        task.waitPhase = BackgroundToolWaitPhase.settling;
+        return false;
+      }
+      if (wait.outcome == WaitCancellationOutcome.cancelled) {
+        _rememberCancelledWait(wait.requestId, sessionId);
+      }
+      task.waitPhase = BackgroundToolWaitPhase.settling;
+      await cancel(task.taskId);
+      return true;
+    }
+    final cancelled = _repository.cancelWaitingTaskWithRequest(
+      sessionId,
+      toolCallId,
+    );
+    if (cancelled == null) return false;
+    _rememberCancelledWait(cancelled.requestId, sessionId);
+    _delivery?.onTaskSettled(
+      BackgroundToolTask.fromRecord(cancelled.record),
+      ToolExecutionResult.text(
+        'The background task was cancelled before its outcome arrived.',
+        isError: true,
+      ),
+      BackgroundToolTaskStatus.cancelled,
+    );
     return true;
   }
 
@@ -469,6 +385,7 @@ class ToolBackgroundRegistry {
   void markAwaitingUser(String taskId) {
     final task = _tasks[taskId];
     if (task == null || task.status.isTerminal) return;
+    task.waitPhase = BackgroundToolWaitPhase.waiting;
     task.status = BackgroundToolTaskStatus.awaitingUser;
     _releaseHold(task);
     if (task.isMoved) {
@@ -483,6 +400,45 @@ class ToolBackgroundRegistry {
   void markAwaitingUserForCall(String sessionId, String toolCallId) {
     final task = taskForToolCall(sessionId, toolCallId);
     if (task != null) markAwaitingUser(task.taskId);
+  }
+
+  /// Records that one call's wait was answered.
+  ///
+  /// [runsTool] is true only when the answer lets the call run: a later Cancel
+  /// then stops that running call through its ordinary scope. Every other
+  /// answer keeps the call settling, so Cancel writes nothing until the result
+  /// commits.
+  void markWaitAnswered(
+    String sessionId,
+    String toolCallId, {
+    required bool runsTool,
+  }) {
+    final task = taskForToolCall(sessionId, toolCallId);
+    if (task == null || task.status.isTerminal) return;
+    task.waitPhase = runsTool
+        ? BackgroundToolWaitPhase.running
+        : BackgroundToolWaitPhase.settling;
+  }
+
+  /// Marks a claimed restored call as executing, so Stop or Cancel stops it
+  /// as an ordinary running command instead of ending its wait.
+  void markCallRunning(String taskId) {
+    final task = _tasks[taskId];
+    if (task == null || task.status.isTerminal) return;
+    task.waitPhase = BackgroundToolWaitPhase.running;
+  }
+
+  /// The session of a wait this daemon ended by Cancel, used by a late answer
+  /// once the checkpoint row is gone.
+  String? cancelledWaitSessionFor(String requestId) =>
+      _cancelledWaitSessions[requestId];
+
+  void _rememberCancelledWait(String? requestId, String sessionId) {
+    if (requestId == null || requestId.isEmpty) return;
+    _cancelledWaitSessions[requestId] = sessionId;
+    while (_cancelledWaitSessions.length > _maxRememberedCancelledWaits) {
+      _cancelledWaitSessions.remove(_cancelledWaitSessions.keys.first);
+    }
   }
 
   /// Send now: releases every queue hold of one session without cancelling its

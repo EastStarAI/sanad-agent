@@ -406,8 +406,8 @@ class BackgroundTaskRestartReconciler {
             '$cleanup).',
     };
     return ToolExecutionResult.text(
-      'The daemon restarted while this task ran. $outcome Its output was not '
-      'preserved.',
+      'The daemon restarted before or during execution. $outcome Its output '
+      'was not preserved.',
       isError: true,
     );
   }

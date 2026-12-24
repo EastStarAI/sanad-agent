@@ -11,6 +11,7 @@ import '../../core/models/message.dart';
 import '../../core/models/user_attachment.dart';
 import '../db/agent_state_database.dart';
 import '../db/message_history_identity.dart';
+import '../db/suspended_checkpoint_repository.dart';
 
 /// Closed failures safe to surface without filenames, paths, or bytes.
 enum AttachmentStoreErrorCode {
@@ -757,6 +758,12 @@ final class AttachmentStore {
       transaction.db.execute('DELETE FROM sessions WHERE session_id = ?', [
         sessionId,
       ]);
+      // Checkpoints have no foreign key to the session, so they are removed
+      // explicitly in the same transaction: none may outlive its session.
+      SuspendedCheckpointRepository.deleteAllForSession(
+        transaction.db,
+        sessionId,
+      );
     });
     for (final row in rows) {
       final relativePath = row['relative_path'] as String;

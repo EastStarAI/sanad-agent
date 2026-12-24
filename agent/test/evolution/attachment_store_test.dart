@@ -6,9 +6,11 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/canonical_to_agent.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -400,6 +402,107 @@ void main() {
       );
     },
   );
+
+  test('session deletion removes only that session checkpoint', () async {
+    final sessions = SessionDB.fromState(state);
+    final now = DateTime.parse('2026-08-30T00:00:00Z');
+    for (final owner in ['session-a', 'session-b']) {
+      sessions.saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'checkpoint-$owner',
+          sessionId: owner,
+          requestId: 'request-$owner',
+          toolCallId: 'call-$owner',
+          toolName: 'shell_execute',
+          status: 'decision_ready',
+          toolArguments: const {},
+          permissionPayload: const {},
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+
+    await store.deleteSession('session-a');
+
+    expect(
+      sessions
+          .listSuspendedCheckpoints()
+          .map((checkpoint) => checkpoint.sessionId),
+      ['session-b'],
+    );
+  });
+
+  test('a failed checkpoint removal rolls the session deletion back', () async {
+    final upload = await store.create(fileName: 'kept.txt');
+    await store.write(upload, 'kept'.codeUnits);
+    final attachment = await store.commit(
+      upload,
+      sessionId: 'session-a',
+      admissionId: 'message-a',
+    );
+    _claim(
+      store,
+      sessionId: 'session-a',
+      admissionId: 'message-a',
+      messageId: 'message-a',
+      attachmentId: attachment.id,
+    );
+    final path = await store.resolvePath(
+      sessionId: 'session-a',
+      attachmentId: attachment.id,
+    );
+    final now = DateTime.parse('2026-08-30T00:00:00Z');
+    SessionDB.fromState(state).saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-a',
+        sessionId: 'session-a',
+        requestId: 'request-a',
+        toolCallId: 'call-a',
+        toolName: 'shell_execute',
+        status: 'awaiting_permission',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    // The session row is already deleted when the checkpoint removal runs, so
+    // only a real rollback restores it and the attachment cascade.
+    state.db.execute('''
+      CREATE TRIGGER reject_checkpoint_delete
+      BEFORE DELETE ON suspended_checkpoints
+      WHEN OLD.session_id = 'session-a'
+      BEGIN
+        SELECT RAISE(ABORT, 'checkpoint deletion rejected');
+      END;
+    ''');
+
+    expect(
+      () => store.deleteSessionSync('session-a'),
+      throwsA(isA<SqliteException>()),
+    );
+
+    expect(
+      state.db.select("SELECT * FROM sessions WHERE session_id = 'session-a'"),
+      hasLength(1),
+    );
+    expect(
+      state.db.select(
+        'SELECT * FROM user_attachments WHERE attachment_id = ?',
+        [attachment.id],
+      ),
+      hasLength(1),
+      reason: 'the attachment cascade rolled back with the session delete',
+    );
+    expect(File(path).existsSync(), isTrue);
+    expect(
+      SessionDB.fromState(
+        state,
+      ).listSuspendedCheckpoints().map((checkpoint) => checkpoint.requestId),
+      ['request-a'],
+    );
+  });
 
   test(
     'message persistence and attachment claim are atomic and retry-safe',

@@ -1908,6 +1908,227 @@ void main() {
     );
 
     test(
+      'list Cancel loses to a restored answer before its result commits',
+      () async {
+        final now = DateTime.now().toUtc();
+        const sessionId = 'session-bg-answer-cancel-r4';
+        stateDb.db.execute(
+          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+          "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+          [now.toIso8601String(), now.toIso8601String()],
+        );
+        final sessionDb = SessionDB.fromState(stateDb);
+        final bgRegistry = ToolBackgroundRegistry(
+          repository: repo.backgroundTasks,
+        );
+        getIt.registerSingleton<ToolBackgroundRegistry>(bgRegistry);
+        addTearDown(() {
+          if (getIt.isRegistered<ToolBackgroundRegistry>() &&
+              identical(getIt<ToolBackgroundRegistry>(), bgRegistry)) {
+            getIt.unregister<ToolBackgroundRegistry>();
+          }
+        });
+        final service = SuspendedResumeService(
+          checkpointStore: SuspendedCheckpointStore(
+            sessionManager: mockSessionManager,
+          ),
+          sessionManager: mockSessionManager,
+          runtimeCatalog: runtimeCatalog,
+          runtimeContextBuilder: const RuntimeContextBuilder(
+            skillRegistry: SkillRegistry(),
+          ),
+          workspaceRuntimeService: workspaceRuntimeService,
+          permissionManager: getIt<PermissionManager>(),
+          persistedState: repo,
+          backgroundTasks: bgRegistry,
+        );
+        final cases =
+            <
+              ({
+                String name,
+                String toolName,
+                Map<String, dynamic> decision,
+                bool isError,
+                String? errorCode,
+                String expectedState,
+              })
+            >[
+              (
+                name: 'question',
+                toolName: 'system_ask_user',
+                decision: const {'answer': 'README.md'},
+                isError: false,
+                errorCode: null,
+                expectedState: 'done',
+              ),
+              (
+                name: 'secret-skip',
+                toolName: SecretToolNames.request,
+                decision: const {
+                  'allowed': false,
+                  SecretAcquisition.outcomeKey: 'skipped',
+                },
+                isError: false,
+                errorCode: null,
+                expectedState: 'done',
+              ),
+              (
+                name: 'secret-submit',
+                toolName: SecretToolNames.request,
+                decision: const {
+                  'allowed': true,
+                  SecretAcquisition.outcomeKey: 'stored',
+                },
+                isError: false,
+                errorCode: null,
+                expectedState: 'done',
+              ),
+              (
+                name: 'deny',
+                toolName: 'shell_execute',
+                decision: const {'allowed': false},
+                isError: true,
+                errorCode: 'permission_denied',
+                expectedState: 'error',
+              ),
+            ];
+
+        for (final answer in cases) {
+          final requestId = 'req-answer-cancel-${answer.name}';
+          final toolCallId = 'call-answer-cancel-${answer.name}';
+          final taskId = 'task-answer-cancel-${answer.name}';
+          final runId = 'run-answer-cancel-${answer.name}';
+          final checkpoint = SuspendedCheckpoint(
+            checkpointId: 'cp-answer-cancel-${answer.name}',
+            sessionId: sessionId,
+            requestId: requestId,
+            toolCallId: toolCallId,
+            toolName: answer.toolName,
+            status: 'awaiting_permission',
+            toolArguments: const {'command': 'true'},
+            permissionPayload: const {'command': 'true'},
+            createdAt: now,
+            updatedAt: now,
+          );
+          sessionDb.saveSuspendedCheckpoint(checkpoint);
+          repo.backgroundTasks.insertTask(
+            BackgroundToolTaskRecord(
+              taskId: taskId,
+              sessionId: sessionId,
+              toolCallId: toolCallId,
+              toolName: answer.toolName,
+              runId: runId,
+              generation: 1,
+              status: BackgroundToolTaskStatus.awaitingUser,
+              movedAt: now,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          when(
+            mockSessionManager.getSuspendedCheckpointByRequestId(requestId),
+          ).thenAnswer(
+            (_) => sessionDb.getSuspendedCheckpointByRequestId(requestId),
+          );
+          when(
+            mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId),
+          ).thenAnswer((_) {
+            sessionDb.deleteSuspendedCheckpointByRequestId(requestId);
+          });
+          when(
+            mockSessionManager.updateSuspendedCheckpointStatus(
+              requestId: requestId,
+              status: anyNamed('status'),
+            ),
+          ).thenAnswer((invocation) {
+            sessionDb.updateSuspendedCheckpointStatus(
+              requestId: invocation.namedArguments[#requestId] as String,
+              status: invocation.namedArguments[#status] as String,
+            );
+          });
+          when(
+            mockAgentRunner.beginAuthoritativeRun(runId, generation: 1),
+          ).thenReturn(null);
+          when(mockAgentRunner.endAuthoritativeRun(runId)).thenReturn(null);
+          when(
+            mockAgentRunner.resumeAfterToolCall(
+              toolCallId: toolCallId,
+              toolName: answer.toolName,
+              arguments: anyNamed('arguments'),
+              runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+              forcedOutput: anyNamed('forcedOutput'),
+              forcedIsError: anyNamed('forcedIsError'),
+              forcedErrorCode: anyNamed('forcedErrorCode'),
+              onToolEvent: anyNamed('onToolEvent'),
+              onThoughtDelta: anyNamed('onThoughtDelta'),
+              onReasoningDelta: anyNamed('onReasoningDelta'),
+            ),
+          ).thenAnswer((invocation) async* {
+            final onToolEvent =
+                invocation.namedArguments[#onToolEvent] as ToolEventCallback?;
+            await onToolEvent?.call(
+              toolName: answer.toolName,
+              output: 'restored result of ${answer.name}',
+              isError: answer.isError,
+              isStart: false,
+              toolRunId: toolCallId,
+              errorCode: answer.errorCode,
+            );
+            yield 'turn after ${answer.name}';
+          });
+
+          final resultSeen = Completer<void>();
+          final release = Completer<void>();
+          final responses = <GatewayResponse>[];
+          final resumed = service.resumeBackgroundDecision(
+            requestId: requestId,
+            decision: answer.decision,
+            emitResponse: (response) async {
+              responses.add(response);
+              if (response.isToolResult && !resultSeen.isCompleted) {
+                resultSeen.complete();
+                await release.future;
+              }
+            },
+          );
+
+          await resultSeen.future.timeout(const Duration(seconds: 5));
+          expect(
+            bgRegistry.taskForToolCall(sessionId, toolCallId),
+            isNotNull,
+            reason: '${answer.name}: the answer attached its task',
+          );
+
+          final cancelFuture = bgRegistry.cancelToolCall(sessionId, toolCallId);
+          await Future<void>.delayed(Duration.zero);
+          release.complete();
+
+          expect(
+            await cancelFuture.timeout(const Duration(seconds: 5)),
+            isFalse,
+            reason: '${answer.name}: the claimed answer wins over Cancel',
+          );
+          expect(await resumed.timeout(const Duration(seconds: 5)), isTrue);
+
+          final toolResults = responses
+              .where((response) => response.isToolResult)
+              .toList();
+          expect(toolResults, hasLength(1), reason: answer.name);
+          final toolResult = toolResults.single;
+          expect(toolResult.isToolError, answer.isError, reason: answer.name);
+          final background =
+              toolResult.message.metadata?['background'] as Map?;
+          expect(background?['task_id'], taskId, reason: answer.name);
+          expect(
+            background?['state'],
+            answer.expectedState,
+            reason: answer.name,
+          );
+        }
+      },
+    );
+
+    test(
       'a claimed call re-arms its reserved timeout after restart and ends '
       'timed out once',
       () async {
