@@ -7,6 +7,8 @@ import 'package:test/test.dart';
 import 'package:http/http.dart' as http;
 import 'package:sanad_agent/cli/client/local_gateway_client_connector.dart';
 import 'package:sanad_agent/cli/discovery/local_gateway_discovery.dart';
+import 'package:sanad_agent/cli/workspace/workspace_cli_service.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
@@ -31,12 +33,22 @@ class _RecordingHttpClient extends http.BaseClient {
   /// the Home whose token was presented.
   final Map<String, int> rejections = {};
 
+  /// `host:port` to how long the fake endpoint takes to answer.
+  ///
+  /// A delay longer than the speculative probe and shorter than the targeted
+  /// one proves which deadline discovery applied without opening a real port.
+  final Map<String, Duration> delays = {};
+
   final List<Uri> requests = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request.url);
     final key = '${request.url.host}:${request.url.port}';
+    final delay = delays[key];
+    if (delay != null) {
+      await Future<void>.delayed(delay);
+    }
     final rejection = rejections[key];
     if (rejection != null) {
       return http.StreamedResponse(
@@ -685,6 +697,297 @@ void main() {
         expect(client.requests.first.port, 58085);
       },
     );
+
+    test(
+      'a recorded owner makes the first default-Home probe patient',
+      () async {
+        // `sanad session …`, `sanad providers usage`, workspace, and chat all
+        // share this single-probe discovery. A recorded endpoint slower than
+        // the speculative bound must still be found on the first probe.
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var healthRequests = 0;
+        final listener = server.listen((request) async {
+          healthRequests++;
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write(healthBody(home));
+          await request.response.close();
+        });
+        addTearDown(() async {
+          await server.close(force: true);
+          await listener.cancel();
+        });
+        writeRecord(home, port: server.port);
+
+        final stopwatch = Stopwatch()..start();
+        final result = await LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+        ).discover();
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isTrue);
+        expect(result.port, server.port);
+        expect(healthRequests, 1);
+        expect(
+          stopwatch.elapsed,
+          lessThan(const Duration(seconds: 3)),
+        );
+      },
+    );
+
+    test(
+      'a default Home attaches to a recorded endpoint that answers after 2-3 s',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final started = DateTime.now();
+        final busyUntil = started.add(const Duration(milliseconds: 2300));
+        var healthRequests = 0;
+        final listener = server.listen((request) async {
+          healthRequests++;
+          final wait = busyUntil.difference(DateTime.now());
+          if (wait > Duration.zero) {
+            await Future<void>.delayed(wait);
+          }
+          try {
+            request.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(healthBody(home));
+            await request.response.close();
+          } catch (_) {
+            // A probe that timed out already closed its connection.
+          }
+        });
+        addTearDown(() async {
+          await server.close(force: true);
+          await listener.cancel();
+        });
+        writeRecord(home, port: server.port);
+
+        final diagnostics = StringBuffer();
+        final stopwatch = Stopwatch()..start();
+        final result = await LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+          diagnostics: diagnostics,
+        ).discover(intent: GatewayDiscoveryIntent.startupAttach);
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isTrue);
+        expect(result.port, server.port);
+        expect(healthRequests, 2);
+        expect(
+          diagnostics.toString(),
+          contains('daemon busy; retrying health probe (attempt 2).'),
+        );
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
+      },
+    );
+
+    for (final intent in GatewayDiscoveryIntent.values) {
+      test(
+        'a default Home without a record gives a timing-out port one 300 ms '
+        'request for $intent',
+        () async {
+          // Without a live record, an accepting default port keeps the old
+          // speculative policy: one 300 ms request, never the patient retry,
+          // even when the caller is the initial startup attach.
+          client.delays['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+              const Duration(milliseconds: 450);
+          client.endpoints['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+              healthBody(home);
+          final diagnostics = StringBuffer();
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: home.path,
+            environment: const {},
+            homeSelected: false,
+            clientFactory: () => client,
+            diagnostics: diagnostics,
+          );
+
+          final stopwatch = Stopwatch()..start();
+          final result = await discovery.discover(intent: intent);
+          stopwatch.stop();
+
+          expect(result.isDaemonRunning, isFalse);
+          expect(result.port, LocalGatewayDiscovery.defaultPort);
+          expect(diagnostics.toString(), isEmpty);
+          expect(
+            client.requests
+                .where(
+                  (uri) => uri.port == LocalGatewayDiscovery.defaultPort,
+                )
+                .length,
+            1,
+          );
+          expect(
+            stopwatch.elapsed,
+            greaterThanOrEqualTo(const Duration(milliseconds: 250)),
+          );
+          expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+        },
+      );
+    }
+
+    test(
+      'a default Home with no owner and a closed port answers at once',
+      () async {
+        final diagnostics = StringBuffer();
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+          clientFactory: () => client,
+          diagnostics: diagnostics,
+        );
+
+        final stopwatch = Stopwatch()..start();
+        final result = await discovery.discover(
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(diagnostics.toString(), isEmpty);
+        expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 500)));
+        expect(
+          client.requests
+              .where(
+                (uri) => uri.port == LocalGatewayDiscovery.defaultPort,
+              )
+              .length,
+          1,
+          reason: 'a refused connection is definitive and is not retried',
+        );
+      },
+    );
+
+    test(
+      'a dead recorded listener fails within the startup budget',
+      () async {
+        final deadPort = 58311;
+        writeRecord(home, port: deadPort);
+        final diagnostics = StringBuffer();
+        final probedPorts = <int>[];
+        var elapsed = Duration.zero;
+        var attempts = 0;
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+          clientFactory: () => client,
+          diagnostics: diagnostics,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 80),
+            totalBudget: Duration(milliseconds: 400),
+            retryDelay: Duration(milliseconds: 20),
+          ),
+          probeElapsedClock: () => elapsed,
+          probeDelay: (delay) async {
+            elapsed += delay;
+          },
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                probedPorts.add(port);
+                if (port != deadPort) return HealthProbe.noAnswer;
+                attempts++;
+                elapsed += timeout;
+                return HealthProbe.timeout;
+              },
+        );
+
+        final result = await discovery.discover(
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(result.port, LocalGatewayDiscovery.defaultPort);
+        expect(result.healthData, isNull);
+        expect(
+          diagnostics.toString(),
+          contains('daemon busy; retrying health probe (attempt 2).'),
+        );
+        // One bounded retry sequence, never a second one for the remaining
+        // candidates.
+        expect(attempts, 4);
+        expect(probedPorts, everyElement(deadPort));
+        expect(
+          elapsed,
+          greaterThanOrEqualTo(const Duration(milliseconds: 300)),
+        );
+        expect(elapsed, lessThanOrEqualTo(const Duration(milliseconds: 400)));
+        expect(
+          client.requests,
+          isEmpty,
+          reason:
+              'a timed-out live record stops discovery before the default '
+              'port and the worktree scan',
+        );
+      },
+    );
+
+    test(
+      'a live record that refuses keeps the default-port and scan path',
+      () async {
+        final deadPort = 58311;
+        writeRecord(home, port: deadPort);
+        client.delays['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+            const Duration(milliseconds: 450);
+        client.endpoints['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+            healthBody(home);
+        final diagnostics = StringBuffer();
+
+        final stopwatch = Stopwatch()..start();
+        final result = await LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+          clientFactory: () => client,
+          diagnostics: diagnostics,
+        ).discover(intent: GatewayDiscoveryIntent.startupAttach);
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(diagnostics.toString(), isEmpty);
+        expect(
+          client.requests.where((uri) => uri.port == deadPort).length,
+          1,
+        );
+        expect(
+          client.requests
+              .where(
+                (uri) => uri.port == LocalGatewayDiscovery.defaultPort,
+              )
+              .length,
+          1,
+        );
+        expect(
+          client.requests
+              .where(
+                (uri) =>
+                    uri.port == LocalGatewayDiscovery.defaultPort + 1,
+              )
+              .length,
+          1,
+          reason: 'a non-timeout record failure still scans the worktree range',
+        );
+        expect(
+          stopwatch.elapsed,
+          greaterThanOrEqualTo(const Duration(milliseconds: 250)),
+        );
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+      },
+    );
   });
 
   group('Explicit target with a selected Home', () {
@@ -900,5 +1203,78 @@ void main() {
 
       expect(sanadHomeIdentity(link.path), sanadHomeIdentity(real.path));
     });
+  });
+
+  group('Workspace service Home selection', () {
+    Future<({HttpServer server, List<int> healthRequests})> startGateway(
+      Directory owner,
+    ) async {
+      final requests = <int>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        if (request.uri.path == '/health') {
+          requests.add(0);
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write(healthBody(owner));
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+        await request.response.close();
+      });
+      return (server: server, healthRequests: requests);
+    }
+
+    test(
+      'create uses its named Home record instead of the active Home record',
+      () async {
+        if ((Platform.environment['SANAD_HOME'] ?? '').trim().isNotEmpty) {
+          markTestSkipped(
+            'needs no inherited SANAD_HOME so the active Home is the only '
+            'fallback discovery could take',
+          );
+          return;
+        }
+        final named = Directory(p.join(root.path, 'named-home'))..createSync();
+        final active = Directory(p.join(root.path, 'active-home'))
+          ..createSync();
+        for (final dir in [named, active]) {
+          writeOwnerOnly(
+            p.join(dir.path, LocalGatewayCredentials.relativePath),
+            '${p.basename(dir.path)}-token',
+          );
+        }
+        final namedGateway = await startGateway(named);
+        final activeGateway = await startGateway(active);
+        addTearDown(() async {
+          await namedGateway.server.close(force: true);
+          await activeGateway.server.close(force: true);
+        });
+        writeRecord(named, port: namedGateway.server.port);
+        writeRecord(active, port: activeGateway.server.port);
+        // The process-wide active Home differs from the Home the caller names.
+        setSanadHomeOverride(active.path);
+
+        final watch = Stopwatch()..start();
+        final service = await WorkspaceCliService.create(
+          sanadHome: named.path,
+        );
+        watch.stop();
+
+        expect(service.sanadHome, named.path);
+        expect(
+          namedGateway.healthRequests.length,
+          1,
+          reason: 'the named Home record is the only endpoint create probes',
+        );
+        expect(
+          activeGateway.healthRequests,
+          isEmpty,
+          reason: 'a named Home must never attach to another Home\'s Agent',
+        );
+        expect(watch.elapsed, lessThan(const Duration(seconds: 3)));
+      },
+    );
   });
 }
