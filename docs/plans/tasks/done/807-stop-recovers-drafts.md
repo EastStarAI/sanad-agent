@@ -107,6 +107,9 @@ batch stays history` (`agent/test/interfaces/runtime/pending_steer_send_now_test
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 4.2 | 0.0 | - | route terminal-only |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4 (terminal) | 7.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-807-stop-recovers-drafts] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 10.8 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 23.6m wall; lines 60 vs 236; weight 3 vs -; review rounds 1
