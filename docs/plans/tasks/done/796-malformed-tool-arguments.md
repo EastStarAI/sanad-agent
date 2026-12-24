@@ -44,8 +44,20 @@ treated as a provider failure and never repeats the arguments.
   turn) also counts a round whose tool arguments were malformed, so a model
   that never fixes its calls ends the turn instead of looping for ever. No new
   counter is added.
-- Keep the `tool_execution_coordinator.dart` change to one early check because
-  plan/252-background-tools rewrites that file heavily.
+- `tool_execution_coordinator.dart`: an undecodable call is answered as its
+  typed rejection before either execution path, checkpointed first with no
+  execution marker and no start event, and its one terminal event follows that
+  durable write. The typed output guards moved to their real owner
+  (`ToolOutputGuard`) so the file stays inside its size ratchet rather than
+  growing for this change.
+- Fallback ids are conversation-unique (generated once when the adapter
+  decodes the id-less call and persisted with it), because history dedup
+  matches results by id across every round and a per-response counter repeats.
+- Anthropic keeps a start-block `input` as the call's initial arguments, and a
+  non-object input or non-string `partial_json` delta is malformed rather than
+  silently dropped; a tool_use with neither is still a valid no-arguments
+  call. The transport's UTF-8 decoder boundary tags malformed provider bytes
+  as `ProviderPayloadDecodeException`, never an upstream or local error.
 - No Client change: the tool result is ordinary history.
 
 ## Gates
@@ -62,8 +74,10 @@ treated as a provider failure and never repeats the arguments.
 - [x] Recovery test: a local `FormatException` is `localRuntimeError` with no provider message; a transport error keeps its class and retry.
 - [x] Exhausted-budget test: after the last malformed round the turn fails with a readable reason and Retry, in the streaming and plain paths and through delegation, never silently.
 - [x] Mixed-round test: a round with at least one readable call is not charged.
-- [x] Fallback-id test: two id-less calls in one response get distinct stable ids before persistence and replay.
-- [x] Live/reload parity test: a rejected call publishes exactly one terminal error event and the same row is present after reload.
+- [x] Fallback-id test: two rounds of identical id-less calls get four distinct ids, survive a JSON reload, and replay as two distinct call/result pairs on the wire.
+- [x] Live/reload parity test: a rejected call publishes exactly one terminal error event after its durable rejection, sequential and parallel, with no start event and no executing mark; a crash before the write announces nothing, and a resume after it restores the rejection instead of an unknown outcome.
+- [x] Anthropic stream tests: a start block carrying `input` keeps it, a non-string `partial_json` is malformed, and a tool_use without arguments stays valid.
+- [x] Transport test: invalid UTF-8 provider bytes surface as `ProviderPayloadDecodeException`.
 - [x] Anthropic, Ollama and voice tests: a bad call is answered with the error while its good siblings run.
 - [x] Provider decode test: an undecodable provider answer keeps its prior classification and retry; only an exception from our own code is local.
 - [x] Red run captured for the adapter, voice and live-event tests; the failed-turn tests were written once the fix was in place.
@@ -74,8 +88,8 @@ treated as a provider failure and never repeats the arguments.
 - [x] One early check in `ToolExecutionCoordinator` rejects before permission/execution, persists the result, and lets the batch continue.
 - [x] An exhausted malformed budget closes a normal failed turn with a clear reason and Retry in the streaming and plain paths and through delegation.
 - [x] A round is charged only when every call in it was malformed.
-- [x] An id-less call gets its own stable id before it is stored or replayed.
-- [x] One durable terminal error event is published per rejected call (no start event).
+- [x] An id-less call gets a conversation-unique id before it is stored, and reload or restart replays that same id.
+- [x] One durable terminal error event is published per rejected call (no start event, no executing mark), after the rejection checkpoint on both paths.
 - [x] Anthropic, Ollama and voice reject each bad call without dropping siblings; the protocols where empty text means "no arguments" are stated.
 - [x] Provider payload decode failures are typed at the throw site; recovery keeps their prior classification and retry and treats only our own exceptions as local.
 
@@ -95,8 +109,9 @@ treated as a provider failure and never repeats the arguments.
 - [x] Given a provider answer that cannot be decoded (HTTP 200 HTML page, truncated body, broken SSE line), then it keeps the classification and retry it had before this branch; only an exception raised by our own code is a local failure.
 - [x] Given a model that keeps sending unreadable calls, then the turn closes as a normal failed turn with a clear user-readable reason and Retry, in the streaming and plain paths and through delegation.
 - [x] Given a round with at least one readable call, then it spends no continuation budget.
-- [x] Given two calls without ids in one response, then each has a distinct stable id before persistence and replay.
-- [x] Given a rejected call, then exactly one terminal error event is published live and reload shows the same finished error row.
+- [x] Given two rounds of identical calls without ids, then every call has a conversation-unique id before persistence, and reload/restart replays them unchanged.
+- [x] Given a rejected call, then exactly one terminal error event is published live, after its rejection is durable and with no executing mark or start event, and reload shows the same finished error row.
+- [x] Given an Anthropic stream whose start block carries `input` or whose `partial_json` delta is not a string, then the call keeps that input or is answered as malformed, never as an empty valid call; a tool_use with no input and no delta stays valid.
 - [x] Given Anthropic, Ollama or voice arguments that are not an object, then that call is answered with the error and its good siblings run.
 
 ## Definition of Done
@@ -113,4 +128,4 @@ treated as a provider failure and never repeats the arguments.
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
 
-Estimate vs actual: time -; lines - vs 589; weight 3 vs 3; review rounds -
+Estimate vs actual: time -; lines - vs 589; weight 3 vs 3; review rounds 3

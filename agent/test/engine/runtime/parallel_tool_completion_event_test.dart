@@ -593,96 +593,202 @@ void main() {
     },
   );
 
-  test(
-    'a malformed call publishes one terminal error event and the same durable row',
-    () async {
-      persisted.executionState.enqueueWorkItem(
-        workItemId: workItemId,
-        sessionId: sessionId,
-        state: SessionWorkState.running,
-        continuationMetadata: const {},
-      );
+  for (final parallel in [false, true]) {
+    final path = parallel ? 'parallel' : 'sequential';
 
-      final registry = ToolsRegistry()
-        ..registerTool(
-          _TestResultTool(
-            'fast_read_tool',
-            () async => ToolExecutionResult.text('fast-ok'),
+    test(
+      'a rejected call is durable before it is published ($path)',
+      () async {
+        persisted.executionState.enqueueWorkItem(
+          workItemId: workItemId,
+          sessionId: sessionId,
+          state: SessionWorkState.running,
+          continuationMetadata: const {},
+        );
+        var executions = 0;
+        final registry = ToolsRegistry()
+          ..registerTool(
+            _TestResultTool('fast_read_tool', () async {
+              executions++;
+              return ToolExecutionResult.text('fast-ok');
+            }),
+          );
+        final checkpoint = _FailingCheckpointCoordinator(
+          sessionId: sessionId,
+          failingToolCallId: 'call-bad',
+          onFailure: () {},
+        );
+        final coordinator = ToolExecutionCoordinator(
+          sessionId: sessionId,
+          registry: registry,
+          sessionManager: SessionManager(),
+          pluginManager: PluginManager(),
+          checkpointCoordinator: checkpoint,
+        );
+        final callbacks = _RecordingCallbacks();
+        final starts = <String>[];
+
+        await expectLater(
+          coordinator.executeToolCalls(
+            [
+              ToolCall(
+                id: 'call-bad',
+                name: 'fast_read_tool',
+                arguments: const {},
+                argumentParseError:
+                    'Malformed arguments for tool fast_read_tool: bad.',
+              ),
+            ],
+            parallel: parallel,
+            callbacks: callbacks,
+            ctx: (
+              currentTurnStartIndex: 0,
+              currentModelStepId: 'model-step-reject-$path',
+            ),
+            onToolEvent:
+                ({
+                  required String toolName,
+                  String? input,
+                  String? output,
+                  ViewImageMediaMetadata? media,
+                  required bool isError,
+                  required bool isStart,
+                  String? toolRunId,
+                  DateTime? startedAt,
+                  DateTime? terminalAt,
+                  int? runtimeMs,
+                  String? errorCode,
+                }) async {
+                  if (isStart) starts.add(toolRunId!);
+                },
+          ),
+          throwsStateError,
+        );
+
+        expect(executions, 0);
+        expect(
+          starts,
+          isEmpty,
+          reason: 'nothing is announced before the rejection is durable',
+        );
+        expect(
+          activeMetadata()['currently_executing_tools'] ?? const <String>[],
+          isNot(contains('call-bad')),
+          reason: 'a rejected call is never marked executing',
+        );
+        expect(callbacks.results, isEmpty);
+      },
+    );
+
+    test(
+      'a crash after the rejection is saved restores the rejection ($path)',
+      () async {
+        persisted.executionState.enqueueWorkItem(
+          workItemId: workItemId,
+          sessionId: sessionId,
+          state: SessionWorkState.running,
+          continuationMetadata: const {},
+        );
+        var executions = 0;
+        final registry = ToolsRegistry()
+          ..registerTool(
+            _TestResultTool('fast_read_tool', () async {
+              executions++;
+              return ToolExecutionResult.text('fast-ok');
+            }),
+          );
+        final coordinator = buildCoordinator(registry);
+        final events = <({String id, bool isStart, String? output})>[];
+
+        await expectLater(
+          coordinator.executeToolCalls(
+            [
+              ToolCall(
+                id: 'call-bad',
+                name: 'fast_read_tool',
+                arguments: const {},
+                argumentParseError:
+                    'Malformed arguments for tool fast_read_tool: bad.',
+              ),
+            ],
+            parallel: parallel,
+            callbacks: _RecordingCallbacks(),
+            ctx: (
+              currentTurnStartIndex: 0,
+              currentModelStepId: 'model-step-crash-$path',
+            ),
+            onToolEvent:
+                ({
+                  required String toolName,
+                  String? input,
+                  String? output,
+                  ViewImageMediaMetadata? media,
+                  required bool isError,
+                  required bool isStart,
+                  String? toolRunId,
+                  DateTime? startedAt,
+                  DateTime? terminalAt,
+                  int? runtimeMs,
+                  String? errorCode,
+                }) async {
+                  events.add((
+                    id: toolRunId!,
+                    isStart: isStart,
+                    output: output,
+                  ));
+                  if (!isStart) throw StateError('event sink failed');
+                },
+          ),
+          throwsStateError,
+        );
+
+        expect(executions, 0);
+        expect(events.where((event) => event.isStart), isEmpty);
+        expect(events, hasLength(1), reason: 'exactly one terminal event');
+        final rejection = events.single.output!;
+        final meta = activeMetadata();
+        expect(
+          (meta['completed_tool_results'] as Map)['call-bad'],
+          rejection,
+          reason: 'the rejection is checkpointed before it is published',
+        );
+        expect(
+          meta['currently_executing_tools'] ?? const <String>[],
+          isNot(contains('call-bad')),
+        );
+
+        // Resume after the crash: the saved rejection is reused, not re-run.
+        final resumed = ToolExecutionCoordinator(
+          sessionId: sessionId,
+          registry: registry,
+          sessionManager: SessionManager(),
+          pluginManager: PluginManager(),
+          checkpointCoordinator: ContinuationCheckpointCoordinator(
+            sessionId: sessionId,
           ),
         );
-      final coordinator = buildCoordinator(registry);
-      final callbacks = _RecordingCallbacks();
-      final events =
-          <
-            ({
-              String id,
-              bool isStart,
-              bool isError,
-              String? output,
-              String? errorCode,
-            })
-          >[];
-
-      await coordinator.executeToolCalls(
-        [
-          ToolCall(
-            id: 'call-bad',
-            name: 'fast_read_tool',
-            arguments: const {},
-            argumentParseError:
-                'Malformed arguments for tool fast_read_tool: bad.',
+        final resumedCallbacks = _RecordingCallbacks();
+        await resumed.executeToolCalls(
+          [
+            ToolCall(
+              id: 'call-bad',
+              name: 'fast_read_tool',
+              arguments: const {},
+              argumentParseError:
+                  'Malformed arguments for tool fast_read_tool: bad.',
+            ),
+          ],
+          parallel: parallel,
+          callbacks: resumedCallbacks,
+          ctx: (
+            currentTurnStartIndex: 0,
+            currentModelStepId: 'model-step-crash-$path',
           ),
-          ToolCall(
-            id: 'call-good',
-            name: 'fast_read_tool',
-            arguments: const {},
-          ),
-        ],
-        parallel: true,
-        callbacks: callbacks,
-        ctx: (currentTurnStartIndex: 0, currentModelStepId: 'model-step-bad'),
-        onToolEvent:
-            ({
-              required String toolName,
-              String? input,
-              String? output,
-              ViewImageMediaMetadata? media,
-              required bool isError,
-              required bool isStart,
-              String? toolRunId,
-              DateTime? startedAt,
-              DateTime? terminalAt,
-              int? runtimeMs,
-              String? errorCode,
-            }) async {
-              events.add((
-                id: toolRunId!,
-                isStart: isStart,
-                isError: isError,
-                output: output,
-                errorCode: errorCode,
-              ));
-            },
-      );
+        );
 
-      final badEvents = events
-          .where((event) => event.id == 'call-bad')
-          .toList();
-      expect(badEvents, hasLength(1), reason: 'published exactly once');
-      expect(badEvents.single.isStart, isFalse, reason: 'the call never ran');
-      expect(badEvents.single.isError, isTrue);
-      expect(badEvents.single.errorCode, 'invalid_input');
-      expect(badEvents.single.output, contains('Invalid tool arguments:'));
-      expect(
-        callbacks.results['call-bad'],
-        badEvents.single.output,
-        reason: 'the live event and the reloaded row carry the same text',
-      );
-      expect(
-        (activeMetadata()['completed_tool_results'] as Map)['call-bad'],
-        badEvents.single.output,
-      );
-      expect(callbacks.results['call-good'], 'fast-ok');
-    },
-  );
+        expect(executions, 0, reason: 'the restored rejection is not re-run');
+        expect(resumedCallbacks.results['call-bad'], rejection);
+      },
+    );
+  }
 }

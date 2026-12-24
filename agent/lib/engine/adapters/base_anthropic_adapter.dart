@@ -344,7 +344,7 @@ class BaseAnthropicAdapter
         );
         toolCalls.add(
           ToolCall(
-            id: ToolCallDecoder.idOrFallback(block['id'], toolCalls.length),
+            id: ToolCallDecoder.idOrFallback(block['id']),
             name: name,
             arguments: decoded.arguments,
             argumentParseError: decoded.parseError,
@@ -557,9 +557,18 @@ class BaseAnthropicAdapter
                 final index = data['index'] as int;
                 final block = data['content_block'];
                 if (block != null && block['type'] == 'tool_use') {
-                  partialToolCalls[index] = _PartialClaudeToolCall()
+                  final partial = _PartialClaudeToolCall()
                     ..id = block['id']
                     ..name = block['name'];
+                  final seededInput = block['input'];
+                  if (seededInput is Map) {
+                    if (seededInput.isNotEmpty) {
+                      partial.argumentsBuffer.write(jsonEncode(seededInput));
+                    }
+                  } else if (seededInput != null) {
+                    partial.parseError = 'the tool input was not a JSON object';
+                  }
+                  partialToolCalls[index] = partial;
                 } else if (block != null &&
                     block['type'] == 'redacted_thinking') {
                   thinkingBlocks[index] = _PartialThinkingBlock()
@@ -631,8 +640,16 @@ class BaseAnthropicAdapter
                       );
                     }
                   } else if (deltaType == 'input_json_delta') {
-                    final chunk = delta['partial_json'] as String;
+                    final chunk = delta['partial_json'];
+                    if (chunk is String) {
                     partialToolCalls[index]?.argumentsBuffer.write(chunk);
+                    } else {
+                      final partial = partialToolCalls[index];
+                      if (partial != null) {
+                        partial.parseError =
+                            'a tool input delta was not a string';
+                      }
+                    }
                   }
                 }
               } else if (eventType == 'message_delta') {
@@ -678,14 +695,16 @@ class BaseAnthropicAdapter
         for (final entry in partialToolCalls.entries) {
           final partial = entry.value;
           final name = partial.name ?? '';
-          final decoded = ToolCallDecoder.decode(
+          final decoded = partial.parseError != null
+              ? ToolCallDecoder.malformed(name, partial.parseError!)
+              : ToolCallDecoder.decode(
             partial.argumentsBuffer.toString(),
             toolName: name,
             emptyTextIsNoArguments: true,
           );
           completedToolCalls.add(
             ToolCall(
-              id: ToolCallDecoder.idOrFallback(partial.id, entry.key),
+              id: ToolCallDecoder.idOrFallback(partial.id),
               name: name,
               arguments: decoded.arguments,
               argumentParseError: decoded.parseError,
@@ -1230,4 +1249,10 @@ class _PartialClaudeToolCall {
   String? id;
   String? name;
   final StringBuffer argumentsBuffer = StringBuffer();
+
+  /// Set when the provider sent tool input this adapter cannot read (a
+  /// non-object start-block input or a non-string JSON delta). The call is
+  /// then answered as malformed instead of executing with silently empty
+  /// arguments.
+  String? parseError;
 }

@@ -702,7 +702,11 @@ void main() {
         'fc_abc',
       );
       expect(first.message.toolCalls?[1].arguments, {'input': 'pwd'});
-      expect(first.message.toolCalls?[1].id, second.message.toolCalls?[1].id);
+      expect(
+        first.message.toolCalls?[1].id,
+        isNot(second.message.toolCalls?[1].id),
+        reason: 'an id-less call gets a conversation-unique fallback id',
+      );
     });
 
     test(

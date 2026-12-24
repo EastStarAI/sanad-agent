@@ -1157,6 +1157,27 @@ void main() {
     );
 
     test(
+      'should type invalid UTF-8 provider bytes as a payload decode failure',
+      () async {
+        final mockClient = StreamingTestClient(
+          (_) => http.StreamedResponse(
+            Stream.value([0xff, 0xfe, 0xfd]),
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          ),
+        );
+        final adapter = BaseOpenAIAdapter(config, profile, client: mockClient);
+
+        expect(
+          () => adapter.generateStream([
+            Message(role: MessageRole.user, content: 'hi'),
+          ]).toList(),
+          throwsA(isA<ProviderPayloadDecodeException>()),
+        );
+      },
+    );
+
+    test(
       'should keep the stream alive and dump the call when streamed tool arguments are malformed',
       () async {
         final tempDir = Directory.systemTemp.createTempSync(
@@ -1310,8 +1331,10 @@ void main() {
       },
     );
 
-    test('should give id-less tool calls distinct stable ids', () async {
+    test('should give id-less tool calls conversation-unique ids', () async {
+      final requestBodies = <String>[];
       final mockClient = MockClient((request) async {
+        requestBodies.add(request.body);
         return http.Response(
           jsonEncode({
             'choices': [
@@ -1356,13 +1379,54 @@ void main() {
         reason: 'result and history dedup must not collapse the two calls',
       );
 
+      // A second round repeats the same id-less calls: their ids must not
+      // collide with the first round, or history dedup drops the new results.
       final again = await adapter.generateResponse([
         Message(role: MessageRole.user, content: 'calc twice'),
       ]);
+      final secondRound = again.message.toolCalls!;
       expect(
-        again.message.toolCalls!.map((call) => call.id),
-        calls.map((call) => call.id),
-        reason: 'the fallback id is deterministic, so replay reuses it',
+        secondRound
+            .map((call) => call.id)
+            .toSet()
+            .intersection(calls.map((call) => call.id).toSet()),
+        isEmpty,
+        reason: 'a fallback id is unique in the whole conversation',
+      );
+
+      // The id is persisted with the call, so a reload replays it unchanged.
+      final reloaded = [...calls, ...secondRound]
+          .map(
+            (call) => ToolCall.fromJson(
+              jsonDecode(jsonEncode(call.toJson())) as Map<String, dynamic>,
+            ),
+          )
+          .toList();
+      expect(
+        reloaded.map((call) => call.id),
+        containsAll([...calls, ...secondRound].map((call) => call.id)),
+      );
+
+      // After the reload the next request still carries two distinct
+      // call/result pairs for the two rounds.
+      await adapter.generateResponse([
+        Message(role: MessageRole.user, content: 'calc twice'),
+        for (final call in reloaded) ...[
+          Message(role: MessageRole.assistant, toolCalls: [call]),
+          Message(role: MessageRole.tool, toolCallId: call.id, content: 'ok'),
+        ],
+      ]);
+      final wireMessages =
+          (jsonDecode(requestBodies.last) as Map<String, dynamic>)['messages']
+              as List;
+      final wireToolIds = wireMessages
+          .where((message) => message['role'] == 'tool')
+          .map((message) => message['tool_call_id'])
+          .toList();
+      expect(
+        wireToolIds.toSet(),
+        hasLength(4),
+        reason: 'both rounds replayed their own id on the wire',
       );
     });
 
@@ -2150,6 +2214,130 @@ void main() {
         'Answer',
       );
     });
+
+    http.StreamedResponse anthropicSse(List<Map<String, dynamic>> events) =>
+        http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              events.map((event) => 'data: ${jsonEncode(event)}').join('\n'),
+            ),
+          ),
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+
+    test(
+      'should keep input carried by the Anthropic tool_use start block',
+      () async {
+        final mockClient = StreamingTestClient(
+          (_) => anthropicSse([
+            {
+              'type': 'content_block_start',
+              'index': 0,
+              'content_block': {
+                'type': 'tool_use',
+                'id': 'tool_seeded',
+                'name': 'calculator',
+                'input': {'q': 'prefilled'},
+              },
+            },
+            {
+              'type': 'message_delta',
+              'delta': {'stop_reason': 'tool_use'},
+            },
+          ]),
+        );
+        final adapter = BaseAnthropicAdapter(
+          config,
+          profile,
+          client: mockClient,
+        );
+
+        final responses = await adapter.generateStream([]).toList();
+        final call = responses
+            .firstWhere((r) => r.isToolCall)
+            .message
+            .toolCalls!
+            .single;
+
+        expect(call.arguments, equals({'q': 'prefilled'}));
+        expect(call.argumentParseError, isNull);
+      },
+    );
+
+    test('should reject a non-string Anthropic tool input delta', () async {
+      final mockClient = StreamingTestClient(
+        (_) => anthropicSse([
+          {
+            'type': 'content_block_start',
+            'index': 0,
+            'content_block': {
+              'type': 'tool_use',
+              'id': 'tool_bad_delta',
+              'name': 'calculator',
+            },
+          },
+          {
+            'type': 'content_block_delta',
+            'index': 0,
+            'delta': {'type': 'input_json_delta', 'partial_json': 42},
+          },
+          {
+            'type': 'message_delta',
+            'delta': {'stop_reason': 'tool_use'},
+          },
+        ]),
+      );
+      final adapter = BaseAnthropicAdapter(config, profile, client: mockClient);
+
+      final responses = await adapter.generateStream([]).toList();
+      final call = responses
+          .firstWhere((r) => r.isToolCall)
+          .message
+          .toolCalls!
+          .single;
+
+      expect(call.argumentParseError, isNotNull);
+      expect(call.arguments, isEmpty);
+    });
+
+    test(
+      'should keep an Anthropic tool call without arguments valid',
+      () async {
+        final mockClient = StreamingTestClient(
+          (_) => anthropicSse([
+            {
+              'type': 'content_block_start',
+              'index': 0,
+              'content_block': {
+                'type': 'tool_use',
+                'id': 'tool_no_args',
+                'name': 'get_time',
+              },
+            },
+            {
+              'type': 'message_delta',
+              'delta': {'stop_reason': 'tool_use'},
+            },
+          ]),
+        );
+        final adapter = BaseAnthropicAdapter(
+          config,
+          profile,
+          client: mockClient,
+        );
+
+        final responses = await adapter.generateStream([]).toList();
+        final call = responses
+            .firstWhere((r) => r.isToolCall)
+            .message
+            .toolCalls!
+            .single;
+
+        expect(call.arguments, isEmpty);
+        expect(call.argumentParseError, isNull);
+      },
+    );
 
     test('should parse Anthropic overloaded_error inside SSE', () async {
       final sseErrorPayload =

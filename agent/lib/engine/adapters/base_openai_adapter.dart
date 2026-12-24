@@ -919,7 +919,7 @@ class BaseOpenAIAdapter
           );
           completedToolCalls.add(
             ToolCall(
-              id: ToolCallDecoder.idOrFallback(partial.id, entry.key),
+              id: ToolCallDecoder.idOrFallback(partial.id),
               name: name,
               arguments: decoded.arguments,
               argumentParseError: decoded.parseError,
@@ -1390,7 +1390,7 @@ class BaseOpenAIAdapter
           );
       calls.add(
         ToolCall(
-          id: ToolCallDecoder.idOrFallback(toolCall['id'], index),
+          id: ToolCallDecoder.idOrFallback(toolCall['id']),
           name: name,
           arguments: decoded.arguments,
           argumentParseError: decoded.parseError,

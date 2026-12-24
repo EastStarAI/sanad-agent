@@ -258,7 +258,7 @@ class GeminiRealtimeVoiceProvider extends RealtimeVoiceProvider {
               if (call is! Map) continue;
               final name = call['name']?.toString() ?? '';
               if (name.isEmpty) continue;
-              final id = ToolCallDecoder.idOrFallback(call['id'], index);
+              final id = ToolCallDecoder.idOrFallback(call['id']);
               final decoded = ToolCallDecoder.decode(
                 call['args'],
                 toolName: name,

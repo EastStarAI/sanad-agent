@@ -700,7 +700,7 @@ ToolCall _decodeOllamaToolCall(dynamic raw, int index) {
     allowText: false,
   );
   return ToolCall(
-    id: ToolCallDecoder.idOrFallback(call['id'], index),
+    id: ToolCallDecoder.idOrFallback(call['id']),
     name: name,
     arguments: decoded.arguments,
     argumentParseError: decoded.parseError,

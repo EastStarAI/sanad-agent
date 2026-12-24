@@ -367,7 +367,7 @@ class CodexResponsesCodec {
           }.contains(itemStatus)) {
             continue;
           }
-          toolCalls.add(_functionCall(item, toolCalls.length));
+          toolCalls.add(_functionCall(item));
         case 'custom_tool_call':
           if (const {
             'queued',
@@ -376,7 +376,7 @@ class CodexResponsesCodec {
           }.contains(itemStatus)) {
             continue;
           }
-          toolCalls.add(_customToolCall(item, toolCalls.length));
+          toolCalls.add(_customToolCall(item));
       }
     }
 
@@ -655,7 +655,7 @@ class CodexResponsesCodec {
     return body;
   }
 
-  ToolCall _functionCall(Map<String, dynamic> item, int index) {
+  ToolCall _functionCall(Map<String, dynamic> item) {
     final name = item['name']?.toString().trim() ?? '';
     if (name.isEmpty) {
       throw const FormatException('Responses function_call is missing name.');
@@ -665,7 +665,7 @@ class CodexResponsesCodec {
         : jsonEncode(item['arguments'] ?? const <String, dynamic>{});
     final decoded = ToolCallDecoder.decode(argumentsText, toolName: name);
     final itemId = item['id']?.toString().trim();
-    final callId = _callId(item['call_id'], name, argumentsText, index, itemId);
+    final callId = _callId(item['call_id'], itemId);
     return ToolCall(
       id: callId,
       name: name,
@@ -681,7 +681,7 @@ class CodexResponsesCodec {
     );
   }
 
-  ToolCall _customToolCall(Map<String, dynamic> item, int index) {
+  ToolCall _customToolCall(Map<String, dynamic> item) {
     final name = item['name']?.toString().trim() ?? '';
     if (name.isEmpty) {
       throw const FormatException(
@@ -692,7 +692,7 @@ class CodexResponsesCodec {
     final inputText = input is String ? input : jsonEncode(input ?? '');
     final arguments = _decodeObject(inputText) ?? {'input': inputText};
     final itemId = item['id']?.toString().trim();
-    final callId = _callId(item['call_id'], name, inputText, index, itemId);
+    final callId = _callId(item['call_id'], itemId);
     return ToolCall(
       id: callId,
       name: name,
@@ -707,28 +707,15 @@ class CodexResponsesCodec {
     );
   }
 
-  String _callId(
-    dynamic rawCallId,
-    String name,
-    String arguments,
-    int index,
-    String? itemId,
-  ) {
+  String _callId(dynamic rawCallId, String? itemId) {
     final callId = rawCallId?.toString().trim();
     if (callId?.isNotEmpty == true) return callId!;
     if (itemId?.startsWith('fc_') == true && itemId!.length > 3) {
       return 'call_${itemId.substring(3)}';
     }
-    return 'call_${_fnv1a('$name:$arguments:$index')}';
-  }
-
-  static String _fnv1a(String value) {
-    var hash = 0xcbf29ce484222325;
-    for (final byte in utf8.encode(value)) {
-      hash ^= byte;
-      hash = (hash * 0x100000001b3) & 0xffffffffffffffff;
-    }
-    return hash.toRadixString(16).padLeft(16, '0').substring(0, 12);
+    // No provider id: a conversation-unique fallback keeps two identical
+    // id-less calls from collapsing into one history result.
+    return ToolCallDecoder.idOrFallback(null);
   }
 
   static Map<String, dynamic>? _normalizeUsage(dynamic raw) {

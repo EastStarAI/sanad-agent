@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:uuid/uuid.dart';
+
 /// One provider tool call decoded into what the runtime stores: arguments
 /// when they are readable, otherwise empty arguments plus a parse error.
 typedef DecodedToolArguments = ({
@@ -15,14 +17,19 @@ typedef DecodedToolArguments = ({
 class ToolCallDecoder {
   const ToolCallDecoder._();
 
-  /// Stable id for a call the provider sent without one.
+  static const Uuid _uuid = Uuid();
+
+  /// Id for a call the provider sent without one.
   ///
-  /// Calls in one response get distinct ids from their position, so result
-  /// maps and history dedup cannot collapse them. The id is persisted with the
-  /// call, so a reload or replay reuses the same value.
-  static String idOrFallback(Object? rawId, int index) {
+  /// The id is unique in the whole conversation, not just in one response:
+  /// providers commonly omit ids (Ollama, some OpenAI-compatible servers) and
+  /// history dedup matches results by id across every round, so a per-response
+  /// counter would let round two reuse round one's id and persist a call with
+  /// no new result. It is generated once, before the call is saved, and stored
+  /// with it, so a reload or restart replays the same value.
+  static String idOrFallback(Object? rawId) {
     final id = rawId?.toString().trim() ?? '';
-    return id.isEmpty ? 'sanad_fallback_$index' : id;
+    return id.isEmpty ? 'sanad_fallback_${_uuid.v4()}' : id;
   }
 
   /// Decodes [raw] into arguments or a parse error.
@@ -69,6 +76,11 @@ class ToolCallDecoder {
     }
     return _malformed(toolName, 'arguments were not a JSON object');
   }
+
+  /// A call whose provider payload was structurally unreadable, with the
+  /// same message shape as a failed decode.
+  static DecodedToolArguments malformed(String toolName, String detail) =>
+      _malformed(toolName, detail);
 
   static Map<String, dynamic> _stringKeyed(Map raw) =>
       raw.map((key, value) => MapEntry(key.toString(), value));
