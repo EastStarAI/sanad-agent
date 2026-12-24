@@ -967,6 +967,9 @@ class FakeConversationRepository
   }
 
   @override
+  Future<void> querySessionHistory(DeviceConfig agent, String sessionId) async {}
+
+  @override
   Future<List<CanonicalEvent>> loadOlderSessionHistory(
     DeviceConfig agent,
     String sessionId,

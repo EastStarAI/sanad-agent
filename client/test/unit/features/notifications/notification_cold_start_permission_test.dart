@@ -109,8 +109,8 @@ Map<String, dynamic> _completedRun({String eventId = 'evt-completed'}) => <Strin
 
 NotificationActionRouter _idleRouter() => NotificationActionRouter(
   readPendingAsk: (String sessionId, {String? deviceId}) => null,
-  openSession: (payload) async {},
-  respondToAsk: (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
+  openSession: (payload) async => true,
+  respondToAsk: (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async => true,
 );
 
 void main() {
