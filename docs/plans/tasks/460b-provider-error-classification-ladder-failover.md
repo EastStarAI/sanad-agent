@@ -1,12 +1,14 @@
 ---
 title: "460b — Provider error classification, transient ladder, failover, and client-owned actions"
 description: "Plan 460b: envelope-aware provider error classification with provider-primary copy, a bounded 5-cycle transient retry ladder with visible countdown cancelled by a new message, failover for transient and format classes, additive notice descriptor/schema fields, and Client-owned error actions with dead Steer hidden."
-status: pending
-current_gate: G0
+status: superseded
+current_gate: superseded
 depends_on: [460a]
 ---
 
 # 460b — Provider error classification, transient ladder, failover, and client-owned actions
+
+> **Superseded.** Do not execute this plan or revive the old `fix/460b-provider-error-ladder` branch. Its scope landed on `main` across smaller tasks: envelope-first classification, provider-primary copy, `provider_unavailable`, and class-aligned failover landed in [693](done/693-provider-message.md); the 5-rung 15/30/60/60/60 retry ladder and restart continuation landed in [694](done/694-retry-ladder.md); the Client error card (provider text primary, one localized hint, attempt counter, button order, dead Steer hidden) landed in [695](done/695-error-card.md); parking provider failures instead of closing them landed in [674](done/674-failed-turn-behaviour.md) (card 63); and the remaining `model_unavailable` one-retry flavor plus `overloaded` Change provider action landed in [797](done/797-model-unavailable.md). The one unshipped item — cancelling an active automatic-retry countdown when a new message arrives — is tracked separately under **card 254**.
 
 ## Goal
 

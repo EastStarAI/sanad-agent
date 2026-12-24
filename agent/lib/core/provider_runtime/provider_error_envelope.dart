@@ -22,13 +22,10 @@ class ProviderErrorEnvelope {
     'provider_unavailable',
     'service_unavailable',
     'overloaded_error',
-    'model_unavailable',
   };
 
   static const List<String> _transientMessagePhrases = [
     'upstream request failed',
-    'model is unavailable',
-    'model unavailable',
     'temporarily unavailable',
     'service unavailable',
     'endpoint is unavailable',
@@ -36,6 +33,11 @@ class ProviderErrorEnvelope {
     'provider is unavailable',
     'provider unavailable',
   ];
+
+  static final _modelUnavailableMessage = RegExp(
+    r'^(?:upstream request failed:\s*)?(?:model (?:is )?unavailable|model_unavailable)(?:[.!:;]|$)',
+    caseSensitive: false,
+  );
 
   /// Lowercased `error.type` value when the body carried a structured error.
   final String? errorType;
@@ -45,8 +47,15 @@ class ProviderErrorEnvelope {
 
   const ProviderErrorEnvelope({this.errorType, this.message});
 
+  /// Whether this envelope specifically reports that the requested model is
+  /// unavailable (as opposed to a generic provider outage).
+  bool get isModelUnavailable =>
+      errorType == 'model_unavailable' ||
+      _modelUnavailableMessage.hasMatch(message ?? '');
+
   /// Whether this envelope signals a transient provider-side failure.
   bool get isTransient {
+    if (isModelUnavailable) return true;
     final type = errorType;
     if (type != null && _transientTypes.contains(type)) return true;
     final haystack = '${type ?? ''} ${(message ?? '').toLowerCase()}';

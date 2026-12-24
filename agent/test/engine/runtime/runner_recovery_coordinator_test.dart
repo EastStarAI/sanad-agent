@@ -439,6 +439,7 @@ void main() {
             'Stop and Change provider only',
       );
       expect(waiting.$2, contains(RuntimeNoticeAction.stop));
+      expect(waiting.$2, contains(RuntimeNoticeAction.changeProvider));
     });
 
     test(
@@ -1462,6 +1463,105 @@ void main() {
       expect(timers.length, 1, reason: 'only the single automatic retry');
     });
 
+    test('model_unavailable retries once with provider text, then parks', () async {
+      final host = _WakeHost();
+      const body =
+          '{"error":{"type":"server_error","message":'
+          '"Upstream request failed: Model is unavailable."}}';
+
+      final future = fail(host, statusCode: 400, body: body);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final waiting = isolatedRecovery.activeNotice('session-1')!;
+      expect(waiting.status, RuntimeNoticeStatus.waiting);
+      expect(waiting.reason, RuntimeFailureReason.modelUnavailable);
+      expect(waiting.retryAttempt, 1);
+      expect(waiting.retryBudget, 1);
+      expect(
+        waiting.providerMessage,
+        'Upstream request failed: Model is unavailable.',
+      );
+      expect(waiting.actions, contains(RuntimeNoticeAction.changeProvider));
+      expect(waiting.actions, isNot(contains(RuntimeNoticeAction.retry)));
+      timers.single.fire();
+      expect(await future, isTrue);
+
+      await expectLater(
+        fail(host, attempt: 1, statusCode: 400, body: body),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+      final terminal = isolatedRecovery.activeNotice('session-1')!;
+      expect(terminal.status, RuntimeNoticeStatus.blocked);
+      expect(terminal.reason, RuntimeFailureReason.modelUnavailable);
+      expect(terminal.retryAttempt, 1);
+      expect(terminal.retryBudget, 1);
+      expect(
+        terminal.providerMessage,
+        'Upstream request failed: Model is unavailable.',
+      );
+      expect(terminal.actions, [
+        RuntimeNoticeAction.stop,
+        RuntimeNoticeAction.changeProvider,
+        RuntimeNoticeAction.retry,
+      ]);
+      expect(timers.length, 1, reason: 'only the single automatic retry');
+    });
+
+    test('model_unavailable fails over before retrying when a candidate exists', () async {
+      final repository = ProviderInstanceRepository.fromDatabase(
+        isolatedState.db,
+      );
+      repository.createInstance(
+        ProviderInstance(
+          id: 'provider-2',
+          templateId: 'openai',
+          displayName: 'provider-2',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+          status: InstanceStatus.ready,
+          createdAt: clock,
+          updatedAt: clock,
+        ),
+      );
+      final failoverRecovery = RuntimeRecoveryService(
+        repository,
+        ProviderRateLimiter(),
+        autoFailoverEnabled: true,
+        now: () => clock,
+        scheduleTimer: (delay, callback) {
+          final timer = _RecordingWaitTimer(delay, callback);
+          timers.add(timer);
+          return timer;
+        },
+      );
+      getIt.unregister<RuntimeRecoveryService>();
+      getIt.registerSingleton<RuntimeRecoveryService>(failoverRecovery);
+
+      final host = _FailoverHost();
+      final failed = <String>{};
+      final handled = await RunnerRecoveryCoordinator(host).handleRuntimeFailure(
+        const LlmHttpException(
+          statusCode: 400,
+          body:
+              '{"error":{"type":"server_error","message":'
+              '"Upstream request failed: Model is unavailable."}}',
+          headers: {},
+          operation: 'chat.completions',
+        ),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+        attempt: 0,
+        streamStarted: false,
+        failedProviderInstanceIds: failed,
+      );
+
+      expect(handled, isTrue);
+      expect(host.updatedProvider, 'provider-2');
+      expect(failed, contains('provider-1'));
+      expect(timers, isEmpty, reason: 'failover ran before any retry wait');
+    });
+
     test('a usage-window wait keeps its own bound', () async {
       isolatedRecovery.reportFailure(
         sessionId: 'session-1',
@@ -1545,6 +1645,7 @@ void main() {
       String? waitKind,
       required String resumeReason,
       int retryAttempt = 4,
+      int retryBudget = 5,
       Duration advance = const Duration(seconds: 40),
     }) async {
       final persisted = PersistedRuntimeStateRepository(isolatedState.db);
@@ -1559,7 +1660,7 @@ void main() {
         providerInstanceId: 'provider-1',
         resumeAt: clock.add(advance).toUtc().toIso8601String(),
         retryAttempt: retryAttempt,
-        retryBudget: 5,
+        retryBudget: retryBudget,
         waitKind: waitKind,
         actions: const ['stop'],
       );
@@ -1588,6 +1689,29 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       return coordinator;
     }
+
+    test('a restored unavailable-model retry parks on failure', () async {
+      final host = _SeedHost();
+      final through = await restoreAndWake(
+        host,
+        reason: RuntimeFailureReason.modelUnavailable,
+        resumeReason: 'auto_resume',
+        retryAttempt: 1,
+        retryBudget: 1,
+      );
+      final waits = timers.length;
+      final result = expectLater(
+        fail(host, through: through, statusCode: 400, body: 'Model is unavailable.'),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(timers.length, waits, reason: 'the restored wake spent the only retry');
+      await result;
+      final notice = isolatedRecovery.activeNotice('session-1')!;
+      expect(notice.status, RuntimeNoticeStatus.blocked);
+      expect(notice.retryAttempt, 1);
+      expect(notice.retryBudget, 1);
+    });
 
     test('a restored throttle does not seed the next throttle', () async {
       final host = _SeedHost();

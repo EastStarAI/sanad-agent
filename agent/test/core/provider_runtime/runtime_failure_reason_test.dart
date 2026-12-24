@@ -308,15 +308,54 @@ void main() {
       );
     });
 
-    test('model-unavailable is providerUnavailable, not modelNotFound', () {
+    test('400 classification does not mistake echoed text for a cause', () {
+      for (final body in [
+        'load balancer error',
+        'unbalanced parentheses in schema',
+        '{"error":{"message":"Invalid schema for tool get_balance"}}',
+        '{"error":{"message":"Unknown field billing_address"}}',
+        '{"error":{"type":"invalid_request_error","message":'
+            '"Unsupported model id: model unavailable"}}',
+        '{"error":{"message":"Invalid input: model is unavailable",'
+            '"param":"model_unavailable"}}',
+      ]) {
+        expect(
+          RuntimeFailureReason.classify(statusCode: 400, body: body),
+          RuntimeFailureReason.invalidRequest,
+          reason: body,
+        );
+      }
       expect(
         RuntimeFailureReason.classify(
           statusCode: 400,
-          body: '{"error":{"type":"server_error","message":'
-              '"Model is unavailable"}}',
+          body: '{"error":{"message":"Your credit balance is too low"}}',
         ),
-        equals(RuntimeFailureReason.providerUnavailable),
-        reason: 'an unavailable model is transient, unlike a missing one',
+        RuntimeFailureReason.billing,
+      );
+    });
+
+    test('model-unavailable is modelUnavailable, not modelNotFound or providerUnavailable', () {
+      const openCodeBody =
+          '{"error":{"type":"server_error","message":'
+          '"Upstream request failed: Model is unavailable."}}';
+      final envelope = ProviderErrorEnvelope.parse(openCodeBody);
+      expect(envelope.isModelUnavailable, isTrue);
+      expect(envelope.isTransient, isTrue);
+      expect(
+        RuntimeFailureReason.classify(statusCode: 400, body: openCodeBody),
+        equals(RuntimeFailureReason.modelUnavailable),
+        reason: 'an unavailable model gets its own one-retry reason token',
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: '{"error":{"type":"model_unavailable","message":"try later"}}',
+        ),
+        equals(RuntimeFailureReason.modelUnavailable),
+      );
+      expect(
+        RuntimeFailureReason.classify(body: 'Model unavailable'),
+        equals(RuntimeFailureReason.modelUnavailable),
       );
       expect(
         RuntimeFailureReason.classify(
@@ -324,6 +363,90 @@ void main() {
           body: 'Unknown Model, please check the model code.',
         ),
         equals(RuntimeFailureReason.modelNotFound),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: _providerUnavailableBody,
+        ),
+        equals(RuntimeFailureReason.providerUnavailable),
+      );
+    });
+
+    test('model_unavailable respects auth, billing, policy and overflow precedence', () {
+      const type = '{"error":{"type":"model_unavailable","message":';
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 401,
+          body: '$type"Model is unavailable"}}',
+        ),
+        equals(RuntimeFailureReason.auth),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 403,
+          body: '$type"Model is unavailable"}}',
+        ),
+        equals(RuntimeFailureReason.auth),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 402,
+          body: '$type"Model is unavailable"}}',
+        ),
+        equals(RuntimeFailureReason.billing),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: '$type"Invalid API key"}}',
+        ),
+        equals(RuntimeFailureReason.auth),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: '$type"insufficient credits"}}',
+        ),
+        equals(RuntimeFailureReason.billing),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: '$type"content policy violation"}}',
+        ),
+        equals(RuntimeFailureReason.contentPolicyBlocked),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: '$type"maximum context length exceeded"}}',
+        ),
+        equals(RuntimeFailureReason.contextOverflow),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          body: 'Invalid API key; model is unavailable',
+        ),
+        equals(RuntimeFailureReason.auth),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          body: 'insufficient credits; model is unavailable',
+        ),
+        equals(RuntimeFailureReason.billing),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          body: 'content_filter; model is unavailable',
+        ),
+        equals(RuntimeFailureReason.contentPolicyBlocked),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          body: 'maximum context length; model is unavailable',
+        ),
+        equals(RuntimeFailureReason.contextOverflow),
       );
     });
 
@@ -605,10 +728,29 @@ void main() {
       expect(d.allowAutoFailover, isTrue);
     });
 
-    test('overloaded is waiting and allows failover for the transient class', () {
+    test('overloaded is waiting, allows failover, and offers changeProvider', () {
       final d = RuntimeFailureReason.overloaded.decision();
       expect(d.noticeStatus, equals(RuntimeNoticeStatus.waiting));
       expect(d.allowAutoFailover, isTrue);
+      expect(d.uiActions, [
+        RuntimeNoticeAction.stop,
+        RuntimeNoticeAction.retry,
+        RuntimeNoticeAction.changeProvider,
+      ]);
+    });
+
+    test('modelUnavailable is waiting, retryable, failover, changeProvider first', () {
+      final d = RuntimeFailureReason.modelUnavailable.decision();
+      expect(d.noticeStatus, equals(RuntimeNoticeStatus.waiting));
+      expect(d.severity, equals(RuntimeNoticeSeverity.warning));
+      expect(d.retryable, isTrue);
+      expect(d.allowAutoFailover, isTrue);
+      expect(d.allowManualRetry, isTrue);
+      expect(d.uiActions, [
+        RuntimeNoticeAction.stop,
+        RuntimeNoticeAction.changeProvider,
+        RuntimeNoticeAction.retry,
+      ]);
     });
 
     test(
@@ -639,6 +781,7 @@ void main() {
         RuntimeFailureReason.rateLimit,
         RuntimeFailureReason.upstreamRateLimit,
         RuntimeFailureReason.modelNotFound,
+        RuntimeFailureReason.modelUnavailable,
       ];
       const denied = [
         RuntimeFailureReason.auth,
@@ -844,6 +987,92 @@ void main() {
       expect(payload['status'], equals('blocked'));
       expect(payload.containsKey('resume_at'), isFalse);
       expect(payload.containsKey('retry_after_ms'), isFalse);
+    });
+
+    test('modelUnavailable serializes as wire token model_unavailable', () {
+      final now = DateTime.utc(2026, 12, 24, 2, 0, 0);
+      final notice = RuntimeNotice(
+        sessionId: 's1',
+        status: RuntimeNoticeStatus.waiting,
+        reason: RuntimeFailureReason.modelUnavailable,
+        title: 'OpenCodeGo Model unavailable',
+        message: 'Upstream request failed: Model is unavailable.',
+        actions: const [
+          RuntimeNoticeAction.stop,
+          RuntimeNoticeAction.changeProvider,
+        ],
+        createdAt: now,
+        updatedAt: now,
+      );
+      final payload = notice.toPayload();
+      expect(payload['reason'], equals('model_unavailable'));
+      expect(payload['actions'], equals(['stop', 'change_provider']));
+    });
+  });
+
+  group('card 65 real bodies', () {
+    test('OpenCode Go 400 server_error/Model is unavailable → modelUnavailable', () {
+      const body =
+          '{"error":{"type":"server_error","message":'
+          '"Upstream request failed: Model is unavailable."}}';
+      expect(
+        RuntimeFailureReason.classify(statusCode: 400, body: body),
+        equals(RuntimeFailureReason.modelUnavailable),
+      );
+    });
+
+    test('429 with trusted reset or usage-window reset → rateLimit', () {
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 429,
+          body: 'Too many requests',
+          hasTrustedTemporaryReset: true,
+        ),
+        equals(RuntimeFailureReason.rateLimit),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 429,
+          body: _usageWindowBody,
+          hasTrustedTemporaryReset: true,
+          usageWindowEnvelope: true,
+        ),
+        equals(RuntimeFailureReason.rateLimit),
+      );
+    });
+
+    test('bare 500/502/503 → providerUnavailable and 504 → timeout', () {
+      for (final status in [500, 502, 503]) {
+        expect(
+          RuntimeFailureReason.classify(statusCode: status),
+          equals(RuntimeFailureReason.providerUnavailable),
+        );
+      }
+      expect(
+        RuntimeFailureReason.classify(statusCode: 504),
+        equals(RuntimeFailureReason.timeout),
+      );
+    });
+
+    test('dropped connection exceptions → networkError or timeout', () {
+      expect(
+        RuntimeFailureReason.classify(
+          body: 'ClientException: Connection closed before full header was received',
+        ),
+        equals(RuntimeFailureReason.networkError),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          body: 'SocketException: Connection reset by peer',
+        ),
+        equals(RuntimeFailureReason.networkError),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          body: 'TimeoutException: generateStream',
+        ),
+        equals(RuntimeFailureReason.timeout),
+      );
     });
   });
 }
