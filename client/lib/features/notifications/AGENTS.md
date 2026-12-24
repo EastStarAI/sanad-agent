@@ -45,7 +45,10 @@ This contract applies to `client/lib/features/notifications/`.
   consult it.
 - `NotificationAskRegistry` is the Client's bounded record of pending asks, so an
   approval from a notification can fail closed without a mounted conversation
-  surface.
+  surface. A `stopped` event with non-empty `kept_request_ids` keeps a matching
+  pending ask pending and does not mark the session terminal; a non-kept ask is
+  resolved by its own request id only, and the Agent's withdrawal remains the
+  one owner of ending a kept ask's notification.
 
 ## Mobile Delivery Ownership
 - `MobilePushMessage` reads only the canonical `sanad_envelope` JSON (§7.11) so
@@ -114,7 +117,11 @@ This contract applies to `client/lib/features/notifications/`.
   - Open on one device, another device does not show it: a notification on the
     other.
   - Conversation opened, not answered: the notification stays.
-  - Answered on any device, or the ask ended: removed from every device
+  - Question, permission, or secret moved to the background: the notification
+    stays through the turn end, Stop of that turn, and a new turn; it is removed
+    once at that request's answer, cancel, timeout, or conversation deletion
+    (including after an Agent restart).
+  - Answered on any device, or the request ended: removed from every device
     (including copies painted while the app was closed, scoped by `kind`,
     `device_id`, and `event_id`/`request_id`).
   - Phone was offline when it was answered: removed on open/resume only after

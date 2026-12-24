@@ -2,12 +2,18 @@ import 'dart:async';
 
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/background_card_answer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
@@ -31,6 +37,8 @@ void main() {
   late _RecordingResumeService resume;
   late PlatformRuntimeBridge bridge;
   late List<GatewayResponse> responses;
+  late NotificationDispatcher dispatcher;
+  late List<NotificationInstructionMessage> instructions;
 
   setUp(() async {
     await getIt.reset();
@@ -50,7 +58,15 @@ void main() {
     getIt.registerSingleton<SuspendedCheckpointStore>(checkpoints);
     resume = _RecordingResumeService(checkpoints);
     getIt.registerSingleton<SuspendedResumeService>(resume);
+    instructions = [];
+    dispatcher = NotificationDispatcher(
+      sink: instructions.add,
+      presence: _NoPresence(),
+      profiles: ClientInstanceProfiles(),
+      isRequestOpen: sessionManager.isRequestOpen,
+    );
     bridge = PlatformRuntimeBridge(
+      notifications: dispatcher,
       backgroundCardAnswers: BackgroundCardAnswerCoordinator(
         repository: () => persisted.backgroundTasks,
       ),
@@ -140,8 +156,20 @@ void main() {
     }
   }
 
+  List<NotificationInstructionMessage> withdrawals() => instructions
+      .where((message) => message.eventType == 'notification.withdraw')
+      .toList(growable: false);
+
+  Map<String, dynamic> notificationOf(
+    NotificationInstructionMessage message,
+  ) => message.payload[NotificationWire.payloadKey] as Map<String, dynamic>;
+
   test('an allowed answer resumes through the background owner once', () async {
     await saveCard();
+    // A restarted dispatcher has no live entry, and a terminal turn state
+    // cannot withdraw the restored open request.
+    dispatcher.onSessionTerminal(sessionId);
+    expect(withdrawals(), isEmpty);
 
     final outcome = await bridge.handlePermissionResponse(
       answer({'allowed': true, 'decision': 'allow', 'scope': 'once'}),
@@ -150,7 +178,9 @@ void main() {
     expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
     // The settlement runs after the claim acknowledgement, so the unawaited
     // resume is given turns to finish.
-    await pumpUntil(() => resolutions().isNotEmpty);
+    await pumpUntil(
+      () => resolutions().isNotEmpty && withdrawals().isNotEmpty,
+    );
     expect(resume.backgroundCalls, 1);
     expect(resume.foregroundCalls, 0);
     expect(resume.decisions.single['allowed'], isTrue);
@@ -162,6 +192,48 @@ void main() {
     expect(
       resolutions().map((payload) => payload['outcome']),
       contains('resolved'),
+    );
+    expect(withdrawals(), hasLength(1));
+    final withdrawn = notificationOf(withdrawals().single);
+    expect(withdrawn['request_id'], requestId);
+    expect(withdrawn['reason'], NotificationWithdrawReason.resolved);
+    dispatcher.onSessionTerminal(sessionId);
+    expect(withdrawals(), hasLength(1));
+  });
+
+  test('cancelling a restored waiting card withdraws its notification once', () async {
+    await saveCard(
+      toolName: 'system_ask_user',
+      permissionPayload: {
+        'questions': [
+          {'question': 'Which file?'},
+        ],
+      },
+    );
+    final registry = ToolBackgroundRegistry(
+      repository: persisted.backgroundTasks,
+      onRequestEnded: (sessionId, requestId) {
+        dispatcher.onAskResolved(
+          sessionId: sessionId,
+          requestId: requestId,
+          reason: NotificationWithdrawReason.resolved,
+        );
+      },
+    );
+    dispatcher.onSessionTerminal(sessionId);
+    expect(withdrawals(), isEmpty);
+
+    expect(await registry.cancelToolCall(sessionId, toolCallId), isTrue);
+    expect(await registry.cancelToolCall(sessionId, toolCallId), isFalse);
+
+    expect(withdrawals(), hasLength(1));
+    final withdrawn = notificationOf(withdrawals().single);
+    expect(withdrawn['request_id'], requestId);
+    expect(withdrawn['reason'], NotificationWithdrawReason.resolved);
+    expect(await checkpoints.getByRequestId(requestId), isNull);
+    expect(
+      persisted.backgroundTasks.findTask(taskId)?.status,
+      BackgroundToolTaskStatus.cancelled,
     );
   });
 
@@ -262,6 +334,11 @@ void main() {
     expect(resume.backgroundCalls, 0);
     expect(resume.foregroundCalls, 1);
   });
+}
+
+final class _NoPresence implements NotificationTargetPresence {
+  @override
+  bool isInstanceAttached(String clientInstanceId) => false;
 }
 
 /// Consumes the checkpoint through the durable claim, then reports the entry it

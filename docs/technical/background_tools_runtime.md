@@ -302,7 +302,12 @@ payload carries the kept request ids as `kept_request_ids` (omitted when
 empty, so an ordinary stop is unchanged). The Client clears every pending card
 of the session except the named ones; without the field it clears all, as
 before. A restart after such a Stop finds the record still `awaiting_user`
-with its checkpoint, so the card remains answerable.
+with its checkpoint, so the card remains answerable. Its notification is not
+withdrawn by that Stop or the turn end: the durable `awaiting_permission`
+checkpoint keeps it alive (and keeps the 90-second escalation timer armed once)
+until the request is answered, cancelled, times out, or its conversation is
+deleted; a restored request's answer or cancel still withdraws it after an
+Agent restart.
 
 ## Delegated runs
 

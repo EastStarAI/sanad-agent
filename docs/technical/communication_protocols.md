@@ -1863,10 +1863,17 @@ records the keys the Client has not authored yet.
 4. **Escalation.** After 90 seconds the timer sends one dispatch with
    `step: "escalation"` and `target: { scope: "account" }`, including the origin.
    A second escalation for the same ask never happens.
-5. **Cancellation.** Resolution or a terminal session state (`idle` or
-   `stopping`) cancels the timer and sends `notification.withdraw`. Nothing is
-   dispatched after a resolution, even if a late creation arrives for the same
-   ask.
+5. **Cancellation.** Resolution, or a request ending by cancel, timeout, or
+   conversation deletion, cancels the timer and sends `notification.withdraw`
+   once. A terminal session state (`idle` or `stopping`) withdraws only asks
+   whose request is no longer open: a question, permission, or secret moved to
+   the background keeps its durable `awaiting_permission` checkpoint, so turn
+   end, Stop of the turn, or a new turn neither cancels its timer nor withdraws
+   its notification, and the 90-second escalation still arrives once. Its own
+   answer, cancel, timeout, or conversation deletion withdraws it, including
+   after an Agent restart where the request is restored from its checkpoint.
+   Nothing is dispatched after a resolution, even if a late creation arrives
+   for the same ask.
 
 "Provably attached" means the instance holds local membership in the Agent, or
 it appears in a **fresh** `cloud_delivery_interest` recipient set. A stale,
@@ -1994,6 +2001,11 @@ transport for a device it cannot reach.
 - Ignore an instruction whose `protocol` or `version` is unknown.
 - Drop a `notification.withdraw` whose identity is not currently shown, and never
   re-raise a notification after it.
+- A `stopped` event that carries non-empty `kept_request_ids` does not end those
+  asks on the Client: keep the named pending asks and their notifications (do
+  not record the session as terminal), and withdraw only a non-kept ask by its
+  request id. A `stopped` event without the field, or with an empty list, keeps
+  the previous whole-session clear.
 - Match a withdrawal by the ask's `event_id` (falling back to `request_id` only
   when both sides carry no event id): a newer ask of the same session and kind
   has a different identity and must survive. A withdrawal that arrives first or

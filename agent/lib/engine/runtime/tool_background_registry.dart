@@ -32,6 +32,7 @@ class ToolBackgroundRegistry {
   final Duration moveAfter;
   final Uuid _uuid;
   final BackgroundEntryDelivery? _delivery;
+  final void Function(String sessionId, String requestId)? _onRequestEnded;
   final Map<String, BackgroundToolTask> _tasks = {};
   static const int _maxFingerprintWriteFailures = 3;
 
@@ -55,12 +56,14 @@ class ToolBackgroundRegistry {
     required BackgroundToolTaskRepository repository,
     SessionBusyProjection? busySessions,
     BackgroundEntryDelivery? delivery,
+    void Function(String sessionId, String requestId)? onRequestEnded,
     this.moveAfter = defaultMoveAfter,
     Uuid uuid = const Uuid(),
     DateTime Function()? clock,
   }) : _repository = repository,
        _busySessions = busySessions ?? SessionBusyProjection(),
        _delivery = delivery,
+       _onRequestEnded = onRequestEnded,
        _uuid = uuid,
        _clock = clock ?? (() => DateTime.now().toUtc());
 
@@ -367,6 +370,10 @@ class ToolBackgroundRegistry {
     );
     if (cancelled == null) return false;
     _rememberCancelledWait(cancelled.requestId, sessionId);
+    // The restored wait has no live bridge entry, so ending its checkpoint
+    // must also withdraw the notification its answer would have withdrawn.
+    final requestId = cancelled.requestId;
+    if (requestId != null) _onRequestEnded?.call(sessionId, requestId);
     _delivery?.onTaskSettled(
       BackgroundToolTask.fromRecord(cancelled.record),
       ToolExecutionResult.text(

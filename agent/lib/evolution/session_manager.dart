@@ -619,6 +619,11 @@ class SessionManager {
     return _db.getSuspendedCheckpointByRequestId(requestId);
   }
 
+  /// Whether a request is still waiting for its answer in the session.
+  bool isRequestOpen(String sessionId, String requestId) {
+    return _db.suspendedCheckpoints.isRequestOpen(sessionId, requestId);
+  }
+
   List<SuspendedCheckpoint> listSuspendedCheckpoints({String? status}) {
     return _db.listSuspendedCheckpoints(status: status);
   }

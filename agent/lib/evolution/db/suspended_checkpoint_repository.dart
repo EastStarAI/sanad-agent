@@ -79,6 +79,23 @@ class SuspendedCheckpointRepository {
     return SuspendedCheckpoint.fromRow(Map<String, Object?>.from(result.first));
   }
 
+  /// Whether [requestId] is still waiting for its answer in [sessionId].
+  ///
+  /// This is the single owner of request openness: the checkpoint row is
+  /// created when the question, permission, or secret is raised and leaves
+  /// `awaiting_permission` on the first answer, cancel, timeout, or session
+  /// deletion. A request moved to the background keeps the same row, so turn
+  /// end, Stop of the turn, or a new turn never close it.
+  bool isRequestOpen(String sessionId, String requestId) {
+    if (sessionId.isEmpty || requestId.isEmpty) return false;
+    final rows = _db.select(
+      'SELECT 1 FROM suspended_checkpoints '
+      'WHERE session_id = ? AND request_id = ? AND status = ? LIMIT 1',
+      [sessionId, requestId, 'awaiting_permission'],
+    );
+    return rows.isNotEmpty;
+  }
+
   List<SuspendedCheckpoint> listSuspendedCheckpoints({String? status}) {
     final result = status == null
         ? _db.select(
