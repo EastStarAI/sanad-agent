@@ -74,6 +74,7 @@ class ToolBackgroundRegistry {
     String? workItemId,
     DateTime? startedAt,
     bool startedInBackground = false,
+    bool allowMove = true,
     List<String> notes = const [],
   }) {
     final task = BackgroundToolTask(
@@ -92,6 +93,7 @@ class ToolBackgroundRegistry {
       startedAt: startedAt ?? _clock(),
       arguments: toolCall.arguments,
       startedInBackground: startedInBackground,
+      allowMove: allowMove,
       notes: notes,
     );
     _tasks[task.taskId] = task;
@@ -331,7 +333,7 @@ class ToolBackgroundRegistry {
   /// then changes nothing.
   bool requestMove(String sessionId, String toolCallId) {
     final task = taskForToolCall(sessionId, toolCallId);
-    if (task == null || task.isMoved) return false;
+    if (task == null || task.isMoved || !task.allowMove) return false;
     return task.requestMove();
   }
 
@@ -468,6 +470,7 @@ class ToolBackgroundRegistry {
     required ToolCall toolCall,
     required RunCancellationScope runScope,
     BackgroundCallArguments? options,
+    bool allowMove = true,
     required Future<ToolExecutionResult> Function(
       RunCancellationScope taskScope,
       void Function(Map<String, dynamic> progress) onProgress,
@@ -485,7 +488,8 @@ class ToolBackgroundRegistry {
       workItemId: runScope.workItemId,
       // The hold rule belongs here: a call the model started in the
       // background never blocks the next message.
-      startedInBackground: effectiveOptions.startsInBackground,
+      startedInBackground: allowMove && effectiveOptions.startsInBackground,
+      allowMove: allowMove,
       notes: effectiveOptions.notes,
     );
     final runHandle = runScope.register(
@@ -522,14 +526,19 @@ class ToolBackgroundRegistry {
       task.activeTime.start();
       _armDeadline(task);
     }
-    if (!effectiveOptions.startsInBackground &&
+    final startsInBackground = allowMove && effectiveOptions.startsInBackground;
+    if (allowMove &&
+        !startsInBackground &&
         (timeout == null || timeout > moveAfterForCall)) {
       timer = Timer(moveAfterForCall, () {
         if (!moveGate.isCompleted) moveGate.complete();
       });
     }
     try {
-      if (effectiveOptions.startsInBackground) {
+      if (!allowMove) {
+        return (result: _withNotes(task, await toolFuture), moved: null);
+      }
+      if (startsInBackground) {
         // background: true starts at once; background_after_ms is ignored.
         if (!runScope.isPublicationOpen) {
           return (result: _withNotes(task, await toolFuture), moved: null);
@@ -914,6 +923,7 @@ runOrMoveWhenPossible({
   required RunCancellationScope? runScope,
   BackgroundCallArguments? options,
   bool adoptClaimedTask = false,
+  bool allowMove = true,
   required Future<ToolExecutionResult> Function(
     RunCancellationScope? scope,
     void Function(Map<String, dynamic> progress) onProgress,
@@ -944,6 +954,7 @@ runOrMoveWhenPossible({
     toolCall: toolCall,
     runScope: runScope,
     options: options,
+    allowMove: allowMove,
     run: run,
     onForegroundProgress: onForegroundProgress,
   );

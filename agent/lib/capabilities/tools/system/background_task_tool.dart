@@ -6,6 +6,7 @@ import '../../../engine/runtime/tool_background_registry.dart';
 import '../../../evolution/db/persisted_runtime_state_repository.dart';
 import '../../../evolution/db/runtime/background_tool_task_repository.dart';
 import '../../models/local_tool_spec.dart';
+import '../background_call_arguments.dart';
 import '../base_tool.dart';
 import '../runtime/spec_backed_tool.dart';
 
@@ -46,7 +47,7 @@ class BackgroundTaskTool extends SpecBackedTool {
 
   @override
   LocalToolSpec get toolSpec => const LocalToolSpec(
-    name: 'background_task',
+    name: BackgroundCallArguments.companionToolName,
     displayName: 'Background Task',
     description:
         'Follow or stop a call that is running in the background of this '

@@ -423,7 +423,7 @@ class RunnerStreamCoordinator {
       ctx: host.checkpointCtx,
       resumeHistoryLength: host.history.length,
     );
-    final tools = host.registry.payloadTools.map((t) => t.schema).toList();
+    final tools = host.registry.payloadSchemas;
 
     // A machine entry that settled behind this turn waits for exactly this
     // boundary: the previous request is complete and every tool result is in

@@ -24,6 +24,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/w
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/ask_user_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/generic_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/moved_tool_waiting_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
@@ -729,6 +730,19 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   }
 
   Widget _buildEventBody() {
+    // A moved call's first entry is written for the model. While the durable
+    // task waits for the user, the row says so; the question row owns its own
+    // waiting layout in AskUserToolTile.
+    final background = widget.event.background;
+    if (background != null &&
+        background.isAwaitingUser &&
+        widget.event.toolName != 'system_ask_user') {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+        child: MovedToolWaitingView(event: widget.event),
+      );
+    }
+
     final isAskUserRunning = widget.event.toolName == 'system_ask_user' && widget.event.status == EventStatus.running;
     final hasContent =
         (widget.event.text.trim().isNotEmpty ||

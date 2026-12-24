@@ -21,6 +21,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_surface.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/secret_request_card.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
@@ -112,6 +113,16 @@ void main() {
         tool: const {'name': DeviceSuspendedRequest.secretRequestToolName},
         createdAt: createdAt,
       );
+
+  BoxDecoration surfaceDecoration(WidgetTester tester, Finder owner) {
+    final surface = owner.evaluate().first.widget is ComposerSurface
+        ? owner
+        : find.descendant(of: owner, matching: find.byType(ComposerSurface));
+    final container = find
+        .descendant(of: surface, matching: find.byType(Container))
+        .first;
+    return tester.widget<Container>(container).decoration! as BoxDecoration;
+  }
 
   setUp(() {
     socket = FakeSanadSocketService()..setConnected(true);
@@ -271,7 +282,7 @@ void main() {
       final card = find.byKey(ValueKey('pending_card:${request.requestId}'));
       expect(card, findsOneWidget);
       final scheme = Theme.of(tester.element(card)).colorScheme;
-      final decoration = tester.widget<Container>(card).decoration! as BoxDecoration;
+      final decoration = surfaceDecoration(tester, card);
       expect((decoration.border! as Border).top.color, scheme.outline.withValues(alpha: 0.30));
       expect(find.byKey(const Key('chat_input')), findsOneWidget);
       await tester.enterText(find.byKey(const Key('chat_input')), 'hello $kind');
@@ -436,11 +447,45 @@ void main() {
     expect(cardFinder, findsOneWidget);
     final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
     expect(tester.getBottomLeft(cardFinder).dy, lessThan(composerTop));
-    final decoration = tester.widget<Container>(cardFinder).decoration! as BoxDecoration;
-    expect(
-      (decoration.border! as Border).top.color,
-      Theme.of(tester.element(cardFinder)).colorScheme.primary,
+    final decoration = surfaceDecoration(tester, cardFinder);
+    final scheme = Theme.of(tester.element(cardFinder)).colorScheme;
+    expect((decoration.border! as Border).top.color, scheme.primary);
+    // The revealed card keeps its highlight over the shared translucent fill.
+    expect(decoration.color!.a, lessThan(1.0));
+    expect(decoration.color, ComposerSurface.fill(scheme, highlighted: true));
+    expect(decoration.color, isNot(ComposerSurface.fill(scheme)));
+  });
+
+  testWidgets('a pending card takes the composer translucent surface without a backdrop filter', (
+    tester,
+  ) async {
+    await pumpView(
+      tester,
+      initialMessages: sampleMessages,
+      pending: [permissionRequest()],
     );
+    await tester.pump();
+
+    final card = find.byKey(const ValueKey('pending_card:perm-1'));
+    final cardSurface = find.descendant(
+      of: card,
+      matching: find.byType(ComposerSurface),
+    );
+    expect(cardSurface, findsOneWidget);
+    // A card inside the scrolling timeline never captures a backdrop.
+    expect(
+      find.descendant(of: cardSurface, matching: find.byType(BackdropFilter)),
+      findsNothing,
+    );
+
+    final cardFill = surfaceDecoration(tester, card).color!;
+    final scheme = Theme.of(tester.element(card)).colorScheme;
+    expect(cardFill.a, lessThan(1.0));
+    expect(cardFill, ComposerSurface.fill(scheme));
+
+    final composerSurface = find.byKey(const Key('composer_surface'));
+    expect(composerSurface, findsOneWidget);
+    expect(surfaceDecoration(tester, composerSurface).color, cardFill);
   });
 
   testWidgets('a reveal requested while the tail is unmounted reaches exactly its card', (tester) async {
@@ -479,7 +524,7 @@ void main() {
     expect(tester.getTopLeft(target).dy, greaterThanOrEqualTo(0));
     expect(tester.getTopLeft(target).dy, lessThan(composerTop));
     final scheme = Theme.of(tester.element(target)).colorScheme;
-    final targetDecoration = tester.widget<Container>(target).decoration! as BoxDecoration;
+    final targetDecoration = surfaceDecoration(tester, target);
     expect((targetDecoration.border! as Border).top.color, scheme.primary);
   });
 

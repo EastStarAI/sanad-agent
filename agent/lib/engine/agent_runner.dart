@@ -1039,7 +1039,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry
       ctx: _checkpointCtx,
       resumeHistoryLength: history.length,
     );
-    final tools = registry.payloadTools.map((t) => t.schema).toList();
+    final tools = registry.payloadSchemas;
 
     _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
 

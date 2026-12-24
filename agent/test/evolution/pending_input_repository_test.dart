@@ -341,6 +341,90 @@ void main() {
   );
 
   test(
+    'run_command marker persists on pending steer and queued promotion across restart',
+    () {
+      const markerSession = 'session-marker-pending';
+      seedSession(markerSession);
+      runtime.pendingInputs.insertPending(
+        sessionId: markerSession,
+        requestId: 'req-marked-direct',
+        runId: 'run-active',
+        generation: 1,
+        text: 'marked direct steer',
+        receivedAt: DateTime.utc(2026, 7, 15, 10),
+        runCommandTurn: true,
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: markerSession,
+        requestId: 'req-unmarked-direct',
+        runId: 'run-active',
+        generation: 1,
+        text: 'unmarked direct steer',
+        receivedAt: DateTime.utc(2026, 7, 15, 10, 1),
+      );
+
+      const promotionSession = 'session-marker-promotion';
+      seedSession(promotionSession);
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'marked-active-work',
+        sessionId: promotionSession,
+        requestId: 'marked-active-request',
+        state: SessionWorkState.running,
+      );
+      expect(
+        runtime.bindRunOwnership(
+          sessionId: promotionSession,
+          workItemId: 'marked-active-work',
+          runId: 'run-marked',
+          generation: 3,
+        ),
+        isTrue,
+      );
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'marked-queued-work',
+        sessionId: promotionSession,
+        requestId: 'req-marked-queued',
+        payload: const {
+          'message': 'marked queued',
+          'eventMetadata': {
+            'payload': {
+              'session_metadata': {'run_command': true},
+            },
+          },
+        },
+      );
+      final promoted = runtime.executionState.promoteQueuedToPendingSteer(
+        sessionId: promotionSession,
+        requestId: 'req-marked-queued',
+        runId: 'run-marked',
+        generation: 3,
+        text: 'marked queued',
+        receivedAt: DateTime.utc(2026, 7, 15, 11),
+        runCommandTurn: true,
+      );
+      expect(promoted.outcome, QueueMutationOutcome.promoted);
+      expect(promoted.pendingSteer!.runCommandTurn, isTrue);
+
+      final restarted = PersistedRuntimeStateRepository(state.db);
+      expect(
+        restarted.pendingInputs.find(markerSession, 'req-marked-direct')!
+            .runCommandTurn,
+        isTrue,
+      );
+      expect(
+        restarted.pendingInputs.find(markerSession, 'req-unmarked-direct')!
+            .runCommandTurn,
+        isFalse,
+      );
+      expect(
+        restarted.pendingInputs.find(promotionSession, 'req-marked-queued')!
+            .runCommandTurn,
+        isTrue,
+      );
+    },
+  );
+
+  test(
     'stop capture orders pending before FIFO queue and survives until ack',
     () {
       seedSession('session-stop');
