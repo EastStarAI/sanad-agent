@@ -206,7 +206,10 @@ session's checkpoints are untouched.
 
 ## Client card lifecycle
 
-The Client keeps a waiting card for as long as the task it belongs to waits. A
+The Client keeps a waiting card for as long as the task it belongs to waits, and
+renders it as an ordinary timeline row at its own tool call (joined by
+`toolCallId`); only a request whose call is not in the loaded window falls back
+to the tail run. A
 card whose call has a live `background` row (running or awaiting the user)
 survives every implicit clear: a `session_history` reconciliation whose
 complete pending list omits it, a turn-terminal `final_answer`/`error`, and a
@@ -227,13 +230,13 @@ without a follow-up snapshot.
 
 The Background tasks tab rows of a waiting task lead back to that card: the
 row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
-session and request id of the card, the conversation retries jumping to the
-lazy tail across bounded frames until the tail mounts, and the mounted tail
-highlights that card once per reveal request and reveals it through
+session and request id of the card, the conversation retries jumping toward the
+card's timeline row across bounded frames until that row mounts, and the mounted
+row highlights that card once per reveal request and reveals it through
 `StreamRevealTimelineController` from its laid-out position and the timeline's
 known composer inset, so a card that fits shows completely above the composer
 and a card taller than the visible band aligns to its top; bounded post-frame
-recomputation keeps that target correct while a jump lays out the lazy tail or
+recomputation keeps that target correct while a jump lays out the lazy row or
 a kept-alive card, and the reveal ends tail follow and queued frames like a
 user scroll away. On the phone sheet the tab dismisses the sheet first. The
 intent stays in the controller until a destination mounts and consumes it, so a
@@ -276,7 +279,7 @@ inside the scrolling timeline take the same translucent fill without the
 backdrop filter: a filtered layer there captures its backdrop on every frame it
 repaints. A revealed card blends its highlight over that fill and keeps the
 primary outline. When the composer's blur is off, `BrainActivityView` uses the
-same `showComposerBlur` state for both the composer and the pending tail so both
+same `showComposerBlur` state for both the composer and the waiting cards so both
 surfaces stay solid, and a revealed card blends its highlight over that solid
 fill.
 

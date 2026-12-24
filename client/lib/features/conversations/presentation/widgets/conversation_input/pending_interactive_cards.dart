@@ -1,10 +1,32 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../../domain/models/device_suspended_request.dart';
+import '../../bloc/conversation_input_state.dart';
 import 'composer_surface.dart';
 import 'conversation_permission_card.dart';
 import 'permission_request_presentation.dart';
+
+/// The waiting cards of [sessionId] in [state], in request order.
+List<DeviceSuspendedRequest> pendingRequestsFor(
+  ConversationInputState state,
+  String? sessionId,
+) => sessionId == null
+    ? const []
+    : state.effectivePendingSuspendedRequests
+        .where((request) => request.sessionId == sessionId)
+        .toList(growable: false);
+
+/// Whether [current] changes the waiting cards shown for [sessionId].
+bool pendingRequestsChanged(
+  ConversationInputState previous,
+  ConversationInputState current,
+  String? sessionId,
+) => !listEquals(
+  pendingRequestsFor(previous, sessionId),
+  pendingRequestsFor(current, sessionId),
+);
 
 /// Trailing conversation-scroll cards for pending requests, kept alive across
 /// timeline scrolling and announced via a semantics live region.
@@ -27,6 +49,10 @@ class PendingInteractiveCards extends StatefulWidget {
   /// composer's own blur is off and its surface is solid.
   final bool translucent;
 
+  /// Called after the card group changes its laid-out size, so the timeline
+  /// can reveal the newest card through its bounded follow path.
+  final VoidCallback? onLayoutChanged;
+
   const PendingInteractiveCards({
     super.key,
     required this.requests,
@@ -34,6 +60,7 @@ class PendingInteractiveCards extends StatefulWidget {
     this.revealRevision = 0,
     this.onRevealCard,
     this.translucent = true,
+    this.onLayoutChanged,
   });
 
   @override
@@ -66,10 +93,16 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
       container: true,
       liveRegion: true,
       label: requests.map(titleFor).join('. '),
-      child: Column(
-        key: const Key('pending_interactive_cards'),
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: NotificationListener<SizeChangedLayoutNotification>(
+        onNotification: (_) {
+          widget.onLayoutChanged?.call();
+          return false;
+        },
+        child: SizeChangedLayoutNotifier(
+          child: Column(
+            key: const Key('pending_interactive_cards'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
           for (final request in requests)
             Builder(
               builder: (cardContext) {
@@ -123,7 +156,9 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
                 );
               },
             ),
-        ],
+          ],
+          ),
+        ),
       ),
     );
   }

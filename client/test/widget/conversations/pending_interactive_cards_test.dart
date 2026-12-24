@@ -72,9 +72,10 @@ void main() {
     createdAt: createdAt,
   );
 
-  DeviceSuspendedRequest questionRequest({String id = 'ask-1', DateTime? createdAt}) => DeviceSuspendedRequest(
+  DeviceSuspendedRequest questionRequest({String id = 'ask-1', String? toolCallId, DateTime? createdAt}) => DeviceSuspendedRequest(
     requestId: id,
     sessionId: 'session-1',
+    toolCallId: toolCallId,
     toolName: 'system_ask_user',
     permissionClass: 'clarification',
     scope: 'session',
@@ -261,6 +262,29 @@ void main() {
     ),
   ];
 
+  CanonicalEvent timelineEvent({
+    required String id,
+    required EventKind kind,
+    required int second,
+    int minute = 0,
+    String? text,
+    String? toolCallId,
+    String toolName = 'shell_execute',
+    EventStatus status = EventStatus.running,
+    Map<String, dynamic>? toolInput,
+  }) => CanonicalEvent(
+    id: id,
+    kind: kind,
+    status: status,
+    timestamp: DateTime.utc(2026, 12, 22, 10, minute, second),
+    sessionId: 'session-1',
+    text: text ?? '',
+    toolCallId: toolCallId,
+    tool: kind == EventKind.toolCall
+        ? {'name': toolName, 'input': toolInput ?? const {}}
+        : null,
+  );
+
   for (final kind in const ['permission', 'question', 'secret']) {
     testWidgets('keeps composer visible and usable with $kind card', (tester) async {
       final request = switch (kind) {
@@ -381,6 +405,111 @@ void main() {
     expect(find.byKey(const ValueKey('pending_card:perm-old')), findsNothing);
     expect(find.byKey(const ValueKey('pending_card:ask-new')), findsOneWidget);
     expect(find.byKey(const Key('tool_waiting_permission_icon')), findsNothing);
+  });
+
+  testWidgets('a waiting card renders at its own tool call, not at the tail', (tester) async {
+    final messages = [
+      timelineEvent(id: 'u1', kind: EventKind.userMessage, second: 0, text: 'Start'),
+      timelineEvent(id: 't1', kind: EventKind.toolCall, second: 1, toolCallId: 'call-1'),
+      timelineEvent(id: 'a1', kind: EventKind.finalAnswer, second: 2, text: 'First answer', status: EventStatus.done),
+      timelineEvent(id: 'u2', kind: EventKind.userMessage, second: 3, text: 'Next'),
+      timelineEvent(id: 't2', kind: EventKind.toolCall, second: 4, toolCallId: 'call-2'),
+      timelineEvent(id: 'a2', kind: EventKind.finalAnswer, second: 5, text: 'Second answer', status: EventStatus.done),
+    ];
+    await pumpView(
+      tester,
+      initialMessages: messages,
+      pending: [
+        permissionRequest(id: 'perm-1', toolCallId: 'call-1'),
+        permissionRequest(id: 'perm-2', toolCallId: 'call-2'),
+      ],
+      size: const Size(1280, 2000),
+    );
+    await tester.pumpAndSettle();
+
+    final first = find.byKey(const ValueKey('pending_card:perm-1'));
+    final second = find.byKey(const ValueKey('pending_card:perm-2'));
+    expect(first, findsOneWidget);
+    expect(second, findsOneWidget);
+    // Each card follows its own call and precedes the next timeline row.
+    expect(tester.getTopLeft(first).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(const ValueKey('t1'))).dy));
+    expect(tester.getBottomLeft(first).dy, lessThanOrEqualTo(tester.getTopLeft(find.byKey(const ValueKey('a1'))).dy));
+    expect(tester.getTopLeft(second).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(const ValueKey('t2'))).dy));
+    expect(tester.getBottomLeft(second).dy, lessThan(tester.getTopLeft(find.byKey(const ValueKey('a2'))).dy));
+  });
+
+  testWidgets('a question card holds the place of its hidden running ask_user row', (tester) async {
+    final messages = [
+      timelineEvent(id: 'u1', kind: EventKind.userMessage, second: 0, text: 'Start'),
+      timelineEvent(
+        id: 'ask-event',
+        kind: EventKind.toolCall,
+        second: 1,
+        toolCallId: 'ask-call',
+        toolName: 'system_ask_user',
+        toolInput: const {
+          'questions': [
+            {'question': 'Which mode?', 'options': ['Fast', 'Safe']},
+          ],
+        },
+      ),
+      timelineEvent(id: 'a1', kind: EventKind.finalAnswer, second: 2, text: 'After', status: EventStatus.done),
+    ];
+    await pumpView(
+      tester,
+      initialMessages: messages,
+      pending: [questionRequest(id: 'ask-1', toolCallId: 'ask-call')],
+      size: const Size(1280, 1600),
+    );
+    await tester.pumpAndSettle();
+
+    // The running ask row stays hidden; the card is its place in the timeline.
+    expect(find.byKey(const ValueKey('ask-event')), findsNothing);
+    final card = find.byKey(const ValueKey('pending_card:ask-1'));
+    expect(card, findsOneWidget);
+    expect(tester.getTopLeft(card).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(const ValueKey('u1'))).dy));
+    expect(tester.getBottomLeft(card).dy, lessThan(tester.getTopLeft(find.byKey(const ValueKey('a1'))).dy));
+  });
+
+  testWidgets('a request without its call in the timeline stays in the tail run', (tester) async {
+    final messages = [
+      timelineEvent(id: 'u1', kind: EventKind.userMessage, second: 0, text: 'Start'),
+      timelineEvent(id: 't1', kind: EventKind.toolCall, second: 1, toolCallId: 'call-1'),
+      timelineEvent(id: 'a1', kind: EventKind.finalAnswer, second: 2, text: 'End', status: EventStatus.done),
+    ];
+    await pumpView(
+      tester,
+      initialMessages: messages,
+      pending: [permissionRequest(id: 'perm-orphan', toolCallId: 'call-not-in-window')],
+      size: const Size(1280, 1600),
+    );
+    await tester.pumpAndSettle();
+
+    final card = find.byKey(const ValueKey('pending_card:perm-orphan'));
+    expect(card, findsOneWidget);
+    expect(tester.getTopLeft(card).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(const ValueKey('a1'))).dy));
+  });
+
+  testWidgets('a reload places the waiting card at the same call again', (tester) async {
+    final messages = [
+      timelineEvent(id: 'u1', kind: EventKind.userMessage, second: 0, text: 'Start'),
+      timelineEvent(id: 't1', kind: EventKind.toolCall, second: 1, toolCallId: 'call-1'),
+      timelineEvent(id: 'a1', kind: EventKind.finalAnswer, second: 2, text: 'End', status: EventStatus.done),
+    ];
+    final pending = [permissionRequest(id: 'perm-reload', toolCallId: 'call-1')];
+    await pumpView(tester, initialMessages: messages, pending: pending, size: const Size(1280, 1600));
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('pending_card:perm-reload'));
+    expect(card, findsOneWidget);
+    expect(tester.getTopLeft(card).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(const ValueKey('t1'))).dy));
+    expect(tester.getBottomLeft(card).dy, lessThan(tester.getTopLeft(find.byKey(const ValueKey('a1'))).dy));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pumpView(tester, initialMessages: messages, pending: pending, size: const Size(1280, 1600));
+    await tester.pumpAndSettle();
+    expect(card, findsOneWidget);
+    expect(tester.getTopLeft(card).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(const ValueKey('t1'))).dy));
+    expect(tester.getBottomLeft(card).dy, lessThan(tester.getTopLeft(find.byKey(const ValueKey('a1'))).dy));
   });
 
   List<CanonicalEvent> longMessages() => [
@@ -794,7 +923,7 @@ void main() {
     controller.jumpTo(controller.position.minScrollExtent);
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
-      final resolved = inputCubit.stream.firstWhere((state) => state.effectivePendingSuspendedRequests.isEmpty);
+      final resolved = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.isEmpty);
       sessionMessagesCubit.emitState(sessionMessagesCubit.state.copyWith(clearPendingSuspendedRequest: true));
       await resolved;
     });
