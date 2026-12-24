@@ -17,6 +17,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_route_
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'refused_acceptance_release.dart';
+import 'session_projection.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
@@ -48,6 +49,12 @@ class SessionCubit extends Cubit<SessionState> {
   /// switch coordinator in the messages cubit.
   final Map<String, SessionNotificationSwitchState> notificationSwitches = {};
   final Map<String, StreamSubscription> _routeSubscriptions = {};
+  late final SessionProjection _projection = SessionProjection(
+    getState: () => state,
+    emit: emit,
+    conversationCacheRepository: conversationCacheRepository,
+    notificationSwitches: notificationSwitches,
+  );
   late final bool _ownsProcessingStore;
   StreamSubscription? _agentStateSubscription;
   StreamSubscription<DeviceConversationCacheSnapshot>? _cacheSubscription;
@@ -441,94 +448,23 @@ class SessionCubit extends Cubit<SessionState> {
     String? providerId,
     String? model,
     String? thinkingMode,
-  }) {
-    final normalizedProvider = providerId?.trim();
-    final effectiveProvider = (normalizedProvider == null || normalizedProvider.isEmpty) ? null : normalizedProvider;
-    final normalizedModel = model?.trim();
-    final effectiveModel = (normalizedModel == null || normalizedModel.isEmpty) ? null : normalizedModel;
-    final normalizedThinking = thinkingMode?.trim();
-    final effectiveThinking = (normalizedThinking == null || normalizedThinking.isEmpty) ? null : normalizedThinking;
-    final hasThinkingKey = thinkingMode != null;
-
-    _projectSession(
-      sessionId,
-      (s) => s.copyWith(
-        modelProvider: effectiveProvider ?? s.modelProvider,
-        model: effectiveModel ?? s.model,
-        thinkingMode: hasThinkingKey ? effectiveThinking : s.thinkingMode,
-        clearThinkingMode: hasThinkingKey && effectiveThinking == null,
-      ),
-    );
-  }
+  }) => _projection.applyRoutePreferences(
+    sessionId,
+    providerId: providerId,
+    model: model,
+    thinkingMode: thinkingMode,
+  );
 
   /// Applies a raw `notifications_enabled` metadata value to [sessionId].
   ///
   /// A null [rawValue] removes the key, restoring the unset default. Returns
   /// the Agent-confirmed value, which a refused request restores exactly;
   /// [confirm] records [rawValue] as that confirmed value.
-  Object? applySessionNotificationsEnabled(String sessionId, Object? rawValue, {bool confirm = false}) {
-    final previous = _projectSession(sessionId, (s) {
-      final metadata = <String, dynamic>{...?s.metadata};
-      if (rawValue == null) {
-        metadata.remove('notifications_enabled');
-      } else {
-        metadata['notifications_enabled'] = rawValue;
-      }
-      return s.copyWith(metadata: metadata);
-    });
-    final switchState = notificationSwitches.putIfAbsent(sessionId, SessionNotificationSwitchState.new);
-    final confirmed = switchState.hasConfirmed ? switchState.confirmed : previous?.metadata?['notifications_enabled'];
-    switchState..confirmed = confirm ? rawValue : confirmed..hasConfirmed = true;
-    return confirmed;
-  }
+  Object? applySessionNotificationsEnabled(String sessionId, Object? rawValue, {bool confirm = false}) =>
+      _projection.applyNotificationsEnabled(sessionId, rawValue, confirm: confirm);
 
-  /// Replaces every copy of [sessionId] with the result of [update].
-  ///
-  /// The cache is authoritative when it holds the session; otherwise the
-  /// per-device lists and the selected session are updated together. Returns
-  /// the session as it was before the update, or null when nothing matched.
-  Session? _projectSession(String sessionId, Session Function(Session) update) {
-    final selected = state.selectedSession;
-    final target = selected?.id == sessionId
-        ? selected
-        : state.agentSessions.values
-            .expand((sessions) => sessions)
-            .where((session) => session.id == sessionId)
-            .firstOrNull;
-    final deviceId = target?.deviceId;
-
-    if (conversationCacheRepository != null && deviceId != null) {
-      final list = conversationCacheRepository!.sessionsForDevice(deviceId);
-      final index = list.indexWhere((s) => s.id == sessionId);
-      if (index != -1) {
-        final previous = list[index];
-        final updated = update(previous);
-        conversationCacheRepository!.applySessionUpdated(deviceId, updated);
-        if (selected?.id == sessionId) {
-          emit(state.copyWith(selectedSession: updated));
-        }
-        return previous;
-      }
-    }
-
-    final sessionsByAgent = {
-      for (final entry in state.agentSessions.entries)
-        entry.key: [
-          for (final session in entry.value)
-            if (session.id == sessionId) update(session) else session,
-        ],
-    };
-    final updatedSelected = selected?.id == sessionId ? update(selected!) : selected;
-    emit(state.copyWith(selectedSession: updatedSelected, agentSessions: sessionsByAgent));
-    return target;
-  }
-
-  void applyThinkingMode(String sessionId, String? thinkingMode) {
-    applySessionRoutePreferences(
-      sessionId,
-      thinkingMode: thinkingMode ?? '',
-    );
-  }
+  void applyThinkingMode(String sessionId, String? thinkingMode) =>
+      _projection.applyThinkingMode(sessionId, thinkingMode);
 
   void transferNewConversationDraftToSession(
     String deviceId,
