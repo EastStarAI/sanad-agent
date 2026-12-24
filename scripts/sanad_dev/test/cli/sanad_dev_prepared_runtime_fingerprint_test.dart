@@ -7,11 +7,12 @@ import '../support/sanad_dev_bootstrap_harness.dart';
 /// The prepared-runtime fingerprint must cover the same transitive input closure
 /// the component cache does.
 ///
-/// `scripts/sanad_dev` depends on `shared/public_service_endpoints` and
-/// `shared/windows_path` through `path:` dependencies, and both are compiled into
-/// the runtime CLI. Hashing only the package itself keeps the recorded stamp
-/// matching after a `shared/` edit, so `run`, `reset`, `switch`, and `apply`
-/// silently execute code the developer no longer has.
+/// `scripts/sanad_dev` depends on `shared/public_service_endpoints`,
+/// `shared/process_identity`, and `shared/windows_path` through `path:`
+/// dependencies, and all are compiled into the runtime CLI. Hashing only the
+/// package itself keeps the recorded stamp matching after a `shared/` edit, so
+/// `run`, `reset`, `switch`, and `apply` silently execute code the developer no
+/// longer has.
 void main() {
   final harness = SanadDevBootstrapHarness();
   late File calls;

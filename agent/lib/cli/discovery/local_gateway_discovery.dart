@@ -657,7 +657,7 @@ class LocalGatewayDiscovery {
       // running as this user can write it. A record whose owner is gone points
       // at a port that some other process may hold now, so it is stale and no
       // credential is sent to it.
-      if (!record.ownerProcessIsAlive) {
+      if (!await record.ownerProcessIsAlive) {
         throw GatewayDiscoveryException(
           'The runtime record for Sanad Home $selectedHome was published by '
           'process ${record.ownerProcessId}, which is no longer running (or '
@@ -749,12 +749,12 @@ class LocalGatewayDiscovery {
     //    targeted probe; without one, the default port and scan keep the old
     //    speculative single-request policy.
     final recorded = LocalGatewayEndpointRecord.tryRead(homePath: resolvedHome);
-    final recordedEndpoint =
-        recorded != null &&
-            recorded.homeId == expectedHomeId &&
-            recorded.ownerProcessIsAlive
-        ? recorded
-        : null;
+    LocalGatewayEndpointRecord? recordedEndpoint;
+    if (recorded != null &&
+        recorded.homeId == expectedHomeId &&
+        await recorded.ownerProcessIsAlive) {
+      recordedEndpoint = recorded;
+    }
     if (recordedEndpoint != null) {
       final recordHealth = await probeTargeted(
         recordedEndpoint.host,

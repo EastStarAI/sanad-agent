@@ -107,9 +107,14 @@ The CLI auto-discovers active runtime configuration from `SANAD_HOME`:
      exit — a runtime that refuses to stop is worse than a record the next call
      fails closed on. A record is
      usable only when it is owner-only (`0600`), names a loopback host, carries
-     a process id that is still alive, and its `home_id` matches the selected
-     Home's identity; the answer is then accepted only when `/health` reports
-     the same `home_id`. Removal is ownership-checked and atomic: the record is
+     a process id that is still alive and whose command is a Sanad Agent runtime
+     (source or compiled, classified by `shared/process_identity/`), and its
+     `home_id` matches the selected Home's identity; the answer is then accepted
+     only when `/health` reports the same `home_id`. A live unrelated process
+     that reused the recorded PID is stale: no `/health` probe and no credential
+     is sent. If the process command cannot be read at all, the record keeps the
+     alive answer so a false stale record never lets a second Agent start on the
+     same Home. Removal is ownership-checked and atomic: the record is
      claimed with a rename before the identity is re-verified, so a draining
      daemon can never delete a successor runtime's republished record. An
      unclean death (`SIGKILL`) leaves the record to fail closed as
@@ -141,13 +146,14 @@ The CLI auto-discovers active runtime configuration from `SANAD_HOME`:
      the default Home's port `58085`; a named Home, a scanned port, or a
      *mismatching* `home_id` always fails closed.
    - A selected Home with no live record, a stale record (its publisher process
-     is gone), an unreachable recorded endpoint, or a daemon that serves another
+     is gone or its PID names a live non-Agent process), an unreachable
+     recorded endpoint, or a daemon that serves another
      Home fails closed with exit code `78` and an actionable message. A
      Home-selected call never probes `58085` and never scans the range, so an
      unpinned mutating command can no longer attach to another Home's runtime.
    - Default Home only: first probe this Home's own live runtime record
      (`.local_gateway_endpoint.json`, owner-only, matching `home_id`, and
-     naming an alive owner process) with the targeted probe policy. Only that
+     naming a live Sanad Agent owner process) with the targeted probe policy. Only that
      live record earns the patient bound; without one, `http://127.0.0.1:58085/health`
      and the `58086`–`58185` scan keep the speculative single-request bound
      (`300 ms` by default) for every caller, so a default Home with no record

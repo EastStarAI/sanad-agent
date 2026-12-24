@@ -337,28 +337,6 @@ String? validateManagedRuntimeRecord({
   return null;
 }
 
-Future<String?> readProcessIdentity(int pid) async {
-  if (pid <= 0) return null;
-  if (Platform.isWindows) {
-    final result = await Process.run('powershell', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      '(Get-CimInstance Win32_Process -Filter "ProcessId = $pid" | '
-          'Select-Object CreationDate,CommandLine | ConvertTo-Json -Compress)',
-    ]);
-    final value = result.stdout.toString().trim();
-    return result.exitCode == 0 && value.isNotEmpty ? value : null;
-  }
-  final result = await Process.run(
-    'ps',
-    ['-ww', '-p', '$pid', '-o', 'lstart=', '-o', 'command='],
-    environment: const {'LC_ALL': 'C'},
-  );
-  final value = result.stdout.toString().trim();
-  return result.exitCode == 0 && value.isNotEmpty ? value : null;
-}
-
 bool _sameOwnershipPath(String first, String second) {
   String canonical(String value) {
     try {

@@ -14,6 +14,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_cre
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 
 import '../support/isolated_sanad_test_home.dart';
+import '../support/live_agent_command_process.dart';
 
 /// Records every probed URL and answers from an in-memory endpoint map.
 ///
@@ -84,6 +85,15 @@ void main() {
   late Directory home;
   late Directory otherHome;
   late _RecordingHttpClient client;
+  late LiveAgentCommandProcess liveOwner;
+
+  setUpAll(() async {
+    liveOwner = await LiveAgentCommandProcess.start();
+  });
+
+  tearDownAll(() async {
+    await liveOwner.stop();
+  });
 
   /// Writes [contents], then restricts the file to 0600 on POSIX so the readers
   /// that now require owner-only files accept it.
@@ -109,7 +119,7 @@ void main() {
         'home_id': homeId ?? sanadHomeIdentity(selected.path),
         'host': host,
         'port': port,
-        'pid': ownerProcessId ?? pid,
+        'pid': ownerProcessId ?? liveOwner.pid,
       }),
     );
   }
@@ -736,6 +746,27 @@ void main() {
           stopwatch.elapsed,
           lessThan(const Duration(seconds: 3)),
         );
+      },
+    );
+
+    test(
+      'a default Home record whose live PID is unrelated is stale and not probed',
+      () async {
+        writeRecord(home, port: 58311, ownerProcessId: pid);
+        client.endpoints['127.0.0.1:58311'] = healthBody(home);
+        client.delays['127.0.0.1:58311'] = const Duration(milliseconds: 450);
+
+        final stopwatch = Stopwatch()..start();
+        final result = await discoveryFor(home, selectedFlag: false).discover();
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(
+          client.requests.where((uri) => uri.port == 58311),
+          isEmpty,
+          reason: 'a live unrelated PID must not earn the patient probe',
+        );
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
       },
     );
 

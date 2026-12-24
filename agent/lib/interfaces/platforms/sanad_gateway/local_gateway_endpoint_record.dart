@@ -9,6 +9,8 @@ import 'package:sanad_agent/core/sanad_home/loopback_policy.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/core/sanad_home/test_runtime_isolation.dart';
+import 'package:sanad_process_identity/process_identity.dart'
+    show isAgentProcessAlive;
 
 /// The live local-gateway endpoint that a Home's daemon published when it
 /// bound its listener.
@@ -50,12 +52,19 @@ class LocalGatewayEndpointRecord {
   String toString() =>
       'LocalGatewayEndpointRecord(host: $host, port: $port, homeId: $homeId)';
 
-  /// Whether the process that published this record still exists.
+  /// Whether the process that published this record exists and is a Sanad
+  /// Agent runtime.
   ///
   /// A record left behind by a crashed or stopped daemon keeps pointing at a
   /// port that another process may since have taken, so callers must treat a
-  /// dead owner as a stale record rather than as an endpoint.
-  bool get ownerProcessIsAlive => isProcessAlive(ownerProcessId);
+  /// dead owner, or a live unrelated process that reused the PID, as a stale
+  /// record rather than as an endpoint. A busy or slow Agent stays live because
+  /// this reads only the OS process command and never probes the endpoint.
+  ///
+  /// When the process command cannot be read at all, today's answer is kept
+  /// (alive for a live PID): a false "stale" would let a second Agent start on
+  /// the same Home, which is worse than a wait.
+  Future<bool> get ownerProcessIsAlive => isAgentProcessAlive(ownerProcessId);
 
   /// Publishes the endpoint this process bound for the active Home.
   ///
@@ -250,43 +259,5 @@ class LocalGatewayEndpointRecord {
         'Could not remove the local gateway runtime record on shutdown: $error',
       );
     }
-  }
-}
-
-/// Whether [processId] names a live process.
-///
-/// Liveness only: it answers "is something there", never "is that something
-/// the daemon of this Home". A pid can also be reused by an unrelated process,
-/// so this is one more signal for detecting a stale record, not proof of
-/// identity. A check that cannot run at all (a missing `kill`/`tasklist`)
-/// reports "not alive", so an unverifiable record fails closed. See the
-/// challenge/HMAC follow-up in
-/// `docs/technical/user_data_protection_and_minimization.md`.
-bool isProcessAlive(int processId) {
-  if (processId <= 0) return false;
-  if (processId == pid) return true;
-  try {
-    if (Platform.isWindows) {
-      final result = Process.runSync('tasklist', [
-        '/FI',
-        'PID eq $processId',
-        '/FO',
-        'CSV',
-        '/NH',
-      ]);
-      final fields = result.stdout.toString().split(',');
-      return result.exitCode == 0 &&
-          fields.length > 1 &&
-          fields[1].replaceAll('"', '').trim() == '$processId';
-    }
-    // POSIX: signal 0 performs the existence and permission checks without
-    // delivering a signal. Dart exposes no signal-0 constant, so the `kill`
-    // utility is used: exit 0 means the process exists for this user. A
-    // non-zero exit also covers "exists but owned by another user", which a
-    // daemon serving this Home cannot be.
-    final result = Process.runSync('kill', ['-0', '$processId']);
-    return result.exitCode == 0;
-  } catch (_) {
-    return false;
   }
 }

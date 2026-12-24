@@ -62,6 +62,7 @@ These files are mandatory execution contracts governing subdirectories. Always r
 - [AGENTS](./shared/auth_lock/AGENTS.md): Rules governing ./shared/auth_lock.
 - [AGENTS](./shared/client_identity/AGENTS.md): Rules governing privacy-safe Client display references shared by Agent and Client.
 - [AGENTS](./shared/public_service_endpoints/AGENTS.md): Rules governing ./shared/public_service_endpoints.
+- [AGENTS](./shared/process_identity/AGENTS.md): Rules governing ./shared/process_identity.
 - [AGENTS](./shared/windows_path/AGENTS.md): Rules governing ./shared/windows_path.
 
 ## Functional Features & Architecture Guides
@@ -383,6 +384,7 @@ These files are mandatory execution contracts governing subdirectories. Always r
 - [Busy Agent Run Task](docs/plans/tasks/done/787-busy-agent-run.md): Card 466 record: only a default Home's live runtime endpoint record gets the patient targeted probe so a busy healthy Agent is attached to instead of reported missing; without a live record, the default port and scan keep the speculative 300 ms single-request policy for every caller; a timed-out live record stops discovery with the not-confirmed result and no further probe; `workspace` reuses its verified discovery result; every gateway-backed CLI first discovery selects `startupAttach` while `doctor`, reconnect, and the forced-standalone pre-check keep single-probe semantics.
 - [Watch Route and Limits Task](docs/plans/tasks/done/791-watch-route-and-limits.md): Card 470 record: `watch` prints one `ROUTE` line per `completed`, `failed`, `blocked`, or `provider_wait` event of a `sanad` task naming the model that ran, the provider display name (else the instance id's first 8 characters), and the provider's usage limits from one bounded 5 s `providers usage <instance-id> --json` read per provider and batch through the task's own command; `limits unknown` when unavailable or late, reset time only at 80% or more, and `agy` prints its model without a call.
 - [Native Build Check Task](docs/plans/tasks/done/792-native-build-check.md): Card 469 record: per-platform compile lanes in Public CI (iOS simulator, macOS, Android APK) selected by the existing changed-path classifier, the writer and reviewer skill rules requiring compile evidence for native files, and the local proofs of the iOS and Android commands.
+- [Stale Agent Record Task](docs/plans/tasks/done/795-stale-agent-record.md): Card 476 record: `LocalGatewayEndpointRecord.ownerProcessIsAlive` now requires the recorded PID to be alive and running a Sanad Agent command, classified once by `shared/process_identity/` from process existence/identity primitives shared with `sanad-dev`; a live unrelated PID is stale (`home_runtime_stale`, no probe or token), unreadable commands keep the alive answer, source and compiled `sanad`/`sanad-<sha>`/release/cache/bundled Agent names are recognized, and existing live-owner fixtures use a real fake Agent command process.
 
 ## Reference Projects
 

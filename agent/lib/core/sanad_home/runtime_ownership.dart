@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart'
+import 'package:sanad_process_identity/process_identity.dart'
     show isProcessAlive;
 
 import 'sanad_home_bootstrap.dart';

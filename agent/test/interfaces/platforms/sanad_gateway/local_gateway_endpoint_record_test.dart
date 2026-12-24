@@ -8,8 +8,10 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
+import 'package:sanad_process_identity/process_identity.dart';
 
 import '../../../support/isolated_sanad_test_home.dart';
+import '../../../support/live_agent_command_process.dart';
 
 void main() {
   useIsolatedSanadTestHome();
@@ -257,5 +259,29 @@ void main() {
     expect(isProcessAlive(pid), isTrue);
     expect(isProcessAlive(0), isFalse);
     expect(isProcessAlive(4194304), isFalse);
+  });
+
+  test('owner liveness requires a live Agent command', () async {
+    final unrelated = LocalGatewayEndpointRecord(
+      homeId: 'home',
+      host: '127.0.0.1',
+      port: 58130,
+      ownerProcessId: pid,
+    );
+    expect(
+      await unrelated.ownerProcessIsAlive,
+      isFalse,
+      reason: 'the live test runner is not a Sanad Agent command',
+    );
+
+    final agentProcess = await LiveAgentCommandProcess.start();
+    addTearDown(agentProcess.stop);
+    final agent = LocalGatewayEndpointRecord(
+      homeId: 'home',
+      host: '127.0.0.1',
+      port: 58130,
+      ownerProcessId: agentProcess.pid,
+    );
+    expect(await agent.ownerProcessIsAlive, isTrue);
   });
 }
