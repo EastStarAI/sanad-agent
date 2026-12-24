@@ -29,9 +29,19 @@ function fixtureRoot(name) {
   return realpathSync(mkdtempSync(join(tmpdir(), name)));
 }
 
-function runWatch(args) {
+function isolatedEnv(root) {
+  const config = join(root, 'config');
+  mkdirSync(join(config, 'delegate-task-supervisor'), { recursive: true });
+  const env = { ...process.env, XDG_CONFIG_HOME: config, APPDATA: config };
+  delete env.SANAD_STATE_HOME;
+  delete env.SANAD_HOME;
+  return env;
+}
+
+function runWatch(root, args) {
   return execFileSync(process.execPath, [SUPERVISOR, 'watch', ...args], {
     encoding: 'utf8',
+    env: isolatedEnv(root),
     timeout: 30_000,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -154,7 +164,7 @@ test('watch merges local action first, then running-card lines, then batched ext
   const source = writeSource(root, ['op: #7 owner answered the decision', 'op: #9 new card']);
   writeFileSync(join(root, 'running.txt'), '#7\n', 'utf8');
 
-  const output = runWatch([
+  const output = runWatch(root, [
     '--run', runDir,
     '--cursor', join(root, 'cursor.json'),
     '--external', `node ${source}`,
@@ -176,7 +186,7 @@ test('a failing external source notices and restarts without blocking local even
   const failing = join(root, 'failing.mjs');
   writeFileSync(failing, 'process.exit(3);\n', 'utf8');
 
-  const output = runWatch([
+  const output = runWatch(root, [
     '--run', runDir,
     '--cursor', join(root, 'cursor.json'),
     '--external', `node ${failing}`,
@@ -194,7 +204,7 @@ test('a file source resumes from the cursor offset instead of replaying settled 
   const first = 'op: #1 first event\nop: #2 second event\n';
   writeFileSync(inbox, first, 'utf8');
 
-  const firstOutput = runWatch(['--cursor', cursorPath, '--external', `file:${inbox}`, '--once', '--linger-sec', '1']);
+  const firstOutput = runWatch(root, ['--cursor', cursorPath, '--external', `file:${inbox}`, '--once', '--linger-sec', '1']);
   assert.match(firstOutput, /#1 first event/);
   assert.match(firstOutput, /#2 second event/);
   const cursor = JSON.parse(readFileSync(cursorPath, 'utf8'));
@@ -202,7 +212,7 @@ test('a file source resumes from the cursor offset instead of replaying settled 
   assert.equal(cursor.external.offset, Buffer.byteLength(first));
 
   appendFileSync(inbox, 'op: #3 third event\n', 'utf8');
-  const secondOutput = runWatch(['--cursor', cursorPath, '--external', `file:${inbox}`, '--once', '--linger-sec', '1']);
+  const secondOutput = runWatch(root, ['--cursor', cursorPath, '--external', `file:${inbox}`, '--once', '--linger-sec', '1']);
   assert.match(secondOutput, /#3 third event/);
   assert.doesNotMatch(secondOutput, /#1 first event/, 'settled lines are not replayed');
 });
@@ -260,7 +270,7 @@ test('watch keeps local events while an unreadable file source stays bounded', {
   writeFileSync(inbox, 'op: #4 hidden event\n', 'utf8');
   chmodSync(inbox, 0o000);
 
-  const output = runWatch([
+  const output = runWatch(root, [
     '--run', runDir,
     '--cursor', join(root, 'cursor.json'),
     '--external', `file:${inbox}`,

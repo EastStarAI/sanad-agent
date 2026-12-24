@@ -42,7 +42,14 @@ After each printed text event in an unconfigured invocation (and attached as
 from cheap local reads only; a machine-local wrapper script that filtered
 events and ran these checks is retired. In the configured grouped mode the
 summary is one closing `now:` line per batch instead, and the version note
-appears only when a code path is actually behind. It reports seats
+appears only when a code path is actually behind. `running:` and `seats`
+count only working tasks (their number matches the names shown); tasks stopped
+and waiting for the coordinator (`blocked`, `needs_input`, `needs_permission`)
+appear first as `STOPPED, needs you: <task> (<reason>, <duration>)`. While such
+a task stays untouched, `watch` emits a `stopped_reminder` event every 10
+minutes (which ends `watch --once` and persists in `cursor.stopped` across
+restarts without repeating at once) until the task is continued, cancelled and
+dispatched again, or the run is closed. It reports seats
 `active/max` and `queued`, commits behind the locally known `origin/main` for
 the delegation CLI the supervisor spawns (`sanad --version` now prints its build
 `Commit:`; the build SHA is cached while the count is recomputed against the

@@ -14,7 +14,8 @@ import { basename, join, resolve } from 'node:path';
 
 import { codeStaleness } from './supervisor-provenance.mjs';
 import { formatDuration, parseIsoMillis, runPaths } from './supervisor-core.mjs';
-import { TERMINAL_STATUSES } from './supervisor-events.mjs';
+import { STOPPED_STATUSES, TERMINAL_STATUSES } from './supervisor-events.mjs';
+import { clockNowMs } from './supervisor-test-clock.mjs';
 
 const SUMMARY_COMMAND_TIMEOUT_MS = 10_000;
 const GIT_TIMEOUT_MS = 2_000;
@@ -462,16 +463,31 @@ function formatSummaryLine(shared, daemonBehind) {
  */
 export function formatNowLine({ runDirs, manifests, options, cache = {} }) {
   const shared = buildSharedSummary({ runDirs, manifests, options, cache });
-  const now = Date.now();
+  const now = clockNowMs();
+  const stopped = [];
   const running = [];
+  let max = 0;
+  let queued = 0;
   for (const manifest of manifests) {
-    for (const task of Object.values(manifest?.tasks ?? {})) {
-      if (!task || TERMINAL_STATUSES.has(task.status) || ['queued', 'held'].includes(task.status)) continue;
-      const since = parseIsoMillis(task.stateSince) ?? parseIsoMillis(task.startedAt);
-      running.push(since == null ? task.id : `${task.id} (${formatDuration(Math.max(0, now - since))})`);
+    if (!manifest || typeof manifest !== 'object') continue;
+    if (Number.isInteger(manifest.maxConcurrency)) max += manifest.maxConcurrency;
+    for (const task of Object.values(manifest.tasks ?? {})) {
+      if (!task || TERMINAL_STATUSES.has(task.status)) continue;
+      if (task.status === 'queued') { queued += 1; continue; }
+      if (task.status === 'held') continue;
+      const since = parseIsoMillis(task.stateSince) ?? parseIsoMillis(task.blockedAt) ?? parseIsoMillis(task.startedAt);
+      const age = since == null ? null : formatDuration(Math.max(0, now - since));
+      if (STOPPED_STATUSES.has(task.status)) {
+        const reason = task.cause ?? task.daemonRetryReason ?? task.status;
+        stopped.push(`${task.id} (${age == null ? reason : `${reason}, ${age}`})`);
+      } else {
+        running.push(age == null ? task.id : `${task.id} (${age})`);
+      }
     }
   }
-  const parts = [shared.seats];
+  const parts = [];
+  if (stopped.length) parts.push(`STOPPED, needs you: ${stopped.join(', ')}`);
+  parts.push(`seats ${running.length}/${max} queued=${queued}`);
   if (shared.situation) parts.push(shared.situation);
   parts.push(`running: ${running.length ? running.join(', ') : 'none'}`);
   const firstTask = runDirs.flatMap((runDir) => readTasks(runDir)).find((task) => Array.isArray(task?.args) && task.args.length) ?? null;

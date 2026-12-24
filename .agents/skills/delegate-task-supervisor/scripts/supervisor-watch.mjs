@@ -32,6 +32,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import {
+  STOPPED_STATUSES,
   TERMINAL_STATUSES,
   WATCH_EVENT_VERSION,
   cardHookFailureReason,
@@ -52,6 +53,7 @@ const CURSOR_VERSION = 'delegate-watch-cursor.v1';
 // and no earlier hook run; three failed health checks in a row are worth one
 // event; a hook is bounded so a stuck command can never freeze the watcher.
 const QUIET_MINUTE_MS = 60_000;
+const STOPPED_REMIND_MS = 10 * 60_000;
 const HEALTH_FAILURE_THRESHOLD = 3;
 const HOOK_TIMEOUT_MS = 120_000;
 const HOOK_OUTPUT_LIMIT = 8 * 1024;
@@ -442,17 +444,16 @@ function runBoundedRead(invocation, specTask) {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch {
-      resolvePromise({ stdout: '', stderr: '' });
+      resolvePromise('');
       return;
     }
     let stdout = '';
-    let stderr = '';
     let settled = false;
     const finish = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolvePromise({ stdout, stderr });
+      resolvePromise(stdout);
     };
     const timer = setTimeout(() => {
       // A wrapper like fvm can leave the real process alive on these pipes, so
@@ -464,9 +465,7 @@ function runBoundedRead(invocation, specTask) {
     }, LIMITS_TIMEOUT_MS);
     timer.unref();
     child.stdout?.setEncoding('utf8');
-    child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (chunk) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk) => { stderr += chunk; });
     child.once('error', finish);
     child.once('close', finish);
   });
@@ -499,9 +498,7 @@ function formatLimits(projection) {
   const segments = [];
   for (const window of projection.windows) {
     if (!window || typeof window.type !== 'string') continue;
-    const usedRaw = window.used_percent != null
-      ? Number(window.used_percent)
-      : (window.remaining_percent != null ? 100 - Number(window.remaining_percent) : NaN);
+    const usedRaw = window.used_percent == null ? NaN : Number(window.used_percent);
     if (!Number.isFinite(usedRaw)) continue;
     const used = Math.round(usedRaw * 10) / 10;
     let segment = `${window.type} ${Number.isInteger(used) ? used : used.toFixed(1)}%`;
@@ -530,9 +527,9 @@ function resolveEventRoute(entry, task, specTask) {
   let model = null;
   for (const source of sources) {
     if (!source || typeof source !== 'object') continue;
-    instanceId ??= firstText(source.providerInstanceId, source.provider_instance_id);
-    label ??= firstText(source.provider, source.providerName, source.provider_name);
-    model ??= firstText(source.model, source.modelId, source.model_id);
+    instanceId ??= firstText(source.providerInstanceId);
+    label ??= firstText(source.provider);
+    model ??= firstText(source.model);
   }
   return { instanceId, label, model };
 }
@@ -571,19 +568,17 @@ function planRouteLines(batch, { runDirs, manifests }) {
     if (!usageReads.has(instanceId)) {
       const invocation = providersInvocation(target.specTask, ['providers', 'usage', instanceId, '--json']);
       const read = invocation
-        ? runBoundedRead(invocation, target.specTask).then(({ stdout, stderr }) => (
-          parseJsonLine(stdout, (value) => typeof value.status === 'string')
-            ?? parseJsonLine(stderr, (value) => typeof value.status === 'string')
-        )).catch(() => null)
+        ? runBoundedRead(invocation, target.specTask)
+          .then((stdout) => parseJsonLine(stdout, (value) => typeof value.status === 'string'))
+          .catch(() => null)
         : Promise.resolve(null);
       usageReads.set(instanceId, read);
     }
     if (namesPromise === null) {
       const invocation = providersInvocation(target.specTask, ['providers', '--json']);
       namesPromise = invocation
-        ? runBoundedRead(invocation, target.specTask).then(({ stdout, stderr }) => {
-          const doc = parseJsonLine(stdout, (value) => Array.isArray(value.providers))
-            ?? parseJsonLine(stderr, (value) => Array.isArray(value.providers));
+        ? runBoundedRead(invocation, target.specTask).then((stdout) => {
+          const doc = parseJsonLine(stdout, (value) => Array.isArray(value.providers));
           const names = new Map();
           for (const provider of doc?.providers ?? []) {
             const id = firstText(provider?.id);
@@ -889,8 +884,64 @@ export async function watchCommand(options) {
   let lastWorkAnswer = typeof initialWork?.lastAnswer === 'string' ? initialWork.lastAnswer : null;
   let lastAfterFailure = typeof initialAfter?.lastFailure === 'string' ? initialAfter.lastFailure : null;
   const workAnswerByEntry = new WeakMap();
+  const stoppedSentAtByEntry = new WeakMap();
+  const pendingStopped = new Map();
+  const stoppedFirstSeen = new Map();
+  let liveStoppedKeys = new Set();
   let pendingHookState = {};
   const hookQueue = [];
+
+  const readStoppedReminders = (manifests, localBatch) => {
+    const now = clockNowMs();
+    const live = new Set();
+    const entries = [];
+    for (let index = 0; index < runDirs.length; index += 1) {
+      const runDir = runDirs[index];
+      const manifest = manifests[index];
+      if (!manifest || manifest.closed === true || runIsFinished(runDir)) continue;
+      for (const task of Object.values(manifest.tasks ?? {})) {
+        if (!task || !STOPPED_STATUSES.has(task.status)) continue;
+        const sinceIso = task.stateSince ?? task.blockedAt ?? '';
+        const key = `${runDir}|${task.id}|${task.status}|${task.attempt ?? 1}|${sinceIso}`;
+        live.add(key);
+        const reportedNow = localBatch.some(
+          (entry) => entry.run === runDir && entry.taskId === task.id && entry.to === task.status,
+        );
+        if (reportedNow) {
+          pendingStopped.set(key, now);
+          continue;
+        }
+        const saved = cursor.stopped?.[key];
+        const sinceMs = parseIsoMillis(sinceIso);
+        let lastAt = Number.isFinite(saved) ? saved : sinceMs;
+        if (lastAt == null) {
+          if (!stoppedFirstSeen.has(key)) stoppedFirstSeen.set(key, now);
+          lastAt = stoppedFirstSeen.get(key);
+        }
+        if (now - lastAt < STOPPED_REMIND_MS) continue;
+        const reason = task.cause ?? task.daemonRetryReason ?? task.status;
+        const age = formatDuration(Math.max(0, now - (sinceMs ?? lastAt)));
+        const at = new Date(now).toISOString();
+        const entry = {
+          version: WATCH_EVENT_VERSION,
+          run: runDir,
+          source: 'stopped_task',
+          kind: 'stopped_reminder',
+          taskId: task.id,
+          status: task.status,
+          cause: reason,
+          stoppedKey: key,
+          at,
+          actionable: true,
+          line: `${at}  ${task.id}  STOPPED, needs you (${reason}, ${age})  continue, or cancel and dispatch again`,
+        };
+        stoppedSentAtByEntry.set(entry, now);
+        entries.push(entry);
+      }
+    }
+    liveStoppedKeys = live;
+    return entries;
+  };
 
   const runHook = (command) => {
     const result = spawnSync(command, {
@@ -1030,6 +1081,25 @@ export async function watchCommand(options) {
       changed = true;
     }
     pendingHookState = {};
+    if (pendingStopped.size > 0) {
+      cursor.stopped ??= {};
+      for (const [key, atMs] of pendingStopped) {
+        if (cursor.stopped[key] !== atMs) {
+          cursor.stopped[key] = atMs;
+          changed = true;
+        }
+      }
+      pendingStopped.clear();
+    }
+    if (cursor.stopped && typeof cursor.stopped === 'object') {
+      for (const key of Object.keys(cursor.stopped)) {
+        const owned = runDirs.some((runDir) => key.startsWith(`${runDir}|`));
+        if (owned && !liveStoppedKeys.has(key)) {
+          delete cursor.stopped[key];
+          changed = true;
+        }
+      }
+    }
     if (changed) saveCursor(cursorPath, cursor);
     if (pendingReminderIds.size > 0) {
       const ids = [...pendingReminderIds];
@@ -1072,6 +1142,9 @@ export async function watchCommand(options) {
       } else if (entry.kind === 'idle_work' && hooks.work && workAnswerByEntry.has(entry)) {
         pendingHookState.work = { command: hooks.work, lastAnswer: workAnswerByEntry.get(entry) };
         workAnswerByEntry.delete(entry);
+      } else if (entry.kind === 'stopped_reminder' && entry.stoppedKey && stoppedSentAtByEntry.has(entry)) {
+        pendingStopped.set(entry.stoppedKey, stoppedSentAtByEntry.get(entry));
+        stoppedSentAtByEntry.delete(entry);
       }
       inFlight -= 1;
       if (inFlight === 0) {
@@ -1118,9 +1191,10 @@ export async function watchCommand(options) {
     const localBatch = scan();
     const dueReminders = readDueReminders();
     const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
+    const stoppedDue = readStoppedReminders(manifests, localBatch);
     let batch;
     if (!externalHandles.length) {
-      batch = [...localBatch, ...dueReminders];
+      batch = [...localBatch, ...dueReminders, ...stoppedDue];
     } else {
       const notices = [];
       const level1 = [];
@@ -1143,13 +1217,13 @@ export async function watchCommand(options) {
         oldestPendingAt,
         now: clockNowMs(),
         seatFree: runsHaveFreeSeat(runDirs),
-        localActions: actionableLocal.length + dueReminders.length,
+        localActions: actionableLocal.length + dueReminders.length + stoppedDue.length,
       }).flush;
       const level3 = flush ? externalHandles.flatMap((handle) => handle.flushAll()) : [];
       // D49 order inside one cycle: source notices, level 1 (local work and due
       // reminders first, then external events touching running cards), level 2,
       // the batched level 3.
-      batch = [...notices, ...actionableLocal, ...dueReminders, ...level1, ...otherLocal, ...level3];
+      batch = [...notices, ...actionableLocal, ...dueReminders, ...stoppedDue, ...level1, ...otherLocal, ...level3];
     }
     // Hook events are produced between cycles and join the next batch.
     batch.push(...hookQueue.splice(0));
@@ -1190,9 +1264,7 @@ export async function watchCommand(options) {
         routeLine = null;
       }
       if (!routeLine || writeFailed) continue;
-      await new Promise((resolvePromise) => {
-        process.stdout.write(`${routeLine}\n`, () => resolvePromise());
-      });
+      process.stdout.write(`${routeLine}\n`);
     }
     await whenDrained();
     if (!writeFailed) flushCursor();

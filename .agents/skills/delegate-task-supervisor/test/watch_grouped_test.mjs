@@ -567,3 +567,101 @@ test('missing-report fallback names REVIEW.md, and unknown/malformed watch confi
     fx.cleanup();
   }
 });
+
+test('a blocked task is kept out of running, reminded every 10 minutes across restarts, and stops on continue, cancel, or close', async () => {
+  const fx = createFixture('delegate-watch-stopped-remind-');
+  let handle;
+  try {
+    const blockedAt = new Date(BASE_NOW_MS).toISOString();
+    const runDir = writeRun(fx.root, {
+      tasks: {
+        'task-work': { id: 'task-work', status: 'running', stateSince: blockedAt },
+        'task-blocked': { id: 'task-blocked', status: 'blocked', cause: 'invalid_request', stateSince: blockedAt },
+      },
+      events: [transition(fx.root, 1, 'task-blocked', 'following', 'blocked', { cause: 'invalid_request', at: blockedAt })],
+      active: 2,
+      max: 3,
+    });
+    const cursorPath = join(runDir, 'coordinator.cursor');
+    fx.writeConfig({ version: 'delegate-watch-config.v1', run: runDir, cursor: cursorPath });
+
+    // Initial report: blocked event prints once without a duplicate reminder in
+    // the same batch, and `now:` separates stopped tasks from running tasks.
+    const first = runSupervisor(['watch', '--once'], fx.env);
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /following -> blocked \(invalid_request\)/);
+    assert.doesNotMatch(first.stdout, /stopped_reminder|STOPPED, needs you: task-blocked \(invalid_request, 0s\).*continue, or cancel/);
+    assert.match(first.stdout, /^now: STOPPED, needs you: task-blocked \(invalid_request, 0s\)  seats 1\/3 queued=0  running: task-work \(0s\)/m);
+
+    // At 10 minutes: watch --once emits the reminder as its own event and exits 0.
+    fx.advance(10 * 60_000);
+    const remind = runSupervisor(['watch', '--once'], fx.env);
+    assert.equal(remind.status, 0, remind.stderr);
+    assert.match(remind.stdout, /^EVENTS 1  task-blocked$/m, remind.stdout);
+    assert.match(remind.stdout, /task-blocked  STOPPED, needs you \(invalid_request, 10m 0s\)/, remind.stdout);
+    assert.match(remind.stdout, /continue, or cancel and dispatch again/, remind.stdout);
+
+    // Restart right after at 12m: does not repeat at once.
+    fx.advance(2 * 60_000);
+    handle = startSupervisor(['watch'], fx.env);
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 800));
+    assert.doesNotMatch(handle.out(), /STOPPED, needs you \(invalid_request/, 'restart does not repeat immediately');
+
+    // At 20m: reminds again.
+    fx.advance(8 * 60_000);
+    await waitFor(
+      () => handle.out().includes('20m 0s'),
+      () => `second 10m reminder (out: ${handle.out()} err: ${handle.err()})`,
+    );
+    await stop(handle);
+    handle = null;
+
+    // Continued task (running, attempt 2) never reminds again.
+    const updateManifest = (mutate) => {
+      const manifestPath = join(runDir, 'manifest.json');
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      mutate(manifest);
+      writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
+    };
+    updateManifest((m) => {
+      m.tasks['task-blocked'].status = 'running';
+      m.tasks['task-blocked'].attempt = 2;
+      m.tasks['task-blocked'].cause = null;
+    });
+    fx.advance(15 * 60_000);
+    handle = startSupervisor(['watch'], fx.env);
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 800));
+    assert.equal(handle.out(), '', 'continued task stays quiet');
+    await stop(handle);
+    handle = null;
+
+    // Cancelled task never reminds again.
+    updateManifest((m) => {
+      m.tasks['task-blocked'].status = 'cancelled';
+      m.tasks['task-blocked'].cause = 'cancelled';
+    });
+    fx.advance(15 * 60_000);
+    handle = startSupervisor(['watch'], fx.env);
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 800));
+    assert.equal(handle.out(), '', 'cancelled task stays quiet');
+    await stop(handle);
+    handle = null;
+
+    // Closed run stops reminders even for a task left blocked.
+    updateManifest((m) => {
+      m.closed = true;
+      m.tasks['task-blocked'].status = 'blocked';
+      m.tasks['task-blocked'].cause = 'invalid_request';
+      m.tasks['task-blocked'].attempt = 3;
+      m.tasks['task-blocked'].stateSince = new Date(fx.now() - 20 * 60_000).toISOString();
+    });
+    handle = startSupervisor(['watch'], fx.env);
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 800));
+    assert.equal(handle.out(), '', 'closed run stays quiet');
+    await stop(handle);
+    handle = null;
+  } finally {
+    if (handle) await stop(handle);
+    fx.cleanup();
+  }
+});
