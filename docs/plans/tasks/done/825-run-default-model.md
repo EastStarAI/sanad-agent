@@ -38,10 +38,10 @@ no selection and no safe default it fails with a plain error instead of guessing
 
 ## Locked Decisions and Scope
 
-- One owner for the default: `HomeRouteSelection` in `agent/lib/core/provider_runtime/`.
-  It reads the Home's saved selection (`ACTIVE_PROVIDER` plus the provider's model key or
-  `LLM_MODEL`) through the existing `ProviderSelector` mapping, then the default instance's
-  selected model, and otherwise reports an error. The CLI keeps no default rule of its own.
+- One owner for the default: `ProviderReadinessService.newConversationRoute` in
+  `agent/lib/core/provider_runtime/` returns the default instance, its selected model, and
+  the route-default thinking level. `.env` is not a default source (round 2 removed the
+  first selector that preferred it). The CLI keeps no default rule of its own.
 - An explicit `--provider`/`--model` keeps today's validation and wins per dimension.
 - No silent switch: a saved selection naming an unconfigured provider is an error naming it.
 - Thinking mode is unchanged: no CLI flag keeps the route's own default descriptor, the same
@@ -59,27 +59,31 @@ no selection and no safe default it fails with a plain error instead of guessing
       selection and the missing-default-model cases).
 
 ### G1 — One owner
-- [x] Add `HomeRouteSelection` (saved Home selection, then default instance's selected
-      model, else a plain error) and reuse `ProviderSelector` for instance mapping.
+- [x] One owner: `ProviderReadinessService.newConversationRoute` returns the default
+      instance, its selected model, and the route-default thinking level. The first
+      selector (`HomeRouteSelection`) was removed in round 2 because it preferred `.env`
+      over the database readiness uses.
 - [x] Replace the CLI resolver's `instances.first` and first-cached-model fallbacks with it;
       `_getFirstAvailableModel` is deleted.
-- [x] Share the model rule with the app owner through
-      `ProviderReadinessService.selectedModelOf`, and keep the injected-client/E2E
-      pass-through without guessing a row.
+- [x] Resolve `--provider` and `--model` independently (a lone flag wins, the other
+      dimension comes from the owner), and keep the `default/default` pass-through only
+      for injected test paths.
 
 ### G2 — Verification and documentation
-- [x] `fvm dart analyze` in `agent/`: No issues found. Focused resolver suite: 18/18 passed
-      (2.6 s). Affected CLI and readiness suites: only the pre-existing
-      `run_command_test.dart` daemon-attach timing failure, reproduced on the clean tree.
-      `agent/test/guards`: 43/43 passed (11.8 s).
+- [x] `fvm dart analyze` in `agent/`: No issues found. Focused resolver suite: 21/21 passed
+      (3.3 s), after a red run of 3 failures (`.env` won, lone `--model` rejected, no-DB
+      pass-through). Affected CLI and readiness suites: 67/67 across models_command,
+      repl_session and both readiness files; `run_command_test` keeps only the settled
+      daemon-attach probe-deadline family (exit 78, also failing on main `bb166e26e`).
+      `agent/test/guards` and the ruby checks re-run before delivery.
 - [x] Update `docs/technical/provider_protocol.md` (fail-closed routing) and the CLI route
       note; record the task in `docs/llms.txt` when moved to `done/`.
 
 ## Acceptance Criteria
 
-- [x] Given a Home whose saved selection is provider P / model M and a default instance with a
-      different or missing stored model, when `sanad run "<prompt>"` runs without route flags,
-      then the dispatched turn carries P and M.
+- [x] Given a Home whose `.env` names provider A / model X and whose default instance is B / Y,
+      when `sanad run "<prompt>"` runs without route flags, then the dispatched turn carries B
+      and Y (and the route-default thinking), matching `newConversationRoute`, never A or X.
 - [x] Given no saved selection and no selected model on the default instance, then the run
       exits non-zero with a plain message and no turn is dispatched.
 - [x] Given no default instance, then the run never dispatches the first configured instance.

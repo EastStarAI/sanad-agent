@@ -8,18 +8,21 @@ import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dar
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_repository.dart';
 
-import 'home_route_selection.dart';
-
 /// Resolved provider and model identities ready for gateway transmission.
 class ResolvedModelProvider {
   final String providerId;
   final String providerName;
   final String modelName;
 
+  /// Thinking level the turn carries. Null keeps the route's provider default,
+  /// which is what an untouched app conversation sends.
+  final String? thinkingMode;
+
   const ResolvedModelProvider({
     required this.providerId,
     required this.providerName,
     required this.modelName,
+    this.thinkingMode,
   });
 
   @override
@@ -79,7 +82,14 @@ class ModelProviderResolver {
         db = AgentStateDatabase.atPath(stateHome);
         repo = ProviderInstanceRepository(db);
       } else {
-        // Fallback gracefully for mock test environments or ephemeral runs without state.db
+        if (!allowFallback) {
+          return const ModelProviderResolutionResult.failure(
+            errorMessage: 'No AI providers configured.',
+            hintMessage:
+                'Run "sanad setup" to add and configure an AI provider.',
+          );
+        }
+        // Injected test paths keep the default/default pass-through.
         final effModel = requestedModel?.trim().isNotEmpty == true
             ? requestedModel!.trim()
             : (activeSessionModel?.trim().isNotEmpty == true
@@ -126,11 +136,14 @@ class ModelProviderResolver {
         );
       }
 
-      // 1. Resolve Target Provider
+      // 1. Resolve the target provider on its own: an explicit flag, then a
+      // pinned session's provider, then the route a new conversation uses.
       ProviderInstance? targetProvider;
-      String? homeSelectedModel;
-      if (requestedProvider != null && requestedProvider.trim().isNotEmpty) {
-        final query = requestedProvider.trim().toLowerCase();
+      String? ownerModel;
+      String? ownerThinkingMode;
+      final requestedProviderName = requestedProvider?.trim() ?? '';
+      if (requestedProviderName.isNotEmpty) {
+        final query = requestedProviderName.toLowerCase();
         for (final inst in instances) {
           if (inst.displayName.toLowerCase() == query ||
               inst.templateId.toLowerCase() == query ||
@@ -139,19 +152,7 @@ class ModelProviderResolver {
             break;
           }
         }
-        if (targetProvider == null) {
-          if (allowFallback) {
-            final effName = requestedProvider.trim();
-            return ModelProviderResolutionResult.success(
-              ResolvedModelProvider(
-                providerId: effName,
-                providerName: effName,
-                modelName: requestedModel?.trim().isNotEmpty == true
-                    ? requestedModel!.trim()
-                    : 'default',
-              ),
-            );
-          }
+        if (targetProvider == null && !allowFallback) {
           final availableNames = instances
               .map((i) => '"${i.displayName}"')
               .join(', ');
@@ -161,7 +162,6 @@ class ModelProviderResolver {
           );
         }
       } else {
-        // Fallback to active session provider or the Home's selected route.
         if (activeSessionProviderId != null) {
           for (final inst in instances) {
             if (inst.id == activeSessionProviderId) {
@@ -171,45 +171,60 @@ class ModelProviderResolver {
           }
         }
         if (targetProvider == null) {
-          final home = HomeRouteSelection.resolve(repository: repo);
-          if (home.isResolved) {
-            targetProvider = home.provider!;
-            homeSelectedModel = home.model;
-          } else if (allowFallback) {
-            return ModelProviderResolutionResult.success(
-              ResolvedModelProvider(
-                providerId: activeSessionProviderId?.trim().isNotEmpty == true
-                    ? activeSessionProviderId!.trim()
-                    : 'default',
-                providerName: activeSessionProviderId?.trim().isNotEmpty == true
-                    ? activeSessionProviderId!.trim()
-                    : 'default',
-                modelName: activeSessionModel?.trim().isNotEmpty == true
-                    ? activeSessionModel!.trim()
-                    : 'default',
-              ),
-            );
+          // The same route a new app conversation starts on. A Home with a
+          // default instance but no selected model still names the provider,
+          // so a lone --model can resolve against it.
+          final owner = ProviderReadinessService.newConversationRoute(repo);
+          if (owner != null) {
+            targetProvider = owner.provider;
+            ownerModel = owner.model;
+            ownerThinkingMode = owner.thinkingMode;
           } else {
-            return ModelProviderResolutionResult.failure(
-              errorMessage: home.error,
-              hintMessage:
-                  'Select a provider and model in Sanad, run "sanad setup", '
-                  'or pass --provider/--model.',
-            );
+            targetProvider = ProviderReadinessService.defaultInstance(repo);
           }
         }
       }
 
-      // 2. Resolve Target Model
-      final trimmedModel = requestedModel?.trim();
-      if (trimmedModel == null || trimmedModel.isEmpty) {
+      if (targetProvider == null) {
+        if (!allowFallback) {
+          return const ModelProviderResolutionResult.failure(
+            errorMessage: 'No default provider instance is set.',
+            hintMessage:
+                'Create a provider instance and mark one as default, or pass '
+                '--provider/--model.',
+          );
+        }
+        final fallbackProvider =
+            activeSessionProviderId?.trim().isNotEmpty == true
+            ? activeSessionProviderId!.trim()
+            : (requestedProviderName.isNotEmpty
+                  ? requestedProviderName
+                  : 'default');
+        final fallbackModel = requestedModel?.trim().isNotEmpty == true
+            ? requestedModel!.trim()
+            : (activeSessionModel?.trim().isNotEmpty == true
+                  ? activeSessionModel!.trim()
+                  : 'default');
+        return ModelProviderResolutionResult.success(
+          ResolvedModelProvider(
+            providerId: fallbackProvider,
+            providerName: fallbackProvider,
+            modelName: fallbackModel,
+          ),
+        );
+      }
+
+      // 2. Resolve the target model on its own: an explicit flag, then the
+      // pinned session's model, then the provider's selected model.
+      final trimmedModel = requestedModel?.trim() ?? '';
+      if (trimmedModel.isEmpty) {
         final sessionModel = activeSessionModel?.trim();
         final effectiveModel =
             (sessionModel != null &&
                 sessionModel.isNotEmpty &&
                 _isModelAvailable(targetProvider, sessionModel, repo))
             ? sessionModel
-            : (homeSelectedModel ??
+            : (ownerModel ??
                   ProviderReadinessService.selectedModelOf(targetProvider));
 
         if (effectiveModel == null) {
@@ -235,6 +250,7 @@ class ModelProviderResolver {
             providerId: targetProvider.id,
             providerName: targetProvider.displayName,
             modelName: effectiveModel,
+            thinkingMode: ownerThinkingMode,
           ),
         );
       }

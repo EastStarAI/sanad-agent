@@ -49,6 +49,24 @@ class ProviderReadiness {
   };
 }
 
+/// The route a new conversation starts on, as the Agent side can know it.
+///
+/// [thinkingMode] is the level the turn carries: null means the route's
+/// provider default (no thinking field). The Client restores its last used
+/// level from Client state; that choice is not Agent state, so the Agent-side
+/// fallback leaves the route default, exactly as an untouched app conversation.
+class NewConversationRoute {
+  final ProviderInstance provider;
+  final String model;
+  final String? thinkingMode;
+
+  const NewConversationRoute({
+    required this.provider,
+    required this.model,
+    this.thinkingMode,
+  });
+}
+
 /// Implements the readiness gate using the Plan 29 provider instance model.
 ///
 /// `setupStatus` checks metadata and model via [ProviderInstanceRepository].
@@ -75,6 +93,25 @@ class ProviderReadinessService {
   static String? selectedModelOf(ProviderInstance instance) {
     final model = instance.defaultModel?.trim();
     return (model == null || model.isEmpty) ? null : model;
+  }
+
+  /// The single default instance, or null. Never the first row.
+  static ProviderInstance? defaultInstance(
+    ProviderInstanceRepository repository,
+  ) => repository.findDefault();
+
+  /// The route a new conversation starts on: the default instance, its
+  /// selected model, and the thinking level the turn carries. Returns null
+  /// when the Home has no default instance or no selected model; callers must
+  /// fail plainly instead of guessing another row or a cached model.
+  static NewConversationRoute? newConversationRoute(
+    ProviderInstanceRepository repository,
+  ) {
+    final instance = defaultInstance(repository);
+    if (instance == null) return null;
+    final model = selectedModelOf(instance);
+    if (model == null) return null;
+    return NewConversationRoute(provider: instance, model: model);
   }
 
   /// Storage-only readiness: checks for a default or any instance with

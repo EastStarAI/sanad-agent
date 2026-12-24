@@ -488,13 +488,14 @@ default never silently routes a request through an unrelated account (Plan 29
 §3.10, criterion 13/24).
 
 The CLI's implicit route (`sanad run`/REPL without `--provider`/`--model`) reads
-that same authority through `HomeRouteSelection`: the Home's saved selection
-(`ACTIVE_PROVIDER` plus the provider's model key or `LLM_MODEL`) when it names
-exactly one configured instance, otherwise the default instance's selected model
-(`ProviderReadinessService.selectedModelOf`). A missing selection or model is a
-plain error naming it, never the first provider row or the first cached model;
-`--provider`/`--model` still win per dimension, and an absent `--thinking-mode`
-keeps the route's own default descriptor.
+that same authority through `ProviderReadinessService.newConversationRoute`: the
+default instance and its selected model. `.env` (`ACTIVE_PROVIDER`/`LLM_MODEL`)
+never overrides it, and a missing instance or model is a plain error naming it,
+never the first provider row or the first cached model. A lone `--provider`
+keeps that provider and takes its selected model; a lone `--model` keeps the
+default instance and validates the model on it. `--thinking-mode` is the only
+thinking override: its absence keeps the route's provider default, the same
+value an untouched app conversation sends.
 
 ### Route image capability evidence
 

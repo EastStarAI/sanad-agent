@@ -1189,8 +1189,7 @@ class OneshotRunner {
 
       // 4. Resolve Model and Provider via ModelProviderResolver
       final resolver = ModelProviderResolver(
-        allowFallback:
-            client != null ||
+        allowFallback: client != null || clientFactory != null ||
             Platform.environment['SANAD_E2E_TEST_MODE'] == 'true',
       );
       final resolution = resolver.resolveForSession(
