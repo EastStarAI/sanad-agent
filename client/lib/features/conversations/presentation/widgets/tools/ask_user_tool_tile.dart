@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_tool_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -29,6 +30,11 @@ class AskUserToolTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final background = event.background;
+    if (background != null) {
+      return _buildMoved(context, background);
+    }
+
     if (event.status == EventStatus.running) {
       return _buildRunningIndicator(context);
     }
@@ -49,6 +55,95 @@ class AskUserToolTile extends StatelessWidget {
     final answer =
         _answerText(event.toolOutput) ?? l10n.askUserNoAnswerProvided;
 
+    return _buildTextAnswer(context, question: question, answer: answer);
+  }
+
+  /// One moved call, decided only by its structured `background` block.
+  ///
+  /// A moved call's first entry is written for the model (it names the task
+  /// and tells it not to wait), so it is never rendered as the user's answer.
+  /// A parsed answer always wins; otherwise the durable state chooses between
+  /// waiting, still running, and the terminal outcome lines.
+  Widget _buildMoved(BuildContext context, BackgroundToolState background) {
+    final l10n = AppLocalizations.of(context)!;
+    final question = _questionText(event.toolInput);
+    final rawOutput = event.toolOutput;
+    final output = rawOutput is String
+        ? background.withoutModelNotice(rawOutput)
+        : rawOutput;
+
+    final pairs = _answerPairs(output);
+    if (pairs.isNotEmpty) return _buildAnswerPairs(context, pairs);
+
+    if (background.isAwaitingUser) {
+      return _buildState(
+        context,
+        question: question,
+        icon: Icons.hourglass_top_rounded,
+        line: l10n.waitingForAnswer,
+        lineKey: const Key('ask_user_waiting_for_answer'),
+      );
+    }
+    if (background.isCancelled) {
+      return _buildState(
+        context,
+        question: question,
+        icon: Icons.cancel_outlined,
+        line: l10n.backgroundResultCancelled,
+      );
+    }
+    if (background.isTimedOut) {
+      return _buildState(
+        context,
+        question: question,
+        icon: Icons.timer_off_outlined,
+        line: l10n.backgroundResultTimedOut,
+      );
+    }
+    if (background.isInterrupted) {
+      return _buildState(
+        context,
+        question: question,
+        icon: Icons.pause_circle_outline_rounded,
+        line: l10n.backgroundResultInterrupted,
+      );
+    }
+    if (background.isFailed) {
+      return _buildState(
+        context,
+        question: question,
+        icon: Icons.error_outline_rounded,
+        line: l10n.backgroundResultFailed,
+      );
+    }
+    if (background.isFinished) {
+      final answer = _answerText(output);
+      if (answer != null) {
+        return _buildTextAnswer(context, question: question, answer: answer);
+      }
+      return _buildState(
+        context,
+        question: question,
+        icon: Icons.check_circle_outline_rounded,
+        line: l10n.backgroundTaskStateFinished,
+      );
+    }
+    // Still running: answering resumes the task, so the row never claims to
+    // wait for the user again while the real result is on its way.
+    return _buildState(
+      context,
+      question: question,
+      icon: Icons.hourglass_top_rounded,
+      line: l10n.backgroundTaskStateRunning,
+    );
+  }
+
+  Widget _buildTextAnswer(
+    BuildContext context, {
+    String? question,
+    required String answer,
+  }) {
+    final l10n = AppLocalizations.of(context)!;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -61,6 +156,45 @@ class AskUserToolTile extends StatelessWidget {
         _labelText(context, l10n.askUserAnswerLabel),
         const SizedBox(height: 4),
         _bodyText(context, answer, isAnswer: true),
+      ],
+    );
+  }
+
+  /// The question, when known, plus one localized state line.
+  Widget _buildState(
+    BuildContext context, {
+    String? question,
+    required IconData icon,
+    required String line,
+    Key? lineKey,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (question != null) ...[
+          _labelText(context, AppLocalizations.of(context)!.askUserQuestionLabel),
+          const SizedBox(height: 4),
+          _bodyText(context, question),
+          const SizedBox(height: 8),
+        ],
+        Row(
+          children: [
+            Icon(icon, size: 15, color: scheme.tertiary),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                line,
+                key: lineKey,
+                style: AppTypography.text(
+                  context,
+                  fontSize: 13,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }

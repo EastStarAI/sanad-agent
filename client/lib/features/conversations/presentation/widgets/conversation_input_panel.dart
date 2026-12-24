@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
@@ -21,6 +20,7 @@ import 'package:sanad_client/features/conversations/presentation/controllers/sla
 import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/skill_composer_utils.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_surface.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/full_access_confirmation_dialog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
@@ -38,7 +38,6 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
-import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class ConversationInputPanel extends StatefulWidget {
   final void Function(
@@ -801,16 +800,6 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     );
 
     final isBlurEnabled = widget.showBlur;
-    final decoration = BoxDecoration(
-      color: _isDragging
-          ? theme.colorScheme.primary.withValues(alpha: 0.1)
-          : (isBlurEnabled ? theme.colorScheme.surface.withValues(alpha: 0.35) : theme.colorScheme.surface),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(
-        color: _isDragging ? theme.colorScheme.primary : theme.colorScheme.outline.withValues(alpha: 0.30),
-        width: 1.0,
-      ),
-    );
 
     final borderCard = DropTarget(
       onDragEntered: (details) {
@@ -846,19 +835,16 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
       child: Container(
         margin: const EdgeInsets.only(left: 8, right: 8, bottom: 8),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: isBlurEnabled
-              ? GlassBackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-                  child: Container(
-                    decoration: decoration,
-                    child: mainContent,
-                  ),
-                )
-              : Container(
-                  decoration: decoration,
-                  child: mainContent,
-                ),
+          borderRadius: ComposerSurface.radius,
+          // Without the blur the composer stays opaque, exactly as before.
+          child: ComposerSurface(
+            key: const Key('composer_surface'),
+            blur: isBlurEnabled,
+            translucent: isBlurEnabled,
+            color: _isDragging ? theme.colorScheme.primary.withValues(alpha: 0.1) : null,
+            borderColor: _isDragging ? theme.colorScheme.primary : null,
+            child: mainContent,
+          ),
         ),
       ),
     );

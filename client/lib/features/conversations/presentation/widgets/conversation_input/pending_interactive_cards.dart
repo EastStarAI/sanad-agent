@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../../domain/models/device_suspended_request.dart';
+import 'composer_surface.dart';
 import 'conversation_permission_card.dart';
 import 'permission_request_presentation.dart';
 
@@ -85,23 +86,29 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
                     }
                   });
                 }
+                final highlighted = isHighlighted(request);
                 return Container(
                   key: ValueKey('pending_card:${request.requestId}'),
                   width: double.infinity,
                   margin: const EdgeInsets.only(top: 8),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: isHighlighted(request)
-                        ? scheme.primary.withValues(alpha: 0.06)
-                        : scheme.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: isHighlighted(request)
-                          ? scheme.primary
-                          : scheme.outline.withValues(alpha: 0.30),
+                  child: ComposerSurface(
+                    // The card scrolls with the conversation, so it takes the
+                    // composer's own translucent fill and leaves the backdrop
+                    // filter to surfaces that do not repaint while scrolling.
+                    blur: false,
+                    color: highlighted
+                        ? ComposerSurface.fill(scheme, highlighted: true)
+                        : null,
+                    borderColor: highlighted ? scheme.primary : null,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: ConversationPermissionCard(
+                        key: ValueKey('${request.sessionId}:${request.requestId}'),
+                        request: request,
+                        borderColor: scheme.outline.withValues(alpha: 0.20),
+                      ),
                     ),
                   ),
-                  child: ConversationPermissionCard(key: ValueKey('${request.sessionId}:${request.requestId}'), request: request, borderColor: scheme.outline.withValues(alpha: 0.20)),
                 );
               },
             ),
