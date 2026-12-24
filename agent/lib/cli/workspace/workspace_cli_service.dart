@@ -113,6 +113,7 @@ class WorkspaceCliService {
       final mode = await strategy.resolveMode(
         forceStandalone: forceStandalone,
         urlOverride: gatewayUrl,
+        intent: GatewayDiscoveryIntent.startupAttach,
       );
 
       if (mode == CliRuntimeMode.gateway) {

@@ -31,12 +31,22 @@ class _RecordingHttpClient extends http.BaseClient {
   /// the Home whose token was presented.
   final Map<String, int> rejections = {};
 
+  /// `host:port` to how long the fake endpoint takes to answer.
+  ///
+  /// A delay longer than the speculative probe and shorter than the targeted
+  /// one proves which deadline discovery applied without opening a real port.
+  final Map<String, Duration> delays = {};
+
   final List<Uri> requests = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request.url);
     final key = '${request.url.host}:${request.url.port}';
+    final delay = delays[key];
+    if (delay != null) {
+      await Future<void>.delayed(delay);
+    }
     final rejection = rejections[key];
     if (rejection != null) {
       return http.StreamedResponse(
@@ -683,6 +693,214 @@ void main() {
 
         expect(result.isDaemonRunning, isFalse);
         expect(client.requests.first.port, 58085);
+      },
+    );
+
+    test(
+      'a recorded owner makes the first default-Home probe patient',
+      () async {
+        // `sanad session …`, `sanad providers usage`, workspace, and chat all
+        // share this single-probe discovery. A recorded endpoint slower than
+        // the speculative bound must still be found on the first probe.
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var healthRequests = 0;
+        final listener = server.listen((request) async {
+          healthRequests++;
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write(healthBody(home));
+          await request.response.close();
+        });
+        addTearDown(() async {
+          await server.close(force: true);
+          await listener.cancel();
+        });
+        writeRecord(home, port: server.port);
+
+        final stopwatch = Stopwatch()..start();
+        final result = await LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+        ).discover();
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isTrue);
+        expect(result.port, server.port);
+        expect(healthRequests, 1);
+        expect(
+          stopwatch.elapsed,
+          lessThan(const Duration(seconds: 3)),
+        );
+      },
+    );
+
+    test(
+      'a default Home attaches to a recorded endpoint that answers after 2-3 s',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final started = DateTime.now();
+        final busyUntil = started.add(const Duration(milliseconds: 2300));
+        var healthRequests = 0;
+        final listener = server.listen((request) async {
+          healthRequests++;
+          final wait = busyUntil.difference(DateTime.now());
+          if (wait > Duration.zero) {
+            await Future<void>.delayed(wait);
+          }
+          try {
+            request.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(healthBody(home));
+            await request.response.close();
+          } catch (_) {
+            // A probe that timed out already closed its connection.
+          }
+        });
+        addTearDown(() async {
+          await server.close(force: true);
+          await listener.cancel();
+        });
+        writeRecord(home, port: server.port);
+
+        final diagnostics = StringBuffer();
+        final stopwatch = Stopwatch()..start();
+        final result = await LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+          diagnostics: diagnostics,
+        ).discover(intent: GatewayDiscoveryIntent.startupAttach);
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isTrue);
+        expect(result.port, server.port);
+        expect(healthRequests, 2);
+        expect(
+          diagnostics.toString(),
+          contains('daemon busy; retrying health probe (attempt 2).'),
+        );
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
+      },
+    );
+
+    test(
+      'a default Home without a record probes an accepting port patiently',
+      () async {
+        // An accepting port does not refuse the first request: it delays the
+        // answer beyond the speculative bound. A refused closed port would have
+        // thrown a SocketException instead.
+        client.delays['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+            const Duration(milliseconds: 450);
+        client.endpoints['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+            healthBody(home);
+
+        final stopwatch = Stopwatch()..start();
+        final result = await discoveryFor(home, selectedFlag: false).discover(
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isTrue);
+        expect(result.port, LocalGatewayDiscovery.defaultPort);
+        expect(client.requests.map((uri) => uri.port), [
+          LocalGatewayDiscovery.defaultPort,
+        ]);
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
+      },
+    );
+
+    test(
+      'a default Home with no owner and a closed port answers at once',
+      () async {
+        final diagnostics = StringBuffer();
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+          clientFactory: () => client,
+          diagnostics: diagnostics,
+        );
+
+        final stopwatch = Stopwatch()..start();
+        final result = await discovery.discover(
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(diagnostics.toString(), isEmpty);
+        expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 500)));
+        expect(
+          client.requests
+              .where(
+                (uri) => uri.port == LocalGatewayDiscovery.defaultPort,
+              )
+              .length,
+          1,
+          reason: 'a refused connection is definitive and is not retried',
+        );
+      },
+    );
+
+    test(
+      'a dead recorded listener fails within the startup budget',
+      () async {
+        final deadPort = 58311;
+        writeRecord(home, port: deadPort);
+        final diagnostics = StringBuffer();
+        var elapsed = Duration.zero;
+        var attempts = 0;
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+          clientFactory: () => client,
+          diagnostics: diagnostics,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 80),
+            totalBudget: Duration(milliseconds: 400),
+            retryDelay: Duration(milliseconds: 20),
+          ),
+          probeElapsedClock: () => elapsed,
+          probeDelay: (delay) async {
+            elapsed += delay;
+          },
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                if (port != deadPort) return HealthProbe.noAnswer;
+                attempts++;
+                elapsed += timeout;
+                return HealthProbe.timeout;
+              },
+        );
+
+        final result = await discovery.discover(
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(
+          diagnostics.toString(),
+          contains('daemon busy; retrying health probe (attempt 2).'),
+        );
+        // One bounded retry sequence, never a second one for the remaining
+        // candidates.
+        expect(attempts, 4);
+        expect(
+          elapsed,
+          greaterThanOrEqualTo(const Duration(milliseconds: 300)),
+        );
+        expect(elapsed, lessThanOrEqualTo(const Duration(milliseconds: 400)));
+        expect(client.requests, isNotEmpty);
       },
     );
   });
