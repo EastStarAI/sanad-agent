@@ -4,8 +4,13 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 class PermissionRequestDetail {
   final String? label;
   final String value;
+  final bool isLtr;
 
-  const PermissionRequestDetail({this.label, required this.value});
+  const PermissionRequestDetail({
+    this.label,
+    required this.value,
+    this.isLtr = false,
+  });
 }
 
 class PermissionRequestPresentation {
@@ -31,41 +36,60 @@ class PermissionRequestPresentation {
     if (isMcp) {
       return PermissionRequestPresentation(
         title: l10n.allowMcpToolTitle,
-        details: _mcpDetails(request, action),
+        details: _mcpDetails(request, action, l10n),
       );
     }
 
     final title = switch (action) {
-      'shell_execute' => 'Allow Sanad to run this command?',
-      'file_read' => 'Allow Sanad to read this file?',
-      'file_write' => 'Allow Sanad to write to this file?',
-      'file_edit' => 'Allow Sanad to edit this file?',
-      'search_glob' => 'Allow Sanad to search for matching files?',
-      'search_grep' => 'Allow Sanad to search these files?',
-      _ => 'Allow Sanad to use this tool?',
+      'shell_execute' => l10n.allowShellExecuteTitle,
+      'file_read' => l10n.allowFileReadTitle,
+      'file_write' => l10n.allowFileWriteTitle,
+      'file_edit' => l10n.allowFileEditTitle,
+      'search_glob' => l10n.allowSearchGlobTitle,
+      'search_grep' => l10n.allowSearchGrepTitle,
+      _ => l10n.allowToolTitle,
     };
 
     final details = <PermissionRequestDetail>[];
     if (action == 'shell_execute') {
-      _addDetail(details, null, request.toolInput['command']);
-      _addDetail(details, 'Working directory', request.toolInput['cwd']);
+      _addDetail(details, null, request.toolInput['command'], l10n, isLtr: true);
+      _addDetail(
+        details,
+        l10n.permissionWorkingDirectoryLabel,
+        request.toolInput['cwd'],
+        l10n,
+        isLtr: true,
+      );
       _addRemainingInputs(
         details,
         request.toolInput,
+        l10n,
         excludedKeys: const {'action', 'command', 'cwd'},
       );
     } else if (_knownActions.contains(action)) {
-      _addDetail(details, null, request.toolInput['path']);
-      _addDetail(details, 'Pattern', request.toolInput['pattern']);
+      _addDetail(details, null, request.toolInput['path'], l10n, isLtr: true);
+      _addDetail(
+        details,
+        l10n.permissionPatternLabel,
+        request.toolInput['pattern'],
+        l10n,
+        isLtr: true,
+      );
       if (action == 'file_edit') {
         final edits = request.toolInput['edits'];
         if (edits is List && edits.isNotEmpty) {
-          _addDetail(details, 'Edits', '${edits.length} modifications');
+          _addDetail(
+            details,
+            l10n.permissionEditsLabel,
+            l10n.permissionModificationsCount(edits.length),
+            l10n,
+          );
         }
       }
       _addRemainingInputs(
         details,
         request.toolInput,
+        l10n,
         excludedKeys: const {
           'action',
           'path',
@@ -81,16 +105,19 @@ class PermissionRequestPresentation {
         details,
         null,
         request.tool['display_name'] ?? request.toolName,
+        l10n,
+        isLtr: true,
       );
       _addRemainingInputs(
         details,
         request.toolInput,
+        l10n,
         excludedKeys: const {'action'},
       );
     }
 
     if (details.isEmpty) {
-      _addDetail(details, null, request.toolName);
+      _addDetail(details, null, request.toolName, l10n, isLtr: true);
     }
     return PermissionRequestPresentation(title: title, details: details);
   }
@@ -115,6 +142,7 @@ class PermissionRequestPresentation {
   static List<PermissionRequestDetail> _mcpDetails(
     DeviceSuspendedRequest request,
     String action,
+    AppLocalizations l10n,
   ) {
     final details = <PermissionRequestDetail>[];
     final source = request.tool['source'];
@@ -130,10 +158,11 @@ class PermissionRequestPresentation {
       server,
       toolName,
     ].where((value) => value != null && value.toString().trim().isNotEmpty).join(' / ');
-    _addDetail(details, null, identity);
+    _addDetail(details, null, identity, l10n, isLtr: true);
     _addRemainingInputs(
       details,
       request.toolInput,
+      l10n,
       excludedKeys: const {'action'},
     );
     return details;
@@ -141,12 +170,13 @@ class PermissionRequestPresentation {
 
   static void _addRemainingInputs(
     List<PermissionRequestDetail> details,
-    Map<String, dynamic> inputs, {
+    Map<String, dynamic> inputs,
+    AppLocalizations l10n, {
     required Set<String> excludedKeys,
   }) {
     for (final entry in inputs.entries) {
       if (excludedKeys.contains(entry.key)) continue;
-      _addDetail(details, _humanize(entry.key), entry.value);
+      _addDetail(details, _humanize(entry.key, l10n), entry.value, l10n);
     }
   }
 
@@ -154,14 +184,18 @@ class PermissionRequestPresentation {
     List<PermissionRequestDetail> details,
     String? label,
     Object? value,
-  ) {
+    AppLocalizations l10n, {
+    bool isLtr = false,
+  }) {
     if (value == null) return;
-    final formatted = _formatValue(value);
+    final formatted = _formatValue(value, l10n);
     if (formatted.isEmpty) return;
-    details.add(PermissionRequestDetail(label: label, value: formatted));
+    details.add(
+      PermissionRequestDetail(label: label, value: formatted, isLtr: isLtr),
+    );
   }
 
-  static String _humanize(String key) {
+  static String _humanize(String key, AppLocalizations l10n) {
     final words = key
         .replaceAllMapped(
           RegExp(r'([a-z0-9])([A-Z])'),
@@ -169,23 +203,27 @@ class PermissionRequestPresentation {
         )
         .replaceAll(RegExp(r'[_-]+'), ' ')
         .trim();
-    if (words.isEmpty) return 'Value';
+    if (words.isEmpty) return l10n.permissionValueLabel;
     return '${words[0].toUpperCase()}${words.substring(1)}';
   }
 
-  static String _formatValue(Object? value, {int depth = 0}) {
-    if (value == null) return 'None';
+  static String _formatValue(
+    Object? value,
+    AppLocalizations l10n, {
+    int depth = 0,
+  }) {
+    if (value == null) return l10n.permissionNoneValue;
     if (value is Map) {
-      if (value.isEmpty) return 'None';
+      if (value.isEmpty) return l10n.permissionNoneValue;
       return value.entries
           .map(
-            (entry) => '${_humanize(entry.key.toString())}: ${_formatValue(entry.value, depth: depth + 1)}',
+            (entry) => '${_humanize(entry.key.toString(), l10n)}: ${_formatValue(entry.value, l10n, depth: depth + 1)}',
           )
           .join('\n');
     }
     if (value is Iterable) {
-      if (value.isEmpty) return 'None';
-      return value.map((item) => '• ${_formatValue(item, depth: depth + 1)}').join('\n');
+      if (value.isEmpty) return l10n.permissionNoneValue;
+      return value.map((item) => '• ${_formatValue(item, l10n, depth: depth + 1)}').join('\n');
     }
     return value.toString();
   }

@@ -138,6 +138,234 @@ void main() {
       expect(presentation.details[1].label, 'Target id');
       expect(presentation.details[2].label, 'Dry Run');
     });
+
+    test('localizes detail labels, edit plural, and fallback values in Arabic', () {
+      final ar = lookupAppLocalizations(const Locale('ar'));
+      final shell = PermissionRequestPresentation.fromRequest(
+        request(
+          toolName: 'shell_execute',
+          toolInput: const {
+            'command': 'git status --short',
+            'cwd': '/external/project',
+          },
+        ),
+        ar,
+      );
+      expect(shell.details[0].value, 'git status --short');
+      expect(shell.details[0].isLtr, isTrue);
+      expect(shell.details[1].label, 'مجلد العمل');
+      expect(shell.details[1].value, '/external/project');
+      expect(shell.details[1].isLtr, isTrue);
+
+      final edit = PermissionRequestPresentation.fromRequest(
+        request(
+          toolName: 'file_edit',
+          toolInput: const {
+            'action': 'file_edit',
+            'path': '/external/output.txt',
+            'edits': [
+              {'old_string': 'a', 'new_string': 'b'},
+              {'old_string': 'c', 'new_string': 'd'},
+            ],
+          },
+        ),
+        ar,
+      );
+      expect(edit.details[1].label, 'التعديلات');
+      expect(edit.details[1].value, 'تعديلان');
+      expect(edit.details[1].isLtr, isFalse);
+
+      final fallback = PermissionRequestPresentation.fromRequest(
+        request(
+          toolName: 'custom_tool',
+          toolInput: const {'___': <String, dynamic>{}},
+        ),
+        ar,
+      );
+      expect(fallback.details[1].label, 'القيمة');
+      expect(fallback.details[1].value, 'لا يوجد');
+    });
+  });
+
+  final titleCases = <({
+    String name,
+    DeviceSuspendedRequest req,
+    String enTitle,
+    String arTitle,
+  })>[
+    (
+      name: 'shell_execute',
+      req: request(
+        toolName: 'shell_execute',
+        toolInput: const {
+          'command': 'git status --short',
+          'cwd': '/external/project',
+        },
+      ),
+      enTitle: 'Allow Sanad to run this command?',
+      arTitle: 'هل تسمح لسند بتشغيل هذا الأمر؟',
+    ),
+    (
+      name: 'file_read',
+      req: request(
+        toolName: 'file_read',
+        toolInput: const {
+          'action': 'file_read',
+          'path': '/external/project/file.txt',
+        },
+      ),
+      enTitle: 'Allow Sanad to read this file?',
+      arTitle: 'هل تسمح لسند بقراءة هذا الملف؟',
+    ),
+    (
+      name: 'file_write',
+      req: request(
+        toolName: 'file_write',
+        toolInput: const {
+          'action': 'file_write',
+          'path': '/external/output.txt',
+        },
+      ),
+      enTitle: 'Allow Sanad to write to this file?',
+      arTitle: 'هل تسمح لسند بالكتابة إلى هذا الملف؟',
+    ),
+    (
+      name: 'file_edit',
+      req: request(
+        toolName: 'file_edit',
+        toolInput: const {
+          'action': 'file_edit',
+          'path': '/external/output.txt',
+          'edits': [
+            {'old_string': 'a', 'new_string': 'b'},
+            {'old_string': 'c', 'new_string': 'd'},
+          ],
+        },
+      ),
+      enTitle: 'Allow Sanad to edit this file?',
+      arTitle: 'هل تسمح لسند بتعديل هذا الملف؟',
+    ),
+    (
+      name: 'search_glob',
+      req: request(
+        toolName: 'search_glob',
+        toolInput: const {
+          'action': 'search_glob',
+          'path': '/external/project',
+          'pattern': '**/*.dart',
+        },
+      ),
+      enTitle: 'Allow Sanad to search for matching files?',
+      arTitle: 'هل تسمح لسند بالبحث عن الملفات المطابقة؟',
+    ),
+    (
+      name: 'search_grep',
+      req: request(
+        toolName: 'search_grep',
+        toolInput: const {
+          'action': 'search_grep',
+          'path': '/external/project',
+          'pattern': 'TODO',
+        },
+      ),
+      enTitle: 'Allow Sanad to search these files?',
+      arTitle: 'هل تسمح لسند بالبحث في هذه الملفات؟',
+    ),
+    (
+      name: 'mcp',
+      req: request(
+        toolName: 'mcp__github__create_issue',
+        toolInput: const {'title': 'Bug'},
+        tool: const {
+          'display_name': 'create_issue',
+          'server_name': 'github',
+          'category': 'mcp',
+        },
+      ),
+      enTitle: 'Allow Sanad to use this MCP tool?',
+      arTitle: 'هل تسمح لسند باستخدام أداة MCP هذه؟',
+    ),
+    (
+      name: 'generic',
+      req: request(
+        toolName: 'custom_tool',
+        toolInput: const {'target_id': '42'},
+        tool: const {'display_name': 'Custom Tool'},
+      ),
+      enTitle: 'Allow Sanad to use this tool?',
+      arTitle: 'هل تسمح لسند باستخدام هذه الأداة؟',
+    ),
+  ];
+
+  for (final testCase in titleCases) {
+    testWidgets('renders ${testCase.name} permission title in English and Arabic', (
+      tester,
+    ) async {
+      await _pumpPermissionCard(tester, testCase.req, const Locale('en'));
+      expect(find.text(testCase.enTitle), findsOneWidget);
+
+      await _pumpPermissionCard(tester, testCase.req, const Locale('ar'));
+      expect(find.text(testCase.arTitle), findsOneWidget);
+      expect(find.text(testCase.enTitle), findsNothing);
+    });
+  }
+
+  testWidgets('keeps commands, paths, patterns, and tool names LTR inside Arabic card', (
+    tester,
+  ) async {
+    await _pumpPermissionCard(
+      tester,
+      request(
+        toolName: 'shell_execute',
+        toolInput: const {
+          'command': 'git status --short',
+          'cwd': '/external/project',
+        },
+      ),
+      const Locale('ar'),
+    );
+
+    final shellTexts = tester.widgetList<SelectableText>(find.byType(SelectableText)).toList();
+    expect(shellTexts[0].textSpan!.toPlainText(), 'git status --short');
+    expect(shellTexts[0].textDirection, TextDirection.ltr);
+    expect(shellTexts[1].textDirection, isNull);
+    expect(shellTexts[1].textSpan!.toPlainText(), 'مجلد العمل: \u2066/external/project\u2069');
+
+    await _pumpPermissionCard(
+      tester,
+      request(
+        toolName: 'search_glob',
+        toolInput: const {
+          'action': 'search_glob',
+          'path': '/external/project',
+          'pattern': '**/*.dart',
+        },
+      ),
+      const Locale('ar'),
+    );
+
+    final globTexts = tester.widgetList<SelectableText>(find.byType(SelectableText)).toList();
+    expect(globTexts[0].textSpan!.toPlainText(), '/external/project');
+    expect(globTexts[0].textDirection, TextDirection.ltr);
+    expect(globTexts[1].textSpan!.toPlainText(), 'النمط: \u2066**/*.dart\u2069');
+
+    await _pumpPermissionCard(
+      tester,
+      request(
+        toolName: 'mcp__github__create_issue',
+        toolInput: const {},
+        tool: const {
+          'display_name': 'create_issue',
+          'server_name': 'github',
+          'category': 'mcp',
+        },
+      ),
+      const Locale('ar'),
+    );
+
+    final mcpText = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(mcpText.textSpan!.toPlainText(), 'github / create_issue');
+    expect(mcpText.textDirection, TextDirection.ltr);
   });
 
   testWidgets('renders an action-specific title and labeled path', (
@@ -151,24 +379,33 @@ void main() {
       },
     );
 
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: PermissionRequestCard(
-            request: externalRead,
-            borderColor: Colors.grey,
-          ),
-        ),
-      ),
-    );
+    await _pumpPermissionCard(tester, externalRead, const Locale('en'));
 
     expect(find.text('Allow Sanad to read this file?'), findsOneWidget);
     expect(find.textContaining('Path: '), findsNothing);
     expect(find.textContaining('/external/project/file.txt'), findsOneWidget);
     expect(find.textContaining('{action:'), findsNothing);
   });
+}
+
+Future<void> _pumpPermissionCard(
+  WidgetTester tester,
+  DeviceSuspendedRequest req,
+  Locale locale,
+) {
+  return tester.pumpWidget(
+    MaterialApp(
+      locale: locale,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: PermissionRequestCard(
+          request: req,
+          borderColor: Colors.grey,
+        ),
+      ),
+    ),
+  );
 }
 
 DeviceSuspendedRequest request({

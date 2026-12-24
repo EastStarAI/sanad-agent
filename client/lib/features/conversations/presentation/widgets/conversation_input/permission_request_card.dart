@@ -135,6 +135,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
       AppLocalizations.of(context)!,
     );
     final showNumbers = !AppPlatform.isMobile;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
 
     final cardContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -174,6 +175,11 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
               for (var index = 0; index < presentation.details.length; index++) ...[
                 if (index > 0) const SizedBox(height: 8),
                 SelectableText.rich(
+                  textDirection:
+                      presentation.details[index].label == null &&
+                              presentation.details[index].isLtr
+                          ? TextDirection.ltr
+                          : null,
                   TextSpan(
                     style: TextStyle(
                       color: colorScheme.onSurface,
@@ -187,7 +193,11 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       TextSpan(
-                        text: presentation.details[index].value,
+                        text: presentation.details[index].label != null &&
+                                presentation.details[index].isLtr &&
+                                isRtl
+                            ? '\u2066${presentation.details[index].value}\u2069'
+                            : presentation.details[index].value,
                         style: AppTypography.mono(),
                       ),
                     ],
