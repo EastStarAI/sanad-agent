@@ -91,6 +91,8 @@ snapshot listener.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---:|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 9.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-840-withdraw-kind] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 40m vs 16.8m wall; lines 90 vs 352; weight 2 vs -; review rounds 1
