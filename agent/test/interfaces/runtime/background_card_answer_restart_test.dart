@@ -12,6 +12,7 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -212,10 +213,11 @@ void main() {
     );
     final registry = ToolBackgroundRegistry(
       repository: persisted.backgroundTasks,
-      onRequestEnded: (sessionId, requestId) {
+      onRequestEnded: (sessionId, requestId, toolName) {
         dispatcher.onAskResolved(
           sessionId: sessionId,
           requestId: requestId,
+          kind: PendingPermissionEntry.notificationKindForToolName(toolName),
           reason: NotificationWithdrawReason.resolved,
         );
       },
@@ -229,6 +231,7 @@ void main() {
     expect(withdrawals(), hasLength(1));
     final withdrawn = notificationOf(withdrawals().single);
     expect(withdrawn['request_id'], requestId);
+    expect(withdrawn['kind'], NotificationKind.userQuestion.value);
     expect(withdrawn['reason'], NotificationWithdrawReason.resolved);
     expect(await checkpoints.getByRequestId(requestId), isNull);
     expect(

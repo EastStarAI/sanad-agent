@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 
 class PendingPermissionEntry {
   PendingPermissionEntry({
@@ -25,6 +26,15 @@ class PendingPermissionEntry {
   bool cancelledByOwner = false;
 
   bool get isSecretRequest => toolName == SecretToolNames.request;
+
+  /// The notification kind a durable request raised by [toolName] notified as.
+  ///
+  /// A restored request keeps only its tool name, so a withdrawal after a
+  /// restart must name the same kind the live ask dispatched with.
+  static NotificationKind notificationKindForToolName(String toolName) =>
+      toolName == 'system_ask_user' || toolName == SecretToolNames.request
+      ? NotificationKind.userQuestion
+      : NotificationKind.permissionRequest;
 
   bool get isElicitationRequest =>
       toolName == McpElicitation.toolName || payload['elicitation'] is Map;

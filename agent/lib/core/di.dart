@@ -250,11 +250,12 @@ void setupDI() {
       repository: getIt<PersistedRuntimeStateRepository>().backgroundTasks,
       busySessions: getIt<SessionRunOrchestrator>().busySessions,
       delivery: getIt<BackgroundResultDeliveryService>(),
-      onRequestEnded: (sessionId, requestId) {
+      onRequestEnded: (sessionId, requestId, toolName) {
         if (!getIt.isRegistered<NotificationDispatcher>()) return;
         getIt<NotificationDispatcher>().onAskResolved(
           sessionId: sessionId,
           requestId: requestId,
+          kind: PendingPermissionEntry.notificationKindForToolName(toolName),
           reason: NotificationWithdrawReason.resolved,
         );
       },
