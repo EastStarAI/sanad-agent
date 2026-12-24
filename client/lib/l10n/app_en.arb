@@ -3203,6 +3203,7 @@
   "backgroundTaskStateInterrupted": "Interrupted",
   "backgroundTaskStateUnknown": "Unknown",
   "backgroundTaskStopTooltip": "Stop this task",
+  "backgroundTaskStopOfflineTooltip": "Agent is offline. Stopping tasks is disabled until it reconnects.",
   "backgroundTaskToolLabel": "Tool",
   "backgroundTaskMovedLabel": "Moved to background",
   "backgroundTaskDeadlineLabel": "Deadline",

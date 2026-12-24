@@ -7,8 +7,8 @@ enum InteractiveRequestKind { permission, question, secret }
 
 /// What the user did with an interactive request.
 ///
-/// [cancelled] is a stop or a close, [timedOut] an elapsed deadline. Card 495
-/// owns the final cancel wording; the owner keeps one branch ready for it.
+/// [cancelled] is a stop, a close or a task cancel, [timedOut] an elapsed
+/// deadline.
 enum InteractiveRequestOutcome {
   allowed,
   denied,
@@ -67,13 +67,11 @@ final class InteractiveRequestAnswer {
   static const String secretOutcomeKey = 'secret_outcome';
   static const String secretNamesKey = 'secret_names';
 
-  /// Today's cancellation text.
+  /// The one text for a request the user cancelled, live or after a restart.
   ///
-  /// Card 495 owns its replacement; keeping the one string here means that
-  /// card changes one owner instead of every path.
+  /// Timeouts have their own typed branch; a cancel never reads as a denial.
   static const String cancelledText =
-      'The request was cancelled because the call was stopped or timeout_ms '
-      'elapsed; the user did not answer.';
+      'The user cancelled the task; the request was not answered.';
 
   /// The Client's current question-skip answers, before a skip field existed.
   static const String legacyQuestionSkipAnswer = 'user skipped this question';
@@ -113,6 +111,16 @@ final class InteractiveRequestAnswer {
   static bool hasContradictoryPermissionDecision(
     Map<String, dynamic> decision,
   ) => _isSkip(decision) && decision['allowed'] == true;
+
+  /// The answer for a request the user cancelled, live or after a restart.
+  ///
+  /// A cancel is its own typed outcome, never a denial and never a timeout, so
+  /// every path asks the owner for one text.
+  static InteractiveRequestAnswer forCancel({required String toolName}) =>
+      forDecision(
+        toolName: toolName,
+        decision: const {'cancelled': true, 'allowed': false},
+      );
 
   /// The answer to one decision.
   ///
