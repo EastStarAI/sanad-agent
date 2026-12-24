@@ -46,6 +46,7 @@ import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_di
 import 'package:sanad_client/features/home/presentation/widgets/provider_setup_gate.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
@@ -266,7 +267,9 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
 
   void _syncOpenFileTabs() {
     _fileViewerStore.syncOpenPaths(
-      _rightPanelController.tabs.where((tab) => tab.kind == RightPanelTabKind.file).map((tab) => tab.id),
+      _rightPanelController.tabs
+          .where((tab) => tab.kind == RightPanelTabKind.files && tab.filePath != null)
+          .map((tab) => tab.filePath!),
     );
   }
 
@@ -274,7 +277,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   /// this State's method keeps its identity across builds, so the inherited
   /// intent never notifies for an unchanged controller.
   void _openFileInRightPanel(String path) {
-    _rightPanelController.open(RightPanelTab.file(path));
+    _rightPanelController.openFile(path);
   }
 
   @override
@@ -283,12 +286,9 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     final providedController = context.read<RightPanelController?>();
     _ownsRightPanelController = providedController == null;
     _rightPanelController = (providedController ?? RightPanelController())..addListener(_syncOpenFileTabs);
-    _filesTreeController = FilesTreeController(
-      repository: context.read<ConversationCacheRepository>(),
-    );
-    _fileViewerStore = FileViewerStore(
-      repository: context.read<ConversationCacheRepository>(),
-    );
+    final fileSource = RepositoryWorkspaceFileSource(context.read<ConversationCacheRepository>());
+    _filesTreeController = FilesTreeController(source: fileSource);
+    _fileViewerStore = FileViewerStore(source: fileSource);
     _rightPanelTabRegistry = RightPanelTabRegistry()
       ..register(
         RightPanelTabKind.conversationDetails,
@@ -311,41 +311,23 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
               },
             );
             return FilesTab(
-              controller: _filesTreeController,
+              treeController: _filesTreeController,
+              fileStore: _fileViewerStore,
+              panel: _rightPanelController,
               device: device,
+              sessionId: session?.id,
               workspaceId: session?.groupWorkspaceId,
-              onOpenFile: (path) => _rightPanelController.open(RightPanelTab.file(path)),
+              tab: tab,
             );
           },
         ),
-        label: (context, tab) => AppLocalizations.of(context)!.rightPanelFilesTabTitle,
+        label: (context, tab) => tab.filePath != null
+            ? fileTabLabel(tab.filePath!)
+            : AppLocalizations.of(context)!.rightPanelFilesTabTitle,
         menu: const RightPanelTabMenuEntry(
           icon: Symbols.folder,
           tab: RightPanelTab.files(),
         ),
-      )
-      ..register(
-        RightPanelTabKind.file,
-        builder: (context, tab) => Builder(
-          builder: (context) {
-            final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
-            final device = context.select<DeviceCubit, DeviceConfig?>(
-              (cubit) => switch (cubit.state) {
-                DeviceActive(:final agents) => agents.where((agent) => agent.id == session?.deviceId).firstOrNull,
-                _ => null,
-              },
-            );
-            return FileViewerTab(
-              store: _fileViewerStore,
-              device: device,
-              sessionId: session?.id,
-              workspaceId: session?.groupWorkspaceId,
-              path: tab.id,
-              onClose: () => _rightPanelController.close(tab),
-            );
-          },
-        ),
-        label: (context, tab) => fileTabLabel(tab.id),
       );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {

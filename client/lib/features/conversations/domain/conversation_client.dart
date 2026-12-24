@@ -47,6 +47,10 @@ abstract class ConversationClient {
   DeviceSuspendedRequest? get currentPendingSuspendedRequest;
   RuntimeNotice? get currentRuntimeNotice;
   Map<String, SessionAttentionState> get currentAttentionStates => const {};
+
+  /// Drops loaded pending-ask snapshots so a stale snapshot never decides.
+  void invalidatePendingSnapshots() {}
+
   Map<String, SessionRouteSnapshot> get currentRouteSnapshots => const {};
 
   bool isSessionProcessing(String? sessionId);

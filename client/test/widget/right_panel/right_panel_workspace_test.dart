@@ -414,36 +414,59 @@ void main() {
     );
   });
 
-  testWidgets('closing and reopening keeps the dock mounted instead of remounting it', (tester) async {
-    var inits = 0;
-    var disposes = 0;
+  testWidgets('a hidden dock builds no tab body, and the opening animation rebuilds neither conversation nor body', (
+    tester,
+  ) async {
+    var bodyBuilds = 0;
+    var conversationBuilds = 0;
     final controller = RightPanelController();
     addTearDown(controller.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
         RightPanelTabKind.conversationDetails,
-        builder: (context, tab) => _LifecycleProbe(
-          onInit: () => inits++,
-          onDispose: () => disposes++,
-        ),
+        builder: (context, tab) => _BodyProbe(onBuild: () => bodyBuilds++),
         label: (context, tab) => 'Details',
       );
 
-    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller, registry: registry);
-    await tester.pumpAndSettle();
+    await pumpWorkspace(
+      tester,
+      size: const Size(1350, 800),
+      controller: controller,
+      registry: registry,
+      child: _BuildCounter(onBuild: () => conversationBuilds++),
+    );
+    expect(bodyBuilds, 0, reason: 'the closed dock builds no tab body');
+    expect(conversationBuilds, 1);
+
     controller.open(const RightPanelTab.conversationDetails());
+    await tester.pump();
+    expect(bodyBuilds, 1);
+    expect(conversationBuilds, 1);
+    expect(find.byKey(const Key('panel_body_probe'), skipOffstage: false), findsOneWidget);
+
+    // Every animation frame after the open should reuse the child host.
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(bodyBuilds, 1, reason: 'the opening animation frame must not rebuild the tab body');
+    expect(conversationBuilds, 1, reason: 'the opening animation frame must not rebuild the conversation');
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(bodyBuilds, 1);
+    expect(conversationBuilds, 1);
     await tester.pumpAndSettle();
-    expect(inits, 1);
+    expect(bodyBuilds, 1);
+    expect(conversationBuilds, 1);
 
     controller.dismiss();
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('right_panel_dock')), findsNothing, reason: 'a closed dock is offstage');
-    expect(disposes, 0, reason: 'closing keeps the dock mounted');
+    expect(
+      find.byKey(const Key('panel_body_probe'), skipOffstage: false),
+      findsNothing,
+      reason: 'the hidden dock drops the body',
+    );
+    expect(bodyBuilds, 1, reason: 'closing does not build a hidden body');
 
     controller.open(const RightPanelTab.conversationDetails());
     await tester.pumpAndSettle();
-    expect(inits, 1, reason: 'reopening reveals the kept dock instead of remounting it');
-    expect(disposes, 0);
+    expect(bodyBuilds, 2, reason: 'reopening builds the body again from the settled frame');
   });
 
   testWidgets('the dock width animates with the sidebar timing instead of jumping', (tester) async {
@@ -468,31 +491,16 @@ void main() {
   });
 }
 
-class _LifecycleProbe extends StatefulWidget {
-  final VoidCallback onInit;
-  final VoidCallback onDispose;
+class _BodyProbe extends StatelessWidget {
+  final VoidCallback onBuild;
 
-  const _LifecycleProbe({required this.onInit, required this.onDispose});
+  const _BodyProbe({required this.onBuild});
 
   @override
-  State<_LifecycleProbe> createState() => _LifecycleProbeState();
-}
-
-class _LifecycleProbeState extends State<_LifecycleProbe> {
-  @override
-  void initState() {
-    super.initState();
-    widget.onInit();
+  Widget build(BuildContext context) {
+    onBuild();
+    return const SizedBox.expand(key: Key('panel_body_probe'));
   }
-
-  @override
-  void dispose() {
-    widget.onDispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => const SizedBox.expand(key: Key('panel_probe'));
 }
 
 class _BuildCounter extends StatelessWidget {

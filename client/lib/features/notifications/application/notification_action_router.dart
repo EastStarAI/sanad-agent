@@ -31,7 +31,7 @@ enum NotificationActionOutcome {
 ///   when the user answers in the app.
 class NotificationActionRouter {
   NotificationActionRouter({
-    required DeviceSuspendedRequest? Function(String sessionId) readPendingAsk,
+    required DeviceSuspendedRequest? Function(String sessionId, {String? deviceId}) readPendingAsk,
     required Future<void> Function(NotificationPayload payload) openSession,
     required Future<void> Function(
       DeviceSuspendedRequest request,
@@ -44,7 +44,7 @@ class NotificationActionRouter {
         _respondToAsk = respondToAsk,
         _clock = clock ?? DateTime.now;
 
-  final DeviceSuspendedRequest? Function(String sessionId) _readPendingAsk;
+  final DeviceSuspendedRequest? Function(String sessionId, {String? deviceId}) _readPendingAsk;
   final Future<void> Function(NotificationPayload payload) _openSession;
   final Future<void> Function(
     DeviceSuspendedRequest request,
@@ -88,7 +88,7 @@ class NotificationActionRouter {
       return NotificationActionOutcome.opened;
     }
 
-    final pending = _readPendingAsk(payload.sessionId);
+    final pending = _readPendingAsk(payload.sessionId, deviceId: payload.deviceId);
     if (pending == null) {
       _logger.info('dropped a notification approval: the ask is no longer pending');
       return NotificationActionOutcome.stale;

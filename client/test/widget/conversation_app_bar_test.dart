@@ -49,8 +49,19 @@ void main() {
     expect(phone, isA<EdgeInsetsDirectional>());
     final directional = phone as EdgeInsetsDirectional;
     expect(directional.start, 4);
-    expect(directional.end, 16);
+    expect(directional.end, 40, reason: 'RTL phone end clears the fixed toggle: 8 + 24 + 8');
     expect(directional.top, 32);
+
+    expect(
+      ConversationAppBar.contentPaddingFor(
+        isMacOS: false,
+        isMobile: true,
+        alignsWithMacOSTitleBar: false,
+        isRtl: false,
+        topInset: 32,
+      ),
+      const EdgeInsetsDirectional.only(top: 32, start: 4, end: 48, bottom: 8),
+    );
 
     expect(
       ConversationAppBar.contentPaddingFor(
@@ -60,10 +71,10 @@ void main() {
         isRtl: false,
         topInset: 32,
       ),
-      const EdgeInsets.only(top: 3, left: 0, right: 16, bottom: 8),
+      const EdgeInsets.only(top: 3, left: 0, right: 48, bottom: 8),
     );
     // The mirrored compact header keeps its actions on the physical right
-    // window edge, so it uses the small leading inset there.
+    // window edge and reserves the toggle plus traffic lights on the left.
     expect(
       ConversationAppBar.contentPaddingFor(
         isMacOS: true,
@@ -72,7 +83,7 @@ void main() {
         isRtl: true,
         topInset: 32,
       ),
-      const EdgeInsets.only(top: 3, left: 0, right: 4, bottom: 8),
+      const EdgeInsets.only(top: 3, left: 120, right: 4, bottom: 8),
     );
     expect(
       ConversationAppBar.contentPaddingFor(
