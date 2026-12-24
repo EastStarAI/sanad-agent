@@ -139,6 +139,30 @@ Map<String, dynamic> _toInstance(String id) =>
     <String, dynamic>{'scope': 'client_instance', 'client_instance_id': id};
 const Map<String, dynamic> _toAccount = <String, dynamic>{'scope': 'account'};
 
+/// The Agent's withdrawal of one ask, carrying its exact identity.
+Map<String, dynamic> _withdraw({
+  String eventId = 'ask-1',
+  String sessionId = 's1',
+  String requestId = 'r1',
+  String kind = 'permission_request',
+}) {
+  return <String, dynamic>{
+    'type': 'device_event',
+    'event': 'notification.withdraw',
+    'event_id': 'env-withdraw',
+    'session_id': sessionId,
+    'payload': <String, dynamic>{
+      'notification': <String, dynamic>{
+        'instruction': 'withdraw',
+        'event_id': eventId,
+        'request_id': requestId,
+        'kind': kind,
+        'reason': 'resolved',
+      },
+    },
+  };
+}
+
 /// The existing canonical ask event. It never raises a notification by itself;
 /// it is what makes the Client consider the request answerable.
 Map<String, dynamic> _permissionRequest({
@@ -888,6 +912,28 @@ void main() {
 
       expect(decision!.outcome, NotificationDisplayOutcome.dropDuplicate);
       expect(adapter.shown, isEmpty);
+    });
+
+    testWidgets('an answer retires the exact ask even if it was never shown', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+
+      await service.handleEvent(_withdraw(eventId: 'ask-1', requestId: 'r1'));
+      final lateCopy = await service.handleEvent(
+        _ask(eventId: 'ask-1', requestId: 'r1', target: _toAccount, step: 'escalation'),
+      );
+
+      expect(
+        lateCopy!.outcome,
+        NotificationDisplayOutcome.dropDuplicate,
+        reason: 'the answer already ended this ask on this device',
+      );
+      expect(adapter.shown, isEmpty);
+
+      final newer = await service.handleEvent(
+        _ask(eventId: 'ask-2', requestId: 'r2', target: _toAccount, step: 'escalation'),
+      );
+      expect(newer!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
     });
   });
 

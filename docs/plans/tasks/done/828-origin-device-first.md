@@ -63,6 +63,13 @@ A desktop or phone Client shows an Agent notification only on the device the Age
 - [x] Given a resolved ask, then the withdrawal rules are unchanged.
 - [x] Automated coverage proves the above at the real service and the real parser.
 
+### G6 - Round 3 (review repair, owner card 513)
+- [x] Merged `main` first; the only conflict (`docs/llms.txt`) kept main's 826/831/829 entries and the 828 entry.
+- [x] Red first: `an answer retires the exact ask even if it was never shown` failed on the real service before the fix. A withdrawal now retires that exact ask identity whether or not it was shown (superseding the "never shown" clause of Locked Decision 5), so a late copy cannot ring while a newer ask keeps its own identity and stays eligible.
+- [x] Red first through the real `NotificationBridge` composition (`notification_bridge_persistence_test.dart`): a desktop restart inside the 90 seconds found no persisted ask (`Expected: contains 'ask-1' Actual: <null>`). The bridge now reads and writes the durable ask record on every platform, not only mobile push, so desktop matches the phone.
+- [x] The third review point (the OS showed it but the acknowledgement was lost) is left unchanged.
+- [x] Round 3 verification: the display matrix 40 tests 4.5 s, the eleven affected suites 175 tests 70.1 s, the bridge persistence test 1 test 26.4 s, client guards 39 tests 19.1 s (177 s queue wait), `fvm flutter analyze` clean, `check_plan_numbers` and `check_done_gates main` pass.
+
 ## Definition of Done
 
 - [x] Red-first tests observed failing, then passing.

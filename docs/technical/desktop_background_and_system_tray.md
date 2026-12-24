@@ -412,7 +412,9 @@ all keep the instruction, so an older Agent never loses a notification.
 2. **Expiry** — a notification whose `expires_at` has passed is dropped, so a
    late escalation never wakes a device for a resolved ask.
 3. **Durability** — an ask identity the durable record says was shown before a
-   restart is dropped here. The in-process claim is not made at this point: it
+   restart is dropped here. The record is persisted on every platform, desktop
+   included, so a desktop restarted inside the escalation window stays as silent
+   as a phone. The in-process claim is not made at this point: it
    is made only after every check below passes (see the closing rule). The
    transport-shared `EventDeduplicator` keys on `event_id` plus a payload
    fingerprint, so the notification path uses its own instance called without a
@@ -435,11 +437,14 @@ all keep the instruction, so an older Agent never loses a notification.
    pending ask does not count, and a hidden window never counts even when its
    selected session is the one asking.
 
-The `event_id` is claimed only by a step that is actually presented. Every
-suppression above leaves the ask identity free for its later escalation, and two
-route copies of a shown step still collapse to one sighting. A one-shot
-`escalation` or `immediate` step is a live Agent decision rather than a replay,
-so it is exempt from the quiet window; the `origin` step keeps it.
+The `event_id` is claimed by a presented step, and a withdrawal retires it even
+when nothing was shown: an answer that arrives first consumes the exact ask so a
+late copy cannot ring, while a newer ask of the same session keeps its own
+identity and stays eligible. Every suppression above leaves the ask identity
+free for its later escalation, and two route copies of a shown step still
+collapse to one sighting. A one-shot `escalation` or `immediate` step is a live
+Agent decision rather than a replay, so it is exempt from the quiet window; the
+`origin` step keeps it.
 
 Window visibility is not a heuristic. `DesktopLifecycleManager` owns every hide
 and show the Client performs — close-to-tray, the tray Show item, a notification

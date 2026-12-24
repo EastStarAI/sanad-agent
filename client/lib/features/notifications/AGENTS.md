@@ -36,11 +36,14 @@ This contract applies to `client/lib/features/notifications/`.
   canonical `event_id` through a private `EventDeduplicator` called without a
   payload fingerprint: the transport-shared instance keys on `event_id` plus a
   payload hash and therefore cannot prove that two route copies are one
-  notification. The identity is claimed only by a step that is actually
-  presented, so a suppression (on screen, another target, the replay window, a
+  notification. The identity is claimed by a step that is actually
+  presented, or retired by the withdrawal of that exact ask even when nothing
+  was shown, so a suppression (on screen, another target, the replay window, a
   permission, a preference) leaves the ask free for its later escalation while
-  two route copies of a shown step still collapse to one, and the durable ask
-  record is the same claim across a restart. It also drops a dispatch the Agent
+  two route copies of a shown step still collapse to one; a late copy of a
+  retired ask cannot ring, a newer ask keeps its own identity and stays
+  eligible, and the durable ask record is the same claim across a restart on
+  every platform. It also drops a dispatch the Agent
   addressed to another Client instance (`NotificationPayload.isAddressedTo`);
   an unreadable, absent, or unknown target is kept so an older Agent never
   loses a notification. A one-shot `escalation` or `immediate` step bypasses the
@@ -144,7 +147,8 @@ This contract applies to `client/lib/features/notifications/`.
   relay configuration, token liveness, or provider delivery). Durable bounded
   ask event-id dedupe (`notifications_seen_ask_event_ids`, cleared on
   logout/account switch) prevents dismissed asks from re-notifying after
-  restart.
+  restart; the record is persisted on desktop as well, so a desktop restarted
+  inside the escalation window stays as silent as a phone.
 - On iOS, `NotificationService` posts ask copies natively under the relay's
   `collapse_key` identifier via `SanadAskCopyLane` (`SanadPushCore.swift`).
   Posts, removals, and silent withdrawals share one serial FIFO with bounded

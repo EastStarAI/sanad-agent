@@ -155,7 +155,9 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     final settings = context.read<NotificationSettingsCubit>();
     final mobileTransport = getIt.isRegistered<MobilePushTransport>() ? getIt<MobilePushTransport>() : null;
     final isMobilePush = mobileTransport != null && mobileTransport.isSupported;
-    final prefs = isMobilePush && getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
+    // The durable ask history belongs to every platform: a desktop restarted
+    // inside the escalation window must stay as silent as a phone.
+    final prefs = getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
     _service = NotificationService(
       adapter: _adapter,
       // The Agent addresses the origin step to one instance; without this the

@@ -312,6 +312,14 @@ class NotificationService {
         final kind = block['kind']?.toString().trim();
         final requestId = (block['request_id'] ?? event['request_id'] ?? payloadMap['request_id'])?.toString().trim();
         final deviceId = (event['device_id'] ?? block['device_id'])?.toString().trim();
+        // An answered ask is finished on this device whether or not it was shown:
+        // a late copy (a reconnect replay or a delayed push) must not ring after
+        // the answer. The record a presentation claims owns this too, so a newer
+        // ask keeps its own identity.
+        _retireIdentity(
+          _withdrawEventId(event),
+          kind: NotificationKind.fromWire(kind),
+        );
         await _withdrawAsk(
           sessionId,
           kind: (kind?.isEmpty ?? true) ? null : kind,
@@ -406,6 +414,22 @@ class NotificationService {
         _activeDisplays.remove(payload.collapseKey);
       }
     }
+  }
+
+  /// Retires the exact ask identity a withdrawal names.
+  ///
+  /// The same record a presentation claims owns the answer, so a late dispatch
+  /// copy is a duplicate and a newer ask (a different identity) stays eligible.
+  /// An ask kind is also written to the durable list, so a restart cannot make
+  /// the finished ask ring again.
+  void _retireIdentity(String? eventId, {NotificationKind? kind}) {
+    if (eventId == null || eventId.isEmpty) return;
+    _deduplicator.shouldProcess(eventId, transport: 'notification');
+    if (!(kind?.isAsk ?? false)) return;
+    _seenAskEventIds.remove(eventId);
+    _seenAskEventIds.add(eventId);
+    _trimSeenAskEventIds();
+    _onSeenAskEventIdsChanged?.call(Set<String>.unmodifiable(_seenAskEventIds));
   }
 
   /// Clears durable ask event-id dedupe on logout or account switch.
