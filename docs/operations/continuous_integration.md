@@ -58,6 +58,21 @@ tools), and the install and upgrade scripts (`scripts/install.sh`,
 platform-path push to `main` therefore runs the full matrix; an ordinary
 `agent/lib/` or `docs/` push classifies like a pull request and stays light.
 
+### Native client compile lanes
+
+Three compile-only lanes turn a native Client change into a compiler result
+instead of a review opinion: `client-ios-compile` (`macos-26`, `fvm flutter
+build ios --simulator --debug`), `client-macos-compile` (`macos-26`, `fvm
+flutter build macos --debug`), and `client-android-compile` (`ubuntu-24.04`,
+`fvm flutter build apk --debug`). Each runs only when `classify` saw a path
+under that platform's Client tree (`client/<platform>/`) or a change to
+`client/pubspec.yaml` or `client/pubspec.lock`; a full-matrix run selects all
+three. They compile only: no signing identity, secret, or private file is
+needed (the Android build applies Google Services only when the untracked
+`google-services.json` exists), and they start no app, so they also run in a
+fork pull request. The D30 envelope sequences them so at most one extra macOS
+runner runs at a time, and `All required checks pass` includes their results.
+
 A classification failure, a changed path that matches no class at all, or a
 changed path that matches one of the always-run triggers in
 [`scripts/ci/lane_inputs.txt`](../../scripts/ci/lane_inputs.txt) still enables
@@ -90,6 +105,9 @@ slowest single shard instead of the whole suite.
 | Client analysis | `Analyze client` | `client_analyze` |
 | Client tests | `Test client (1/4)`, `Test client (2/4)`, `Test client (3/4)`, `Test client (4/4)` | `client_tests` |
 | Client Web guard | `Web startup composition` | `client_web` |
+| Native iOS compile | `Compile client for iOS` | `client_ios` |
+| Native macOS compile | `Compile client for macOS` | `client_macos` |
+| Native Android compile | `Compile client for Android` | `client_android` |
 | Agent checks | `Agent contract checks and analyze` | `agent_checks` |
 | Agent tests | `Test agent (1/4)`, `Test agent (2/4)`, `Test agent (3/4)`, `Test agent (4/4)` | `agent_tests` |
 | Supervisor skill tests | `Supervisor skill tests` | `supervisor_skill` |
@@ -420,13 +438,15 @@ worst-case full-matrix concurrency capped:
   every stage-1 lane except `sensitive-review` (8 Ubuntu jobs, the ceiling);
 - stage 3: `cli-automation` `max-parallel: 2`, `native-stt`
   `max-parallel: 1`, and `client-web` (4 jobs, at most 2 macOS);
-- stage 4: `sanad-dev-platforms` `max-parallel: 1` (1 job, at most 1 macOS);
-- stage 5: the scheduled reusable `macos-full-suite.yml` call, after every
-  other CI job and specifically after `cli-automation`, `native-stt`, and
-  `sanad-dev-platforms` via `needs` (the called workflow runs at most 2 macOS
-  jobs at once: its eight shards at `max-parallel: 2`, then the isolated matrix
-  after the sharded matrix);
-- stage 6: `All required checks pass` (1 Ubuntu job).
+- stage 4: `sanad-dev-platforms` `max-parallel: 1`, `client-ios-compile`, and
+  `client-android-compile` (3 jobs, at most 2 macOS);
+- stage 5: `client-macos-compile` (1 macOS job);
+- stage 6: the scheduled reusable `macos-full-suite.yml` call, after every
+  other CI job and specifically after `cli-automation`, `native-stt`,
+  `sanad-dev-platforms`, and the native compile lanes via `needs` (the called
+  workflow runs at most 2 macOS jobs at once: its eight shards at
+  `max-parallel: 2`, then the isolated matrix after the sharded matrix);
+- stage 7: `All required checks pass` (1 Ubuntu job).
 
 `scripts/ci/test_hosting_envelope.rb` parses both workflows, computes each
 job's full-matrix active jobs and macOS jobs, sums them per dependency stage,
