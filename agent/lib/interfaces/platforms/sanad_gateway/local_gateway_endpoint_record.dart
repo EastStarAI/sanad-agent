@@ -9,8 +9,6 @@ import 'package:sanad_agent/core/sanad_home/loopback_policy.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/core/sanad_home/test_runtime_isolation.dart';
-import 'package:sanad_process_identity/process_identity.dart'
-    show isAgentProcessAlive;
 
 /// The live local-gateway endpoint that a Home's daemon published when it
 /// bound its listener.
@@ -52,19 +50,17 @@ class LocalGatewayEndpointRecord {
   String toString() =>
       'LocalGatewayEndpointRecord(host: $host, port: $port, homeId: $homeId)';
 
-  /// Whether the process that published this record exists and is a Sanad
-  /// Agent runtime.
+  /// Whether this record's owner exists as this Home's Agent rather than a
+  /// clearly unrelated process; whole lower-case command must contain
+  /// `sanad` or `daemon.dart`. Unreadable, empty, or late stays live.
+  /// Shortcut limit: a reused PID whose command contains `sanad` stays alive.
   ///
   /// A record left behind by a crashed or stopped daemon keeps pointing at a
   /// port that another process may since have taken, so callers must treat a
-  /// dead owner, or a live unrelated process that reused the PID, as a stale
-  /// record rather than as an endpoint. A busy or slow Agent stays live because
-  /// this reads only the OS process command and never probes the endpoint.
-  ///
-  /// When the process command cannot be read at all, today's answer is kept
-  /// (alive for a live PID): a false "stale" would let a second Agent start on
-  /// the same Home, which is worse than a wait.
-  Future<bool> get ownerProcessIsAlive => isAgentProcessAlive(ownerProcessId);
+  /// dead owner as a stale record rather than as an endpoint.
+  Future<bool> get ownerProcessIsAlive async => ownerProcessId == pid ||
+      (isProcessAlive(ownerProcessId) &&
+          isLiveEndpointOwnerCommand(await readOwnerProcessCommand(ownerProcessId)));
 
   /// Publishes the endpoint this process bound for the active Home.
   ///
@@ -261,3 +257,68 @@ class LocalGatewayEndpointRecord {
     }
   }
 }
+
+/// Whether [processId] names a live process.
+///
+/// Liveness only: it answers "is something there", never "is that something
+/// the daemon of this Home". A pid can also be reused by an unrelated process,
+/// so this is one more signal for detecting a stale record, not proof of
+/// identity. A check that cannot run at all (a missing `kill`/`tasklist`)
+/// reports "not alive", so an unverifiable record fails closed. See the
+/// challenge/HMAC follow-up in
+/// `docs/technical/user_data_protection_and_minimization.md`.
+bool isProcessAlive(int processId) {
+  if (processId <= 0) return false;
+  if (processId == pid) return true;
+  try {
+    if (Platform.isWindows) {
+      final result = Process.runSync('tasklist', [
+        '/FI',
+        'PID eq $processId',
+        '/FO',
+        'CSV',
+        '/NH',
+      ]);
+      final fields = result.stdout.toString().split(',');
+      return result.exitCode == 0 &&
+          fields.length > 1 &&
+          fields[1].replaceAll('"', '').trim() == '$processId';
+    }
+    // POSIX: signal 0 performs the existence and permission checks without
+    // delivering a signal. Dart exposes no signal-0 constant, so the `kill`
+    // utility is used: exit 0 means the process exists for this user. A
+    // non-zero exit also covers "exists but owned by another user", which a
+    // daemon serving this Home cannot be.
+    final result = Process.runSync('kill', ['-0', '$processId']);
+    return result.exitCode == 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+bool isLiveEndpointOwnerCommand(String? command) {
+  final lower = command?.trim().toLowerCase() ?? '';
+  return lower.isEmpty || lower.contains('sanad') || lower.contains('daemon.dart');
+}
+
+Future<String?> readOwnerProcessCommand(int processId,
+    {Process? helper, Duration timeout = const Duration(seconds: 2)}) async {
+  try {
+    helper ??= await _startOwnerCommandProcess(processId);
+    final code = await helper.exitCode.timeout(timeout);
+    final text = await helper.stdout.transform(utf8.decoder).join();
+    return code == 0 && text.trim().isNotEmpty ? text.trim() : null;
+  } catch (_) {
+    helper?.kill(ProcessSignal.sigkill);
+    return null;
+  }
+}
+
+Future<Process> _startOwnerCommandProcess(int processId) => Platform.isWindows
+    ? Process.start('powershell', [
+        '-NoProfile', '-Command',
+        '(Get-CimInstance Win32_Process -Filter '
+            '"ProcessId=$processId").CommandLine',
+      ])
+    : Process.start('ps', ['-ww', '-p', '$processId', '-o', 'command='],
+        environment: const {'LC_ALL': 'C'});

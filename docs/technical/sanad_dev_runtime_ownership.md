@@ -763,8 +763,7 @@ responses are not treated as timeouts.
   answered on a timed-out port, it prints `alive, did not answer in time` only
   when the Home owner record (`.runtime-owner.json`) matches the launcher lease
   (`launcher_id`, `runtime_nonce`, `agent_port`, `sanad_home`), the recorded PID
-  is alive, and its command is an Agent daemon (`isAgentRuntimeCommand` from
-  `shared/process_identity/`). Cross-owned
+  is alive, and its command is an Agent daemon (`isAgentRuntimeCommand`). Cross-owned
   clients remain reported as `ownership conflict (stop refused)`. A gone,
   reused, or foreign process continues to report `stopped`.
 - `stop` and `selectAgentInstance` (with `allowStartupGrace`, used by `restart`)

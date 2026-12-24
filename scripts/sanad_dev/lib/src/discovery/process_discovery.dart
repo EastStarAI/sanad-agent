@@ -507,6 +507,18 @@ List<int> agentDaemonChainCandidates({
   return chain.reversed.toList(growable: false);
 }
 
+/// Whether one process identity (start time + command line) is an Agent runtime
+/// process.
+///
+/// The supervisor, the source wrapper, and the supervised child all name the
+/// Agent script or binary and the `daemon` role; the child additionally carries
+/// `--child-process`.
+bool isAgentRuntimeCommand(String? identity) {
+  if (identity == null) return false;
+  final text = identity.toLowerCase();
+  return text.contains('sanad_agent') && text.contains('daemon');
+}
+
 /// The proven lineage of [daemonPid], ordered outermost → daemon.
 ///
 /// Every returned pid named an Agent runtime command at proof time; the walk

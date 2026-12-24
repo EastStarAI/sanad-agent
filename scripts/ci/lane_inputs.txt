@@ -68,7 +68,7 @@ glob native-stt agent/tool/pubspec_overrides.no_sherpa.yaml
 # cloud-endpoint suite parses, the two Windows script locations the job reads,
 # and the shared packages the package depends on by
 # path (`shared/auth_lock`, `shared/windows_path`,
-# `shared/public_service_endpoints`, `shared/process_identity` - all covered by the `all` trigger above).
+# `shared/public_service_endpoints` - all covered by the `all` trigger above).
 entry sanad-dev scripts/sanad_dev/test/cli/sanad_dev_bootstrap_test.dart
 entry sanad-dev scripts/sanad_dev/test/developer/sanad_dev_component_journal_test.dart
 entry sanad-dev scripts/sanad_dev/test/infrastructure/sanad_dev_terminal_launcher_test.dart

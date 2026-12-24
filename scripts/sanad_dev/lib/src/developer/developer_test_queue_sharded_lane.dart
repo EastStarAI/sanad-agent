@@ -120,14 +120,12 @@ List<String> testQueueShardScratchInputs(String packageRelativePath) {
         'release/contract',
         'shared/auth_lock',
         'shared/client_identity',
-        'shared/process_identity',
         'shared/windows_path',
       ];
     case 'scripts/sanad_dev':
       return const [
         '.fvmrc',
         'scripts/sanad_dev',
-        'shared/process_identity',
         'shared/public_service_endpoints',
         'shared/windows_path',
       ];

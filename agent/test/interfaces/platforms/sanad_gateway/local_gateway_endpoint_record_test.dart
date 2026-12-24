@@ -8,10 +8,8 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
-import 'package:sanad_process_identity/process_identity.dart';
 
 import '../../../support/isolated_sanad_test_home.dart';
-import '../../../support/live_agent_command_process.dart';
 
 void main() {
   useIsolatedSanadTestHome();
@@ -261,27 +259,135 @@ void main() {
     expect(isProcessAlive(4194304), isFalse);
   });
 
-  test('owner liveness requires a live Agent command', () async {
-    final unrelated = LocalGatewayEndpointRecord(
-      homeId: 'home',
-      host: '127.0.0.1',
-      port: 58130,
-      ownerProcessId: pid,
-    );
-    expect(
-      await unrelated.ownerProcessIsAlive,
-      isFalse,
-      reason: 'the live test runner is not a Sanad Agent command',
-    );
+  group('owner command liveness', () {
+    test('keeps every Agent launch form live', () {
+      const commands = <String>[
+        // macOS: source, supervised child, cached native, installed, service, app bundle.
+        "/Users/Ahmed O'Neil/My Projects/sanad-agent/.fvm/flutter_sdk/bin/dart run /Users/Ahmed O'Neil/My Projects/sanad-agent/agent/bin/sanad_agent.dart daemon",
+        "/Users/Ahmed O'Neil/Library/Application Support/Sanad Agent/bin/sanad daemon --child-process",
+        "/Users/Ahmed O'Neil/Library/Application Support/sanad-dev/native build/agent daemon",
+        "/Users/Ahmed O'Neil/.sanad/bin/sanad daemon",
+        "launchd: /Users/Ahmed O'Neil/Library/Application Support/Sanad Agent/bin/sanad start",
+        "/Applications/Sanad Agent.app/Contents/MacOS/Sanad Agent",
+        // Linux: source, supervised child, cached native, installed, service, app bundle.
+        '/home/a o/projects/sanad-agent/.fvm/flutter_sdk/bin/dart run /home/a o/projects/sanad-agent/agent/bin/sanad_agent.dart daemon',
+        '/home/a o/.sanad/bin/sanad daemon --child-process',
+        '/home/a o/.cache/sanad-dev/native build/agent daemon',
+        '/home/a o/.local/bin/sanad daemon',
+        'systemd: /srv/a o/sanad-agent/bin/sanad start',
+        '/opt/Sanad Agent/sanad-agent',
+        // Windows: source, supervised child, cached native, installed, service, app bundle.
+        r'''"C:\Users\Ahmed O'Neil\My Projects\sanad-agent\.fvm\flutter_sdk\bin\dart.exe" run "C:\Users\Ahmed O'Neil\My Projects\sanad-agent\agent\bin\sanad_agent.dart" daemon''',
+        r'''"C:\Users\Ahmed O'Neil\AppData\Local\Sanad Agent\sanad.exe" daemon --child-process''',
+        r'''"C:\Users\Ahmed O'Neil\AppData\Local\Sanad Agent\sanad-dev\native build\agent.exe" daemon''',
+        r'''"C:\Users\Ahmed O'Neil\AppData\Local\Sanad Agent\bin\sanad.exe" daemon''',
+        r'''"C:\Program Files\Sanad Agent\SanadAgentService.exe" --service''',
+        r'''"C:\Users\Ahmed O'Neil\AppData\Local\Programs\Sanad Agent\Sanad Agent.exe" start''',
+      ];
 
-    final agentProcess = await LiveAgentCommandProcess.start();
-    addTearDown(agentProcess.stop);
-    final agent = LocalGatewayEndpointRecord(
-      homeId: 'home',
-      host: '127.0.0.1',
-      port: 58130,
-      ownerProcessId: agentProcess.pid,
-    );
-    expect(await agent.ownerProcessIsAlive, isTrue);
+      for (final command in commands) {
+        expect(
+          isLiveEndpointOwnerCommand(command),
+          isTrue,
+          reason: command,
+        );
+      }
+    });
+
+    test('reads a direct daemon.dart source command as live', () {
+      expect(
+        isLiveEndpointOwnerCommand(
+          '/Users/Ahmed O\'Neil/My Projects/sanad-agent/.fvm/flutter_sdk/bin/dart run /Users/Ahmed O\'Neil/My Projects/sanad-agent/agent/bin/daemon.dart daemon',
+        ),
+        isTrue,
+      );
+      expect(
+        isLiveEndpointOwnerCommand(
+          r'''"C:\Users\Ahmed O'Neil\My Projects\sanad-agent\.fvm\flutter_sdk\bin\dart.exe" run "C:\Users\Ahmed O'Neil\My Projects\sanad-agent\agent\bin\daemon.dart" daemon''',
+        ),
+        isTrue,
+      );
+    });
+
+    test('marks clearly unrelated commands stale', () {
+      const commands = <String>[
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=renderer',
+        '/usr/bin/Safari --foreground',
+        '-zsh',
+        '/bin/bash -l',
+        r'C:\Windows\System32\cmd.exe /c exit 0',
+        'redis-server 127.0.0.1:6379',
+        'mysqld --daemonize',
+        '/usr/local/bin/postgres -D /var/lib/postgresql/data',
+        'python3 -m http.server 8000',
+      ];
+
+      for (final command in commands) {
+        expect(
+          isLiveEndpointOwnerCommand(command),
+          isFalse,
+          reason: command,
+        );
+      }
+    });
+
+    test('keeps unreadable, empty, and null commands live', () async {
+      expect(isLiveEndpointOwnerCommand(null), isTrue);
+      expect(isLiveEndpointOwnerCommand(''), isTrue);
+      expect(isLiveEndpointOwnerCommand('  \n '), isTrue);
+
+      final unreadable = await readOwnerProcessCommand(4194304);
+      expect(unreadable, isNull);
+      expect(isLiveEndpointOwnerCommand(unreadable), isTrue);
+    });
+
+    test('reads a real process command line', () async {
+      final command = await readOwnerProcessCommand(pid);
+      expect(command, isNotNull);
+      expect(command!.trim(), isNotEmpty);
+    });
+
+    test('current process is live without a command read', () async {
+      final record = LocalGatewayEndpointRecord(
+        homeId: 'home',
+        host: '127.0.0.1',
+        port: 58130,
+        ownerProcessId: pid,
+      );
+      expect(await record.ownerProcessIsAlive, isTrue);
+    });
+
+    test('gone owner process is stale', () async {
+      final record = LocalGatewayEndpointRecord(
+        homeId: 'home',
+        host: '127.0.0.1',
+        port: 58130,
+        ownerProcessId: 4194304,
+      );
+      expect(await record.ownerProcessIsAlive, isFalse);
+    });
+
+    test('a late helper is ended and its answer stays live', () async {
+      final stalled = Platform.isWindows
+          ? await Process.start('ping', ['-n', '30', '127.0.0.1'])
+          : await Process.start('sleep', ['30']);
+      addTearDown(() {
+        stalled.kill(ProcessSignal.sigkill);
+      });
+
+      final command = await readOwnerProcessCommand(
+        4711,
+        helper: stalled,
+        timeout: const Duration(milliseconds: 150),
+      );
+
+      expect(command, isNull);
+      expect(isLiveEndpointOwnerCommand(command), isTrue);
+      expect(
+        await stalled.exitCode.timeout(const Duration(seconds: 2)),
+        isNot(0),
+        reason: 'a timed-out helper must be ended',
+      );
+    });
   });
 }

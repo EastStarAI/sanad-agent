@@ -10,7 +10,6 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 import '../support/isolated_sanad_test_home.dart';
-import '../support/live_agent_command_process.dart';
 import '../support/mock_gateway_websocket.dart';
 
 void main() {
@@ -2643,7 +2642,6 @@ void main() {
     test(
       'startup attach retries a selected Home runtime record timed out once',
       () async {
-        final liveOwner = await LiveAgentCommandProcess.start();
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         var requestsSeen = 0;
         final requests = server.listen((request) async {
@@ -2668,7 +2666,7 @@ void main() {
             'home_id': sanadHomeIdentity(tempHome.path),
             'host': '127.0.0.1',
             'port': server.port,
-            'pid': liveOwner.pid,
+            'pid': pid,
           }),
         );
 
@@ -2694,7 +2692,6 @@ void main() {
         } finally {
           await server.close(force: true);
           await requests.cancel();
-          await liveOwner.stop();
         }
       },
     );

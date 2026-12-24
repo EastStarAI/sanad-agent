@@ -660,9 +660,9 @@ class LocalGatewayDiscovery {
       if (!await record.ownerProcessIsAlive) {
         throw GatewayDiscoveryException(
           'The runtime record for Sanad Home $selectedHome was published by '
-          'process ${record.ownerProcessId}, which is no longer running (or '
-          'could not be verified), so it is stale. Start the Agent for this '
-          'Home to publish a new endpoint.',
+          'process ${record.ownerProcessId}, which is no longer the Agent for '
+          'this Home (it is gone or now runs an unrelated command), so it is '
+          'stale. Start the Agent for this Home to publish a new endpoint.',
           code: 'home_runtime_stale',
         );
       }
@@ -749,12 +749,16 @@ class LocalGatewayDiscovery {
     //    targeted probe; without one, the default port and scan keep the old
     //    speculative single-request policy.
     final recorded = LocalGatewayEndpointRecord.tryRead(homePath: resolvedHome);
-    LocalGatewayEndpointRecord? recordedEndpoint;
-    if (recorded != null &&
-        recorded.homeId == expectedHomeId &&
-        await recorded.ownerProcessIsAlive) {
-      recordedEndpoint = recorded;
-    }
+    final recordedEndpoint =
+        recorded != null &&
+            recorded.homeId == expectedHomeId &&
+            await recorded.ownerProcessIsAlive
+        ? recorded
+        : null;
+    final staleRecordedPort = recordedEndpoint == null &&
+            recorded?.homeId == expectedHomeId
+        ? recorded!.port
+        : null;
     if (recordedEndpoint != null) {
       final recordHealth = await probeTargeted(
         recordedEndpoint.host,
@@ -790,7 +794,9 @@ class LocalGatewayDiscovery {
 
     // 5b. Probe default port 58085 with the old speculative single-request
     //     policy. The answering daemon must prove the active Home.
-    final defaultHealth = await probeHealth(
+    final defaultHealth = staleRecordedPort == defaultPort
+        ? HealthProbe.noAnswer
+        : await probeHealth(
       host: defaultHost,
       port: defaultPort,
       token: token,
@@ -828,6 +834,7 @@ class LocalGatewayDiscovery {
         final futures = <Future<({int port, HealthProbe data})>>[];
 
         for (var p = start; p <= end; p++) {
+          if (p == staleRecordedPort) continue;
           final currentPort = p;
           futures.add(() async {
             final h = await probeHealth(

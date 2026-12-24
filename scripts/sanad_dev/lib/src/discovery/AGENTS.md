@@ -5,7 +5,7 @@ This contract governs runtime process discovery, agent probing, and instance sel
 ---
 
 ## 1. Discovery Scope
-* `process_discovery.dart` owns OS process table inspection and Flutter runner / DDS correlation. Single-process existence, identity reading, and Agent-command classification are owned by `shared/process_identity/`; discovery consumes them instead of reimplementing the classifier.
+* `process_discovery.dart` owns OS process table inspection and Flutter runner / DDS correlation.
 * `agent_discovery.dart` owns local gateway credential discovery, health probing, and active-Home candidate inference.
 * `instance_selection.dart` owns exact agent and client selection and ambiguity resolution.
 

@@ -7,10 +7,6 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
-import 'package:sanad_process_identity/process_identity.dart';
-
-export 'package:sanad_process_identity/process_identity.dart'
-    show isAgentRuntimeCommand, readProcessIdentity;
 
 import 'src/infrastructure/agent_restart_probe.dart';
 import 'src/infrastructure/client_launch_profile.dart';

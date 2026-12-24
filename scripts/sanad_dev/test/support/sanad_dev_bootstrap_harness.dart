@@ -70,15 +70,12 @@ dependencies:
     path: ../../shared/public_service_endpoints
   sanad_windows_path:
     path: ../../shared/windows_path
-  sanad_process_identity:
-    path: ../../shared/process_identity
 ''');
-    // A `path:` dependency is compiled into the runtime CLI, so every shared
-    // package exists here with real inputs for the fingerprint to cover.
+    // A `path:` dependency is compiled into the runtime CLI, so both shared
+    // packages exist here with real inputs for the fingerprint to cover.
     for (final sharedPackage in const {
       'public_service_endpoints': 'sanad_public_service_endpoints',
       'windows_path': 'sanad_windows_path',
-      'process_identity': 'sanad_process_identity',
     }.entries) {
       final root = Directory(
         [
