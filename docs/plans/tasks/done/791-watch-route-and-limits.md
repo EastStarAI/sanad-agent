@@ -77,6 +77,8 @@ reordering, or losing the event.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 25.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-791-watch-route-and-limits] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 12.8 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 38.9m wall; lines 260 vs 742; weight 3 vs -; review rounds 1
