@@ -3,7 +3,6 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
@@ -141,9 +140,10 @@ void main() {
       return local;
     }
 
-    test('the database route wins over .env for provider and model', () async {
+    test('the database route wins over .env for provider, model and thinking', () async {
       // .env names another provider and model; a new conversation's route
-      // comes from the database default only.
+      // comes from the database default, with the thinking level that route
+      // advertises as its default.
       await EnvFileService().upsert({
         'ACTIVE_PROVIDER': 'openai-codex',
         'LLM_MODEL': 'gpt-5.4',
@@ -160,13 +160,11 @@ void main() {
       );
 
       final res = ModelProviderResolver(repositoryOverride: local).resolve();
-      final owner = ProviderReadinessService.newConversationRoute(local);
 
       expect(res.isSuccess, isTrue);
-      expect(owner, isNotNull);
-      expect(res.resolved!.providerId, equals(owner!.provider.id));
-      expect(res.resolved!.modelName, equals(owner.model));
-      expect(res.resolved!.thinkingMode, equals(owner.thinkingMode));
+      expect(res.resolved!.providerId, equals('prov-opencode-1'));
+      expect(res.resolved!.modelName, equals('deepseek-v4.1-flash'));
+      expect(res.resolved!.thinkingMode, equals('high'));
       expect(res.resolved!.modelName, isNot(equals('gpt-5.4')));
     });
 

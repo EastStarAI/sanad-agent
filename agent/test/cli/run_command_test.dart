@@ -315,6 +315,30 @@ void _writeOwnerOnly(String path, String contents) {
   if (!Platform.isWindows) Process.runSync('chmod', ['600', path]);
 }
 
+/// Seeds one default provider instance with a selected model so an attaching
+/// CLI resolves a route instead of failing on an empty Home.
+void _seedConfiguredRoute({String model = 'seed-model'}) {
+  final db = AgentStateDatabase.atPath(getSanadStateHome());
+  try {
+    ProviderInstanceRepository(db).createInstance(
+      ProviderInstance(
+        id: 'seed-provider',
+        templateId: 'openai',
+        displayName: 'Seed Provider',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.apiKey,
+        defaultModel: model,
+        status: InstanceStatus.ready,
+        isDefault: true,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    );
+  } finally {
+    db.dispose();
+  }
+}
+
 void main() {
   useIsolatedSanadTestHome();
   group('Headless One-Shot Execution (sanad run)', () {
@@ -436,6 +460,61 @@ void main() {
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final payload = sentEnvelope['payload'] as Map<String, dynamic>;
       expect(payload['thinking_mode'], 'medium');
+      final sessionId = payload['session_id'] as String;
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'session_id': sessionId,
+          'event': {
+            'type': 'turn_complete',
+            'session_id': sessionId,
+            'payload': {'text': 'Done'},
+          },
+        }),
+      );
+
+      expect(await runFuture, 0);
+    });
+
+    test('dispatches the route default thinking level when no flag is given', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        ProviderInstanceRepository(db).createInstance(
+          ProviderInstance(
+            id: 'route-provider',
+            templateId: 'opencode-go',
+            displayName: 'Route Provider',
+            protocol: ProviderProtocol.openaiCompatible,
+            authMethod: ProviderAuthMethod.apiKey,
+            defaultModel: 'deepseek-v4.1-flash',
+            status: InstanceStatus.ready,
+            isDefault: true,
+            configRevision: 1,
+            credentialRevision: 1,
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+      } finally {
+        db.dispose();
+      }
+
+      final runner = SanadCommandRunner(
+        stdoutSink: stdoutBuffer,
+        stderrSink: stderrBuffer,
+        client: client,
+        stdinReader: () async => null,
+      );
+
+      final runFuture = _runTargeted(runner, ['run', 'Use the route default']);
+      await mockSocket.waitForSentMessages();
+      final sentEnvelope =
+          jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+      final payload = sentEnvelope['payload'] as Map<String, dynamic>;
+      expect(payload['model'], 'deepseek-v4.1-flash');
+      expect(payload['provider_instance_id'], 'route-provider');
+      expect(payload['thinking_mode'], 'high');
+
       final sessionId = payload['session_id'] as String;
       mockSocket.emitFromServer(
         jsonEncode({
@@ -2370,6 +2449,7 @@ void main() {
             '${home.path}/${LocalGatewayCredentials.relativePath}',
             'home-token',
           );
+          _seedConfiguredRoute();
 
           final runner = OneshotRunner(
             stdinReader: () async => null,
@@ -2425,6 +2505,7 @@ void main() {
             '${home.path}/${LocalGatewayCredentials.relativePath}',
             'home-token',
           );
+          _seedConfiguredRoute();
 
           final runner = OneshotRunner(
             stdinReader: () async => null,

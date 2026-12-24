@@ -4,6 +4,8 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_selection_errors.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 
 /// Lightweight readiness result returned by `setup_status` / `runtime_check`.
 class ProviderReadiness {
@@ -100,18 +102,53 @@ class ProviderReadinessService {
     ProviderInstanceRepository repository,
   ) => repository.findDefault();
 
+  /// The route a conversation starts on for [instance]: its selected model
+  /// and, when [thinking] is supplied, the level the route advertises as its
+  /// default. Returns null when no model is selected.
+  ///
+  /// This is the one decision shared by app-facing readiness and the CLI, so
+  /// both read the same provider, model and thinking answer.
+  static NewConversationRoute? routeFor(
+    ProviderInstance instance, {
+    ThinkingSelectionResolver? thinking,
+  }) {
+    final model = selectedModelOf(instance);
+    if (model == null) return null;
+    String? thinkingMode;
+    if (thinking != null) {
+      try {
+        final descriptor = thinking
+            .resolve(
+              providerInstanceId: instance.id,
+              modelId: model,
+              selectionId: null,
+            )
+            .descriptor;
+        thinkingMode = descriptor.containsOptionId(descriptor.defaultOptionId)
+            ? descriptor.defaultOptionId
+            : null;
+      } on ThinkingSelectionException {
+        thinkingMode = null;
+      }
+    }
+    return NewConversationRoute(
+      provider: instance,
+      model: model,
+      thinkingMode: thinkingMode,
+    );
+  }
+
   /// The route a new conversation starts on: the default instance, its
   /// selected model, and the thinking level the turn carries. Returns null
   /// when the Home has no default instance or no selected model; callers must
   /// fail plainly instead of guessing another row or a cached model.
   static NewConversationRoute? newConversationRoute(
-    ProviderInstanceRepository repository,
-  ) {
+    ProviderInstanceRepository repository, {
+    ThinkingSelectionResolver? thinking,
+  }) {
     final instance = defaultInstance(repository);
     if (instance == null) return null;
-    final model = selectedModelOf(instance);
-    if (model == null) return null;
-    return NewConversationRoute(provider: instance, model: model);
+    return routeFor(instance, thinking: thinking);
   }
 
   /// Storage-only readiness: checks for a default or any instance with
@@ -125,7 +162,7 @@ class ProviderReadinessService {
         reason: 'No provider instance is configured.',
       );
     }
-    final model = selectedModelOf(defaultInst);
+    final model = routeFor(defaultInst)?.model;
     if (model == null) {
       return ProviderReadiness(
         hasProvider: true,

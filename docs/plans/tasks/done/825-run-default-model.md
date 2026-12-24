@@ -38,10 +38,11 @@ no selection and no safe default it fails with a plain error instead of guessing
 
 ## Locked Decisions and Scope
 
-- One owner for the default: `ProviderReadinessService.newConversationRoute` in
-  `agent/lib/core/provider_runtime/` returns the default instance, its selected model, and
-  the route-default thinking level. `.env` is not a default source (round 2 removed the
-  first selector that preferred it). The CLI keeps no default rule of its own.
+- One owner for the default: `ProviderReadinessService.routeFor` (reached through
+  `newConversationRoute`) in `agent/lib/core/provider_runtime/` returns the default
+  instance, its selected model, and the route-default thinking level; app-facing
+  `setupStatus` and the CLI both read it. `.env` is not a default source (round 2 removed
+  the first selector that preferred it). The CLI keeps no default rule of its own.
 - An explicit `--provider`/`--model` keeps today's validation and wins per dimension.
 - No silent switch: a saved selection naming an unconfigured provider is an error naming it.
 - Thinking mode is unchanged: no CLI flag keeps the route's own default descriptor, the same
@@ -59,10 +60,12 @@ no selection and no safe default it fails with a plain error instead of guessing
       selection and the missing-default-model cases).
 
 ### G1 — One owner
-- [x] One owner: `ProviderReadinessService.newConversationRoute` returns the default
-      instance, its selected model, and the route-default thinking level. The first
-      selector (`HomeRouteSelection`) was removed in round 2 because it preferred `.env`
-      over the database readiness uses.
+- [x] One owner: `ProviderReadinessService.routeFor` returns the default instance, its
+      selected model, and the route-default thinking level; `setupStatus` reads the same
+      function for the app's provider/model answer, and the CLI reads it with the thinking
+      resolver so the dispatched turn carries that level. The first selector
+      (`HomeRouteSelection`) was removed in round 2 because it preferred `.env` over the
+      database readiness uses.
 - [x] Replace the CLI resolver's `instances.first` and first-cached-model fallbacks with it;
       `_getFirstAvailableModel` is deleted.
 - [x] Resolve `--provider` and `--model` independently (a lone flag wins, the other
@@ -70,12 +73,11 @@ no selection and no safe default it fails with a plain error instead of guessing
       for injected test paths.
 
 ### G2 — Verification and documentation
-- [x] `fvm dart analyze` in `agent/`: No issues found. Focused resolver suite: 21/21 passed
-      (3.3 s), after a red run of 3 failures (`.env` won, lone `--model` rejected, no-DB
-      pass-through). Affected CLI and readiness suites: 67/67 across models_command,
-      repl_session and both readiness files; `run_command_test` keeps only the settled
-      daemon-attach probe-deadline family (exit 78, also failing on main `bb166e26e`).
-      `agent/test/guards` and the ruby checks re-run before delivery.
+- [x] `fvm dart analyze` in `agent/`: No issues found. Round 3: resolver + readiness
+      29/29 (2.6 s); affected suites 60/60 across models_command, repl_session and the
+      readiness phase baseline (5.6 s); full `run_command_test` 44 passed with only the
+      known exit-78 daemon-attach case failing (17.9 s); `agent/test/guards` 43/43
+      (11.5 s); both ruby checks exit 0.
 - [x] Update `docs/technical/provider_protocol.md` (fail-closed routing) and the CLI route
       note; record the task in `docs/llms.txt` when moved to `done/`.
 
@@ -83,7 +85,8 @@ no selection and no safe default it fails with a plain error instead of guessing
 
 - [x] Given a Home whose `.env` names provider A / model X and whose default instance is B / Y,
       when `sanad run "<prompt>"` runs without route flags, then the dispatched turn carries B
-      and Y (and the route-default thinking), matching `newConversationRoute`, never A or X.
+      and Y (and the route-default thinking), matching what app-facing readiness reports for
+      provider and model, never A or X.
 - [x] Given no saved selection and no selected model on the default instance, then the run
       exits non-zero with a plain message and no turn is dispatched.
 - [x] Given no default instance, then the run never dispatches the first configured instance.

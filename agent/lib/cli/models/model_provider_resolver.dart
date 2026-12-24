@@ -5,6 +5,11 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
+import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_capability_assembler.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_control_cache_resolver.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
+import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_repository.dart';
 
@@ -171,10 +176,14 @@ class ModelProviderResolver {
           }
         }
         if (targetProvider == null) {
-          // The same route a new app conversation starts on. A Home with a
-          // default instance but no selected model still names the provider,
-          // so a lone --model can resolve against it.
-          final owner = ProviderReadinessService.newConversationRoute(repo);
+          // The same route a new app conversation starts on, including the
+          // thinking level that route resolves to. A Home with a default
+          // instance but no selected model still names the provider, so a lone
+          // --model can resolve against it.
+          final owner = ProviderReadinessService.newConversationRoute(
+            repo,
+            thinking: _thinkingSelectionFor(repo),
+          );
           if (owner != null) {
             targetProvider = owner.provider;
             ownerModel = owner.model;
@@ -250,7 +259,11 @@ class ModelProviderResolver {
             providerId: targetProvider.id,
             providerName: targetProvider.displayName,
             modelName: effectiveModel,
-            thinkingMode: ownerThinkingMode,
+            // The route's thinking belongs to the route's model; a pinned
+            // session model keeps the daemon's stored mode.
+            thinkingMode: effectiveModel == ownerModel
+                ? ownerThinkingMode
+                : null,
           ),
         );
       }
@@ -396,6 +409,20 @@ class ModelProviderResolver {
       );
     }
     return resolution;
+  }
+
+  /// The thinking answer for a route, resolved by the same rules the app
+  /// uses: cached capability metadata first, then the provider's policy.
+  ThinkingSelectionResolver _thinkingSelectionFor(
+    ProviderInstanceRepository repo,
+  ) {
+    final registry = buildProviderThinkingRegistry();
+    return ThinkingSelectionResolver(
+      instances: repo,
+      cacheResolver: ThinkingControlCacheResolver(repo),
+      assembler: ThinkingCapabilityAssembler(registry, Config()),
+      registry: registry,
+    );
   }
 
   /// Checks if [modelName] is available in [instance], either as default or in model cache.

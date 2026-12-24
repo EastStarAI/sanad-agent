@@ -1310,7 +1310,8 @@ class OneshotRunner {
         model: resolvedModel,
         providerInstanceId: resolvedProviderId,
         providerId: resolvedProviderId,
-        thinkingMode: effectiveThinkingMode,
+        thinkingMode:
+            effectiveThinkingMode ?? resolution.resolved!.thinkingMode,
         requestId: effectiveRequestId,
         metadata: {
           'execution_root': ?effectiveExecutionRoot,
