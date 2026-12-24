@@ -360,8 +360,9 @@ checkpoint, the same work item moves through `resuming` to `completed`.
 
 A `notification_pending` row is not an interactive wait: it keeps only the
 identity needed to withdraw an MCP elicitation's notification after a restart.
-One bounded pass at Agent start withdraws each once (reason `agent_restart`)
-and deletes it; deleting a session deletes its rows.
+One bounded pass at Agent start deletes each leftover without sending a
+withdrawal, and deleting a conversation removes its session and its pending
+checkpoints in one transaction.
 
 ### 3.5. `workspaces` Table
 

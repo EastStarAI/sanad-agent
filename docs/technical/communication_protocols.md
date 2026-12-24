@@ -2159,9 +2159,10 @@ projection.
   interrupted call is not answerable. The identity is stored before the
   notification is dispatched, so a failed store leaves the ask usable in the
   app without sending an untracked notification. It is deleted when the ask
-  ends, deleting a session deletes its rows, and one bounded pass at Agent
-  start withdraws each leftover once (reason `agent_restart`) before deleting
-  it;
+  ends, and one bounded pass at Agent start deletes any leftover without
+  sending a withdrawal (the owner decided the old notification is removed by
+  hand). Deleting a conversation removes its session and its pending
+  checkpoints in one transaction, so a failed delete leaves both;
 - turning it back on never resends a withdrawn ask;
 - the ask card, the attention mark, and in-app conversation state are not
   affected: the switch only silences notifications. Per-device preferences

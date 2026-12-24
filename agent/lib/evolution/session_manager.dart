@@ -339,16 +339,17 @@ class SessionManager {
     if (getIt.isRegistered<CronScheduler>()) {
       getIt<CronScheduler>().pauseForDeletedSession(sessionId);
     }
-    // suspended_checkpoints has no foreign key to sessions, so its rows are
-    // deleted here beside the session's other owned state.
-    _db.deleteSuspendedCheckpointsForSession(sessionId);
-    if (getIt.isRegistered<AttachmentStore>()) {
-      getIt<AttachmentStore>().deleteSessionSync(sessionId);
-      _releaseDurableToolMedia(sessionId);
-      _historySnapshots.remove(sessionId);
-      return;
-    }
-    _db.deleteSession(sessionId);
+    // The session and its pending checkpoints (no foreign key ties them) leave
+    // in one transaction, in either storage branch, so a failed delete keeps
+    // both.
+    _db.state.transaction((_) {
+      _db.deleteSuspendedCheckpointsForSession(sessionId);
+      if (getIt.isRegistered<AttachmentStore>()) {
+        getIt<AttachmentStore>().deleteSessionSync(sessionId);
+      } else {
+        _db.deleteSession(sessionId);
+      }
+    });
     _releaseDurableToolMedia(sessionId);
     _historySnapshots.remove(sessionId);
   }

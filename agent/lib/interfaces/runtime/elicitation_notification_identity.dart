@@ -1,27 +1,19 @@
 import 'package:logging/logging.dart';
 
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
-import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
-import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 
 import 'pending_permission_entry.dart';
 import 'suspended_checkpoint_store.dart';
 
-/// Retires every durable notification identity left by an interrupted Agent.
+/// Deletes the durable notification identities left by an interrupted Agent.
 ///
-/// An MCP ask interrupted by a stop is dead after a restart, so each leftover
-/// is withdrawn once through the dispatcher's existing withdrawal and then
-/// deleted, in one bounded pass. A second start finds no row and sends nothing.
-Future<void> retireNotificationLeftovers({
+/// An MCP ask interrupted by a stop is dead after a restart, and the owner
+/// decided its old notification is removed by hand, so one bounded pass sends
+/// no withdrawal and waits for no transport. A second start finds no row.
+Future<void> discardNotificationLeftovers({
   required SuspendedCheckpointStore store,
-  required NotificationDispatcher? notifications,
 }) async {
   for (final checkpoint in await store.listNotificationPending()) {
-    notifications?.onAskResolved(
-      sessionId: checkpoint.sessionId,
-      requestId: checkpoint.requestId,
-      reason: NotificationWithdrawReason.agentRestart,
-    );
     await store.deleteByRequestId(checkpoint.requestId);
   }
 }

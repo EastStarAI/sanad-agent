@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
@@ -595,44 +597,71 @@ void main() {
     });
 
     test(
-      'a start withdraws a leftover identity once and a second start sends nothing',
+      'a start deletes a leftover identity without sending, and a second start sends nothing',
       () async {
         sessions.saveSuspendedCheckpoint(
           notificationCheckpoint('elicit-leftover'),
         );
 
-        await retireNotificationLeftovers(
-          store: checkpoints,
-          notifications: emptyDispatcher(),
-        );
+        await discardNotificationLeftovers(store: checkpoints);
 
-        final withdrawals = instructions
-            .where(
-              (instruction) =>
-                  instruction.eventType ==
-                  CanonicalEventTypes.notificationWithdraw,
-            )
-            .toList(growable: false);
-        expect(withdrawals, hasLength(1));
-        final withdrawn =
-            withdrawals.single.payload[NotificationWire.payloadKey]
-                as Map<String, dynamic>;
         expect(
-          withdrawn['event_id'],
-          NotificationAsk.eventIdFor(_sessionId, 'elicit-leftover'),
+          instructions,
+          isEmpty,
+          reason: 'the owner removes the old notification by hand',
         );
-        expect(withdrawn['reason'], NotificationWithdrawReason.agentRestart);
         expect(
           sessions.getSuspendedCheckpointByRequestId('elicit-leftover'),
           isNull,
         );
 
-        final before = instructions.length;
-        await retireNotificationLeftovers(
-          store: checkpoints,
-          notifications: emptyDispatcher(),
+        await discardNotificationLeftovers(store: checkpoints);
+        expect(instructions, isEmpty);
+      },
+    );
+
+    test(
+      'a failed session delete keeps the session and its notification identity',
+      () {
+        sessions.db.saveSession(
+          SessionState(
+            sessionId: _sessionId,
+            model: 'deepseek-v4.1-flash',
+            titleStatus: SessionTitleStatus.pending,
+            createdAt: DateTime.utc(2026, 1, 1),
+            updatedAt: DateTime.utc(2026, 1, 1),
+          ),
         );
-        expect(instructions, hasLength(before));
+        sessions.db.state.db.execute(
+          'CREATE TRIGGER refuse_session_delete BEFORE DELETE ON sessions '
+          "BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        );
+
+        void expectFailedDeleteKeepsBoth() {
+          expect(
+            () => sessions.deleteSession(_sessionId),
+            throwsA(anything),
+          );
+          expect(sessions.getSessionRecord(_sessionId), isNotNull);
+          expect(
+            sessions.getSuspendedCheckpointByRequestId('elicit-kept'),
+            isNotNull,
+          );
+        }
+
+        sessions.saveSuspendedCheckpoint(notificationCheckpoint('elicit-kept'));
+        expectFailedDeleteKeepsBoth();
+
+        // The other storage branch: the attachment owner deletes the session.
+        getIt.registerSingleton<AttachmentStore>(AttachmentStore(sessions.db.state));
+        expectFailedDeleteKeepsBoth();
+
+        sessions.db.state.db.execute('DROP TRIGGER refuse_session_delete');
+        sessions.deleteSession(_sessionId);
+        expect(
+          sessions.getSuspendedCheckpointByRequestId('elicit-kept'),
+          isNull,
+        );
       },
     );
   });
