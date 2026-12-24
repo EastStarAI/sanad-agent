@@ -137,5 +137,7 @@ look translucent like the composer, without a second copy of its values.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal) | 33.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-806-background-question-tile] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 28.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 90m vs 62.9m wall; lines 320 vs 969; weight 3 vs -; review rounds 1
