@@ -2,12 +2,14 @@ import '../../conversations/data/repositories/conversation_cache_repository.dart
 import '../../conversations/domain/models/workspace_file_content.dart';
 import '../../conversations/domain/models/workspace_tree_snapshot.dart';
 import '../../devices/domain/models/device_config.dart';
+import 'local_workspace_file_reader.dart';
 
 /// The one seam through which the Files tab reads a workspace tree and file.
 ///
-/// Today the implementation forwards to the conversation repository's Agent
-/// commands; a later task can swap in a different source without touching the
-/// tree, the viewer, or their controllers.
+/// The tree always comes from the Agent. One file read has two ways: directly
+/// from this disk for a desktop Client whose selected Agent is on this machine
+/// and whose workspace root exists here, otherwise over the connection as
+/// today.
 abstract interface class WorkspaceFileSource {
   Future<WorkspaceTreeSnapshot> browseWorkspaceTree(
     DeviceConfig device, {
@@ -23,13 +25,17 @@ abstract interface class WorkspaceFileSource {
     int offset = 0,
     int? limit,
     String? expectedRevision,
+    String? workspaceRootPath,
   });
 }
 
-/// [WorkspaceFileSource] over the conversation cache repository's Agent
-/// commands.
-class RepositoryWorkspaceFileSource implements WorkspaceFileSource {
-  RepositoryWorkspaceFileSource(this._repository);
+/// [WorkspaceFileSource] with the two ways: the local disk read when the
+/// workspace root is known, and the conversation repository's Agent command
+/// whenever the root is absent, the platform/Agent is not local, or the direct
+/// read declines for any reason (containment, sensitive file, revision change,
+/// failure), so the user never sees an error the Agent path would not show.
+class WorkspaceFileContentSource implements WorkspaceFileSource {
+  WorkspaceFileContentSource(this._repository);
 
   final ConversationCacheRepository _repository;
 
@@ -49,13 +55,32 @@ class RepositoryWorkspaceFileSource implements WorkspaceFileSource {
     int offset = 0,
     int? limit,
     String? expectedRevision,
-  }) => _repository.readWorkspaceFile(
-    device,
-    sessionId,
-    workspaceId: workspaceId,
-    path: path,
-    offset: offset,
-    limit: limit,
-    expectedRevision: expectedRevision,
-  );
+    String? workspaceRootPath,
+  }) async {
+    final root = workspaceRootPath?.trim() ?? '';
+    if (root.isNotEmpty) {
+      try {
+        final local = await readLocalWorkspaceFile(
+          device: device,
+          workspaceRootPath: root,
+          relativePath: path,
+          offset: offset,
+          limit: limit,
+          expectedRevision: expectedRevision,
+        );
+        if (local != null) return local;
+      } catch (_) {
+        // Any direct failure falls back to today's Agent path silently.
+      }
+    }
+    return _repository.readWorkspaceFile(
+      device,
+      sessionId,
+      workspaceId: workspaceId,
+      path: path,
+      offset: offset,
+      limit: limit,
+      expectedRevision: expectedRevision,
+    );
+  }
 }

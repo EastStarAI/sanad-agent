@@ -304,7 +304,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     final providedController = context.read<RightPanelController?>();
     _ownsRightPanelController = providedController == null;
     _rightPanelController = (providedController ?? RightPanelController())..addListener(_syncOpenFileTabs);
-    final fileSource = RepositoryWorkspaceFileSource(context.read<ConversationCacheRepository>());
+    final fileSource = WorkspaceFileContentSource(context.read<ConversationCacheRepository>());
     _filesTreeController = FilesTreeController(source: fileSource);
     _fileViewerStore = FileViewerStore(source: fileSource);
     _rightPanelTabRegistry = RightPanelTabRegistry()
@@ -335,6 +335,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
               device: device,
               sessionId: session?.id,
               workspaceId: session?.groupWorkspaceId,
+              workspaceRootPath: session?.workspacePath,
               tab: tab,
             );
           },

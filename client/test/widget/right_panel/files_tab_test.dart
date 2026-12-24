@@ -38,7 +38,7 @@ void main() {
 
   late FakeConversationRepository transport;
   late ConversationCacheRepository repository;
-  late RepositoryWorkspaceFileSource source;
+  late WorkspaceFileContentSource source;
   late FilesTreeController controller;
   late FileViewerStore fileStore;
   late RightPanelController panel;
@@ -53,7 +53,7 @@ void main() {
       revision: 'r1',
     );
     repository = ConversationCacheRepository(cache: ConversationCacheStore(), transport: transport);
-    source = RepositoryWorkspaceFileSource(repository);
+    source = WorkspaceFileContentSource(repository);
     controller = FilesTreeController(source: source);
     fileStore = FileViewerStore(source: source);
     panel = RightPanelController();

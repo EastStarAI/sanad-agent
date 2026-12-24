@@ -172,3 +172,30 @@ closes, bounded jobs, paging, revision refusal, caps, binary states, multiline
 `.env` redaction across pages, a private-key marker beyond the leading sample
 and malformed or late-binary input. The model tool's own path stays covered by
 `agent/test/capabilities/file_read_handler_test.dart`.
+
+## Client direct read (card 493, task 829)
+
+The desktop Client reads a workspace file straight from the disk when the
+selected Agent passes `isSameMachineAgent`
+(`client/lib/features/devices/domain/same_machine_agent.dart`) and the workspace
+root the Agent reported (tree `rootPath`, else session `workspace_path`) exists
+as a directory on the same machine (`WorkspaceFileContentSource` in
+`client/lib/features/right_panel/domain/workspace_file_source.dart`). Phone,
+web, a remote Agent, a missing root and every direct failure keep this Agent
+reader as the only path, and the tree always comes from the Agent.
+
+The direct reader
+(`client/lib/features/right_panel/domain/local_workspace_file_reader_io.dart`,
+behind the `dart.library.io` conditional import in
+`local_workspace_file_reader.dart`) mirrors this reader's ceilings and page
+bounds so the viewer behaves the same, refuses `..`/absolute/drive/UNC names,
+symlink components, `.sanad` and the Sanad home, compares resolved real paths
+with folded case on macOS/Windows/Linux, and opens the file, admits the statted
+size, reads and rechecks path and stat so the check and the read concern the
+same file. The same written limits apply: no no-follow open, hard links inside
+the workspace, and owner-rights swaps. Credential/key/`.env` rules live in the
+Agent source only; the Client cannot change or import them, so it mirrors them
+in `client/lib/features/right_panel/domain/workspace_file_sensitivity.dart` as a
+classification that only forces the Agent path, and
+`client/test/guards/workspace_secret_rule_parity_guard_test.dart` parses the
+Agent's own source files and fails when the two rules differ.
