@@ -922,12 +922,49 @@ void main() {
             }),
           ],
         ),
+        ['alpha', 'next', 'beta', 'gamma', 'large'],
+      );
+    });
+
+    test('a loaded and read skill is named once by its folder', () {
+      for (final loadFirst in [true, false]) {
+        final load = _toolCall(1, 'l', 'skill_load', const {
+          'skill': 'graphify',
+        });
+        final loadResult = _toolResult(2, 'l');
+        final read = _toolCall(3, 'r', 'file_read', const {
+          'path': '/repo/.agents/skills/graphify/SKILL.md',
+        });
+        final readResult = _toolResult(4, 'r');
+        expect(
+          _removed(
+            source: loadFirst
+                ? [load, loadResult, read, readResult]
+                : [read, readResult, load, loadResult],
+          ),
+          ['graphify'],
+          reason: 'loadFirst: $loadFirst',
+        );
+      }
+    });
+
+    test('the same folder name in two roots stays distinguishable', () {
+      expect(
+        _removed(
+          source: [
+            _toolCall(1, 'a', 'file_read', const {
+              'path': '/repo/.agents/skills/graphify/SKILL.md',
+            }),
+            _toolResult(2, 'a'),
+            _toolCall(3, 'b', 'file_read', const {
+              'path': '/home/.sanad/skills/graphify/SKILL.md',
+            }),
+            _toolResult(4, 'b'),
+          ],
+        ),
         [
-          '/skills/alpha/SKILL.md',
-          '/skills/next/SKILL.md',
-          '/skills/beta/SKILL.md',
-          'gamma',
-          '/skills/large/SKILL.md',
+          '/repo/.agents/skills/graphify/SKILL.md',
+          '/home/.sanad/skills/graphify/SKILL.md',
         ],
       );
     });
@@ -954,7 +991,7 @@ void main() {
             _toolResult(10, 't'),
           ],
         ),
-        ['/skills/alpha/SKILL.md'],
+        ['alpha'],
       );
     });
 
