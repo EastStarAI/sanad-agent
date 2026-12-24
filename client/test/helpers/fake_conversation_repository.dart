@@ -26,7 +26,8 @@ import 'package:sanad_client/features/conversations/domain/models/session_fork_r
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
-class FakeConversationRepository implements ConversationRepository, AttachmentSendRepository, AttachmentReplayRepository {
+class FakeConversationRepository
+    implements ConversationRepository, AttachmentSendRepository, AttachmentReplayRepository {
   bool transportReady = true;
   final Map<String, List<Session>> _sessionsByAgentId = {};
   final Map<String, List<CanonicalEvent>> _messagesByAgentId = {};
@@ -114,8 +115,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   Future<void> Function()? compactSessionHandler;
   int compactSessionCalls = 0;
   final List<Map<String, dynamic>> updatedSessionPreferences = [];
+
   /// Held before an update answers, so a test can observe the optimistic move.
   Completer<void>? updateSessionPreferencesGate;
+
   /// Refuses the next update instead of recording success.
   Object? updateSessionPreferencesError;
   final List<Map<String, Object?>> createdSessionRequests = [];
@@ -701,8 +704,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'provider_id': providerId,
       'model': model,
       'thinking_mode': thinkingMode,
-      if (notificationsEnabled != null)
-        'notifications_enabled': notificationsEnabled,
+      if (notificationsEnabled != null) 'notifications_enabled': notificationsEnabled,
     });
     await updateSessionPreferencesGate?.future;
     if (updateSessionPreferencesError case final error?) throw error;
@@ -1029,6 +1031,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     DeviceSuspendedRequest request,
     SuspendedRequestResponse response,
   ) async {
+    final error = respondToSuspendedRequestError;
+    if (error != null) throw error;
     permissionResponses.add({
       'device_id': agent.id,
       'request_id': request.requestId,
@@ -1043,6 +1047,9 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     _pendingSuspendedByAgentId[agent.id] = null;
     _pendingSuspensionController(agent.id).add(null);
   }
+
+  /// When set, answering a suspended request fails before consuming it.
+  Object? respondToSuspendedRequestError;
 
   final Map<String, WorkspacePolicy> seededWorkspacePolicies = {};
   final List<Map<String, dynamic>> setPermissionModeRequests = [];

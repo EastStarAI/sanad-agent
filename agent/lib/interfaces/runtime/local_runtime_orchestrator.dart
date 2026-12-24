@@ -9,6 +9,7 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/capabilities/runtime/execution_target_resolver.dart';
+import 'package:sanad_agent/capabilities/runtime/folder_missing_reason.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
@@ -134,9 +135,7 @@ class LocalRuntimeOrchestrator {
     );
     if (workspace != null) {
       if (workspace['is_missing'] == true) {
-        throw StateError(
-          'Workspace folder is unavailable. Reconnect it before continuing.',
-        );
+        throw MissingFolderStateError(FolderMissingReason.workspaceUnavailable);
       }
       final resolvedWorkspaceId = workspace['id']?.toString();
       if (resolvedWorkspaceId != null && resolvedWorkspaceId.isNotEmpty) {

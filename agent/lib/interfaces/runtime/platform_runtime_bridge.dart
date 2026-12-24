@@ -18,9 +18,11 @@ import 'package:sanad_agent/interfaces/runtime/runtime_event_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
+import 'answer_folder_refusal.dart';
 import 'background_card_answer_coordinator.dart';
 import 'live_permission_admission.dart';
 import 'permission_notification_bridge.dart';
+import 'permission_resolution_publisher.dart';
 import 'pending_permission_entry.dart';
 import 'permission_decision_validation.dart';
 import 'resolved_permission_store.dart';
@@ -88,9 +90,11 @@ class PlatformRuntimeBridge {
   /// a closed socket is never pinned by its own last command closure.
   final Map<String, PlatformSessionChannel> _emitterChannels = {};
   final Map<String, PendingPermissionEntry> _pendingPermissionRequests = {};
-  final ResolvedPermissionStore _resolvedPermissions = ResolvedPermissionStore();
-  late final LivePermissionAdmission _waitAdmission =
-      LivePermissionAdmission(registry: _backgroundDispatcher.registry);
+  final ResolvedPermissionStore _resolvedPermissions =
+      ResolvedPermissionStore();
+  late final LivePermissionAdmission _waitAdmission = LivePermissionAdmission(
+    registry: _backgroundDispatcher.registry,
+  );
   final Map<String, Completer<Map<String, dynamic>>> _pendingToolCalls = {};
   final Map<String, OriginContext> _sessionOrigins = {};
   late final RuntimeEventChannel _events = RuntimeEventChannel(
@@ -98,6 +102,12 @@ class PlatformRuntimeBridge {
     sessionChannels: _sessionChannels,
     sessionDeviceIds: _sessionDeviceIds,
   );
+  late final PermissionResolutionPublisher _resolutions =
+      PermissionResolutionPublisher(
+        events: _events,
+        notifications: _notifications,
+        sessionOrigins: _sessionOrigins,
+      );
 
   void attachResponseSink(RuntimeResponseSink sink) {
     _events.responseSink = sink;
@@ -331,19 +341,6 @@ class PlatformRuntimeBridge {
       identical(_pendingPermissionRequests[pending.requestId], pending) &&
       !pending.cancelledByOwner;
 
-  void _emitAlreadyResolvedResolution(String sessionId, String requestId) {
-    final origin = _sessionOrigins[sessionId];
-    unawaited(
-      _emitPermissionResolution(
-        sessionId: sessionId,
-        requestId: requestId,
-        outcome: 'already_resolved',
-        delivery: _deliveryForOrigin(origin, requestId: requestId),
-        origin: origin,
-      ),
-    );
-  }
-
   Future<Map<String, dynamic>> _requestPermission({
     required String sessionId,
     required Map<String, dynamic> payload,
@@ -381,7 +378,7 @@ class PlatformRuntimeBridge {
     _pendingPermissionRequests[requestId] = pending;
 
     final origin = _sessionOrigins[sessionId];
-    final delivery = _deliveryForOrigin(origin, requestId: requestId);
+    final delivery = _resolutions.deliveryForOrigin(origin, requestId: requestId);
     final clock = Stopwatch()..start();
     final eventId = NotificationAsk.eventIdFor(sessionId, requestId);
     await _events.emit(
@@ -411,7 +408,7 @@ class PlatformRuntimeBridge {
       // A card cancelled through cancelPermissionRequest already published
       // its own resolution; an owner-cancelled card publishes here.
       if (pending.cancelledByOwner) {
-        await _emitPermissionResolution(
+        await _resolutions.emit(
           sessionId: sessionId,
           requestId: requestId,
           outcome: 'cancelled',
@@ -420,7 +417,7 @@ class PlatformRuntimeBridge {
           toolName: pending.toolName,
         );
       } else if (decision['cancelled'] != true) {
-        await _emitPermissionResolution(
+        await _resolutions.emit(
           sessionId: sessionId,
           requestId: requestId,
           outcome: 'resolved',
@@ -432,7 +429,7 @@ class PlatformRuntimeBridge {
       return decision;
     } on TimeoutException {
       _pendingPermissionRequests.remove(requestId);
-      await _emitPermissionResolution(
+      await _resolutions.emit(
         sessionId: sessionId,
         requestId: requestId,
         outcome: 'timed_out',
@@ -474,11 +471,11 @@ class PlatformRuntimeBridge {
     );
     final origin = _sessionOrigins[pending.sessionId];
     unawaited(
-      _emitPermissionResolution(
+      _resolutions.emit(
         sessionId: pending.sessionId,
         requestId: requestId,
         outcome: outcome,
-        delivery: _deliveryForOrigin(origin, requestId: requestId),
+        delivery: _resolutions.deliveryForOrigin(origin, requestId: requestId),
         origin: origin,
         toolName: pending.toolName,
       ),
@@ -569,6 +566,8 @@ class PlatformRuntimeBridge {
       payload,
     );
     if (failure != null) return failure;
+    final refusal = await folderMissingOutcome(pending.sessionId);
+    if (refusal != null) return refusal;
     // Prepare the value-free decision before the atomic claim so the claim
     // itself persists what a crash recovery needs; values stay in memory
     // until the vault write after the claim.
@@ -691,6 +690,8 @@ class PlatformRuntimeBridge {
         );
         return kindFailure;
       }
+      final refusal = await folderMissingOutcome(sessionId);
+      if (refusal != null) return refusal;
 
       final admission = await _waitAdmission.admitLive(
         pending,
@@ -700,8 +701,7 @@ class PlatformRuntimeBridge {
       if (admission != null) return admission;
       _waitAdmission.markAnswered(
         pending,
-        runsTool:
-            !pending.isUserQuestion && event.payload['allowed'] == true,
+        runsTool: !pending.isUserQuestion && event.payload['allowed'] == true,
       );
       // Validation passed: consume the pending request and complete it
       _pendingPermissionRequests.remove(requestId);
@@ -733,11 +733,11 @@ class PlatformRuntimeBridge {
       if (!resolved.cancelled) {
         final origin = _sessionOrigins[sessionId];
         unawaited(
-          _emitPermissionResolution(
+          _resolutions.emit(
             sessionId: sessionId,
             requestId: requestId,
             outcome: 'already_resolved',
-            delivery: _deliveryForOrigin(origin, requestId: requestId),
+            delivery: _resolutions.deliveryForOrigin(origin, requestId: requestId),
             origin: origin,
           ),
         );
@@ -763,7 +763,7 @@ class PlatformRuntimeBridge {
         return _waitAdmission.waitGone(
           sessionId: sessionId,
           requestId: requestId,
-          emitAlreadyResolved: _emitAlreadyResolvedResolution,
+          emitAlreadyResolved: _resolutions.emitAlreadyResolved,
         );
       }
 
@@ -796,7 +796,6 @@ class PlatformRuntimeBridge {
           event.payload,
         );
         if (failure != null) return failure;
-        prepared = _prepareSecret(sessionId, requestId, event.payload);
       } else {
         final isAskUser = checkpoint.toolName == 'system_ask_user';
         final kindFailure = isAskUser
@@ -807,6 +806,11 @@ class PlatformRuntimeBridge {
         if (kindFailure != null) {
           return kindFailure;
         }
+      }
+      final refusal = await folderMissingOutcome(sessionId, resumeService);
+      if (refusal != null) return refusal;
+      if (checkpoint.toolName == SecretToolNames.request) {
+        prepared = _prepareSecret(sessionId, requestId, event.payload);
       }
     }
 
@@ -853,7 +857,7 @@ class PlatformRuntimeBridge {
     return _waitAdmission.waitGone(
       sessionId: sessionId,
       requestId: requestId,
-      emitAlreadyResolved: _emitAlreadyResolvedResolution,
+      emitAlreadyResolved: _resolutions.emitAlreadyResolved,
     );
   }
 
@@ -880,7 +884,7 @@ class PlatformRuntimeBridge {
     required void Function(PermissionDecisionOutcome outcome) onClaimFailure,
   }) async {
     final origin = _sessionOrigins[sessionId];
-    final delivery = _deliveryForOrigin(origin, requestId: requestId);
+    final delivery = _resolutions.deliveryForOrigin(origin, requestId: requestId);
     try {
       // The two entries share their arguments; only the claim owner differs.
       final resume = backgroundRecord == null
@@ -898,7 +902,7 @@ class PlatformRuntimeBridge {
             sessionId: sessionId,
           );
           onClaimSuccess();
-          await _emitPermissionResolution(
+          await _resolutions.emit(
             sessionId: sessionId,
             requestId: requestId,
             outcome: 'resolved',
@@ -909,22 +913,18 @@ class PlatformRuntimeBridge {
         },
       );
       if (!resumed) {
-        onClaimFailure(
-          const PermissionDecisionOutcome.failure(
+        final unresolved = unresolvedResumeReply(resumeService, requestId);
+        onClaimFailure(unresolved.failure);
+        if (unresolved.emitAlreadyResolved) {
+          await _resolutions.emit(
+            sessionId: sessionId,
+            requestId: requestId,
             outcome: 'already_resolved',
-            errorCode: 'ALREADY_RESOLVED',
-            errorMessage:
-                'Request was already resolved or could not be claimed.',
-          ),
-        );
-        await _emitPermissionResolution(
-          sessionId: sessionId,
-          requestId: requestId,
-          outcome: 'already_resolved',
-          delivery: delivery,
-          origin: origin,
-          toolName: toolName,
-        );
+            delivery: delivery,
+            origin: origin,
+            toolName: toolName,
+          );
+        }
         return;
       }
       if (backgroundRecord != null) {
@@ -939,52 +939,6 @@ class PlatformRuntimeBridge {
           errorCode: 'RESUME_FAILED',
           errorMessage: 'Failed to resume decision for request $requestId: $e',
         ),
-      );
-    }
-  }
-
-  DeliveryPolicy _deliveryForOrigin(
-    OriginContext? origin, {
-    required String requestId,
-  }) {
-    if (origin == null || origin.platformFamily == PlatformFamily.sanadClient) {
-      return const DeliveryPolicy.platformFamily(PlatformFamily.sanadClient);
-    }
-    return DeliveryPolicy.origin(requestId: requestId, routeId: origin.routeId);
-  }
-
-  Future<void> _emitPermissionResolution({
-    required String sessionId,
-    required String requestId,
-    required String outcome,
-    required DeliveryPolicy delivery,
-    required OriginContext? origin,
-    String? toolName,
-  }) async {
-    try {
-      await _events.emit(
-        sessionId: sessionId,
-        eventType: CanonicalEventTypes.toolPermissionResolved,
-        payload: {
-          'session_id': sessionId,
-          'request_id': requestId,
-          'outcome': outcome,
-        },
-        delivery: delivery,
-        origin: origin,
-      );
-    } finally {
-      // Resolution is the only event that ends an ask for good, so the
-      // notification is withdrawn here and nowhere else. A late or concurrent
-      // response resolves to `already_resolved`; the dispatcher has already
-      // retired the ask, so it withdraws nothing twice. Withdrawal must not
-      // depend on the resolution event reaching its transport: a failed emit
-      // must never leave the escalation timer armed after an answer.
-      _notifications.askResolved(
-        sessionId: sessionId,
-        requestId: requestId,
-        outcome: outcome,
-        toolName: toolName,
       );
     }
   }

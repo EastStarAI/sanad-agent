@@ -10,6 +10,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/format_utils.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 /// Supplies the two background tool controls to every tool row in the
 /// conversation timeline.
@@ -182,7 +183,18 @@ class BackgroundToolControls extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               visualDensity: VisualDensity.compact,
             ),
-            onPressed: () => scope.onSendToBackground(toolCallId),
+            onPressed: () async {
+              try {
+                await scope.onSendToBackground(toolCallId);
+              } catch (_) {
+                if (!context.mounted) return;
+                ToastUtils.showError(
+                  context,
+                  localizations.backgroundTasksActionNotSent,
+                  key: const ValueKey('background-tasks-action-not-sent'),
+                );
+              }
+            },
             child: Text(
               localizations.sendToBackground,
               style: TextStyle(

@@ -23,7 +23,9 @@ Map<String, dynamic> responsePayload(Map<String, dynamic> response) =>
   if (nested is Map) {
     return (code: nested['code']?.toString(), message: nested['message']?.toString());
   }
-  if (result['event']?.toString() == 'error') {
+  if (result['event']?.toString() == 'error' ||
+      result['type']?.toString() == 'error' ||
+      result['message_type']?.toString() == 'error') {
     return (code: payload['code']?.toString(), message: payload['message']?.toString());
   }
   return null;

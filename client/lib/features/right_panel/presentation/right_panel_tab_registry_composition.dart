@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
@@ -75,13 +76,24 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
     )
     ..register(
       RightPanelTabKind.backgroundTasks,
-      builder: (context, tab) => BackgroundTasksTabHost(
-        projection: backgroundTasksProjection,
-        onCancelTask: onCancelBackgroundTask,
-        onSkipRequest: onSkipWaitingRequest,
-        onOpenCard: onOpenPendingCard,
-        onDismissSheet: controller.dismiss,
-      ),
+      builder: (context, tab) {
+        final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
+        final device = context.select<DeviceCubit, DeviceConfig?>(
+          (cubit) => switch (cubit.state) {
+            DeviceActive(:final agents) => agents
+                .where((agent) => SessionWorkspaceCoordinator.sessionMatchesAgent(session, agent))
+                .firstOrNull,
+            _ => null,
+          },
+        );
+        return BackgroundTasksTabHost(
+          onCancelTask: onCancelBackgroundTask,
+          onSkipRequest: onSkipWaitingRequest,
+          onOpenCard: onOpenPendingCard,
+          onDismissSheet: controller.dismiss,
+          online: device?.isOnline ?? false,
+        );
+      },
       label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
       menu: backgroundTasksMenuEntry(),
     );

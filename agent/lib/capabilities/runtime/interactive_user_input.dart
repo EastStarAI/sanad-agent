@@ -46,7 +46,7 @@ class InteractiveUserInput {
   final SuspendedCheckpointStore Function() _checkpointStore;
   final ToolBackgroundRegistry? _backgroundTasks;
 
-  /// Today's cancellation text; card 495 owns its replacement.
+  /// The owner's user-cancel text.
   static const String cancelledMessage =
       InteractiveRequestAnswer.cancelledText;
 

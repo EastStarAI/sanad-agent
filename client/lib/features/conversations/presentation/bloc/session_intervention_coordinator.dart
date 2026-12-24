@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/pending_steer_
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
@@ -33,7 +34,8 @@ class SessionInterventionCoordinator {
     required String sessionId,
     String? providerId,
     String? modelId,
-  }) setPendingRouteSelection;
+  })
+  setPendingRouteSelection;
   final Map<String, String> nextMessageProviderByAgentId;
   final Map<String, String> nextMessageModelByAgentId;
   final Map<String, String> nextMessageThinkingByAgentId;
@@ -68,20 +70,20 @@ class SessionInterventionCoordinator {
   /// Binds the authoritative send-now result stream for [agent].
   void bindPendingSteerSendNow(DeviceConfig agent) {
     cancelPendingSteerSendNowBinding();
-    _pendingSteerSendNowResultSubscription = conversationRepository
-        .watchPendingSteerSendNowResults(agent)
-        .listen((result) {
-          if (getIsClosed()) return;
-          final target = result.targetMessageId;
-          if (target.isEmpty) return;
-          final current = getState().pendingSteerSendNowInFlightMessageIds;
-          if (!current.contains(target)) return;
-          emit(
-            getState().copyWith(
-              pendingSteerSendNowInFlightMessageIds: {...current}..remove(target),
-            ),
-          );
-        });
+    _pendingSteerSendNowResultSubscription = conversationRepository.watchPendingSteerSendNowResults(agent).listen((
+      result,
+    ) {
+      if (getIsClosed()) return;
+      final target = result.targetMessageId;
+      if (target.isEmpty) return;
+      final current = getState().pendingSteerSendNowInFlightMessageIds;
+      if (!current.contains(target)) return;
+      emit(
+        getState().copyWith(
+          pendingSteerSendNowInFlightMessageIds: {...current}..remove(target),
+        ),
+      );
+    });
   }
 
   void cancelPendingSteerSendNowBinding() {
@@ -125,28 +127,22 @@ class SessionInterventionCoordinator {
   ) {
     final pendingMessageIds = messages
         .where(
-          (event) =>
-              event.kind == EventKind.userMessage &&
-              event.metadata?['pending_steer_state'] == 'pending',
+          (event) => event.kind == EventKind.userMessage && event.metadata?['pending_steer_state'] == 'pending',
         )
         .map((event) => event.messageId)
         .whereType<String>()
         .toSet();
-    return getState().pendingSteerSendNowInFlightMessageIds
-        .where(pendingMessageIds.contains)
-        .toSet();
+    return getState().pendingSteerSendNowInFlightMessageIds.where(pendingMessageIds.contains).toSet();
   }
 
   /// Keeps only cancellation intents whose pending steer still awaits one.
   Set<String> prunePendingSteerCancellations(
     Iterable<CanonicalEvent> messages,
   ) {
-    return getState()
-        .pendingSteerCancellationRequestIds
+    return getState().pendingSteerCancellationRequestIds
         .where(
           (requestId) => messages.any(
-            (event) =>
-                event.requestId == requestId && event.awaitsSteerCancellation,
+            (event) => event.requestId == requestId && event.awaitsSteerCancellation,
           ),
         )
         .toSet();
@@ -173,9 +169,11 @@ class SessionInterventionCoordinator {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
     if (agent == null || sessionId == null || sessionId.isEmpty) return;
-    emit(getState().copyWith(
-      queuedMutationRequestIds: {...getState().queuedMutationRequestIds, requestId},
-    ));
+    emit(
+      getState().copyWith(
+        queuedMutationRequestIds: {...getState().queuedMutationRequestIds, requestId},
+      ),
+    );
     try {
       await conversationRepository.steerMessage(
         agent,
@@ -197,18 +195,22 @@ class SessionInterventionCoordinator {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
     if (agent == null || sessionId == null || requestId.isEmpty) return;
-    emit(getState().copyWith(
-      queuedMutationRequestIds: {...getState().queuedMutationRequestIds, requestId},
-    ));
+    emit(
+      getState().copyWith(
+        queuedMutationRequestIds: {...getState().queuedMutationRequestIds, requestId},
+      ),
+    );
     final operationId = await conversationRepository.deleteQueuedMessage(
       agent,
       requestId: requestId,
       sessionId: sessionId,
     );
     if (operationId == null) {
-      emit(getState().copyWith(
-        queuedMutationRequestIds: {...getState().queuedMutationRequestIds}..remove(requestId),
-      ));
+      emit(
+        getState().copyWith(
+          queuedMutationRequestIds: {...getState().queuedMutationRequestIds}..remove(requestId),
+        ),
+      );
     }
   }
 
@@ -409,17 +411,13 @@ class SessionInterventionCoordinator {
     final claimedByThisClient =
         recovery.recoveryReason == 'daemon_restart' &&
         recovery.claimedBy != null &&
-        (_stopRecoveryClaimIds[recovery.stopRequestId] == recovery.claimedBy ||
-            persistedClaimId == recovery.claimedBy);
-    final alreadyApplied =
-        draft?.appliedStopRecoveryIds.contains(recovery.stopRequestId) == true;
+        (_stopRecoveryClaimIds[recovery.stopRequestId] == recovery.claimedBy || persistedClaimId == recovery.claimedBy);
+    final alreadyApplied = draft?.appliedStopRecoveryIds.contains(recovery.stopRequestId) == true;
     final isOwned = recovery.recoveryReason == 'daemon_restart'
         ? claimedByThisClient || alreadyApplied
         : (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty);
     if (!isOwned) return;
-    final ackByOwnerToken =
-        recovery.recoveryReason == 'user_stop' ||
-        recovery.recoveryReason == 'pending_delete';
+    final ackByOwnerToken = recovery.recoveryReason == 'user_stop' || recovery.recoveryReason == 'pending_delete';
     if (_inFlightStopRecoveryAckIds.contains(recovery.stopRequestId)) return;
     _inFlightStopRecoveryAckIds.add(recovery.stopRequestId);
     if (alreadyApplied) {
@@ -543,10 +541,7 @@ class SessionInterventionCoordinator {
         requiresConfirmation: false,
       );
     }
-    final revision =
-        expectedHistoryRevision ??
-        sessionCubit.state.selectedSession?.historyRevision ??
-        0;
+    final revision = expectedHistoryRevision ?? sessionCubit.state.selectedSession?.historyRevision ?? 0;
     final repository = conversationRepository;
     final TurnReplayResult result;
     if (attachmentEdits != null) {
@@ -557,24 +552,23 @@ class SessionInterventionCoordinator {
           requiresConfirmation: false,
         );
       }
-      result = await (repository as AttachmentReplayRepository)
-          .replayTurnWithAttachments(
-            agent,
-            sessionId: sessionId,
-            targetRequestId: targetRequestId,
-            targetMessageId: targetMessageId,
-            targetTurnId: targetTurnId,
-            expectedHistoryRevision: revision,
-            action: action,
-            message: message ?? '',
-            attachmentEdits: attachmentEdits,
-            providerInstanceId: getState().nextMessageProviderId,
-            modelId: getState().nextMessageModel,
-            thinkingMode: getState().nextMessageThinkingMode,
-            confirmedReplayUnsafe: confirmedReplayUnsafe,
-            confirmedDropSteers: confirmedDropSteers,
-            requireLatestRoot: requireLatestRoot,
-          );
+      result = await (repository as AttachmentReplayRepository).replayTurnWithAttachments(
+        agent,
+        sessionId: sessionId,
+        targetRequestId: targetRequestId,
+        targetMessageId: targetMessageId,
+        targetTurnId: targetTurnId,
+        expectedHistoryRevision: revision,
+        action: action,
+        message: message ?? '',
+        attachmentEdits: attachmentEdits,
+        providerInstanceId: getState().nextMessageProviderId,
+        modelId: getState().nextMessageModel,
+        thinkingMode: getState().nextMessageThinkingMode,
+        confirmedReplayUnsafe: confirmedReplayUnsafe,
+        confirmedDropSteers: confirmedDropSteers,
+        requireLatestRoot: requireLatestRoot,
+      );
     } else {
       result = await repository.replayTurn(
         agent,
@@ -650,8 +644,7 @@ class SessionInterventionCoordinator {
       agent,
       sessionId: notice.sessionId,
       requestId: notice.requestId,
-      providerInstanceId:
-          providerId == null || providerId.isEmpty ? null : providerId,
+      providerInstanceId: providerId == null || providerId.isEmpty ? null : providerId,
       modelId: modelId == null || modelId.isEmpty ? null : modelId,
     );
   }
@@ -674,9 +667,7 @@ class SessionInterventionCoordinator {
       getState().copyWith(
         activeSessionId: notice.sessionId,
         pendingNextMessageProviderId: providerInstanceId,
-        pendingNextMessageModel: modelId?.trim().isEmpty ?? true
-            ? getState().pendingNextMessageModel
-            : modelId!.trim(),
+        pendingNextMessageModel: modelId?.trim().isEmpty ?? true ? getState().pendingNextMessageModel : modelId!.trim(),
       ),
     );
     await conversationRepository.continueWithProvider(
@@ -686,6 +677,21 @@ class SessionInterventionCoordinator {
       requestId: notice.requestId,
       modelId: modelId?.trim().isEmpty ?? true ? null : modelId!.trim(),
     );
+  }
+
+  /// Removes submitted secret values from any surfaced or logged error text,
+  /// longest first so a shorter value cannot leave part of a longer one.
+  static String secretSafeError(Object error, Map<String, String>? values) {
+    var text = error.toString();
+    if (values == null || values.isEmpty) return text;
+    final ordered = values.values
+        .where((value) => value.isNotEmpty)
+        .toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final value in ordered) {
+      text = text.replaceAll(value, '[REDACTED]');
+    }
+    return text;
   }
 
   /// Sends one answer and reports whether it left the Client.
@@ -712,11 +718,22 @@ class SessionInterventionCoordinator {
           pendingSuspendedRequest: remaining.firstOrNull,
           pendingSuspendedRequests: remaining,
           clearPendingSuspendedRequest: remaining.isEmpty,
+          error: null,
         ),
       );
       return true;
+    } on SuspendedAnswerFailure catch (e) {
+      emit(
+        getState().copyWith(
+          error: secretSafeError(
+            e.isWorkspaceUnavailable ? SuspendedAnswerFailure.workspaceUnavailable : e.message,
+            response.secretValues,
+          ),
+        ),
+      );
+      return false;
     } catch (e) {
-      emit(getState().copyWith(error: e.toString()));
+      emit(getState().copyWith(error: secretSafeError(e, response.secretValues)));
       return false;
     }
   }
