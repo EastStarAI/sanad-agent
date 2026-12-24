@@ -28,11 +28,12 @@ class _RecordingInputCubit extends Cubit<ConversationInputState> implements Conv
   }
 
   @override
-  Future<void> denyPendingSuspendedRequest({
+  Future<bool> denyPendingSuspendedRequest({
     required DeviceSuspendedRequest request,
     String? comment,
   }) async {
     deniedComments.add(comment);
+    return true;
   }
 
   @override

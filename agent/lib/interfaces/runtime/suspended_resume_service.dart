@@ -1,5 +1,6 @@
 import '../../core/models/view_image_media_metadata.dart';
 import 'dart:async';
+import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
@@ -26,8 +27,13 @@ import 'session_run_orchestrator.dart';
 import 'session_turn_executor.dart';
 import 'stream_delta_sequencer.dart';
 import 'suspended_checkpoint_store.dart';
+import 'package:sanad_agent/capabilities/runtime/folder_missing_reason.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
+import 'package:sanad_agent/core/provider_runtime/terminal_failure_record.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
+import 'package:sanad_agent/core/secrets_redactor.dart';
+import 'package:sanad_agent/interfaces/runtime/failed_turn_closer.dart';
 
 typedef SuspendedResponseEmitter =
     Future<void> Function(GatewayResponse response);
@@ -66,6 +72,13 @@ class SuspendedResumeService {
   final ToolBackgroundRegistry? _backgroundTasksProvided;
   final SuspendedTerminalCommitted? _onTerminalCommitted;
   final Set<String> _activeBackgroundReclaims = {};
+  final Map<String, FolderMissingReason> _folderMissingReasons = {};
+
+  /// Takes the typed folder refusal recorded by the latest unclaimed resume
+  /// attempt for [requestId], so the transport can answer with the refusal
+  /// instead of `already_resolved`.
+  FolderMissingReason? takeFolderMissingReason(String requestId) =>
+      _folderMissingReasons.remove(requestId);
   SessionManager get _sessionManager =>
       _sessionManagerProvided ??= SessionManager();
   PersistedRuntimeStateRepository? get _persistedState =>
@@ -124,8 +137,7 @@ class SuspendedResumeService {
     SuspendedDecisionClaimed? onClaimed,
     bool reclaimPersistedDecision = false,
   }) async {
-    if (reclaimPersistedDecision &&
-        !_activeBackgroundReclaims.add(requestId)) {
+    if (reclaimPersistedDecision && !_activeBackgroundReclaims.add(requestId)) {
       return false;
     }
     try {
@@ -152,6 +164,7 @@ class SuspendedResumeService {
     required bool reclaimPersistedDecision,
     bool background = false,
   }) async {
+    _folderMissingReasons.remove(requestId);
     final foundCheckpoint = await _checkpointStore.getByRequestId(requestId);
     if (foundCheckpoint == null) return false;
     var checkpoint = foundCheckpoint;
@@ -197,6 +210,14 @@ class SuspendedResumeService {
       }
     }
 
+    final missingFolder = await folderMissingReasonForSession(
+      checkpoint.sessionId,
+    );
+    if (missingFolder != null) {
+      _folderMissingReasons[requestId] = missingFolder;
+      return false;
+    }
+
     final persistedState = _persistedState;
     SuspendedDecisionClaim? durableClaim;
     if (persistedState != null) {
@@ -230,107 +251,112 @@ class SuspendedResumeService {
             runId: durableClaim.runId,
             generation: durableClaim.generation,
           );
-    await onClaimed?.call();
-
-    if (!isAskUser && !isSecretRequest) {
-      await _permissionManager.applyResolvedDecision(
-        permissionPayload: checkpoint.permissionPayload,
-        decision: decision,
-      );
-    }
-
-    final sessionMetadata =
-        _sessionManager.getSessionMetadata(checkpoint.sessionId) ?? const {};
-    // The marker belongs to the turn, not the conversation, so an answered
-    // card of a delegated turn reads it from the turn's durable work item.
-    final durableWorkItem = resumeOwner?.workItemId == null
-        ? null
-        : _persistedState?.findWorkItem(resumeOwner!.workItemId!);
-    final runtimeRequest = LocalRuntimeOrchestrator.idleRequestFor(
-      checkpoint.sessionId,
-      sessionMetadata,
-      runCommandTurn: runCommandMarkerInEventMetadata(
-        durableWorkItem?.payload['eventMetadata'] is Map
-            ? durableWorkItem!.payload['eventMetadata'] as Map
-            : null,
-      ),
-    );
-    final agentRunner = getIt<AgentRunner>(param1: checkpoint.sessionId);
-    SessionRunOrchestrator? orchestrator;
+    AgentRunner? activeAgentRunner;
+    SessionRunOrchestrator? activeOrchestrator;
     ActiveRun? activeRun;
-    if (resumeOwner != null) {
-      final workItemId = resumeOwner.workItemId;
-      if (workItemId != null && getIt.isRegistered<SessionRunOrchestrator>()) {
-        orchestrator = getIt<SessionRunOrchestrator>();
-        activeRun = orchestrator.adoptPersistedSuspendedRun(
-          sessionId: checkpoint.sessionId,
-          workItemId: workItemId,
-          runId: resumeOwner.runId,
-          generation: resumeOwner.generation,
-          agentRunner: agentRunner,
-        );
-      } else if (workItemId != null) {
-        agentRunner.beginAuthoritativeRun(
-          resumeOwner.runId,
-          workItemId: workItemId,
-          generation: resumeOwner.generation,
-        );
-      } else {
-        // A background-owned call has no work item; its run identity comes
-        // from the durable background record.
-        agentRunner.beginAuthoritativeRun(
-          resumeOwner.runId,
-          generation: resumeOwner.generation,
+    BackgroundToolTask? claimedBackgroundTask;
+    var terminalCommitted = false;
+    var setupCompleted = false;
+    var failedTurnClosed = false;
+    try {
+      if (!isAskUser && !isSecretRequest) {
+        await _permissionManager.applyResolvedDecision(
+          permissionPayload: checkpoint.permissionPayload,
+          decision: decision,
         );
       }
-      if (workItemId != null) {
-        final persistedWork = _persistedState?.findWorkItem(workItemId);
-        if (persistedWork != null) {
-          agentRunner.runStartTime = persistedWork.createdAt;
+
+      final sessionMetadata =
+          _sessionManager.getSessionMetadata(checkpoint.sessionId) ?? const {};
+      // The marker belongs to the turn, not the conversation, so an answered
+      // card of a delegated turn reads it from the turn's durable work item.
+      final durableWorkItem = resumeOwner?.workItemId == null
+          ? null
+          : _persistedState?.findWorkItem(resumeOwner!.workItemId!);
+      final runtimeRequest = LocalRuntimeOrchestrator.idleRequestFor(
+        checkpoint.sessionId,
+        sessionMetadata,
+        runCommandTurn: runCommandMarkerInEventMetadata(
+          durableWorkItem?.payload['eventMetadata'] is Map
+              ? durableWorkItem!.payload['eventMetadata'] as Map
+              : null,
+        ),
+      );
+      final agentRunner = getIt<AgentRunner>(param1: checkpoint.sessionId);
+      activeAgentRunner = agentRunner;
+      if (resumeOwner != null) {
+        final workItemId = resumeOwner.workItemId;
+        if (workItemId != null &&
+            getIt.isRegistered<SessionRunOrchestrator>()) {
+          activeOrchestrator = getIt<SessionRunOrchestrator>();
+          activeRun = activeOrchestrator.adoptPersistedSuspendedRun(
+            sessionId: checkpoint.sessionId,
+            workItemId: workItemId,
+            runId: resumeOwner.runId,
+            generation: resumeOwner.generation,
+            agentRunner: agentRunner,
+          );
+        } else if (workItemId != null) {
+          agentRunner.beginAuthoritativeRun(
+            resumeOwner.runId,
+            workItemId: workItemId,
+            generation: resumeOwner.generation,
+          );
+        } else {
+          // A background-owned call has no work item; its run identity comes
+          // from the durable background record.
+          agentRunner.beginAuthoritativeRun(
+            resumeOwner.runId,
+            generation: resumeOwner.generation,
+          );
+        }
+        if (workItemId != null) {
+          final persistedWork = _persistedState?.findWorkItem(workItemId);
+          if (persistedWork != null) {
+            agentRunner.runStartTime = persistedWork.createdAt;
+          }
         }
       }
-      _clearStaleRecoveryNotice(checkpoint.sessionId);
-    }
-    bool canPublish() =>
-        activeRun == null || orchestrator!.ownsPersistedSuspendedRun(activeRun);
-    final tools = await _runtimeCatalog.buildTools(
-      registry: agentRunner.registry,
-      request: runtimeRequest,
-    );
-    agentRunner.registry.registerTools(tools);
-    final runtimeSystemPrompt = await _buildRuntimeContext(
-      runtimeRequest,
-      agentRunner,
-    );
+      bool canPublish() =>
+          activeRun == null ||
+          activeOrchestrator!.ownsPersistedSuspendedRun(activeRun);
+      final tools = await _runtimeCatalog.buildTools(
+        registry: agentRunner.registry,
+        request: runtimeRequest,
+      );
+      agentRunner.registry.registerTools(tools);
+      final runtimeSystemPrompt = await _buildRuntimeContext(
+        runtimeRequest,
+        agentRunner,
+      );
+      if (resumeOwner != null) _clearStaleRecoveryNotice(checkpoint.sessionId);
+      await onClaimed?.call();
+      setupCompleted = true;
 
-    final answer = InteractiveRequestAnswer.forDecision(
-      toolName: checkpoint.toolName,
-      // An older checkpoint may keep the normalized request only in its
-      // permission payload; the recorded tool arguments win when both exist.
-      arguments: {
-        ...checkpoint.permissionPayload,
-        if (checkpoint.permissionPayload['tool_input'] case final Map input)
-          ...Map<String, dynamic>.from(input),
-        ...checkpoint.toolArguments,
-      },
-      decision: decision,
-    );
-    final forcedOutput = answer.reachesModel ? answer.resultText : null;
-    final forcedIsError = answer.reachesModel && answer.isError;
-    final ownerRunId =
-        resumeOwner?.runId ?? sessionMetadata['run_id']?.toString();
+      final answer = InteractiveRequestAnswer.forDecision(
+        toolName: checkpoint.toolName,
+        // An older checkpoint may keep the normalized request only in its
+        // permission payload; the recorded tool arguments win when both exist.
+        arguments: {
+          ...checkpoint.permissionPayload,
+          if (checkpoint.permissionPayload['tool_input'] case final Map input)
+            ...Map<String, dynamic>.from(input),
+          ...checkpoint.toolArguments,
+        },
+        decision: decision,
+      );
+      final forcedOutput = answer.reachesModel ? answer.resultText : null;
+      final forcedIsError = answer.reachesModel && answer.isError;
+      final ownerRunId =
+          resumeOwner?.runId ?? sessionMetadata['run_id']?.toString();
 
-    // One sequencer for this resume scope. The adopted run owns it when the
-    // orchestrator is registered; a resume that runs without an owned run is
-    // the only publisher of that run's stream, so it allocates locally instead
-    // of inventing a second shared authority.
-    final streamSequencer =
-        activeRun?.streamDeltaSequencer ??
-        StreamDeltaSequencer(runId: ownerRunId ?? checkpoint.sessionId);
-    var terminalCommitted = false;
-
-    BackgroundToolTask? claimedBackgroundTask;
-    try {
+      // One sequencer for this resume scope. The adopted run owns it when the
+      // orchestrator is registered; a resume that runs without an owned run is
+      // the only publisher of that run's stream, so it allocates locally instead
+      // of inventing a second shared authority.
+      final streamSequencer =
+          activeRun?.streamDeltaSequencer ??
+          StreamDeltaSequencer(runId: ownerRunId ?? checkpoint.sessionId);
       final runsTool =
           !isAskUser && !isSecretRequest && decision['allowed'] == true;
       final backgroundTaskId = resumeOwner?.backgroundTaskId;
@@ -370,7 +396,8 @@ class SuspendedResumeService {
         forcedOutput: forcedOutput,
         forcedIsError: forcedIsError,
         // A user denial never ran the tool: record the typed refusal.
-        forcedErrorCode: !isAskUser && !isSecretRequest && decision['allowed'] != true
+        forcedErrorCode:
+            !isAskUser && !isSecretRequest && decision['allowed'] != true
             ? ToolResultErrorCode.permissionDenied
             : null,
         onToolEvent:
@@ -403,7 +430,8 @@ class SuspendedResumeService {
                       'runtime_ms': ?runtimeMs,
                       if (!isStart) 'error_code': ?errorCode,
                       if (!isStart)
-                        'background': ?(background ??
+                        'background':
+                            ?(background ??
                             _terminalBackgroundBlock(
                               eventToolCallId:
                                   toolRunId ?? checkpoint.toolCallId,
@@ -542,16 +570,79 @@ class SuspendedResumeService {
       );
       await _checkpointStore.deleteByRequestId(requestId);
       return true;
+    } catch (error) {
+      final folderReason = folderMissingReasonOf(error);
+      if (folderReason != null) {
+        _folderMissingReasons[requestId] = folderReason;
+      }
+      final workItemId = resumeOwner?.workItemId;
+      if (!setupCompleted && workItemId != null && resumeOwner != null) {
+        final redactedError = const SecretsRedactor().redact(error.toString());
+        final runId = resumeOwner.runId;
+        final turnId =
+            activeRun?.turnId ??
+            _sessionManager.latestActiveTurnId(checkpoint.sessionId);
+        final runner = activeAgentRunner;
+        final store = _persistedState;
+        final emitted = <Future<void>>[];
+        final record = TerminalFailureRecord.fromFailure(
+          sessionId: checkpoint.sessionId,
+          requestId: requestId,
+          runId: runId,
+          workItemId: workItemId,
+          model: runner?.activeModel,
+          reason: RuntimeFailureReason.localRuntimeError,
+          title: folderReason != null
+              ? 'Workspace folder unavailable'
+              : 'Resume setup failed',
+          message: folderReason?.message ??
+              'The suspended request could not be resumed: $redactedError',
+          createdAt: DateTime.now().toUtc(),
+        ).copyWith(turnId: turnId);
+        try {
+          final result = await FailedTurnCloser(
+            getPersistedState: () => store,
+            getRecovery: () => _runtimeRecovery,
+            emitResponse: (response) => emitted.add(emitResponse(response)),
+          ).close(
+            sessionId: checkpoint.sessionId,
+            platformId: '',
+            runId: runId,
+            generation: resumeOwner.generation,
+            workItemId: workItemId,
+            turnId: turnId,
+            record: record,
+            history: runner?.history ??
+                _sessionManager.getMessages(checkpoint.sessionId),
+            requestId: requestId,
+            model: runner?.activeModel,
+            modelDisplay: runner?.activeModelDisplay,
+            provider: runner?.activeProvider,
+            modelStepId: runner?.currentModelStepId,
+            usage: runner?.lastUsage,
+            runtimeMs: runner?.runtimeMs,
+            onClosed: () async {
+              await Future.wait(emitted);
+            },
+          );
+          failedTurnClosed = result.committed;
+        } catch (_) {
+          // Cleanup still runs; the refusal and bridge error path preserve the
+          // original setup failure instead of masking it.
+        }
+      }
+      if (folderReason != null) return false;
+      rethrow;
     } finally {
       if (claimedBackgroundTask != null) {
         _backgroundTasks?.detachClaimed(claimedBackgroundTask.taskId);
       }
       if (activeRun != null) {
-        orchestrator!.releasePersistedSuspendedRun(activeRun);
+        activeOrchestrator!.releasePersistedSuspendedRun(activeRun);
       } else if (resumeOwner != null) {
-        agentRunner.endAuthoritativeRun(resumeOwner.runId);
+        activeAgentRunner?.endAuthoritativeRun(resumeOwner.runId);
       }
-      if (terminalCommitted) {
+      if (terminalCommitted || failedTurnClosed) {
         _onTerminalCommitted?.call(checkpoint.sessionId);
       }
     }
@@ -589,6 +680,49 @@ class SuspendedResumeService {
         ? BackgroundToolTaskStatus.error
         : BackgroundToolTaskStatus.done;
     return {'state': status.storageName, 'task_id': taskId};
+  }
+
+  /// The existing folder-missing message for a conversation whose answered
+  /// request must stay waiting, or null when the answer may proceed.
+  Future<String?> folderMissingMessageForSession(String sessionId) async =>
+      (await folderMissingReasonForSession(sessionId))?.message;
+
+  /// The typed folder-missing reason for [sessionId], or null when the answer
+  /// may proceed. Only the throw-site typed reasons refuse every other error
+  /// leaves today's resume path unchanged.
+  Future<FolderMissingReason?> folderMissingReasonForSession(
+    String sessionId,
+  ) async {
+    try {
+      final sessionMetadata = _sessionManager.getSessionMetadata(sessionId);
+      if (sessionMetadata == null) return null;
+      return await _folderMissingReasonForRequest(
+        LocalRuntimeOrchestrator.idleRequestFor(sessionId, sessionMetadata),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Refuses only the known missing-folder results from the existing target
+  /// owners. Every other error leaves today's resume path unchanged.
+  Future<FolderMissingReason?> _folderMissingReasonForRequest(
+    AgentTurnRequest request,
+  ) async {
+    try {
+      await LocalRuntimeOrchestrator(
+        _workspaceRuntimeService,
+        _runtimeCatalog,
+        runtimeContextBuilder: _runtimeContextBuilder,
+      ).buildSessionMetadata(request);
+      return null;
+    } on FileSystemException catch (error) {
+      return folderMissingReasonOf(error);
+    } on StateError catch (error) {
+      return folderMissingReasonOf(error);
+    } catch (_) {
+      return null;
+    }
   }
 
   void _clearStaleRecoveryNotice(String sessionId) {

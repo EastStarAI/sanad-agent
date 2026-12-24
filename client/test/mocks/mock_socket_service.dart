@@ -115,10 +115,12 @@ class FakeSanadSocketService extends SanadSocketService {
     required String deviceId,
     required String command,
     Map<String, dynamic>? payload,
+    String? requestId,
   }) {
     _capturedCommands.add({
       'device_id': deviceId,
       'command': command,
+      if (requestId != null) 'request_id': requestId,
       'payload': payload,
     });
   }
