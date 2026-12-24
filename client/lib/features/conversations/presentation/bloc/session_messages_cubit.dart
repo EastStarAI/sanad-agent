@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/domain/models/message_delive
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
+import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
@@ -888,6 +889,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     );
   }
 
+  /// Consumes the draft a first send started from for [sessionId], if any.
+  ConversationDestination? takeFirstTurnDraft(String sessionId) => _submissionCoordinator.takeFirstTurnDraft(sessionId);
   /// Sends [text], creating the session first when none is active. Delegates to
   /// the submission coordinator, which owns eager session creation, attachment
   /// admission/dispatch, thinking-mode application, and the acceptance marker.
