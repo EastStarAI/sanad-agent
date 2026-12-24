@@ -737,6 +737,37 @@ void main() {
     );
   });
 
+  testWidgets('a parked turn never promises another automatic attempt', (
+    tester,
+  ) async {
+    final en = lookupAppLocalizations(const Locale('en'));
+    for (final (reason, hint) in [
+      ('overloaded', en.runtimeHintOverloaded),
+      ('rate_limit', en.runtimeHintRateLimit),
+      ('upstream_rate_limit', en.runtimeHintRateLimit),
+    ]) {
+      for (final (status, shown) in [
+        ('waiting', findsOneWidget),
+        ('blocked', findsNothing),
+      ]) {
+        final notice = RuntimeNotice.fromJson({
+          'session_id': 'session-1',
+          'status': status,
+          'reason': reason,
+          'title': 'Busy',
+          'message': 'Busy.',
+          'provider_message': 'Busy.',
+          'retry_attempt': 5,
+          'retry_budget': 5,
+        });
+        await tester.pumpWidget(host(notice, locale: const Locale('en')));
+        await tester.pump();
+
+        expect(find.text(hint), shown, reason: '$reason while $status');
+      }
+    }
+  });
+
   testWidgets('a compaction-owned wait renders the existing Stop and Change provider actions', (
     tester,
   ) async {
