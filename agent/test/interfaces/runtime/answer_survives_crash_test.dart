@@ -1635,7 +1635,11 @@ class _RecoveryHarness {
       }
       expect(executedTools, 0);
     } else if (toolName == 'system_ask_user') {
-      expect(resume.forcedOutput, 'README.md');
+      expect(
+        resume.forcedOutput,
+        '[{"question":"Which file?","answer":"README.md"}]',
+        reason: 'the answer names the question it answers',
+      );
       expect(resume.forcedIsError, isFalse);
       expect(executedTools, 0);
     } else if (answer == 'deny') {

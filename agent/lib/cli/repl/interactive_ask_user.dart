@@ -1,4 +1,4 @@
-import '../models/clarification_answer_payload.dart';
+import 'package:sanad_agent/core/models/clarification_answer_payload.dart';
 import '../models/cli_events.dart';
 import 'repl_line_reader.dart';
 

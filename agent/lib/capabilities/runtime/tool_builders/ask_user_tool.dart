@@ -1,4 +1,5 @@
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 
@@ -93,13 +94,18 @@ BaseTool buildAskUserTool({required InteractiveUserInput userInput}) {
         args: args,
         fields: {'questions': questionsList},
       );
-      final answer = decision['answer']?.toString().trim();
-      if (answer == null || answer.isEmpty) {
+      final answer = InteractiveRequestAnswer.forDecision(
+        toolName: InteractiveRequestAnswer.askUserToolName,
+        arguments: args,
+        decision: decision,
+      );
+      if (answer.outcome == InteractiveRequestOutcome.answered &&
+          (decision['answer']?.toString().trim() ?? '').isEmpty) {
         throw Exception(
           'User clarification question was resolved without an answer.',
         );
       }
-      return answer;
+      return answer.text;
     },
   );
 }
