@@ -669,7 +669,22 @@ class SessionInterventionCoordinator {
     );
   }
 
-  Future<void> respondToSuspendedRequest(
+  /// Removes submitted secret values from any surfaced or logged error text,
+  /// longest first so a shorter value cannot leave part of a longer one.
+  static String secretSafeError(Object error, Map<String, String>? values) {
+    var text = error.toString();
+    if (values == null || values.isEmpty) return text;
+    final ordered = values.values
+        .where((value) => value.isNotEmpty)
+        .toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final value in ordered) {
+      text = text.replaceAll(value, '[REDACTED]');
+    }
+    return text;
+  }
+
+  Future<bool> respondToSuspendedRequest(
     DeviceSuspendedRequest request, {
     required bool allow,
     String? scope,
@@ -680,7 +695,7 @@ class SessionInterventionCoordinator {
     Map<String, dynamic>? elicitationContent,
   }) async {
     final agent = getCurrentAgent();
-    if (agent == null) return;
+    if (agent == null) return false;
     try {
       await conversationRepository.respondToSuspendedRequest(
         agent,
@@ -704,14 +719,20 @@ class SessionInterventionCoordinator {
           error: null,
         ),
       );
+      return true;
     } on SuspendedAnswerFailure catch (e) {
       emit(
         getState().copyWith(
-          error: e.isWorkspaceUnavailable ? SuspendedAnswerFailure.workspaceUnavailable : e.message,
+          error: secretSafeError(
+            e.isWorkspaceUnavailable ? SuspendedAnswerFailure.workspaceUnavailable : e.message,
+            secretValues,
+          ),
         ),
       );
+      return false;
     } catch (e) {
-      emit(getState().copyWith(error: e.toString()));
+      emit(getState().copyWith(error: secretSafeError(e, secretValues)));
+      return false;
     }
   }
 

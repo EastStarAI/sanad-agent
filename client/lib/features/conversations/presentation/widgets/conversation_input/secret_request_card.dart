@@ -11,8 +11,9 @@ import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 /// Composer card for a `system_request_secret` form (Plan 84).
 ///
 /// Values typed here go only into the response command for this request.
-/// They are never written to Client state, caches, the timeline or logs, and
-/// the controllers are cleared as soon as the form is submitted or skipped.
+/// They are never written to Client state, caches, the timeline, error text,
+/// or logs. A refused save keeps them only in the masked controllers for
+/// retry; accepted save, skip, and disposal clear the controllers.
 class SecretRequestCard extends StatefulWidget {
   final DeviceSuspendedRequest request;
   final Color borderColor;
@@ -97,8 +98,13 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
       _submitting = true;
     });
     final cubit = context.read<ConversationInputCubit>();
-    _clearValues();
-    await cubit.submitSecretRequest(request: widget.request, values: values);
+    final accepted = await cubit.submitSecretRequest(
+      request: widget.request,
+      values: values,
+    );
+    if (!mounted) return;
+    if (accepted) _clearValues();
+    setState(() => _submitting = false);
   }
 
   Future<void> _skip() async {
@@ -107,6 +113,8 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
     final cubit = context.read<ConversationInputCubit>();
     _clearValues();
     await cubit.denyPendingSuspendedRequest(request: widget.request);
+    if (!mounted) return;
+    setState(() => _submitting = false);
   }
 
   @override

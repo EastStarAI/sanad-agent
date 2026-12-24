@@ -36,11 +36,12 @@ class _TestConversationInputCubit extends Cubit<ConversationInputState> implemen
   }
 
   @override
-  Future<void> denyPendingSuspendedRequest({
+  Future<bool> denyPendingSuspendedRequest({
     required DeviceSuspendedRequest request,
     String? comment,
   }) async {
     deniedComments.add(comment);
+    return true;
   }
 
   @override

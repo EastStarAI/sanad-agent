@@ -912,22 +912,18 @@ class PlatformRuntimeBridge {
         },
       );
       if (!resumed) {
-        onClaimFailure(
-          const PermissionDecisionOutcome.failure(
+        final unresolved = unresolvedResumeReply(resumeService, requestId);
+        onClaimFailure(unresolved.failure);
+        if (unresolved.emitAlreadyResolved) {
+          await _emitPermissionResolution(
+            sessionId: sessionId,
+            requestId: requestId,
             outcome: 'already_resolved',
-            errorCode: 'ALREADY_RESOLVED',
-            errorMessage:
-                'Request was already resolved or could not be claimed.',
-          ),
-        );
-        await _emitPermissionResolution(
-          sessionId: sessionId,
-          requestId: requestId,
-          outcome: 'already_resolved',
-          delivery: delivery,
-          origin: origin,
-          toolName: toolName,
-        );
+            delivery: delivery,
+            origin: origin,
+            toolName: toolName,
+          );
+        }
         return;
       }
       if (backgroundRecord != null) {

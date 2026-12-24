@@ -32,10 +32,16 @@ the refusal, it keeps the card and shows the localized folder-missing message.
    secret preparation, claim, or notice clearing. `_resumeFromDecision` checks
    before the durable claim. A refusal returns the existing error reply and
    leaves all waiting state untouched.
-3. **No post-claim settlement.** Remove `_settleRefusedResume` and helpers or
-   imports that only served it. The small folder-vanish gap after a successful
-   claim stays with the existing durable failed-turn path
-   (`FailedTurnCloser`/`FailedTurnCommitRepository`); add nothing beside it.
+3. **Typed refusal through the post-claim gap.** Remove `_settleRefusedResume`
+   and helpers or imports that only served it. One typed
+   `FolderMissingReason` thrown by `WorkspacePathResolver` and
+   `LocalRuntimeOrchestrator.buildSessionMetadata` replaces copied refusal
+   literals, and the same reason is recorded when the folder vanishes between
+   the checks or during post-claim tool/context setup so the bridge returns
+   `folder_missing` rather than `already_resolved`. A post-claim setup failure
+   closes the owning foreground work item through
+   `FailedTurnCloser`/`FailedTurnCommitRepository`, releases the run and queue,
+   and keeps the pending card for retry.
 4. **Minimal Client display.** Correlate the permission answer so its refusal
    reply is observed, keep the pending card on failure, and show the refusal
    message through en/ar localization.
@@ -73,7 +79,7 @@ the refusal, it keeps the card and shows the localized folder-missing message.
 - [x] Given the folder returns, then the same waiting answer succeeds.
 - [x] Given a refusal while missing, then Stop closes the request by the normal path and leaves the conversation usable, queued messages stay queued, and foreign notices stay.
 - [x] Given the Client receives the folder refusal, then the pending card stays and the localized en/ar message is shown.
-- [x] No `_settleRefusedResume` remains; the post-claim race is left to the named durable failed-turn path; affected tests, analyzers, guards, and landing checks pass.
+- [x] No `_settleRefusedResume` remains; one typed `FolderMissingReason` covers between-checks and post-claim folder loss, post-claim setup failure closes the owning foreground turn through `FailedTurnCloser`, and affected tests, analyzers, guards, and landing checks pass.
 
 ## Definition of Done
 - [x] Red tests observed failing first; focused tests and analyzers pass.

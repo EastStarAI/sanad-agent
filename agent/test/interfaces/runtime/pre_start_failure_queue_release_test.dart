@@ -21,6 +21,8 @@ import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
+import 'package:sanad_agent/capabilities/runtime/workspace_path_resolver.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -94,6 +96,46 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
   @override
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async =>
       const [];
+}
+
+class _DeleteAfterFirstValidatePathResolver extends WorkspacePathResolver {
+  _DeleteAfterFirstValidatePathResolver(this.onFirstValidated);
+
+  final void Function() onFirstValidated;
+  bool _deleted = false;
+
+  @override
+  String? validateAndNormalizeExecutionRoot(String? rawExecutionRoot) {
+    final result = super.validateAndNormalizeExecutionRoot(rawExecutionRoot);
+    if (!_deleted) {
+      _deleted = true;
+      onFirstValidated();
+    }
+    return result;
+  }
+}
+
+class _DeleteThenBuildToolsCatalog extends LocalRuntimeCatalog {
+  _DeleteThenBuildToolsCatalog({
+    required super.workspaceRuntimeService,
+    required this.onBuildTools,
+  });
+
+  final void Function() onBuildTools;
+
+  @override
+  Future<List<BaseTool>> buildTools({
+    required ToolsRegistry registry,
+    required AgentTurnRequest request,
+    List<String> pendingAttachmentIds = const [],
+  }) {
+    onBuildTools();
+    return super.buildTools(
+      registry: registry,
+      request: request,
+      pendingAttachmentIds: pendingAttachmentIds,
+    );
+  }
 }
 
 void main() {
@@ -1287,6 +1329,235 @@ void main() {
       );
       expect(questionAccepted.isSuccess, isTrue);
       expect((await question)['answer'], 'yes');
+    },
+  );
+
+  test(
+    'a folder that vanishes between the checks or after claim still refuses '
+    'typed and a post-claim setup failure closes the owning run',
+    () async {
+      const sessionA = 's-folder-between-probes';
+      const requestA = 'req-folder-between-probes';
+      const callA = 'call-folder-between-probes';
+      const workA = 'work-folder-between-probes';
+      final rootA = Directory('${tempDir.path}/between-probes-root')
+        ..createSync();
+      await createSession(sessionA);
+      final now = DateTime.now().toUtc();
+      sessions.saveSessionMetadata(sessionA, {
+        ...?sessions.getSessionMetadata(sessionA),
+        'execution_root': rootA.path,
+        'model': modelId,
+      });
+      sessions.saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'checkpoint-between-probes',
+          sessionId: sessionA,
+          requestId: requestA,
+          toolCallId: callA,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'echo never'},
+          permissionPayload: const {'command': 'echo never'},
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      runtime.insertWorkItem(
+        SessionWorkItem(
+          workItemId: workA,
+          sessionId: sessionA,
+          requestId: 'turn-folder-between-probes',
+          sequence: 0,
+          state: SessionWorkState.waiting,
+          attempt: 0,
+          continuationMetadata: const {
+            'owner_run_id': 'run-folder-between-probes',
+            'owner_generation': 1,
+            'currently_executing_tools': [callA],
+          },
+          payload: const {
+            'message': 'run the command',
+            'eventMetadata': <String, dynamic>{},
+          },
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await orchestrator.restorePersistedState();
+      final storeA = SuspendedCheckpointStore(sessionManager: sessions);
+      final serviceA = SuspendedResumeService(
+        checkpointStore: storeA,
+        sessionManager: sessions,
+        runtimeCatalog: getIt<LocalRuntimeCatalog>(),
+        runtimeContextBuilder: RuntimeContextBuilder(
+          pathResolver: _DeleteAfterFirstValidatePathResolver(() {
+            if (rootA.existsSync()) rootA.deleteSync(recursive: true);
+          }),
+        ),
+        workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+        permissionManager: PermissionManager(
+          policyStore: WorkspacePolicyStore(),
+          platformRuntimeBridge: PlatformRuntimeBridge(),
+          checkpointStore: storeA,
+        ),
+        persistedState: runtime,
+        runtimeRecovery: recovery,
+        onTerminalCommitted: (id) =>
+            orchestrator.reconcilePersistedSuspendedTerminal(id),
+      );
+      if (getIt.isRegistered<SuspendedCheckpointStore>()) {
+        getIt.unregister<SuspendedCheckpointStore>();
+      }
+      if (getIt.isRegistered<SuspendedResumeService>()) {
+        getIt.unregister<SuspendedResumeService>();
+      }
+      getIt.registerSingleton<SuspendedCheckpointStore>(storeA);
+      getIt.registerSingleton<SuspendedResumeService>(serviceA);
+      final bridge = PlatformRuntimeBridge();
+      addTearDown(() {
+        bridge.unregisterSession(sessionA);
+        bridge.unregisterSession('s-folder-after-claim');
+      });
+      bridge.registerSessionHandlers(sessionA, responseEmitter: (_) async {});
+      final stateBeforeA = runtime.findWorkItem(workA)?.state;
+      expect(stateBeforeA, isNot(SessionWorkState.cancelled));
+      final refusedA = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionA,
+          payload: {
+            'request_id': requestA,
+            'session_id': sessionA,
+            'allowed': false,
+            'decision': 'deny',
+          },
+        ),
+      );
+      expect(refusedA.isSuccess, isFalse);
+      expect(refusedA.outcome, 'folder_missing');
+      expect(refusedA.errorCode, 'WORKSPACE_UNAVAILABLE');
+      expect(refusedA.errorMessage, 'Execution root directory does not exist.');
+      expect(
+        sessions.getSuspendedCheckpointByRequestId(requestA)?.status,
+        'awaiting_permission',
+      );
+      expect(runtime.findWorkItem(workA)?.state, stateBeforeA);
+      expect(rootA.existsSync(), isFalse);
+
+      const sessionB = 's-folder-after-claim';
+      const requestB = 'req-folder-after-claim';
+      const callB = 'call-folder-after-claim';
+      const workB = 'work-folder-after-claim';
+      final rootB = Directory('${tempDir.path}/after-claim-root')
+        ..createSync();
+      await createSession(sessionB);
+      final nowB = DateTime.now().toUtc();
+      sessions.saveSessionMetadata(sessionB, {
+        ...?sessions.getSessionMetadata(sessionB),
+        'execution_root': rootB.path,
+        'model': modelId,
+      });
+      sessions.saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'checkpoint-after-claim',
+          sessionId: sessionB,
+          requestId: requestB,
+          toolCallId: callB,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'echo never'},
+          permissionPayload: const {'command': 'echo never'},
+          createdAt: nowB,
+          updatedAt: nowB,
+        ),
+      );
+      runtime.insertWorkItem(
+        SessionWorkItem(
+          workItemId: workB,
+          sessionId: sessionB,
+          requestId: 'turn-folder-after-claim',
+          sequence: 0,
+          state: SessionWorkState.waiting,
+          attempt: 0,
+          continuationMetadata: const {
+            'owner_run_id': 'run-folder-after-claim',
+            'owner_generation': 1,
+            'currently_executing_tools': [callB],
+          },
+          payload: const {
+            'message': 'run the command',
+            'eventMetadata': <String, dynamic>{},
+          },
+          createdAt: nowB,
+          updatedAt: nowB,
+        ),
+      );
+      await orchestrator.restorePersistedState();
+      final storeB = SuspendedCheckpointStore(sessionManager: sessions);
+      final catalogB = _DeleteThenBuildToolsCatalog(
+        workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+        onBuildTools: () {
+          if (rootB.existsSync()) rootB.deleteSync(recursive: true);
+        },
+      );
+      final serviceB = SuspendedResumeService(
+        checkpointStore: storeB,
+        sessionManager: sessions,
+        runtimeCatalog: catalogB,
+        runtimeContextBuilder: const RuntimeContextBuilder(),
+        workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+        permissionManager: PermissionManager(
+          policyStore: WorkspacePolicyStore(),
+          platformRuntimeBridge: PlatformRuntimeBridge(),
+          checkpointStore: storeB,
+        ),
+        persistedState: runtime,
+        runtimeRecovery: recovery,
+        onTerminalCommitted: (id) =>
+            orchestrator.reconcilePersistedSuspendedTerminal(id),
+      );
+      if (getIt.isRegistered<SuspendedCheckpointStore>()) {
+        getIt.unregister<SuspendedCheckpointStore>();
+      }
+      if (getIt.isRegistered<SuspendedResumeService>()) {
+        getIt.unregister<SuspendedResumeService>();
+      }
+      getIt.registerSingleton<SuspendedCheckpointStore>(storeB);
+      getIt.registerSingleton<SuspendedResumeService>(serviceB);
+      final emittedB = <GatewayResponse>[];
+      bridge.registerSessionHandlers(
+        sessionB,
+        responseEmitter: (response) async => emittedB.add(response),
+      );
+      final refusedB = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionB,
+          payload: {
+            'request_id': requestB,
+            'session_id': sessionB,
+            'allowed': false,
+            'decision': 'deny',
+          },
+        ),
+      );
+      expect(refusedB.isSuccess, isFalse);
+      expect(refusedB.outcome, 'folder_missing');
+      expect(refusedB.errorCode, 'WORKSPACE_UNAVAILABLE');
+      expect(refusedB.errorMessage, 'Execution root directory does not exist.');
+      expect(adapter.calls, 0);
+      expect(runtime.findWorkItem(workB)?.state, SessionWorkState.cancelled);
+      expect(runtime.findActiveWorkItem(sessionB), isNull);
+      expect(orchestrator.hasSuspendedEvent(sessionB), isFalse);
+      expect(orchestrator.isSessionBusy(sessionB), isFalse);
+      expect(
+        emittedB.any(
+          (response) =>
+              response.message.metadata?['display_kind'] == 'failed_turn',
+        ),
+        isTrue,
+      );
     },
   );
 
