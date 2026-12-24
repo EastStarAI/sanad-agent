@@ -246,9 +246,27 @@ class _HomeScreenContent extends StatefulWidget {
 class _HomeScreenContentState extends State<_HomeScreenContent> {
   /// Routes to a destination Home chose on its own (see
   /// [_HomeScreenState._automaticRoute]).
-  void _goAutomatically(ConversationDestination destination) {
+  ///
+  /// [from] is the destination the decision was made for; null means the
+  /// destination-less Home route. The current route is read again here,
+  /// because a destination opened meanwhile (notification tap, link, tray) must
+  /// never be replaced by Home's own choice. Returns whether the route moved.
+  bool _goAutomatically(
+    ConversationDestination destination, {
+    ConversationDestination? from,
+  }) {
+    final currentPath = GoRouter.of(context).routeInformationProvider.value.uri.path;
+    final expectedPath = from == null ? AppRoutes.home : Uri.parse(from.routePath).path;
+    if (currentPath != expectedPath) {
+      navTrace(
+        'home.autoRoute',
+        'skip ${destTrace(destination)} current=$currentPath expected=$expectedPath',
+      );
+      return false;
+    }
     context.findAncestorStateOfType<_HomeScreenState>()?._markAutomaticRoute(destination);
     context.go(destination.routePath);
+    return true;
   }
 
   static const double _tabletBreakpoint = SidebarBreakpoints.tablet;
@@ -416,14 +434,17 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         }
         final restored = context.read<SessionCubit>().resolveDeviceDestination(activeDevice.id);
         final history = getIt<ConversationHistoryController>();
-        final branch = history.reconcile(restored);
+        // The automatic destination enters the history only when Home actually
+        // presents it: a destination opened meanwhile stays current, and the
+        // history keeps no entry for a conversation that was never shown.
+        final moved = mounted && _goAutomatically(restored);
+        final branch = moved ? history.reconcile(restored) : null;
         navTrace(
           'home.applySession',
           'route=null restored=${destTrace(restored)} '
               'selected=${shortId(context.read<SessionCubit>().state.selectedSession?.id)} '
-              'branch=restore:${branch.name}',
+              'branch=${branch == null ? 'skip:route-moved' : 'restore:${branch.name}'}',
         );
-        if (mounted) _goAutomatically(restored);
         return;
       }
 
@@ -446,7 +467,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         // unknowable here, so the active conversation falls back to New
         // Conversation through the single owner of that intent.
         final resolved = await context.read<SessionCubit>().startNewChat(fallbackAgent);
-        if (mounted) _goAutomatically(resolved);
+        if (mounted) _goAutomatically(resolved, from: dest);
         return;
       }
 
@@ -479,7 +500,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         // leaving the history current destination and the URL disagreeing.
         if (mounted && resolved != dest) {
           navTrace('home.applySession', 'route=${destTrace(dest)} -> ${destTrace(resolved)} branch=new-align');
-          _goAutomatically(resolved);
+          _goAutomatically(resolved, from: dest);
         }
       } else if (dest.isConversationsList) {
         // The device conversation list is not a typed destination of its own:
@@ -487,7 +508,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         final resolved = await context.read<SessionCubit>().startNewChat(destinationAgent);
         if (mounted) {
           navTrace('home.applySession', 'route=${destTrace(dest)} -> ${destTrace(resolved)} branch=conversationsList');
-          _goAutomatically(resolved);
+          _goAutomatically(resolved, from: dest);
         }
       }
     });
@@ -668,7 +689,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
             'promote ${destTrace(current)} -> ${destTrace(destination)}',
           );
           historyCtrl.replaceCurrent(destination);
-          _goAutomatically(destination);
+          _goAutomatically(destination, from: current);
         });
       },
       child: BlocListener<DeviceCubit, DeviceState>(

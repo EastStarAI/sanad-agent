@@ -187,7 +187,12 @@ void main() {
     history.dispose();
   });
 
-  Future<GoRouter> pumpHome(WidgetTester tester, String initialLocation, {Size size = const Size(1400, 1000)}) async {
+  Future<GoRouter> pumpHome(
+    WidgetTester tester,
+    String initialLocation, {
+    Size size = const Size(1400, 1000),
+    void Function(GoRouter router)? onFirstFrame,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -197,6 +202,12 @@ void main() {
       initialLocation: initialLocation,
       historyController: history,
     );
+    // Runs at the end of the first frame, before the post-frame callbacks Home
+    // registered while building it, so a test can open another destination in
+    // the same window a real notification tap would.
+    if (onFirstFrame != null) {
+      tester.binding.addPostFrameCallback((_) => onFirstFrame(setup.router));
+    }
     final gatewayCubit = _FakeGatewayConnectionCubit();
     addTearDown(gatewayCubit.dispose);
     await tester.pumpWidget(
@@ -732,6 +743,54 @@ void main() {
       await tester.pumpAndSettle();
       expect((deviceCubit.state as DeviceActive).activeAgent.id, local.id);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('an opened destination beats the automatic restore (827)', () {
+    late ConversationDestination restored;
+    late ConversationDestination tapped;
+
+    setUp(() {
+      restored = ConversationDestination.session(deviceId: deviceA.id, sessionId: sessionA.id);
+      final tappedSession = sessionA.copyWith(id: 'session-tapped', title: 'Tapped conversation');
+      tapped = ConversationDestination.session(deviceId: deviceA.id, sessionId: tappedSession.id);
+      conversationRepository.seedSessions(deviceA, [sessionA, tappedSession]);
+      cacheStore.applySessionCreated(deviceA.id, tappedSession);
+    });
+
+    testWidgets('a normal start still restores the last conversation without a back entry', (
+      tester,
+    ) async {
+      final router = await pumpHome(tester, AppRoutes.home);
+
+      expect(currentPath(router), restored.routePath);
+      expect(history.snapshot.current, restored);
+      expect(history.snapshot.backStack, isEmpty);
+    });
+
+    testWidgets('a session opened between the redirect and the restore stays current', (tester) async {
+      // The notification tap arrives in the same window as Home's scheduled
+      // restore: the router already moved, but Home has not rebuilt yet.
+      final router = await pumpHome(
+        tester,
+        AppRoutes.home,
+        onFirstFrame: (router) => router.go(tapped.routePath),
+      );
+
+      expect(currentPath(router), tapped.routePath);
+      expect(history.snapshot.current, tapped);
+      expect(history.snapshot.backStack, isNot(contains(restored)));
+    });
+
+    testWidgets('the restore lands first and a later session open still wins', (tester) async {
+      final router = await pumpHome(tester, AppRoutes.home);
+      expect(currentPath(router), restored.routePath);
+
+      router.go(tapped.routePath);
+      await tester.pumpAndSettle();
+
+      expect(currentPath(router), tapped.routePath);
+      expect(history.snapshot.current, tapped);
     });
   });
 }
