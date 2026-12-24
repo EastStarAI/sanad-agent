@@ -316,6 +316,7 @@ void main() {
         'payload': {
           'session_id': 'sess-gateway-root-only',
           'message': 'hello',
+          CommandAuthority.payloadKey: 'owner',
           'session_metadata': {'execution_root': executionRootDir.path},
         },
       }, 'local_gateway');
