@@ -101,6 +101,8 @@ class ConversationHistoryController extends ChangeNotifier {
   /// Navigate to [destination], pushing current onto back and clearing forward.
   /// If [destination] equals the current destination, this is a no-op.
   void navigateTo(ConversationDestination destination) {
+    // A newer navigation supersedes a destination a notification asked for.
+    settleRequestedDestination(destination);
     if (destination == _current) {
       _logger.fine('navigateTo: duplicate of current, skipping');
       navTrace('nav.navigateTo', 'dup-of-current ${destTrace(destination)} | $_traceSnapshot');
@@ -242,11 +244,12 @@ class ConversationHistoryController extends ChangeNotifier {
     return null;
   }
 
-  /// Clear all history (back, current, forward).
+  /// Clear all history (back, current, forward) and any pending request.
   void clear() {
     _backStack.clear();
     _current = null;
     _forwardStack.clear();
+    _requestedDestination = null;
     navTrace('nav.clear', _traceSnapshot);
     _emit();
   }
@@ -262,8 +265,11 @@ class ConversationHistoryController extends ChangeNotifier {
   /// Records that the user asked for [destination] (a notification tap or a
   /// launch URL). It stays requested until a route is presented.
   void requestDestination(ConversationDestination destination) {
-    _requestedDestination = destination;
-    navTrace('nav.requestDestination', '-> ${destTrace(destination)}');
+    // A destination the router already presents needs no protection: nothing
+    // will move, so nothing would settle it, and a kept request would be
+    // replayed later over the user's own navigation.
+    _requestedDestination = destination == _current ? null : destination;
+    navTrace('nav.requestDestination', '-> ${destTrace(destination)} current=${destTrace(_current)}');
   }
 
   /// Settles the request: [presented] is the route the router now shows, so the
@@ -271,11 +277,6 @@ class ConversationHistoryController extends ChangeNotifier {
   void settleRequestedDestination(ConversationDestination presented) {
     if (_requestedDestination == null) return;
     navTrace('nav.settleRequested', '${destTrace(_requestedDestination)} by ${destTrace(presented)}');
-    _requestedDestination = null;
-  }
-
-  /// Forgets a request that can no longer be presented (sign-out).
-  void clearRequestedDestination() {
     _requestedDestination = null;
   }
 

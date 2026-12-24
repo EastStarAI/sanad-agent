@@ -20,30 +20,6 @@ enum NotificationActionOutcome {
   dropped,
 }
 
-/// What a bounded wait for an ask's authoritative state established.
-enum PendingAskResolution {
-  /// The authoritative state holds the named ask.
-  matching,
-
-  /// The authoritative state proves the named ask is no longer pending.
-  provenResolved,
-
-  /// No authoritative state arrived within the bound, or the device could not
-  /// be asked (offline, unknown).
-  unknown,
-
-  /// The account or origin device the decision was bound to changed while
-  /// waiting.
-  dropped,
-}
-
-/// Waits, bounded, for the origin device's authoritative view of one ask.
-typedef PendingAskWaiter = Future<PendingAskResolution> Function(
-  String sessionId, {
-  String? deviceId,
-  String? requestId,
-});
-
 /// Routes a notification interaction to the existing conversation surfaces.
 ///
 /// Two laws hold here:
@@ -56,7 +32,6 @@ typedef PendingAskWaiter = Future<PendingAskResolution> Function(
 class NotificationActionRouter {
   NotificationActionRouter({
     required DeviceSuspendedRequest? Function(String sessionId, {String? deviceId}) readPendingAsk,
-    PendingAskWaiter? awaitPendingAsk,
     required Future<void> Function(NotificationPayload payload) openSession,
     required Future<void> Function(
       DeviceSuspendedRequest request,
@@ -65,13 +40,11 @@ class NotificationActionRouter {
     ) respondToAsk,
     DateTime Function()? clock,
   })  : _readPendingAsk = readPendingAsk,
-        _awaitPendingAsk = awaitPendingAsk,
         _openSession = openSession,
         _respondToAsk = respondToAsk,
         _clock = clock ?? DateTime.now;
 
   final DeviceSuspendedRequest? Function(String sessionId, {String? deviceId}) _readPendingAsk;
-  final PendingAskWaiter? _awaitPendingAsk;
   final Future<void> Function(NotificationPayload payload) _openSession;
   final Future<void> Function(
     DeviceSuspendedRequest request,
@@ -116,59 +89,18 @@ class NotificationActionRouter {
     }
 
     final pending = _readPendingAsk(payload.sessionId, deviceId: payload.deviceId);
-    if (pending != null && pending.requestId == requestId) {
-      return _answer(pending, intent, payload);
+    if (pending == null) {
+      _logger.info('dropped a notification approval: the ask is no longer pending');
+      return NotificationActionOutcome.stale;
     }
-
-    final waiter = _awaitPendingAsk;
-    if (waiter == null) {
-      _logger.info(
-        pending == null
-            ? 'dropped a notification approval: the ask is no longer pending'
-            : 'dropped a notification approval: the pending ask is a different request',
-      );
+    if (pending.requestId != requestId) {
+      _logger.info('dropped a notification approval: the pending ask is a different request');
       return NotificationActionOutcome.stale;
     }
 
-    // A cold start has not replayed the ask yet. Wait bounded for the origin
-    // device's authoritative state before giving up on the user's decision.
-    final resolution = await waiter(
-      payload.sessionId,
-      deviceId: payload.deviceId,
-      requestId: requestId,
-    );
-    if (resolution == PendingAskResolution.dropped) {
-      _logger.info('dropped a notification approval: its account or device changed while waiting');
-      return NotificationActionOutcome.dropped;
-    }
-    // The checks that admitted the tap are repeated after the wait.
-    if (payload.isExpiredAt(_clock())) {
-      _logger.info('dropped a notification approval: the ask expired while waiting');
-      return NotificationActionOutcome.stale;
-    }
-    final replayed = _readPendingAsk(payload.sessionId, deviceId: payload.deviceId);
-    if (replayed != null && replayed.requestId == requestId) {
-      return _answer(replayed, intent, payload);
-    }
-    if (resolution == PendingAskResolution.provenResolved) {
-      _logger.info('dropped a notification approval: the ask is resolved');
-      return NotificationActionOutcome.stale;
-    }
-    // Still unknown at the bound, or the device is offline: never drop the tap
-    // silently and never answer another request - show the conversation.
-    _logger.info('opened the conversation: the ask state is not authoritative yet');
-    await _openSession(payload);
-    return NotificationActionOutcome.opened;
-  }
-
-  Future<NotificationActionOutcome> _answer(
-    DeviceSuspendedRequest request,
-    NotificationActionIntent intent,
-    NotificationPayload payload,
-  ) async {
     // The payload carries the identity of the agent that raised the ask, so the
     // responder addresses that agent rather than guessing from the active one.
-    await _respondToAsk(request, intent, payload);
+    await _respondToAsk(pending, intent, payload);
     return NotificationActionOutcome.responded;
   }
 }

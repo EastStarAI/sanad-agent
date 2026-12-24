@@ -357,10 +357,6 @@ void main() {
   late List<NotificationActionIntent> respondedIntents;
   late List<String> opened;
 
-  /// The cold-start wait a test installs; null keeps the pre-841 routing where
-  /// the ask is already resolved.
-  PendingAskWaiter? pendingWaiter;
-
   setUp(() async {
     now = DateTime.utc(2026, 1, 1, 12);
     adapter = _FakeAdapter();
@@ -368,18 +364,12 @@ void main() {
     asks = NotificationAskRegistry();
     presence = NotificationPresence.none;
     authenticated = true;
-    pendingWaiter = null;
     responded = <DeviceSuspendedRequest>[];
     respondedIntents = <NotificationActionIntent>[];
     opened = <String>[];
 
     final router = NotificationActionRouter(
       readPendingAsk: asks.pendingFor,
-      awaitPendingAsk: (sessionId, {deviceId, requestId}) async {
-        final waiter = pendingWaiter;
-        if (waiter == null) return PendingAskResolution.provenResolved;
-        return waiter(sessionId, deviceId: deviceId, requestId: requestId);
-      },
       openSession: (payload) async => opened.add(payload.sessionId),
       respondToAsk: (request, intent, payload) async {
         responded.add(request);
@@ -604,63 +594,6 @@ void main() {
 
       expect(outcome, NotificationActionOutcome.stale);
       expect(responded, isEmpty);
-    });
-
-    test('a cold-start decision waits for the replayed ask and answers it once', () async {
-      final gate = Completer<void>();
-      pendingWaiter = (sessionId, {deviceId, requestId}) async {
-        await gate.future;
-        asks.observe(_request());
-        return PendingAskResolution.matching;
-      };
-
-      final handling = service.handleInteraction(
-        _push(_notification(), actionId: 'allow_once', tapId: 'tap-1'),
-      );
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(Duration.zero);
-
-      expect(responded, isEmpty, reason: 'nothing is answered before the authoritative state');
-      expect(
-        transport.ackedTapIds,
-        isEmpty,
-        reason: 'an unacknowledged tap is replayed by the OS, never lost or repeated',
-      );
-
-      gate.complete();
-      final outcome = await handling;
-
-      expect(outcome, NotificationActionOutcome.responded);
-      expect(responded.map((r) => r.requestId), <String>['r1']);
-      expect(respondedIntents, <NotificationActionIntent>[NotificationActionIntent.allowOnce]);
-      expect(transport.ackedTapIds, <String>['tap-1']);
-    });
-
-    test('a cold-start denial with no authoritative ask opens the conversation', () async {
-      pendingWaiter = (sessionId, {deviceId, requestId}) async => PendingAskResolution.unknown;
-
-      final outcome = await service.handleInteraction(
-        _push(_notification(), actionId: 'deny', tapId: 'tap-2'),
-      );
-
-      expect(outcome, NotificationActionOutcome.opened);
-      expect(opened, <String>['s1']);
-      expect(responded, isEmpty, reason: 'a deny never answers another request');
-      expect(transport.ackedTapIds, <String>['tap-2']);
-    });
-
-    test('a cold-start approval never answers another ask pending in the session', () async {
-      asks.observe(_request(requestId: 'r-other'));
-      pendingWaiter = (sessionId, {deviceId, requestId}) async => PendingAskResolution.matching;
-
-      final outcome = await service.handleInteraction(
-        _push(_notification(), actionId: 'allow_once', tapId: 'tap-3'),
-      );
-
-      expect(outcome, NotificationActionOutcome.opened);
-      expect(responded, isEmpty);
-      expect(opened, <String>['s1']);
-      expect(transport.ackedTapIds, <String>['tap-3']);
     });
 
     test('an interaction with an expired ask is stale even when the ask is pending', () async {

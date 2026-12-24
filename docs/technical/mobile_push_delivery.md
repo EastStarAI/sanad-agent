@@ -328,16 +328,7 @@ Every action resolves the ask through the existing `tool_permission_response`
 command; no new authorization path exists for mobile.
 
 - **Allow once**, **Allow for this session**, and **Deny** are offered only when
-  the ask is still pending in this Client and the request identity matches. On
-  the iOS push path a decision that arrives before the ask is known (a cold
-  start) waits bounded (`PendingAskAuthority`, 4 s default) for the origin
-  device's authoritative attention snapshot instead of being dropped: a matching
-  request is answered exactly once, a proven-resolved ask stays stale, and an ask
-  still unknown at the bound, or an offline/unknown device, opens that
-  conversation rather than silently discarding the user's choice. Account,
-  origin-device, and payload-expiry checks run again after the wait, and a
-  sign-out or account switch during it drops the decision. Android and desktop
-  keep the immediate fail-closed path.
+  the ask is still pending in this Client and the request identity matches.
 - **Open** (the ordinary click) navigates to the session and request.
 - A late escalation for an already resolved ask is dropped, as is any interaction
   whose ask is unknown, expired, or names a different request. Nothing is
@@ -405,8 +396,7 @@ command; no new authorization path exists for mobile.
   acknowledgement order equals tap order. Each tap keeps the account generation,
   origin device, and request id captured at arrival; a decision needs all three
   to match the current ask, and a missing request id may only open the
-  conversation. A tap is acknowledged only after its decision completes, so a
-  killed app replays it instead of losing or repeating it. Legacy
+  conversation. Legacy
   local, desktop, and web paths continue using `NotificationSessionOpener`
   unchanged. Moving legacy local notification decisions onto a private
   app-owned `PendingIntent` target is tracked as a security follow-up.

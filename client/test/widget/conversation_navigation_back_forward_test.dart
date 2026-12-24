@@ -873,6 +873,23 @@ void main() {
       expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
     });
 
+    testWidgets('a tap on the already-current conversation is not replayed later (841)', (tester) async {
+      // The tap names the conversation already presented: no route will move,
+      // so no presentation can settle it afterwards. A kept request would be
+      // replayed by the next Home restore over the user's own navigation.
+      final router = await pumpHome(tester, tapped.routePath);
+      expect(history.snapshot.current, tapped);
+
+      history.requestDestination(tapped);
+      expect(history.requestedDestination, isNull, reason: 'already presented');
+
+      cacheStore.recordLastDestination(restored);
+      router.go(AppRoutes.home);
+      await tester.pumpAndSettle();
+
+      expect(currentPath(router), restored.routePath);
+    });
+
     testWidgets('an opened session leaves no entry for superseded list alignment', (tester) async {
       final router = await pumpHome(
         tester,

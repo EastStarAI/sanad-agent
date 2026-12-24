@@ -26,7 +26,6 @@ import 'package:sanad_client/features/notifications/application/notification_pla
 import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
 import 'package:sanad_client/features/notifications/application/notification_session_opener.dart';
-import 'package:sanad_client/features/notifications/application/pending_ask_authority.dart';
 import 'package:sanad_client/features/notifications/application/mobile_push_service.dart';
 import 'package:sanad_client/features/notifications/application/mobile_push_token_registrar.dart';
 import 'package:sanad_client/features/notifications/application/web_push_subscription_service.dart';
@@ -139,19 +138,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       openDestination: _openDestination,
       showWindow: _showWindow,
     );
-    final pendingAskAuthority = PendingAskAuthority(
-      readDevice: _deliveredAskDevice,
-      isDeviceConnected: (device) =>
-          getIt<DeviceConnectionCoordinator>().isTransportReadyForAgent(device),
-      readAttention: _conversations.currentAttentionStates,
-      watchAttention: _conversations.watchAttentionStates,
-      readAccountKey: _readSessionKey,
-    );
     _actionRouter = NotificationActionRouter(
       readPendingAsk: _askRegistry.pendingFor,
-      // Only iOS cold-start decisions wait: Android and desktop keep their
-      // current routing.
-      awaitPendingAsk: AppPlatform.isIOS ? pendingAskAuthority.awaitAsk : null,
       openSession: _opener.open,
       respondToAsk: _respondToAsk,
     );
@@ -649,7 +637,6 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     _authGeneration++;
     _lastAuthUserId = null;
     _askRegistry.clear();
-    _history?.clearRequestedDestination();
     _service?.clearSeenAskEventIds();
     final accessToken = _lastAccessToken;
     _lastAccessToken = null;

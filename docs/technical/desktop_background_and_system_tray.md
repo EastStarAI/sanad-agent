@@ -479,7 +479,7 @@ first window closed.
   nothing and changes no UI. `NotificationAskRegistry` is the bounded record that
   makes this decidable while no conversation surface is mounted; a reconnect
   refresh arrives as a replayed `tool_permission_request`.
-- **A cold start is not resumed (desktop).** An interaction whose launch started the
+- **A cold start is not resumed.** An interaction whose launch started the
   process reaches a Client with an empty ask registry and no routed conversation
   surface, so answering it would build a decision from the notification payload
   alone, and opening it would navigate with no resolved destination. The adapter
@@ -487,8 +487,7 @@ first window closed.
   it (`NotificationColdStartOutcome`: `dropped`, or `unreadable` for a payload
   this build cannot parse) and acts on nothing. The pending ask, when the Agent
   still holds one, arrives through the ordinary reconnect replay and is answered
-  in the app with full context. The iOS phone push path instead waits bounded for
-  the origin device's authoritative state; see [mobile_push_delivery.md](mobile_push_delivery.md).
+  in the app with full context.
 - **A resolved ask is withdrawn** on macOS and Linux; see 7.3 for Windows.
 
 Delivery therefore lives exactly as long as the process does. Hiding the window
