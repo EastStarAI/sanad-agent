@@ -29,8 +29,13 @@ enum CommandAuthority {
   static const turnAuthorityKeys = {'allow_all_tools', 'permission_mode'};
 
   /// Raw filesystem targets are owner-only; a non-owner turn may only name a
-  /// registered workspace, never a path it supplies itself.
-  static const turnTargetKeys = {'execution_root', 'workspace_path'};
+  /// registered workspace, never a path it supplies itself. A client-supplied
+  /// `workspace` map is daemon-derived metadata and carries the same path.
+  static const turnTargetKeys = {
+    'execution_root',
+    'workspace_path',
+    'workspace',
+  };
 
   static bool isRawWorkspacePathValue(Object? value) {
     if (value is! String) return false;
@@ -91,7 +96,8 @@ enum CommandAuthority {
         (key, value) =>
             turnAuthorityKeys.contains(key) ||
             turnTargetKeys.contains(key) ||
-            (key == 'workspace_id' && isRawWorkspacePathValue(value)),
+            (key == 'workspace_id' &&
+                (value is! String || isRawWorkspacePathValue(value))),
       );
     }
     result[payloadKey] = authority.value;
