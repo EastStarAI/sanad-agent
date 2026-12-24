@@ -23,6 +23,7 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 import 'blocked_request_replacement_coordinator.dart';
+import 'background_result_delivery.dart';
 import 'session_send_admission_coordinator.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
@@ -322,9 +323,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   /// work before this method is called.
   void reconcilePersistedSuspendedTerminal(String sessionId) {
     if (persistedState?.findActiveWorkItem(sessionId) != null) return;
-    _suspendedEvents.remove(sessionId);
-    _busySessions.remove(sessionId);
-    _drainNextQueuedEvent(sessionId);
+    _notifyTurnClosed(sessionId);
   }
 
   bool acknowledgeStopRecovery(
@@ -1063,18 +1062,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       isResume: isResume,
       workItemId: workItemId,
       onRecoveryRequired: _handleRecoveryRequired,
-      onTurnComplete: () {
-        if (_sendNowInFlight.contains(event.sessionId)) return;
-        _busySessions.remove(event.sessionId);
-        if (!_suspendedEvents.containsKey(event.sessionId)) {
-          _drainNextQueuedEvent(event.sessionId);
-        }
-      },
-      onTurnClosed: () {
-        _suspendedEvents.remove(event.sessionId);
-        _busySessions.remove(event.sessionId);
-        _drainNextQueuedEvent(event.sessionId);
-      },
+      onTurnComplete: () => _notifyTurnComplete(event.sessionId),
+      onTurnClosed: () => _notifyTurnClosed(event.sessionId),
     );
   }
 

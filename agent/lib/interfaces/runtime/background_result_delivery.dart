@@ -44,6 +44,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
 
   final Map<String, List<_PendingResult>> _pending = {};
   final Set<String> _scheduled = {};
+  final Set<String> _followUp = {};
   final Map<String, Future<void>> _inFlight = {};
 
   BackgroundResultDeliveryService({
@@ -88,7 +89,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     _pending
         .putIfAbsent(task.sessionId, () => [])
         .add(_PendingResult(task, result, status));
-    _schedule(task.sessionId);
+    _schedule(task.sessionId, followUp: true);
   }
 
   /// Whether a settled task still waits for its row or for the turn's safe
@@ -96,9 +97,10 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   bool hasPendingDelivery(String sessionId) =>
       _pending[sessionId]?.isNotEmpty ?? false;
 
-  /// Schedules a kept delivery after Stop or Send now released the turn.
+  /// Schedules a kept delivery after a turn released its session (Stop, Send
+  /// now, or any turn close).
   ///
-  /// The entry queued on the discarded runner is not lost: its durable record
+  /// The entry queued on the retiring runner is not lost: its durable record
   /// is still terminal, so the retry appends it idle and wakes the session, or
   /// joins the successor turn once that has started.
   static void scheduleKeptDeliveryRetry(String sessionId) {
@@ -113,12 +115,23 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   /// Delivers every entry kept for [sessionId] that is still owed, and waits
   /// for the current delivery round to finish.
   Future<void> retry(String sessionId) async {
+    // A round already in flight can have queued the entry on a runner that is
+    // retiring, so after it settles one fresh round runs for what it left.
+    final inFlight = _inFlight[sessionId];
+    if (inFlight != null) await inFlight;
+    if (!hasPendingDelivery(sessionId)) return;
     _schedule(sessionId);
     await _inFlight[sessionId];
   }
 
-  void _schedule(String sessionId) {
-    if (!_scheduled.add(sessionId)) return;
+  void _schedule(String sessionId, {bool followUp = false}) {
+    if (!_scheduled.add(sessionId)) {
+      // Only a new settlement arriving while this round runs earns one more
+      // round after its wake; an unchanged deferred entry never does.
+      if (followUp) _followUp.add(sessionId);
+      return;
+    }
+    _followUp.remove(sessionId);
     final future = _runQueue(sessionId);
     _inFlight[sessionId] = future;
     unawaited(future);
@@ -129,25 +142,33 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   ///
   /// Coalescing the wake matters: two tasks finishing together must produce
   /// two entries and one wake, not two turns racing for the same session.
+  /// A new settlement during that wake arms one follow-up round, so it is
+  /// never swallowed by the round's guard.
   Future<void> _runQueue(String sessionId) async {
-    String? wakeId;
     try {
       while (true) {
-        final wake = await _serialize(
-          sessionId,
-          () => _deliverInChain(sessionId),
-        );
-        wakeId ??= wake?.wakeId;
-        // A round without a delivery made no progress: whatever stayed
-        // pending was deferred for compaction or postponed by an error, and
-        // its own retry trigger runs it again. Looping here would spin.
-        if (wake == null) break;
-        if (_pending[sessionId]?.isEmpty ?? true) break;
+        String? wakeId;
+        while (true) {
+          final wake = await _serialize(
+            sessionId,
+            () => _deliverInChain(sessionId),
+          );
+          wakeId ??= wake?.wakeId;
+          // A round without a delivery made no progress: whatever stayed
+          // pending was deferred for compaction or postponed by an error, and
+          // its own retry trigger runs it again. Looping here would spin.
+          if (wake == null) break;
+          if (_pending[sessionId]?.isEmpty ?? true) break;
+        }
+        if (wakeId != null) await _wake(sessionId, wakeId);
+        if (!_followUp.remove(sessionId)) break;
       }
-      if (wakeId != null) await _wake(sessionId, wakeId);
     } finally {
       _scheduled.remove(sessionId);
       _inFlight.remove(sessionId);
+      if (_followUp.remove(sessionId) && hasPendingDelivery(sessionId)) {
+        _schedule(sessionId);
+      }
     }
   }
 
@@ -198,7 +219,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     // history first and is then woken.
     final active = _activeRunnerFor(sessionId);
     final idleRunner = active == null ? _runnerFor(sessionId) : null;
-    var deliveredAny = false;
+    String? wakeId;
     for (final item in deliverable) {
       final message = _secondEntry(item);
       try {
@@ -217,15 +238,14 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         _removePending(sessionId, item.pending);
         _markDelivered(item.record.taskId, message);
         _publishEntry(sessionId, message);
-        deliveredAny = true;
+        wakeId ??= _wakeId(item);
       } catch (error) {
         _logger.warning(
           'Second entry for task ${item.record.taskId} is postponed: $error',
         );
       }
     }
-    if (!deliveredAny) return null;
-    return _WakeRequest(_wakeId(deliverable.first));
+    return wakeId == null ? null : _WakeRequest(wakeId);
   }
 
   void _removePending(String sessionId, _PendingResult pending) {

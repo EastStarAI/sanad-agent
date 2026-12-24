@@ -12,12 +12,38 @@ extension SessionBackgroundWake on SessionRunOrchestrator {
   /// shares with Stop, Send now and pending-steer commands.
   SessionStopCoordinator get stopCoordinator => _stopCoordinator;
 
-  /// The live runner of a running turn, or null when the session is idle.
+  /// The live runner of a running turn, or the runner of a parked run.
+  ///
+  /// A parked session (blocked or waiting to resume) is not idle: its
+  /// suspended runner is reused by the resumed turn, whose history save would
+  /// otherwise overwrite a row appended behind it. The entry waits for that
+  /// runner's existing safe point instead.
   AgentRunner? activeRunnerFor(String sessionId) =>
-      _turnExecutor.getActiveRun(sessionId)?.agentRunner;
+      _turnExecutor.getActiveRun(sessionId)?.agentRunner ??
+      _suspendedEvents[sessionId]?.agentRunner;
 
   bool hasQueuedEvents(String sessionId) =>
       _queueCoordinator.hasQueuedEvents(sessionId);
+
+  /// Release the session after a turn ended and retry any delivery the
+  /// retiring runner left pending.
+  void _notifyTurnComplete(String sessionId) {
+    if (_sendNowInFlight.contains(sessionId)) return;
+    _busySessions.remove(sessionId);
+    if (!_suspendedEvents.containsKey(sessionId)) {
+      _drainNextQueuedEvent(sessionId);
+    }
+    BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
+  }
+
+  /// Release the session after a committed failed-turn close and retry any
+  /// delivery the retiring runner left pending.
+  void _notifyTurnClosed(String sessionId) {
+    _suspendedEvents.remove(sessionId);
+    _busySessions.remove(sessionId);
+    _drainNextQueuedEvent(sessionId);
+    BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
+  }
 
   void drainNextQueuedEvent(String sessionId) =>
       _drainNextQueuedEvent(sessionId);

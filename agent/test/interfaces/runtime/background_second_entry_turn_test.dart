@@ -27,8 +27,10 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
+import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -104,15 +106,22 @@ class _SettlingTool extends BaseTool {
 class _ScriptedAdapter implements LLMAdapter {
   final List<List<Message>> providerRequests = [];
   final List<String> answers = [];
+  final List<LlmHttpException> streamFailures = [];
 
   /// Runs before a response is produced, during the provider call.
   void Function(int call, List<Message> history)? onGenerate;
+
+  /// Runs inside each context-limit lookup.
+  void Function()? onContextLimit;
 
   int calls = 0;
   int toolCallsIssued = 0;
 
   @override
-  Future<int> getContextLimit([String? modelOverride]) async => 4096;
+  Future<int> getContextLimit([String? modelOverride]) async {
+    onContextLimit?.call();
+    return 4096;
+  }
 
   @override
   Future<List<ModelOption>> getAvailableModels() async => const [];
@@ -164,6 +173,7 @@ class _ScriptedAdapter implements LLMAdapter {
     String? modelOverride,
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
+    if (streamFailures.isNotEmpty) throw streamFailures.removeAt(0);
     yield await generateResponse(
       history,
       tools: tools,
@@ -185,6 +195,8 @@ void main() {
   late AgentStateDatabase state;
   late PersistedRuntimeStateRepository runtime;
   late SessionManager sessions;
+  late ProviderInstanceRepository providerRepo;
+  late RuntimeRecoveryService recovery;
   late _ScriptedAdapter adapter;
   late SessionRunOrchestrator orchestrator;
   late StreamSubscription<GatewayResponse> responseSub;
@@ -228,9 +240,9 @@ void main() {
       attachmentStore: attachmentStore,
     );
     getIt.registerSingleton<PersistedRuntimeStateRepository>(runtime);
-    final repo = ProviderInstanceRepository.fromDatabase(state.db);
-    getIt.registerSingleton<ProviderInstanceRepository>(repo);
-    repo.createInstance(
+    providerRepo = ProviderInstanceRepository.fromDatabase(state.db);
+    getIt.registerSingleton<ProviderInstanceRepository>(providerRepo);
+    providerRepo.createInstance(
       ProviderInstance(
         id: providerId,
         templateId: kCustomProviderTemplateId,
@@ -247,10 +259,9 @@ void main() {
     sessions = SessionManager();
     getIt.registerSingleton<SessionManager>(sessions);
     getIt.registerSingleton<Config>(Config());
-    getIt.registerSingleton<RuntimeRecoveryService>(
-      RuntimeRecoveryService(repo, ProviderRateLimiter())
-        ..attachPersistedState(runtime),
-    );
+    recovery = RuntimeRecoveryService(providerRepo, ProviderRateLimiter())
+      ..attachPersistedState(runtime);
+    getIt.registerSingleton<RuntimeRecoveryService>(recovery);
 
     final workspace = LocalWorkspaceRuntimeService(
       sanadHomePath: tempDir.path,
@@ -407,6 +418,51 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     fail('Timed out waiting${reason == null ? '' : ' for $reason'}');
+  }
+
+  RuntimeRecoveryService manualRecovery(List<_ManualTimer> timers) =>
+      RuntimeRecoveryService(
+        providerRepo,
+        ProviderRateLimiter(),
+        scheduleTimer: (delay, callback) {
+          final timer = _ManualTimer(delay, callback);
+          timers.add(timer);
+          return timer;
+        },
+      )..attachPersistedState(runtime);
+
+  Future<void> rebindOrchestrator({
+    required RuntimeRecoveryService nextRecovery,
+    bool restore = false,
+  }) async {
+    await responseSub.cancel();
+    orchestrator.dispose();
+    getIt.unregister<SessionRunOrchestrator>();
+    getIt.unregister<RuntimeRecoveryService>();
+    recovery = nextRecovery;
+    getIt.registerSingleton<RuntimeRecoveryService>(recovery);
+    orchestrator = SessionRunOrchestrator();
+    getIt.registerSingleton<SessionRunOrchestrator>(orchestrator);
+    responses = [];
+    responseSub = orchestrator.responses.listen(responses.add);
+    if (restore) await orchestrator.restorePersistedState();
+  }
+
+  List<Message> machineRows() =>
+      sessions.getMessages(sessionId).where(isMachine).toList();
+
+  List<CanonicalEvent> backgroundEvents() => published
+      .where((event) => event.type == CanonicalEventTypes.backgroundResult)
+      .toList();
+
+  void expectOneOwedRowDelivered() {
+    final rows = machineRows();
+    expect(rows, hasLength(1));
+    expect(rows.single.metadata?['message_id'], 'background:task-1');
+    expect(backgroundEvents(), hasLength(1));
+    final record = runtime.backgroundTasks.findTask('task-1')!;
+    expect(record.status, BackgroundToolTaskStatus.delivered);
+    expect(record.resultMessageId, 'background:task-1');
   }
 
   test(
@@ -583,6 +639,173 @@ void main() {
   );
 
   test(
+    'a blocked parked session defers its entry to the resumed safe point',
+    () async {
+      insertTask('task-1');
+      adapter.streamFailures.add(
+        const LlmHttpException(
+          statusCode: 401,
+          body: 'Unauthorized',
+          headers: {},
+          operation: 'generateStream',
+        ),
+      );
+      await orchestrator.handleEvent(think('req-1', 'first'));
+      expect(recovery.activeNotice(sessionId)?.status, RuntimeNoticeStatus.blocked);
+      expect(runtime.findActiveWorkItem(sessionId)?.state, SessionWorkState.blocked);
+      expect(orchestrator.hasSuspendedEvent(sessionId), isTrue);
+
+      delivery = deliveryFor(wake: true);
+      getIt.registerSingleton<BackgroundResultDeliveryService>(delivery!);
+      delivery!.onTaskSettled(
+        task('task-1'),
+        ToolExecutionResult.text('server ready'),
+        BackgroundToolTaskStatus.done,
+      );
+      await delivery!.retry(sessionId);
+
+      expect(machineRows(), isEmpty);
+      expect(backgroundEvents(), isEmpty);
+      expect(
+        runtime.backgroundTasks.findTask('task-1')!.status,
+        isNot(BackgroundToolTaskStatus.delivered),
+      );
+      expect(delivery!.hasPendingDelivery(sessionId), isTrue);
+
+      final resumed = await orchestrator
+          .resumeSuspended(
+            sessionId,
+            recoveryReason: 'manual_retry',
+            recoveryMessage: 'Retrying the blocked request.',
+          )
+          .timeout(const Duration(seconds: 5));
+      expect(resumed, ResumeSuspendedResult.claimed);
+      expectOneOwedRowDelivered();
+      expect(adapter.providerRequests.last.where(isMachine), hasLength(1));
+    },
+  );
+
+  test(
+    'a waiting parked session defers its entry to the resumed safe point',
+    () async {
+      insertTask('task-1');
+      final timers = <_ManualTimer>[];
+      await rebindOrchestrator(nextRecovery: manualRecovery(timers));
+      adapter.streamFailures.add(
+        const LlmHttpException(
+          statusCode: 503,
+          body: 'provider overloaded',
+          headers: {},
+          operation: 'generateStream',
+        ),
+      );
+      unawaited(
+        orchestrator
+            .handleEvent(think('req-1', 'first'))
+            .then((_) {}, onError: (_) {}),
+      );
+      await waitFor(
+        () =>
+            recovery.activeNotice(sessionId)?.status ==
+            RuntimeNoticeStatus.waiting,
+      );
+      expect(runtime.findActiveWorkItem(sessionId)?.state, SessionWorkState.waiting);
+
+      await rebindOrchestrator(
+        nextRecovery: manualRecovery(timers),
+        restore: true,
+      );
+      expect(runtime.findActiveWorkItem(sessionId)?.state, SessionWorkState.waiting);
+      expect(orchestrator.hasSuspendedEvent(sessionId), isTrue);
+
+      delivery = deliveryFor(wake: true);
+      getIt.registerSingleton<BackgroundResultDeliveryService>(delivery!);
+      delivery!.onTaskSettled(
+        task('task-1'),
+        ToolExecutionResult.text('server ready'),
+        BackgroundToolTaskStatus.done,
+      );
+      await delivery!.retry(sessionId);
+
+      expect(machineRows(), isEmpty);
+      expect(backgroundEvents(), isEmpty);
+      expect(
+        runtime.backgroundTasks.findTask('task-1')!.status,
+        isNot(BackgroundToolTaskStatus.delivered),
+      );
+      expect(delivery!.hasPendingDelivery(sessionId), isTrue);
+
+      final resumed = await orchestrator
+          .resumeSuspended(
+            sessionId,
+            recoveryReason: 'manual_retry',
+            recoveryMessage: 'Retrying the waiting request.',
+          )
+          .timeout(const Duration(seconds: 5));
+      expect(resumed, ResumeSuspendedResult.claimed);
+      expectOneOwedRowDelivered();
+      expect(adapter.providerRequests.last.where(isMachine), hasLength(1));
+    },
+  );
+
+  test(
+    'a result settling while the turn closes is delivered once and wakes '
+    'once',
+    () async {
+      insertTask('task-1');
+      delivery = deliveryFor(wake: true);
+      getIt.registerSingleton<BackgroundResultDeliveryService>(delivery!);
+      var settled = false;
+      adapter.onContextLimit = () {
+        if (settled) return;
+        settled = true;
+        // The stream already passed the runner's last pending-entry check,
+        // yet this run still owns the runner: this is the closing window.
+        expect(orchestrator.activeRunnerFor(sessionId), isNotNull);
+        delivery!.onTaskSettled(
+          task('task-1'),
+          ToolExecutionResult.text('server ready'),
+          BackgroundToolTaskStatus.done,
+        );
+      };
+
+      await orchestrator.handleEvent(think('req-close', 'Ask then close'));
+      await waitFor(
+        () => adapter.providerRequests.length >= 2,
+        reason: 'the owed entry wakes the closed session',
+      );
+
+      final wakeRequest = adapter.providerRequests[1];
+      expect(wakeRequest.where(isMachine), hasLength(1));
+      expect(adapter.answers.where((a) => a == 'background result handled'),
+          hasLength(1));
+      expect(
+        runtime.backgroundTasks.findTask('task-1')!.status,
+        BackgroundToolTaskStatus.delivered,
+      );
+      expect(
+        getIt<AgentRunner>(param1: sessionId).history.where(isMachine),
+        hasLength(1),
+      );
+      expect(
+        published.where((e) => e.type == CanonicalEventTypes.backgroundResult),
+        hasLength(1),
+      );
+
+      // A second flush of the same owed entry delivers and wakes nothing.
+      await delivery!.retry(sessionId);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(adapter.providerRequests, hasLength(2));
+      expect(adapter.answers.where((a) => a == 'background result handled'),
+          hasLength(1));
+      expect(
+        published.where((e) => e.type == CanonicalEventTypes.backgroundResult),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
     'Stop keeps the queued machine entry and delivers it after the run is '
     'released',
     () async {
@@ -699,4 +922,27 @@ void main() {
       if (!gate.isCompleted) gate.complete();
     },
   );
+}
+
+class _ManualTimer implements Timer {
+  final Duration duration;
+  final void Function() _callback;
+  bool _active = true;
+
+  _ManualTimer(this.duration, this._callback);
+
+  @override
+  bool get isActive => _active;
+
+  @override
+  int get tick => 0;
+
+  @override
+  void cancel() => _active = false;
+
+  void fire() {
+    if (!_active) return;
+    _active = false;
+    _callback();
+  }
 }

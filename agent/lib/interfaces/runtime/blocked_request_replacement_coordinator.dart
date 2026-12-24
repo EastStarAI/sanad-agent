@@ -9,6 +9,7 @@ import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
+import 'background_result_delivery.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_run_orchestrator.dart' show SuspendedRun;
@@ -202,6 +203,7 @@ class BlockedRequestReplacementCoordinator {
       workItemId: commit.queued.workItemId,
       trace: trace,
     );
+    BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
     return true;
   }
 }
