@@ -143,4 +143,7 @@ Card 494.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
-| writer | deepseek-v4.1-flash (terminal) | - | - | - | local worktree session; no review round |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 102.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-809-waiting-card-reveal] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 11.9 | 0.0 | - | route terminal-only |
+
+Estimate vs actual: time 75m vs 114.9m wall; lines 230 vs 773; weight 3 vs -; review rounds 1
