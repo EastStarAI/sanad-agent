@@ -267,6 +267,40 @@ void main() {
     },
   );
 
+  test('reads the WAL rows of a live database behind a symlink', () async {
+    if (Platform.isWindows) return;
+    final source = writeWalFixture();
+    final live = sqlite3.open(source);
+    addTearDown(live.dispose);
+    live.execute('PRAGMA wal_autocheckpoint = 0');
+    live.execute(
+      "DELETE FROM sessions WHERE session_id = 'legacy_session_gamma'",
+    );
+    expect(File('$source-wal').lengthSync(), greaterThan(0));
+    final rows = live.select('SELECT count(*) AS n FROM sessions').first['n'];
+    final link = Link(p.join(temp.path, 'linked.db'))..createSync(source);
+
+    final result = await run(<String>[link.path]);
+
+    expect(
+      result.stdout as String,
+      contains('sessions: $rows -> '),
+      reason: '${result.stderr}',
+    );
+  });
+
+  test('respects the lock of a rollback-mode database', () async {
+    final source = writeLegacyFixture('legacy_pre_workspace_uuid');
+    final writer = sqlite3.open(source);
+    addTearDown(writer.dispose);
+    writer.execute('BEGIN EXCLUSIVE');
+
+    final result = await run(<String>[source]);
+
+    expect(result.exitCode, isNot(0), reason: '${result.stdout}');
+    expect(result.stdout, isNot(contains('result: opened')));
+  });
+
   test('keeps an explicit --target copy owner-only', () async {
     if (Platform.isWindows) return;
     final source = writeLegacyFixture('legacy_pre_workspace_uuid');
