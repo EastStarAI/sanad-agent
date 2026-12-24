@@ -425,9 +425,18 @@ command; no new authorization path exists for mobile.
   `onCreate`/`configureFlutterEngine` and warm in `onNewIntent`),
   `MainActivity` strips `flutter_local_notifications` action names and extras
   from any intent carrying `sanad_envelope`, leaving local-only intents
-  untouched. The bridge ignores intents when Firebase is unconfigured, forwards
-  only `sanad_envelope` (dropping `title`, `body`, and other extras), and
-  hardcodes `action_id = "open"`.
+  untouched. The bridge ignores FCM intents when Firebase is unconfigured,
+  forwards only `sanad_envelope` (dropping `title`, `body`, and other extras),
+  and hardcodes `action_id = "open"`. A local ask-copy intent is taken only
+  when it carries this install's random secret (generated once with
+  `SecureRandom`, kept in app-private preferences, put only into the app's own
+  ask-copy `PendingIntent`s, compared in constant time and never logged); a
+  missing or wrong secret takes no action and at most reaches the push path's
+  plain `open`, while an Allow/Deny press with the right secret cancels its own
+  `(tag, 0)` entry at once. Plugin fallback intents (`SELECT_NOTIFICATION` with
+  `payload`/`actionId` and no `sanad_envelope`) still reach the plugin
+  untouched because its `PendingIntent`s cannot carry this secret; moving
+  plugin fallback decisions off the exported activity remains tracked.
 - **Early token & sign-out status:** An `onNewToken` callback fired before the
   first bridge attach is dropped (`SanadPushBridge.kt`) and recovered by the
   SDK token fetch inside `ensureRegistration` at sign-in. Sign-out and terminal

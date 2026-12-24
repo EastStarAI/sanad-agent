@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -16,6 +17,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.security.SecureRandom
 
 /**
  * Pure-Kotlin state and engine-binding rules for [SanadPushBridge].
@@ -316,6 +318,9 @@ class SanadPushBridge private constructor(private val appContext: Context) {
         /** The channel a copy keeps when Dart names none; created at startup. */
         private const val defaultAskChannelId = "sanad_default_high"
 
+        private const val bridgePrefsName = "sanad_push_bridge"
+        private const val askSecretKey = "ask_copy_secret_v1"
+
         @Volatile
         private var instance: SanadPushBridge? = null
 
@@ -353,12 +358,11 @@ class SanadPushBridge private constructor(private val appContext: Context) {
          * the Client's own ask-copy taps.
          *
          * Limit: [MainActivity] is exported as the launcher, so another app can
-         * send a forged intent with `sanad_envelope`. Only the envelope and the
-         * action id are passed on, and the Dart router fails closed on an ask it
-         * does not hold. Push intents are additionally gated on Firebase being
-         * configured, force `action_id = "open"`, and are ignored when signed
-         * out; a local ask-copy intent already carries the action its button
-         * names.
+         * send a forged intent with `sanad_envelope` and the local ask flag. A
+         * local ask-copy intent is taken only when it also carries this install's
+         * private secret; a missing or wrong secret takes no action and at most
+         * reaches the push path's plain `open`, which is additionally gated on
+         * Firebase being configured and ignored when signed out.
          */
         fun handleIntent(intent: Intent?) {
             val bridge = instance ?: return
@@ -366,13 +370,28 @@ class SanadPushBridge private constructor(private val appContext: Context) {
             val extras = intent.extras ?: return
             if (intent.getBooleanExtra(SanadAskCopyCore.localExtra, false)) {
                 if (intent.getBooleanExtra(extraPushHandled, false)) return
-                val interaction = SanadAskCopyCore.localInteraction(
-                    actionId = extras.getString(SanadAskCopyCore.actionExtra),
-                    envelope = extras.getString(envelopeExtraKey),
-                ) ?: return
-                intent.putExtra(extraPushHandled, true)
-                onInteraction(mapOf(envelopeExtraKey to interaction.first), actionId = interaction.second)
-                return
+                val expected = bridge.askSecret()
+                val token = extras.getString(SanadAskCopyCore.secretExtra)
+                if (SanadAskCopyCore.secretMatches(expected, token)) {
+                    val actionId = extras.getString(SanadAskCopyCore.actionExtra)
+                    val interaction = SanadAskCopyCore.localInteraction(
+                        actionId = actionId,
+                        envelope = extras.getString(envelopeExtraKey),
+                        token = token,
+                        expectedToken = expected,
+                    ) ?: return
+                    SanadAskCopyCore.actionCancelTag(
+                        actionId = actionId,
+                        tag = extras.getString(SanadAskCopyCore.tagExtra),
+                        token = token,
+                        expectedToken = expected,
+                    )?.let(bridge::cancelAskCopy)
+                    intent.putExtra(extraPushHandled, true)
+                    onInteraction(mapOf(envelopeExtraKey to interaction.first), actionId = interaction.second)
+                    return
+                }
+                // Forged or secret-less local intent: take no action; at most
+                // the push path's plain open below.
             }
             val envelope = SanadPushBridgeCore.extractPushEnvelope(
                 isFirebaseConfigured = bridge.isFirebaseConfigured(),
@@ -443,6 +462,38 @@ class SanadPushBridge private constructor(private val appContext: Context) {
     private val lock = Any()
     private val core = SanadPushBridgeCore<FlutterEngine, EventChannel.EventSink>()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var cachedAskSecret: String? = null
+
+    /**
+     * The per-install secret the ask copy's own `PendingIntent`s carry.
+     *
+     * Generated once with [SecureRandom] and kept in app-private storage;
+     * never logged. The comparison happens in [SanadAskCopyCore.secretMatches].
+     */
+    private fun askSecret(): String {
+        cachedAskSecret?.let { return it }
+        synchronized(this) {
+            cachedAskSecret?.let { return it }
+            val prefs = appContext.getSharedPreferences(bridgePrefsName, Context.MODE_PRIVATE)
+            val stored = prefs.getString(askSecretKey, null)?.takeIf { it.isNotEmpty() }
+            val secret = stored ?: Base64.encodeToString(
+                ByteArray(32).also { SecureRandom().nextBytes(it) },
+                Base64.NO_WRAP,
+            ).also { prefs.edit().putString(askSecretKey, it).commit() }
+            cachedAskSecret = secret
+            return secret
+        }
+    }
+
+    private fun cancelAskCopy(tag: String) {
+        try {
+            NotificationManagerCompat.from(appContext).cancel(tag, SanadAskCopyCore.trayId)
+        } catch (error: SecurityException) {
+            Log.w(logTag, "ask copy cancel refused: ${error.javaClass.simpleName}")
+        }
+    }
 
     private fun <T> locked(block: SanadPushBridge.() -> T): T = synchronized(lock) { block() }
 
@@ -556,9 +607,11 @@ class SanadPushBridge private constructor(private val appContext: Context) {
      *
      * Every ask and action gets its own `PendingIntent` request code derived
      * from that identity, so a tap or an Allow/Deny press always names the ask
-     * it was shown for. The copy is `onlyAlertOnce`, so replacing an existing
-     * entry never raises a second alert. Returns `posted` or `failed`; a failure
-     * lets Dart fall back to the plugin presentation.
+     * it was shown for. Each intent also carries the per-install secret, so
+     * only intents this app made can name an action; a press cancels its own
+     * `(tag, 0)` entry at once. The copy is `onlyAlertOnce`, so replacing an
+     * existing entry never raises a second alert. Returns `posted` or `failed`;
+     * a failure lets Dart fall back to the plugin presentation.
      */
     private fun postAskCopy(call: MethodCall): String {
         val values = (call.arguments as? Map<*, *>)?.entries
@@ -594,6 +647,8 @@ class SanadPushBridge private constructor(private val appContext: Context) {
             action = if (actionId == null) SanadAskCopyCore.openIntentAction else SanadAskCopyCore.actionIntentAction
             putExtra(envelopeExtraKey, copy.envelope)
             putExtra(SanadAskCopyCore.localExtra, true)
+            putExtra(SanadAskCopyCore.secretExtra, askSecret())
+            putExtra(SanadAskCopyCore.tagExtra, copy.tag)
             if (actionId != null) putExtra(SanadAskCopyCore.actionExtra, actionId)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }

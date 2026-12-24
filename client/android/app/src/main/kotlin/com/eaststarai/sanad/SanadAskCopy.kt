@@ -1,5 +1,7 @@
 package com.eaststarai.sanad
 
+import java.security.MessageDigest
+
 /** One button on the Client's own copy of an ask notification. */
 internal data class AskCopyAction(val id: String, val label: String)
 
@@ -41,6 +43,12 @@ internal object SanadAskCopyCore {
 
     /** The approval action an ask-copy intent was pressed for. */
     const val actionExtra = "sanad_action_id"
+
+    /** The per-install secret this app's ask-copy `PendingIntent`s carry. */
+    const val secretExtra = "sanad_ask_secret"
+
+    /** The ask tag an ask-copy intent belongs to (used to dismiss on a button press). */
+    const val tagExtra = "sanad_ask_tag"
 
     /** Intent action of a plain tap on the Client's ask copy. */
     const val openIntentAction = "com.eaststarai.sanad.ASK_OPEN"
@@ -111,14 +119,44 @@ internal object SanadAskCopyCore {
      * Routes a local ask-copy intent to its interaction, or `null` when the
      * intent carries no envelope.
      *
-     * The action id defaults to `open`, so a plain tap can never answer an ask,
-     * and an action id this build does not know is dropped by the Dart router
-     * rather than forwarded.
+     * Only an intent carrying this install's secret may name an action; a
+     * missing or wrong secret degrades to a plain `open`, and an action id this
+     * build does not know is dropped by the Dart router rather than forwarded.
      */
-    fun localInteraction(actionId: String?, envelope: String?): Pair<String, String>? {
+    fun localInteraction(
+        actionId: String?,
+        envelope: String?,
+        token: String?,
+        expectedToken: String?,
+    ): Pair<String, String>? {
         val presentable = envelope?.takeIf { it.isNotBlank() } ?: return null
         val action = actionId?.takeIf { it.isNotBlank() } ?: "open"
-        return presentable to action
+        val chosen = if (secretMatches(expectedToken, token)) action else "open"
+        return presentable to chosen
+    }
+
+    /** Constant-time comparison of the per-install secret; missing never matches. */
+    fun secretMatches(expected: String?, provided: String?): Boolean {
+        if (expected.isNullOrEmpty() || provided.isNullOrEmpty()) return false
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            provided.toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    /**
+     * The ask tag an Allow/Deny press retires at once, or `null` for a tap or
+     * an intent without this install's secret.
+     */
+    fun actionCancelTag(
+        actionId: String?,
+        tag: String?,
+        token: String?,
+        expectedToken: String?,
+    ): String? {
+        if (!secretMatches(expectedToken, token)) return null
+        if (actionId.isNullOrBlank()) return null
+        return tag?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     /** Every tray entry under [targetTag], whatever id it was posted with. */

@@ -103,10 +103,47 @@ class SanadAskCopyCoreTest {
 
     @Test
     fun localInteractionDefaultsToOpenAndDropsAMissingEnvelope() {
-        assertEquals("{}" to "open", SanadAskCopyCore.localInteraction(null, "{}"))
-        assertEquals("{}" to "open", SanadAskCopyCore.localInteraction(" ", "{}"))
-        assertEquals("{}" to "allow_once", SanadAskCopyCore.localInteraction("allow_once", "{}"))
-        assertNull(SanadAskCopyCore.localInteraction("allow_once", " "))
-        assertNull(SanadAskCopyCore.localInteraction("allow_once", null))
+        val secret = "install-secret"
+        assertEquals("{}" to "open", SanadAskCopyCore.localInteraction(null, "{}", secret, secret))
+        assertEquals("{}" to "open", SanadAskCopyCore.localInteraction(" ", "{}", secret, secret))
+        assertEquals("{}" to "allow_once", SanadAskCopyCore.localInteraction("allow_once", "{}", secret, secret))
+        assertNull(SanadAskCopyCore.localInteraction("allow_once", " ", secret, secret))
+        assertNull(SanadAskCopyCore.localInteraction("allow_once", null, secret, secret))
+    }
+
+    @Test
+    fun forgedLocalIntentWithoutTheInstallSecretCannotChooseAnAction() {
+        val secret = "install-secret"
+        val forgery = "forged-secret"
+        assertTrue(!SanadAskCopyCore.secretMatches(secret, forgery))
+        // An intent another app sent is at most a plain open, never an answer.
+        assertEquals("{}" to "open", SanadAskCopyCore.localInteraction("allow_once", "{}", forgery, secret))
+        assertEquals("{}" to "open", SanadAskCopyCore.localInteraction("deny", "{}", forgery, secret))
+        assertNull(SanadAskCopyCore.actionCancelTag("allow_once", "sess-1:permission_request@req-1", forgery, secret))
+    }
+
+    @Test
+    fun localIntentMissingTheInstallSecretCannotChooseAnAction() {
+        val secret = "install-secret"
+        assertTrue(!SanadAskCopyCore.secretMatches(secret, null))
+        assertTrue(!SanadAskCopyCore.secretMatches(secret, " "))
+        assertTrue(!SanadAskCopyCore.secretMatches(null, secret))
+        assertEquals("{}" to "open", SanadAskCopyCore.localInteraction("allow_once", "{}", null, secret))
+        assertEquals("{}" to "open", SanadAskCopyCore.localInteraction("allow_once", "{}", "", secret))
+        assertNull(SanadAskCopyCore.actionCancelTag("allow_once", "sess-1:permission_request@req-1", null, secret))
+    }
+
+    @Test
+    fun rightSecretLocalIntentCarriesItsActionAndCancelsItsOwnTag() {
+        val secret = "install-secret"
+        val tag = "sess-1:permission_request@req-1"
+        assertTrue(SanadAskCopyCore.secretMatches(secret, secret))
+        assertEquals("{}" to "allow_once", SanadAskCopyCore.localInteraction("allow_once", "{}", secret, secret))
+        assertEquals("{}" to "deny", SanadAskCopyCore.localInteraction("deny", "{}", secret, secret))
+        // An Allow/Deny press retires its own entry at once; a plain tap does not.
+        assertEquals(tag, SanadAskCopyCore.actionCancelTag("allow_once", tag, secret, secret))
+        assertEquals(tag, SanadAskCopyCore.actionCancelTag("deny", tag, secret, secret))
+        assertNull(SanadAskCopyCore.actionCancelTag(null, tag, secret, secret))
+        assertNull(SanadAskCopyCore.actionCancelTag("allow_once", " ", secret, secret))
     }
 }
