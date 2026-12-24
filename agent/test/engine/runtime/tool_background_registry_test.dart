@@ -555,6 +555,18 @@ void main() {
       reason: 'the immediate refusal text, byte for byte',
     );
     expect(command.allMatches(appender.rows.single.content!), hasLength(1));
+
+    final failedTask = register(toolCallId: 'call-failed');
+    registry.move(
+      failedTask,
+      future: Future<ToolExecutionResult>.error(StateError('execution failed')),
+    );
+    await failedTask.settled.future;
+    await delivery.retry(sessionId);
+
+    expect(appender.rows, hasLength(2));
+    expect(appender.rows.last.content, contains('failed.'));
+    expect(appender.rows.last.content, contains('Error: execution_failed'));
   });
 
   test('cancelling a task runs its registered cleanup', () async {

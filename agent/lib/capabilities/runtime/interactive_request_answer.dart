@@ -257,9 +257,6 @@ final class InteractiveRequestAnswer {
     bool isTimeout,
   ) {
     final fields = _secretFieldNames(arguments);
-    final named = fields.isEmpty
-        ? 'the secret'
-        : _bounded(fields.join(', '));
     final status = decision[secretOutcomeKey]?.toString();
     if (status == null && decision['cancelled'] == true && !isTimeout) {
       return InteractiveRequestAnswer(
@@ -270,12 +267,16 @@ final class InteractiveRequestAnswer {
       );
     }
     if (isTimeout) {
+      final listed = _listed(fields);
+      final named = listed.isEmpty ? 'the secret' : listed.join(', ');
       return InteractiveRequestAnswer(
         kind: InteractiveRequestKind.secret,
         outcome: InteractiveRequestOutcome.timedOut,
-      text: jsonEncode({
-        'status': 'timed_out',
-        if (fields.isNotEmpty) 'fields': _listed(fields),
+        text: jsonEncode({
+          'status': 'timed_out',
+          if (fields.isNotEmpty) 'fields': listed,
+          if (listed.length < fields.length)
+            'omitted_count': fields.length - listed.length,
           'message': 'The user did not provide $named before the time limit.',
         }),
         isError: true,
@@ -288,12 +289,15 @@ final class InteractiveRequestAnswer {
             (name) => '$name',
           ),
         );
+        final listed = _listed(names);
         return InteractiveRequestAnswer(
           kind: InteractiveRequestKind.secret,
           outcome: InteractiveRequestOutcome.answered,
           text: jsonEncode({
             'status': 'stored',
-            'secrets': _listed(names),
+            'secrets': listed,
+            if (listed.length < names.length)
+              'omitted_count': names.length - listed.length,
             'usage':
                 'Pass these names in shell_execute "secrets" to use them. '
                 'Values are never shown to you.',
@@ -443,27 +447,17 @@ final class InteractiveRequestAnswer {
     for (final value in values) _bounded(value),
   ];
 
-  /// [names] as whole entries within [maxRequestTextLength], then how many
-  /// were left out: a name is never cut, because a partial name is not a name.
-  static List<String> _listed(Iterable<String> names) {
-    final all = names.toList(growable: false);
+  /// Keep whole names within the budget of the serialized JSON array.
+  static List<String> _listed(List<String> names) {
     final kept = <String>[];
-    var used = 0;
-    for (final name in all) {
-      final cost = name.length + (kept.isEmpty ? 0 : 2);
+    var used = 2; // Array brackets.
+    for (final name in names) {
+      final cost = jsonEncode(name).length + (kept.isEmpty ? 0 : 1);
       if (used + cost > maxRequestTextLength) break;
       kept.add(name);
       used += cost;
     }
-    var omitted = all.length - kept.length;
-    if (omitted == 0) return kept;
-    String note() => '... $omitted more';
-    // The remainder note is part of the same budget.
-    while (kept.isNotEmpty && used + 2 + note().length > maxRequestTextLength) {
-      used -= kept.removeLast().length + (kept.isEmpty ? 0 : 2);
-      omitted++;
-    }
-    return [...kept, note()];
+    return kept;
   }
 
   static String _bounded(String value) => boundedRequestText(value);

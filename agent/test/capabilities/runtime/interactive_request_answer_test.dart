@@ -615,40 +615,30 @@ void main() {
         for (final name in names) {'name': name},
       ];
 
-      List<String> listed(String text, String key) =>
-          ((jsonDecode(text) as Map)[key] as List).cast<String>();
-      void expectBudgeted(List<String> entries) {
-        final kept = entries
-            .where((entry) => !entry.startsWith('...'))
-            .toList();
-        expect(kept, names.take(kept.length), reason: 'whole names only');
-        expect(entries.join(', ').length, lessThanOrEqualTo(limit));
-        expect(entries.last, '... ${names.length - kept.length} more');
+      void expectBudgeted(String text, String key) {
+        final result = jsonDecode(text) as Map<String, dynamic>;
+        final kept = (result[key] as List).cast<String>();
+        expect(kept, names.take(5), reason: 'six names would exceed 400');
+        expect(jsonEncode(kept).length, lessThanOrEqualTo(limit));
+        expect(result['omitted_count'], names.length - kept.length);
       }
 
       expectBudgeted(
-        listed(
-          InteractiveRequestAnswer.forDecision(
-            toolName: 'system_request_secret',
-            arguments: {'fields': fields},
-            decision: const {'cancelled': true},
-            timedOut: true,
-          ).text,
-          'fields',
-        ),
+        InteractiveRequestAnswer.forDecision(
+          toolName: 'system_request_secret',
+          arguments: {'fields': fields},
+          decision: const {'cancelled': true},
+          timedOut: true,
+        ).text,
+        'fields',
       );
       expectBudgeted(
-        listed(
-          InteractiveRequestAnswer.forDecision(
-            toolName: 'system_request_secret',
-            arguments: {'fields': fields},
-            decision: {
-              'secret_outcome': 'stored',
-              'secret_names': names,
-            },
-          ).text,
-          'secrets',
-        ),
+        InteractiveRequestAnswer.forDecision(
+          toolName: 'system_request_secret',
+          arguments: {'fields': fields},
+          decision: {'secret_outcome': 'stored', 'secret_names': names},
+        ).text,
+        'secrets',
       );
     });
 
