@@ -12,7 +12,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 
 CanonicalEvent movedCall({
   required String taskId,
-  required String toolCallId,
+  String? toolCallId,
   String state = 'running',
   DateTime? at,
 }) {
@@ -108,6 +108,8 @@ void main() {
   late List<String> openedCards;
   late List<String> skipped;
   late List<String> order;
+  late bool cancelSucceeds;
+  late bool skipSucceeds;
   var currentEvents = const <CanonicalEvent>[];
   var currentPending = const <DeviceSuspendedRequest>[];
 
@@ -117,6 +119,8 @@ void main() {
     openedCards = <String>[];
     skipped = <String>[];
     order = <String>[];
+    cancelSucceeds = true;
+    skipSucceeds = true;
     registry = RightPanelTabRegistry()
       ..register(
         RightPanelTabKind.backgroundTasks,
@@ -125,8 +129,14 @@ void main() {
             currentEvents,
             pendingRequests: currentPending,
           ),
-          onCancelTask: cancelled.add,
-          onSkipRequest: (request) => skipped.add(request.requestId),
+          onCancelTask: (id) async {
+            cancelled.add(id);
+            return cancelSucceeds;
+          },
+          onSkipRequest: (request) async {
+            skipped.add(request.requestId);
+            return skipSucceeds;
+          },
           onOpenCard: (sessionId, requestId) {
             order.add('open:$requestId');
             openedCards.add('$sessionId:$requestId');
@@ -377,6 +387,50 @@ void main() {
     expect(cancelled, ['call-a', 'call-b']);
   });
 
+  testWidgets('a skip that was not sent says so instead of claiming success', (tester) async {
+    skipSucceeds = false;
+    await pumpSheet(tester, pending: [waitingRequest('req-1')]);
+
+    await tester.tap(find.byKey(const Key('background_tasks_skip_all')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('background_tasks_action_not_sent')), findsOneWidget);
+  });
+
+  testWidgets('a stop that was not sent says so and keeps the task', (tester) async {
+    cancelSucceeds = false;
+    await pumpSheet(tester, events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')]);
+
+    await tester.tap(find.byKey(const Key('background_task_stop_task-a')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('background_tasks_action_not_sent')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
+  });
+
+  testWidgets('Stop all confirms by task count even when one task has no tool call id', (tester) async {
+    await pumpSheet(
+      tester,
+      events: [
+        movedCall(taskId: 'task-a', toolCallId: 'call-a'),
+        movedCall(taskId: 'task-b', at: DateTime.utc(2026, 1, 1, 12, 2)),
+      ],
+    );
+
+    await tester.tap(find.byKey(const Key('background_tasks_stop_all')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('background_tasks_stop_all_dialog')),
+      findsOneWidget,
+      reason: 'two tasks are about to be affected, even if one cannot be stopped',
+    );
+
+    await tester.tap(find.byKey(const Key('background_tasks_stop_all_confirm')));
+    await tester.pumpAndSettle();
+
+    expect(cancelled, ['call-a']);
+  });
+
   testWidgets('a row with no waiting card still expands its details', (tester) async {
     await pumpSheet(
       tester,
@@ -425,6 +479,25 @@ void main() {
     await pumpSheet(tester, events: const []);
     expect(find.byKey(const Key('background_tasks_empty')), findsOneWidget);
     expect(find.text('No background tasks in this conversation.'), findsOneWidget);
+  });
+
+  testWidgets('the empty message returns once the last task ends', (tester) async {
+    await pumpSheet(tester, events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')]);
+    expect(find.byKey(const Key('background_tasks_empty')), findsNothing);
+
+    await pumpSheet(
+      tester,
+      events: [
+        movedCall(taskId: 'task-a', toolCallId: 'call-a'),
+        resultEntry(taskId: 'task-a', status: 'done'),
+      ],
+    );
+
+    expect(
+      find.byKey(const Key('background_tasks_empty')),
+      findsOneWidget,
+      reason: 'the finished task leaves the list, so the tab says it is empty instead of going blank',
+    );
   });
 
   testWidgets('360-wide Arabic RTL sheet is mirrored with the task id LTR', (tester) async {

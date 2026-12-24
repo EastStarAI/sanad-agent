@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -841,7 +842,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   Future<void> requestToolBackground({required String toolCallId}) =>
       _interventionCoordinator.requestToolBackground(toolCallId: toolCallId);
 
-  Future<void> cancelToolCall({required String toolCallId}) =>
+  Future<bool> cancelToolCall({required String toolCallId}) =>
       _interventionCoordinator.cancelToolCall(toolCallId: toolCallId);
 
   Future<void> stop() => _interventionCoordinator.stop();
@@ -889,28 +890,10 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         modelId: modelId,
       );
 
-  Future<void> respondToSuspendedRequest(
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? decision,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) =>
-      _interventionCoordinator.respondToSuspendedRequest(
-        request,
-        allow: allow,
-        scope: scope,
-        decision: decision,
-        comment: comment,
-        answer: answer,
-        secretValues: secretValues,
-        elicitationAction: elicitationAction,
-        elicitationContent: elicitationContent,
-      );
+  Future<bool> respondToSuspendedRequest(
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) => _interventionCoordinator.respondToSuspendedRequest(request, response);
 
   Future<void> updateSessionPreferences({
     String? providerId,

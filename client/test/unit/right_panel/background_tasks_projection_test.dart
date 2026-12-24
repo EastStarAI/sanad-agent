@@ -236,6 +236,28 @@ void main() {
       expect(view.hasCounts, isFalse);
     });
 
+    test('a waiting task without a held card stays listed and counted', () {
+      final view = BackgroundTasksView.fromState([
+        movedCall(taskId: 'task-a', toolCallId: 'call-a', state: 'awaiting_user'),
+      ]);
+
+      expect(view.runningTasks, isEmpty);
+      expect(view.unheldWaitingTasks.map((task) => task.taskId), ['task-a']);
+      expect(view.waitingCount, 1);
+      expect(view.hasCounts, isTrue);
+    });
+
+    test('a waiting task with its held card is listed once, by the card', () {
+      final view = BackgroundTasksView.fromState(
+        [movedCall(taskId: 'task-a', toolCallId: 'call-a', state: 'awaiting_user')],
+        pendingRequests: [waitingRequest(id: 'req-1', toolCallId: 'call-a')],
+      );
+
+      expect(view.unheldWaitingTasks, isEmpty);
+      expect(view.waitingRequests.single.requestId, 'req-1');
+      expect(view.waitingCount, 1);
+    });
+
     test('another session\'s waiting requests are not listed', () {
       final view = BackgroundTasksView.fromState(
         const [],

@@ -233,17 +233,25 @@ class BackgroundTasksView {
     String? sessionId,
   }) {
     final waiting = _waitingRequests(pendingRequests, sessionId);
-    return BackgroundTasksView(
-      projectBackgroundTasks(
-        [
-          for (final event in events)
-            if (_isBackgroundEvent(event)) event,
-        ],
-        awaitingRequestIdsByToolCallId: _awaitingRequestIdsByToolCallId(waiting),
-      ),
-      waitingRequests: List<DeviceSuspendedRequest>.unmodifiable(waiting),
+    return _project(
+      [
+        for (final event in events)
+          if (_isBackgroundEvent(event)) event,
+      ],
+      waiting,
     );
   }
+
+  static BackgroundTasksView _project(
+    List<CanonicalEvent> backgroundEvents,
+    List<DeviceSuspendedRequest> waiting,
+  ) => BackgroundTasksView(
+    projectBackgroundTasks(
+      backgroundEvents,
+      awaitingRequestIdsByToolCallId: _awaitingRequestIdsByToolCallId(waiting),
+    ),
+    waitingRequests: List<DeviceSuspendedRequest>.unmodifiable(waiting),
+  );
 
   /// The tasks still running in the background, once a waiting card is not
   /// theirs: a finished task and a task waiting for the user are not running.
@@ -253,9 +261,19 @@ class BackgroundTasksView {
         task,
   ];
 
+  /// Durable tasks waiting for the user whose card this Client does not hold.
+  ///
+  /// They have no card to link to, but they are still waiting: dropping them
+  /// would hide a request from the user, so the list shows them and the
+  /// indicator counts them.
+  List<BackgroundTaskEntry> get unheldWaitingTasks => [
+    for (final task in tasks)
+      if (task.state == BackgroundTaskState.awaitingUser && !task.hasPendingCard) task,
+  ];
+
   int get runningCount => runningTasks.length;
 
-  int get waitingCount => waitingRequests.length;
+  int get waitingCount => waitingRequests.length + unheldWaitingTasks.length;
 
   /// Whether the indicator has anything to say.
   bool get hasCounts => runningCount > 0 || waitingCount > 0;
@@ -330,13 +348,7 @@ class BackgroundTasksProjection {
     _waiting = waiting;
     _projected = true;
     _projections++;
-    return _view = BackgroundTasksView(
-      projectBackgroundTasks(
-        backgroundEvents,
-        awaitingRequestIdsByToolCallId: _awaitingRequestIdsByToolCallId(waiting),
-      ),
-      waitingRequests: List<DeviceSuspendedRequest>.unmodifiable(waiting),
-    );
+    return _view = BackgroundTasksView._project(backgroundEvents, waiting);
   }
 
   static bool _sameEvents(List<CanonicalEvent> left, List<CanonicalEvent> right) {

@@ -15,11 +15,13 @@ import 'background_tasks_tab.dart';
 /// top of it selects the value-equal [BackgroundTasksView], so an equal view
 /// rebuilds neither the tab nor its rows.
 class BackgroundTasksTabHost extends StatefulWidget {
-  /// Cancels one task by the tool call id its row already targets.
-  final ValueChanged<String>? onCancelTask;
+  /// Cancels one task by the tool call id its row already targets; reports
+  /// whether the request was sent.
+  final Future<bool> Function(String)? onCancelTask;
 
-  /// Skips one waiting request without answering it.
-  final ValueChanged<DeviceSuspendedRequest>? onSkipRequest;
+  /// Skips one waiting request without answering it; reports whether the
+  /// answer was sent.
+  final Future<bool> Function(DeviceSuspendedRequest)? onSkipRequest;
 
   /// Reveals the waiting card of one task in the conversation.
   final void Function(String sessionId, String requestId)? onOpenCard;

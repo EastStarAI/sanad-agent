@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/pending_steer_
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
@@ -534,16 +535,9 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
 
   @override
   Future<void> respondToSuspendedRequest(
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? decision,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) {
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) {
     throw UnimplementedError();
   }
 

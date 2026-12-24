@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -355,16 +356,9 @@ abstract class ConversationRepository {
   Future<void> deleteSession(DeviceConfig agent, String sessionId);
   Future<void> respondToSuspendedRequest(
     DeviceConfig agent,
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? decision,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  });
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  );
   Future<WorkspacePolicy> getWorkspacePolicy(
     DeviceConfig agent,
     String workspacePath,

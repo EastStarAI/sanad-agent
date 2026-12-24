@@ -261,21 +261,29 @@ nothing while both live transitions update the row immediately.
 
 The tab renders one list in two sections. "Waiting for you" holds every
 effective pending request - question, permission, or secret - whether or not
-its task moved to the background, and a task with a waiting card appears only
-there. "Running in the background" holds live background tasks that have no
-waiting card. Each waiting row is a compact link to the card, never a second
-card instance, so a card keeps its drafts, keys, and local state; each running
-row expands its details or stops its task. Skip all sends `allowed: false` with
-`decision: 'skip'` through the same suspended-request path as a single skip and
-never runs a skipped permission's command; Stop all cancels every running task.
-Both ask for confirmation only when their count is above one. A finished task
+its task moved to the background, plus a durable `awaiting_user` task whose
+card this Client does not hold (a row with details but no link); a task with a
+waiting card appears only there. "Running in the background" holds live
+background tasks that have no waiting card. Each waiting row is a compact link
+to the card, never a second card instance, so a card keeps its drafts, keys,
+and local state; each running row expands its details or stops its task. Skip
+all sends `allowed: false` with `decision: 'skip'` through the same
+suspended-request path as a single skip and never runs a skipped permission's
+command; a skipped connector elicitation carries the `decline` action the Agent
+requires instead of none. Stop all cancels every running task that names a tool
+call. Both ask for confirmation only when their count is above one, counted by
+requests or tasks, not by the ids they can address. An answer or cancel that
+never left the Client (the Agent is unreachable) removes nothing and shows one
+"not sent" message, so the pending request stays in sight. A finished task
 leaves both sections and stays in the conversation.
 
 The same `BackgroundTasksProjection` instance feeds the status indicator the
 activity bar shows beside the elapsed timer: it names only non-zero counts
-("N running in the background", "M waiting for you"), keeps the bar visible
-while the Agent is idle, and opens this tab. There is one waiting list and one
-store for the tab, the indicator, and the timeline cards.
+("N running in the background", "M waiting for you"), counts an unheld waiting
+task like a waiting card, keeps the bar visible while the Agent is idle, and
+opens this tab. The indicator is bounded inside the bar and ellipsizes its
+label, so a narrow bar at a large text size never overflows. There is one
+waiting list and one store for the tab, the indicator, and the timeline cards.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An

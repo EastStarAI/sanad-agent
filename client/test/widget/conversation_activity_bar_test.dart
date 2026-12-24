@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/background_tasks_status_indicator.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 class _FakeRandom implements Random {
@@ -171,5 +172,44 @@ void main() {
     expect(ConversationActivityBar.formatElapsed(const Duration(seconds: 1)), '1s');
     expect(ConversationActivityBar.formatElapsed(const Duration(minutes: 1, seconds: 1)), '1m 1s');
     expect(ConversationActivityBar.formatElapsed(const Duration(hours: 1, minutes: 1, seconds: 1)), '1h 1m 1s');
+  });
+
+  testWidgets('the real indicator fits a 360-wide Arabic bar at double text size', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+
+    Widget bar({required bool showActivity}) => MaterialApp(
+      locale: const Locale('ar'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topCenter,
+          child: ConversationActivityBar(
+            showActivity: showActivity,
+            random: const _FakeRandom(0),
+            waitingIndicator: const BackgroundTasksStatusIndicator(
+              runningCount: 12,
+              waitingCount: 34,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Beside the activity text.
+    await tester.pumpWidget(bar(showActivity: true));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    // Alone on the idle bar.
+    await tester.pumpWidget(bar(showActivity: false));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 }

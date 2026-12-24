@@ -284,14 +284,10 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       _pendingCardReveal.reveal(sessionId, requestId);
 
   /// Skips one waiting request through the same conversation cubit its card
-  /// uses; the Agent never runs a skipped permission's command.
-  void _skipWaitingRequest(DeviceSuspendedRequest request) {
-    unawaited(
-      context.read<ConversationInputCubit>().skipPendingSuspendedRequest(
-        request: request,
-      ),
-    );
-  }
+  /// uses; the Agent never runs a skipped permission's command. Returns
+  /// whether the answer was sent so the tab can say when it was not.
+  Future<bool> _skipWaitingRequest(DeviceSuspendedRequest request) =>
+      context.read<ConversationInputCubit>().skipPendingSuspendedRequest(request: request);
 
   void _syncOpenFileTabs() {
     _fileViewerStore.syncOpenPaths(
@@ -309,10 +305,11 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   }
 
   /// Stops one background task through the same request the tool row's x
-  /// sends; the tab never writes a terminal state itself.
-  void _cancelBackgroundTask(String toolCallId) {
-    if (!mounted) return;
-    unawaited(context.read<ConversationInputCubit>().cancelToolCall(toolCallId: toolCallId));
+  /// sends; the tab never writes a terminal state itself. Returns whether the
+  /// request was sent.
+  Future<bool> _cancelBackgroundTask(String toolCallId) {
+    if (!mounted) return Future.value(false);
+    return context.read<ConversationInputCubit>().cancelToolCall(toolCallId: toolCallId);
   }
 
   @override

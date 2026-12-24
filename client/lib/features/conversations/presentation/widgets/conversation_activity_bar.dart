@@ -243,6 +243,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
           padding: const EdgeInsets.fromLTRB(14, 9, 14, 23),
           child: Row(
             mainAxisSize: MainAxisSize.max,
+            mainAxisAlignment: showActivity ? MainAxisAlignment.start : MainAxisAlignment.end,
             children: [
               if (showActivity) ...[
                 SizedBox.square(
@@ -271,9 +272,10 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
                 ),
                 _buildElapsedText(context, colors),
                 if (waitingIndicator != null) const SizedBox(width: 8),
-              ] else if (waitingIndicator != null)
-                const Spacer(),
-              if (waitingIndicator != null) waitingIndicator,
+              ],
+              // Bounded beside the activity text and on the idle bar, so the
+              // indicator ellipsizes instead of overflowing a narrow RTL bar.
+              if (waitingIndicator != null) Flexible(child: waitingIndicator),
             ],
           ),
         ),

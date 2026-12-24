@@ -27,8 +27,8 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
   required RightPanelController controller,
   required FilesTreeController filesTreeController,
   required FileViewerStore fileViewerStore,
-  required ValueChanged<String> onCancelBackgroundTask,
-  required ValueChanged<DeviceSuspendedRequest> onSkipWaitingRequest,
+  required Future<bool> Function(String) onCancelBackgroundTask,
+  required Future<bool> Function(DeviceSuspendedRequest) onSkipWaitingRequest,
   required void Function(String sessionId, String requestId) onOpenPendingCard,
   BackgroundTasksProjection? backgroundTasksProjection,
 }) {

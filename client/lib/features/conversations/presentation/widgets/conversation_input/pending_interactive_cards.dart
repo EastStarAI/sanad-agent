@@ -89,9 +89,6 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
     if (requests.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context)!;
-    String titleFor(DeviceSuspendedRequest r) => r.toolName == 'system_ask_user'
-        ? l10n.clarifyingQuestionHeader(1, r.questions.length)
-        : r.isSecretRequest ? l10n.secretRequestTitle : PermissionRequestPresentation.fromRequest(r, l10n).title;
     bool isHighlighted(DeviceSuspendedRequest request) =>
         widget.highlightedRequestId != null &&
         request.requestId == widget.highlightedRequestId;
@@ -99,7 +96,7 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
       key: const Key('pending_interactive_cards_live_region'),
       container: true,
       liveRegion: true,
-      label: requests.map(titleFor).join('. '),
+      label: requests.map((request) => suspendedRequestTitle(request, l10n)).join('. '),
       child: NotificationListener<SizeChangedLayoutNotification>(
         onNotification: (_) {
           widget.onLayoutChanged?.call();

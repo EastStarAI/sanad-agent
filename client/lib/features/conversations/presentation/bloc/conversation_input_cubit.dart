@@ -636,7 +636,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
   Future<void> requestToolBackground({required String toolCallId}) =>
       messagesCubit.requestToolBackground(toolCallId: toolCallId);
 
-  Future<void> cancelToolCall({required String toolCallId}) =>
+  Future<bool> cancelToolCall({required String toolCallId}) =>
       messagesCubit.cancelToolCall(toolCallId: toolCallId);
 
   Future<void> stop() async {

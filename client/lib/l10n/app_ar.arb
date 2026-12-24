@@ -1803,6 +1803,7 @@
   "backgroundTasksRunningInBackground": "{count} يعمل في الخلفية",
   "backgroundTasksWaitingForYou": "{count} ينتظرك",
   "backgroundTasksSectionCount": "{count}",
+  "backgroundTasksActionNotSent": "لم يُرسل الطلب. تحقّق من الاتصال بالوكيل وحاول مرة أخرى.",
   "backgroundTasksIndicatorSeparator": "، ",
   "rightPanelBackTooltip": "رجوع",
   "rightPanelResizeLabel": "تغيير حجم اللوحة",

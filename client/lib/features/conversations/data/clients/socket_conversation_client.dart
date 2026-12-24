@@ -21,6 +21,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -643,27 +644,10 @@ class SocketConversationClient
 
   @override
   Future<void> respondToSuspendedRequest(
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? decision,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) {
-    return _commands!.respondToSuspendedRequest(
-      request,
-      allow: allow,
-      scope: scope,
-      decision: decision,
-      comment: comment,
-      answer: answer,
-      secretValues: secretValues,
-      elicitationAction: elicitationAction,
-      elicitationContent: elicitationContent,
-    );
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) {
+    return _commands!.respondToSuspendedRequest(request, response);
   }
 
   void updateConfig(DeviceConfig config) {
