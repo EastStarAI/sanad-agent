@@ -5,9 +5,13 @@ library;
 
 import 'dart:async';
 
+import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
@@ -18,9 +22,18 @@ import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository
 import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:test/test.dart';
 
 import '../../support/isolated_sanad_test_home.dart';
+
+/// Records the second entry the delivery appends.
+class _RecordingAppender implements MachineEntryAppender {
+  final List<Message> rows = [];
+
+  @override
+  Future<void> appendMachineEntry(Message message) async => rows.add(message);
+}
 
 void main() {
   useIsolatedSanadTestHome();
@@ -491,6 +504,69 @@ void main() {
       records.findTask(task.taskId)!.status,
       BackgroundToolTaskStatus.error,
     );
+  });
+
+  test('a moved permission refusal keeps the immediate answer', () async {
+    final appender = _RecordingAppender();
+    final delivery = BackgroundResultDeliveryService(
+      repository: () => records,
+      serializeOperation: <T>(String session, Future<T> Function() action) =>
+          action(),
+      runnerFor: (_) => appender,
+      activeRunnerFor: (_) => null,
+      isSessionBusy: (_) => false,
+      isCompacting: (_) => false,
+      hasQueued: (_) => false,
+      drainQueue: (_) {},
+      startWake: (_, _) async {},
+      retryAfterCompaction: (_, _) {},
+    );
+    registry = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+      delivery: delivery,
+    );
+    const command = 'rm -rf build';
+    final task = registry.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(
+        id: 'call-refused',
+        name: 'shell_execute',
+        arguments: const {'command': command},
+      ),
+      runId: 'run-1',
+      generation: 1,
+    );
+    // The real error the permission manager throws, not a hand-made code.
+    final refusal = ToolPermissionDeniedException(
+      InteractiveRequestAnswer.forDecision(
+        toolName: 'shell_execute',
+        arguments: const {'command': command},
+        decision: const {'allowed': false},
+      ).text,
+    );
+    registry.move(task, future: Future<ToolExecutionResult>.error(refusal));
+    await task.settled.future;
+    await delivery.retry(sessionId);
+
+    expect(
+      appender.rows.single.content,
+      'Error executing tool: $refusal',
+      reason: 'the immediate refusal text, byte for byte',
+    );
+    expect(command.allMatches(appender.rows.single.content!), hasLength(1));
+
+    final failedTask = register(toolCallId: 'call-failed');
+    registry.move(
+      failedTask,
+      future: Future<ToolExecutionResult>.error(StateError('execution failed')),
+    );
+    await failedTask.settled.future;
+    await delivery.retry(sessionId);
+
+    expect(appender.rows, hasLength(2));
+    expect(appender.rows.last.content, contains('failed.'));
+    expect(appender.rows.last.content, contains('Error: execution_failed'));
   });
 
   test('cancelling a task runs its registered cleanup', () async {

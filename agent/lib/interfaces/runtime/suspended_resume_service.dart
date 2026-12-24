@@ -8,6 +8,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
@@ -186,11 +187,19 @@ class SuspendedResumeService {
     // A secret request resumes from the bridge-sanitized decision only: the
     // values were stored before this point and are never part of it.
     final isSecretRequest = checkpoint.toolName == SecretToolNames.request;
+    // A skip that also claims the allow bit is contradictory, and the allow
+    // bit is what authorizes execution on the restored path.
+    if (InteractiveRequestAnswer.hasContradictoryPermissionDecision(
+      decision,
+    )) {
+      return false;
+    }
     if (isSecretRequest) {
       if (!decision.containsKey(SecretAcquisition.outcomeKey)) return false;
     } else if (isAskUser) {
       final answer = decision['answer']?.toString().trim();
-      if (answer == null || answer.isEmpty) {
+      if ((answer == null || answer.isEmpty) &&
+          !InteractiveRequestAnswer.isSkipDecision(decision)) {
         return false;
       }
     } else {
@@ -324,24 +333,20 @@ class SuspendedResumeService {
       await onClaimed?.call();
       setupCompleted = true;
 
-      final denyComment = decision['comment']?.toString().trim();
-      final secretResult = isSecretRequest
-          ? SecretAcquisition.resultFor(decision)
-          : null;
-      final forcedOutput = secretResult != null
-          ? secretResult.text
-          : isAskUser
-          ? decision['answer']!.toString()
-          : (decision['allowed'] == true
-                ? null
-                : [
-                    'Error executing tool: Exception: User denied permission for tool ${checkpoint.toolName}.',
-                    if (denyComment != null && denyComment.isNotEmpty)
-                      'User comment: $denyComment',
-                  ].join('\n'));
-      final forcedIsError =
-          secretResult?.isError ??
-          (isAskUser ? false : (decision['allowed'] != true));
+      final answer = InteractiveRequestAnswer.forDecision(
+        toolName: checkpoint.toolName,
+        // An older checkpoint may keep the normalized request only in its
+        // permission payload; the recorded tool arguments win when both exist.
+        arguments: {
+          ...checkpoint.permissionPayload,
+          if (checkpoint.permissionPayload['tool_input'] case final Map input)
+            ...Map<String, dynamic>.from(input),
+          ...checkpoint.toolArguments,
+        },
+        decision: decision,
+      );
+      final forcedOutput = answer.reachesModel ? answer.resultText : null;
+      final forcedIsError = answer.reachesModel && answer.isError;
       final ownerRunId =
           resumeOwner?.runId ?? sessionMetadata['run_id']?.toString();
 

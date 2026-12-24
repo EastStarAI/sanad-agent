@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -226,16 +227,15 @@ class PermissionManager {
     final isAllowed = decision['allowed'] == true;
     final scope = decision['scope']?.toString() ?? 'once';
     if (!isAllowed) {
-      final denyComment = decision['comment']?.toString().trim();
-      if (denyComment != null && denyComment.isNotEmpty) {
-        throw ToolPermissionDeniedException(
-          'User denied permission for tool ${tool.name}.\nUser comment: $denyComment',
-        );
-      } else {
-        throw ToolPermissionDeniedException(
-          'User denied permission for tool ${tool.name}.',
-        );
-      }
+      throw ToolPermissionDeniedException(
+        InteractiveRequestAnswer.forDecision(
+          toolName: tool.name,
+          arguments: arguments,
+          decision: decision,
+          timedOut:
+              cancellationScope?.reason == RunCancellationReason.timeout,
+        ).text,
+      );
     }
 
     // The side-effect gate: before the allowed call can start, its checkpoint

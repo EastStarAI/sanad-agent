@@ -160,7 +160,7 @@ class RequestSecretTool extends SpecBackedTool {
     );
     // Only the bridge-sanitized shape counts; any other decision (for
     // example a terminal handler's plain allow) stored nothing.
-    final result = SecretAcquisition.resultFor(decision);
+    final result = SecretAcquisition.resultFor(decision, arguments: args);
     return ToolExecutionResult.text(
       result.text,
       isError: result.isError,

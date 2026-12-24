@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../capabilities/permissions/permission_manager.dart';
 import '../../capabilities/tools/background_call_arguments.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
@@ -743,7 +744,11 @@ class ToolBackgroundRegistry {
           ToolExecutionResult.text(
             'Error executing tool: $error',
             isError: true,
-            errorCode: ToolResultErrorCode.executionFailed,
+            // A refused call keeps its typed refusal: the delivered answer is
+            // then the immediate one, not a generic failure.
+            errorCode: error is ToolPermissionDeniedException
+                ? ToolResultErrorCode.permissionDenied
+                : ToolResultErrorCode.executionFailed,
           ),
         ),
       ),

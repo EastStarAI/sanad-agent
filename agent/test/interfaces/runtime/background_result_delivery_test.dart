@@ -2,6 +2,7 @@
 /// turn or by waking an idle session, and never into a compaction.
 library;
 
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
@@ -96,11 +97,15 @@ void main() {
 
   tearDown(() => state.dispose());
 
-  BackgroundToolTask task(String taskId) => BackgroundToolTask(
+  BackgroundToolTask task(
+    String taskId, {
+    String toolName = 'shell',
+    Map<String, dynamic> arguments = const {'command': 'echo hi'},
+  }) => BackgroundToolTask(
     taskId: taskId,
     sessionId: sessionId,
     toolCallId: 'call-$taskId',
-    toolName: 'shell',
+    toolName: toolName,
     runId: 'run-1',
     generation: 1,
     cancellationScope: RunCancellationScope(
@@ -110,19 +115,20 @@ void main() {
       generation: 1,
     ),
     startedAt: DateTime.utc(2026, 12, 23),
-    arguments: const {'command': 'echo hi'},
+    arguments: arguments,
   );
 
   void insertTask(
     String taskId, {
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.done,
+    String toolName = 'shell',
   }) {
     persisted.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
         taskId: taskId,
         sessionId: sessionId,
         toolCallId: 'call-$taskId',
-        toolName: 'shell',
+        toolName: toolName,
         runId: 'run-1',
         generation: 1,
         status: status,
@@ -359,6 +365,73 @@ void main() {
 
     expect(fresh.rows.single.content, contains('file edited'));
     expect(fresh.rows.single.content, isNot(contains('which file?')));
+  });
+
+  test('a card answer is delivered as it is, without a second command line',
+      () async {
+    insertTask('task-1', status: BackgroundToolTaskStatus.error);
+    const command = 'rm -rf build';
+    final answer = InteractiveRequestAnswer.forDecision(
+      toolName: 'shell_execute',
+      arguments: const {'command': command},
+      decision: const {'allowed': false},
+    ).resultText;
+    delivery.onTaskSettled(
+      task(
+        'task-1',
+        toolName: 'shell_execute',
+        arguments: const {'command': command},
+      ),
+      ToolExecutionResult.text(
+        answer,
+        isError: true,
+        errorCode: ToolResultErrorCode.permissionDenied,
+      ),
+      BackgroundToolTaskStatus.error,
+    );
+    await delivery.retry(sessionId);
+
+    final content = fresh.rows.single.content!;
+    expect(content, answer, reason: 'the live answer, byte for byte');
+    expect(
+      command.allMatches(content),
+      hasLength(1),
+      reason: 'the command appears once, inside the answer',
+    );
+  });
+
+  test('a timed-out question carries no possible-side-effects warning',
+      () async {
+    insertTask(
+      'task-q',
+      toolName: 'system_ask_user',
+      status: BackgroundToolTaskStatus.timedOut,
+    );
+    const arguments = {
+      'questions': [
+        {'question': 'Which file?'},
+      ],
+    };
+    final answer = InteractiveRequestAnswer.forDecision(
+      toolName: 'system_ask_user',
+      arguments: arguments,
+      decision: const {'cancelled': true},
+      timedOut: true,
+    ).text;
+    delivery.onTaskSettled(
+      task('task-q', toolName: 'system_ask_user', arguments: arguments),
+      ToolExecutionResult.text(
+        answer,
+        isError: true,
+        errorCode: ToolResultErrorCode.timedOut,
+      ),
+      BackgroundToolTaskStatus.timedOut,
+    );
+    await delivery.retry(sessionId);
+
+    final content = fresh.rows.single.content!;
+    expect(content, answer);
+    expect(content, isNot(contains('may have had effects')));
   });
 
   test('two finished tasks produce two entries and one wake', () async {
