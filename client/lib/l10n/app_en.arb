@@ -2624,6 +2624,7 @@
   "startVoiceSession": "Start voice session",
   "workspaceAvailable": "Available",
   "workspaceFolderMissingBadge": "Workspace folder is missing",
+  "suspendedAnswerFolderMissing": "The conversation's folder is missing. Reconnect it, then try again.",
   "workspaceSettings": "Workspace settings",
   "newConversation": "New conversation",
   "reconnectWorkspaceFirst": "Reconnect the workspace folder first",

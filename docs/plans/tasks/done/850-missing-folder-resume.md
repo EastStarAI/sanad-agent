@@ -2,62 +2,78 @@
 base_branch: plan/252-background-tools
 merge_into: plan/252-background-tools
 size: S
-weight: 2
-estimate_lines: 450
-estimate_time: 45m
-estimate_rationale: "One refusal guard and settlement helper in SuspendedResumeService plus red restart/integration tests and two documentation contracts; one runtime owner and existing message paths, low risk."
+weight: 5
+estimate_lines: 500
+estimate_time: 60m
+estimate_rationale: "Pre-claim folder check in SuspendedResumeService and PlatformRuntimeBridge, removal of the post-claim settlement helper, minimal Client correlated refusal display with en/ar copy, and focused Agent/Client tests."
 ---
 
-# 850 - A suspended answer with a missing folder settles idle (card 487)
+# 850 - A suspended answer with a missing folder is refused before claim (card 487)
 
 ## Goal
 
-After a permission, question, secret, or background request answers while its
-working folder (execution root or registered workspace) was deleted, the answer
-settles once with the existing missing-folder failure message, the conversation
-returns idle and stoppable/retryable, and no command or model request runs,
-including after another daemon restart.
+After a permission, question, secret, or background answer whose working folder
+(execution root or registered workspace) is missing, the Agent refuses before
+claiming the answer, returning the existing missing-folder text through the
+answer's existing refusal reply. Nothing is claimed, deleted, cancelled, or
+drained: the request stays waiting, Stop closes it by the normal path, queued
+messages stay queued, a foreign run's recovery notice stays, and once the
+folder returns the same answer succeeds. When the Client would otherwise lose
+the refusal, it keeps the card and shows the localized folder-missing message.
 
 ## Locked Decisions and Scope
 
-1. **Existing target and failure owners.** `ExecutionTargetResolver` performs
-   the root check and `LocalRuntimeOrchestrator.buildSessionMetadata` owns the
-   missing registered-workspace failure; no new message path is introduced.
-2. **One refusal point before run adoption.** Check the target after the durable
-   claim/answer authorization and runtime request construction, before adopting
-   a persisted run or building tools. Do not touch resumed permission
-   authorization or answer texts.
-3. **One terminal settlement.** Cancel the owned work item or delete the
-   background record, delete the checkpoint, emit one terminal assistant
-   `Error: <existing missing-folder text>` response with
-   `error_code: turn_failed`, and reconcile the suspended/busy projection so
-   Stop, Retry, and the next turn work and a second restart reclaims nothing.
-4. **Out of scope.** No runtime/environment/app copy start, no push, no
+1. **Shared pre-claim check.** `SuspendedResumeService` exposes the
+   conversation folder check and only the exact missing-folder results from
+   `ExecutionTargetResolver` and `LocalRuntimeOrchestrator.buildSessionMetadata`
+   refuse; every other error returns to today's resume path.
+2. **Refuse before consuming anything.** `PlatformRuntimeBridge` checks live
+   permission/question/secret waits and restored checkpoints before admission,
+   secret preparation, claim, or notice clearing. `_resumeFromDecision` checks
+   before the durable claim. A refusal returns the existing error reply and
+   leaves all waiting state untouched.
+3. **No post-claim settlement.** Remove `_settleRefusedResume` and helpers or
+   imports that only served it. The small folder-vanish gap after a successful
+   claim stays with the existing durable failed-turn path
+   (`FailedTurnCloser`/`FailedTurnCommitRepository`); add nothing beside it.
+4. **Minimal Client display.** Correlate the permission answer so its refusal
+   reply is observed, keep the pending card on failure, and show the refusal
+   message through en/ar localization.
+5. **Out of scope.** No runtime/environment/app copy start, no push, no
    tracker edits.
 
 ## Gates
 
 ### G0 - Red tests first
-- [x] Suspended permission/question/secret/background answers with a deleted execution root are refused once, cancel/delete their durable owners, remove the checkpoint, and stay no-ops on a second answer.
-- [x] Integration test covers deleted execution root and deleted registered workspace: idle orchestrator, Stop, next turn, no model call, one `turn_failed` response, and no replay after a second restore.
+- [x] Permission, question, and secret answers, foreground and background, refuse before claim with the exact missing-folder text and emit no model or terminal row.
+- [x] Folder restoration lets the same request answer succeed; Stop while missing closes the request by the normal path and leaves the conversation usable.
+- [x] A queued message stays queued; a foreign run's recovery notice stays; bridge refusal returns the typed folder-missing failure.
+- [x] Live pending permission/question/secret waits refuse without consuming the pending request; Client keeps the card and shows the localized refusal.
 
 ### G1 - Implementation
-- [x] `SuspendedResumeService` checks the target with `ExecutionTargetResolver` and the existing `LocalRuntimeOrchestrator.buildSessionMetadata` owner before adopting a run or building tools.
-- [x] Refusal settlement cancels the work item or deletes the background record, removes the checkpoint, clears the recovery notice, emits one terminal assistant failure, and invokes the terminal-committed reconciliation.
+- [x] `SuspendedResumeService` performs the shared pre-claim folder check and
+  removes the old post-claim settlement.
+- [x] `PlatformRuntimeBridge` applies the check before claiming/preparing on
+  live and restored paths, returning the existing refusal reply.
+- [x] Client transport correlates the answer, decodes error envelopes, keeps
+  the pending card, exposes a typed `SuspendedAnswerFailure`, and pending-card
+  UI shows the localized en/ar message.
 
 ### G2 - Documentation
-- [x] Owning contracts updated: `agent/lib/interfaces/runtime/AGENTS.md` and `docs/technical/agent_interface_runtime.md`.
+- [x] Owning contracts updated: `agent/lib/interfaces/runtime/AGENTS.md`, `client/lib/features/conversations/data/AGENTS.md`, `client/lib/features/conversations/presentation/AGENTS.md`, and `docs/technical/agent_interface_runtime.md`.
 - [x] `docs/llms.txt` updated with the archived task entry.
 
 ### G3 - Verification and delivery
-- [x] Focused tests pass with durations recorded; analyzer, `agent/test/guards`, and landing checks pass.
+- [x] Focused Agent and Client tests pass with durations recorded; analyzers, guards, and landing checks pass.
 - [x] Task plan archived in `docs/plans/tasks/done/`, local commit only, report written.
 
 ## Acceptance Criteria
-- [x] Given a suspended permission, question, secret, or background answer whose execution root or registered workspace folder is deleted, then exactly one terminal assistant response carries the existing missing-folder text with `error_code: turn_failed`.
-- [x] Given that refusal, then the work item is terminal/cancelled or the background record is deleted, active work is null, the checkpoint is deleted, no tool or model runs, and the orchestrator is idle.
-- [x] Given the idle conversation, then Stop is a no-op, the next turn executes, and a second resume or daemon restart replays nothing.
-- [x] Existing affected tests stay green, analyzers are clean, and guards/landing checks pass.
+- [x] Given a missing execution root or registered workspace, then every permission/question/secret answer, foreground or background, is refused through the existing error reply before claim with the existing missing-folder text.
+- [x] Given the refusal, then no checkpoint, work item, background task, queue entry, or recovery notice is claimed, deleted, cancelled, drained, or cleared, and no tool/model runs.
+- [x] Given the folder returns, then the same waiting answer succeeds.
+- [x] Given a refusal while missing, then Stop closes the request by the normal path and leaves the conversation usable, queued messages stay queued, and foreign notices stay.
+- [x] Given the Client receives the folder refusal, then the pending card stays and the localized en/ar message is shown.
+- [x] No `_settleRefusedResume` remains; the post-claim race is left to the named durable failed-turn path; affected tests, analyzers, guards, and landing checks pass.
 
 ## Definition of Done
 - [x] Red tests observed failing first; focused tests and analyzers pass.

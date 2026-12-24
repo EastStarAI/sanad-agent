@@ -89,7 +89,8 @@ class SanadSocketService implements ISocketService, ISocketGateway {
     String? Function()? notificationLocale,
     bool Function()? notificationCapable,
   }) : _hardwareId = hardwareId {
-    _connectionController = connectionController ??
+    _connectionController =
+        connectionController ??
         SocketConnectionController(
           url: url,
           hardwareId: hardwareId,
@@ -106,10 +107,10 @@ class SanadSocketService implements ISocketService, ISocketGateway {
           notificationCapable: notificationCapable,
         );
 
-    _mediaRelayClient = mediaRelayClient ??
-        HostedMediaRelayClient(connection: _connectionController);
+    _mediaRelayClient = mediaRelayClient ?? HostedMediaRelayClient(connection: _connectionController);
 
-    _commandTransport = commandTransport ??
+    _commandTransport =
+        commandTransport ??
         SocketCommandTransport(
           hardwareId: hardwareId,
           connection: _connectionController,
@@ -150,8 +151,7 @@ class SanadSocketService implements ISocketService, ISocketGateway {
   /// Called when the user changes them. A no-op while disconnected, because the
   /// stored choice is already the device's answer and the next registration
   /// carries it.
-  void publishNotificationPreferences() =>
-      _connectionController.publishNotificationPreferences();
+  void publishNotificationPreferences() => _connectionController.publishNotificationPreferences();
 
   void _wireConnectionHandlers() {
     _connectionController.onRelayEvent = (event, data) {
@@ -205,10 +205,12 @@ class SanadSocketService implements ISocketService, ISocketGateway {
     required String deviceId,
     required String command,
     Map<String, dynamic>? payload,
+    String? requestId,
   }) => _commandTransport.sendDeviceCommand(
     deviceId: deviceId,
     command: command,
     payload: payload,
+    requestId: requestId,
   );
 
   @override

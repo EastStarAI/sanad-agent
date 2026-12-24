@@ -18,6 +18,7 @@ import 'package:sanad_agent/interfaces/runtime/runtime_event_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
+import 'answer_folder_refusal.dart';
 import 'background_card_answer_coordinator.dart';
 import 'live_permission_admission.dart';
 import 'permission_notification_bridge.dart';
@@ -84,9 +85,11 @@ class PlatformRuntimeBridge {
   /// a closed socket is never pinned by its own last command closure.
   final Map<String, PlatformSessionChannel> _emitterChannels = {};
   final Map<String, PendingPermissionEntry> _pendingPermissionRequests = {};
-  final ResolvedPermissionStore _resolvedPermissions = ResolvedPermissionStore();
-  late final LivePermissionAdmission _waitAdmission =
-      LivePermissionAdmission(registry: _backgroundDispatcher.registry);
+  final ResolvedPermissionStore _resolvedPermissions =
+      ResolvedPermissionStore();
+  late final LivePermissionAdmission _waitAdmission = LivePermissionAdmission(
+    registry: _backgroundDispatcher.registry,
+  );
   final Map<String, Completer<Map<String, dynamic>>> _pendingToolCalls = {};
   final Map<String, OriginContext> _sessionOrigins = {};
   late final RuntimeEventChannel _events = RuntimeEventChannel(
@@ -562,6 +565,8 @@ class PlatformRuntimeBridge {
       payload,
     );
     if (failure != null) return failure;
+    final refusal = await folderMissingOutcome(pending.sessionId);
+    if (refusal != null) return refusal;
     // Prepare the value-free decision before the atomic claim so the claim
     // itself persists what a crash recovery needs; values stay in memory
     // until the vault write after the claim.
@@ -684,6 +689,8 @@ class PlatformRuntimeBridge {
         );
         return kindFailure;
       }
+      final refusal = await folderMissingOutcome(sessionId);
+      if (refusal != null) return refusal;
 
       final admission = await _waitAdmission.admitLive(
         pending,
@@ -693,8 +700,7 @@ class PlatformRuntimeBridge {
       if (admission != null) return admission;
       _waitAdmission.markAnswered(
         pending,
-        runsTool:
-            !pending.isUserQuestion && event.payload['allowed'] == true,
+        runsTool: !pending.isUserQuestion && event.payload['allowed'] == true,
       );
       // Validation passed: consume the pending request and complete it
       _pendingPermissionRequests.remove(requestId);
@@ -789,7 +795,6 @@ class PlatformRuntimeBridge {
           event.payload,
         );
         if (failure != null) return failure;
-        prepared = _prepareSecret(sessionId, requestId, event.payload);
       } else {
         final isAskUser = checkpoint.toolName == 'system_ask_user';
         final kindFailure = isAskUser
@@ -800,6 +805,11 @@ class PlatformRuntimeBridge {
         if (kindFailure != null) {
           return kindFailure;
         }
+      }
+      final refusal = await folderMissingOutcome(sessionId, resumeService);
+      if (refusal != null) return refusal;
+      if (checkpoint.toolName == SecretToolNames.request) {
+        prepared = _prepareSecret(sessionId, requestId, event.payload);
       }
     }
 

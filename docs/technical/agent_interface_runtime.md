@@ -363,14 +363,18 @@ an `idle` database snapshot from coexisting with admission that still queues
 new messages.
 
 A suspended answer whose execution root or registered workspace folder is gone
-is refused before adopting a run or building tools. `ExecutionTargetResolver`
-owns the root check and `LocalRuntimeOrchestrator.buildSessionMetadata` owns
-the missing registered-workspace message; the refusal emits one terminal
-assistant error (`error_code: turn_failed`) carrying that existing message,
-cancels the owned work item or deletes the background record, removes the
-checkpoint, runs no command or model request, and closes the suspended/busy
-projection so Stop, Retry, and the next turn work. The cleared claim makes a
-second resume or restart a no-op.
+is refused before the answer is claimed. `SuspendedResumeService` asks the
+existing target owners (`ExecutionTargetResolver` and
+`LocalRuntimeOrchestrator.buildSessionMetadata`) only for their exact
+missing-folder results; `PlatformRuntimeBridge` applies the same check to live
+permission/question/secret waits and restored checkpoints before preparing or
+claiming anything. The answer's existing refusal reply carries that message,
+and the request, checkpoint, work item, background record, queued messages, and
+any recovery notice stay untouched, so Stop still closes the request normally
+and the same answer succeeds once the folder returns. Other target errors keep
+the existing resume path. A folder that vanishes after the claim is left to
+the existing durable failed-turn path (`FailedTurnCloser` /
+`FailedTurnCommitRepository`).
 
 Startup reconciles runtime notices against active non-terminal work before
 hydration. A notice with no active work owner is deleted as orphan state, and a

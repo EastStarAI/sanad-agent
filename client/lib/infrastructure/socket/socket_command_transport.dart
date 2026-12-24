@@ -47,6 +47,7 @@ class SocketCommandTransport implements ISocketGateway {
     required String deviceId,
     required String command,
     Map<String, dynamic>? payload,
+    String? requestId,
   }) {
     if (!_connection.isConnected) {
       _logger.severe(
@@ -59,6 +60,7 @@ class SocketCommandTransport implements ISocketGateway {
       'device_id': deviceId,
       'hardware_id': _hardwareId,
       'command': command,
+      if (requestId != null && requestId.isNotEmpty) 'request_id': requestId,
       if (payload != null) 'payload': payload,
     };
 

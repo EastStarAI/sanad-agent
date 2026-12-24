@@ -1,21 +1,19 @@
 import '../../core/models/view_image_media_metadata.dart';
 import 'dart:async';
+import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
-import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
-import 'package:sanad_agent/capabilities/runtime/execution_target_resolver.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
-import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
@@ -126,8 +124,7 @@ class SuspendedResumeService {
     SuspendedDecisionClaimed? onClaimed,
     bool reclaimPersistedDecision = false,
   }) async {
-    if (reclaimPersistedDecision &&
-        !_activeBackgroundReclaims.add(requestId)) {
+    if (reclaimPersistedDecision && !_activeBackgroundReclaims.add(requestId)) {
       return false;
     }
     try {
@@ -191,6 +188,10 @@ class SuspendedResumeService {
       }
     }
 
+    if (await folderMissingMessageForSession(checkpoint.sessionId) != null) {
+      return false;
+    }
+
     final persistedState = _persistedState;
     SuspendedDecisionClaim? durableClaim;
     if (persistedState != null) {
@@ -249,18 +250,6 @@ class SuspendedResumeService {
             : null,
       ),
     );
-    try {
-      await _ensureResumeTargetAvailable(runtimeRequest);
-    } catch (error) {
-      await _settleRefusedResume(
-        checkpoint: checkpoint,
-        runtimeRequest: runtimeRequest,
-        durableClaim: durableClaim,
-        error: error,
-        emitResponse: emitResponse,
-      );
-      return true;
-    }
     final agentRunner = getIt<AgentRunner>(param1: checkpoint.sessionId);
     SessionRunOrchestrator? orchestrator;
     ActiveRun? activeRun;
@@ -380,7 +369,8 @@ class SuspendedResumeService {
         forcedOutput: forcedOutput,
         forcedIsError: forcedIsError,
         // A user denial never ran the tool: record the typed refusal.
-        forcedErrorCode: !isAskUser && !isSecretRequest && decision['allowed'] != true
+        forcedErrorCode:
+            !isAskUser && !isSecretRequest && decision['allowed'] != true
             ? ToolResultErrorCode.permissionDenied
             : null,
         onToolEvent:
@@ -413,7 +403,8 @@ class SuspendedResumeService {
                       'runtime_ms': ?runtimeMs,
                       if (!isStart) 'error_code': ?errorCode,
                       if (!isStart)
-                        'background': ?(background ??
+                        'background':
+                            ?(background ??
                             _terminalBackgroundBlock(
                               eventToolCallId:
                                   toolRunId ?? checkpoint.toolCallId,
@@ -601,63 +592,44 @@ class SuspendedResumeService {
     return {'state': status.storageName, 'task_id': taskId};
   }
 
-  /// Refuses a suspended resume before adopting a run or building tools when
-  /// the answered conversation's folder is gone. Both messages come from the
-  /// existing owners: the target resolver for an execution root and the
-  /// runtime orchestrator for a missing registered workspace.
-  Future<void> _ensureResumeTargetAvailable(AgentTurnRequest request) async {
-    final target = await ExecutionTargetResolver(
-      workspaceRuntimeService: _workspaceRuntimeService,
-      pathResolver: _runtimeContextBuilder.pathResolver,
-    ).resolve(request);
-    if (target == null) return;
-    await LocalRuntimeOrchestrator(
-      _workspaceRuntimeService,
-      _runtimeCatalog,
-      runtimeContextBuilder: _runtimeContextBuilder,
-    ).buildSessionMetadata(request);
+  /// The existing folder-missing message for a conversation whose answered
+  /// request must stay waiting, or null when the answer may proceed.
+  Future<String?> folderMissingMessageForSession(String sessionId) async {
+    try {
+      final sessionMetadata = _sessionManager.getSessionMetadata(sessionId);
+      if (sessionMetadata == null) return null;
+      return await _folderMissingMessageForRequest(
+        LocalRuntimeOrchestrator.idleRequestFor(sessionId, sessionMetadata),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
-  Future<void> _settleRefusedResume({
-    required SuspendedCheckpoint checkpoint,
-    required AgentTurnRequest runtimeRequest,
-    required SuspendedDecisionClaim? durableClaim,
-    required Object error,
-    required SuspendedResponseEmitter emitResponse,
-  }) async {
-    final persisted = _persistedState;
-    final workItemId = durableClaim?.workItem?.workItemId;
-    if (persisted != null && workItemId != null) {
-      persisted.transitionOwnedWorkItem(
-        sessionId: checkpoint.sessionId,
-        workItemId: workItemId,
-        toState: SessionWorkState.cancelled,
-      );
+  /// Refuses only the known missing-folder results from the existing target
+  /// owners. Every other error leaves today's resume path unchanged.
+  Future<String?> _folderMissingMessageForRequest(
+    AgentTurnRequest request,
+  ) async {
+    try {
+      await LocalRuntimeOrchestrator(
+        _workspaceRuntimeService,
+        _runtimeCatalog,
+        runtimeContextBuilder: _runtimeContextBuilder,
+      ).buildSessionMetadata(request);
+      return null;
+    } on FileSystemException catch (error) {
+      return error.message == 'Execution root directory does not exist.'
+          ? error.message
+          : null;
+    } on StateError catch (error) {
+      return error.message ==
+              'Workspace folder is unavailable. Reconnect it before continuing.'
+          ? error.message
+          : null;
+    } catch (_) {
+      return null;
     }
-    final backgroundTaskId = durableClaim?.backgroundTaskId;
-    if (persisted != null && backgroundTaskId != null) {
-      persisted.backgroundTasks.deleteTask(backgroundTaskId);
-    }
-    await _checkpointStore.deleteByRequestId(checkpoint.requestId);
-    _clearStaleRecoveryNotice(checkpoint.sessionId);
-    final redactedError = const SecretsRedactor().redact(error.toString());
-    await emitResponse(
-      GatewayResponse(
-        sessionId: checkpoint.sessionId,
-        message: Message(
-          role: MessageRole.assistant,
-          content: 'Error: $redactedError',
-          metadata: const {
-            'error_code': SessionTurnExecutor.turnFailedErrorCode,
-          },
-        ),
-        isComplete: true,
-        runId: durableClaim?.runId,
-        requestId:
-            runtimeRequest.requestId ?? durableClaim?.workItem?.requestId,
-      ),
-    );
-    _onTerminalCommitted?.call(checkpoint.sessionId);
   }
 
   void _clearStaleRecoveryNotice(String sessionId) {
