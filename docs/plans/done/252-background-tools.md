@@ -1,11 +1,12 @@
 ---
 title: "Plan 252: Background Tools"
-description: "One background state for any long tool: a call that starts in or moves to the background gets an immediate first entry in history ('running in background, id X'), the model keeps working in the same turn, and the real result arrives later as a second entry that either joins the running turn at its next safe point or wakes an idle session, folding the queued user message into the same request. Adds agent-chosen time-to-background and timeout, user Send-to-background and per-tool cancel controls, interactive cards pinned inside the conversation with real deadlines, a session-scoped task record for honest restart, and the foundation of a right panel with a Background tasks tab."
-status: "pending"
-current_gate: "Ready for 252ab"
+description: "One background state for any long tool: a call that starts in or moves to the background gets an immediate first entry in history ('running in background, id X'), the model keeps working in the same turn, and the real result arrives later as a second entry that either joins the running turn at its next safe point or wakes an idle session. Adds agent-chosen time-to-background and tool timeouts, user Send-to-background and per-tool cancel controls, non-blocking interactive cards without answer deadlines, a session-scoped task record for restart, and a Background tasks tab."
+status: "completed"
+current_gate: "Delivered"
 priority: "normal"
 depends_on: "Plan 619 (context compaction as a first-class operation). It reaches main before this plan starts; this plan reuses its per-session decision chain, its cancellation-owner pattern and its wire-compatibility rule. No other plan."
 related_to: "docs/technical/communication_protocols.md; docs/technical/background_terminal_task_runtime.md (historical contract, superseded by this plan); docs/plans/54-durable-background-terminal-tasks-and-session-wakeups.md (history, not the design)"
+issue: "https://github.com/EastStarAI/sanad-agent/issues/252"
 ---
 
 # Plan 252: Background Tools
@@ -143,14 +144,14 @@ line ceiling and rationale; its final gate archives its own file.
 
 | Task | Scope | Depends on |
 |---|---|---|
-| [252ab](tasks/736-record-registry-detach-first-entry.md) | Record, registry, detach, first entry, fixed 30s move | none |
-| [252gj](tasks/737-additive-contract-and-controls.md) | Additive wire block, capability, two requests, Client controls | 252ab |
-| [252e](tasks/738-timers-deadline-and-per-call-approvals.md) | Three background keys, companion tool, per-call approvals | 252ab |
-| [252cd](tasks/739-second-entry-delivery.md) | Second entry: running turn, idle wake, queue rule, exactly once | 252ab |
-| [252i](tasks/740-client-two-appearances.md) | Timeline two appearances, machine row not a user bubble | 252gj, 252cd |
-| [252f](tasks/done/741-restart-reconciliation.md) | Restart reconciliation per tool kind | 252cd |
-| [252k](tasks/742-right-panel-foundation.md) | Right panel foundation, Background tasks tab, bottom sheet | 252i |
-| [252l](tasks/743-live-acceptance.md) | Live acceptance matrix and full suites | all |
+| [252ab](../tasks/done/736-record-registry-detach-first-entry.md) | Record, registry, detach, first entry, fixed 30s move | none |
+| [252gj](../tasks/done/737-additive-contract-and-controls.md) | Additive wire block, capability, two requests, Client controls | 252ab |
+| [252e](../tasks/done/738-timers-deadline-and-per-call-approvals.md) | Three background keys, companion tool, per-call approvals | 252ab |
+| [252cd](../tasks/done/739-second-entry-delivery.md) | Second entry: running turn, idle wake, queue rule, exactly once | 252ab |
+| [252i](../tasks/done/740-client-two-appearances.md) | Timeline two appearances, machine row not a user bubble | 252gj, 252cd |
+| [252f](../tasks/done/741-restart-reconciliation.md) | Restart reconciliation per tool kind | 252cd |
+| [252k](../tasks/done/742-right-panel-foundation.md) | Right panel foundation, Background tasks tab, bottom sheet | 252i |
+| [252l](../tasks/743-live-acceptance.md) | Live acceptance matrix and full suites | all |
 
 **Start order.** 252ab first. After it, 252cd and 252e can run together, and
 252gj can run beside 252cd (252gj and 252e both touch the runtime bridge, so
@@ -181,32 +182,70 @@ real Client mapper; no generated golden or checked-in fixture is added.
 
 ## 9. Acceptance criteria (global)
 
-- [ ] A tool that moves to the background returns a first entry naming its task
+- [x] A tool that moves to the background returns a first entry naming its task
       id, and the model continues in the same turn.
-- [ ] The finished result appears as a second entry exactly once, during a turn
+      Proof: `agent/test/engine/runtime/background_tool_detach_test.dart`
+      "a call moved at T1 survives Stop and dies on its own cancel" (first entry
+      contains the task id; the batch returns so the model goes on);
+      `live-839-background-retest` E1.
+- [x] The finished result appears as a second entry exactly once, during a turn
       or by waking an idle session.
+      Proof: `agent/test/interfaces/runtime/background_result_delivery_test.dart`
+      "a delivered task is never delivered again" and "after a restart";
+      `agent/test/interfaces/runtime/background_second_entry_turn_test.dart`
+      "an idle wake runs a real provider turn for the finished result" and
+      "a result settling during the final answer continues the turn";
+      `live-839-background-retest` E1, E7.
 - [ ] A queued user message and a finished result reach the model in one
-      request, result first.
-- [ ] A pending question/permission/secret card never hides the composer and
-      can no longer wait forever.
-- [ ] Stop leaves background tasks running; the tool-row x and the panel's stop
+      request, result first. Open; the live acceptance row is in
+      `docs/plans/tasks/743-live-acceptance.md` (capture one provider request
+      with the queued result first).
+- [x] A pending question/permission/secret card never hides the composer; it
+      waits until answered, closed or stopped, never on a deadline.
+      Proof:
+      `client/test/widget/conversations/pending_interactive_cards_test.dart`
+      "keeps composer visible and usable with $kind card";
+      `agent/test/engine/runtime/background_tool_detach_test.dart` "a task
+      waiting for the user releases its hold"; `live-276-background-phone` C2;
+      `live-839-background-retest` E4.
+- [x] Stop leaves background tasks running; the tool-row x and the panel's stop
       icon cancel exactly one task each.
-- [ ] A restart terminates a background command from its fingerprint and
+      Proof: `agent/test/engine/runtime/background_tool_detach_test.dart`
+      "a call moved at T1 survives Stop and dies on its own cancel";
+      `agent/test/engine/runtime/tool_background_registry_test.dart` "the
+      tool-row x cancels exactly the named call" and "list Cancel is scoped to
+      the named session"; `live-276-r4-background-desktop` D5;
+      `live-839-background-retest` E7.
+- [x] A restart terminates a background command from its fingerprint and
       delivers one interrupted entry; it never adopts a process.
-- [ ] The tool appears where it started or moved and where it ended or was
+      Proof: `agent/test/interfaces/runtime/background_task_restart_reconciler_test.dart`
+      "a running record with a fingerprint is terminated and gets one
+      interrupted entry"; `live-276-r4-background-desktop` D3, D4.
+- [x] The tool appears where it started or moved and where it ended or was
       answered, for the user and for the model, and the first appearance is
       never rewritten.
-- [ ] Old Client/new Agent and new Client/old Agent both stay usable.
+      Proof: `client/test/widget/terminal_tool_tile_test.dart` "machine
+      background result renders as a system row, never a user bubble, and
+      leaves the first row unchanged"; `client/test/unit/models/canonical_event_test.dart`
+      "the second entry settles the moved row in place and folds once";
+      `agent/test/interfaces/runtime/background_result_delivery_test.dart` "the
+      committed second entry is published live with its history identity";
+      `live-276-r4-background-desktop` D1; `live-839-background-retest` E4.
+- [x] Old Client/new Agent and new Client/old Agent both stay usable.
+      Proof: `client/test/joint/background_tool_wire_test.dart` "an old Client
+      shows the first entry and answers its cards against the new Agent", "a
+      new Client hides background controls for an Agent that does not advertise
+      them", and "an old Client parser resolves the same fields with the
+      block"; `agent/test/interfaces/platforms/sanad_gateway/background_contract_test.dart`
+      "an old Agent without the capability stays readable";
+      `client/test/unit/services/device_capabilities_test.dart` "background
+      tools capability parses its tool list strictly".
 
-## 10. Owner decisions remaining
+## 10. Owner decisions
 
-Only one product choice is still open; its options and recommendation are in
-the study report.
-
-1. **Should a question or permission card keep the assistant waiting, or
-   should it keep working by default?** A) Keep working by default, the card
-   waits for you (recommended). B) Wait by default, the assistant may choose to
-   continue. C) Always wait.
+The owner closed the last choice (cards 252, 281, 485): tools run in the
+foreground unless the model asks for the background or 30 s pass; delegated
+runs and sub-agents get no background.
 
 Closed by the card or the owner: the two appearances (card), the agent chooses
 the durations (card), the defaults (technical), Stop scope (card 267), the
@@ -215,7 +254,15 @@ its bottom sheet (card 267).
 
 ## 11. Status
 
-Planning only. 252ab is the first task; 252h is separate on main.
+Delivered. Every product task in section 6 is complete; 252l's live acceptance
+file stays open in `docs/plans/tasks/`. The live reports are
+`live-276-r4-background-desktop`, `live-839-background-retest`, and
+`live-276-background-phone`. Criterion 3 (a queued user message and a finished
+result in one request, result first) stays open and is carried by the live
+acceptance rows in `docs/plans/tasks/743-live-acceptance.md`: no test or live
+report captures that provider request yet. The known second permission ask after
+restart is not fixed here; the resumed-ask repair is tracked separately on
+card 532. 252h stays separate on main.
 
 ## Appendix: texts the model reads
 
