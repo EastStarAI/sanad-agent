@@ -4,6 +4,13 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
+import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_capability_assembler.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_control_cache_resolver.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
+import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_repository.dart';
 
@@ -13,10 +20,15 @@ class ResolvedModelProvider {
   final String providerName;
   final String modelName;
 
+  /// Thinking level the turn carries. Null keeps the route's provider default,
+  /// which is what an untouched app conversation sends.
+  final String? thinkingMode;
+
   const ResolvedModelProvider({
     required this.providerId,
     required this.providerName,
     required this.modelName,
+    this.thinkingMode,
   });
 
   @override
@@ -76,7 +88,14 @@ class ModelProviderResolver {
         db = AgentStateDatabase.atPath(stateHome);
         repo = ProviderInstanceRepository(db);
       } else {
-        // Fallback gracefully for mock test environments or ephemeral runs without state.db
+        if (!allowFallback) {
+          return const ModelProviderResolutionResult.failure(
+            errorMessage: 'No AI providers configured.',
+            hintMessage:
+                'Run "sanad setup" to add and configure an AI provider.',
+          );
+        }
+        // Injected test paths keep the default/default pass-through.
         final effModel = requestedModel?.trim().isNotEmpty == true
             ? requestedModel!.trim()
             : (activeSessionModel?.trim().isNotEmpty == true
@@ -123,10 +142,14 @@ class ModelProviderResolver {
         );
       }
 
-      // 1. Resolve Target Provider
+      // 1. Resolve the target provider on its own: an explicit flag, then a
+      // pinned session's provider, then the route a new conversation uses.
       ProviderInstance? targetProvider;
-      if (requestedProvider != null && requestedProvider.trim().isNotEmpty) {
-        final query = requestedProvider.trim().toLowerCase();
+      String? ownerModel;
+      String? ownerThinkingMode;
+      final requestedProviderName = requestedProvider?.trim() ?? '';
+      if (requestedProviderName.isNotEmpty) {
+        final query = requestedProviderName.toLowerCase();
         for (final inst in instances) {
           if (inst.displayName.toLowerCase() == query ||
               inst.templateId.toLowerCase() == query ||
@@ -135,19 +158,7 @@ class ModelProviderResolver {
             break;
           }
         }
-        if (targetProvider == null) {
-          if (allowFallback) {
-            final effName = requestedProvider.trim();
-            return ModelProviderResolutionResult.success(
-              ResolvedModelProvider(
-                providerId: effName,
-                providerName: effName,
-                modelName: requestedModel?.trim().isNotEmpty == true
-                    ? requestedModel!.trim()
-                    : 'default',
-              ),
-            );
-          }
+        if (targetProvider == null && !allowFallback) {
           final availableNames = instances
               .map((i) => '"${i.displayName}"')
               .join(', ');
@@ -157,7 +168,6 @@ class ModelProviderResolver {
           );
         }
       } else {
-        // Fallback to active session provider or system default
         if (activeSessionProviderId != null) {
           for (final inst in instances) {
             if (inst.id == activeSessionProviderId) {
@@ -166,33 +176,95 @@ class ModelProviderResolver {
             }
           }
         }
-        targetProvider ??= instances.firstWhere(
-          (i) => i.isDefault,
-          orElse: () => instances.first,
+        if (targetProvider == null) {
+          // The same route a new app conversation starts on, including the
+          // thinking level that route resolves to. A Home with a default
+          // instance but no selected model still names the provider, so a lone
+          // --model can resolve against it.
+          final owner = ProviderReadinessService.newConversationRoute(
+            repo,
+            thinking: _thinkingSelectionFor(repo),
+          );
+          if (owner != null) {
+            targetProvider = owner.provider;
+            ownerModel = owner.model;
+            ownerThinkingMode = owner.thinkingMode;
+          } else {
+            targetProvider = ProviderReadinessService.defaultInstance(repo);
+          }
+        }
+      }
+
+      if (targetProvider == null) {
+        if (!allowFallback) {
+          return const ModelProviderResolutionResult.failure(
+            errorMessage: 'No default provider instance is set.',
+            hintMessage:
+                'Create a provider instance and mark one as default, or pass '
+                '--provider/--model.',
+          );
+        }
+        final fallbackProvider =
+            activeSessionProviderId?.trim().isNotEmpty == true
+            ? activeSessionProviderId!.trim()
+            : (requestedProviderName.isNotEmpty
+                  ? requestedProviderName
+                  : 'default');
+        final fallbackModel = requestedModel?.trim().isNotEmpty == true
+            ? requestedModel!.trim()
+            : (activeSessionModel?.trim().isNotEmpty == true
+                  ? activeSessionModel!.trim()
+                  : 'default');
+        return ModelProviderResolutionResult.success(
+          ResolvedModelProvider(
+            providerId: fallbackProvider,
+            providerName: fallbackProvider,
+            modelName: fallbackModel,
+          ),
         );
       }
 
-      // 2. Resolve Target Model
-      final trimmedModel = requestedModel?.trim();
-      if (trimmedModel == null || trimmedModel.isEmpty) {
+      // 2. Resolve the target model on its own: an explicit flag, then the
+      // pinned session's model, then the provider's selected model.
+      final trimmedModel = requestedModel?.trim() ?? '';
+      if (trimmedModel.isEmpty) {
+        final sessionModel = activeSessionModel?.trim();
         final effectiveModel =
-            (activeSessionModel != null &&
-                activeSessionModel.trim().isNotEmpty &&
-                _isModelAvailable(
-                  targetProvider,
-                  activeSessionModel.trim(),
-                  repo,
-                ))
-            ? activeSessionModel.trim()
-            : (targetProvider.defaultModel ??
-                  _getFirstAvailableModel(targetProvider, repo) ??
-                  'default');
+            (sessionModel != null &&
+                sessionModel.isNotEmpty &&
+                _isModelAvailable(targetProvider, sessionModel, repo))
+            ? sessionModel
+            : (ownerModel ??
+                  ProviderReadinessService.selectedModelOf(targetProvider));
+
+        if (effectiveModel == null) {
+          if (!allowFallback) {
+            return ModelProviderResolutionResult.failure(
+              errorMessage:
+                  'No model is selected for provider "${targetProvider.displayName}".',
+              hintMessage:
+                  'Select a model in Sanad, run "sanad setup", or pass --model.',
+            );
+          }
+          return ModelProviderResolutionResult.success(
+            ResolvedModelProvider(
+              providerId: targetProvider.id,
+              providerName: targetProvider.displayName,
+              modelName: 'default',
+            ),
+          );
+        }
 
         return ModelProviderResolutionResult.success(
           ResolvedModelProvider(
             providerId: targetProvider.id,
             providerName: targetProvider.displayName,
             modelName: effectiveModel,
+            // The route's thinking belongs to the route's model; a pinned
+            // session model keeps the daemon's stored mode.
+            thinkingMode: effectiveModel == ownerModel
+                ? ownerThinkingMode
+                : null,
           ),
         );
       }
@@ -340,6 +412,24 @@ class ModelProviderResolver {
     return resolution;
   }
 
+  /// The thinking answer for a route, resolved by the same rules the app
+  /// uses: cached capability metadata first, then the provider's policy.
+  ThinkingSelectionResolver _thinkingSelectionFor(
+    ProviderInstanceRepository repo,
+  ) {
+    final registry = buildProviderThinkingRegistry();
+    return ThinkingSelectionResolver(
+      instances: repo,
+      cacheResolver: ThinkingControlCacheResolver(repo),
+      assembler: ThinkingCapabilityAssembler(
+        registry,
+        Config(),
+        ModelsDevService().modelEntrySync,
+      ),
+      registry: registry,
+    );
+  }
+
   /// Checks if [modelName] is available in [instance], either as default or in model cache.
   bool _isModelAvailable(
     ProviderInstance instance,
@@ -370,31 +460,5 @@ class ModelProviderResolver {
     }
 
     return false;
-  }
-
-  String? _getFirstAvailableModel(
-    ProviderInstance instance,
-    ProviderInstanceRepository repo,
-  ) {
-    if (instance.defaultModel != null && instance.defaultModel!.isNotEmpty) {
-      return instance.defaultModel;
-    }
-
-    final cache =
-        repo.readModelCache(instance.id, 'models') ??
-        repo.readModelCache(instance.id, 'all') ??
-        repo.readModelCache(instance.id, 'default');
-
-    if (cache != null && cache['models'] is List) {
-      final list = cache['models'] as List;
-      if (list.isNotEmpty) {
-        final first = list.first;
-        if (first is Map) {
-          return (first['value'] ?? first['id'] ?? first['name'])?.toString();
-        }
-        return first.toString();
-      }
-    }
-    return null;
   }
 }

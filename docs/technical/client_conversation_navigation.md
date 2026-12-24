@@ -372,7 +372,12 @@ The selection listener may not move the route: every selection change that
 follows an explicit navigation (sidebar tap, Back/Forward, deep link) already
 has a route owner. The only transition it may act on is a New Conversation that
 has just materialized into the session created by its first send, whose consumed
-New Conversation entry is replaced in place rather than pushed.
+New Conversation entry is replaced in place rather than pushed. That promotion
+belongs to the typed draft destination the send started from, carried by the
+submission; it is never re-read from the current history, so a route reload with
+no send (for example `/new?workspace=...`) promotes nothing. The submission
+always creates the session and dispatches the message, but selects and shows the
+created session only while that carried draft is still the current destination.
 
 Navigation history describes one authenticated identity. Sign-out or a different
 account clears it, so the next identity never inherits destinations that are not

@@ -10,6 +10,10 @@ import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dar
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_store.dart';
 import 'package:sanad_agent/core/provider_runtime/secure_file_secret_store.dart';
+import 'package:sanad_agent/core/provider_thinking/provider_thinking_di.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_capability_assembler.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_control_cache_resolver.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:test/test.dart';
 
@@ -244,4 +248,51 @@ void main() {
       expect(result.hasProvider, isFalse);
     },
   );
+
+  test('the app-facing route keeps the database answer when .env differs', () {
+    repo.createInstance(
+      ProviderInstance(
+        id: 'inst-route',
+        templateId: 'opencode-go',
+        displayName: 'OpenCode Go',
+        protocol: ProviderProtocol.openaiCompatible,
+        authMethod: ProviderAuthMethod.apiKey,
+        defaultModel: 'deepseek-v4.1-flash',
+        status: InstanceStatus.ready,
+        isDefault: true,
+        configRevision: 1,
+        credentialRevision: 1,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    );
+    File(
+      '${tempDir.path}/.env',
+    ).writeAsStringSync('ACTIVE_PROVIDER=openai-codex\nLLM_MODEL=env-model\n');
+
+    final registry = buildProviderThinkingRegistry();
+    final thinking = ThinkingSelectionResolver(
+      instances: repo,
+      cacheResolver: ThinkingControlCacheResolver(repo),
+      assembler: ThinkingCapabilityAssembler(registry),
+      registry: registry,
+    );
+
+    final readiness = service.setupStatus();
+    final route = ProviderReadinessService.newConversationRoute(
+      repo,
+      thinking: thinking,
+    );
+
+    // What the app reads for a sound Home is unchanged.
+    expect(readiness.hasProvider, isTrue);
+    expect(readiness.runtimeReady, isTrue);
+    expect(readiness.activeProvider, 'inst-route');
+    expect(readiness.activeModel, 'deepseek-v4.1-flash');
+    // The CLI consumes the same decision, including the thinking level.
+    expect(route, isNotNull);
+    expect(route!.provider.id, readiness.activeProvider);
+    expect(route.model, readiness.activeModel);
+    expect(route.thinkingMode, 'high');
+  });
 }
