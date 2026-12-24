@@ -81,6 +81,13 @@ message.
    from its stored fingerprint and reported interrupted.
 10. **Additive protocol only.** Old Client/new Agent and new Client/old Agent
     stay compatible; `protocolVersion` stays `v1`.
+11. **Delegated runs stay foreground** (task 805, owner decision 485). A turn
+    started by `sanad run` (`run_command: true`) or a `delegate_task`
+    sub-runner never moves calls to the background by argument, timer, or move
+    request, and omits `background`, `background_after_ms`, and
+    `background_task` from its tool schemas while keeping `timeout_ms`. The
+    marker is per-turn only, survives queueing and restarts, and leaves later
+    owner turns in the same conversation with the full feature.
 
 ## 4. Shared background rule
 

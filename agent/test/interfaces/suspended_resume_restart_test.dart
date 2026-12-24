@@ -34,6 +34,7 @@ import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/runtime/background_card_answer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
@@ -185,6 +186,13 @@ void main() {
               'owner_generation': 2,
               'currently_executing_tools': [toolCallId],
             },
+            payload: const {
+              'eventMetadata': {
+                'payload': {
+                  'session_metadata': {runCommandTurnMetadataKey: true},
+                },
+              },
+            },
             createdAt: now,
             updatedAt: now,
           ),
@@ -274,6 +282,9 @@ void main() {
           repo.findWorkItem('work-restart-ready')?.state,
           SessionWorkState.completed,
         );
+        // The answered card of a delegated turn keeps its per-turn marker:
+        // rebuilding tools for the resumed turn disables background moves.
+        expect(mockAgentRunner.registry.backgroundToolsAllowed, isFalse);
 
         // 3. Persisted decision must be reclaimed exactly once
         when(

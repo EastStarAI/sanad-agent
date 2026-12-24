@@ -15,6 +15,7 @@ import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/capabilities/tools/system/screenshot_tool.dart';
@@ -139,9 +140,12 @@ class LocalRuntimeCatalog {
     // decision so a name that reaches the executor anyway is rejected there.
     final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
     registry.applyToolGroupPolicy(toolGroupPolicy);
-    bool allowed(BaseTool tool) => toolGroupPolicy.allowsSpec(
-      registry.specFor(tool),
+    registry.applyBackgroundToolsAllowed(
+      turnAllowsBackgroundTools(request.metadata),
     );
+    bool allowed(BaseTool tool) =>
+        !registry.isToolBlocked(tool.schema.name) &&
+        toolGroupPolicy.allowsSpec(registry.specFor(tool));
     final pendingAttachmentPaths =
         getIt.isRegistered<AttachmentStore>() &&
             pendingAttachmentIds.isNotEmpty &&

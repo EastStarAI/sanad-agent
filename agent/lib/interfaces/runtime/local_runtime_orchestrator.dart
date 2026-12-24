@@ -278,15 +278,19 @@ class LocalRuntimeOrchestrator {
   /// persisted workspace, route and permission metadata, with no new message.
   static AgentTurnRequest idleRequestFor(
     String sessionId,
-    Map<String, dynamic> sessionMetadata,
-  ) => AgentTurnRequest(
+    Map<String, dynamic> sessionMetadata, {
+    bool runCommandTurn = false,
+  }) => AgentTurnRequest(
     sessionId: sessionId,
     message: '',
     workspaceId: sessionMetadata['workspace_id']?.toString(),
     model: sessionMetadata['model']?.toString(),
     thinkingMode: sessionMetadata['thinking_mode']?.toString(),
     requestId: sessionMetadata['request_id']?.toString(),
-    metadata: Map<String, dynamic>.from(sessionMetadata),
+    metadata: {
+      ...sessionMetadata,
+      if (runCommandTurn) runCommandTurnMetadataKey: true,
+    },
   );
 
   /// Prepares [agentRunner] for an idle request of [sessionId], such as manual

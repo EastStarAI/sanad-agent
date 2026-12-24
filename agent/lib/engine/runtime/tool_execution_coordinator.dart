@@ -777,6 +777,7 @@ class ToolExecutionCoordinator {
     ) = BackgroundCallArguments.split(
       toolCall,
       execution: registry.getSpec(toolCall.name)?.execution ?? const {},
+      backgroundAllowed: registry.backgroundToolsAllowed,
     );
     final argumentsString = _eventInputFor(effectiveToolCall);
     final startedAt = startedAtOverride ?? DateTime.now().toUtc();
@@ -842,6 +843,7 @@ class ToolExecutionCoordinator {
             runScope: cancellationScope,
             options: backgroundOptions,
             adoptClaimedTask: adoptClaimedBackgroundTask,
+            allowMove: registry.backgroundToolsAllowed,
             run: (scope, onProgress) => resolution.tool.executeResult(
               resolution.arguments,
               context: _toolContextFor(
