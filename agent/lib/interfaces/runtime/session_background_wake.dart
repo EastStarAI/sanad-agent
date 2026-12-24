@@ -12,9 +12,15 @@ extension SessionBackgroundWake on SessionRunOrchestrator {
   /// shares with Stop, Send now and pending-steer commands.
   SessionStopCoordinator get stopCoordinator => _stopCoordinator;
 
-  /// The live runner of a running turn, or null when the session is idle.
+  /// The live runner of a running turn, or the runner of a parked run.
+  ///
+  /// A parked session (blocked or waiting to resume) is not idle: its
+  /// suspended runner is reused by the resumed turn, whose history save would
+  /// otherwise overwrite a row appended behind it. The entry waits for that
+  /// runner's existing safe point instead.
   AgentRunner? activeRunnerFor(String sessionId) =>
-      _turnExecutor.getActiveRun(sessionId)?.agentRunner;
+      _turnExecutor.getActiveRun(sessionId)?.agentRunner ??
+      _suspendedEvents[sessionId]?.agentRunner;
 
   bool hasQueuedEvents(String sessionId) =>
       _queueCoordinator.hasQueuedEvents(sessionId);

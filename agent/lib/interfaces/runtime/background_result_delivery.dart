@@ -44,6 +44,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
 
   final Map<String, List<_PendingResult>> _pending = {};
   final Set<String> _scheduled = {};
+  final Set<String> _followUp = {};
   final Map<String, Future<void>> _inFlight = {};
 
   BackgroundResultDeliveryService({
@@ -88,7 +89,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     _pending
         .putIfAbsent(task.sessionId, () => [])
         .add(_PendingResult(task, result, status));
-    _schedule(task.sessionId);
+    _schedule(task.sessionId, followUp: true);
   }
 
   /// Whether a settled task still waits for its row or for the turn's safe
@@ -123,8 +124,14 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     await _inFlight[sessionId];
   }
 
-  void _schedule(String sessionId) {
-    if (!_scheduled.add(sessionId)) return;
+  void _schedule(String sessionId, {bool followUp = false}) {
+    if (!_scheduled.add(sessionId)) {
+      // Only a new settlement arriving while this round runs earns one more
+      // round after its wake; an unchanged deferred entry never does.
+      if (followUp) _followUp.add(sessionId);
+      return;
+    }
+    _followUp.remove(sessionId);
     final future = _runQueue(sessionId);
     _inFlight[sessionId] = future;
     unawaited(future);
@@ -135,25 +142,33 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   ///
   /// Coalescing the wake matters: two tasks finishing together must produce
   /// two entries and one wake, not two turns racing for the same session.
+  /// A new settlement during that wake arms one follow-up round, so it is
+  /// never swallowed by the round's guard.
   Future<void> _runQueue(String sessionId) async {
-    String? wakeId;
     try {
       while (true) {
-        final wake = await _serialize(
-          sessionId,
-          () => _deliverInChain(sessionId),
-        );
-        wakeId ??= wake?.wakeId;
-        // A round without a delivery made no progress: whatever stayed
-        // pending was deferred for compaction or postponed by an error, and
-        // its own retry trigger runs it again. Looping here would spin.
-        if (wake == null) break;
-        if (_pending[sessionId]?.isEmpty ?? true) break;
+        String? wakeId;
+        while (true) {
+          final wake = await _serialize(
+            sessionId,
+            () => _deliverInChain(sessionId),
+          );
+          wakeId ??= wake?.wakeId;
+          // A round without a delivery made no progress: whatever stayed
+          // pending was deferred for compaction or postponed by an error, and
+          // its own retry trigger runs it again. Looping here would spin.
+          if (wake == null) break;
+          if (_pending[sessionId]?.isEmpty ?? true) break;
+        }
+        if (wakeId != null) await _wake(sessionId, wakeId);
+        if (!_followUp.remove(sessionId)) break;
       }
-      if (wakeId != null) await _wake(sessionId, wakeId);
     } finally {
       _scheduled.remove(sessionId);
       _inFlight.remove(sessionId);
+      if (_followUp.remove(sessionId) && hasPendingDelivery(sessionId)) {
+        _schedule(sessionId);
+      }
     }
   }
 

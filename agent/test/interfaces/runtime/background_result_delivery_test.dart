@@ -42,6 +42,7 @@ void main() {
   late Map<String, void Function()> compactionRetries;
   late List<CanonicalEvent> published;
   late BackgroundResultDeliveryService delivery;
+  late int serializationRuns;
   void Function()? onWake;
 
   setUp(() {
@@ -55,6 +56,7 @@ void main() {
     compacting = false;
     busy = false;
     queued = false;
+    serializationRuns = 0;
     drains = [];
     wakes = [];
     compactionRetries = {};
@@ -62,7 +64,10 @@ void main() {
     onWake = null;
     delivery = BackgroundResultDeliveryService(
       repository: () => persisted.backgroundTasks,
-      serializeOperation: _direct,
+      serializeOperation: <T>(String session, Future<T> Function() action) {
+        serializationRuns++;
+        return action();
+      },
       runnerFor: (_) => fresh,
       activeRunnerFor: (_) => null,
       isSessionBusy: (_) => busy,
@@ -130,6 +135,69 @@ void main() {
     expect(fresh.rows, hasLength(1));
     expect(wakes, ['background-wake:task-1']);
     expect(drains, isEmpty);
+  });
+
+  test(
+    'a settlement during the retry wake runs one follow-up without another retry',
+    () async {
+      insertTask('task-1');
+      insertTask('task-2');
+      compacting = true;
+      delivery.onTaskSettled(
+        task('task-1'),
+        ToolExecutionResult.text('one'),
+        BackgroundToolTaskStatus.done,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(delivery.hasPendingDelivery(sessionId), isTrue);
+      compacting = false;
+      serializationRuns = 0;
+      onWake = () {
+        onWake = null;
+        // A second task settles while the retry's own wake is running and
+        // the round still holds the session's scheduled guard.
+        delivery.onTaskSettled(
+          task('task-2'),
+          ToolExecutionResult.text('two'),
+          BackgroundToolTaskStatus.done,
+        );
+      };
+
+      await delivery.retry(sessionId);
+
+      expect(
+        fresh.rows.map((row) => row.metadata?['message_id']),
+        ['background:task-1', 'background:task-2'],
+      );
+      expect(
+        published.map((event) => event.payload['message_id']),
+        ['background:task-1', 'background:task-2'],
+      );
+      expect(delivery.hasPendingDelivery(sessionId), isFalse);
+      expect(wakes, hasLength(2));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(serializationRuns, 2);
+      expect(wakes, hasLength(2));
+    },
+  );
+
+  test('unchanged deferred entries do not arm a follow-up round', () async {
+    insertTask('task-1');
+    compacting = true;
+    delivery.onTaskSettled(
+      task('task-1'),
+      ToolExecutionResult.text('done'),
+      BackgroundToolTaskStatus.done,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    final before = serializationRuns;
+
+    await delivery.retry(sessionId);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(serializationRuns, before + 1);
+    expect(fresh.rows, isEmpty);
+    expect(wakes, isEmpty);
   });
 
   test('a queued message is drained instead of starting a second wake',

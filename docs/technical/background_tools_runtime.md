@@ -35,11 +35,19 @@ contract as it is now, with the restart rules in one place.
   (`SessionTurnExecutor` releases the run before the orchestrator's
   `onTurnComplete`/`onTurnClosed`) retries the kept delivery once after the
   runner leaves ownership, so the entry is appended idle and wakes the session
-  once for every end (answer, failure, parked), while Stop and Send now keep
-  their existing post-release retry. The retry waits for an in-flight round
-  and runs one fresh round for anything it left, so a settlement racing the
-  close still produces one entry and one wake; a second flush delivers
-  nothing. When both immediate
+  once when nothing parked owns it. A parked blocked or waiting run is not
+  idle: its suspended runner is the runner the resumed turn reuses, so the
+  entry queues on that runner instead and flushes at its existing pre-request
+  safe point before the resumed request; the runner's checkpoint save can
+  therefore never erase a row after the task was marked delivered. The close
+  hook stays non-awaiting, and Stop and Send now keep their existing
+  post-release retry. The retry waits for an in-flight round and runs one fresh
+  round for anything it left; a new settlement arriving while that round or
+  its wake runs arms exactly one follow-up round, while unchanged deferred
+  entries never arm one, so no result settles stranded and deferred work never
+  loops. A settlement racing the close still yields one entry per result, one
+  live event per entry, and a wake only for an idle round; a second flush
+  delivers nothing. When both immediate
   terminal-record writes fail, the registry keeps the settled call with the
   pending record and hands it to this owner as soon as a later registry write
   persists it; the daemon-exit flush only persists, so startup reconciliation
