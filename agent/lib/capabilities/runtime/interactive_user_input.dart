@@ -119,14 +119,13 @@ class InteractiveUserInput {
       );
     }
     var answered = false;
-    var timedOut = false;
     try {
       final decision = await _bridge.requestToolPermission(
         sessionId: toolContext.sessionId,
         payload: payload,
       );
       if (decision['cancelled'] == true) {
-        timedOut = scope?.reason == RunCancellationReason.timeout;
+        final timedOut = scope?.reason == RunCancellationReason.timeout;
         throw InteractiveInputCancelled(
           InteractiveRequestAnswer.forDecision(
             toolName: toolName,
@@ -142,24 +141,7 @@ class InteractiveUserInput {
     } finally {
       cancellationHandle?.release();
       if (!answered) {
-        if (timedOut) {
-          // A deadline is a typed outcome, not a bare cancel: keep it on the
-          // checkpoint so a restart replays the same text, and let the result
-          // transaction retire the checkpoint when the result is delivered.
-          await checkpointStore.claimDecision(
-            requestId: requestId,
-            status: 'awaiting_permission',
-            resolvedDecision: {
-              'cancelled': true,
-              'outcome': InteractiveRequestAnswer.timedOutOutcome,
-              if (toolName == InteractiveRequestAnswer.secretRequestToolName)
-                InteractiveRequestAnswer.secretOutcomeKey:
-                    InteractiveRequestAnswer.timedOutOutcome,
-            },
-          );
-        } else {
-          await checkpointStore.deleteUnresolvedByRequestId(requestId);
-        }
+        await checkpointStore.deleteUnresolvedByRequestId(requestId);
       }
     }
   }

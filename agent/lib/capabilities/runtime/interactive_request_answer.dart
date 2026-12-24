@@ -80,9 +80,6 @@ final class InteractiveRequestAnswer {
   static const String legacyQuestionDismissAllAnswer =
       'user skipped this questions';
 
-  /// The outcome name a decision uses for an elapsed deadline.
-  static const String timedOutOutcome = 'timed_out';
-
   /// Longest request text (command, question, field list) copied into an
   /// answer. The request is data, not prose: it is bounded before it is quoted.
   static const int maxRequestTextLength = 400;
@@ -101,14 +98,13 @@ final class InteractiveRequestAnswer {
   static bool decisionTimedOut(Map<String, dynamic> decision) {
     final outcome = decision['outcome']?.toString();
     return decision['timed_out'] == true ||
-        outcome == timedOutOutcome ||
+        outcome == 'timed_out' ||
         outcome == 'timeout';
   }
 
-  /// Whether a decision says what happened without free answer text: a skip
-  /// or a typed timeout.
-  static bool isTypedMarker(Map<String, dynamic> decision) =>
-      _isSkip(decision) || decisionTimedOut(decision);
+  /// Whether a decision says what happened without free answer text: a skip.
+  static bool isSkipDecision(Map<String, dynamic> decision) =>
+      _isSkip(decision);
 
   /// Whether a decision asks to skip while also claiming the allow bit.
   ///
@@ -329,28 +325,18 @@ final class InteractiveRequestAnswer {
           isError: true,
         );
       case 'skipped':
-      case timedOutOutcome:
-        final timedOut = status == timedOutOutcome;
         return InteractiveRequestAnswer(
           kind: InteractiveRequestKind.secret,
-          outcome: timedOut
-              ? InteractiveRequestOutcome.timedOut
-              : InteractiveRequestOutcome.skipped,
+          outcome: InteractiveRequestOutcome.skipped,
           text: jsonEncode({
-            'status': timedOut ? timedOutOutcome : 'skipped',
-            if (fields.isNotEmpty) 'fields': fields,
+            'status': 'skipped',
+            if (fields.isNotEmpty) 'fields': _boundedAll(fields),
             'message': fields.isEmpty
-                ? (timedOut
-                      ? 'The user did not provide the secret before the '
-                            'time limit.'
-                      : 'The user did not provide the secret.')
-                : (timedOut
-                      ? 'The user did not provide ${_bounded(fields.join(', '))} '
-                            'before the time limit.'
-                      : 'The user did not provide: '
-                            '${_bounded(fields.join(', '))}.'),
+                ? 'The user did not provide the secret.'
+                : 'The user did not provide: '
+                      '${_bounded(fields.join(', '))}.',
           }),
-          isError: timedOut,
+          isError: false,
         );
     }
     // No sanitized outcome: an old bridge answer keeps today's skip text,
@@ -360,7 +346,7 @@ final class InteractiveRequestAnswer {
       outcome: InteractiveRequestOutcome.skipped,
       text: jsonEncode({
         'status': 'skipped',
-        if (fields.isNotEmpty) 'fields': fields,
+        if (fields.isNotEmpty) 'fields': _boundedAll(fields),
         'message': fields.isEmpty
             ? 'The user did not provide the secret.'
             : 'The user did not provide: ${_bounded(fields.join(', '))}.',
@@ -428,11 +414,13 @@ final class InteractiveRequestAnswer {
     return [
       for (var index = 0; index < pairs.length; index++)
         (
-          question: pairs[index].question.isNotEmpty
-              ? pairs[index].question
-              : index < questions.length
-              ? questions[index]
-              : '',
+          question: _bounded(
+            pairs[index].question.isNotEmpty
+                ? pairs[index].question
+                : index < questions.length
+                ? questions[index]
+                : '',
+          ),
           answer: pairs[index].answer,
         ),
     ];
@@ -451,7 +439,26 @@ final class InteractiveRequestAnswer {
   /// newlines are escaped, so request content cannot leave the quotation.
   static String _quoted(String value) => jsonEncode(_bounded(value));
 
-  static String _bounded(String value) => value.length <= maxRequestTextLength
-      ? value
-      : '${value.substring(0, maxRequestTextLength)}...';
+  static List<String> _boundedAll(Iterable<String> values) => [
+    for (final value in values) _bounded(value),
+  ];
+
+  static String _bounded(String value) => boundedRequestText(value);
+
+  /// [value] cut to [limit] code units without splitting a character: an
+  /// astral rune (a surrogate pair) is kept whole or dropped whole, so the
+  /// result is always valid UTF-16.
+  static String boundedRequestText(
+    String value, {
+    int limit = maxRequestTextLength,
+  }) {
+    if (value.length <= limit) return value;
+    var end = 0;
+    for (final rune in value.runes) {
+      final width = rune > 0xFFFF ? 2 : 1;
+      if (end + width > limit) break;
+      end += width;
+    }
+    return '${value.substring(0, end)}...';
+  }
 }

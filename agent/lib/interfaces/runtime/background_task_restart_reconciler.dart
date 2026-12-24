@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:logging/logging.dart';
-import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/capabilities/tools/system/process_tree_controller.dart';
 import 'package:sanad_agent/capabilities/tools/tool_execution_outcome.dart';
 import 'package:sanad_agent/core/models/message.dart';
@@ -389,21 +388,6 @@ class BackgroundTaskRestartReconciler {
   /// entry states only what the durable record and the cleanup prove.
   ToolExecutionResult _recoveredResult(_SettledRecord settled) {
     final record = settled.record;
-    // A card that ended on its deadline has a typed answer: word it through
-    // the same owner as the live path instead of the generic restart text.
-    if (record.status == BackgroundToolTaskStatus.timedOut &&
-        InteractiveRequestAnswer.kindOf(record.toolName) !=
-            InteractiveRequestKind.permission) {
-      final answer = InteractiveRequestAnswer.forDecision(
-        toolName: record.toolName,
-        arguments: _argumentsFor(record),
-        decision: const {
-          'cancelled': true,
-          'outcome': InteractiveRequestAnswer.timedOutOutcome,
-        },
-      );
-      return ToolExecutionResult.text(answer.text, isError: answer.isError);
-    }
     if (record.status != BackgroundToolTaskStatus.interrupted) {
       return ToolExecutionResult.text(
         'The daemon restarted before this result was delivered.',

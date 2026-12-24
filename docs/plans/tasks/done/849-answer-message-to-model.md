@@ -166,7 +166,7 @@ change: 178 lines over 6 `lib/` files.
 | # | Finding | Fix | Red test |
 |---|---|---|---|
 | 1 | A skip marker with `allowed: true` could authorize | `InteractiveRequestAnswer.hasContradictoryPermissionDecision`; `PermissionDecisionValidator` refuses with `CONTRADICTORY_DECISION`; `SuspendedResumeService` refuses before claiming | owner table row; `a contradictory persisted decision never resumes` |
-| 2 | A waiting deadline was dropped instead of typed | `InteractiveUserInput` claims the checkpoint as `decision_ready` with `{"cancelled": true, "outcome": "timed_out"}` (plus the secret outcome); resume accepts typed markers; `BackgroundTaskRestartReconciler` words a timed-out record through the owner | `keeps a deadline as a typed answer`; `a timed-out card is delivered with its typed timeout`; `a typed timeout replays through the owner` |
+| 2 | A waiting deadline was dropped instead of typed | withdrawn from this branch: the deadline stays a cancellation (checkpoint deleted), as on `plan/252-background-tools`; the stored typed timeout is card 534 | - |
 | 3 | Request text was unbounded and closable by the command itself | the owner bounds it at `maxRequestTextLength` (400) and JSON-quotes it | owner rows for a long command and a quote/newline command |
 | 4 | Background delivery repeated the raw command | canonical body as-is, status/task id beside it, raw command only when the body does not name it | `a card answer is delivered as it is, without a second command line` |
 | 5 | A typed skip without answer text was refused | validator and resume accept `{skipped: true}` without text | owner, validator and restart rows |
@@ -177,6 +177,23 @@ Re-verified: `fvm dart analyze` clean; the four affected suites 88 passed
 `check_done_gates.rb main` exit 0; full `test` 6864 passed, 22 skipped, 5 failed
 (601s) - the same four plan-252 snapshot/payload failures (repaired in another
 branch) plus the known `run_command_test` timing flake, which passed alone (5s).
+
+## Review round 3 (weight 8)
+
+The owner decided (card 530) to repair the wording half only, so the stored
+timeout moved to card 534 and this branch keeps only the answer wording. One
+test per item, each verified red against the pre-round code.
+
+| # | Finding | Fix | Red test |
+|---|---|---|---|
+| 1 | The stored typed timeout was replayed after a restart | removed: the deadline deletes the checkpoint again, ingress and resume accept only a skip marker, and the reconciler no longer reconstructs a timed-out card; `plan/252-background-tools` behavior is restored and commit `cee7fc825` stays in history for card 534 | `a stored timeout decision does not resume` |
+| 2 | Unbounded question labels and a UTF-16 cut through a surrogate pair | `boundedRequestText` cuts on a whole character; every echo is bounded: command, question phrase, answered question labels and secret field lists | `every request echo is cut on a whole character` (an astral character and a backslash at the cut) |
+| 3 | The background entry reworded the answer | a card answer (the card's own tool, or a permission refusal by its typed error code) is delivered exactly as the live text, with no status, task id, error code, second command or side-effects warning; metadata carries the routing | `the background entry is byte-identical to the live and restored answers`; `a timed-out question carries no possible-side-effects warning` |
+
+`plan/252-background-tools` was merged in first (it repairs the four snapshot
+failures). Re-verified after the merge: `fvm dart analyze` clean; the four
+affected suites 89 passed (4.4s); full `test` 6869 passed, 22 skipped, 1 failed
+(the known `run_command_test` timing flake, green alone).
 
 ## Timing
 

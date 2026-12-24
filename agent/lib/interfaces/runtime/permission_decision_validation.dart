@@ -112,7 +112,7 @@ class PermissionDecisionValidator {
     Map<String, dynamic> payload,
   ) {
     if (!payload.containsKey('answer') &&
-        InteractiveRequestAnswer.isTypedMarker(payload)) {
+        InteractiveRequestAnswer.isSkipDecision(payload)) {
       return null;
     }
     if (!payload.containsKey('answer')) {

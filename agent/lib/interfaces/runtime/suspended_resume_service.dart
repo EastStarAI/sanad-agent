@@ -182,14 +182,11 @@ class SuspendedResumeService {
       return false;
     }
     if (isSecretRequest) {
-      if (!decision.containsKey(SecretAcquisition.outcomeKey) &&
-          !InteractiveRequestAnswer.decisionTimedOut(decision)) {
-        return false;
-      }
+      if (!decision.containsKey(SecretAcquisition.outcomeKey)) return false;
     } else if (isAskUser) {
       final answer = decision['answer']?.toString().trim();
       if ((answer == null || answer.isEmpty) &&
-          !InteractiveRequestAnswer.isTypedMarker(decision)) {
+          !InteractiveRequestAnswer.isSkipDecision(decision)) {
         return false;
       }
     } else {

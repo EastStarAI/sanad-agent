@@ -121,13 +121,14 @@ void main() {
   void insertTask(
     String taskId, {
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.done,
+    String toolName = 'shell',
   }) {
     persisted.backgroundTasks.insertTask(
       BackgroundToolTaskRecord(
         taskId: taskId,
         sessionId: sessionId,
         toolCallId: 'call-$taskId',
-        toolName: 'shell',
+        toolName: toolName,
         runId: 'run-1',
         generation: 1,
         status: status,
@@ -374,26 +375,63 @@ void main() {
       toolName: 'shell_execute',
       arguments: const {'command': command},
       decision: const {'allowed': false},
-    ).text;
+    ).resultText;
     delivery.onTaskSettled(
       task(
         'task-1',
         toolName: 'shell_execute',
         arguments: const {'command': command},
       ),
-      ToolExecutionResult.text(answer, isError: true),
+      ToolExecutionResult.text(
+        answer,
+        isError: true,
+        errorCode: ToolResultErrorCode.permissionDenied,
+      ),
       BackgroundToolTaskStatus.error,
     );
     await delivery.retry(sessionId);
 
     final content = fresh.rows.single.content!;
-    expect(content, contains(answer));
-    expect(content, contains('Background task task-1 failed.'));
+    expect(content, answer, reason: 'the live answer, byte for byte');
     expect(
       command.allMatches(content),
       hasLength(1),
       reason: 'the command appears once, inside the answer',
     );
+  });
+
+  test('a timed-out question carries no possible-side-effects warning',
+      () async {
+    insertTask(
+      'task-q',
+      toolName: 'system_ask_user',
+      status: BackgroundToolTaskStatus.timedOut,
+    );
+    const arguments = {
+      'questions': [
+        {'question': 'Which file?'},
+      ],
+    };
+    final answer = InteractiveRequestAnswer.forDecision(
+      toolName: 'system_ask_user',
+      arguments: arguments,
+      decision: const {'cancelled': true},
+      timedOut: true,
+    ).text;
+    delivery.onTaskSettled(
+      task('task-q', toolName: 'system_ask_user', arguments: arguments),
+      ToolExecutionResult.text(
+        answer,
+        isError: true,
+        errorCode: ToolResultErrorCode.timedOut,
+      ),
+      BackgroundToolTaskStatus.timedOut,
+    );
+    await delivery.retry(sessionId);
+
+    final content = fresh.rows.single.content!;
+    expect(content, answer);
+    expect(content, isNot(contains('may have had effects')));
   });
 
   test('two finished tasks produce two entries and one wake', () async {
