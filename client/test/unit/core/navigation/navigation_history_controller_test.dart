@@ -329,6 +329,47 @@ void main() {
     });
   });
 
+  group('requested destination', () {
+    final shown = ConversationDestination.session(deviceId: 'd1', sessionId: 's1');
+    final tapped = ConversationDestination.session(deviceId: 'd1', sessionId: 's2');
+
+    test('a request for the already-presented destination is settled at once', () {
+      controller.navigateTo(shown);
+
+      controller.requestDestination(shown);
+
+      expect(controller.requestedDestination, isNull);
+    });
+
+    test('a request for another destination survives until a route is presented', () {
+      controller.navigateTo(shown);
+
+      controller.requestDestination(tapped);
+      expect(controller.requestedDestination, tapped);
+
+      controller.settleRequestedDestination(tapped);
+      expect(controller.requestedDestination, isNull);
+    });
+
+    test('manual navigation supersedes a pending request', () {
+      controller.navigateTo(shown);
+      controller.requestDestination(tapped);
+
+      controller.navigateTo(ConversationDestination.newConversation(deviceId: 'd1'));
+
+      expect(controller.requestedDestination, isNull);
+    });
+
+    test('clear forgets a pending request with the rest of the history', () {
+      controller.navigateTo(shown);
+      controller.requestDestination(tapped);
+
+      controller.clear();
+
+      expect(controller.requestedDestination, isNull);
+    });
+  });
+
   group('stream changes', () {
     test('emits snapshot on navigateTo', () async {
       final changes = <NavigationHistorySnapshot>[];

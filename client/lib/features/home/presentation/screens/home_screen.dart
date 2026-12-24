@@ -169,6 +169,9 @@ class _HomeScreenState extends State<HomeScreen> {
         navTrace('home.applyRoute', 'route=${destTrace(dest)} device=automatic');
         return;
       }
+      // A presented route is the user's latest intent: it fulfills or
+      // supersedes any destination a notification asked for.
+      historyCtrl.settleRequestedDestination(dest);
       unawaited(context.read<DeviceCubit>().setActiveAgent(dest.deviceId));
     });
   }
@@ -389,7 +392,13 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       if (!mounted) return;
       // A hosted device surface owns the content slot and the URL; conversation
       // routing must not redirect away from it.
-      if (widget.deviceContent != null) return;
+      if (widget.deviceContent != null) {
+        // Opening one is a manual route, so a notification request that no
+        // route presented yet is no longer the user's intent. The startup
+        // redirect never presents a hosted surface, so it stays protected.
+        getIt<ConversationHistoryController>().dropRequestedDestination();
+        return;
+      }
       // A destination opened meanwhile owns the surface; write nothing.
       if (!ConversationRouteOwnership.owns(context, dest)) {
         navTrace('home.applySession', 'route=${destTrace(dest)} branch=superseded');
@@ -397,6 +406,16 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       }
 
       if (dest == null) {
+        final history = getIt<ConversationHistoryController>();
+        final requested = history.requestedDestination;
+        if (requested != null) {
+          // The user opened this destination while an automatic start route was
+          // landing. Present it again instead of restoring the last conversation:
+          // the requested destination is the one that must be shown.
+          navTrace('home.applySession', 'route=null requested=${destTrace(requested)} branch=requested');
+          context.go(requested.routePath);
+          return;
+        }
         final deviceState = context.read<DeviceCubit>().state;
         final activeDevice = deviceState is DeviceActive ? deviceState.activeAgent : null;
         if (activeDevice == null) {
@@ -404,7 +423,6 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
           return;
         }
         final restored = context.read<SessionCubit>().resolveDeviceDestination(activeDevice.id);
-        final history = getIt<ConversationHistoryController>();
         // The history records only the destination Home actually presents.
         final moved = mounted && _goAutomatically(restored);
         final branch = moved ? history.reconcile(restored) : null;
