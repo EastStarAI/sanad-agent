@@ -89,7 +89,8 @@ class _FailingCheckpointCoordinator extends ContinuationCheckpointCoordinator {
       additionalToolOutputs: additionalToolOutputs,
       additionalDeferredToolResults: additionalDeferredToolResults,
       removeDeferredToolCallIds: removeDeferredToolCallIds,
-      removeRestartTerminalizedToolCallIds: removeRestartTerminalizedToolCallIds,
+      removeRestartTerminalizedToolCallIds:
+          removeRestartTerminalizedToolCallIds,
       removeCompletedToolCallIds: removeCompletedToolCallIds,
       toolReplaySafety: toolReplaySafety,
       checkpointKind: checkpointKind,
@@ -126,7 +127,8 @@ class _RecordingCallbacks extends ToolExecutionCallbacks {
   RouteImageSupport currentImageSupport() => RouteImageSupport.unknown;
 
   @override
-  bool isToolMessagePresent(String toolCallId) => results.containsKey(toolCallId);
+  bool isToolMessagePresent(String toolCallId) =>
+      results.containsKey(toolCallId);
 
   @override
   void saveHistory() {
@@ -206,8 +208,16 @@ void main() {
 
       final batch = coordinator.executeToolCalls(
         [
-          ToolCall(id: 'call-fast', name: 'fast_read_tool', arguments: const {}),
-          ToolCall(id: 'call-slow', name: 'slow_read_tool', arguments: const {}),
+          ToolCall(
+            id: 'call-fast',
+            name: 'fast_read_tool',
+            arguments: const {},
+          ),
+          ToolCall(
+            id: 'call-slow',
+            name: 'slow_read_tool',
+            arguments: const {},
+          ),
         ],
         parallel: true,
         callbacks: callbacks,
@@ -249,7 +259,8 @@ void main() {
       expect(midResults.containsKey('call-slow'), isFalse);
       expect(midMeta['currently_executing_tools'], ['call-slow']);
       expect(
-        (checkpointAtCompletion['call-fast']!['completed_tool_results'] as Map)['call-fast'],
+        (checkpointAtCompletion['call-fast']!['completed_tool_results']
+            as Map)['call-fast'],
         'fast-ok',
         reason: 'completion is published only after its own checkpoint write',
       );
@@ -306,9 +317,7 @@ void main() {
       String? eventErrorCode;
 
       await coordinator.executeToolCalls(
-        [
-          ToolCall(id: 'call-boom', name: 'crashing_tool', arguments: const {}),
-        ],
+        [ToolCall(id: 'call-boom', name: 'crashing_tool', arguments: const {})],
         parallel: true,
         callbacks: callbacks,
         ctx: (currentTurnStartIndex: 0, currentModelStepId: 'model-step-2'),
@@ -373,7 +382,11 @@ void main() {
       await expectLater(
         coordinator.executeToolCalls(
           [
-            ToolCall(id: 'call-ok', name: 'fast_read_tool', arguments: const {}),
+            ToolCall(
+              id: 'call-ok',
+              name: 'fast_read_tool',
+              arguments: const {},
+            ),
           ],
           parallel: true,
           callbacks: callbacks,
@@ -457,7 +470,11 @@ void main() {
       final batch = coordinator.executeToolCalls(
         [
           ToolCall(id: 'call-bad', name: 'bad_write_tool', arguments: const {}),
-          ToolCall(id: 'call-good', name: 'good_read_tool', arguments: const {}),
+          ToolCall(
+            id: 'call-good',
+            name: 'good_read_tool',
+            arguments: const {},
+          ),
         ],
         parallel: true,
         callbacks: callbacks,
@@ -492,11 +509,9 @@ void main() {
       final results = meta['completed_tool_results'] as Map;
       expect(results.containsKey('call-bad'), isFalse);
       expect(results['call-good'], 'good-ok');
-      expect(
-        meta['currently_executing_tools'],
-        ['call-bad'],
-        reason: 'the sibling whose write failed must stay marked executing',
-      );
+      expect(meta['currently_executing_tools'], [
+        'call-bad',
+      ], reason: 'the sibling whose write failed must stay marked executing');
       expect(completions, ['call-good']);
       expect(callbacks.results, isEmpty);
     },
@@ -532,7 +547,11 @@ void main() {
       final completions = <String>[];
       final batch = coordinator.executeToolCalls(
         [
-          ToolCall(id: 'call-stop', name: 'slow_read_tool', arguments: const {}),
+          ToolCall(
+            id: 'call-stop',
+            name: 'slow_read_tool',
+            arguments: const {},
+          ),
         ],
         parallel: true,
         callbacks: callbacks,
@@ -571,6 +590,99 @@ void main() {
       expect(completions, isEmpty);
       expect(callbacks.results, isEmpty);
       expect(callbacks.historySaveCount, 0);
+    },
+  );
+
+  test(
+    'a malformed call publishes one terminal error event and the same durable row',
+    () async {
+      persisted.executionState.enqueueWorkItem(
+        workItemId: workItemId,
+        sessionId: sessionId,
+        state: SessionWorkState.running,
+        continuationMetadata: const {},
+      );
+
+      final registry = ToolsRegistry()
+        ..registerTool(
+          _TestResultTool(
+            'fast_read_tool',
+            () async => ToolExecutionResult.text('fast-ok'),
+          ),
+        );
+      final coordinator = buildCoordinator(registry);
+      final callbacks = _RecordingCallbacks();
+      final events =
+          <
+            ({
+              String id,
+              bool isStart,
+              bool isError,
+              String? output,
+              String? errorCode,
+            })
+          >[];
+
+      await coordinator.executeToolCalls(
+        [
+          ToolCall(
+            id: 'call-bad',
+            name: 'fast_read_tool',
+            arguments: const {},
+            argumentParseError:
+                'Malformed arguments for tool fast_read_tool: bad.',
+          ),
+          ToolCall(
+            id: 'call-good',
+            name: 'fast_read_tool',
+            arguments: const {},
+          ),
+        ],
+        parallel: true,
+        callbacks: callbacks,
+        ctx: (currentTurnStartIndex: 0, currentModelStepId: 'model-step-bad'),
+        onToolEvent:
+            ({
+              required String toolName,
+              String? input,
+              String? output,
+              ViewImageMediaMetadata? media,
+              required bool isError,
+              required bool isStart,
+              String? toolRunId,
+              DateTime? startedAt,
+              DateTime? terminalAt,
+              int? runtimeMs,
+              String? errorCode,
+            }) async {
+              events.add((
+                id: toolRunId!,
+                isStart: isStart,
+                isError: isError,
+                output: output,
+                errorCode: errorCode,
+              ));
+            },
+      );
+
+      final badEvents = events
+          .where((event) => event.id == 'call-bad')
+          .toList();
+      expect(badEvents, hasLength(1), reason: 'published exactly once');
+      expect(badEvents.single.isStart, isFalse, reason: 'the call never ran');
+      expect(badEvents.single.isError, isTrue);
+      expect(badEvents.single.errorCode, 'invalid_input');
+      expect(badEvents.single.output, contains('Invalid tool arguments:'));
+      expect(
+        callbacks.results['call-bad'],
+        badEvents.single.output,
+        reason: 'the live event and the reloaded row carry the same text',
+      );
+      expect(
+        (activeMetadata()['completed_tool_results'] as Map)['call-bad'],
+        badEvents.single.output,
+      );
+      expect(callbacks.results['call-good'], 'fast-ok');
     },
   );
 }

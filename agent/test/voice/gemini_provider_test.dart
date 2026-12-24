@@ -286,4 +286,58 @@ void main() {
       expect(responses.first['response']['output'], 'Dummy search output text');
     },
   );
+
+  test(
+    'answers a malformed function call with an error and still runs its sibling',
+    () async {
+      final bad = DummyTool('bad_tool', 'bad-output');
+      final good = DummyTool('good_tool', 'good-output');
+      toolsRegistry
+        ..registerTool(bad)
+        ..registerTool(good);
+
+      await provider.connect({'session_id': 'session-malformed'});
+      ws.sent.clear();
+
+      ws.controller.add(
+        jsonEncode({
+          'toolCall': {
+            'functionCalls': [
+              {'id': 'call_bad', 'name': 'bad_tool', 'args': 'not-an-object'},
+              // No id: the provider must still get a stable non-empty one.
+              {
+                'name': 'good_tool',
+                'args': {'param1': 'ok'},
+              },
+            ],
+          },
+        }),
+      );
+
+      await Future.delayed(const Duration(milliseconds: 50));
+
+      expect(bad.lastArgs, isNull, reason: 'the malformed call never executes');
+      expect(good.lastArgs, {'param1': 'ok'});
+
+      final responses = [
+        for (final sent in ws.sent)
+          ...((jsonDecode(sent as String)['toolResponse']['functionResponses']
+                  as List)
+              .cast<Map>()),
+      ];
+      expect(responses, hasLength(2));
+      final badResponse = responses.firstWhere((r) => r['id'] == 'call_bad');
+      expect(
+        badResponse['response']['output'],
+        contains('Invalid tool arguments:'),
+      );
+      expect(
+        badResponse['response']['output'],
+        contains('Tool was not executed.'),
+      );
+      final goodResponse = responses.firstWhere((r) => r['id'] != 'call_bad');
+      expect(goodResponse['id'], isNotEmpty);
+      expect(goodResponse['response']['output'], 'good-output');
+    },
+  );
 }

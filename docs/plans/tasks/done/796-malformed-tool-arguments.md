@@ -60,19 +60,28 @@ treated as a provider failure and never repeats the arguments.
 - [x] Runner test: one bad and one good call in one batch; the next provider request contains the error result; no notice and no `RuntimeRecoveryRequired`; the bad call never executes.
 - [x] Persisted and reloaded history stays valid and replays as `{}`.
 - [x] Recovery test: a local `FormatException` is `localRuntimeError` with no provider message; a transport error keeps its class and retry.
-- [x] Bound test: repeated malformed rounds end after the existing continuation budget.
-- [x] Capture the red run before implementing.
+- [x] Exhausted-budget test: after the last malformed round the turn fails with a readable reason and Retry, in the streaming and plain paths and through delegation, never silently.
+- [x] Mixed-round test: a round with at least one readable call is not charged.
+- [x] Fallback-id test: two id-less calls in one response get distinct stable ids before persistence and replay.
+- [x] Live/reload parity test: a rejected call publishes exactly one terminal error event and the same row is present after reload.
+- [x] Anthropic, Ollama and voice tests: a bad call is answered with the error while its good siblings run.
+- [x] Provider decode test: an undecodable provider answer keeps its prior classification and retry; only an exception from our own code is local.
+- [x] Red run captured for the adapter, voice and live-event tests; the failed-turn tests were written once the fix was in place.
 
 ### G2 - Implementation
 - [x] `ToolCall.argumentParseError` (persisted, replay-neutral) and regenerated serialization.
-- [x] Responses and chat adapters stop throwing and carry the parse error.
+- [x] One shared decode (arguments or parse error) used by every adapter, including Responses, chat, Anthropic, Ollama and voice.
 - [x] One early check in `ToolExecutionCoordinator` rejects before permission/execution, persists the result, and lets the batch continue.
-- [x] `RunnerRecoveryCoordinator` stops turning local `FormatException` text into a provider reason or provider message.
-- [x] Malformed tool rounds consume the existing incomplete-continuation budget.
+- [x] An exhausted malformed budget closes a normal failed turn with a clear reason and Retry in the streaming and plain paths and through delegation.
+- [x] A round is charged only when every call in it was malformed.
+- [x] An id-less call gets its own stable id before it is stored or replayed.
+- [x] One durable terminal error event is published per rejected call (no start event).
+- [x] Anthropic, Ollama and voice reject each bad call without dropping siblings; the protocols where empty text means "no arguments" are stated.
+- [x] Provider payload decode failures are typed at the throw site; recovery keeps their prior classification and retry and treats only our own exceptions as local.
 
 ### G3 - Verification and documentation
 - [x] Focused tests with durations, analyzer, and `agent/test/guards` recorded.
-- [x] Owning `AGENTS.md`, `docs/technical/provider_protocol.md`, and `docs/llms.txt` updated.
+- [x] Owning `AGENTS.md` and `docs/technical/provider_protocol.md` updated (`docs/llms.txt` stays unchanged for the reason below).
 - [x] Landing checks run once from the root (`check_plan_numbers.rb`, `check_done_gates.rb`).
 - [x] Local commit only; no push, no PR, no tracker.
 
@@ -83,7 +92,12 @@ treated as a provider failure and never repeats the arguments.
 - [x] Given the next provider request after that batch, then it contains the error tool result and the replayed arguments are `"{}"`.
 - [x] Given a persisted and reloaded history, then it is still valid and replays the same.
 - [x] Given a local `FormatException` reaching provider recovery, then it is never `invalidRequest` and never shown as the provider's words; a transport error keeps its class and retry.
-- [x] Given a model that keeps sending malformed calls, then the turn is bounded by the existing continuation budget.
+- [x] Given a provider answer that cannot be decoded (HTTP 200 HTML page, truncated body, broken SSE line), then it keeps the classification and retry it had before this branch; only an exception raised by our own code is a local failure.
+- [x] Given a model that keeps sending unreadable calls, then the turn closes as a normal failed turn with a clear user-readable reason and Retry, in the streaming and plain paths and through delegation.
+- [x] Given a round with at least one readable call, then it spends no continuation budget.
+- [x] Given two calls without ids in one response, then each has a distinct stable id before persistence and replay.
+- [x] Given a rejected call, then exactly one terminal error event is published live and reload shows the same finished error row.
+- [x] Given Anthropic, Ollama or voice arguments that are not an object, then that call is answered with the error and its good siblings run.
 
 ## Definition of Done
 

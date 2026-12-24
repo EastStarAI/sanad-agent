@@ -12,6 +12,8 @@ import '../../core/models/tool_call.dart';
 import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/models/tool_schema.dart';
 import 'llm_adapter.dart';
+import 'provider_payload_decode_exception.dart';
+import 'tool_call_decoder.dart';
 import '../../core/provider_thinking/aggregator_thinking_wire_codec.dart';
 import '../../core/provider_thinking/deepseek_thinking_wire_codec.dart';
 import '../../core/provider_thinking/google_thinking_wire_codec.dart';
@@ -108,8 +110,6 @@ class BaseOpenAIAdapter
       );
   String resolveModel(String? override) => _resolveModel(override);
   String providerForModel(String model) => _providerForModel(model);
-  Map<String, dynamic>? tryDecodeToolArguments(String args) =>
-      _tryDecodeToolArguments(args);
   String roleToString(MessageRole role) => _roleToString(role);
 
   Future<Map<String, dynamic>> buildRequestBody(
@@ -244,8 +244,12 @@ class BaseOpenAIAdapter
           final label = OpenAiCompatibleModelDiscovery.formatModelLabel(
             normalizedId,
           );
-          final supportsReasoning = await OpenAiCompatibleModelDiscovery
-              .modelSupportsReasoning(modelsDevService, profile, normalizedId);
+          final supportsReasoning =
+              await OpenAiCompatibleModelDiscovery.modelSupportsReasoning(
+                modelsDevService,
+                profile,
+                normalizedId,
+              );
 
           int? contextLimit;
           if (item is Map) {
@@ -306,20 +310,24 @@ class BaseOpenAIAdapter
         if (options.isNotEmpty) {
           var resolvedOptions = options;
           if (profile.name == 'lm-studio') {
-            resolvedOptions = await OpenAiCompatibleThinkingDiscovery
-                .withLmStudioNativeReasoning(
+            resolvedOptions =
+                await OpenAiCompatibleThinkingDiscovery.withLmStudioNativeReasoning(
                   options,
                   fetchNativeModels: _fetchLmStudioNativeModels,
                   onWarning: (message) => _logger.warning(message),
                 );
           }
           if (profile.name == 'openrouter') {
-            resolvedOptions = OpenAiCompatibleThinkingDiscovery
-                .withOpenRouterReasoning(resolvedOptions);
+            resolvedOptions =
+                OpenAiCompatibleThinkingDiscovery.withOpenRouterReasoning(
+                  resolvedOptions,
+                );
           }
           if (profile.name == 'kimi') {
-            resolvedOptions = OpenAiCompatibleThinkingDiscovery
-                .withKimiReasoning(resolvedOptions);
+            resolvedOptions =
+                OpenAiCompatibleThinkingDiscovery.withKimiReasoning(
+                  resolvedOptions,
+                );
           }
           _availableModelsSource = 'live';
           _lastModelsException = null;
@@ -568,7 +576,7 @@ class BaseOpenAIAdapter
       );
     }
 
-    final data = _asStringMap(jsonDecode(response.body));
+    final data = _asStringMap(decodeProviderPayload(response.body));
     final choices = data?['choices'];
     if (choices is! List || choices.isEmpty) {
       throw const FormatException('Chat completion response has no choices.');
@@ -693,10 +701,9 @@ class BaseOpenAIAdapter
       if (response.statusCode != 200) {
         final errBody = await response.stream.bytesToString();
         if (LLMRequestDumper.isEnabled) {
-          await LLMRequestDumper.dumpResponse({
-            'status_code': response.statusCode,
-            'error': errBody,
-          }, requestId: options.requestId,
+          await LLMRequestDumper.dumpResponse(
+            {'status_code': response.statusCode, 'error': errBody},
+            requestId: options.requestId,
           statusCode: response.statusCode,
           duration: stopwatch.elapsed,
           );
@@ -735,7 +742,7 @@ class BaseOpenAIAdapter
             final dataStr = line.substring(5).trim();
             if (dataStr == '[DONE]') break;
 
-            final data = _asStringMap(jsonDecode(dataStr));
+            final data = _asStringMap(decodeProviderPayload(dataStr));
             if (data == null) continue;
             // Some providers (NVIDIA NIM, Vertex AI) return HTTP 200 but embed a
             // provider-side error in the SSE payload. Surface it as an
@@ -904,17 +911,18 @@ class BaseOpenAIAdapter
 
         for (final entry in partialToolCalls.entries) {
           final partial = entry.value;
-          final decodedArguments = _tryDecodeToolArguments(
+          final name = partial.name ?? '';
+          final decoded = ToolCallDecoder.decode(
             partial.argumentsBuffer.toString(),
+            toolName: name,
+            emptyTextIsNoArguments: true,
           );
           completedToolCalls.add(
             ToolCall(
-              id: partial.id ?? '',
-              name: partial.name ?? '',
-              arguments: decodedArguments ?? const {},
-              argumentParseError: decodedArguments == null
-                  ? 'Malformed arguments for streamed tool ${partial.name ?? '<unknown>'}.'
-                  : null,
+              id: ToolCallDecoder.idOrFallback(partial.id, entry.key),
+              name: name,
+              arguments: decoded.arguments,
+              argumentParseError: decoded.parseError,
             ),
           );
         }
@@ -1006,7 +1014,8 @@ class BaseOpenAIAdapter
               : completedToolCalls.isNotEmpty
                   ? LLMFinishReason.toolCalls
                   : streamFinishReason;
-          await LLMRequestDumper.dumpResponse({
+          await LLMRequestDumper.dumpResponse(
+            {
             'status_code': response.statusCode,
             'message': {
               'role': 'assistant',
@@ -1020,7 +1029,8 @@ class BaseOpenAIAdapter
             },
             'finish_reason': effectiveFinishReason.name,
             'usage': ?finalUsage,
-          }, requestId: options.requestId,
+            },
+            requestId: options.requestId,
           statusCode: response.statusCode,
           duration: stopwatch.elapsed,
           finishReason: effectiveFinishReason.name,
@@ -1028,7 +1038,8 @@ class BaseOpenAIAdapter
         }
       } catch (e) {
         if (LLMRequestDumper.isEnabled) {
-          await LLMRequestDumper.dumpResponse({
+          await LLMRequestDumper.dumpResponse(
+            {
             'status_code': response.statusCode,
             if (contentBuffer.isNotEmpty ||
                 reasoningBuffer.isNotEmpty ||
@@ -1056,7 +1067,8 @@ class BaseOpenAIAdapter
                       .toList(),
               },
             'error': e.toString(),
-          }, requestId: options.requestId,
+            },
+            requestId: options.requestId,
           statusCode: response.statusCode,
           duration: stopwatch.elapsed,
           finishReason: 'incomplete',
@@ -1310,10 +1322,7 @@ class BaseOpenAIAdapter
       ),
       thinkingDirective: options.thinkingDirective,
       normalizeModel: (rawModelId) =>
-          OpenAiCompatibleModelDiscovery.normalizeModelId(
-            profile,
-            rawModelId,
-          ),
+          OpenAiCompatibleModelDiscovery.normalizeModelId(profile, rawModelId),
       enforce: enforce,
     );
   }
@@ -1366,25 +1375,29 @@ class BaseOpenAIAdapter
 
   List<ToolCall> _parseToolCalls(dynamic rawToolCalls) {
     if (rawToolCalls is! List) return const [];
-    return rawToolCalls
-        .map((rawToolCall) {
-          final toolCall = _asStringMap(rawToolCall);
+    final calls = <ToolCall>[];
+    for (var index = 0; index < rawToolCalls.length; index++) {
+      final toolCall = _asStringMap(rawToolCalls[index]);
           final function = _asStringMap(toolCall?['function']);
           if (toolCall == null || function == null) {
             throw const FormatException('Malformed chat completion tool call.');
           }
-          final rawArguments = function['arguments']?.toString() ?? '';
-          final arguments = _tryDecodeToolArguments(rawArguments);
-          return ToolCall(
-            id: toolCall['id']?.toString() ?? '',
-            name: function['name']?.toString() ?? '',
-            arguments: arguments ?? const {},
-            argumentParseError: arguments == null
-                ? 'Malformed arguments for tool ${function['name'] ?? '<unknown>'}.'
-                : null,
+      final name = function['name']?.toString() ?? '';
+      final decoded = ToolCallDecoder.decode(
+        function['arguments'],
+        toolName: name,
+        emptyTextIsNoArguments: true,
           );
-        })
-        .toList(growable: false);
+      calls.add(
+        ToolCall(
+          id: ToolCallDecoder.idOrFallback(toolCall['id'], index),
+          name: name,
+          arguments: decoded.arguments,
+          argumentParseError: decoded.parseError,
+        ),
+      );
+    }
+    return calls;
   }
 
   LLMFinishReason _normalizeFinishReason(
@@ -1461,25 +1474,6 @@ class BaseOpenAIAdapter
       return normalized.split('/').first;
     }
     return profile.name;
-  }
-
-  Map<String, dynamic>? _tryDecodeToolArguments(String rawArguments) {
-    if (rawArguments.trim().isEmpty) {
-      return {};
-    }
-
-    try {
-      final decoded = jsonDecode(rawArguments);
-      if (decoded is Map<String, dynamic>) {
-        return decoded;
-      }
-      if (decoded is Map) {
-        return decoded.map((key, value) => MapEntry(key.toString(), value));
-      }
-    } catch (_) {
-      return null;
-    }
-    return null;
   }
 }
 

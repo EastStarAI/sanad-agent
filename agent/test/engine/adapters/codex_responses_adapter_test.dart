@@ -740,7 +740,7 @@ void main() {
         expect(malformed.arguments, isEmpty);
         expect(
           malformed.argumentParseError,
-          contains('Malformed arguments for Responses tool dangerous_tool'),
+          contains('Malformed arguments for tool dangerous_tool'),
         );
         expect(
           malformed.argumentParseError,
@@ -750,9 +750,44 @@ void main() {
       },
     );
 
-    test(
-      'stream carries malformed function arguments as a parse error',
-      () async {
+    test('treats empty Responses arguments as malformed', () async {
+      final adapter = CodexResponsesAdapter(
+        config,
+        profile,
+        client: MockClient.streaming(
+          (_, _) async => http.StreamedResponse(
+            Stream.value(
+              utf8.encode(
+                _sseResponse({
+                  'status': 'completed',
+                  'output': [
+                    {
+                      'type': 'function_call',
+                      'call_id': 'call_empty',
+                      'name': 'shell_execute',
+                      'arguments': '',
+                    },
+                  ],
+                }),
+              ),
+            ),
+            200,
+          ),
+        ),
+      );
+
+      final response = await adapter.generateResponse([]);
+
+      final malformed = response.message.toolCalls!.single;
+      expect(malformed.arguments, isEmpty);
+      expect(
+        malformed.argumentParseError,
+        contains('Malformed arguments for tool shell_execute'),
+        reason: 'Responses has no empty-string no-arguments form',
+      );
+    });
+
+    test('stream carries malformed function arguments as a parse error', () async {
         final terminal = jsonEncode({
           'type': 'response.completed',
           'response': {
@@ -775,19 +810,9 @@ void main() {
           'data: ${jsonEncode({
             'type': 'response.output_item.added',
             'output_index': 0,
-            'item': {
-              'id': 'fc_bad',
-              'type': 'function_call',
-              'call_id': 'call_bad',
-              'name': 'shell_execute',
-              'arguments': '',
-            },
+          'item': {'id': 'fc_bad', 'type': 'function_call', 'call_id': 'call_bad', 'name': 'shell_execute', 'arguments': ''},
           })}\n\n',
-          'data: ${jsonEncode({
-            'type': 'response.function_call_arguments.delta',
-            'output_index': 0,
-            'delta': '{bad json',
-          })}\n\n',
+        'data: ${jsonEncode({'type': 'response.function_call_arguments.delta', 'output_index': 0, 'delta': '{bad json'})}\n\n',
           'data: $terminal\n\n',
         ].join();
         final adapter = CodexResponsesAdapter(
@@ -806,13 +831,14 @@ void main() {
         expect(malformed.arguments, isEmpty);
         expect(
           malformed.argumentParseError,
-          contains('Malformed arguments for Responses tool shell_execute'),
+        contains('Malformed arguments for tool shell_execute'),
         );
         expect(malformed.argumentParseError, isNot(contains('bad json')));
-      },
-    );
+    });
 
-    test('replays a persisted malformed tool call as an empty object', () async {
+    test(
+      'replays a persisted malformed tool call as an empty object',
+      () async {
       late Map<String, dynamic> request;
       final adapter = CodexResponsesAdapter(
         config,
@@ -821,7 +847,9 @@ void main() {
           request = _map(jsonDecode((req as http.Request).body));
           return http.StreamedResponse(
             Stream.value(
-              utf8.encode(_sseResponse({'status': 'completed', 'output': []})),
+                utf8.encode(
+                  _sseResponse({'status': 'completed', 'output': []}),
+                ),
             ),
             200,
           );
@@ -836,7 +864,7 @@ void main() {
               name: 'shell_execute',
               arguments: const {},
               argumentParseError:
-                  'Malformed arguments for Responses tool shell_execute.',
+                    'Malformed arguments for tool shell_execute.',
             ),
           ],
         ),
@@ -844,8 +872,8 @@ void main() {
           role: MessageRole.tool,
           toolCallId: 'call_bad',
           content:
-              'Invalid tool arguments: Malformed arguments for Responses tool '
-              'shell_execute. Tool was not executed.',
+                'Invalid tool arguments: Malformed arguments for tool '
+                'shell_execute: Tool was not executed.',
         ),
       ];
       final restored = [
@@ -862,7 +890,8 @@ void main() {
         (item) => item is Map && item['type'] == 'function_call',
       );
       expect(call['arguments'], '{}');
-    });
+      },
+    );
 
     test(
       'classifies reasoning-only and commentary-only output as incomplete',
@@ -1335,7 +1364,9 @@ void main() {
           ),
         );
         await adapter.generateResponse(history, options: supportedOptions);
-        await adapter.generateStream(history, options: supportedOptions).toList();
+        await adapter
+            .generateStream(history, options: supportedOptions)
+            .toList();
 
         expect(bodies, hasLength(2));
         for (final body in bodies) {
@@ -1357,7 +1388,8 @@ void main() {
 
     test('Task 635: near-cap tool image preflight is linear and bounded', () {
       const codec = CodexResponsesCodec(
-        issuer: 'openai-codex|codex_responses|https://chatgpt.com/backend-api/codex',
+        issuer:
+            'openai-codex|codex_responses|https://chatgpt.com/backend-api/codex',
         defaultProvider: 'openai-codex',
       );
       final atCap = ToolExecutionResult(
@@ -1481,7 +1513,8 @@ void main() {
       },
     );
 
-    test('stream error events carry their structured body to the classifier',
+    test(
+      'stream error events carry their structured body to the classifier',
         () async {
       final adapter = CodexResponsesAdapter(
         config,
@@ -1519,7 +1552,8 @@ void main() {
               ),
         ),
       );
-    });
+      },
+    );
   });
 
   group('Codex prompt cache routing affinity', () {
@@ -1616,9 +1650,8 @@ void main() {
       }),
     ];
 
-    Message systemMessage([
-      String text = 'Stable conversation instructions',
-    ]) => Message(role: MessageRole.system, content: text);
+    Message systemMessage([String text = 'Stable conversation instructions']) =>
+        Message(role: MessageRole.system, content: text);
 
     Message userMessage(String text) =>
         Message(role: MessageRole.user, content: text);
@@ -1632,8 +1665,8 @@ void main() {
       String instructions = 'Stable conversation instructions',
       List<ToolSchema>? tools,
       String? sessionId = 'sess-a',
-    }) => codec()
-        .buildRequest(
+    }) =>
+        codec().buildRequest(
           history: [systemMessage(instructions), userMessage('Inspect')],
           model: 'gpt-5.4',
           options: LLMRequestOptions(sessionId: sessionId),
@@ -1754,11 +1787,7 @@ void main() {
         );
         final body = _map(jsonDecode(request.body));
 
-        expect(
-          body.containsKey('prompt_cache_key'),
-          isFalse,
-          reason: baseUrl,
-        );
+        expect(body.containsKey('prompt_cache_key'), isFalse, reason: baseUrl);
         expect(request.headers.containsKey('session_id'), isFalse);
         expect(request.headers.containsKey('x-client-request-id'), isFalse);
       }

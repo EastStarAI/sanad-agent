@@ -212,9 +212,6 @@ class ToolExecutionCoordinator {
       }
     }
 
-    // Settle unparseable calls before permission or execution.
-    ToolRejection.rejectMalformedArguments(toolCallsToRun, typedResults);
-
     if (interruptedTools.isNotEmpty) {
       checkpointCoordinator.saveCheckpoint(
         ctx: ctx,
@@ -598,7 +595,7 @@ class ToolExecutionCoordinator {
 
     if (onToolEvent != null) {
       await Future.wait(
-        toolCallsToRun.map((toolCall) {
+        toolCallsToRun.where((call) => call.argumentParseError == null).map((toolCall) {
           return _maybeEmitToolEvent(
             cancellationScope,
             emit: () => onToolEvent(
@@ -701,7 +698,7 @@ class ToolExecutionCoordinator {
           // the workspace's tool group policy; the rejection names which.
           await finishCall(
             toolCall,
-            ToolRejection.forCall(registry, toolCall.name),
+            ToolRejection.forCall(registry, toolCall.name, argumentParseError: toolCall.argumentParseError),
             startedAt,
           );
           return;
@@ -780,7 +777,7 @@ class ToolExecutionCoordinator {
   }) async {
     final argumentsString = _eventInputFor(toolCall);
     final startedAt = startedAtOverride ?? DateTime.now().toUtc();
-    if (emitStartEvent && onToolEvent != null) {
+    if (emitStartEvent && onToolEvent != null && toolCall.argumentParseError == null) {
       await _maybeEmitToolEvent(
         cancellationScope,
         emit: () => onToolEvent(
@@ -815,7 +812,7 @@ class ToolExecutionCoordinator {
     } else {
       final resolution = registry.resolveCall(toolCall);
       if (resolution == null) {
-        typedResult = ToolRejection.forCall(registry, toolCall.name);
+        typedResult = ToolRejection.forCall(registry, toolCall.name, argumentParseError: toolCall.argumentParseError);
       } else {
         try {
           typedResult = _applyLateResultIsolation(

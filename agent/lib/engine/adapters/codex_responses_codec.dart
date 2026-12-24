@@ -13,6 +13,7 @@ import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/provider_thinking/openai_thinking_wire_codec.dart';
 import 'llm_request_options.dart';
+import 'tool_call_decoder.dart';
 import 'tool_call_leak.dart';
 import 'tool_result_wire_codec.dart';
 import 'user_attachment_wire_discloser.dart';
@@ -96,9 +97,7 @@ class CodexResponsesCodec {
 
   static Object? _canonical(Object? value) {
     if (value is Map) {
-      final sorted = SplayTreeMap<String, Object?>(
-        (a, b) => a.compareTo(b),
-      );
+      final sorted = SplayTreeMap<String, Object?>((a, b) => a.compareTo(b));
       for (final entry in value.entries) {
         sorted[entry.key.toString()] = _canonical(entry.value);
       }
@@ -111,9 +110,8 @@ class CodexResponsesCodec {
   static List<Map<String, dynamic>> _nameSortedTools(
     List<Map<String, dynamic>> tools,
   ) {
-    final sorted = [...tools]..sort(
-      (a, b) => _toolSortName(a).compareTo(_toolSortName(b)),
-    );
+    final sorted = [...tools]
+      ..sort((a, b) => _toolSortName(a).compareTo(_toolSortName(b)));
     return sorted;
   }
 
@@ -388,9 +386,7 @@ class CodexResponsesCodec {
       if (fallback is String) content = fallback.trim();
     }
     final leakedToolCall =
-        content.isNotEmpty &&
-        toolCalls.isEmpty &&
-        ToolCallLeak.isLeak(content);
+        content.isNotEmpty && toolCalls.isEmpty && ToolCallLeak.isLeak(content);
     if (leakedToolCall) content = '';
 
     final thought = thoughtParts
@@ -499,10 +495,7 @@ class CodexResponsesCodec {
                 preloaded: preloadedAttachments,
               );
           if (prepared != null) {
-            content.add({
-              'type': 'input_image',
-              'image_url': prepared.dataUri,
-            });
+            content.add({'type': 'input_image', 'image_url': prepared.dataUri});
           }
         }
         input.add({'role': 'user', 'content': content});
@@ -670,16 +663,14 @@ class CodexResponsesCodec {
     final argumentsText = item['arguments'] is String
         ? item['arguments'] as String
         : jsonEncode(item['arguments'] ?? const <String, dynamic>{});
-    final arguments = _decodeObject(argumentsText);
+    final decoded = ToolCallDecoder.decode(argumentsText, toolName: name);
     final itemId = item['id']?.toString().trim();
     final callId = _callId(item['call_id'], name, argumentsText, index, itemId);
     return ToolCall(
       id: callId,
       name: name,
-      arguments: arguments ?? const {},
-      argumentParseError: arguments == null
-          ? 'Malformed arguments for Responses tool $name.'
-          : null,
+      arguments: decoded.arguments,
+      argumentParseError: decoded.parseError,
       providerState: itemId?.isNotEmpty == true
           ? LLMProviderState(
               namespace: providerStateNamespace,

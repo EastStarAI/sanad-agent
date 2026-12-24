@@ -1311,9 +1311,8 @@ class AgentRunner with ModelStepImagePreparationHost
         ctx: _checkpointCtx,
         cancellationScope: cancellationScope,
       );
-      // A malformed round spends the turn's continuation budget.
       if (!continuation.claimMalformedToolContinuation(toolCalls)) {
-        return responseMessage;
+        _recoveryCoordinator.throwMalformedToolCallsExhausted();
       }
       return await _getNextResponse(
         runtimeSystemPrompt: runtimeSystemPrompt,

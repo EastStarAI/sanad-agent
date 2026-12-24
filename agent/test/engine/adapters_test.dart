@@ -20,6 +20,7 @@ import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
 import 'package:sanad_agent/engine/adapters/ollama_adapter.dart';
 import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
+import 'package:sanad_agent/engine/adapters/provider_payload_decode_exception.dart';
 import 'package:sanad_agent/core/provider_thinking/native_thinking_directive.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_wire_vocabulary.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -1226,7 +1227,7 @@ void main() {
           expect(malformed.arguments, isEmpty);
           expect(
             malformed.argumentParseError,
-            contains('Malformed arguments for streamed tool calculator'),
+            contains('Malformed arguments for tool calculator'),
           );
           expect(
             malformed.argumentParseError,
@@ -1308,6 +1309,134 @@ void main() {
         );
       },
     );
+
+    test('should give id-less tool calls distinct stable ids', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'role': 'assistant',
+                  'tool_calls': [
+                    {
+                      'id': '',
+                      'type': 'function',
+                      'function': {'name': 'calculator', 'arguments': '{}'},
+                    },
+                    {
+                      'id': '',
+                      'type': 'function',
+                      'function': {
+                        'name': 'calculator',
+                        'arguments': '{"value": 2}',
+                      },
+                    },
+                  ],
+                },
+                'finish_reason': 'tool_calls',
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final adapter = BaseOpenAIAdapter(config, profile, client: mockClient);
+      final response = await adapter.generateResponse([
+        Message(role: MessageRole.user, content: 'calc twice'),
+      ]);
+
+      final calls = response.message.toolCalls!;
+      expect(calls, hasLength(2));
+      expect(calls.map((call) => call.id), everyElement(isNotEmpty));
+      expect(
+        calls.map((call) => call.id).toSet(),
+        hasLength(2),
+        reason: 'result and history dedup must not collapse the two calls',
+      );
+
+      final again = await adapter.generateResponse([
+        Message(role: MessageRole.user, content: 'calc twice'),
+      ]);
+      expect(
+        again.message.toolCalls!.map((call) => call.id),
+        calls.map((call) => call.id),
+        reason: 'the fallback id is deterministic, so replay reuses it',
+      );
+    });
+
+    test('should treat blank Chat arguments as no arguments', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'role': 'assistant',
+                  'tool_calls': [
+                    {
+                      'id': 'call_blank',
+                      'type': 'function',
+                      'function': {'name': 'calculator', 'arguments': ''},
+                    },
+                  ],
+                },
+                'finish_reason': 'tool_calls',
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final adapter = BaseOpenAIAdapter(config, profile, client: mockClient);
+      final response = await adapter.generateResponse([
+        Message(role: MessageRole.user, content: 'no args'),
+      ]);
+
+      final call = response.message.toolCalls!.single;
+      expect(call.arguments, isEmpty);
+      expect(
+        call.argumentParseError,
+        isNull,
+        reason: 'blank is the Chat Completions no-arguments form',
+      );
+    });
+
+    test('should type an undecodable provider body and SSE line', () async {
+      final bodyAdapter = BaseOpenAIAdapter(
+        config,
+        profile,
+        client: MockClient(
+          (_) async => http.Response('<html>Gateway Timeout</html>', 200),
+        ),
+      );
+      await expectLater(
+        bodyAdapter.generateResponse([
+          Message(role: MessageRole.user, content: 'Hi'),
+        ]),
+        throwsA(isA<ProviderPayloadDecodeException>()),
+      );
+
+      final streamAdapter = BaseOpenAIAdapter(
+        config,
+        profile,
+        client: StreamingTestClient(
+          (request) => http.StreamedResponse(
+            Stream.value(utf8.encode('data: not-json\n\n')),
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          ),
+        ),
+      );
+      await expectLater(
+        streamAdapter.generateStream([
+          Message(role: MessageRole.user, content: 'Hi'),
+        ]).toList(),
+        throwsA(isA<ProviderPayloadDecodeException>()),
+      );
+    });
 
     test('should parse OpenAI HTTP-200 SSE error', () async {
       final sseErrorPayload =
@@ -1397,6 +1526,50 @@ void main() {
       expect(response.usage, isNot(contains('total_tokens')));
       expect(response.finishReason, LLMFinishReason.stop);
     });
+
+    test(
+      'keeps a tool call with non-object arguments as an error call beside its sibling',
+      () async {
+        final mockClient = MockClient((request) async {
+          return http.Response(
+            jsonEncode({
+              'message': {
+                'role': 'assistant',
+                'content': '',
+                'tool_calls': [
+                  {
+                    'id': 'call_bad',
+                    'function': {
+                      'name': 'search',
+                      'arguments': 'not-an-object',
+                    },
+                  },
+                  {
+                    'id': 'call_good',
+                    'function': {
+                      'name': 'search',
+                      'arguments': {'q': 'ok'},
+                    },
+                  },
+                ],
+              },
+              'done': true,
+            }),
+            200,
+          );
+        });
+
+        final adapter = OllamaAdapter(config, profile, client: mockClient);
+        final response = await adapter.generateResponse([]);
+
+        final calls = response.message.toolCalls!;
+        expect(calls, hasLength(2));
+        expect(calls[0].arguments, isEmpty);
+        expect(calls[0].argumentParseError, isNotNull);
+        expect(calls[1].arguments, {'q': 'ok'});
+        expect(calls[1].argumentParseError, isNull);
+      },
+    );
 
     test('ignores invalid Ollama context metadata and fails closed', () async {
       for (final invalidLimit in ['invalid', 0, -1]) {
@@ -2108,7 +2281,9 @@ void main() {
         );
 
         await syncAdapter.generateResponse(history, options: testOptions);
-        await streamAdapter.generateStream(history, options: testOptions).toList();
+        await streamAdapter
+            .generateStream(history, options: testOptions)
+            .toList();
 
         for (final body in [syncBody, streamBody]) {
           final messages = body['messages'] as List;
@@ -2413,6 +2588,53 @@ void main() {
 
         expect(response.isToolCall, isTrue);
         expect(response.finishReason, equals(LLMFinishReason.toolCalls));
+      },
+    );
+
+    test(
+      'keeps a tool_use with non-object input as an error call beside its sibling',
+      () async {
+        final mockClient = MockClient((request) async {
+          return http.Response(
+            jsonEncode({
+              'content': [
+                {
+                  'type': 'tool_use',
+                  'id': 'call_bad',
+                  'name': 'search',
+                  'input': ['not', 'an', 'object'],
+                },
+                {
+                  'type': 'tool_use',
+                  'id': 'call_good',
+                  'name': 'search',
+                  'input': {'q': 'ok'},
+                },
+              ],
+              'stop_reason': 'tool_use',
+            }),
+            200,
+          );
+        });
+
+        final adapter = BaseAnthropicAdapter(
+          config,
+          profile,
+          client: mockClient,
+        );
+
+        final response = await adapter.generateResponse([
+          Message(role: MessageRole.user, content: 'Hi'),
+        ]);
+
+        final calls = response.message.toolCalls!;
+        expect(calls, hasLength(2));
+        expect(calls[0].id, 'call_bad');
+        expect(calls[0].arguments, isEmpty);
+        expect(calls[0].argumentParseError, isNotNull);
+        expect(calls[1].id, 'call_good');
+        expect(calls[1].argumentParseError, isNull);
+        expect(calls[1].arguments, {'q': 'ok'});
       },
     );
   });

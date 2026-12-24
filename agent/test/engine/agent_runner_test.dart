@@ -20,6 +20,7 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/rate_limited_llm_adapter.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/capabilities/tools/delegate_task_tool.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -1899,7 +1900,9 @@ void main() {
       },
     );
 
-    test('bounds repeated malformed tool rounds with the turn budget', () async {
+    test(
+      'bounds repeated malformed tool rounds with the turn budget',
+      () async {
       final adapter = MockAdapter([
         for (var round = 0; round < 4; round++)
           AgentResponse(
@@ -1910,7 +1913,8 @@ void main() {
                   id: 'tool-bad-$round',
                   name: 'test_tool',
                   arguments: const {},
-                  argumentParseError: 'Malformed arguments for tool test_tool.',
+                    argumentParseError:
+                        'Malformed arguments for tool test_tool.',
                 ),
               ],
             ),
@@ -1919,12 +1923,148 @@ void main() {
       ]);
       final runner = AgentRunner(adapter, registry, sessionManager);
 
-      await runner.sendMessage('Use a tool');
+        await expectLater(
+          runner.sendMessage('Use a tool'),
+          throwsA(
+            isA<RuntimeTurnFailed>()
+                .having(
+                  (failure) => failure.record.reason,
+                  'reason',
+                  RuntimeFailureReason.toolRuntimeError,
+                )
+                .having(
+                  (failure) => failure.record.title,
+                  'title',
+                  'Unreadable tool calls',
+                )
+                .having(
+                  (failure) => failure.record.actions,
+                  'actions',
+                  contains('retry'),
+                ),
+          ),
+        );
 
       expect(
         adapter.histories,
         hasLength(4),
         reason: 'the existing three-continuation turn budget stops the loop',
+      );
+      },
+    );
+
+    test(
+      'bounds repeated malformed tool rounds in the streaming path',
+      () async {
+        final adapter = MockAdapter([
+          for (var round = 0; round < 4; round++)
+            AgentResponse(
+              message: Message(
+                role: MessageRole.assistant,
+                toolCalls: [
+                  ToolCall(
+                    id: 'stream-bad-$round',
+                    name: 'test_tool',
+                    arguments: const {},
+                    argumentParseError:
+                        'Malformed arguments for tool test_tool.',
+                  ),
+                ],
+              ),
+              finishReason: LLMFinishReason.toolCalls,
+            ),
+        ]);
+        final runner = AgentRunner(adapter, registry, sessionManager);
+
+        await expectLater(
+          runner.streamMessage('Use a tool').toList(),
+          throwsA(
+            isA<RuntimeTurnFailed>().having(
+              (failure) => failure.record.reason,
+              'reason',
+              RuntimeFailureReason.toolRuntimeError,
+            ),
+          ),
+        );
+        expect(adapter.histories, hasLength(4));
+      },
+    );
+
+    test('a round with a readable call is not charged', () async {
+      final countingTool = _CountingTool();
+      registry.registerTool(countingTool);
+      final adapter = MockAdapter([
+        for (var round = 0; round < 4; round++)
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              toolCalls: [
+                ToolCall(
+                  id: 'mixed-bad-$round',
+                  name: 'counting_tool',
+                  arguments: const {},
+                  argumentParseError:
+                      'Malformed arguments for tool counting_tool.',
+                ),
+                ToolCall(
+                  id: 'mixed-good-$round',
+                  name: 'counting_tool',
+                  arguments: const {'value': 'ok'},
+                ),
+              ],
+            ),
+            finishReason: LLMFinishReason.toolCalls,
+          ),
+        AgentResponse(
+          message: Message(role: MessageRole.assistant, content: 'Done'),
+        ),
+      ]);
+      final runner = AgentRunner(adapter, registry, sessionManager);
+
+      final response = await runner.sendMessage('Use tools');
+
+      expect(response.content, 'Done');
+      expect(
+        adapter.histories,
+        hasLength(5),
+        reason: 'productive rounds never spend the continuation budget',
+      );
+      expect(countingTool.calls, 4);
+    });
+
+    test('delegation reports the exhausted malformed turn', () async {
+      final subAdapter = MockAdapter([
+        for (var round = 0; round < 4; round++)
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              toolCalls: [
+                ToolCall(
+                  id: 'sub-bad-$round',
+                  name: 'test_tool',
+                  arguments: const {},
+                  argumentParseError: 'Malformed arguments for tool test_tool.',
+                ),
+              ],
+            ),
+            finishReason: LLMFinishReason.toolCalls,
+          ),
+      ]);
+      final subRunner = AgentRunner(subAdapter, registry, sessionManager);
+      GetIt.I.registerFactoryParam<AgentRunner, String?, void>(
+        (_, _) => subRunner,
+      );
+
+      final result = await DelegateTaskTool().executeResult({
+        'task': 'do the thing',
+      });
+
+      expect(result.isError, isTrue);
+      expect(result.displayText, contains('Unreadable tool calls'));
+      expect(
+        result.displayText,
+        isNot(contains('No content returned.')),
+        reason: 'the parent sees the reason, never an empty sub-agent answer',
       );
     });
 
@@ -2488,8 +2628,14 @@ void main() {
         }
         expect(resetProvider.callCount, 2);
         expect(resetProvider.capturedOptions, hasLength(2));
-        expect(resetProvider.capturedOptions[0].requestId, isNot(contains(':retry_')));
-        expect(resetProvider.capturedOptions[1].requestId, contains(':retry_1'));
+        expect(
+          resetProvider.capturedOptions[0].requestId,
+          isNot(contains(':retry_')),
+        );
+        expect(
+          resetProvider.capturedOptions[1].requestId,
+          contains(':retry_1'),
+        );
         expect(
           sessionManager.getSession(session.sessionId)?.providerId,
           'provider-e',
@@ -2497,10 +2643,8 @@ void main() {
       },
     );
 
-    test(
-      'L1: a non-cancellation failure during detached stream unwind is '
-      'surfaced as a severe log, not an uncaught zone error',
-      () async {
+    test('L1: a non-cancellation failure during detached stream unwind is '
+        'surfaced as a severe log, not an uncaught zone error', () async {
         final adapter = _GatedFailingStreamAdapter();
         GetIt.I.registerSingleton<AgentRuntimeService>(
           _GenericRuntimeService(adapter),
@@ -2523,7 +2667,8 @@ void main() {
 
         final uncaught = <Object>[];
         final done = Completer<void>();
-        runZonedGuarded(() async {
+      runZonedGuarded(
+        () async {
           final sub = runner.streamMessage('hi').listen((_) {});
           await adapter.started.future;
           await sub.cancel();
@@ -2533,10 +2678,12 @@ void main() {
             await Future<void>.delayed(Duration.zero);
           }
           done.complete();
-        }, (error, stack) {
+        },
+        (error, stack) {
           uncaught.add(error);
           if (!done.isCompleted) done.complete();
-        });
+        },
+      );
         await done.future;
 
         expect(uncaught, isEmpty);
@@ -2554,10 +2701,11 @@ void main() {
           isFalse,
           reason: 'error payloads must not enter logs',
         );
-      },
-    );
+    });
 
-    test('AgentRunner passes attempt-isolated retry request IDs during 429 retry', () async {
+    test(
+      'AgentRunner passes attempt-isolated retry request IDs during 429 retry',
+      () async {
       final state = AgentStateDatabase.inMemory();
       addTearDown(state.dispose);
       final repo = ProviderInstanceRepository.fromDatabase(state.db);
@@ -2589,9 +2737,16 @@ void main() {
       expect(response.content, 'Recovered after the reset window');
       expect(resetProvider.callCount, 2);
       expect(resetProvider.capturedOptions, hasLength(2));
-      expect(resetProvider.capturedOptions[0].requestId, 'test-turn-retry-123');
-      expect(resetProvider.capturedOptions[1].requestId, 'test-turn-retry-123:retry_1');
-    });
+        expect(
+          resetProvider.capturedOptions[0].requestId,
+          'test-turn-retry-123',
+        );
+        expect(
+          resetProvider.capturedOptions[1].requestId,
+          'test-turn-retry-123:retry_1',
+        );
+      },
+    );
 
     test('a pending steer does not enter a plain 429 retry request', () async {
       final state = AgentStateDatabase.inMemory();
@@ -2627,7 +2782,8 @@ void main() {
       expect(
         retryHistory.any((message) => message.content == 'Steer during retry'),
         isFalse,
-        reason: 'a retry without a settled compaction is no post-compaction boundary',
+        reason:
+            'a retry without a settled compaction is no post-compaction boundary',
       );
     });
 
@@ -2793,7 +2949,10 @@ void main() {
         expect(deliveredToolMessage.content, 'delayed tool result');
         expect(deliveredToolMessage.content, isNot(contains(steerMarkerOpen)));
         expect(deliveredToolMessage.metadata?['steer_messages'], isNull);
-        expect(deliveredToolMessage.metadata?['steer_original_content'], isNull);
+        expect(
+          deliveredToolMessage.metadata?['steer_original_content'],
+          isNull,
+        );
         final steerRow = secondCallHistory.last;
         expect(steerRow.role, MessageRole.user);
         expect(steerRow.content, 'Change direction');
@@ -2852,7 +3011,10 @@ void main() {
       () async {
         final adapter = MockAdapter([
           AgentResponse(
-            message: Message(role: MessageRole.assistant, content: 'First answer'),
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'First answer',
+            ),
           ),
           AgentResponse(
             message: Message(
@@ -3723,10 +3885,7 @@ void main() {
           sessionId: session.sessionId,
         );
         // The leaked key must not appear anywhere in the parked notice.
-        expect(
-          notice.message.contains('sk-proj-AbCdEf1234567890XYZ'),
-          isFalse,
-        );
+        expect(notice.message.contains('sk-proj-AbCdEf1234567890XYZ'), isFalse);
         // But the provider context (non-secret text) may survive.
         expect(notice.message.contains('Unauthorized'), isTrue);
         expect(notice.message, isNot(contains('Provider response:')));
@@ -3891,10 +4050,8 @@ void main() {
         },
       );
 
-      test(
-        'L1: stopping a stream waiting after 429 never escapes '
-        'RuntimeRecoveryCancelled as an uncaught zone error',
-        () async {
+      test('L1: stopping a stream waiting after 429 never escapes '
+          'RuntimeRecoveryCancelled as an uncaught zone error', () async {
           final adapter = _AlwaysFailingAdapter(
             statusCode: 429,
             body: 'Too Many Requests',
@@ -3914,11 +4071,11 @@ void main() {
           final uncaught = <Object>[];
           final forwardedErrors = <Object>[];
           final done = Completer<void>();
-          runZonedGuarded(() async {
-            final sub = runner.streamMessage('hi').listen(
-              (_) {},
-              onError: forwardedErrors.add,
-            );
+        runZonedGuarded(
+          () async {
+            final sub = runner
+                .streamMessage('hi')
+                .listen((_) {}, onError: forwardedErrors.add);
             for (var i = 0; i < 200; i++) {
               if (recovery.activeNotice(session.sessionId)?.status ==
                   RuntimeNoticeStatus.waiting) {
@@ -3946,17 +4103,18 @@ void main() {
               await Future<void>.delayed(Duration.zero);
             }
             done.complete();
-          }, (error, stack) {
+          },
+          (error, stack) {
             uncaught.add(error);
             if (!done.isCompleted) done.complete();
-          });
+          },
+        );
           await done.future;
 
           expect(uncaught, isEmpty);
           expect(forwardedErrors, isEmpty);
           expect(adapter.callCount, 1);
-        },
-      );
+      });
     });
 
     // ── Plan 30 Phase H P1/P2 new regression tests ────────────────────────
