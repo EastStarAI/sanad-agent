@@ -127,5 +127,10 @@ treated as a provider failure and never repeats the arguments.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4 (terminal) → 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal) | 91.2 | 18.5 | seat wait, rework round | attempt 1: 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4 (terminal); attempt 2: 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4 (terminal); attempt 3: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal); route terminal-only; seat wait 1.8m; rework round 16.8m |
+| reviewer r1 [review-796-malformed-tool-arguments] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-796-malformed-tool-arguments-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-796-malformed-tool-arguments-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11 (terminal) | 0.2 | 1.0 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-796-malformed-tool-arguments-r3] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 7.6 | 0.1 | rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11 to 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash; route terminal-only |
 
-Estimate vs actual: time -; lines - vs 589; weight 3 vs 3; review rounds 3
+Estimate vs actual: time 120m vs 119m wall; lines 200 vs 2581; weight 3 vs -; review rounds 4
