@@ -34,13 +34,13 @@ const NotificationCopy _copy = NotificationCopy(
 NotificationActionRouter _idleRouter(DateTime Function() clock) {
   return NotificationActionRouter(
     readPendingAsk: (String sessionId, {String? deviceId}) => null,
-    openSession: (NotificationPayload payload) async {},
+    openSession: (NotificationPayload payload) async => true,
     respondToAsk:
         (
           DeviceSuspendedRequest request,
           NotificationActionIntent intent,
           NotificationPayload payload,
-        ) async {},
+        ) async => true,
     clock: clock,
   );
 }

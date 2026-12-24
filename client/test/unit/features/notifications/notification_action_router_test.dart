@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
@@ -47,10 +50,23 @@ class _Recorder {
   final List<NotificationPayload> opened = <NotificationPayload>[];
   final List<({DeviceSuspendedRequest request, NotificationActionIntent intent})> responses = [];
 
+  bool throwOnOpen = false;
+  bool throwOnRespond = false;
+  bool openResult = true;
+  bool respondResult = true;
+
   late final NotificationActionRouter router = NotificationActionRouter(
     readPendingAsk: (sessionId, {deviceId}) => pending,
-    openSession: (payload) async => opened.add(payload),
-    respondToAsk: (request, intent, payload) async => responses.add((request: request, intent: intent)),
+    openSession: (payload) async {
+      if (throwOnOpen) throw StateError('no router context');
+      opened.add(payload);
+      return openResult;
+    },
+    respondToAsk: (request, intent, payload) async {
+      if (throwOnRespond) throw StateError('offline');
+      responses.add((request: request, intent: intent));
+      return respondResult;
+    },
     clock: () => _now,
   );
 
@@ -110,24 +126,186 @@ void main() {
       expect(recorder.responses.single.intent, NotificationActionIntent.deny);
     });
 
-    test('opens the conversation instead of losing an approval with no pending ask', () async {
+    test('fails closed with no pending ask on the zero-wait path', () async {
       final recorder = _Recorder()..pending = null;
 
       final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
 
-      expect(outcome, NotificationActionOutcome.opened);
-      expect(recorder.opened.single.sessionId, 's1');
+      expect(outcome, NotificationActionOutcome.stale);
+      expect(recorder.opened, isEmpty);
       expect(recorder.responses, isEmpty);
     });
 
-    test('never answers a different pending ask and opens the conversation instead', () async {
+    test('fails closed for a different pending ask on the zero-wait path', () async {
       final recorder = _Recorder()..pending = _request(requestId: 'r2');
 
       final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
 
-      expect(outcome, NotificationActionOutcome.opened);
-      expect(recorder.opened.single.sessionId, 's1');
+      expect(outcome, NotificationActionOutcome.stale);
+      expect(recorder.opened, isEmpty);
       expect(recorder.responses, isEmpty);
+    });
+
+    test('reports dropped when the session could not be opened', () async {
+      final recorder = _Recorder()..throwOnOpen = true;
+
+      final outcome = await recorder.router.handle(_payload(), null);
+
+      expect(outcome, NotificationActionOutcome.dropped);
+      expect(recorder.opened, isEmpty);
+    });
+
+    test('reports dropped when the opener returns false', () async {
+      final recorder = _Recorder()..openResult = false;
+
+      final outcome = await recorder.router.handle(_payload(), null);
+
+      expect(outcome, NotificationActionOutcome.dropped);
+      expect(recorder.opened, hasLength(1));
+    });
+
+    test('reports dropped when the answer could not leave for the Agent', () async {
+      final recorder = _Recorder()..throwOnRespond = true;
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.dropped);
+      expect(recorder.responses, isEmpty);
+      expect(recorder.opened, isEmpty);
+    });
+
+    test('reports dropped when the responder returns false', () async {
+      final recorder = _Recorder()..respondResult = false;
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.dropped);
+      expect(recorder.responses, hasLength(1));
+      expect(recorder.opened, isEmpty);
+    });
+
+    test('retries an unresolved device inside the bound and sends once', () {
+      fakeAsync((async) {
+        final base = _now;
+        var agentsKnown = false;
+        var sends = 0;
+        NotificationActionOutcome? outcome;
+        final router = NotificationActionRouter(
+          readPendingAsk: (sessionId, {deviceId}) => _request(),
+          openSession: (payload) async => false,
+          openVerifiedSession: (payload) async => false,
+          respondToAsk: (request, intent, payload) async {
+            if (!agentsKnown) return false;
+            sends++;
+            return true;
+          },
+          waitTimeout: const Duration(seconds: 15),
+          clock: () => base.add(async.elapsed),
+        );
+
+        unawaited(
+          router.handle(_payload(), NotificationAction.allowOnceId).then((value) => outcome = value),
+        );
+        async.flushMicrotasks();
+        expect(outcome, isNull);
+
+        async.elapse(const Duration(seconds: 10));
+        agentsKnown = true;
+        async.elapse(const Duration(milliseconds: 300));
+        async.flushMicrotasks();
+
+        expect(outcome, NotificationActionOutcome.responded);
+        expect(sends, 1);
+      });
+    });
+
+    test('retries a failed answer inside the bound and sends it once', () {
+      fakeAsync((async) {
+        final base = _now;
+        var attempts = 0;
+        var sends = 0;
+        var opened = 0;
+        Object? failure;
+        NotificationActionOutcome? outcome;
+        final router = NotificationActionRouter(
+          readPendingAsk: (sessionId, {deviceId}) => _request(),
+          openSession: (payload) async => opened++ > -1,
+          openVerifiedSession: (payload) async => false,
+          respondToAsk: (request, intent, payload) async {
+            attempts++;
+            if (attempts < 3) throw StateError('offline');
+            sends++;
+            return true;
+          },
+          waitTimeout: const Duration(seconds: 15),
+          clock: () => base.add(async.elapsed),
+        );
+
+        unawaited(
+          router
+              .handle(_payload(), NotificationAction.allowOnceId)
+              .then((value) => outcome = value)
+              .catchError((Object error) {
+                failure = error;
+                return NotificationActionOutcome.dropped;
+              }),
+        );
+        async.flushMicrotasks();
+        expect(outcome, isNull);
+        expect(failure, isNull);
+
+        async.elapse(const Duration(milliseconds: 600));
+        async.flushMicrotasks();
+
+        expect(failure, isNull);
+        expect(outcome, NotificationActionOutcome.responded);
+        expect(attempts, 3);
+        expect(sends, 1);
+        expect(opened, 0);
+      });
+    });
+
+    test('waits for the connection for up to the bound and then sends once', () {
+      fakeAsync((async) {
+        final base = _now;
+        var connected = false;
+        var sends = 0;
+        Object? failure;
+        NotificationActionOutcome? outcome;
+        final router = NotificationActionRouter(
+          readPendingAsk: (sessionId, {deviceId}) => _request(),
+          openSession: (payload) async => false,
+          openVerifiedSession: (payload) async => false,
+          respondToAsk: (request, intent, payload) async {
+            if (!connected) throw StateError('offline');
+            sends++;
+            return true;
+          },
+          waitTimeout: const Duration(seconds: 15),
+          clock: () => base.add(async.elapsed),
+        );
+
+        unawaited(
+          router
+              .handle(_payload(), NotificationAction.allowOnceId)
+              .then((value) => outcome = value)
+              .catchError((Object error) {
+                failure = error;
+                return NotificationActionOutcome.dropped;
+              }),
+        );
+        async.flushMicrotasks();
+        expect(outcome, isNull);
+
+        async.elapse(const Duration(seconds: 9));
+        connected = true;
+        async.elapse(const Duration(milliseconds: 300));
+        async.flushMicrotasks();
+
+        expect(failure, isNull);
+        expect(outcome, NotificationActionOutcome.responded);
+        expect(sends, 1);
+      });
     });
 
     test('fails closed after the payload expiry', () async {

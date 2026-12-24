@@ -339,11 +339,17 @@ command; no new authorization path exists for mobile.
   inventory never decides a decision (open taps still resolve their registered
   origin through the fresh snapshot and cached session index).
 - The wait for the Agent's replayed ask is bounded to 15 s (`askWaitTimeout`)
-  counted from the interaction's real arrival, so cold-start queue and bootstrap
-  time are inside the bound. If the bound ends without the ask, the ask's
-  conversation opens and the user answers there; a proven-resolved or expired
-  ask stays stale. A decision is never applied to a newer ask of the same
-  session.
+  counted from the moment the app takes the press (draining the native queue at
+  start or receiving the live interaction), not from a native press timestamp;
+  a proven-resolved or expired ask stays stale and a decision is never applied
+  to a newer ask of the same session. A press while offline or before the
+  devices are known retries inside that same bound and sends once when it can;
+  when the bound ends without a sent answer, the ask's conversation opens
+  through `openVerifiedPushSession` (never the active-device fallback), and if
+  even that cannot open, the press stays unacknowledged for the next start.
+  `answered` is returned only after the command left for the ask's own Agent,
+  and `opened` only after a conversation was really opened; otherwise the press
+  is neither acknowledged nor marked sent.
 - A repeated press for the same ask sends no second decision in the same run.
   Nothing is persisted across a process close: if the app closes between the
   press and the answer, the ask stays pending on the Agent and the user answers
@@ -352,6 +358,8 @@ command; no new authorization path exists for mobile.
 - The native queue keeps a press until its decision was answered or its
   conversation was opened, and only then acknowledges its `tap_id`; a dropped,
   stale, expired, signed-out, or account-switched press is not acknowledged.
+- Desktop and browser presses keep the zero-wait behaviour: a decision with no
+  pending ask is stale and never falls back to opening a conversation.
 - **Open** (the ordinary click) navigates to the session and request.
 - Nothing is answered optimistically, and no Client state is mutated by the
   response: the in-app prompt clears from the Agent's resolved event.

@@ -35,8 +35,9 @@ enum NotificationActionOutcome {
 class NotificationActionRouter {
   NotificationActionRouter({
     required DeviceSuspendedRequest? Function(String sessionId, {String? deviceId}) readPendingAsk,
-    required Future<void> Function(NotificationPayload payload) openSession,
-    required Future<void> Function(
+    required Future<bool> Function(NotificationPayload payload) openSession,
+    Future<bool> Function(NotificationPayload payload)? openVerifiedSession,
+    required Future<bool> Function(
       DeviceSuspendedRequest request,
       NotificationActionIntent intent,
       NotificationPayload payload,
@@ -44,18 +45,26 @@ class NotificationActionRouter {
     NotificationAskRegistry? askRegistry,
     Duration waitTimeout = Duration.zero,
     DateTime Function()? clock,
-  })  : _readPendingAsk = readPendingAsk,
+  })  : assert(
+          waitTimeout == Duration.zero || openVerifiedSession != null,
+          'a timed decision fallback requires a verified opener',
+        ),
+        _readPendingAsk = readPendingAsk,
         _askRegistry = askRegistry,
         _waitTimeout = waitTimeout,
         _openSession = openSession,
+        _openVerifiedSession = openVerifiedSession,
         _respondToAsk = respondToAsk,
         _clock = clock ?? DateTime.now;
+
+  static const Duration retryInterval = Duration(milliseconds: 250);
 
   final DeviceSuspendedRequest? Function(String sessionId, {String? deviceId}) _readPendingAsk;
   final NotificationAskRegistry? _askRegistry;
   final Duration _waitTimeout;
-  final Future<void> Function(NotificationPayload payload) _openSession;
-  final Future<void> Function(
+  final Future<bool> Function(NotificationPayload payload) _openSession;
+  final Future<bool> Function(NotificationPayload payload)? _openVerifiedSession;
+  final Future<bool> Function(
     DeviceSuspendedRequest request,
     NotificationActionIntent intent,
     NotificationPayload payload,
@@ -83,8 +92,9 @@ class NotificationActionRouter {
         NotificationActionIntent.open;
 
     if (intent == NotificationActionIntent.open) {
-      await _openSession(payload);
-      return NotificationActionOutcome.opened;
+      return await _open(payload, verified: false)
+          ? NotificationActionOutcome.opened
+          : NotificationActionOutcome.dropped;
     }
 
     if (!payload.kind.supportsApprovalActions) {
@@ -96,43 +106,45 @@ class NotificationActionRouter {
     // open the conversation, where the user answers with full context.
     final requestId = payload.requestId;
     if (requestId == null || requestId.isEmpty) {
-      await _openSession(payload);
-      return NotificationActionOutcome.opened;
+      return await _open(payload, verified: false)
+          ? NotificationActionOutcome.opened
+          : NotificationActionOutcome.dropped;
     }
 
-    final match = _findMatch(payload.sessionId, requestId, payload.deviceId);
-    if (match != null) {
-      return _answer(match.request, intent, payload, canRespond);
-    }
-    if (_isResolved(payload.sessionId, requestId, payload.deviceId)) {
+    final startedAt = arrivedAt ?? now;
+    final deadline = _deadlineFor(payload, startedAt);
+    PendingAskMatch? match = _findMatch(payload.sessionId, requestId, payload.deviceId);
+    if (match == null && _isResolved(payload.sessionId, requestId, payload.deviceId)) {
       _logger.info('dropped a notification approval: the ask is no longer pending');
       return NotificationActionOutcome.stale;
     }
-
-    // The wait counts from the press's real arrival, so queue and bootstrap time
-    // are inside the bound, and expiry can only shorten it.
-    final deadline = (arrivedAt ?? now).add(_waitTimeout);
-    final expiresAt = payload.expiresAt;
-    final waitDeadline = expiresAt != null && expiresAt.isBefore(deadline) ? expiresAt : deadline;
-    final remaining = waitDeadline.difference(now);
-    final registry = _askRegistry;
-    if (remaining > Duration.zero && registry != null) {
-      final waited = await _waitForAsk(
-        registry,
-        payload.sessionId,
-        requestId,
-        payload.deviceId,
-        remaining,
-      );
-      if (waited.match != null) {
-        return _answer(waited.match!.request, intent, payload, canRespond);
-      }
-      if (waited.resolved) {
-        _logger.info('dropped a notification approval: the ask resolved while waiting');
-        return NotificationActionOutcome.stale;
+    if (match == null && _waitTimeout > Duration.zero) {
+      final remaining = deadline.difference(_clock());
+      if (remaining > Duration.zero) {
+        final registry = _askRegistry;
+        if (registry != null) {
+          final waited = await _waitForAsk(
+            registry,
+            payload.sessionId,
+            requestId,
+            payload.deviceId,
+            remaining,
+          );
+          if (waited.match != null) {
+            match = waited.match;
+          } else if (waited.resolved) {
+            _logger.info('dropped a notification approval: the ask resolved while waiting');
+            return NotificationActionOutcome.stale;
+          }
+        } else {
+          await Future<void>.delayed(remaining);
+        }
       }
     }
 
+    if (match != null) {
+      return _sendDecision(match, intent, payload, canRespond, deadline);
+    }
     if (payload.isExpiredAt(_clock())) {
       _logger.info('dropped a notification approval: the ask expired while waiting');
       return NotificationActionOutcome.stale;
@@ -141,10 +153,96 @@ class NotificationActionRouter {
       _logger.info('dropped a notification approval: the interaction is no longer valid');
       return NotificationActionOutcome.dropped;
     }
-    // The wait ended without the ask: never a silent loss, the user answers in
-    // the conversation the notification named.
-    await _openSession(payload);
-    return NotificationActionOutcome.opened;
+    // Desktop and browser presses keep their zero-wait behaviour: no pending
+    // ask is stale, never a fallback open. Only a timed mobile press opens its
+    // verified conversation instead of losing the decision.
+    if (_waitTimeout <= Duration.zero) {
+      _logger.info('dropped a notification approval: the ask is no longer pending');
+      return NotificationActionOutcome.stale;
+    }
+    return await _open(payload, verified: true)
+        ? NotificationActionOutcome.opened
+        : NotificationActionOutcome.dropped;
+  }
+
+  Future<NotificationActionOutcome> _sendDecision(
+    PendingAskMatch initial,
+    NotificationActionIntent intent,
+    NotificationPayload payload,
+    bool Function()? canRespond,
+    DateTime deadline,
+  ) async {
+    final requestId = payload.requestId!;
+    final allowWait = _waitTimeout > Duration.zero;
+    var attempts = 0;
+    while (true) {
+      final now = _clock();
+      if (payload.isExpiredAt(now)) {
+        _logger.info('dropped a notification approval: the ask expired');
+        return NotificationActionOutcome.stale;
+      }
+      if (canRespond != null && !canRespond()) {
+        _logger.info('dropped a notification approval: the interaction is no longer valid');
+        return NotificationActionOutcome.dropped;
+      }
+      if (attempts > 0 && allowWait && !now.isBefore(deadline)) break;
+
+      final match = _askRegistry == null
+          ? initial
+          : _findMatch(payload.sessionId, requestId, payload.deviceId);
+      if (match == null) {
+        _logger.info('dropped a notification approval: the ask is no longer pending');
+        return NotificationActionOutcome.stale;
+      }
+      attempts++;
+      bool sent;
+      try {
+        sent = await _respondToAsk(match.request, intent, payload);
+      } catch (error) {
+        _logger.fine('notification approval was not sent: $error');
+        sent = false;
+      }
+      if (sent) return NotificationActionOutcome.responded;
+      if (!allowWait) return NotificationActionOutcome.dropped;
+      final after = _clock();
+      if (!after.isBefore(deadline)) break;
+      final remaining = deadline.difference(after);
+      await Future<void>.delayed(remaining < retryInterval ? remaining : retryInterval);
+    }
+
+    final now = _clock();
+    if (payload.isExpiredAt(now)) {
+      _logger.info('dropped a notification approval: the ask expired');
+      return NotificationActionOutcome.stale;
+    }
+    if (canRespond != null && !canRespond()) {
+      _logger.info('dropped a notification approval: the interaction is no longer valid');
+      return NotificationActionOutcome.dropped;
+    }
+    if (_askRegistry != null && _findMatch(payload.sessionId, requestId, payload.deviceId) == null) {
+      _logger.info('dropped a notification approval: the ask is no longer pending');
+      return NotificationActionOutcome.stale;
+    }
+    return await _open(payload, verified: true)
+        ? NotificationActionOutcome.opened
+        : NotificationActionOutcome.dropped;
+  }
+
+  Future<bool> _open(NotificationPayload payload, {required bool verified}) async {
+    final opener = verified ? _openVerifiedSession : _openSession;
+    if (opener == null) return false;
+    try {
+      return await opener(payload);
+    } catch (error) {
+      _logger.warning('could not open the notification conversation: $error');
+      return false;
+    }
+  }
+
+  DateTime _deadlineFor(NotificationPayload payload, DateTime startedAt) {
+    final deadline = startedAt.add(_waitTimeout);
+    final expiresAt = payload.expiresAt;
+    return expiresAt != null && expiresAt.isBefore(deadline) ? expiresAt : deadline;
   }
 
   PendingAskMatch? _findMatch(String sessionId, String requestId, String? deviceId) {
@@ -168,22 +266,6 @@ class NotificationActionRouter {
         requestId: requestId,
       ) ??
       false;
-
-  Future<NotificationActionOutcome> _answer(
-    DeviceSuspendedRequest ask,
-    NotificationActionIntent intent,
-    NotificationPayload payload,
-    bool Function()? canRespond,
-  ) async {
-    if (canRespond != null && !canRespond()) {
-      _logger.info('dropped a notification approval: the interaction is no longer valid');
-      return NotificationActionOutcome.dropped;
-    }
-    // The responder routes through the ask's own device identity, so the
-    // answer reaches the Agent that raised this ask.
-    await _respondToAsk(ask, intent, payload);
-    return NotificationActionOutcome.responded;
-  }
 
   Future<_AskWait> _waitForAsk(
     NotificationAskRegistry registry,

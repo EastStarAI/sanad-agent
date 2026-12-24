@@ -88,20 +88,29 @@ This contract applies to `client/lib/features/notifications/`.
   notification's exact session and request id, its own device scope routes the
   response, and the device inventory never gates it on either iPhone or Android.
   The ask wait is bounded (`MobilePushService.askWaitTimeout`, 15 s) from the
-  interaction's real arrival, so cold-start queue/bootstrap time is inside the
-  bound; when it ends without the ask, the ask's conversation opens instead of
-  losing the decision, and a proven-resolved or expired ask stays stale. A
-  repeated press for the same ask sends no second decision in the same run.
-  Nothing is persisted across a process close: the ask stays pending on the
-  Agent and the user answers it in the conversation. A sign-out or account
-  switch during the wait drops the press without answering or opening. The
-  native queue keeps a press until its decision was answered or its conversation
-  was opened, and only then acknowledges its `tap_id`; a dropped, stale,
-  expired, signed-out, or account-switched press is not acknowledged. Drained
-  and live interactions share one serial lane so acknowledgement order equals
-  tap order; the pending snapshot reserves that lane first, so a live tap
-  arriving while it is read is handled after the drained taps, and each tap
-  keeps the account generation, origin device, and request id it arrived with.
+  moment the app takes the press (draining the native queue at start or
+  receiving the live interaction), not from a native press timestamp; a
+  proven-resolved or expired ask stays stale. A press while offline or before
+  the devices are known retries inside that same bound and sends once when it
+  can; when the bound ends without a sent answer, the ask's conversation opens
+  through `openVerifiedPushSession` (never the active-device fallback), and if
+  even that cannot open, the press stays unacknowledged for the next start.
+  `answered` is returned only after the command left for the ask's own Agent,
+  and `opened` only after a conversation was really opened; otherwise the press
+  is neither acknowledged nor marked sent. A repeated press for the same ask
+  sends no second decision in the same run. Nothing is persisted across a
+  process close: the ask stays pending on the Agent and the user answers it in
+  the conversation. A sign-out or account switch during the wait drops the
+  press without answering or opening. The native queue keeps a press until its
+  decision was answered or its conversation was opened, and only then
+  acknowledges its `tap_id`; a dropped, stale, expired, signed-out, or
+  account-switched press is not acknowledged. Drained and live interactions
+  share one serial lane so acknowledgement order equals tap order; the pending
+  snapshot reserves that lane first, so a live tap arriving while it is read is
+  handled after the drained taps, and each tap keeps the account generation,
+  origin device, and request id it arrived with. Desktop and browser presses
+  keep the zero-wait behaviour: a decision with no pending ask stays stale and
+  never falls back to opening a conversation.
   Android launcher
   intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
   is present (keeping local-only intents unchanged), pass only `sanad_envelope`

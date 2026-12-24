@@ -291,7 +291,7 @@ void main() {
         readDevices: () => const [],
         sessionsForDevice: (_) => const [],
         activeDeviceId: () => null,
-        openDestination: (_) async {},
+        openDestination: (_) async => true,
         showWindow: () async {},
       );
 
@@ -308,6 +308,7 @@ void main() {
         openDestination: (destination) async {
           steps.add('open');
           opened.add(destination);
+          return true;
         },
         showWindow: () async => steps.add('show'),
       );
@@ -327,7 +328,10 @@ NotificationSessionOpener _opener({required List<ConversationDestination> opened
     readDevices: _devices,
     sessionsForDevice: _sessionsForDevice,
     activeDeviceId: () => 'agent-1',
-    openDestination: (destination) async => opened.add(destination),
+    openDestination: (destination) async {
+      opened.add(destination);
+      return true;
+    },
     showWindow: () async {},
   );
 }

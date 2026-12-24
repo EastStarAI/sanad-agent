@@ -19,10 +19,10 @@ estimate_rationale: "M across the notification ask registry, action router, mobi
 
 Allow, Allow for this session, or Deny pressed on an Android or iOS notification
 while the app is closed reaches the Agent for exactly the ask that notification
-named, waits boundedly from the press's real arrival for the Agent's replayed
-ask, opens the conversation instead of losing the decision when the wait ends
-without the ask, never answers another ask, and never answers the same ask
-twice in one run.
+named, waits boundedly from the moment the app takes the press for the Agent's
+replayed ask, opens the conversation through the verified opener instead of
+losing the decision when the wait ends without a sent answer, never answers
+another ask, and never answers the same ask twice in one run.
 
 Per the owner decision, cross-close persistence (point 3 of the first attempt)
 is removed: if the app closes between the press and the answer, the ask stays
@@ -37,9 +37,12 @@ pending on the Agent and the user answers it in the conversation.
    inventory: an exact pending request answers through the ask's own device;
    proven resolved or expired stays stale; no ask by the bound opens the
    conversation.
-3. The bound (15 s) is anchored at the interaction's real arrival, so cold-start
-   queue and bootstrap time are inside it; Android and iOS drained and live
-   interactions share this one `MobilePushService` decision path.
+3. The bound (15 s) starts when the app takes the press (native queue drain at
+   start or live interaction receipt), not from a native press timestamp;
+   Android and iOS drained and live interactions share this one
+   `MobilePushService` decision path. Offline or unknown-device presses retry
+   inside the bound, then open through `openVerifiedPushSession`, never the
+   active-device fallback; desktop and browser keep their zero-wait behaviour.
 4. `MobilePushService` remembers answered decision keys for the current run only,
    so a repeated press sends no second decision. The native queue acknowledges a
    press only after its decision was answered or its conversation was opened; a
@@ -77,8 +80,10 @@ pending on the Agent and the user answers it in the conversation.
       inventory; a pending ask with another request id is never answered and a
       decision for an ended or newer ask is dropped or opens the conversation.
 - [x] An ask that arrives more than 8 s after a cold-start press is answered
-      within a bound counted from the press's arrival; when the bound ends
-      without the ask, the ask's conversation opens.
+      within a bound counted from the moment the app takes the press; when the
+      bound ends without a sent answer, the ask's conversation opens through
+      the verified opener, and if even that cannot open the press stays
+      unacknowledged.
 - [x] A repeated press for the same ask sends no second decision in the same
       run; nothing is persisted across a process close, so an ask left open on
       the Agent is answered in the conversation; a sign-out or account switch

@@ -103,7 +103,7 @@ class MobilePushService {
     required List<Session> Function(String deviceId) sessionsForDevice,
     required Future<List<Session>> Function(DeviceConfig device) refreshSessions,
     required bool Function() isStillValid,
-    required Future<void> Function(ConversationDestination destination) openDestination,
+    required Future<bool> Function(ConversationDestination destination) openDestination,
   }) async {
     final origin = _matchOriginDevice(readDevices(), deviceId: payload.deviceId);
     if (origin == null) {
@@ -128,10 +128,9 @@ class MobilePushService {
       _logger.info('dropped push tap: session or expiry changed before navigation');
       return false;
     }
-    await openDestination(
+    return openDestination(
       ConversationDestination.session(deviceId: origin.id, sessionId: payload.sessionId),
     );
-    return true;
   }
 
   static DeviceConfig? _matchOriginDevice(List<DeviceConfig> devices, {String? deviceId}) {
@@ -573,6 +572,6 @@ class _InteractionArrival {
   /// The ask the tap answers, when it names one.
   final String? requestId;
 
-  /// The real arrival instant; the bounded ask wait counts from here.
+  /// The moment the app took the press; the bounded ask wait counts from here.
   final DateTime arrivedAt;
 }
