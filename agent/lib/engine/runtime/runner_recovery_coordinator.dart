@@ -332,7 +332,7 @@ class RunnerRecoveryCoordinator {
   }
 
   Never _throwTurnFailed({
-    required RuntimeRecoveryService recovery,
+    required RuntimeRecoveryService? recovery,
     required String? providerInstanceId,
     required String? modelId,
     required RuntimeFailureReason reason,
@@ -340,7 +340,7 @@ class RunnerRecoveryCoordinator {
     required String message,
     String? providerMessage,
   }) {
-    final displayName = recovery.providerDisplayName(providerInstanceId);
+    final displayName = recovery?.providerDisplayName(providerInstanceId);
     throw RuntimeTurnFailed(
       host.sessionId,
       TerminalFailureRecord.fromFailure(
@@ -358,6 +358,18 @@ class RunnerRecoveryCoordinator {
       ),
     );
   }
+
+  /// Closes the turn when repeated malformed rounds exhausted the budget.
+  Never throwMalformedToolCallsExhausted() => _throwTurnFailed(
+    recovery: _recoveryService,
+    providerInstanceId: host.turnRoute.activeProviderInstanceId,
+    modelId: host.turnRoute.effectiveModel,
+    reason: RuntimeFailureReason.toolRuntimeError,
+    title: 'Unreadable tool calls',
+    message:
+        'The model kept sending unreadable tool calls, so this turn was '
+        'stopped. Retry to continue.',
+  );
 
   Never handleLocalAttachmentFailure(
     LocalAttachmentFailure error, {
@@ -421,7 +433,10 @@ class RunnerRecoveryCoordinator {
   }
 
   void recordProviderAttempt(
-      Map<String, int> attempts, String? provider, int attempt) {
+    Map<String, int> attempts,
+    String? provider,
+    int attempt,
+  ) {
     if (provider != null) attempts[provider] = lastRetryAttempt ?? attempt + 1;
   }
 
@@ -513,7 +528,15 @@ class RunnerRecoveryCoordinator {
       );
     }
     final httpFailure = asHttpFailure(error);
-    final providerBody = httpFailure?.body ?? error.toString();
+    // A local failure the provider never sent is not described in the
+    // provider's words and is never classified as a provider reason. A real
+    // transport failure (socket, timeout, connection closed) has no HTTP
+    // failure either, so it keeps its text classification and retry.
+    final isLocalRuntimeFailure =
+        httpFailure == null && error is FormatException;
+    final providerBody = isLocalRuntimeFailure
+        ? null
+        : httpFailure?.body ?? error.toString();
     // Every deadline of this failure comes from one UTC observation and one
     // hint resolution against it, never from wall-clock getters called twice.
     final failureNowUtc = recovery.nowUtc();
@@ -524,19 +547,22 @@ class RunnerRecoveryCoordinator {
     final usageWindowEnvelope =
         httpFailure?.statusCode == 429 &&
         (httpFailure?.isUsageWindowEnvelope ?? false);
-    final usageWindowReset =
-        (hint?.isUsageWindowReset ?? false) ? hint!.retryAfter : null;
+    final usageWindowReset = (hint?.isUsageWindowReset ?? false)
+        ? hint!.retryAfter
+        : null;
     // A zero or short generic throttle header never makes a closed usage
     // window temporary: only a validated usage-window reset is trusted there.
     final hasTrustedReset =
         hint != null && (!usageWindowEnvelope || usageWindowReset != null);
     final trustedRetryAfter = hasTrustedReset ? hint.retryAfter : null;
-    final reason = RuntimeFailureReason.classify(
-      statusCode: httpFailure?.statusCode,
-      body: providerBody,
-      hasTrustedTemporaryReset: hasTrustedReset,
-      usageWindowEnvelope: usageWindowEnvelope,
-    );
+    final reason = isLocalRuntimeFailure
+        ? RuntimeFailureReason.localRuntimeError
+        : RuntimeFailureReason.classify(
+            statusCode: httpFailure?.statusCode,
+            body: providerBody,
+            hasTrustedTemporaryReset: hasTrustedReset,
+            usageWindowEnvelope: usageWindowEnvelope,
+          );
     // A restored automatic retry continues the saved bound: the seed applies
     // only to a failure whose ladder carries the bound across restarts.
     final retryBase =
@@ -660,14 +686,13 @@ class RunnerRecoveryCoordinator {
     // One canonical UTC due time for a trusted provider reset: the notice, the
     // provider-instance hold, and the scheduled retry all name this instant.
     final trustedReset = usageWindowReset != null ? trustedRetryAfter : null;
-    final dueAt = trustedReset == null
-        ? null
-        : failureNowUtc.add(trustedReset);
+    final dueAt = trustedReset == null ? null : failureNowUtc.add(trustedReset);
     // A validated hold that is already longer wins: the notice, the persisted
     // wait and the actual admission all use the effective stored instant.
     var canonicalDueAt = dueAt;
     final decision = reason.decision();
-    final hasDurableOwner = host.authoritativeWorkItemId != null &&
+    final hasDurableOwner =
+        host.authoritativeWorkItemId != null &&
         host.authoritativeRunId != null &&
         host.authoritativeGeneration != null;
     // A delegated tool run has no durable owner to claim a retry on: it parks
@@ -824,7 +849,8 @@ class RunnerRecoveryCoordinator {
         resumed = await recovery.waitForRetry(
           host.sessionId,
           waitDelay.isNegative ? Duration.zero : waitDelay,
-          addJitter: waitUntil == null && !TransientRetryLadder.isTemporary(reason),
+          addJitter:
+              waitUntil == null && !TransientRetryLadder.isTemporary(reason),
           runId: host.authoritativeRunId,
           dueAt: waitUntil,
         );
@@ -925,8 +951,10 @@ class RunnerRecoveryCoordinator {
       message: '$noticeBody$retryNote',
       // The streaming note is not rebuildable from a number, so it stays in the
       // body the Client renders; otherwise the Client writes the retry
-      // sentence itself.
-      providerMessage: streamStarted ? '$noticeBody$retryNote' : noticeBody,
+      // sentence itself. A local failure has no provider words to show.
+      providerMessage: isLocalRuntimeFailure
+          ? null
+          : (streamStarted ? '$noticeBody$retryNote' : noticeBody),
       forceBlocked: true,
       runId: host.authoritativeRunId,
       // The terminal notice names the budget the run already spent, so a

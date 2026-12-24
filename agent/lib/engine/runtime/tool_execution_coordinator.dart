@@ -234,6 +234,20 @@ class ToolExecutionCoordinator {
 
     final toolTiming =
         <String, ({DateTime startedAt, DateTime terminalAt, int runtimeMs})>{};
+    // A call whose arguments could not be decoded is answered without running:
+    // it never starts and never marks itself executing. Its one terminal event
+    // is published at the end, after the checkpoint that makes it durable.
+    final rejectedCalls = toolCallsToRun
+        .where((call) => call.argumentParseError != null)
+        .toList();
+    toolCallsToRun.removeWhere((call) => call.argumentParseError != null);
+    for (final toolCall in rejectedCalls) {
+      typedResults[toolCall.id] = ToolRejection.forCall(
+        registry,
+        toolCall.name,
+        argumentParseError: toolCall.argumentParseError,
+      );
+    }
     if (toolCallsToRun.isNotEmpty) {
       final executedResults = parallel
           ? await _executeParallel(
@@ -287,7 +301,7 @@ class ToolExecutionCoordinator {
         ),
       );
     }
-    final batchGuardedResults = _guardTypedBatch(typedResults);
+    final batchGuardedResults = ToolOutputGuard.guardTypedBatch(typedResults);
     typedResults
       ..clear()
       ..addAll(batchGuardedResults);
@@ -333,9 +347,10 @@ class ToolExecutionCoordinator {
       removeRestartTerminalizedToolCallIds: toolCalls.map((call) => call.id),
     );
     if (onToolEvent != null) {
-      for (final toolCall in toolCallsToRun.where(
-        (call) => _defersMediaEvent(call.name),
-      )) {
+      for (final toolCall in [
+        ...toolCallsToRun.where((call) => _defersMediaEvent(call.name)),
+        ...rejectedCalls,
+      ]) {
         final result = typedResults[toolCall.id]!;
         final timing = toolTiming[toolCall.id];
         await _maybeEmitToolEvent(
@@ -698,14 +713,14 @@ class ToolExecutionCoordinator {
           // the workspace's tool group policy; the rejection names which.
           await finishCall(
             toolCall,
-            ToolRejection.forCall(registry, toolCall.name),
+            ToolRejection.forCall(registry, toolCall.name, argumentParseError: toolCall.argumentParseError),
             startedAt,
           );
           return;
         }
         ToolExecutionResult typedResult;
         try {
-          typedResult = _guardTypedResult(
+          typedResult = ToolOutputGuard.guardTypedResult(
             _applyLateResultIsolation(
               toolCall.id,
               await resolution.tool.executeResult(
@@ -719,7 +734,7 @@ class ToolExecutionCoordinator {
             ),
           );
         } catch (e) {
-          typedResult = _guardTypedResult(
+          typedResult = ToolOutputGuard.guardTypedResult(
             ToolExecutionResult.text(
               'Error executing tool: $e',
               isError: true,
@@ -777,7 +792,7 @@ class ToolExecutionCoordinator {
   }) async {
     final argumentsString = _eventInputFor(toolCall);
     final startedAt = startedAtOverride ?? DateTime.now().toUtc();
-    if (emitStartEvent && onToolEvent != null) {
+    if (emitStartEvent && onToolEvent != null && toolCall.argumentParseError == null) {
       await _maybeEmitToolEvent(
         cancellationScope,
         emit: () => onToolEvent(
@@ -812,7 +827,7 @@ class ToolExecutionCoordinator {
     } else {
       final resolution = registry.resolveCall(toolCall);
       if (resolution == null) {
-        typedResult = ToolRejection.forCall(registry, toolCall.name);
+        typedResult = ToolRejection.forCall(registry, toolCall.name, argumentParseError: toolCall.argumentParseError);
       } else {
         try {
           typedResult = _applyLateResultIsolation(
@@ -835,7 +850,7 @@ class ToolExecutionCoordinator {
         }
       }
     }
-    typedResult = _guardTypedResult(typedResult);
+    typedResult = ToolOutputGuard.guardTypedResult(typedResult);
     final result = typedResult.displayText;
     final terminalAt = DateTime.now().toUtc();
     final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
@@ -899,60 +914,6 @@ class ToolExecutionCoordinator {
       );
     }
     return (result: typedResult);
-  }
-
-  static ToolExecutionResult _guardTypedResult(
-    ToolExecutionResult result, {
-    int maxChars = ToolOutputGuard.maxResultChars,
-  }) {
-    final textBlocks = result.blocks.whereType<ToolTextBlock>().toList();
-    final totalChars = textBlocks.fold<int>(
-      0,
-      (sum, block) => sum + block.text.length,
-    );
-    if (totalChars <= maxChars) return result;
-    var remainingChars = maxChars;
-    var remainingTextBlocks = textBlocks.length;
-    final blocks = <ToolResultBlock>[];
-    for (final block in result.blocks) {
-      if (block is! ToolTextBlock) {
-        blocks.add(block);
-        continue;
-      }
-      final allowance = remainingTextBlocks == 0
-          ? 1
-          : (remainingChars ~/ remainingTextBlocks).clamp(1, maxChars);
-      final text = ToolOutputGuard.guardResult(block.text, maxChars: allowance);
-      blocks.add(ToolTextBlock(text: text));
-      remainingChars = (remainingChars - text.length).clamp(0, maxChars);
-      remainingTextBlocks--;
-    }
-    return ToolExecutionResult(
-      blocks: blocks,
-      isError: result.isError,
-      errorCode: result.errorCode,
-    );
-  }
-
-  static Map<String, ToolExecutionResult> _guardTypedBatch(
-    Map<String, ToolExecutionResult> results,
-  ) {
-    final guarded = <String, ToolExecutionResult>{
-      for (final entry in results.entries)
-        entry.key: _guardTypedResult(entry.value),
-    };
-    final total = guarded.values.fold<int>(
-      0,
-      (sum, result) => sum + result.displayText.length,
-    );
-    if (total <= ToolOutputGuard.maxBatchChars || guarded.isEmpty) {
-      return guarded;
-    }
-    final fairShare = ToolOutputGuard.maxBatchChars ~/ guarded.length;
-    return {
-      for (final entry in guarded.entries)
-        entry.key: _guardTypedResult(entry.value, maxChars: fairShare),
-    };
   }
 
   static Future<void> _appendToolMessage(
