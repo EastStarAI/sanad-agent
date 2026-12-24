@@ -48,6 +48,27 @@ const Map<String, Object> _platformTool = {
 /// Model-visible schemas for a workspace turn, keyed by the names the payload
 /// transmits.
 const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
+  'background_task': {
+    'description':
+        'Follow or stop a call that is running in the background of this conversation. `list` shows every task, `output` reads the latest output of one task, and `stop` cancels one task. A finished result arrives in the conversation by itself; there is no wait action.',
+    'parameters': {
+      'type': 'object',
+      'properties': {
+        'action': {
+          'type': 'string',
+          'enum': ['list', 'output', 'stop'],
+          'description': 'What to do with the background work.',
+        },
+        'task_id': {
+          'type': 'string',
+          'description':
+              'The task id from the first entry; required for output and stop.',
+        },
+      },
+      'required': ['action'],
+      'additionalProperties': false,
+    },
+  },
   'web_search': {
     'description':
         'Search the web from the local runtime with optional domain filtering and result limits.',
@@ -137,6 +158,8 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
       'additionalProperties': false,
     },
   },
+  // The background arguments and `timeout_ms` are added by
+  // `BackgroundCallArguments` when `ToolsRegistry` builds the payload, not by the tool.
   'shell_execute': {
     'description':
         'Execute a shell command. Starts inside the active workspace; do not "cd" to it.',
@@ -149,7 +172,6 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
           'description':
               'Optional subdirectory relative to workspace root. Do not use for root.',
         },
-        'timeout_ms': {'type': 'integer'},
         'description': {
           'type': 'string',
           'description':
@@ -467,6 +489,7 @@ void main() {
     expect(
       registry.payloadTools.map((tool) => tool.schema.name).toList(),
       <String>[
+        'background_task',
         'file_edit',
         'file_read',
         'file_write',
@@ -509,6 +532,7 @@ void main() {
       expect(
         registry.payloadTools.map((tool) => tool.schema.name).toList(),
         <String>[
+          'background_task',
           'client_screenshot',
           'skill_load',
           'system_ask_user',
@@ -555,6 +579,7 @@ void main() {
     expect(
       registry.payloadTools.map((tool) => tool.schema.name).toList(),
       <String>[
+        'background_task',
         'skill_load',
         'system_ask_user',
         'view_image',
