@@ -215,13 +215,24 @@ class NotificationDispatcher {
 
   /// Withdraws what a conversation already showed when its switch turns off.
   ///
+  /// [unresolvedAsks] are the asks durable storage still records as awaiting an
+  /// answer. A restart empties the in-memory map, so without them a
+  /// notification shown before the restart would outlive the switch.
   /// Turning it back on never resends: the withdrawn keys stay retired.
-  void onNotificationsDisabled(String sessionId) => _withdrawSession(
+  void onNotificationsDisabled(
+    String sessionId, {
+    Iterable<NotificationAsk> unresolvedAsks = const [],
+  }) => _withdrawSession(
     sessionId,
     NotificationWithdrawReason.notificationsDisabled,
+    unresolvedAsks: unresolvedAsks,
   );
 
-  void _withdrawSession(String sessionId, String reason) {
+  void _withdrawSession(
+    String sessionId,
+    String reason, {
+    Iterable<NotificationAsk> unresolvedAsks = const [],
+  }) {
     final keys = [
       for (final entry in _pending.entries)
         if (entry.value.ask.sessionId == sessionId) entry.key,
@@ -232,6 +243,19 @@ class NotificationDispatcher {
       pending.timer?.cancel();
       pending.timer = null;
       _publishWithdraw(pending, reason);
+    }
+    for (final ask in unresolvedAsks) {
+      final key = _key(ask.sessionId, ask.requestId);
+      if (_retired.containsKey(key)) continue;
+      _retire(key);
+      _publishWithdraw(
+        _PendingAsk(
+          ask: ask,
+          locale: NotificationLocale.fallback,
+          accountWide: true,
+        ),
+        reason,
+      );
     }
   }
 

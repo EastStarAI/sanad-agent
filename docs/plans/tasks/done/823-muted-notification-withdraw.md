@@ -49,65 +49,65 @@ The Agent decides; the Clients follow. No cloud-server change and no
 - [x] Write this task file with the locked decisions.
 
 ### G1 - Red tests (failing first, one named contract each)
-- [ ] `notification_dispatcher_test.dart`: a restarted dispatcher (empty memory)
+- [x] `notification_dispatcher_test.dart`: a restarted dispatcher (empty memory)
       withdraws an ask passed as durable, with the derived event id and reason
       `notifications_disabled`; a key already retired is not withdrawn twice.
-- [ ] `run_session_permission_projection_test.dart`: with an
+- [x] `run_session_permission_projection_test.dart`: with an
       `awaiting_permission` suspended checkpoint stored for the conversation
       and a dispatcher that remembers no ask, switching off publishes one
       withdrawal for `eventIdFor(sessionId, requestId)` and keeps the
       checkpoint.
-- [ ] `run_session_permission_projection_test.dart`: one update carrying
+- [x] `run_session_permission_projection_test.dart`: one update carrying
       `model` and `notifications_enabled` answers `session_preferences_updated`
       whose payload carries the stored `metadata.notifications_enabled`.
 
 ### G2 - Implementation
-- [ ] `NotificationDispatcher.onNotificationsDisabled` also withdraws durable
+- [x] `NotificationDispatcher.onNotificationsDisabled` also withdraws durable
       asks supplied by its caller, skipping keys already retired.
-- [ ] `applySessionNotificationPreference` derives those asks from the
+- [x] `applySessionNotificationPreference` derives those asks from the
       session's `awaiting_permission` checkpoints (identity from request id,
       kind from the stored tool name and payload) and passes them on off.
-- [ ] `buildSessionPreferencesEnvelope` adds the stored metadata to the
+- [x] `buildSessionPreferencesEnvelope` adds the stored metadata to the
       `session_preferences_updated` payload when the switch changed too.
 
 ### G3 - Documentation
-- [ ] `docs/technical/communication_protocols.md` §7.13 states the restart-safe
+- [x] `docs/technical/communication_protocols.md` §7.13 states the restart-safe
       withdrawal source and the combined answer's metadata.
-- [ ] `docs/llms.txt` gets the archived task line.
+- [x] `docs/llms.txt` gets the archived task line.
 
 ### G4 - Verification and delivery
-- [ ] Focused suites with durations, `fvm dart analyze`, `agent/test/guards`.
-- [ ] Landing checks: `ruby scripts/ci/check_plan_numbers.rb` and
+- [x] Focused suites with durations, `fvm dart analyze`, `agent/test/guards`.
+- [x] Landing checks: `ruby scripts/ci/check_plan_numbers.rb` and
       `ruby scripts/ci/check_done_gates.rb main` from the root with
       `LC_ALL=en_US.UTF-8`.
-- [ ] Archive this file to `docs/plans/tasks/done/`, commit locally, no push,
+- [x] Archive this file to `docs/plans/tasks/done/`, commit locally, no push,
       no PR, no tracker.
 
 ## Acceptance Criteria
 
-- [ ] Given a notification shown before the Agent restarted, when the
+- [x] Given a notification shown before the Agent restarted, when the
       conversation's switch is turned off after the restart, then one
       withdrawal with reason `notifications_disabled` is published for the
       ask's derived event id and it reaches the account.
-- [ ] Given no stored unresolved checkpoint, when the switch turns off, then
+- [x] Given no stored unresolved checkpoint, when the switch turns off, then
       only the in-memory asks are withdrawn as before.
-- [ ] Given one update carrying a model change and a switch change, then the
+- [x] Given one update carrying a model change and a switch change, then the
       `session_preferences_updated` payload carries the route transition and
       `metadata.notifications_enabled` from storage.
-- [ ] Given a switch-only update, then `session_updated` still answers with the
+- [x] Given a switch-only update, then `session_updated` still answers with the
       full projection, and given a route-only update, then the route event
       carries no metadata it did not change.
 
 ## Definition of Done
 
-- [ ] Every acceptance criterion is covered by a focused test that fails
+- [x] Every acceptance criterion is covered by a focused test that fails
       without the change.
-- [ ] `fvm dart analyze` is clean and the guards pass, with durations
+- [x] `fvm dart analyze` is clean and the guards pass, with durations
       recorded.
-- [ ] The owning documentation is updated in this branch.
-- [ ] This task file is archived to `docs/plans/tasks/done/` with its
+- [x] The owning documentation is updated in this branch.
+- [x] This task file is archived to `docs/plans/tasks/done/` with its
       `docs/llms.txt` line.
-- [ ] No push, no PR, no tracker update, no runtime started.
+- [x] No push, no PR, no tracker update, no runtime started.
 
 ## Timing
 

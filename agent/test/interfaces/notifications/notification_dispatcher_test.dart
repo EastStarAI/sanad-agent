@@ -602,6 +602,37 @@ void main() {
       expect(harness.withdrawals, hasLength(1));
     });
 
+    test('a restarted dispatcher withdraws a durable ask on switch off', () {
+      final harness = _Harness();
+      final durable = NotificationAsk(
+        sessionId: 'session-1',
+        requestId: 'request-restart',
+        eventId: NotificationAsk.eventIdFor('session-1', 'request-restart'),
+        kind: NotificationKind.permissionRequest,
+        excerpt: '',
+      );
+
+      // A restarted process remembers no ask, so the switch derives what was
+      // shown from durable storage and hands it to the withdrawal.
+      harness.dispatcher.onNotificationsDisabled(
+        'session-1',
+        unresolvedAsks: [durable],
+      );
+      harness.dispatcher.onNotificationsDisabled(
+        'session-1',
+        unresolvedAsks: [durable],
+      );
+
+      expect(harness.withdrawals, hasLength(1));
+      final withdrawal = harness.notificationOf(harness.withdrawals.single);
+      expect(withdrawal['event_id'], durable.eventId);
+      expect(withdrawal['request_id'], 'request-restart');
+      expect(
+        withdrawal['reason'],
+        NotificationWithdrawReason.notificationsDisabled,
+      );
+    });
+
     test('a failing switch read never reaches the ask flow', () {
       final instructions = <NotificationInstructionMessage>[];
       final dispatcher = NotificationDispatcher(

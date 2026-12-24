@@ -136,6 +136,13 @@ Map<String, dynamic>? buildSessionPreferencesEnvelope({
           payload: {
             ...route.toPayload(),
             if (hasThinkingModeKey) 'thinking_mode': effectiveThinkingMode,
+            // This event is the command's only answer, so it restates the
+            // stored conversation metadata: a switch changed in the same
+            // update would otherwise be lost (Clients project
+            // `metadata.notifications_enabled` from it).
+            'metadata':
+                sessionManager.getSessionMetadata(sessionId) ??
+                const <String, dynamic>{},
           },
           eventId: route.eventId!,
           delivery: const DeliveryPolicy.platformFamily(

@@ -39,6 +39,8 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_route_transition_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -49,6 +51,7 @@ import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.da
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart'
@@ -867,6 +870,103 @@ void main() {
 
       expect(afterRestart, isEmpty);
     });
+
+    test(
+      'switching off after a restart withdraws the ask stored as suspended',
+      () {
+        final now = DateTime.now();
+        sessions.saveSuspendedCheckpoint(
+          SuspendedCheckpoint(
+            checkpointId: 'perm-ask-restart',
+            sessionId: 'run-session',
+            requestId: 'ask-restart',
+            toolCallId: 'call-ask-restart',
+            toolName: 'shell_execute',
+            status: 'awaiting_permission',
+            toolArguments: const {'command': 'git status'},
+            permissionPayload: const {
+              'request_id': 'ask-restart',
+              'tool_name': 'shell_execute',
+              'session_id': 'run-session',
+            },
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        // The dispatcher in this group remembers no ask: the withdrawal can
+        // only come from what the Agent stored about the pending ask.
+        handler.buildSessionPreferencesEnvelope(notificationsCommand(false));
+
+        expect(instructionCount(CanonicalEventTypes.notificationWithdraw), 1);
+        final withdrawal = notifications.singleWhere(
+          (instruction) =>
+              instruction.eventType == CanonicalEventTypes.notificationWithdraw,
+        );
+        final payload =
+            withdrawal.payload[NotificationWire.payloadKey]
+                as Map<String, dynamic>;
+        expect(
+          payload['event_id'],
+          NotificationAsk.eventIdFor('run-session', 'ask-restart'),
+        );
+        expect(
+          payload['reason'],
+          NotificationWithdrawReason.notificationsDisabled,
+        );
+        expect(
+          sessions.getSuspendedCheckpointByRequestId('ask-restart'),
+          isNotNull,
+          reason: 'the switch silences the notification, not the pending ask',
+        );
+      },
+    );
+
+    test(
+      'one update changing the model and the switch answers the stored switch',
+      () {
+        final state = sessions.db.state;
+        final routeCoordinator = SessionRouteMutationCoordinator(
+          state: state,
+          workItems: PersistedRuntimeStateRepository.fromState(state).workItems,
+          transitions: SessionRouteTransitionRepository(state),
+          providerInstances: ProviderInstanceRepository.fromDatabase(state.db),
+        );
+        final routed = SessionQueryHandler(
+          sessionManager: sessions,
+          bridge: SanadProtocolBridge(),
+          routeCoordinator: routeCoordinator,
+        );
+
+        final envelope = routed.buildSessionPreferencesEnvelope(
+          CanonicalEvent(
+            type: CanonicalEventTypes.updateSessionPreferences,
+            sessionId: 'run-session',
+            payload: const {
+              'request_id': 'req-both',
+              'session_id': 'run-session',
+              'provider_instance_id': 'inst-run-projection',
+              'model': 'next-model',
+              'notifications_enabled': false,
+            },
+          ),
+        );
+
+        expect(envelope, isNotNull);
+        expect(
+          envelope!['event'] ?? envelope['type'],
+          CanonicalEventTypes.sessionPreferencesUpdated,
+        );
+        final payload = Map<String, dynamic>.from(envelope['payload'] as Map);
+        expect(payload['model'], 'next-model');
+        final metadata = Map<String, dynamic>.from(payload['metadata'] as Map);
+        expect(
+          metadata['notifications_enabled'],
+          isFalse,
+          reason: 'the route event is the only answer, so it carries the switch',
+        );
+      },
+    );
   });
 
   /// A stale session copy is worse than a missing one: the Client shows a mode
