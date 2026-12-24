@@ -110,8 +110,9 @@ The CLI auto-discovers active runtime configuration from `SANAD_HOME`:
      a process id that is still alive (the current PID needs no command read;
      another live PID is stale only when one bounded `ps`/CIM read with a 2 s
      limit returns a whole lower-case command containing neither `sanad` nor
-     `daemon.dart`, with unreadable, empty, or late answers staying alive and a
-     late helper ended; a reused PID whose command contains `sanad` stays alive
+     `daemon.dart`. The limit covers helper exit and command output; unreadable,
+     empty, late, or OS name-only answers stay alive, and a late helper is
+     ended. A reused PID whose command contains `sanad` stays alive
      — today's wait, accepted until start-time identity exists), and its
      `home_id` matches the selected
      Home's identity; the answer is then accepted only when `/health` reports

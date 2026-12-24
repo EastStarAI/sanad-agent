@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -58,9 +59,12 @@ class LocalGatewayEndpointRecord {
   /// A record left behind by a crashed or stopped daemon keeps pointing at a
   /// port that another process may since have taken, so callers must treat a
   /// dead owner as a stale record rather than as an endpoint.
-  Future<bool> get ownerProcessIsAlive async => ownerProcessId == pid ||
+  Future<bool> get ownerProcessIsAlive async =>
+      ownerProcessId == pid ||
       (isProcessAlive(ownerProcessId) &&
-          isLiveEndpointOwnerCommand(await readOwnerProcessCommand(ownerProcessId)));
+          isLiveEndpointOwnerCommand(
+            await readOwnerProcessCommand(ownerProcessId),
+          ));
 
   /// Publishes the endpoint this process bound for the active Home.
   ///
@@ -298,27 +302,49 @@ bool isProcessAlive(int processId) {
 
 bool isLiveEndpointOwnerCommand(String? command) {
   final lower = command?.trim().toLowerCase() ?? '';
-  return lower.isEmpty || lower.contains('sanad') || lower.contains('daemon.dart');
+  // ps can return only the accounting name when arguments are unavailable.
+  return lower.isEmpty ||
+      RegExp(r'^(\[[^\]]+\]|\([^()]+\))$').hasMatch(lower) ||
+      lower.contains('sanad') ||
+      lower.contains('daemon.dart');
 }
 
-Future<String?> readOwnerProcessCommand(int processId,
-    {Process? helper, Duration timeout = const Duration(seconds: 2)}) async {
+Future<String?> readOwnerProcessCommand(
+  int processId, {
+  Process? helper,
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  StreamSubscription<String>? stdout;
+  StreamSubscription<List<int>>? stderr;
   try {
     helper ??= await _startOwnerCommandProcess(processId);
-    final code = await helper.exitCode.timeout(timeout);
-    final text = await helper.stdout.transform(utf8.decoder).join();
-    return code == 0 && text.trim().isNotEmpty ? text.trim() : null;
+    final text = StringBuffer();
+    stdout = helper.stdout.transform(utf8.decoder).listen(text.write);
+    stderr = helper.stderr.listen(null, onError: (Object _) {});
+    final results = await Future.wait([
+      helper.exitCode,
+      stdout.asFuture(0),
+    ], eagerError: true).timeout(timeout);
+    final command = text.toString().trim();
+    return results.first == 0 && command.isNotEmpty ? command : null;
   } catch (_) {
     helper?.kill(ProcessSignal.sigkill);
     return null;
+  } finally {
+    await stdout?.cancel();
+    await stderr?.cancel();
   }
 }
 
 Future<Process> _startOwnerCommandProcess(int processId) => Platform.isWindows
     ? Process.start('powershell', [
-        '-NoProfile', '-Command',
+        '-NoProfile',
+        '-Command',
         '(Get-CimInstance Win32_Process -Filter '
             '"ProcessId=$processId").CommandLine',
       ])
-    : Process.start('ps', ['-ww', '-p', '$processId', '-o', 'command='],
-        environment: const {'LC_ALL': 'C'});
+    : Process.start(
+        'ps',
+        ['-ww', '-p', '$processId', '-o', 'command='],
+        environment: const {'LC_ALL': 'C'},
+      );
