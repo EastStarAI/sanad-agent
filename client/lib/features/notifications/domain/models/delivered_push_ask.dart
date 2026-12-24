@@ -41,6 +41,14 @@ class DeliveredPushAsk extends Equatable {
   /// the Android tag and id encoded by the native bridge.
   final String handle;
 
+  /// The Android tray id every copy of one ask shares.
+  ///
+  /// FCM posts a notification message under id `0` by default, so the relay's
+  /// copy of an ask is `(session:kind@request_id, 0)`. The Client posts its own
+  /// copy under the same identity, which is what makes the later copy replace
+  /// the earlier one instead of stacking beside it.
+  static const int trayId = 0;
+
   final String sessionId;
   final String kind;
 

@@ -270,7 +270,9 @@ data-only message. It carries only matching identity (`sanad_instruction`,
   (`session_id:kind@request_id`) and forwarding nothing to the display
   pipeline. The relay uses that tag for a system-posted dispatch and the Client
   uses it for a locally presented ask, so one withdrawal reaches both even when
-  the app process is closed: the FCM service runs without a Flutter engine. A
+  the app process is closed: the FCM service runs without a Flutter engine.
+  Both copies share the tag whatever id they were posted with, so the same
+  withdrawal also retires a leftover copy from an older app version. A
   force-stopped app receives nothing until its next open, when authoritative
   replay removes proven-resolved asks.
 - Matching is by ask identity: a delivered copy of another ask (another
@@ -398,14 +400,25 @@ command; no new authorization path exists for mobile.
   local, desktop, and web paths continue using `NotificationSessionOpener`
   unchanged. Moving legacy local notification decisions onto a private
   app-owned `PendingIntent` target is tracked as a security follow-up.
-- **Android local notification identity:** Local notifications on Android use
-  their numeric `request.id` for both `show` and `cancel` (no tray tag or id
-  `0`), because `flutter_local_notifications` keys tap and action
-  `PendingIntent`s by numeric id rather than tray tag; `(tag, 0)` can retarget
-  a different session. Local withdrawal keeps the existing event-ID guard.
-  Reconciling active notifications across restart and provider-only tray
-  removal remain tracked follow-ups; keeping the socket path may show an
-  occasional second tray entry.
+- **Android ask-copy identity:** The relay posts an ask as a system notification
+  under `(tag = session:kind@request_id, id = 0)`: it sets
+  `android.notification.tag` and FCM posts the message with its default id `0`.
+  The Client posts its own copy of the same ask under exactly that identity
+  (`SanadAskCopyCore` / `SanadPushBridge.postAskCopy`), so the later copy
+  replaces the earlier one instead of stacking, and one withdrawal by tag
+  retires both. The copy is `onlyAlertOnce`, so the Client copy never raises a
+  second alert when it updates an existing entry; the relay's copy is
+  provider-owned. Tap and Allow/Deny intents are the bridge's own, keyed by a
+  stable request code per ask and action, and re-enter the bounded tap FIFO as
+  `sanad_local_ask` intents carrying the canonical envelope and action id.
+  `flutter_local_notifications` cannot express this identity safely: it keys
+  its `PendingIntent`s by numeric tray id, so every ask posted under id `0`
+  would retarget the newest payload. It stays the fallback for a copy without a
+  tag or a refused native post and keeps its numeric id; a tagged ask is
+  withdrawn under both ids, and removal is by tag (plus tray read-back), so an
+  app update leaves no old copy that cannot be withdrawn. Reconciling active
+  notifications across restart and provider-only tray removal remain tracked
+  follow-ups.
 - **Forged Android intent limit:** There is no private tap activity for FCM;
   `MainActivity` is exported as the launcher, so another app can send a forged
   intent carrying `sanad_envelope`. Before dispatching to plugins (cold in

@@ -57,56 +57,66 @@ conversation.
 ## Gates
 
 ### G0 - Task record
-- [ ] Write this task file and commit it.
+- [x] Write this task file and commit it.
 
 ### G1 - Red tests
-- [ ] Dart: an Android ask copy is posted under the relay identity `(tag, 0)`
+- [x] Dart: an Android ask copy is posted under the relay identity `(tag, 0)`
       through the native channel, and its withdrawal cancels that identity.
-- [ ] Kotlin JVM: the ask tray identity is `(tag, 0)`, request codes are stable and
+- [~] Kotlin JVM: the ask tray identity is `(tag, 0)`, request codes are stable and
       distinct per ask and action, and a withdrawal selects every id under its tag.
+      The suites exist and pass, but the core did not exist before this branch, so
+      the recorded red-first evidence is the Dart identity test above.
 
 ### G2 - Implementation
-- [ ] Kotlin `SanadAskCopy` core model/parser/request codes and bridge post,
+- [x] Kotlin `SanadAskCopy` core model/parser/request codes and bridge post,
       intent construction, and local-ask intent ingress.
-- [ ] Dart adapter: native post on Android, tray-id-0 cancel for a tagged ask;
+- [x] Dart adapter: native post on Android, tray-id-0 cancel for a tagged ask;
       service gate no longer requires the iOS collapse identifier.
 
 ### G3 - Documentation
-- [ ] Update `docs/technical/mobile_push_delivery.md` and
+- [x] Update `docs/technical/mobile_push_delivery.md` and
       `client/lib/features/notifications/AGENTS.md` where the identity sentences
       become wrong.
 
 ### G4 - Verification and delivery
-- [ ] Focused Dart suites with durations, Kotlin JVM tests, `fvm flutter analyze`,
+- [x] Focused Dart suites with durations, Kotlin JVM tests, `fvm flutter analyze`,
       `client/test/guards`.
-- [ ] Root landing checks (`check_plan_numbers.rb`, `check_done_gates.rb main`).
-- [ ] Move this task to `docs/plans/tasks/done/`, update `docs/llms.txt`, commit locally.
+      `notification_backend_native_test.dart` passed (25 tests, 3.1s); guards plus
+      `mobile_push_service_test.dart`, `notification_display_matrix_test.dart` and
+      `notification_push_wakeup_dedupe_test.dart` passed together (116 tests,
+      19.4s, queue wait 100s); the JVM suites passed (`SanadAskCopyCoreTest` 6,
+      `SanadPushBridgeCoreTest` 9, build 57s with `--no-daemon`); the analyzer is
+      clean (10.7s).
+- [x] Root landing checks (`check_plan_numbers.rb`, `check_done_gates.rb main`).
+- [x] Move this task to `docs/plans/tasks/done/`, update `docs/llms.txt`, commit locally.
 
 ## Acceptance Criteria
 
-- [ ] Given an ask with a request id, when the Client presents it on Android, then
+- [x] Given an ask with a request id, when the Client presents it on Android, then
       the tray entry is `(session:kind@request_id, 0)`, the same identity the relay
       posted, and the Client copy is `onlyAlertOnce`.
-- [ ] Given two asks in the tray, when either copy is tapped or its action pressed,
+- [x] Given two asks in the tray, when either copy is tapped or its action pressed,
       then the interaction names that ask's own envelope and action.
-- [ ] Given an answer, when the withdrawal runs, then every copy under the ask tag is
+- [x] Given an answer, when the withdrawal runs, then every copy under the ask tag is
       removed in both arrival orders, including copies painted while the app was
       closed.
-- [ ] Given iOS, macOS, Windows, or Linux, when the change ships, then those paths
+- [x] Given iOS, macOS, Windows, or Linux, when the change ships, then those paths
       behave as before.
-- [ ] Automated coverage proves the identity and the withdrawal selection; the
-      device-only rows are listed for the live test.
+- [~] Automated coverage proves the identity and the withdrawal selection; the
+      device-only rows are listed for the live test. The identity and selection are
+      covered; the emulator rows are listed in the hand-off report.
 
 ## Definition of Done
 
-- [ ] Focused suites, Kotlin JVM tests, analyzer, guards, and landing checks pass with durations recorded.
-- [ ] Owned docs match the code.
-- [ ] Task file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
-- [ ] Local commit only; no push, no PR, no attribution lines, no tracker update, no runtime started.
+- [x] Focused suites, Kotlin JVM tests, analyzer, guards, and landing checks pass with durations recorded.
+- [x] Owned docs match the code.
+- [x] Task file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] Local commit only; no push, no PR, no attribution lines, no tracker update, no runtime started.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| Writer | subq-savant-1.4 | ~175 | ~65 | shared test queue saturated by other runs | three admission refusals before one combined run passed |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time over (queue waits); lines over the 420 estimate; weight as planned; review rounds -

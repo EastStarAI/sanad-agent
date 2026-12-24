@@ -480,7 +480,7 @@ class NotificationService {
     final tag = _tagFor(payload);
     final useNativeAsk = payload.kind.isAsk &&
         rawEvent != null &&
-        payload.relayCollapseKey != null &&
+        (payload.relayCollapseKey != null || tag != null) &&
         _adapter is NativeAskCopyPresenter;
     final request = NotificationPresentationRequest(
       id: payload.notificationId,
@@ -498,7 +498,7 @@ class NotificationService {
       iosCategoryId: MobileNotificationCatalog.categoryIdFor(payload),
       tag: tag,
       iosIdentifier: useNativeAsk ? payload.relayCollapseKey : null,
-      iosEnvelope: useNativeAsk ? jsonEncode(rawEvent) : null,
+      nativeEnvelope: useNativeAsk ? jsonEncode(rawEvent) : null,
     );
     try {
       if (useNativeAsk) {
