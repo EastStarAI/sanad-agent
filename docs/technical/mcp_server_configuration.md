@@ -310,9 +310,10 @@ concurrent misses for one configuration share a single request. A listing that i
 connector is revoked, deleted, or fenced writes neither tools nor a failure back and is not retried,
 so it cannot revive a removed session or its child process. The listing closes no live
 connection, because the pool is shared by connector name across workspaces: a connector disabled
-in one workspace is refused at execution, and the save that disables or removes it closes its
-session while a changed configuration fences the running listing and leaves the session for the
-next connect to replace. Once the daemon is ready, the same manager
+in one workspace is refused at execution, and the save that disables or removes it
+releases its session only when no registered workspace still resolves it enabled, while a
+changed configuration fences the running listing and leaves the session for the next
+connect to replace. Once the daemon is ready, the same manager
 warms the listing for the default scope and each registered workspace in the background, one
 scope at a time; one pass attempts each connector configuration once, failed ones included, it
 opens only enabled connectors, starts no sign-in, shows no card, records only
