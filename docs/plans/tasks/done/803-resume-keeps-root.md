@@ -72,6 +72,9 @@ model never receives the false "No workspace is attached" text.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---:|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 24.1 | 51.2 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-803-resume-keeps-root] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.1 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-803-resume-keeps-root-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 8.3 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 30m vs 84m wall; lines 120 vs 1029; weight 2 vs -; review rounds 2
