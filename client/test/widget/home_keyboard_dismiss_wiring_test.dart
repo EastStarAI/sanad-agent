@@ -398,7 +398,7 @@ void main() {
 
       // Open the sheet at narrow width and dismiss it: crossing the boundary
       // afterwards must not reopen it or hand it to a second owner.
-      await tester.tap(find.byKey(const Key('right_panel_open_btn')));
+      await tester.tap(find.byKey(const Key('right_panel_toggle_btn')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
       await tester.tap(find.byKey(const Key('right_panel_sheet_close_btn')));
@@ -428,7 +428,7 @@ void main() {
       await tester.pumpAndSettle();
       final conversation = tester.element(find.byType(MarkdownRenderScope));
 
-      await tester.tap(find.byKey(const Key('right_panel_open_btn')));
+      await tester.tap(find.byKey(const Key('right_panel_toggle_btn')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
@@ -455,7 +455,7 @@ void main() {
       await pumpHome(tester, size: const Size(1350, 800));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('right_panel_open_btn')));
+      await tester.tap(find.byKey(const Key('right_panel_toggle_btn')));
       // The app bar sits in a DragToMoveArea whose double-tap recognizer holds
       // a single tap until its timeout, exactly as in the running app.
       await tester.pump(const Duration(milliseconds: 400));

@@ -57,6 +57,11 @@ Future<void> _verifySupervisedRestart({
       workingDirectory: Directory.current.path,
       environment: {
         ...Platform.environment,
+        // The runner may itself be a managed Sanad runtime; an unmanaged
+        // launch owns no launcher lease in this temporary Home, so the
+        // supervisor must not inherit its launcher identity.
+        'SANAD_DEV_LAUNCHER_ID': '',
+        'SANAD_DEV_RUNTIME_NONCE': '',
         'SANAD_HOME': sanadHomePath,
         'SANAD_STATE_HOME': sanadStateHomePath,
         'ENABLE_LOCAL_GATEWAY': 'true',

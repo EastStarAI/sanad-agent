@@ -125,7 +125,7 @@ void main() {
       expect(restarted.width, RightPanelWidths.preferred, reason: 'nothing is persisted across a restart');
     });
 
-    test('the width stays inside 320-380 and notifies only on change', () {
+    test('the width keeps a 320 minimum and notifies only on change', () {
       final controller = RightPanelController();
       addTearDown(controller.dispose);
       var notifications = 0;
@@ -134,8 +134,8 @@ void main() {
       controller.setWidth(200);
       expect(controller.width, RightPanelWidths.minimum);
       controller.setWidth(500);
-      expect(controller.width, RightPanelWidths.preferred);
-      controller.setWidth(RightPanelWidths.preferred);
+      expect(controller.width, 500, reason: 'the panel has no maximum of its own');
+      controller.setWidth(500);
       expect(notifications, 2);
     });
 

@@ -30,10 +30,10 @@ class RightPanelController extends ChangeNotifier {
   /// restart starts from [RightPanelWidths.preferred] again.
   double get width => _width;
 
-  /// Records a new docked width inside the panel's own 320-380 range. The
+  /// Records a new docked width above the panel's 320 minimum. The
   /// conversation budget is applied by the workspace, which knows its width.
   void setWidth(double width) {
-    final next = width.clamp(RightPanelWidths.minimum, RightPanelWidths.preferred).toDouble();
+    final next = width.clamp(RightPanelWidths.minimum, double.infinity).toDouble();
     if (next == _width) return;
     _width = next;
     notifyListeners();
