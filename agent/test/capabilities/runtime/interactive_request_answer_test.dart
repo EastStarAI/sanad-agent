@@ -606,6 +606,52 @@ void main() {
       expect(pair['question'], '${'q' * limit}...');
     });
 
+    test('a long name list keeps whole names and states the rest', () {
+      const limit = InteractiveRequestAnswer.maxRequestTextLength;
+      final names = [
+        for (var i = 0; i < 10; i++) 'field_${'$i'.padLeft(2, '0')}${'x' * 56}',
+      ];
+      final fields = [
+        for (final name in names) {'name': name},
+      ];
+
+      List<String> listed(String text, String key) =>
+          ((jsonDecode(text) as Map)[key] as List).cast<String>();
+      void expectBudgeted(List<String> entries) {
+        final kept = entries
+            .where((entry) => !entry.startsWith('...'))
+            .toList();
+        expect(kept, names.take(kept.length), reason: 'whole names only');
+        expect(entries.join(', ').length, lessThanOrEqualTo(limit));
+        expect(entries.last, '... ${names.length - kept.length} more');
+      }
+
+      expectBudgeted(
+        listed(
+          InteractiveRequestAnswer.forDecision(
+            toolName: 'system_request_secret',
+            arguments: {'fields': fields},
+            decision: const {'cancelled': true},
+            timedOut: true,
+          ).text,
+          'fields',
+        ),
+      );
+      expectBudgeted(
+        listed(
+          InteractiveRequestAnswer.forDecision(
+            toolName: 'system_request_secret',
+            arguments: {'fields': fields},
+            decision: {
+              'secret_outcome': 'stored',
+              'secret_names': names,
+            },
+          ).text,
+          'secrets',
+        ),
+      );
+    });
+
     test('a skip cannot claim the allow bit', () {
       expect(
         InteractiveRequestAnswer.hasContradictoryPermissionDecision({

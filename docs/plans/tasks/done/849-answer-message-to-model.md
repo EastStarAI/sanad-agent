@@ -195,6 +195,21 @@ failures). Re-verified after the merge: `fvm dart analyze` clean; the four
 affected suites 89 passed (4.4s); full `test` 6869 passed, 22 skipped, 1 failed
 (the known `run_command_test` timing flake, green alone).
 
+## Review round 4 (weight 5)
+
+The owner decided (card 537) to repair the first and third blocking findings
+only; the restart-between-settlement-and-delivery finding is card 534. One test
+per item, each verified red against the pre-fix code through a temporary commit.
+
+| # | Finding | Fix | Red test |
+|---|---|---|---|
+| 1 | A permission refused after the call moved settled as `executionFailed` | `ToolBackgroundRegistry.move` keeps `permissionDenied` for a real `ToolPermissionDeniedException`, so the delivered entry is the immediate refusal text byte for byte, with no failure prose and no second command | `a moved permission refusal keeps the immediate answer` (through the real moved future) |
+| 3 | The timeout `fields` and stored `secrets` arrays were unbounded | `_listed` keeps whole names within the 400-character budget, then the count left out | `a long name list keeps whole names and states the rest` |
+
+`main` was merged in first. Analyzer clean; five affected suites 116 passed
+(4.6s); guards 43 passed (13.1s); plan-number and done-gate scripts exit 0.
+Product change 38 lines over 2 `lib/` files.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

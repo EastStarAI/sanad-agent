@@ -273,9 +273,9 @@ final class InteractiveRequestAnswer {
       return InteractiveRequestAnswer(
         kind: InteractiveRequestKind.secret,
         outcome: InteractiveRequestOutcome.timedOut,
-        text: jsonEncode({
-          'status': 'timed_out',
-          if (fields.isNotEmpty) 'fields': fields,
+      text: jsonEncode({
+        'status': 'timed_out',
+        if (fields.isNotEmpty) 'fields': _listed(fields),
           'message': 'The user did not provide $named before the time limit.',
         }),
         isError: true,
@@ -293,7 +293,7 @@ final class InteractiveRequestAnswer {
           outcome: InteractiveRequestOutcome.answered,
           text: jsonEncode({
             'status': 'stored',
-            'secrets': names,
+            'secrets': _listed(names),
             'usage':
                 'Pass these names in shell_execute "secrets" to use them. '
                 'Values are never shown to you.',
@@ -442,6 +442,29 @@ final class InteractiveRequestAnswer {
   static List<String> _boundedAll(Iterable<String> values) => [
     for (final value in values) _bounded(value),
   ];
+
+  /// [names] as whole entries within [maxRequestTextLength], then how many
+  /// were left out: a name is never cut, because a partial name is not a name.
+  static List<String> _listed(Iterable<String> names) {
+    final all = names.toList(growable: false);
+    final kept = <String>[];
+    var used = 0;
+    for (final name in all) {
+      final cost = name.length + (kept.isEmpty ? 0 : 2);
+      if (used + cost > maxRequestTextLength) break;
+      kept.add(name);
+      used += cost;
+    }
+    var omitted = all.length - kept.length;
+    if (omitted == 0) return kept;
+    String note() => '... $omitted more';
+    // The remainder note is part of the same budget.
+    while (kept.isNotEmpty && used + 2 + note().length > maxRequestTextLength) {
+      used -= kept.removeLast().length + (kept.isEmpty ? 0 : 2);
+      omitted++;
+    }
+    return [...kept, note()];
+  }
 
   static String _bounded(String value) => boundedRequestText(value);
 
