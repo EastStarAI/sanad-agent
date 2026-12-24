@@ -35,6 +35,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_capabilit
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
+import 'package:sanad_client/features/home/presentation/screens/home_screen.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
@@ -193,16 +194,31 @@ void main() {
     Size size = const Size(1400, 1000),
     void Function(GoRouter router)? onFirstFrame,
     GatewayConnectionStatus? gatewayStatus,
+    Future<String>? splashBootstrap,
+    bool settle = true,
+    AppRouterBuilders builders = const AppRouterBuilders(),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final gatewayCubit = _FakeGatewayConnectionCubit(gatewayStatus ?? const GatewayConnectionStatus.initial());
+    final gatewayCubit = splashBootstrap == null
+        ? _FakeGatewayConnectionCubit(gatewayStatus ?? const GatewayConnectionStatus.initial())
+        : _GatedGatewayConnectionCubit(
+            const GatewayConnectionStatus(
+              localGateway: LocalGatewayStatus.notFound,
+              sanadGateway: SanadGatewayStatus.connecting,
+              actions: [],
+              recommendedRoute: AppRoutes.splash,
+              isDesktop: true,
+            ),
+            splashBootstrap,
+          );
     addTearDown(gatewayCubit.dispose);
     final setup = AppRouter.createRouter(
       authCubit,
-      gatewayConnectionCubit: gatewayStatus == null ? null : gatewayCubit,
+      builders: builders,
+      gatewayConnectionCubit: gatewayStatus == null && splashBootstrap == null ? null : gatewayCubit,
       initialLocation: initialLocation,
       historyController: history,
     );
@@ -236,6 +252,12 @@ void main() {
         ),
       ),
     );
+    if (!settle) {
+      // A pending splash bootstrap keeps an indeterminate progress indicator
+      // animating, so a settling pump would never finish.
+      await tester.pump();
+      return setup.router;
+    }
     await tester.pumpAndSettle();
     return setup.router;
   }
@@ -797,6 +819,106 @@ void main() {
       expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
     });
 
+    testWidgets('a requested destination beats the restore of the last conversation (841)', (tester) async {
+      // The notification opener owns the destination it opens until a route is
+      // presented; a start restore must never replace it.
+      history.requestDestination(tapped);
+      final router = await pumpHome(tester, AppRoutes.home);
+
+      expect(currentPath(router), tapped.routePath);
+      expect(history.snapshot.current, tapped);
+      expect(history.requestedDestination, isNull);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+    });
+
+    testWidgets('a session opened as the splash bootstrap lands stays current (841)', (tester) async {
+      // The live cold start: the splash bootstrap computes /home while the
+      // notification tap is handled, so the automatic route lands after the
+      // tap. The restore of the last conversation must not replace it.
+      final gate = Completer<String>();
+      final router = await pumpHome(tester, AppRoutes.splash, splashBootstrap: gate.future, settle: false);
+      expect(find.text('Sanad'), findsOneWidget, reason: 'the real splash is mounted');
+
+      router.go(tapped.routePath);
+      gate.complete(AppRoutes.home);
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(currentPath(router), tapped.routePath);
+      expect(history.snapshot.current, tapped);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+    });
+
+    testWidgets('a session opened as the splash redirect lands stays current (841)', (tester) async {
+      // The live cold start: the app boots on splash, the redirect to Home is
+      // decided, and the notification tap arrives before Home restores the
+      // device's last conversation.
+      final router = await pumpHome(
+        tester,
+        AppRoutes.splash,
+        gatewayStatus: const GatewayConnectionStatus(
+          localGateway: LocalGatewayStatus.connected,
+          sanadGateway: SanadGatewayStatus.disconnected,
+          actions: [],
+          recommendedRoute: AppRoutes.home,
+          isDesktop: true,
+        ),
+        onFirstFrame: (router) => router.go(tapped.routePath),
+      );
+
+      expect(currentPath(router), tapped.routePath);
+      expect(history.snapshot.current, tapped);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+    });
+
+    testWidgets('a manual product route after the tap drops the request (841)', (tester) async {
+      // The tap records B, then the user opens Schedules from the sidebar before
+      // Home's frame for B: a manual route means the request is no longer the
+      // user's intent, so the next Home restore must not replay it.
+      final router = await pumpHome(
+        tester,
+        restored.routePath,
+        builders: AppRouterBuilders(
+          schedulesBuilder: (context, state) => const HomeScreen(deviceContent: SizedBox.shrink()),
+        ),
+      );
+      expect(history.snapshot.current, restored);
+
+      history.requestDestination(tapped);
+      router.go(tapped.routePath);
+      router.go(AppRoutes.schedulesLocation(deviceA.id));
+      await tester.pumpAndSettle();
+      expect(history.requestedDestination, isNull);
+
+      cacheStore.recordLastDestination(restored);
+      router.go(AppRoutes.home);
+      await tester.pumpAndSettle();
+
+      expect(currentPath(router), restored.routePath);
+    });
+
+    testWidgets('a tap on the already-current conversation is not replayed later (841)', (tester) async {
+      // The tap names the conversation already presented: no route will move,
+      // so no presentation can settle it afterwards. A kept request would be
+      // replayed by the next Home restore over the user's own navigation.
+      final router = await pumpHome(tester, tapped.routePath);
+      expect(history.snapshot.current, tapped);
+
+      history.requestDestination(tapped);
+      expect(history.requestedDestination, isNull, reason: 'already presented');
+
+      cacheStore.recordLastDestination(restored);
+      router.go(AppRoutes.home);
+      await tester.pumpAndSettle();
+
+      expect(currentPath(router), restored.routePath);
+    });
+
     testWidgets('an opened session leaves no entry for superseded list alignment', (tester) async {
       final router = await pumpHome(
         tester,
@@ -1022,4 +1144,15 @@ class _FakeGatewayConnectionCubit extends Fake implements GatewayConnectionCubit
   Stream<GatewayConnectionStatus> get stream => _controller.stream;
 
   void dispose() => unawaited(_controller.close());
+}
+
+/// A gateway whose splash bootstrap stays pending until the test releases it,
+/// so an automatic navigation can be made to land after a user-opened route.
+class _GatedGatewayConnectionCubit extends _FakeGatewayConnectionCubit {
+  _GatedGatewayConnectionCubit(super.state, this._bootstrap);
+
+  final Future<String> _bootstrap;
+
+  @override
+  Future<String> resolveInitialRoute({String? requestedLocation}) => _bootstrap;
 }
