@@ -187,10 +187,7 @@ class SuspendedCheckpointRepository {
   }
 
   void deleteWithResultInHistoryNow() {
-    SqliteTransaction.joinOrRun(
-      _db,
-      () => deleteWithResultInHistory(_db),
-    );
+    SqliteTransaction.joinOrRun(_db, () => deleteWithResultInHistory(_db));
   }
 
   /// Retires checkpoint statuses older builds wrote after a live answer.
@@ -216,15 +213,15 @@ class SuspendedCheckpointRepository {
           resolved_decision = COALESCE(resolved_decision, ?), updated_at = ?
       WHERE status = 'denied'
       ''',
-      [jsonEncode(const {'allowed': false}), now],
+      [
+        jsonEncode(const {'allowed': false}),
+        now,
+      ],
     );
   }
 
   void retireLegacyDecisionStatusesNow() {
-    SqliteTransaction.joinOrRun(
-      _db,
-      () => retireLegacyDecisionStatuses(_db),
-    );
+    SqliteTransaction.joinOrRun(_db, () => retireLegacyDecisionStatuses(_db));
   }
 
   void deleteSuspendedCheckpointByRequestId(String requestId) {
@@ -362,7 +359,10 @@ class SuspendedCheckpointRepository {
     );
     if (unresolved != null &&
         deleteUnresolvedForSessionAndToolCall(db, sessionId, toolCallId)) {
-      return (outcome: WaitCancellationOutcome.cancelled, requestId: unresolved);
+      return (
+        outcome: WaitCancellationOutcome.cancelled,
+        requestId: unresolved,
+      );
     }
     final existing = _findCheckpointRequestId(
       db,
@@ -409,10 +409,9 @@ class SuspendedCheckpointRepository {
   /// Session deletion also removes the session's background tasks (foreign
   /// key), so no checkpoint may outlive the session that answers it.
   static void deleteAllForSession(Database db, String sessionId) {
-    db.execute(
-      'DELETE FROM suspended_checkpoints WHERE session_id = ?',
-      [sessionId],
-    );
+    db.execute('DELETE FROM suspended_checkpoints WHERE session_id = ?', [
+      sessionId,
+    ]);
   }
 
   /// Deletes the checkpoints of [sessionId] that no live background task owns.
@@ -423,9 +422,11 @@ class SuspendedCheckpointRepository {
   /// session that is already stopped. A card whose call moved to the
   /// background is not a wait Stop ends - the background record still owns it
   /// and its live wait survives - so this SQL is the single owner of that rule
-  /// and keeps the checkpoint of every unfinished background task.
-  void deleteSuspendedCheckpointsForSession(String sessionId) {
-    SqliteTransaction.joinOrRun(_db, () {
+  /// and keeps the checkpoint of every unfinished background task. Returning
+  /// the surviving ids from the same transaction avoids an async gap and a
+  /// separate lookup before the `stopped` payload is built.
+  Set<String> deleteSuspendedCheckpointsForSession(String sessionId) {
+    return SqliteTransaction.joinOrRun(_db, () {
       // A checkpoint owned by a live background task belongs to that task, not
       // to the stopped turn: Stop leaves background tasks and their pending
       // cards running.
@@ -442,6 +443,24 @@ class SuspendedCheckpointRepository {
         ''',
         [sessionId],
       );
+      final rows = _db.select(
+        '''
+        SELECT sc.request_id
+        FROM suspended_checkpoints sc
+        WHERE sc.session_id = ?
+          AND sc.status IN (
+            'awaiting_permission', 'decision_ready', 'executing_tool'
+          )
+          AND EXISTS (
+            SELECT 1 FROM background_tool_tasks bt
+            WHERE bt.session_id = sc.session_id
+              AND bt.tool_call_id = sc.tool_call_id
+              AND bt.status IN ('running', 'awaiting_user')
+          )
+        ''',
+        [sessionId],
+      );
+      return {for (final row in rows) row['request_id'] as String};
     });
   }
 }

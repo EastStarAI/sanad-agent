@@ -98,6 +98,29 @@ void main() {
       expect(event, isNull);
     });
 
+    test('leaves the background tool commands to the runtime bridge ingress',
+        () {
+      for (final command in [
+        CanonicalEventTypes.toolBackgroundRequest,
+        CanonicalEventTypes.toolCancelRequest,
+      ]) {
+        final event = CanonicalCommandTranslator.translate({
+          'command': command,
+          'payload': {
+            'request_id': 'req-1',
+            'session_id': 'session-1',
+            'tool_call_id': 'call-1',
+          },
+        });
+
+        expect(
+          event,
+          isNull,
+          reason: '$command has one owner, the runtime bridge ingress',
+        );
+      }
+    });
+
     test('translates every schedule command into a payload canonical event',
         () {
       const commands = [

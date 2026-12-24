@@ -74,6 +74,7 @@ class ToolBackgroundRegistry {
     String? workItemId,
     DateTime? startedAt,
     bool startedInBackground = false,
+    bool allowMove = true,
     List<String> notes = const [],
   }) {
     final task = BackgroundToolTask(
@@ -92,6 +93,7 @@ class ToolBackgroundRegistry {
       startedAt: startedAt ?? _clock(),
       arguments: toolCall.arguments,
       startedInBackground: startedInBackground,
+      allowMove: allowMove,
       notes: notes,
     );
     _tasks[task.taskId] = task;
@@ -331,7 +333,7 @@ class ToolBackgroundRegistry {
   /// then changes nothing.
   bool requestMove(String sessionId, String toolCallId) {
     final task = taskForToolCall(sessionId, toolCallId);
-    if (task == null || task.isMoved) return false;
+    if (task == null || task.isMoved || !task.allowMove) return false;
     return task.requestMove();
   }
 
@@ -468,6 +470,7 @@ class ToolBackgroundRegistry {
     required ToolCall toolCall,
     required RunCancellationScope runScope,
     BackgroundCallArguments? options,
+    bool allowMove = true,
     required Future<ToolExecutionResult> Function(
       RunCancellationScope taskScope,
       void Function(Map<String, dynamic> progress) onProgress,
@@ -485,7 +488,8 @@ class ToolBackgroundRegistry {
       workItemId: runScope.workItemId,
       // The hold rule belongs here: a call the model started in the
       // background never blocks the next message.
-      startedInBackground: effectiveOptions.startsInBackground,
+      startedInBackground: allowMove && effectiveOptions.startsInBackground,
+      allowMove: allowMove,
       notes: effectiveOptions.notes,
     );
     final runHandle = runScope.register(
@@ -522,14 +526,19 @@ class ToolBackgroundRegistry {
       task.activeTime.start();
       _armDeadline(task);
     }
-    if (!effectiveOptions.startsInBackground &&
+    final startsInBackground = allowMove && effectiveOptions.startsInBackground;
+    if (allowMove &&
+        !startsInBackground &&
         (timeout == null || timeout > moveAfterForCall)) {
       timer = Timer(moveAfterForCall, () {
         if (!moveGate.isCompleted) moveGate.complete();
       });
     }
     try {
-      if (effectiveOptions.startsInBackground) {
+      if (!allowMove) {
+        return (result: _withNotes(task, await toolFuture), moved: null);
+      }
+      if (startsInBackground) {
         // background: true starts at once; background_after_ms is ignored.
         if (!runScope.isPublicationOpen) {
           return (result: _withNotes(task, await toolFuture), moved: null);
@@ -786,7 +795,7 @@ class ToolBackgroundRegistry {
     task.deadlineTimer = null;
     task.activeTime.stop();
     _approvalPauses.remove(task.taskId);
-    final persisted = _persistTerminal(task, status);
+    final persisted = _persistTerminal(task, status, result);
     _tasks.remove(task.taskId);
     _persistedFingerprints.remove(task.taskId);
     _fingerprintWriteFailures.remove(task.taskId);
@@ -810,10 +819,13 @@ class ToolBackgroundRegistry {
   bool _persistTerminal(
     BackgroundToolTask task,
     BackgroundToolTaskStatus status,
+    ToolExecutionResult result,
   ) {
     final write = _PendingTerminalWrite(
       status: status,
       processFingerprint: task.processFingerprint,
+      task: task,
+      result: result,
     );
     for (var attempt = 0; attempt < 2; attempt++) {
       if (_writeTerminal(task.taskId, write)) return true;
@@ -827,12 +839,16 @@ class ToolBackgroundRegistry {
   ///
   /// Never throws and never touches busy ownership: the hold was already
   /// released when the task settled, so a retry can never block the queue
-  /// again. An entry still pending when the daemon exits is left to startup
-  /// reconciliation (252f).
-  void flushPendingTerminalWrites() {
+  /// again. A record that lands here is delivered too, unless [deliver] is
+  /// false: the shutdown hook only persists, and startup reconciliation (252f)
+  /// delivers what the daemon exit left behind.
+  void flushPendingTerminalWrites({bool deliver = true}) {
     for (final taskId in _pendingTerminalWrites.keys.toList(growable: false)) {
-      if (_writeTerminal(taskId, _pendingTerminalWrites[taskId]!)) {
-        _pendingTerminalWrites.remove(taskId);
+      final write = _pendingTerminalWrites[taskId]!;
+      if (!_writeTerminal(taskId, write)) continue;
+      _pendingTerminalWrites.remove(taskId);
+      if (deliver) {
+        _delivery?.onTaskSettled(write.task, write.result, write.status);
       }
     }
   }
@@ -889,10 +905,17 @@ class _PendingTerminalWrite {
   const _PendingTerminalWrite({
     required this.status,
     required this.processFingerprint,
+    required this.task,
+    required this.result,
   });
 
   final BackgroundToolTaskStatus status;
   final Map<String, dynamic>? processFingerprint;
+
+  /// The settled call, kept so a later successful flush can hand it to the
+  /// second-entry owner instead of leaving the result for a restart.
+  final BackgroundToolTask task;
+  final ToolExecutionResult result;
 }
 
 /// Marker that a move request (the timer or the Client) won the race.
@@ -914,6 +937,7 @@ runOrMoveWhenPossible({
   required RunCancellationScope? runScope,
   BackgroundCallArguments? options,
   bool adoptClaimedTask = false,
+  bool allowMove = true,
   required Future<ToolExecutionResult> Function(
     RunCancellationScope? scope,
     void Function(Map<String, dynamic> progress) onProgress,
@@ -944,6 +968,7 @@ runOrMoveWhenPossible({
     toolCall: toolCall,
     runScope: runScope,
     options: options,
+    allowMove: allowMove,
     run: run,
     onForegroundProgress: onForegroundProgress,
   );

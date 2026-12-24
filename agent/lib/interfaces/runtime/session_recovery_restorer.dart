@@ -19,6 +19,7 @@ import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'interrupted_tool_resolver.dart';
 import 'promoted_batch_continuation.dart';
 import 'session_run_orchestrator.dart';
@@ -824,6 +825,9 @@ class SessionRecoveryRestorer {
       ..remove(compactionCancelPromotedKey);
     if (promotedContinuation) {
       restoredMetadata[compactionCancelPromotedKey] = true;
+    }
+    if (runCommandMarkerInEventMetadata(eventMetadata)) {
+      restoredMetadata[runCommandTurnMetadataKey] = true;
     }
     return AgentTurnRequest(
       sessionId: sessionId,

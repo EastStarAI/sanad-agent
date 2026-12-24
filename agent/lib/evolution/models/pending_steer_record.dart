@@ -21,6 +21,10 @@ class PendingSteerRecord {
   final String? sendNowRequestId;
   final List<String> attachmentIds;
 
+  /// Whether the admitted request carried the foreground-only marker, so a
+  /// later fresh turn promoted from this row keeps its own policy.
+  final bool runCommandTurn;
+
   /// Public, path-free staged attachment descriptors in admitted order.
   ///
   /// Present on pending lifecycle rows when the admission rows are still
@@ -45,6 +49,7 @@ class PendingSteerRecord {
     this.deliveryMode,
     this.sendNowRequestId,
     this.attachmentIds = const [],
+    this.runCommandTurn = false,
     this.attachments = const [],
   });
 
@@ -67,6 +72,7 @@ class PendingSteerRecord {
       deliveryMode: row['delivery_mode'] as String?,
       sendNowRequestId: row['send_now_request_id'] as String?,
       attachmentIds: _decodeAttachmentIds(row['attachment_ids']),
+      runCommandTurn: ((row['run_command'] as int?) ?? 0) != 0,
     );
   }
 
@@ -89,6 +95,7 @@ class PendingSteerRecord {
         deliveryMode: deliveryMode,
         sendNowRequestId: sendNowRequestId,
         attachmentIds: attachmentIds,
+        runCommandTurn: runCommandTurn,
         attachments: descriptors,
       );
 

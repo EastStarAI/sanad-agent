@@ -19,6 +19,7 @@ class BackgroundCallArguments {
   static const String background = 'background';
   static const String backgroundAfterMs = 'background_after_ms';
   static const String timeoutMs = 'timeout_ms';
+  static const String companionToolName = 'background_task';
 
   /// The argument names a tool never sees.
   static const Set<String> reservedNames = {
@@ -89,33 +90,47 @@ class BackgroundCallArguments {
   factory BackgroundCallArguments.read(
     Map<String, dynamic> arguments, {
     Map<String, dynamic> execution = const {},
+    bool backgroundAllowed = true,
   }) {
     final notes = <String>[];
-    final rawBackground = arguments[background];
-    final startsInBackground =
-        _asBool(rawBackground) ?? _asBool(execution[background]) ?? false;
-    if (rawBackground != null && _asBool(rawBackground) == null) {
-      notes.add('$background must be true or false; ignored.');
-    }
-
+    var startsInBackground = false;
     var moveAfter = defaultMoveAfter;
     var hasExplicitMoveAfter = false;
-    if (!startsInBackground) {
-      final rawValue = arguments[backgroundAfterMs] ?? execution[backgroundAfterMs];
-      final raw = _asInt(rawValue);
-      if (rawValue != null && raw == null) {
-        notes.add('$backgroundAfterMs must be an integer in milliseconds; ignored.');
+    if (!backgroundAllowed) {
+      if (arguments.containsKey(background)) {
+        notes.add('$background is not available in this turn; ignored.');
       }
-      if (raw != null) {
-        hasExplicitMoveAfter = true;
-        final clamped = raw.clamp(minMoveAfterMs, maxMoveAfterMs);
-        if (clamped != raw) {
+      if (arguments.containsKey(backgroundAfterMs)) {
+        notes.add('$backgroundAfterMs is not available in this turn; ignored.');
+      }
+    } else {
+      final rawBackground = arguments[background];
+      startsInBackground =
+          _asBool(rawBackground) ?? _asBool(execution[background]) ?? false;
+      if (rawBackground != null && _asBool(rawBackground) == null) {
+        notes.add('$background must be true or false; ignored.');
+      }
+
+      if (!startsInBackground) {
+        final rawValue =
+            arguments[backgroundAfterMs] ?? execution[backgroundAfterMs];
+        final raw = _asInt(rawValue);
+        if (rawValue != null && raw == null) {
           notes.add(
-            '$backgroundAfterMs was clamped to $clamped ms '
-            '(allowed $minMoveAfterMs..$maxMoveAfterMs).',
+            '$backgroundAfterMs must be an integer in milliseconds; ignored.',
           );
         }
-        moveAfter = Duration(milliseconds: clamped);
+        if (raw != null) {
+          hasExplicitMoveAfter = true;
+          final clamped = raw.clamp(minMoveAfterMs, maxMoveAfterMs);
+          if (clamped != raw) {
+            notes.add(
+              '$backgroundAfterMs was clamped to $clamped ms '
+              '(allowed $minMoveAfterMs..$maxMoveAfterMs).',
+            );
+          }
+          moveAfter = Duration(milliseconds: clamped);
+        }
       }
     }
 
@@ -168,11 +183,13 @@ class BackgroundCallArguments {
   static ({ToolCall call, BackgroundCallArguments options}) split(
     ToolCall toolCall, {
     Map<String, dynamic> execution = const {},
+    bool backgroundAllowed = true,
   }) => (
     call: withoutReserved(toolCall),
     options: BackgroundCallArguments.read(
       toolCall.arguments,
       execution: execution,
+      backgroundAllowed: backgroundAllowed,
     ),
   );
 
@@ -180,18 +197,28 @@ class BackgroundCallArguments {
   ///
   /// The three parameters and the extra description sentence are the shared
   /// wrapper's, so every capable tool advertises the same contract, and the
-  /// execution map states the defaults a reader of the spec sees.
-  static LocalToolSpec advertised(LocalToolSpec spec) {
+  /// execution map states the defaults a reader of the spec sees. When
+  /// [backgroundAllowed] is false (a delegated turn), only `timeout_ms` stays.
+  static LocalToolSpec advertised(
+    LocalToolSpec spec, {
+    bool backgroundAllowed = true,
+  }) {
     final properties = Map<String, dynamic>.from(
       spec.inputSchema['properties'] as Map? ?? const {},
     );
-    for (final entry in parameterSchemas.entries) {
-      properties[entry.key] = entry.value;
+    if (backgroundAllowed) {
+      for (final entry in parameterSchemas.entries) {
+        properties[entry.key] = entry.value;
+      }
+    } else {
+      properties[timeoutMs] = parameterSchemas[timeoutMs]!;
     }
     return LocalToolSpec(
       name: spec.name,
       displayName: spec.displayName,
-      description: '${spec.description} $toolDescriptionSuffix',
+      description: backgroundAllowed
+          ? '${spec.description} $toolDescriptionSuffix'
+          : spec.description,
       inputSchema: {...spec.inputSchema, 'properties': properties},
       source: spec.source,
       category: spec.category,

@@ -45,6 +45,7 @@ QueueMutationResult promoteQueuedWorkItemToPendingSteer({
   required String text,
   required DateTime receivedAt,
   List<String> attachmentIds = const [],
+  bool runCommandTurn = false,
 }) {
   if (pendingInputs == null) {
     return const QueueMutationResult(QueueMutationOutcome.notFound);
@@ -95,6 +96,7 @@ QueueMutationResult promoteQueuedWorkItemToPendingSteer({
       text: text,
       receivedAt: receivedAt,
       attachmentIds: attachmentIds,
+      runCommandTurn: runCommandTurn,
       transaction: tx,
     );
     final execution = recomputeExecution(sessionId, tx);

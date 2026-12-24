@@ -14,6 +14,7 @@ import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 
 import 'manual_compaction_reservation.dart';
 import 'background_result_delivery.dart';
@@ -361,6 +362,8 @@ class SessionSendNowCoordinator {
       'received_at': dispatch.receivedAt.toUtc().toIso8601String(),
       if (dispatch.attachmentIds.isNotEmpty)
         'attachment_ids': dispatch.attachmentIds,
+      if (runCommandMarkerInEventMetadata(dispatch.eventMetadata))
+        runCommandTurnMetadataKey: true,
     }, authority);
     final request = AgentTurnRequest(
       sessionId: sessionId,

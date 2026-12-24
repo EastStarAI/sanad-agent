@@ -291,8 +291,8 @@ class SessionStopCoordinator {
         recovery.clear(sessionId, reasonOverride: 'stopped');
       }
       store?.deleteNotice(sessionId);
-      keptRequestIds = await _backgroundKeptRequestIds(sessionId);
-      store?.deleteSuspendedCheckpointsForSession(sessionId);
+      keptRequestIds =
+          store?.deleteSuspendedCheckpointsForSession(sessionId) ?? const {};
     }
 
     if (manualStopped) {
@@ -536,8 +536,9 @@ class SessionStopCoordinator {
     // `session show` keeps reporting `needs_permission`) for a stopped session
     // (Task 134). A card whose call moved to the background is not one of those
     // waits: its record still owns it, so it keeps its checkpoint and card.
-    final keptRequestIds = await _backgroundKeptRequestIds(sessionId);
-    persistedState?.deleteSuspendedCheckpointsForSession(sessionId);
+    final keptRequestIds =
+        persistedState?.deleteSuspendedCheckpointsForSession(sessionId) ??
+        const {};
     // Gate E.1: clear/stop must remove memory and durable state atomically.
     // The recovery service's in-memory notice and cancel token are cleared
     // here so requestStop (whether called from the event path or directly)
@@ -737,32 +738,6 @@ class SessionStopCoordinator {
     _busySessions.remove(sessionId);
     _suspendedEvents.remove(sessionId);
     return true;
-  }
-
-  /// The cards the `stopped` payload must name so the Client keeps them.
-  ///
-  /// Only the wire needs this list: the checkpoint deletion is owned by
-  /// `SuspendedCheckpointRepository`'s SQL, which keeps every checkpoint of an
-  /// unfinished background task for any caller. A background record is
-  /// unsettled while its status is `running` or `awaiting_user`; matching is by
-  /// session and tool-call id because a checkpoint is the only durable carrier
-  /// of the waiting request id.
-  Future<Set<String>> _backgroundKeptRequestIds(String sessionId) async {
-    final store = _getPersistedState();
-    if (store == null) return const {};
-    final ownedToolCallIds = {
-      for (final task in store.backgroundTasks.findTasksForSession(sessionId))
-        if (task.status.isUnfinished) task.toolCallId,
-    };
-    if (ownedToolCallIds.isEmpty) return const {};
-    final kept = <String>{};
-    for (final checkpoint in await _listRecoverableSuspensions()) {
-      if (checkpoint.sessionId == sessionId &&
-          ownedToolCallIds.contains(checkpoint.toolCallId)) {
-        kept.add(checkpoint.requestId);
-      }
-    }
-    return kept;
   }
 }
 

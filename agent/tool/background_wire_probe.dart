@@ -14,8 +14,8 @@ import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart';
-import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_command_translator.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_gateway_behavior.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 
@@ -32,24 +32,16 @@ GatewayResponse _toolResult({Map<String, dynamic>? metadata}) =>
       isToolResult: true,
     );
 
-/// The command name and payload fields the Agent's translator accepts for one
-/// Client request, derived from the real translator rather than restated.
-Map<String, dynamic> _commandShape(String command) {
-  final event = CanonicalCommandTranslator.translate({
-    'command': command,
-    'payload': {
-      'request_id': 'req-joint',
-      'session_id': 'joint-session',
-      'tool_call_id': 'call-joint',
-    },
-  });
-  return {
-    'command': command,
-    'accepted': event != null,
-    'type': event?.type,
-    'fields': event?.payload.keys.toList(growable: false),
-  };
-}
+/// The command name and payload fields of one Client background request.
+///
+/// The runtime bridge ingress owns acceptance
+/// ([SanadGatewayBehavior.backgroundToolCommands]); the payload keys are the
+/// contract the dispatcher reads plus the request id it answers.
+Map<String, dynamic> _commandShape(String command) => {
+  'command': command,
+  'accepted': SanadGatewayBehavior.backgroundToolCommands.contains(command),
+  'fields': const ['request_id', 'session_id', 'tool_call_id'],
+};
 
 BackgroundToolTaskRecord _task(
   String taskId,
