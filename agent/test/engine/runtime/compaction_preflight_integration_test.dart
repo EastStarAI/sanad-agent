@@ -111,6 +111,10 @@ class _FakeRuntimeService extends AgentRuntimeService {
   }
 
   @override
+  LLMAdapter adapterFor(RouteSignature signature) =>
+      turnAdapter ?? super.adapterFor(signature);
+
+  @override
   LLMAdapter adapterForTurn(
     RouteSignature signature, {
     required String sessionId,
@@ -2176,6 +2180,141 @@ compaction:
           reason:
               'the earlier tail cost is unknown for an old proof, so the '
               'current tail is reserved in full',
+        );
+      },
+    );
+
+    test(
+      'card 814: manual compaction uses the confirmed input of the last request',
+      () async {
+        const sessionId = 'session-814-manual';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        await runConfirmedTurn(producer);
+        await persistUsage(producer);
+        appendUserTurn(sessionId, 'More context.\n\n${'context ' * 4000}');
+
+        final summarizer = _CapturingProviderSummarizer();
+        getIt.registerSingleton<CompactionCoordinator>(
+          CompactionCoordinator(
+            engine: ContextCompactionEngine(summarizer: summarizer),
+            boundaries: boundaries,
+            activation: CompactionActivationService(
+              boundaries: boundaries,
+              projectionRevisions: getIt<SessionProjectionRevisionRepository>(),
+            ),
+            projectionBuilder: getIt<ModelProjectionBuilder>(),
+            runtime: getIt<AgentRuntimeService>(),
+          ),
+        );
+        getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
+        getIt.registerSingleton<SessionManager>(sessionManager);
+        final manualRunner = openAiRunner(sessionId: sessionId, client: client);
+        getIt.registerFactoryParam<AgentRunner, String, void>(
+          (_, _) => manualRunner,
+        );
+
+        final reply = await SessionRunOrchestrator().handleCompactCommand(
+          sessionId: sessionId,
+          requestId: 'req-814-manual',
+        );
+        expect(reply['outcome'], 'accepted', reason: '$reply');
+        bool hasTerminal() => boundaries
+            .listLifecycleForSession(sessionId)
+            .any((row) => row.status != CompactionStatus.started);
+        for (var i = 0; i < 400 && !hasTerminal(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        final row = boundaries.listLifecycleForSession(sessionId).single;
+        expect(
+          row.status,
+          CompactionStatus.completed,
+          reason: '${row.failureReason}:${row.failureStage}:${row.failureCause}',
+        );
+        final metrics = row.metrics!;
+        expect(
+          metrics.beforeMeasurementKind,
+          CompactionMeasurementKind.mixed,
+          reason: 'the confirmed 31497 input must stay the request base',
+        );
+        expect(
+          metrics.estimatedRequestTokensBefore,
+          greaterThanOrEqualTo(31497),
+        );
+        expect(
+          metrics.estimatedRequestTokensBefore,
+          lessThan(50000),
+          reason: 'today the engine falls back to the raw full estimate',
+        );
+        expect(row.diagnostics?.decisionSnapshot?['proven_receipts'], 1);
+      },
+    );
+
+    test(
+      'card 814: automatic compaction uses the confirmed input of the last request',
+      () async {
+        const sessionId = 'session-814-auto';
+        final summarizer = _CapturingProviderSummarizer();
+        getIt.registerSingleton<CompactionCoordinator>(
+          CompactionCoordinator(
+            engine: ContextCompactionEngine(summarizer: summarizer),
+            boundaries: boundaries,
+            activation: CompactionActivationService(
+              boundaries: boundaries,
+              projectionRevisions: getIt<SessionProjectionRevisionRepository>(),
+            ),
+            projectionBuilder: getIt<ModelProjectionBuilder>(),
+            runtime: getIt<AgentRuntimeService>(),
+          ),
+        );
+        final client = confirmedUsageClient(371839);
+        openAiRunner(sessionId: sessionId, client: client);
+        sessions.replaceMessages(sessionId, [
+          for (var turn = 0; turn < 6; turn++) ...[
+            Message(
+              role: MessageRole.user,
+              content: 'earlier ask $turn ${'q' * 400}',
+            ),
+            Message(
+              role: MessageRole.assistant,
+              content: 'earlier answer $turn ${'a' * 400}',
+            ),
+          ],
+        ]);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        await producer
+            .streamMessage(
+              'continue the review',
+              providerId: routeProvider,
+              model: routeModel,
+            )
+            .toList();
+        producer.attachMetadataToLastAssistantMessage({
+          'provider': routeProvider,
+          'model': routeModel,
+          'context_usage': (await producer.getContextUsageSnapshot())!,
+        });
+
+        final restarted = openAiRunner(sessionId: sessionId, client: client);
+        await restarted.debugPrepareProviderHistory();
+
+        final row = boundaries.listLifecycleForSession(sessionId).single;
+        expect(
+          row.status,
+          CompactionStatus.completed,
+          reason: '${row.failureReason}:${row.failureStage}:${row.failureCause}',
+        );
+        expect(
+          row.metrics!.beforeMeasurementKind,
+          CompactionMeasurementKind.mixed,
+        );
+        expect(
+          row.diagnostics!.decisionSnapshot!['proven_receipts'],
+          greaterThan(0),
+          reason:
+              'today the engine measures the raw system prefix and cannot '
+              'prove the volatile-free persisted receipt',
         );
       },
     );

@@ -26,6 +26,7 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
 import 'package:sanad_agent/engine/context/context_compaction_engine.dart';
+import 'package:sanad_agent/engine/agent_context_assembler.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -71,6 +72,9 @@ void main() {
     getIt.allowReassignment = true;
     mockAgentRunner = MockAgentRunner();
     mockSessionManager = MockSessionManager();
+    when(
+      mockAgentRunner.contextAssembler,
+    ).thenReturn(AgentContextAssembler());
 
     when(mockAgentRunner.registry).thenReturn(ToolsRegistry());
     when(mockAgentRunner.accumulatedUsage).thenReturn(const {
