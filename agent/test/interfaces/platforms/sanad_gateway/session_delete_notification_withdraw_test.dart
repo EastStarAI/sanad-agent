@@ -109,6 +109,59 @@ void main() {
     expect(notification['event_id'], askEventId);
     expect(notification['request_id'], requestId);
   });
+
+  test(
+    'deleting a conversation withdraws a stale durable ask and keeps an open one',
+    () {
+      final sessionId = sessions.createSession('model').sessionId;
+      final now = DateTime.now().toUtc();
+      for (final requestId in ['req-stale', 'req-open']) {
+        sessions.saveSuspendedCheckpoint(
+          SuspendedCheckpoint(
+            checkpointId: 'checkpoint-$requestId',
+            sessionId: sessionId,
+            requestId: requestId,
+            toolCallId: 'call-$requestId',
+            toolName: 'system_ask_user',
+            status: 'awaiting_permission',
+            toolArguments: const {},
+            permissionPayload: const {},
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+      final openRequests = {'req-open'};
+      // A restarted dispatcher remembers no ask, so only the durable asks read
+      // before the deletion reach the withdrawal.
+      final localInstructions = <NotificationInstructionMessage>[];
+      final localDispatcher = NotificationDispatcher(
+        sink: localInstructions.add,
+        presence: _NoPresence(),
+        profiles: ClientInstanceProfiles(),
+        isRequestOpen: (_, requestId) => openRequests.contains(requestId),
+      );
+
+      final envelope =
+          SessionQueryHandler(
+            sessionManager: sessions,
+            bridge: _EnvelopeBridge(),
+            notifications: localDispatcher,
+          ).buildDeleteSessionEnvelope(
+            CanonicalEvent(
+              type: CanonicalEventTypes.deleteSession,
+              sessionId: sessionId,
+              payload: const {'request_id': 'delete-2'},
+            ),
+          );
+
+      expect(envelope, isNotNull);
+      expect(localInstructions, hasLength(1));
+      final notification =
+          localInstructions.single.payload['notification'] as Map;
+      expect(notification['request_id'], 'req-stale');
+    },
+  );
 }
 
 final class _NoPresence implements NotificationTargetPresence {

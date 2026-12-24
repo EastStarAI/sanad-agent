@@ -433,13 +433,47 @@ void main() {
       () {
         final harness = _Harness(isRequestOpen: (_, _) => true);
         harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+        final durable = _ask(requestId: 'request-restart');
 
-        harness.dispatcher.onNotificationsDisabled('session-1');
+        harness.dispatcher.onNotificationsDisabled(
+          'session-1',
+          unresolvedAsks: [durable],
+        );
 
-        expect(harness.withdrawals, hasLength(1));
+        expect(harness.withdrawals, hasLength(2));
+        for (final withdrawal in harness.withdrawals) {
+          expect(
+            harness.notificationOf(withdrawal)['reason'],
+            NotificationWithdrawReason.notificationsDisabled,
+          );
+        }
+      },
+    );
+
+    test(
+      'a terminal state keeps an open durable ask and withdraws a closed one',
+      () {
+        final openRequests = {'request-open'};
+        final harness = _Harness(
+          isRequestOpen: (_, requestId) => openRequests.contains(requestId),
+        );
+        final open = _ask(requestId: 'request-open');
+        final closed = _ask(requestId: 'request-closed');
+
+        harness.dispatcher.onSessionTerminal(
+          'session-1',
+          unresolvedAsks: [open, closed],
+        );
+
+        expect(
+          harness.withdrawals.map(
+            (withdrawal) => harness.notificationOf(withdrawal)['request_id'],
+          ),
+          ['request-closed'],
+        );
         expect(
           harness.notificationOf(harness.withdrawals.single)['reason'],
-          NotificationWithdrawReason.notificationsDisabled,
+          NotificationWithdrawReason.sessionTerminal,
         );
       },
     );
