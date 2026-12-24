@@ -24,7 +24,8 @@ class InteractiveInputCancelled implements Exception {
 /// Suspends a tool call on one interactive user-input request
 /// (`system_ask_user`, `system_request_secret`): persists the durable
 /// checkpoint first, waits for the client decision through the runtime
-/// bridge, and removes the checkpoint once the live call has its answer.
+/// bridge, and leaves an answered checkpoint for the result transaction to
+/// remove. Only an unanswered wait is removed here when the wait ends.
 ///
 /// There is no built-in time limit: the card waits until the user answers,
 /// closes it, or the call is stopped. A `timeout_ms` the model gave is the
@@ -116,6 +117,7 @@ class InteractiveUserInput {
         },
       );
     }
+    var answered = false;
     try {
       final decision = await _bridge.requestToolPermission(
         sessionId: toolContext.sessionId,
@@ -127,10 +129,13 @@ class InteractiveUserInput {
           timedOut: scope?.reason == RunCancellationReason.timeout,
         );
       }
+      answered = true;
       return decision;
     } finally {
       cancellationHandle?.release();
-      await checkpointStore.deleteByRequestId(requestId);
+      if (!answered) {
+        await checkpointStore.deleteUnresolvedByRequestId(requestId);
+      }
     }
   }
 }

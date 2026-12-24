@@ -462,10 +462,24 @@ class SessionDB {
   bool claimSuspendedCheckpointDecision({
     required String requestId,
     required String status,
+    Map<String, dynamic>? resolvedDecision,
   }) => _suspendedCheckpointRepository.claimSuspendedCheckpointDecision(
     requestId: requestId,
     status: status,
+    resolvedDecision: resolvedDecision,
   );
+
+  void updateSuspendedCheckpointResolvedDecision({
+    required String requestId,
+    required Map<String, dynamic> resolvedDecision,
+  }) => _suspendedCheckpointRepository.updateResolvedDecision(
+    requestId: requestId,
+    resolvedDecision: resolvedDecision,
+  );
+
+  bool deleteUnresolvedSuspendedCheckpointByRequestId(String requestId) =>
+      _suspendedCheckpointRepository
+          .deleteUnresolvedSuspendedCheckpointByRequestId(requestId);
 
   void deleteSuspendedCheckpointByRequestId(String requestId) =>
       _suspendedCheckpointRepository.deleteSuspendedCheckpointByRequestId(
@@ -476,6 +490,10 @@ class SessionDB {
       _suspendedCheckpointRepository.deleteSuspendedCheckpointByToolCallId(
         toolCallId,
       );
+
+  void deleteAnsweredSuspendedCheckpointByToolCallId(String toolCallId) =>
+      _suspendedCheckpointRepository
+          .deleteAnsweredSuspendedCheckpointByToolCallId(toolCallId);
 
   SessionForkCommit commitFork({
     required String sourceSessionId,

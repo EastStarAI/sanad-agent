@@ -20,12 +20,15 @@ import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
 import 'background_card_answer_coordinator.dart';
+import 'live_permission_admission.dart';
 import 'pending_permission_entry.dart';
 import 'permission_decision_validation.dart';
+import 'resolved_permission_store.dart';
 import 'tool_background_command_dispatcher.dart';
 
 export 'pending_permission_entry.dart';
 export 'permission_decision_validation.dart' show PermissionDecisionOutcome;
+export 'resolved_permission_store.dart';
 
 typedef PermissionRequestHandler =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> payload);
@@ -34,18 +37,6 @@ typedef PlatformToolExecutionHandler =
 typedef SessionResponseEmitter =
     Future<void> Function(GatewayResponse response);
 typedef RuntimeResponseSink = void Function(GatewayResponse response);
-
-class ResolvedPermissionRecord {
-  final String sessionId;
-  final Map<String, dynamic> decision;
-  final DateTime resolvedAt;
-
-  ResolvedPermissionRecord({
-    required this.sessionId,
-    required this.decision,
-    DateTime? resolvedAt,
-  }) : resolvedAt = resolvedAt ?? DateTime.now();
-}
 
 class PlatformRuntimeBridge {
   PlatformRuntimeBridge({
@@ -81,7 +72,6 @@ class PlatformRuntimeBridge {
       _secretAcquisitionProvided ?? SecretAcquisition();
 
   static final Logger _logger = Logger('PlatformRuntimeBridge');
-  static const int _resolvedPermissionRetention = 256;
   final Map<String, PlatformSessionChannel> _sessionChannels = {};
   final Map<String, String> _sessionDeviceIds = {};
   final Map<String, PermissionRequestHandler> _permissionHandlers = {};
@@ -93,7 +83,9 @@ class PlatformRuntimeBridge {
   /// a closed socket is never pinned by its own last command closure.
   final Map<String, PlatformSessionChannel> _emitterChannels = {};
   final Map<String, PendingPermissionEntry> _pendingPermissionRequests = {};
-  final Map<String, ResolvedPermissionRecord> _resolvedPermissionRequests = {};
+  final ResolvedPermissionStore _resolvedPermissions = ResolvedPermissionStore();
+  late final LivePermissionAdmission _waitAdmission =
+      LivePermissionAdmission(registry: _backgroundDispatcher.registry);
   final Map<String, Completer<Map<String, dynamic>>> _pendingToolCalls = {};
   final Map<String, OriginContext> _sessionOrigins = {};
   late final RuntimeEventChannel _events = RuntimeEventChannel(
@@ -298,10 +290,11 @@ class PlatformRuntimeBridge {
       if (pending.completer.isCompleted) continue;
       pending.cancelledByOwner = true;
       final decision = _cancelledDecisionFor(pending);
-      _rememberPermissionResolution(
+      _resolvedPermissions.remember(
         pending.requestId,
         decision,
         sessionId: pending.sessionId,
+        cancelled: true,
       );
       pending.completer.complete(decision);
     }
@@ -327,6 +320,23 @@ class PlatformRuntimeBridge {
       'scope': 'once',
       'cancelled': true,
     };
+  }
+
+  bool _isStillWaiting(PendingPermissionEntry pending) =>
+      identical(_pendingPermissionRequests[pending.requestId], pending) &&
+      !pending.cancelledByOwner;
+
+  void _emitAlreadyResolvedResolution(String sessionId, String requestId) {
+    final origin = _sessionOrigins[sessionId];
+    unawaited(
+      _emitPermissionResolution(
+        sessionId: sessionId,
+        requestId: requestId,
+        outcome: 'already_resolved',
+        delivery: _deliveryForOrigin(origin, requestId: requestId),
+        origin: origin,
+      ),
+    );
   }
 
   Future<Map<String, dynamic>> _requestPermission({
@@ -360,6 +370,9 @@ class PlatformRuntimeBridge {
       payload: Map<String, dynamic>.from(payload),
       elicitationRequest: elicitationRequest,
     );
+    if (!requireElicitation) {
+      _waitAdmission.markWaiting(pending);
+    }
     _pendingPermissionRequests[requestId] = pending;
 
     final origin = _sessionOrigins[sessionId];
@@ -438,6 +451,12 @@ class PlatformRuntimeBridge {
       return false;
     }
     _pendingPermissionRequests.remove(requestId);
+    _resolvedPermissions.remember(
+      requestId,
+      {'cancelled': true, 'allowed': false, 'outcome': outcome},
+      sessionId: pending.sessionId,
+      cancelled: true,
+    );
     final origin = _sessionOrigins[pending.sessionId];
     unawaited(
       _emitPermissionResolution(
@@ -534,20 +553,31 @@ class PlatformRuntimeBridge {
       payload,
     );
     if (failure != null) return failure;
+    // Prepare the value-free decision before the atomic claim so the claim
+    // itself persists what a crash recovery needs; values stay in memory
+    // until the vault write after the claim.
+    final prepared = _prepareSecret(
+      pending.sessionId,
+      pending.requestId,
+      payload,
+    );
+    final admission = await _waitAdmission.admitLive(
+      pending,
+      isStillWaiting: () => _isStillWaiting(pending),
+      decision: prepared.decision,
+    );
+    if (admission != null) return admission;
+    _waitAdmission.markAnswered(pending, runsTool: false);
     _pendingPermissionRequests.remove(pending.requestId);
-    final prepared = _secretAcquisition.prepare({
-      ...payload,
-      'session_id': pending.sessionId,
-    });
     // Claim the request id before the vault write so a duplicate response
     // during the write is already resolved rather than resumed again.
-    _rememberPermissionResolution(
+    _resolvedPermissions.remember(
       pending.requestId,
       prepared.decision,
       sessionId: pending.sessionId,
     );
     await prepared.commit();
-    _rememberPermissionResolution(
+    _resolvedPermissions.remember(
       pending.requestId,
       prepared.decision,
       sessionId: pending.sessionId,
@@ -622,7 +652,7 @@ class PlatformRuntimeBridge {
           );
         }
         _pendingPermissionRequests.remove(requestId);
-        _rememberPermissionResolution(requestId, {
+        _resolvedPermissions.remember(requestId, {
           'elicitation_action': decision.action,
         }, sessionId: sessionId);
         pending.completer.complete({
@@ -646,9 +676,20 @@ class PlatformRuntimeBridge {
         return kindFailure;
       }
 
+      final admission = await _waitAdmission.admitLive(
+        pending,
+        isStillWaiting: () => _isStillWaiting(pending),
+        decision: event.payload,
+      );
+      if (admission != null) return admission;
+      _waitAdmission.markAnswered(
+        pending,
+        runsTool:
+            !pending.isUserQuestion && event.payload['allowed'] == true,
+      );
       // Validation passed: consume the pending request and complete it
       _pendingPermissionRequests.remove(requestId);
-      _rememberPermissionResolution(
+      _resolvedPermissions.remember(
         requestId,
         event.payload,
         sessionId: sessionId,
@@ -658,7 +699,7 @@ class PlatformRuntimeBridge {
     }
 
     // 3. Stale / Already-resolved check (with cross-session preservation)
-    final resolved = _resolvedPermissionRequests[requestId];
+    final resolved = _resolvedPermissions.find(requestId);
     if (resolved != null) {
       if (resolved.sessionId != sessionId) {
         _logger.warning(
@@ -673,21 +714,19 @@ class PlatformRuntimeBridge {
         );
       }
 
-      final origin = _sessionOrigins[sessionId];
-      unawaited(
-        _emitPermissionResolution(
-          sessionId: sessionId,
-          requestId: requestId,
-          outcome: 'already_resolved',
-          delivery: _deliveryForOrigin(origin, requestId: requestId),
-          origin: origin,
-        ),
-      );
-      return PermissionDecisionOutcome.failure(
-        outcome: 'already_resolved',
-        errorCode: 'ALREADY_RESOLVED',
-        errorMessage: 'Request $requestId has already been resolved.',
-      );
+      if (!resolved.cancelled) {
+        final origin = _sessionOrigins[sessionId];
+        unawaited(
+          _emitPermissionResolution(
+            sessionId: sessionId,
+            requestId: requestId,
+            outcome: 'already_resolved',
+            delivery: _deliveryForOrigin(origin, requestId: requestId),
+            origin: origin,
+          ),
+        );
+      }
+      return LivePermissionAdmission.alreadyResolved(requestId);
     }
 
     // 4. Suspended checkpoint in SuspendedResumeService
@@ -705,10 +744,10 @@ class PlatformRuntimeBridge {
     if (checkpointStore != null) {
       final checkpoint = await checkpointStore.getByRequestId(requestId);
       if (checkpoint == null) {
-        return PermissionDecisionOutcome.failure(
-          outcome: 'not_found',
-          errorCode: 'REQUEST_NOT_FOUND',
-          errorMessage: 'No pending request found with id $requestId.',
+        return _waitAdmission.waitGone(
+          sessionId: sessionId,
+          requestId: requestId,
+          emitAlreadyResolved: _emitAlreadyResolvedResolution,
         );
       }
 
@@ -741,10 +780,7 @@ class PlatformRuntimeBridge {
           event.payload,
         );
         if (failure != null) return failure;
-        prepared = _secretAcquisition.prepare({
-          ...event.payload,
-          'session_id': sessionId,
-        });
+        prepared = _prepareSecret(sessionId, requestId, event.payload);
       } else {
         final isAskUser = checkpoint.toolName == 'system_ask_user';
         final kindFailure = isAskUser
@@ -795,12 +831,22 @@ class PlatformRuntimeBridge {
       return await claimCompleter.future;
     }
 
-    return PermissionDecisionOutcome.failure(
-      outcome: 'not_found',
-      errorCode: 'REQUEST_NOT_FOUND',
-      errorMessage: 'No pending request found with id $requestId.',
+    return _waitAdmission.waitGone(
+      sessionId: sessionId,
+      requestId: requestId,
+      emitAlreadyResolved: _emitAlreadyResolvedResolution,
     );
   }
+
+  PreparedSecretDecision _prepareSecret(
+    String sessionId,
+    String requestId,
+    Map<String, dynamic> payload,
+  ) => _secretAcquisition.prepare(
+    {...payload, 'session_id': sessionId},
+    onStored: (decision) =>
+        _waitAdmission.persistClaimedDecision(requestId, decision),
+  );
 
   Future<void> _resumePersistedPermission({
     required SuspendedResumeService resumeService,
@@ -826,7 +872,7 @@ class PlatformRuntimeBridge {
         emitResponse: emitter,
         onClaimed: () async {
           await beforeClaimAnnounced?.call();
-          _rememberPermissionResolution(
+          _resolvedPermissions.remember(
             requestId,
             decision,
             sessionId: sessionId,
@@ -945,22 +991,6 @@ class PlatformRuntimeBridge {
       ),
       origin: origin,
     );
-  }
-
-  void _rememberPermissionResolution(
-    String requestId,
-    Map<String, dynamic> decision, {
-    required String sessionId,
-  }) {
-    _resolvedPermissionRequests[requestId] = ResolvedPermissionRecord(
-      sessionId: sessionId,
-      decision: Map.unmodifiable(decision),
-    );
-    while (_resolvedPermissionRequests.length > _resolvedPermissionRetention) {
-      _resolvedPermissionRequests.remove(
-        _resolvedPermissionRequests.keys.first,
-      );
-    }
   }
 
   String _nextRequestId(String prefix) {

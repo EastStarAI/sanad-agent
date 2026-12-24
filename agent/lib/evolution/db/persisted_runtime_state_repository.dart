@@ -73,7 +73,10 @@ class PersistedRuntimeStateRepository {
     );
     _notices = RuntimeNoticeRepository(_db);
     _suspendedCheckpoints = SuspendedCheckpointRepository(state);
-    _backgroundTasks = BackgroundToolTaskRepository(state);
+    _backgroundTasks = BackgroundToolTaskRepository(
+      state,
+      isOwnedBySessionRecovery: _workItems.isExecutingTool,
+    );
     _legacy = LegacyRuntimeStateMigrator(_db);
     _cleanup = RuntimeStateCleanup(
       noticeRepository: _notices,
@@ -511,6 +514,18 @@ class PersistedRuntimeStateRepository {
         requestId: requestId,
       )
       .applied;
+
+  /// Retires legacy post-answer statuses before reconciliation or recovery
+  /// reads checkpoints, so no reader needs to know `approved` or `denied`.
+  void retireLegacySuspendedCheckpointStatuses() {
+    _suspendedCheckpoints.retireLegacyDecisionStatusesNow();
+  }
+
+  /// Removes checkpoints whose own tool result is already in history, before
+  /// reconciliation or recovery can resume them again.
+  void deleteSuspendedCheckpointsWithResultInHistory() {
+    _suspendedCheckpoints.deleteWithResultInHistoryNow();
+  }
 
   SuspendedDecisionClaim? claimSuspendedDecision({
     required SuspendedCheckpoint checkpoint,
