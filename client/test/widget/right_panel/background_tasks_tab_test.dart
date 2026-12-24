@@ -250,8 +250,12 @@ void main() {
       controller: controller,
       filesTreeController: FilesTreeController(source: source),
       fileViewerStore: FileViewerStore(source: source),
-      onCancelBackgroundTask: cancelled.add,
+      onCancelBackgroundTask: (id) async {
+        cancelled.add(id);
+        return true;
+      },
       onOpenPendingCard: (_, _) {},
+      onSkipWaitingRequest: (_) async => true,
     );
 
     await tester.pumpWidget(
@@ -334,8 +338,12 @@ void main() {
       controller: controller,
       filesTreeController: FilesTreeController(source: source),
       fileViewerStore: FileViewerStore(source: source),
-      onCancelBackgroundTask: cancelled.add,
+      onCancelBackgroundTask: (id) async {
+        cancelled.add(id);
+        return true;
+      },
       onOpenPendingCard: (_, _) {},
+      onSkipWaitingRequest: (_) async => true,
     );
 
     await tester.pumpWidget(

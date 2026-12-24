@@ -3296,7 +3296,10 @@ void main() {
     );
     store.setPendingSuspendedRequest(request);
 
-    final answer = commands.respondToSuspendedRequest(request, allow: true);
+    final answer = commands.respondToSuspendedRequest(
+      request,
+      const SuspendedRequestResponse(allow: true),
+    );
     await Future<void>.delayed(Duration.zero);
     final rpcId = socket.capturedCommands.last['request_id'];
     expect(rpcId, isA<String>());

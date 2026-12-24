@@ -100,7 +100,14 @@ class NotificationActionRouter {
 
     // The payload carries the identity of the agent that raised the ask, so the
     // responder addresses that agent rather than guessing from the active one.
-    await _respondToAsk(pending, intent, payload);
+    // A response that never left the Client (an unreachable Agent) is dropped
+    // here: the ask stays pending and visible, and no unawaited path throws.
+    try {
+      await _respondToAsk(pending, intent, payload);
+    } catch (error) {
+      _logger.fine('notification approval was not sent: $error');
+      return NotificationActionOutcome.dropped;
+    }
     return NotificationActionOutcome.responded;
   }
 }

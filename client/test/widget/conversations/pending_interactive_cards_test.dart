@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
@@ -343,7 +344,10 @@ void main() {
     );
     await pumpView(tester, initialMessages: sampleMessages, pending: [request]);
 
-    await sessionMessagesCubit.respondToSuspendedRequest(request, allow: true);
+    await sessionMessagesCubit.respondToSuspendedRequest(
+      request,
+      const SuspendedRequestResponse(allow: true),
+    );
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
