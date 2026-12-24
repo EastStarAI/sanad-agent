@@ -259,6 +259,62 @@ void main() {
     );
   });
 
+  test(
+    'a local FormatException is never a provider reason or provider words',
+    () async {
+      final coordinator = RunnerRecoveryCoordinator(_Host());
+
+      try {
+        await coordinator.handleRuntimeFailure(
+          const FormatException(
+            'Malformed arguments for Responses tool shell_execute.',
+          ),
+          providerInstanceId: 'provider-1',
+          modelId: 'gpt-4o',
+          attempt: 0,
+          streamStarted: true,
+          failedProviderInstanceIds: <String>{},
+        );
+        fail('expected RuntimeRecoveryRequired');
+      } on RuntimeRecoveryRequired catch (error) {
+        expect(error.reason, RuntimeFailureReason.localRuntimeError);
+      }
+
+      final notice = recovery.activeNotice('session-1');
+      expect(notice, isNotNull);
+      expect(notice!.reason, RuntimeFailureReason.localRuntimeError);
+      expect(
+        notice.providerMessage,
+        isNull,
+        reason: 'a local exception is never shown as the provider words',
+      );
+      expect(notice.message, isNot(contains('Malformed arguments')));
+    },
+  );
+
+  test('a transport error keeps its class and retry', () async {
+    final coordinator = RunnerRecoveryCoordinator(_Host());
+
+    try {
+      await coordinator.handleRuntimeFailure(
+        const SocketException('Connection closed before full header'),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+        attempt: 0,
+        streamStarted: true,
+        failedProviderInstanceIds: <String>{},
+      );
+      fail('expected RuntimeRecoveryRequired');
+    } on RuntimeRecoveryRequired catch (error) {
+      expect(error.reason, RuntimeFailureReason.networkError);
+    }
+
+    final notice = recovery.activeNotice('session-1');
+    expect(notice, isNotNull);
+    expect(notice!.reason, RuntimeFailureReason.networkError);
+    expect(coordinator.automaticRetryBudget(notice.reason), greaterThan(0));
+  });
+
   test('overflow probe follows auto-failover for a model-not-found failure', () async {
     final host = _FailoverHost();
     final coordinator = RunnerRecoveryCoordinator(host);

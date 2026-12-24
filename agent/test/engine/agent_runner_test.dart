@@ -191,6 +191,25 @@ class MockTool extends BaseTool with _TypedTextTestTool {
   }) async => 'tool result';
 }
 
+/// A tool that records how many times it really ran, so a malformed call can
+/// be proved to be rejected before execution.
+class _CountingTool extends MockTool {
+  int calls = 0;
+
+  @override
+  ToolSchema get schema =>
+      ToolSchema(name: 'counting_tool', description: 'counts', parameters: {});
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
+    calls++;
+    return 'tool result';
+  }
+}
+
 class StructuredErrorTool extends BaseTool {
   @override
   ToolSchema get schema => ToolSchema(
@@ -1796,6 +1815,118 @@ void main() {
         );
       },
     );
+
+    test(
+      'malformed tool arguments become an error result and the turn continues',
+      () async {
+        final repo = ProviderInstanceRepository.fromDatabase(stateDb.db);
+        final recovery = RuntimeRecoveryService(
+          repo,
+          ProviderRateLimiter(),
+          autoFailoverEnabled: true,
+        );
+        GetIt.I.registerSingleton<RuntimeRecoveryService>(recovery);
+        final countingTool = _CountingTool();
+        registry.registerTool(countingTool);
+        final adapter = MockAdapter([
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              toolCalls: [
+                ToolCall(
+                  id: 'tool-bad',
+                  name: 'counting_tool',
+                  arguments: const {},
+                  argumentParseError:
+                      'Malformed arguments for tool counting_tool.',
+                ),
+                ToolCall(
+                  id: 'tool-good',
+                  name: 'counting_tool',
+                  arguments: const {'value': 'ok'},
+                ),
+              ],
+            ),
+            finishReason: LLMFinishReason.toolCalls,
+          ),
+          AgentResponse(
+            message: Message(role: MessageRole.assistant, content: 'Done'),
+          ),
+        ]);
+        final runner = AgentRunner(adapter, registry, sessionManager);
+
+        final response = await runner.sendMessage('Use tools');
+
+        expect(response.content, 'Done');
+        expect(
+          countingTool.calls,
+          1,
+          reason: 'only the well-formed call executes',
+        );
+        final toolRows = runner.history
+            .where((message) => message.role == MessageRole.tool)
+            .toList();
+        expect(toolRows, hasLength(2));
+        final badRow = toolRows.firstWhere(
+          (message) => message.toolCallId == 'tool-bad',
+        );
+        expect(badRow.content, contains('Invalid tool arguments:'));
+        expect(badRow.content, contains('Tool was not executed.'));
+        expect(badRow.toolResult?.isError, isTrue);
+        expect(
+          badRow.content,
+          isNot(contains('unquoted_val')),
+          reason: 'the parse error never repeats the arguments',
+        );
+        final goodRow = toolRows.firstWhere(
+          (message) => message.toolCallId == 'tool-good',
+        );
+        expect(goodRow.toolResult?.isError, isFalse);
+        expect(
+          adapter.histories[1].any(
+            (message) =>
+                message.role == MessageRole.tool &&
+                (message.content ?? '').contains('Invalid tool arguments:'),
+          ),
+          isTrue,
+          reason: 'the next provider request carries the error result',
+        );
+        expect(
+          recovery.activeNotice(runner.sessionId),
+          isNull,
+          reason: 'a local parse error opens no recovery notice',
+        );
+      },
+    );
+
+    test('bounds repeated malformed tool rounds with the turn budget', () async {
+      final adapter = MockAdapter([
+        for (var round = 0; round < 4; round++)
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              toolCalls: [
+                ToolCall(
+                  id: 'tool-bad-$round',
+                  name: 'test_tool',
+                  arguments: const {},
+                  argumentParseError: 'Malformed arguments for tool test_tool.',
+                ),
+              ],
+            ),
+            finishReason: LLMFinishReason.toolCalls,
+          ),
+      ]);
+      final runner = AgentRunner(adapter, registry, sessionManager);
+
+      await runner.sendMessage('Use a tool');
+
+      expect(
+        adapter.histories,
+        hasLength(4),
+        reason: 'the existing three-continuation turn budget stops the loop',
+      );
+    });
 
     test('segments three model steps and two tools within one run', () async {
       final adapter = MockAdapter([

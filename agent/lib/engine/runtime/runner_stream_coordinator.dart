@@ -797,6 +797,10 @@ class RunnerStreamCoordinator {
           onToolEvent: onToolEvent,
         );
         if (host.admissionGate.stopRequested) return;
+        // A malformed round spends the turn's continuation budget.
+        if (!continuation.claimMalformedToolContinuation(toolCalls)) {
+          return;
+        }
         yield* streamNextResponse(
           runtimeSystemPrompt: runtimeSystemPrompt,
           onToolEvent: onToolEvent,

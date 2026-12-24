@@ -671,15 +671,15 @@ class CodexResponsesCodec {
         ? item['arguments'] as String
         : jsonEncode(item['arguments'] ?? const <String, dynamic>{});
     final arguments = _decodeObject(argumentsText);
-    if (arguments == null) {
-      throw FormatException('Malformed arguments for Responses tool $name.');
-    }
     final itemId = item['id']?.toString().trim();
     final callId = _callId(item['call_id'], name, argumentsText, index, itemId);
     return ToolCall(
       id: callId,
       name: name,
-      arguments: arguments,
+      arguments: arguments ?? const {},
+      argumentParseError: arguments == null
+          ? 'Malformed arguments for Responses tool $name.'
+          : null,
       providerState: itemId?.isNotEmpty == true
           ? LLMProviderState(
               namespace: providerStateNamespace,

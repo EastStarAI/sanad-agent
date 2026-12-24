@@ -621,6 +621,16 @@ Responses stream `error` event is raised as the same `LlmHttpException` an HTTP
 failure uses (status 200, the structured event as body), so stream errors reach
 the same classifier and notice copy instead of a second error parser.
 
+A tool call whose `arguments` are not a JSON object is not a provider failure.
+The Chat and Responses adapters keep the call with empty arguments and a parse
+error that names the tool only, never the raw text (which can hold secrets).
+The tool layer answers it with an `invalid_input` error result before any
+permission request or execution, the other calls of the batch run normally, and
+the same turn continues; replay to the provider encodes the arguments as `{}`.
+A local `FormatException` is never classified as a provider reason nor shown as
+the provider's words, while a real transport failure (socket, timeout,
+connection closed) keeps its text classification and retry.
+
 ### Chat Completions reasoning continuity
 
 OpenAI-compatible Chat Completions endpoints may return structured

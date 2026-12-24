@@ -1156,7 +1156,7 @@ void main() {
     );
 
     test(
-      'should dump partial_message and error when streamed tool arguments are malformed',
+      'should keep the stream alive and dump the call when streamed tool arguments are malformed',
       () async {
         final tempDir = Directory.systemTemp.createTempSync(
           'sanad_malformed_tool_',
@@ -1217,11 +1217,21 @@ void main() {
             client: mockClient,
           );
 
-          await expectLater(
-            adapter.generateStream([
-              Message(role: MessageRole.user, content: 'calc'),
-            ]).toList(),
-            throwsA(isA<FormatException>()),
+          final responses = await adapter.generateStream([
+            Message(role: MessageRole.user, content: 'calc'),
+          ]).toList();
+
+          final malformed = responses.last.message.toolCalls!.single;
+          expect(malformed.name, 'calculator');
+          expect(malformed.arguments, isEmpty);
+          expect(
+            malformed.argumentParseError,
+            contains('Malformed arguments for streamed tool calculator'),
+          );
+          expect(
+            malformed.argumentParseError,
+            isNot(contains('unquoted_val')),
+            reason: 'the parse error never repeats the arguments',
           );
 
           final file = File(dumpPath!);
@@ -1232,20 +1242,14 @@ void main() {
           expect(fileContent['response'], isNotNull);
           final responseData = fileContent['response'] as Map<String, dynamic>;
           expect(responseData['status_code'], 200);
-          expect(
-            responseData['error'],
-            contains('Malformed arguments for streamed tool calculator'),
-          );
-          expect(responseData['partial_message'], isNotNull);
-          final partialMsg =
-              responseData['partial_message'] as Map<String, dynamic>;
-          expect(partialMsg['role'], 'assistant');
-          expect(partialMsg['content'], 'Attempting tool: ');
-          expect(partialMsg['partial_tool_calls'], isA<List>());
-          final partialCalls = partialMsg['partial_tool_calls'] as List;
-          expect(partialCalls.length, 1);
-          expect(partialCalls.first['name'], 'calculator');
-          expect(partialCalls.first['arguments'], '{"invalid": unquoted_val}');
+          expect(responseData.containsKey('error'), isFalse);
+          final dumpedMessage = responseData['message'] as Map<String, dynamic>;
+          expect(dumpedMessage['role'], 'assistant');
+          expect(dumpedMessage['content'], 'Attempting tool: ');
+          final dumpedCalls = dumpedMessage['tool_calls'] as List;
+          expect(dumpedCalls.length, 1);
+          expect(dumpedCalls.first['name'], 'calculator');
+          expect(dumpedCalls.first['arguments'], isEmpty);
         } finally {
           setSanadHomeOverride(null);
           LLMRequestDumper.environmentOverride = null;
@@ -1253,6 +1257,55 @@ void main() {
             tempDir.deleteSync(recursive: true);
           }
         }
+      },
+    );
+
+    test(
+      'should carry a parse error on a non-streamed malformed tool call',
+      () async {
+        final mockClient = MockClient((request) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'role': 'assistant',
+                    'tool_calls': [
+                      {
+                        'id': 'call_bad',
+                        'type': 'function',
+                        'function': {
+                          'name': 'calculator',
+                          'arguments': '{"invalid": unquoted_val}',
+                        },
+                      },
+                    ],
+                  },
+                  'finish_reason': 'tool_calls',
+                },
+              ],
+            }),
+            200,
+          );
+        });
+
+        final adapter = BaseOpenAIAdapter(config, profile, client: mockClient);
+        final response = await adapter.generateResponse([
+          Message(role: MessageRole.user, content: 'calc'),
+        ]);
+
+        final malformed = response.message.toolCalls!.single;
+        expect(malformed.name, 'calculator');
+        expect(malformed.arguments, isEmpty);
+        expect(
+          malformed.argumentParseError,
+          contains('Malformed arguments for tool calculator'),
+        );
+        expect(
+          malformed.argumentParseError,
+          isNot(contains('unquoted_val')),
+          reason: 'the parse error never repeats the arguments',
+        );
       },
     );
 

@@ -511,7 +511,15 @@ class RunnerRecoveryCoordinator {
       );
     }
     final httpFailure = asHttpFailure(error);
-    final providerBody = httpFailure?.body ?? error.toString();
+    // A local failure the provider never sent is not described in the
+    // provider's words and is never classified as a provider reason. A real
+    // transport failure (socket, timeout, connection closed) has no HTTP
+    // failure either, so it keeps its text classification and retry.
+    final isLocalRuntimeFailure =
+        httpFailure == null && error is FormatException;
+    final providerBody = isLocalRuntimeFailure
+        ? null
+        : httpFailure?.body ?? error.toString();
     // Every deadline of this failure comes from one UTC observation and one
     // hint resolution against it, never from wall-clock getters called twice.
     final failureNowUtc = recovery.nowUtc();
@@ -529,12 +537,14 @@ class RunnerRecoveryCoordinator {
     final hasTrustedReset =
         hint != null && (!usageWindowEnvelope || usageWindowReset != null);
     final trustedRetryAfter = hasTrustedReset ? hint.retryAfter : null;
-    final reason = RuntimeFailureReason.classify(
-      statusCode: httpFailure?.statusCode,
-      body: providerBody,
-      hasTrustedTemporaryReset: hasTrustedReset,
-      usageWindowEnvelope: usageWindowEnvelope,
-    );
+    final reason = isLocalRuntimeFailure
+        ? RuntimeFailureReason.localRuntimeError
+        : RuntimeFailureReason.classify(
+            statusCode: httpFailure?.statusCode,
+            body: providerBody,
+            hasTrustedTemporaryReset: hasTrustedReset,
+            usageWindowEnvelope: usageWindowEnvelope,
+          );
     // A restored automatic retry continues the saved bound: the seed applies
     // only to a temporary ladder failure.
     final retryBase =
@@ -922,8 +932,10 @@ class RunnerRecoveryCoordinator {
       message: '$noticeBody$retryNote',
       // The streaming note is not rebuildable from a number, so it stays in the
       // body the Client renders; otherwise the Client writes the retry
-      // sentence itself.
-      providerMessage: streamStarted ? '$noticeBody$retryNote' : noticeBody,
+      // sentence itself. A local failure has no provider words to show.
+      providerMessage: isLocalRuntimeFailure
+          ? null
+          : (streamStarted ? '$noticeBody$retryNote' : noticeBody),
       forceBlocked: true,
       runId: host.authoritativeRunId,
       // The terminal notice names the budget the run already spent, so a

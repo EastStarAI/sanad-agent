@@ -706,7 +706,7 @@ void main() {
     });
 
     test(
-      'rejects malformed function arguments instead of executing empty args',
+      'carries malformed function arguments as a parse error instead of throwing',
       () async {
         final adapter = CodexResponsesAdapter(
           config,
@@ -733,12 +733,136 @@ void main() {
           ),
         );
 
+        final response = await adapter.generateResponse([]);
+
+        final malformed = response.message.toolCalls!.single;
+        expect(malformed.name, 'dangerous_tool');
+        expect(malformed.arguments, isEmpty);
         expect(
-          () => adapter.generateResponse([]),
-          throwsA(isA<FormatException>()),
+          malformed.argumentParseError,
+          contains('Malformed arguments for Responses tool dangerous_tool'),
+        );
+        expect(
+          malformed.argumentParseError,
+          isNot(contains('bad json')),
+          reason: 'the parse error never repeats the arguments',
         );
       },
     );
+
+    test(
+      'stream carries malformed function arguments as a parse error',
+      () async {
+        final terminal = jsonEncode({
+          'type': 'response.completed',
+          'response': {
+            'id': 'resp_bad',
+            'status': 'completed',
+            'model': 'gpt-5.4',
+            'output': [
+              {
+                'id': 'fc_bad',
+                'type': 'function_call',
+                'call_id': 'call_bad',
+                'name': 'shell_execute',
+                'arguments': '{bad json',
+                'status': 'completed',
+              },
+            ],
+          },
+        });
+        final events = [
+          'data: ${jsonEncode({
+            'type': 'response.output_item.added',
+            'output_index': 0,
+            'item': {
+              'id': 'fc_bad',
+              'type': 'function_call',
+              'call_id': 'call_bad',
+              'name': 'shell_execute',
+              'arguments': '',
+            },
+          })}\n\n',
+          'data: ${jsonEncode({
+            'type': 'response.function_call_arguments.delta',
+            'output_index': 0,
+            'delta': '{bad json',
+          })}\n\n',
+          'data: $terminal\n\n',
+        ].join();
+        final adapter = CodexResponsesAdapter(
+          config,
+          profile,
+          client: MockClient.streaming(
+            (_, _) async =>
+                http.StreamedResponse(Stream.value(utf8.encode(events)), 200),
+          ),
+        );
+
+        final responses = await adapter.generateStream([]).toList();
+
+        final malformed = responses.last.message.toolCalls!.single;
+        expect(malformed.name, 'shell_execute');
+        expect(malformed.arguments, isEmpty);
+        expect(
+          malformed.argumentParseError,
+          contains('Malformed arguments for Responses tool shell_execute'),
+        );
+        expect(malformed.argumentParseError, isNot(contains('bad json')));
+      },
+    );
+
+    test('replays a persisted malformed tool call as an empty object', () async {
+      late Map<String, dynamic> request;
+      final adapter = CodexResponsesAdapter(
+        config,
+        profile,
+        client: MockClient.streaming((req, _) async {
+          request = _map(jsonDecode((req as http.Request).body));
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode(_sseResponse({'status': 'completed', 'output': []})),
+            ),
+            200,
+          );
+        }),
+      );
+      final history = [
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(
+              id: 'call_bad',
+              name: 'shell_execute',
+              arguments: const {},
+              argumentParseError:
+                  'Malformed arguments for Responses tool shell_execute.',
+            ),
+          ],
+        ),
+        Message(
+          role: MessageRole.tool,
+          toolCallId: 'call_bad',
+          content:
+              'Invalid tool arguments: Malformed arguments for Responses tool '
+              'shell_execute. Tool was not executed.',
+        ),
+      ];
+      final restored = [
+        for (final message in history)
+          Message.fromJson(
+            jsonDecode(jsonEncode(message.toJson())) as Map<String, dynamic>,
+          ),
+      ];
+
+      await adapter.generateResponse(restored);
+
+      final input = request['input'] as List;
+      final call = input.firstWhere(
+        (item) => item is Map && item['type'] == 'function_call',
+      );
+      expect(call['arguments'], '{}');
+    });
 
     test(
       'classifies reasoning-only and commentary-only output as incomplete',

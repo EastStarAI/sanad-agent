@@ -907,16 +907,14 @@ class BaseOpenAIAdapter
           final decodedArguments = _tryDecodeToolArguments(
             partial.argumentsBuffer.toString(),
           );
-          if (decodedArguments == null) {
-            throw FormatException(
-              'Malformed arguments for streamed tool ${partial.name ?? '<unknown>'}.',
-            );
-          }
           completedToolCalls.add(
             ToolCall(
               id: partial.id ?? '',
               name: partial.name ?? '',
-              arguments: decodedArguments,
+              arguments: decodedArguments ?? const {},
+              argumentParseError: decodedArguments == null
+                  ? 'Malformed arguments for streamed tool ${partial.name ?? '<unknown>'}.'
+                  : null,
             ),
           );
         }
@@ -1377,15 +1375,13 @@ class BaseOpenAIAdapter
           }
           final rawArguments = function['arguments']?.toString() ?? '';
           final arguments = _tryDecodeToolArguments(rawArguments);
-          if (arguments == null) {
-            throw FormatException(
-              'Malformed arguments for tool ${function['name'] ?? '<unknown>'}.',
-            );
-          }
           return ToolCall(
             id: toolCall['id']?.toString() ?? '',
             name: function['name']?.toString() ?? '',
-            arguments: arguments,
+            arguments: arguments ?? const {},
+            argumentParseError: arguments == null
+                ? 'Malformed arguments for tool ${function['name'] ?? '<unknown>'}.'
+                : null,
           );
         })
         .toList(growable: false);

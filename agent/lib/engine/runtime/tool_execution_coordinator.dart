@@ -212,6 +212,9 @@ class ToolExecutionCoordinator {
       }
     }
 
+    // Settle unparseable calls before permission or execution.
+    ToolRejection.rejectMalformedArguments(toolCallsToRun, typedResults);
+
     if (interruptedTools.isNotEmpty) {
       checkpointCoordinator.saveCheckpoint(
         ctx: ctx,
