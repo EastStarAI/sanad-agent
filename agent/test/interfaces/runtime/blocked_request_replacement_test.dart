@@ -37,6 +37,9 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -1326,6 +1329,66 @@ void main() {
       SessionWorkState.cancelled,
     );
     expect(runtime.findNotice(sessionId), isNull);
+  });
+
+  test('replacement names the background cards its stop keeps', () async {
+    const sessionId = 's-63-kept-bg';
+    await createSession(sessionId);
+    await seedParkedOwnerWithUnresolvedTool(sessionId);
+    state.db.execute(
+      "INSERT OR IGNORE INTO sessions (session_id, model, created_at, updated_at) "
+      "VALUES ('$sessionId', '$modelId', '2026-12-23', '2026-12-23')",
+    );
+    final checkpoints = SuspendedCheckpointRepository(state);
+    SuspendedCheckpoint checkpoint(String requestId, String toolCallId) =>
+        SuspendedCheckpoint(
+          checkpointId: 'cp-$requestId',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'sleep 60'},
+          permissionPayload: const {'tool_name': 'shell_execute'},
+          createdAt: DateTime.utc(2026, 12, 23),
+          updatedAt: DateTime.utc(2026, 12, 23),
+        );
+    checkpoints.saveSuspendedCheckpoint(checkpoint('perm-bg', 'tool-bg'));
+    checkpoints.saveSuspendedCheckpoint(checkpoint('perm-fg', 'tool-parked'));
+    runtime.backgroundTasks.insertTask(
+      BackgroundToolTaskRecord(
+        taskId: 'task-bg',
+        sessionId: sessionId,
+        toolCallId: 'tool-bg',
+        toolName: 'shell_execute',
+        runId: 'run-bg',
+        generation: 1,
+        status: BackgroundToolTaskStatus.running,
+        movedAt: DateTime.utc(2026, 12, 23),
+        createdAt: DateTime.utc(2026, 12, 23),
+        updatedAt: DateTime.utc(2026, 12, 23),
+      ),
+    );
+    await reopen();
+    adapter.calls = 1;
+
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await terminalFor('req-2');
+
+    final stopped = responses
+        .map((response) => response.message.metadata)
+        .whereType<Map<String, dynamic>>()
+        .singleWhere(
+          (metadata) => metadata['canonical_event_type'] == 'stopped',
+        );
+    final payload = stopped['canonical_payload'] as Map<String, dynamic>;
+    expect(payload['kept_request_ids'], unorderedEquals(['perm-bg']));
+    expect(
+      checkpoints.getSuspendedCheckpointByRequestId('perm-bg'),
+      isNotNull,
+      reason: 'the card of a task still running in the background survives',
+    );
+    expect(checkpoints.getSuspendedCheckpointByRequestId('perm-fg'), isNull);
   });
 
   test('replacement rollback retains Retry; same-ID resend carries once',

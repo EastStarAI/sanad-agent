@@ -362,6 +362,24 @@ ownership are removed and the durable FIFO is allowed to drain. This prevents
 an `idle` database snapshot from coexisting with admission that still queues
 new messages.
 
+A suspended answer whose execution root or registered workspace folder is gone
+is refused before the answer is claimed. `WorkspacePathResolver` and
+`LocalRuntimeOrchestrator.buildSessionMetadata` throw one shared typed
+`FolderMissingReason`; `SuspendedResumeService` and
+`PlatformRuntimeBridge` classify only that typed result and apply the same
+check to live permission/question/secret waits and restored checkpoints before
+preparing or claiming anything. The answer's existing refusal reply carries
+that message, and the request, checkpoint, work item, background record,
+queued messages, and any recovery notice stay untouched, so Stop still closes
+the request normally and the same answer succeeds once the folder returns.
+Other target errors keep the existing resume path. A folder that vanishes
+between the target checks or during post-claim tool/context setup is still
+answered as typed `folder_missing` instead of `already_resolved`; a post-claim
+setup failure closes the owning foreground work item through the durable
+failed-turn path (`FailedTurnCloser` / `FailedTurnCommitRepository`), releases
+the run, updates suspension/queue state, and emits the closed turn so the
+conversation cannot stick.
+
 Startup reconciles runtime notices against active non-terminal work before
 hydration. A notice with no active work owner is deleted as orphan state, and a
 global restore-failure fallback may block only sessions that still have active

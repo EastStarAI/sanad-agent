@@ -171,7 +171,10 @@ for a restored wait. `ToolBackgroundRegistry.cancelToolCall` then asks
 record of that session and call id: one transaction writes the terminal
 `cancelled` state, removes the checkpoint, and reports the removed request id,
 and the registry hands the record's carrier to the delivery owner, which writes
-exactly one second entry. A second Cancel finds nothing and delivers nothing.
+exactly one second entry. That entry is the answer owner's typed `cancelled`
+result - the same text the live path gives, with the permission refusal typed -
+so the model reads one user-cancelled sentence before and after a restart. A
+second Cancel finds nothing and delivers nothing.
 The wait has no expiry and its execution budget stays paused; only an explicit
 answer, Cancel or Stop ends it.
 
@@ -319,7 +322,10 @@ the next line, and the badge itself wraps its chip, task id, and timestamp so
 they fit at 320 px with 2x text in Arabic and English; wider rows keep the
 single-line layout that ellipsizes a long command to leave room for the badge
 and controls. On phones, the open and cancel controls use 44×44 touch targets
-with the glyph size unchanged. The plus-menu availability check
+with the glyph size unchanged. While the Agent is offline the Background tasks
+list disables its stop icon with a localized offline tooltip, live and in the
+phone sheet, instead of dropping a cancel request on a closed connection. The
+plus-menu availability check
 (`agentAdvertisesBackgroundTools`) reads `SessionCubit` and
 `DeviceCapabilitiesCubit` non-nullably so a missing scope fails loudly instead
 of presenting as an unsupported Agent.
@@ -330,7 +336,10 @@ Stop ends the session's interactive waits but not a call the background still
 owns. `SessionStopCoordinator` keeps the checkpoint of every card whose call
 has a non-terminal background record, deletes the rest, and the `stopped`
 payload carries the kept request ids as `kept_request_ids` (omitted when
-empty, so an ordinary stop is unchanged). The Client clears every pending card
+empty, so an ordinary stop is unchanged). Replacing a parked request with a new
+message runs the same checkpoint deletion and publishes the same
+`kept_request_ids`, so a background card that still waits stays on screen. The
+Client clears every pending card
 of the session except the named ones; without the field it clears all, as
 before. A restart after such a Stop finds the record still `awaiting_user`
 with its checkpoint, so the card remains answerable. Its notification is not

@@ -27,6 +27,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/inline_turn_edit_controller.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/l10n/app_localizations_en.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -1150,9 +1151,15 @@ class _BrainActivityViewState extends State<BrainActivityView>
         color: Colors.transparent,
         padding: ConversationTimelineGeometry.outerPadding,
         child: BlocListener<ConversationInputCubit, ConversationInputState>(
-          listenWhen: (previous, current) => pendingRequestsChanged(previous, current, widget.sessionId),
-          listener: (context, state) =>
-              _applyPendingRequests(pendingRequestsFor(state, widget.sessionId)),
+          listenWhen: (previous, current) =>
+              pendingRequestsChanged(previous, current, widget.sessionId) ||
+              (previous.error != current.error && current.error == SuspendedAnswerFailure.workspaceUnavailable),
+          listener: (context, state) {
+            if (state.error == SuspendedAnswerFailure.workspaceUnavailable) {
+              ToastUtils.showError(context, AppLocalizations.of(context)!.suspendedAnswerFolderMissing, key: const ValueKey('suspended-answer-folder-missing'));
+            }
+            _applyPendingRequests(pendingRequestsFor(state, widget.sessionId));
+          },
           child: Stack(
             children: [
               Positioned.fill(

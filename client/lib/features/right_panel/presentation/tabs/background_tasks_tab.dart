@@ -37,6 +37,10 @@ class BackgroundTasksTab extends StatefulWidget {
   /// tab is docked and the panel stays open.
   final VoidCallback? onDismissSheet;
 
+  /// Whether the Agent is reachable; a stop while offline is disabled with a
+  /// tooltip instead of sending a request that would be dropped.
+  final bool online;
+
   const BackgroundTasksTab({
     super.key,
     required this.view,
@@ -44,6 +48,7 @@ class BackgroundTasksTab extends StatefulWidget {
     this.onSkipRequest,
     this.onOpenCard,
     this.onDismissSheet,
+    this.online = true,
   });
 
   @override
@@ -185,6 +190,7 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
               () => _expandedTaskId = _expandedTaskId == task.taskId ? null : task.taskId,
             ),
             onCancelTask: _cancelOne,
+            online: widget.online,
           ),
       ],
       if (running.isNotEmpty) ...[
@@ -206,6 +212,7 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
               () => _expandedTaskId = _expandedTaskId == task.taskId ? null : task.taskId,
             ),
             onCancelTask: _cancelOne,
+            online: widget.online,
           ),
       ],
     ];
@@ -481,12 +488,14 @@ class _BackgroundTaskTile extends StatelessWidget {
   final bool expanded;
   final VoidCallback onTap;
   final Future<bool> Function(String)? onCancelTask;
+  final bool online;
 
   const _BackgroundTaskTile({
     required this.task,
     required this.expanded,
     required this.onTap,
     required this.onCancelTask,
+    this.online = true,
   });
 
   @override
@@ -513,8 +522,10 @@ class _BackgroundTaskTile extends StatelessWidget {
           if (canStop)
             IconButton(
               key: Key('background_task_stop_${task.taskId}'),
-              tooltip: l10n.backgroundTaskStopTooltip,
-              onPressed: () => onCancelTask!(toolCallId),
+              tooltip: online
+                  ? l10n.backgroundTaskStopTooltip
+                  : l10n.backgroundTaskStopOfflineTooltip,
+              onPressed: online ? () => onCancelTask!(toolCallId) : null,
               icon: const Icon(Icons.stop_rounded, size: 20),
               color: theme.colorScheme.error,
               padding: EdgeInsets.zero,

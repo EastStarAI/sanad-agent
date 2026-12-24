@@ -1,12 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_tab_registry_composition.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -210,7 +223,156 @@ void main() {
     expect(cancelled, ['call-a']);
   });
 
-  testWidgets('tapping a live task shows its tool, move time and status', (tester) async {
+  testWidgets('the panel disables the stop with an offline tooltip while the Agent is unavailable', (tester) async {
+    final source = _NoFilesSource();
+    final device = DeviceConfig(id: 'device-1', name: 'Mac', isOnline: false);
+    final deviceCubit = _StubDeviceCubit(device);
+    final sessionCubit = _StubSessionCubit(
+      Session(
+        id: 'session-1',
+        title: 'Session',
+        deviceId: 'device-1',
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    final messagesCubit = _StubMessagesCubit([
+      movedCall(taskId: 'task-a', toolCallId: 'call-a'),
+    ]);
+    addTearDown(() async {
+      await deviceCubit.close();
+      await sessionCubit.close();
+      await messagesCubit.close();
+    });
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    final composition = composeRightPanelTabRegistry(
+      controller: controller,
+      filesTreeController: FilesTreeController(source: source),
+      fileViewerStore: FileViewerStore(source: source),
+      onCancelBackgroundTask: cancelled.add,
+      onOpenPendingCard: (_, _) {},
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MultiBlocProvider(
+          providers: [
+            BlocProvider<SessionCubit>.value(value: sessionCubit),
+            BlocProvider<DeviceCubit>.value(value: deviceCubit),
+            BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+          ],
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => composition.build(
+                context,
+                const RightPanelTab.backgroundTasks(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final offline = tester.widget<IconButton>(
+      find.byKey(const Key('background_task_stop_task-a')),
+    );
+    expect(offline.onPressed, isNull);
+    expect(
+      offline.tooltip,
+      'Agent is offline. Stopping tasks is disabled until it reconnects.',
+    );
+    await tester.tap(find.byKey(const Key('background_task_stop_task-a')));
+    await tester.pump();
+    expect(cancelled, isEmpty);
+
+    deviceCubit.setOnline(true);
+    await tester.pumpAndSettle();
+    final online = tester.widget<IconButton>(
+      find.byKey(const Key('background_task_stop_task-a')),
+    );
+    expect(online.tooltip, 'Stop this task');
+    await tester.tap(find.byKey(const Key('background_task_stop_task-a')));
+    await tester.pump();
+    expect(cancelled, ['call-a']);
+  });
+
+  testWidgets('the stop follows the conversation device through its cloud alias', (tester) async {
+    final source = _NoFilesSource();
+    final device = DeviceConfig(
+      id: 'hw-1',
+      hardwareId: 'hw-1',
+      name: 'Mac',
+      metadata: const {'cloud_device_id': 'cloud-1'},
+      isOnline: true,
+    );
+    final deviceCubit = _StubDeviceCubit(device);
+    final sessionCubit = _StubSessionCubit(
+      Session(
+        id: 'session-1',
+        title: 'Session',
+        deviceId: 'cloud-1',
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    final messagesCubit = _StubMessagesCubit([
+      movedCall(taskId: 'task-a', toolCallId: 'call-a'),
+    ]);
+    addTearDown(() async {
+      await deviceCubit.close();
+      await sessionCubit.close();
+      await messagesCubit.close();
+    });
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    final composition = composeRightPanelTabRegistry(
+      controller: controller,
+      filesTreeController: FilesTreeController(source: source),
+      fileViewerStore: FileViewerStore(source: source),
+      onCancelBackgroundTask: cancelled.add,
+      onOpenPendingCard: (_, _) {},
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MultiBlocProvider(
+          providers: [
+            BlocProvider<SessionCubit>.value(value: sessionCubit),
+            BlocProvider<DeviceCubit>.value(value: deviceCubit),
+            BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+          ],
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => composition.build(
+                context,
+                const RightPanelTab.backgroundTasks(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final stop = tester.widget<IconButton>(
+      find.byKey(const Key('background_task_stop_task-a')),
+    );
+    expect(stop.onPressed, isNotNull, reason: 'the merged row represents the cloud id');
+    expect(stop.tooltip, 'Stop this task');
+    await tester.tap(find.byKey(const Key('background_task_stop_task-a')));
+    await tester.pump();
+    expect(cancelled, ['call-a']);
+  });
+
+  testWidgets('tapping a task shows its tool, times, status and the result when finished', (tester) async {
     final movedAt = DateTime.utc(2026, 1, 1, 12, 1);
     await pumpSheet(
       tester,
@@ -528,4 +690,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('background_task_details_task-a')), findsOneWidget);
   });
+}
+
+class _StubDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
+  _StubDeviceCubit(DeviceConfig agent)
+    : super(DeviceActive(activeAgent: agent, agents: [agent]));
+
+  void setOnline(bool value) {
+    final current = state;
+    if (current is! DeviceActive) return;
+    final updated = current.activeAgent.copyWith(isOnline: value);
+    emit(DeviceActive(activeAgent: updated, agents: [updated]));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StubSessionCubit extends Cubit<SessionState> implements SessionCubit {
+  _StubSessionCubit(Session session)
+    : super(SessionState(selectedSession: session));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StubMessagesCubit extends Cubit<SessionMessagesState>
+    implements SessionMessagesCubit {
+  _StubMessagesCubit(List<CanonicalEvent> messages)
+    : super(SessionMessagesState(messages: messages));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _NoFilesSource implements WorkspaceFileSource {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

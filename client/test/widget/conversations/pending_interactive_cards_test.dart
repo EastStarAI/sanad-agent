@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
@@ -26,6 +27,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../helpers/fake_conversation_repository.dart';
 import '../../helpers/fake_device_preferences_repository.dart';
@@ -57,7 +59,12 @@ void main() {
   late DeviceConfig agent;
   late StreamController<List<CanonicalEvent>> messagesController;
 
-  DeviceSuspendedRequest permissionRequest({String id = 'perm-1', String sessionId = 'session-1', String? toolCallId, DateTime? createdAt}) => DeviceSuspendedRequest(
+  DeviceSuspendedRequest permissionRequest({
+    String id = 'perm-1',
+    String sessionId = 'session-1',
+    String? toolCallId,
+    DateTime? createdAt,
+  }) => DeviceSuspendedRequest(
     requestId: id,
     sessionId: sessionId,
     toolCallId: toolCallId,
@@ -94,35 +101,38 @@ void main() {
     createdAt: createdAt,
   );
 
-  DeviceSuspendedRequest secretRequest({String id = 'sec-1', String sessionId = 'session-1', DateTime? createdAt, int fieldCount = 1, String? toolCallId}) =>
-      DeviceSuspendedRequest(
-        requestId: id,
-        sessionId: sessionId,
-        toolCallId: toolCallId,
-        toolName: DeviceSuspendedRequest.secretRequestToolName,
-        permissionClass: 'secret_request',
-        scope: 'once',
-        workspaceId: 'ws-1',
-        workspaceName: 'repo',
-        workspacePath: '/repo',
-        toolInput: {
-          'reason': 'Need credentials for deploy',
-          'fields': [
-            for (var i = 0; i < fieldCount; i++)
-              {'name': 'TOKEN_$i', 'label': 'API Token $i', 'masked': true, 'required': true},
-          ],
-        },
-        tool: const {'name': DeviceSuspendedRequest.secretRequestToolName},
-        createdAt: createdAt,
-      );
+  DeviceSuspendedRequest secretRequest({
+    String id = 'sec-1',
+    String sessionId = 'session-1',
+    DateTime? createdAt,
+    int fieldCount = 1,
+    String? toolCallId,
+  }) => DeviceSuspendedRequest(
+    requestId: id,
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+    toolName: DeviceSuspendedRequest.secretRequestToolName,
+    permissionClass: 'secret_request',
+    scope: 'once',
+    workspaceId: 'ws-1',
+    workspaceName: 'repo',
+    workspacePath: '/repo',
+    toolInput: {
+      'reason': 'Need credentials for deploy',
+      'fields': [
+        for (var i = 0; i < fieldCount; i++)
+          {'name': 'TOKEN_$i', 'label': 'API Token $i', 'masked': true, 'required': true},
+      ],
+    },
+    tool: const {'name': DeviceSuspendedRequest.secretRequestToolName},
+    createdAt: createdAt,
+  );
 
   BoxDecoration surfaceDecoration(WidgetTester tester, Finder owner) {
     final surface = owner.evaluate().first.widget is ComposerSurface
         ? owner
         : find.descendant(of: owner, matching: find.byType(ComposerSurface));
-    final container = find
-        .descendant(of: surface, matching: find.byType(Container))
-        .first;
+    final container = find.descendant(of: surface, matching: find.byType(Container)).first;
     return tester.widget<Container>(container).decoration! as BoxDecoration;
   }
 
@@ -319,6 +329,35 @@ void main() {
       expect(sent, ['hello $kind']);
     });
   }
+
+  testWidgets('a folder refusal keeps the card and shows the localized message', (
+    tester,
+  ) async {
+    final request = permissionRequest(id: 'perm-missing');
+    final notices = <String>[];
+    ToastUtils.debugOnShowError = notices.add;
+    addTearDown(() => ToastUtils.debugOnShowError = null);
+    conversationRepository.respondToSuspendedRequestError = SuspendedAnswerFailure(
+      'Execution root directory does not exist.',
+      code: SuspendedAnswerFailure.workspaceUnavailable,
+    );
+    await pumpView(tester, initialMessages: sampleMessages, pending: [request]);
+
+    await sessionMessagesCubit.respondToSuspendedRequest(request, allow: true);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byKey(const ValueKey('pending_card:perm-missing')), findsOneWidget);
+    expect(sessionMessagesCubit.state.pendingSuspendedRequest?.requestId, 'perm-missing');
+    expect(sessionMessagesCubit.state.error, SuspendedAnswerFailure.workspaceUnavailable);
+    expect(inputCubit.state.error, SuspendedAnswerFailure.workspaceUnavailable);
+    expect(notices, [
+      "The conversation's folder is missing. Reconnect it, then try again.",
+    ]);
+    await tester.pump(ToastUtils.defaultDuration);
+    await tester.pump(const Duration(milliseconds: 500));
+  });
 
   testWidgets('a card arriving while the composer is focused neither steals focus nor approves on a typed digit', (
     tester,
@@ -549,9 +588,7 @@ void main() {
       pendingCardReveal: reveal,
     );
     await tester.pumpAndSettle();
-    final scroll = tester
-        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
-        .controller!;
+    final scroll = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
     scroll.jumpTo(scroll.position.minScrollExtent);
     await tester.pumpAndSettle();
     final req = permissionRequest(id: 'perm-late');
@@ -603,9 +640,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final card = find.byKey(const ValueKey('pending_card:perm-long'));
-      final scroll = tester
-          .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
-          .controller!;
+      final scroll = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
       scroll.jumpTo(scroll.position.minScrollExtent);
       await tester.pumpAndSettle();
       expect(card, findsNothing, reason: 'the tail is outside the built range before the reveal');
@@ -729,9 +764,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final cardFinder = find.byKey(const ValueKey('pending_card:perm-reveal'));
-    final scroll = tester
-        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
-        .controller!;
+    final scroll = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
     scroll.jumpTo(scroll.position.minScrollExtent);
     await tester.pumpAndSettle();
     expect(cardFinder, findsNothing);
@@ -824,17 +857,14 @@ void main() {
       tester,
       initialMessages: longMessages(),
       pending: [
-        for (var i = 1; i <= 6; i++)
-          permissionRequest(id: 'perm-$i', toolCallId: 'call-$i'),
+        for (var i = 1; i <= 6; i++) permissionRequest(id: 'perm-$i', toolCallId: 'call-$i'),
       ],
       size: const Size(800, 600),
       pendingCardReveal: reveal,
     );
     await tester.pumpAndSettle();
 
-    final scroll = tester
-        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
-        .controller!;
+    final scroll = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
     scroll.jumpTo(scroll.position.minScrollExtent);
     await tester.pumpAndSettle();
 
@@ -874,9 +904,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final scroll = tester
-        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
-        .controller!;
+    final scroll = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
     scroll.jumpTo(scroll.position.minScrollExtent);
     await tester.pumpAndSettle();
 
@@ -1164,9 +1192,18 @@ void main() {
       sessionId: 'session-1',
     ).copyWith(textView: text.view);
     final req = permissionRequest(id: 'perm-grow');
-    await pumpView(tester, initialMessages: [...base, running], pending: [req], followLatestOnOpen: true, activityEligible: true, size: const Size(800, 600));
+    await pumpView(
+      tester,
+      initialMessages: [...base, running],
+      pending: [req],
+      followLatestOnOpen: true,
+      activityEligible: true,
+      size: const Size(800, 600),
+    );
     await settleFrames();
-    final controller = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
+    final controller = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
     final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
 
     text.append('\nStreaming chunk 2\nStreaming chunk 3');
@@ -1293,7 +1330,10 @@ void main() {
       await resolved;
     });
     await tester.pumpAndSettle();
-    final updated = [...recent, sampleMessages.last.copyWith(timestamp: DateTime.utc(2026, 12, 22, 11), status: EventStatus.done)];
+    final updated = [
+      ...recent,
+      sampleMessages.last.copyWith(timestamp: DateTime.utc(2026, 12, 22, 11), status: EventStatus.done),
+    ];
     messagesController.add(updated);
     await tester.pumpAndSettle();
     expect(requested, isEmpty, reason: 'answering does not replace the currently displayed history window');
@@ -1312,10 +1352,24 @@ void main() {
     final reqA = secretRequest(id: 'shared-req', sessionId: 'session-a');
     final reqB = secretRequest(id: 'shared-req', sessionId: 'session-b');
     final msgsA = [
-      CanonicalEvent(id: 'a1', kind: EventKind.userMessage, status: EventStatus.done, timestamp: DateTime.utc(2026, 12, 22, 10), sessionId: 'session-a', text: 'A'),
+      CanonicalEvent(
+        id: 'a1',
+        kind: EventKind.userMessage,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 12, 22, 10),
+        sessionId: 'session-a',
+        text: 'A',
+      ),
     ];
     final msgsB = [
-      CanonicalEvent(id: 'b1', kind: EventKind.userMessage, status: EventStatus.done, timestamp: DateTime.utc(2026, 12, 22, 10), sessionId: 'session-b', text: 'B'),
+      CanonicalEvent(
+        id: 'b1',
+        kind: EventKind.userMessage,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 12, 22, 10),
+        sessionId: 'session-b',
+        text: 'B',
+      ),
     ];
     await pumpView(tester, sessionId: 'session-a', initialMessages: msgsA, pending: [reqA]);
     await tester.pumpAndSettle();
@@ -1346,7 +1400,9 @@ void main() {
 
     // Emit B's request with the SAME requestId: fresh empty field.
     await tester.runAsync(() async {
-      final ready = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.singleOrNull?.sessionId == 'session-b');
+      final ready = inputCubit.stream.firstWhere(
+        (s) => s.effectivePendingSuspendedRequests.singleOrNull?.sessionId == 'session-b',
+      );
       sessionMessagesCubit.emitState(
         SessionMessagesState(
           activeSessionId: 'session-b',

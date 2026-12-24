@@ -2,6 +2,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_intervention_coordinator.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 
 /// Answers server-initiated suspended requests on behalf of the composer.
@@ -27,12 +28,12 @@ mixin ConversationInputSuspendedAnswers on Cubit<ConversationInputState> {
     }
   }
 
-  Future<void> denyPendingSuspendedRequest({
+  Future<bool> denyPendingSuspendedRequest({
     required DeviceSuspendedRequest request,
     String? comment,
   }) async {
     try {
-      await messagesCubit.respondToSuspendedRequest(
+      return await messagesCubit.respondToSuspendedRequest(
         request,
         SuspendedRequestResponse(
           allow: false,
@@ -42,6 +43,7 @@ mixin ConversationInputSuspendedAnswers on Cubit<ConversationInputState> {
       );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
+      return false;
     }
   }
 
@@ -67,17 +69,22 @@ mixin ConversationInputSuspendedAnswers on Cubit<ConversationInputState> {
 
   /// Sends secret values for a `system_request_secret` form. The values go
   /// only into the response command and are never kept in Client state.
-  Future<void> submitSecretRequest({
+  Future<bool> submitSecretRequest({
     required DeviceSuspendedRequest request,
     required Map<String, String> values,
   }) async {
     try {
-      await messagesCubit.respondToSuspendedRequest(
+      return await messagesCubit.respondToSuspendedRequest(
         request,
         SuspendedRequestResponse(allow: true, scope: 'once', secretValues: values),
       );
     } catch (e) {
-      emit(state.copyWith(error: e.toString()));
+      emit(
+        state.copyWith(
+          error: SessionInterventionCoordinator.secretSafeError(e, values),
+        ),
+      );
+      return false;
     }
   }
 

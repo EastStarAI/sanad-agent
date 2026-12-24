@@ -1332,6 +1332,107 @@ void main() {
       }
     });
 
+    test('a cancelled background permission wait tells the model the user '
+        'cancelled the task, live and after a restart', () async {
+      final live = InteractiveRequestAnswer.forDecision(
+        toolName: 'shell_execute',
+        arguments: _shellArguments,
+        decision: const {'cancelled': true, 'allowed': false},
+      );
+      expect(live.outcome, InteractiveRequestOutcome.cancelled);
+      expect(
+        live.text,
+        'The user cancelled the task; the request was not answered.',
+      );
+      expect(live.text, isNot(contains('denied')));
+      final denied = InteractiveRequestAnswer.forDecision(
+        toolName: 'shell_execute',
+        arguments: _shellArguments,
+        decision: const {'allowed': false},
+      );
+      expect(denied.outcome, InteractiveRequestOutcome.denied);
+      expect(denied.text, contains('User denied permission'));
+
+      const sessionId = 'cancel-parity-session';
+      const requestId = 'cancel-parity-request';
+      const toolCallId = 'cancel-parity-call';
+      final now = DateTime.utc(2026, 12, 23);
+      stateDb.db.execute(
+        'INSERT INTO sessions (session_id, model, created_at, updated_at) '
+        'VALUES (?, ?, ?, ?)',
+        [sessionId, 'gpt-4o', now.toIso8601String(), now.toIso8601String()],
+      );
+      SessionDB.fromState(stateDb).saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'cancel-parity-checkpoint',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: _shellArguments,
+          permissionPayload: const {
+            'session_id': sessionId,
+            'tool_call_id': toolCallId,
+            'tool_name': 'shell_execute',
+            'tool_input': _shellArguments,
+          },
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      repo.backgroundTasks.insertTask(
+        BackgroundToolTaskRecord(
+          taskId: 'cancel-parity-task',
+          sessionId: sessionId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          runId: 'cancel-parity-run',
+          generation: 2,
+          status: BackgroundToolTaskStatus.awaitingUser,
+          movedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final appender = _RecordingAppender();
+      final delivery = BackgroundResultDeliveryService(
+        repository: () => repo.backgroundTasks,
+        serializeOperation: <T>(String session, Future<T> Function() action) =>
+            action(),
+        runnerFor: (_) => appender,
+        activeRunnerFor: (_) => null,
+        isSessionBusy: (_) => false,
+        isCompacting: (_) => false,
+        hasQueued: (_) => false,
+        drainQueue: (_) {},
+        startWake: (_, _) async {},
+        retryAfterCompaction: (_, _) {},
+      );
+      final registry = ToolBackgroundRegistry(
+        repository: repo.backgroundTasks,
+        delivery: delivery,
+      );
+
+      expect(await registry.cancelToolCall(sessionId, toolCallId), isTrue);
+      await delivery.retry(sessionId);
+
+      expect(appender.rows, hasLength(1));
+      expect(
+        appender.rows.single.content,
+        live.resultText,
+        reason: 'the restored cancel reads exactly like the live cancel',
+      );
+      expect(appender.rows.single.content, contains('cancelled the task'));
+      expect(appender.rows.single.content, isNot(contains('denied')));
+      expect(
+        SessionDB.fromState(
+          stateDb,
+        ).getSuspendedCheckpointByRequestId(requestId),
+        isNull,
+      );
+    });
+
     test('a typed skip without answer text is accepted', () async {
       await seed(
         toolName: 'system_ask_user',
