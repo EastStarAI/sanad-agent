@@ -288,5 +288,14 @@ exited 0. Local commit only.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 63.9 | 10.7 | rework round | 3 attempts; route terminal-only; rework round 10.7m |
+| reviewer r1 [review-777-permission-survives-restart] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-777-permission-survives-restart-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-777-permission-survives-restart-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.5 | 0.0 | - | route terminal-only |
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.5 (terminal) | 85.4 | 1.5 | resources or environment, unclassified | cause retrying; cause retrying; route terminal-only; resources or environment 0.6m; unclassified 0.9m |
+| reviewer r1 [review-777-permission-survives-restart-r4] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 14.9 | 0.0 | - | route terminal-only |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) → 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 143.2 | 23.8 | rework round | attempt 1: 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal); attempt 2: 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal); attempt 3: 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal); route terminal-only; rework round 23.8m |
+| reviewer r1 [review-777-answer-survives-crash-r5] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 16.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-777-answer-survives-crash-r6] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 21.3 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 443.1m wall; lines 70 vs 48774; weight 3 vs -; review rounds 6
