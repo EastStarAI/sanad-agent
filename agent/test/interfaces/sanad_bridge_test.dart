@@ -202,6 +202,7 @@ void main() {
         'payload': {
           'message': 'Hello SanadAgent!',
           'session_id': 'session_123',
+          'command_authority': 'owner',
           'workspace_id': '/tmp/workspace',
           'model': 'openai/gpt-5',
           'thinking_mode': 'deep',
@@ -271,6 +272,7 @@ void main() {
           'payload': {
             'title': 'New Session Title',
             'request_id': 'req_999',
+            'command_authority': 'owner',
             'workspace_id': '/tmp/workspace',
             'provider_id': 'ollama',
             'model': 'llama3',
