@@ -37,6 +37,8 @@ class RecoveryNoticeCopy {
         return 'Invalid request';
       case RuntimeFailureReason.modelNotFound:
         return '${p}Model not found';
+      case RuntimeFailureReason.modelUnavailable:
+        return '${p}Model unavailable';
       case RuntimeFailureReason.contentPolicyBlocked:
         return 'Blocked by content policy';
       case RuntimeFailureReason.toolRuntimeError:
@@ -77,6 +79,9 @@ class RecoveryNoticeCopy {
         return 'The provider rejected the request format or parameters.';
       case RuntimeFailureReason.modelNotFound:
         return 'The selected model is not available on this provider.';
+      case RuntimeFailureReason.modelUnavailable:
+        return 'The selected model is temporarily unavailable. '
+            'Retry or choose another model or provider.';
       case RuntimeFailureReason.contentPolicyBlocked:
         return 'The request was blocked by the provider content policy.';
       case RuntimeFailureReason.toolRuntimeError:

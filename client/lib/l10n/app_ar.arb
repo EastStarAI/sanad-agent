@@ -1507,6 +1507,7 @@
   "runtimeTitlePayloadTooLarge": "الطلب كبير جدًا",
   "runtimeTitleInvalidRequest": "طلب غير صالح",
   "runtimeTitleModelNotFound": "النموذج غير موجود",
+  "runtimeTitleModelUnavailable": "النموذج غير متاح",
   "runtimeTitleContentPolicy": "حُجب المحتوى وفق السياسة",
   "runtimeTitleToolRuntime": "فشل تنفيذ الأداة",
   "runtimeTitleLocalRuntime": "خطأ في بيئة التشغيل",

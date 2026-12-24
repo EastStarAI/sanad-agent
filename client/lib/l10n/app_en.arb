@@ -2777,6 +2777,7 @@
   "runtimeTitlePayloadTooLarge": "Request too large",
   "runtimeTitleInvalidRequest": "Invalid request",
   "runtimeTitleModelNotFound": "Model not found",
+  "runtimeTitleModelUnavailable": "Model unavailable",
   "runtimeTitleContentPolicy": "Blocked by content policy",
   "runtimeTitleToolRuntime": "Tool execution failed",
   "runtimeTitleLocalRuntime": "Runtime error",

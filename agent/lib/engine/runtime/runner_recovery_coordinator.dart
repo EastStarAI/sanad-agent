@@ -251,6 +251,8 @@ class RunnerRecoveryCoordinator {
         return 'The request format was rejected by $p.';
       case RuntimeFailureReason.modelNotFound:
         return 'The selected model is not available on $p.';
+      case RuntimeFailureReason.modelUnavailable:
+        return 'The selected model is temporarily unavailable on $p.';
       case RuntimeFailureReason.contentPolicyBlocked:
         return 'The request was blocked by the provider content policy.';
       case RuntimeFailureReason.toolRuntimeError:

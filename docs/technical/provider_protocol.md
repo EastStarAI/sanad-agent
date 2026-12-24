@@ -956,12 +956,15 @@ a string error type; numeric codes are not a separate field. An HTML error page
 is markup, not copy: a non-JSON body that starts with `<` yields no message, so
 the notice falls back to the generic sentence (no HTML stripping). A transient
 envelope (`server_error`, `internal_error`, `upstream_error`,
-`overloaded_error`, `model_unavailable`, or unavailable-style message text)
-classifies as `provider_unavailable` in the generic 400, 5xx, and no-status
-arms. Auth, billing, content policy, context overflow, rate limits, and true
-model-not-found keep precedence (`401 + server_error` stays `auth`), and any
-5xx that matches no sharper body class falls back to `provider_unavailable`
-rather than `unknown`.
+`overloaded_error`, or unavailable-style message text) classifies as
+`provider_unavailable` in the generic 400, 5xx, and no-status arms, except
+that a `model_unavailable` error type or `"model is unavailable"` /
+`"model unavailable"` phrase classifies as `model_unavailable` (distinct from
+`model_not_found`, which remains unchanged). Auth, billing, content policy,
+context overflow, rate limits, and true model-not-found keep precedence
+(`401 + server_error` stays `auth`, and `400` auth/billing/policy/overflow
+bodies keep their own classes), and any 5xx that matches no sharper body class
+falls back to `provider_unavailable` rather than `unknown`.
 
 The recovery notice body is the provider's own sanitized message; the generic
 app sentence is used only when the provider sent none, and no
@@ -970,8 +973,9 @@ its one-line hint from the reason instead of receiving a hint field.
 
 - `rate_limit` (429 account/key): waiting + retryable + allows failover.
 - `upstream_rate_limit` (aggregator hit limit): does not exhaust the current credential; prefers failover.
-- `overloaded` (503/overload): waiting + retryable, does **not** mark the account consumed; failover allowed.
+- `overloaded` (503/overload): waiting + retryable, does **not** mark the account consumed; failover allowed, offering `stop`, `retry`, and `change_provider`.
 - `provider_unavailable` (transient provider body or bare 5xx): waiting + retryable + allows failover, offering `stop`, `retry`, and `change_provider`.
+- `model_unavailable` (provider `model_unavailable` type or `"model is unavailable"` / `"model unavailable"` phrase): waiting + retryable + allows failover; gets one automatic retry (after failover candidates are exhausted), then parks `blocked` offering `stop`, `change_provider`, and `retry` (Client places Change model/provider first).
 - `billing` (402/insufficient credits): blocked, **not** retried on the same instance; failover allowed.
 - `auth` (401/403): blocked with `open_provider_settings`.
 - `network_error`: up to two bounded automatic retries before the first stream
@@ -997,7 +1001,7 @@ agent searches for a qualified candidate:
 
 Failover-eligible reasons are `overloaded`, `timeout`, `network_error`,
 `provider_unavailable`, `invalid_request`, `billing`, `rate_limit`,
-`upstream_rate_limit`, and `model_not_found`. Auth, TLS, context
+`upstream_rate_limit`, `model_not_found`, and `model_unavailable`. Auth, TLS, context
 overflow/payload too large, content policy, tool/local runtime, storage full,
 and unknown are denied. Failover runs at most once per failed instance per
 turn, before the stream starts, and keeps the exact requested model id. The

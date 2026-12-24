@@ -37,6 +37,14 @@ class ProviderErrorEnvelope {
     'provider unavailable',
   ];
 
+  static const Set<String> _modelUnavailableTypes = {'model_unavailable'};
+
+  static const List<String> _modelUnavailableMessagePhrases = [
+    'model is unavailable',
+    'model unavailable',
+    'model_unavailable',
+  ];
+
   /// Lowercased `error.type` value when the body carried a structured error.
   final String? errorType;
 
@@ -44,6 +52,15 @@ class ProviderErrorEnvelope {
   final String? message;
 
   const ProviderErrorEnvelope({this.errorType, this.message});
+
+  /// Whether this envelope specifically reports that the requested model is
+  /// unavailable (as opposed to a generic provider outage).
+  bool get isModelUnavailable {
+    final type = errorType;
+    if (type != null && _modelUnavailableTypes.contains(type)) return true;
+    final haystack = '${type ?? ''} ${(message ?? '').toLowerCase()}';
+    return _modelUnavailableMessagePhrases.any(haystack.contains);
+  }
 
   /// Whether this envelope signals a transient provider-side failure.
   bool get isTransient {

@@ -30,7 +30,8 @@ class TransientRetryLadder {
   /// decides it.
   static int? budgetFor(RuntimeFailureReason reason) => isTemporary(reason)
       ? delays.length
-      : reason == RuntimeFailureReason.modelNotFound
+      : reason == RuntimeFailureReason.modelNotFound ||
+            reason == RuntimeFailureReason.modelUnavailable
       ? modelUnavailableRetries
       : null;
 
