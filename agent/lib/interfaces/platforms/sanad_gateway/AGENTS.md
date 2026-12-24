@@ -140,8 +140,10 @@ This contract applies to `agent/lib/interfaces/platforms/sanad_gateway/`.
   `command_authority` field. The authenticated loopback transport and the
   authenticated Cloud Gateway transport are both `owner` (a sender may only
   lower it); any other transport is `unverified`. Turn translation strips
-  approval-authority keys from non-owner turns. Widening workspace policy
-  requires `owner`. The remote CLI relay runs under its relay authority.
+  approval-authority keys and raw filesystem root targets (`execution_root`,
+  `workspace_path`, and path-shaped `workspace_id`) from non-owner turns, so an
+  unverified sender can only name a registered workspace. Widening workspace
+  policy requires `owner`. The remote CLI relay runs under its relay authority.
 - A command's `emitEnvelope` reaches only the requester. Family-wide events
   that other clients must see (for example `workspace.policy_changed` and
   `session_deleted`) go through `GatewayManager.publishFamilyEvent`.

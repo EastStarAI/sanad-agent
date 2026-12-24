@@ -122,6 +122,7 @@ This contract applies to `agent/lib/interfaces/runtime/`.
 - A failed resume preserves controllable ownership and cannot silently strand work.
 - A crashed running checkpoint with explicit resume intent remains resume work through FIFO; ordinary queued messages remain new turns.
 - A turn reconstructed from durable work restores the ingress-stamped `command_authority` from its stored command payload, so a recovered owner turn keeps its owner-only tool set and its provider request matches the predecessor.
+- Tools, runtime context, project instructions, and root skills resolve the turn's execution root through the shared `ExecutionTargetResolver`; reconstruction must not spread stored nested metadata into turn metadata, and an explicit execution root is never replaced by the no-workspace context.
 
 ## Pending Steer and Draft Recovery
 - Reserve pending steer durably with ordered `attachment_ids` before it enters history; a same-request retry that changes that ordered durable list is rejected with one correlated `error` (`code: request_conflict`) and never reinterprets or buffers the conflicting list. Delivery publishes only after history, durable steer identity, ordered attachment claim, causal placement anchor, lifecycle state, and history revision commit atomically, validating the persisted root row against the durable reserved list inside the transaction. Attachment claim failures roll back the whole steer commit, keep the steer pending, and leave the active turn answering; text-only semantics stay unchanged.
