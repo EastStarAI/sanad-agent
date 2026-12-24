@@ -132,6 +132,11 @@ started in this task.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal) | 87.6 | 16.8 | seat wait, rework round | 3 attempts; route terminal-only; seat wait 1.2m; rework round 15.6m |
+| reviewer r1 [review-827-tap-beats-restore] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 7.2 | 1.8 | seat wait | route terminal-only |
+| reviewer r1 [review-827-tap-beats-restore-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 5.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-827-tap-beats-restore-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11 (terminal) | 3.6 | 25.5 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-827-tap-beats-restore-r3] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 1.3 | 0.1 | rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11 to 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash; route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 135.4m wall; lines 90 vs 513; weight 3 vs -; review rounds 4
