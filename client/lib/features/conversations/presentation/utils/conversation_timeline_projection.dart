@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 
@@ -32,6 +33,7 @@ class ConversationTimelineItem {
     this.toolSummary,
     this.activity,
     this.backgroundResultOutput,
+    this.pendingCards = const [],
   });
 
   factory ConversationTimelineItem.event(
@@ -62,6 +64,21 @@ class ConversationTimelineItem {
     activity: activity,
   );
 
+  /// One waiting run at its place in the timeline: the pending cards that
+  /// belong after the same call, in request order.
+  ///
+  /// [anchorId] is the call id (or `tail` for requests whose call is not in the
+  /// loaded window), so the row keeps its identity while cards are added to or
+  /// answered from the run.
+  factory ConversationTimelineItem.pendingCards(
+    List<DeviceSuspendedRequest> cards, {
+    required String anchorId,
+  }) => ConversationTimelineItem._(
+    id: 'pending-cards:$anchorId',
+    events: const [],
+    pendingCards: List<DeviceSuspendedRequest>.unmodifiable(cards),
+  );
+
   final String id;
   final List<CanonicalEvent> events;
   final ToolGroupSummary? toolSummary;
@@ -71,8 +88,13 @@ class ConversationTimelineItem {
   /// so its row can show the answer the second entry carries.
   final String? backgroundResultOutput;
 
+  /// The waiting cards rendered after this row, in request order. Empty for
+  /// every event row.
+  final List<DeviceSuspendedRequest> pendingCards;
+
   bool get isToolGroup => toolSummary != null;
   bool get isActivity => activity != null;
+  bool get isPendingCards => pendingCards.isNotEmpty;
   CanonicalEvent get event => events.single;
   bool containsEventId(String eventId) => events.any(
     (event) => event.id == eventId || event.eventId == eventId,
@@ -84,12 +106,34 @@ List<ConversationTimelineItem> projectConversationTimeline(
   List<ConversationTimelineItem> previousItems = const [],
   bool activityEligible = false,
   bool includeActivityItem = true,
+  List<DeviceSuspendedRequest> pendingCards = const [],
 }) {
   final items = <ConversationTimelineItem>[];
   final toolRun = <CanonicalEvent>[];
+  final runCallIds = <String>[];
   final previousById = {
     for (final item in previousItems) item.id: item,
   };
+  final cardsByCallId = <String, List<DeviceSuspendedRequest>>{};
+  for (final request in pendingCards) {
+    final callId = request.toolCallId;
+    if (callId == null || callId.isEmpty) continue;
+    (cardsByCallId[callId] ??= <DeviceSuspendedRequest>[]).add(request);
+  }
+  final placedRequestIds = <String>{};
+
+  /// Renders the cards of [callId] right after the row that call belongs to.
+  /// A card whose call never appears stays for the tail run at the end.
+  void appendPendingCardsFor(String? callId) {
+    if (callId == null || callId.isEmpty) return;
+    final cards = cardsByCallId.remove(callId);
+    if (cards == null) return;
+    placedRequestIds.addAll(cards.map((card) => card.requestId));
+    items.add(
+      ConversationTimelineItem.pendingCards(cards, anchorId: callId),
+    );
+  }
+
   final currentTurnStart = events.lastIndexWhere(
     (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
@@ -134,6 +178,10 @@ List<ConversationTimelineItem> projectConversationTimeline(
       reuseOrCreate(toolRun, asGroup: toolRun.length > 1),
     );
     toolRun.clear();
+    for (final callId in runCallIds) {
+      appendPendingCardsFor(callId);
+    }
+    runCallIds.clear();
   }
 
   for (final event in events) {
@@ -149,6 +197,7 @@ List<ConversationTimelineItem> projectConversationTimeline(
       // collapsed into a tool group or replaced by running activity.
       flushTools();
       items.add(reuseOrCreate([event], asGroup: false));
+      appendPendingCardsFor(event.toolCallId);
       continue;
     }
     if (event.isFailedTurn) {
@@ -156,6 +205,7 @@ List<ConversationTimelineItem> projectConversationTimeline(
       // group or replaced by running activity.
       flushTools();
       items.add(reuseOrCreate([event], asGroup: false));
+      appendPendingCardsFor(event.toolCallId);
       continue;
     }
     if (event.kind == EventKind.reasoning) {
@@ -173,16 +223,22 @@ List<ConversationTimelineItem> projectConversationTimeline(
           backgroundResultOutput: matchedResult == null ? null : backgroundResultToolOutput(matchedResult),
         ));
       }
+      // A running ask row is hidden; its waiting card holds the place.
+      appendPendingCardsFor(event.toolCallId);
       continue;
     }
 
     if (event.kind == EventKind.toolCall) {
       toolRun.add(event);
+      if (event.toolCallId case final callId? when callId.isNotEmpty) {
+        runCallIds.add(callId);
+      }
       continue;
     }
 
     flushTools();
     items.add(reuseOrCreate([event], asGroup: false));
+    appendPendingCardsFor(event.toolCallId);
   }
 
   flushTools();
@@ -200,6 +256,14 @@ List<ConversationTimelineItem> projectConversationTimeline(
       activityEligible: activityEligible,
       previousActivity: previousActivity,
     );
+  }
+  final unplaced = [
+    for (final request in pendingCards)
+      if (!placedRequestIds.contains(request.requestId)) request,
+  ];
+  if (unplaced.isNotEmpty) {
+    // A request whose call is not in the loaded window is never dropped.
+    items.add(ConversationTimelineItem.pendingCards(unplaced, anchorId: 'tail'));
   }
   return List<ConversationTimelineItem>.unmodifiable(items);
 }

@@ -16,6 +16,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_open_
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/format_utils.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 void main() {
   testWidgets('displays static runtime duration in tool header when completed without decimal seconds', (tester) async {
@@ -182,6 +183,7 @@ void main() {
     void Function(String)? onSend,
     void Function(String)? onCancel,
     VoidCallback? openBackgroundTasks,
+    bool failSend = false,
   }) => MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -191,7 +193,10 @@ void main() {
         openBackgroundTasks: openBackgroundTasks,
         child: BackgroundToolControlsScope(
           backgroundCapableTools: tools,
-          onSendToBackground: (id) async => onSend?.call(id),
+          onSendToBackground: (id) async {
+            if (failSend) throw StateError('The Agent is not reachable; the request was not sent.');
+            onSend?.call(id);
+          },
           onCancelToolCall: (id) async => onCancel?.call(id),
           child: EventTile(event: event),
         ),
@@ -251,6 +256,31 @@ void main() {
       find.byKey(const Key('tool_running_progress_indicator')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a send to background that was not sent says so and keeps the row', (
+    tester,
+  ) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    addTearDown(() => ToastUtils.debugOnShowError = null);
+
+    await tester.pumpWidget(host(runningEvent(), failSend: true));
+    await tester.tap(find.byKey(const Key('tool_send_to_background_call-1')));
+    await tester.pump();
+
+    expect(shown, [lookupAppLocalizations(const Locale('en')).backgroundTasksActionNotSent]);
+    expect(
+      find.byKey(const Key('tool_send_to_background_call-1')),
+      findsOneWidget,
+      reason: 'an unsent request changes nothing, so the control stays',
+    );
+
+    // Let the toast expire so no timer outlives the disposed tree.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('controls stay hidden for an unsupported tool or an old Agent', (

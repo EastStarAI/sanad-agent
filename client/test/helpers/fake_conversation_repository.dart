@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -1027,27 +1028,21 @@ class FakeConversationRepository
   @override
   Future<void> respondToSuspendedRequest(
     DeviceConfig agent,
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) async {
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) async {
     final error = respondToSuspendedRequestError;
     if (error != null) throw error;
     permissionResponses.add({
       'device_id': agent.id,
       'request_id': request.requestId,
-      'allow': allow.toString(),
-      'scope': scope,
-      'comment': comment,
-      'answer': answer,
-      if (secretValues != null) 'secret_names': secretValues.keys.join(','),
-      if (elicitationAction != null) 'elicitation_action': elicitationAction,
-      if (elicitationContent != null) 'elicitation_content': elicitationContent,
+      'allow': response.allow.toString(),
+      'scope': response.scope,
+      'comment': response.comment,
+      'answer': response.answer,
+      if (response.secretValues != null) 'secret_names': response.secretValues!.keys.join(','),
+      if (response.elicitationAction != null) 'elicitation_action': response.elicitationAction,
+      if (response.elicitationContent != null) 'elicitation_content': response.elicitationContent,
     });
     _pendingSuspendedByAgentId[agent.id] = null;
     _pendingSuspensionController(agent.id).add(null);

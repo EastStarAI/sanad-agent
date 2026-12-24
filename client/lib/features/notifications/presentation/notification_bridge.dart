@@ -13,6 +13,7 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
@@ -771,8 +772,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     await _conversations.respondToSuspendedRequest(
       agent,
       request,
-      allow: allow,
-      scope: allow ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once') : request.scope,
+      SuspendedRequestResponse(
+        allow: allow,
+        scope: allow ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once') : request.scope,
+      ),
     );
   }
 

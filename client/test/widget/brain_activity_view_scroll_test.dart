@@ -1653,6 +1653,31 @@ void main() {
     expect(find.text('Listing directory content'), findsOneWidget);
   });
 
+  testWidgets('the waiting indicator keeps the bar visible while the Agent is idle', (
+    tester,
+  ) async {
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('user-1', EventKind.userMessage, 'run something')],
+      activityEligible: false,
+      waitingIndicator: const SizedBox(key: Key('test_waiting_indicator')),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
+    expect(find.byKey(const Key('test_waiting_indicator')), findsOneWidget);
+    expect(
+      find.byKey(const Key('conversation_activity_progress')),
+      findsNothing,
+      reason: 'an idle Agent shows the indicator alone',
+    );
+  });
+
   testWidgets('completion paint logs after the frame applying the matching idle revision (Stopping to Idle)', (
     tester,
   ) async {
@@ -1970,6 +1995,7 @@ Future<void> _pumpBrainActivityView(
   Future<void> Function(String eventId)? onLoadAnchoredHistory,
   ValueNotifier<List<CanonicalEvent>>? messagesNotifier,
   Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles,
+  Widget? waitingIndicator,
 }) {
   Widget buildView(
     List<CanonicalEvent> messages,
@@ -1992,6 +2018,7 @@ Future<void> _pumpBrainActivityView(
     onLoadNewerHistory: onLoadNewerHistory,
     onLoadAnchoredHistory: onLoadAnchoredHistory,
     pickEditAttachmentFiles: pickEditAttachmentFiles,
+    waitingIndicator: waitingIndicator,
     visualState: ConversationVisualState.activeSession,
   );
 

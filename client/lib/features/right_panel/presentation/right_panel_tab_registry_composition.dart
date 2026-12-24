@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
@@ -13,6 +14,7 @@ import '../domain/right_panel_tab.dart';
 import 'right_panel_controller.dart';
 import 'right_panel_registry.dart';
 import 'tabs/background_tasks_menu_entry.dart';
+import 'tabs/background_tasks_projection.dart';
 import 'tabs/background_tasks_tab_host.dart';
 import 'tabs/conversation_details_connector.dart';
 import 'tabs/file_viewer_tab.dart';
@@ -26,8 +28,10 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
   required RightPanelController controller,
   required FilesTreeController filesTreeController,
   required FileViewerStore fileViewerStore,
-  required ValueChanged<String> onCancelBackgroundTask,
+  required Future<bool> Function(String) onCancelBackgroundTask,
+  required Future<bool> Function(DeviceSuspendedRequest) onSkipWaitingRequest,
   required void Function(String sessionId, String requestId) onOpenPendingCard,
+  BackgroundTasksProjection? backgroundTasksProjection,
 }) {
   return RightPanelTabRegistry()
     ..register(
@@ -84,6 +88,7 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
         );
         return BackgroundTasksTabHost(
           onCancelTask: onCancelBackgroundTask,
+          onSkipRequest: onSkipWaitingRequest,
           onOpenCard: onOpenPendingCard,
           onDismissSheet: controller.dismiss,
           online: device?.isOnline ?? false,

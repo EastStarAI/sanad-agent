@@ -2,7 +2,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
 
 /// Timeline-side owner of the streamed assistant reveal lifecycle and the
 /// continuous pixel follow.
@@ -235,23 +234,71 @@ class StreamRevealTimelineController {
 
   void jumpToBottomNow() => tailFollow.jumpToBottom();
 
-  /// Mounts the lazy tail when a reveal arrived while it was unmounted: the
-  /// tail's own listener applies the intent once it builds.
-  void revealPendingCard(
-    PendingCardRevealIntent? intent,
-    String? sessionId,
-    GlobalKey tailKey, {
-    int remainingFrames = 8,
+  /// Mounts the row at [targetIndex] by seeking the scroll offset, then lets
+  /// its own card listener reveal it.
+  ///
+  /// The timeline is center-anchored and lazy, so a row far from the viewport
+  /// is not built and no jump to one end can reach it. The seek bisects the
+  /// scroll extent by index instead: each jump lays the viewport out, and the
+  /// built index range says which half still holds the target. It is bounded,
+  /// monotonic, and takes the scroll exactly like a user scroll away from the
+  /// tail.
+  void seekToItemIndex({
+    required int targetIndex,
+    required int itemCount,
+    required bool Function(int index) isItemMounted,
+    required ({int min, int max})? Function() builtIndexRange,
+    required VoidCallback onMounted,
+    int remainingFrames = 12,
   }) {
-    if (intent == null || intent.sessionId != sessionId) return;
-    final box = tailKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box != null && box.attached && box.hasSize) return;
-    jumpToBottomNow();
-    if (remainingFrames <= 1) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      revealPendingCard(intent, sessionId, tailKey, remainingFrames: remainingFrames - 1);
-    });
-    SchedulerBinding.instance.scheduleFrame();
+    if (!_isMounted() || !scrollController.hasClients || itemCount < 2) return;
+    if (isItemMounted(targetIndex)) {
+      onMounted();
+      return;
+    }
+    tailFollow.releaseFollowForScroll();
+    var low = scrollController.position.minScrollExtent;
+    var high = scrollController.position.maxScrollExtent;
+    if (high - low < 1) return;
+    var estimate = (low + (high - low) * targetIndex / (itemCount - 1))
+        .clamp(low, high)
+        .toDouble();
+
+    void step(int remaining) {
+      if (!_isMounted() || !scrollController.hasClients || remaining <= 0) {
+        return;
+      }
+      final position = scrollController.position;
+      tailFollow.jumpToTarget(
+        estimate.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_isMounted() || !scrollController.hasClients) return;
+        if (isItemMounted(targetIndex)) {
+          onMounted();
+          return;
+        }
+        final range = builtIndexRange();
+        if (range == null) return;
+        if (targetIndex < range.min) {
+          high = estimate;
+        } else if (targetIndex > range.max) {
+          low = estimate;
+        } else {
+          // Inside the built range but not at the exact row: nudge forward.
+          estimate = (estimate + 40).clamp(low, high).toDouble();
+          step(remaining - 1);
+          return;
+        }
+        final next = (low + high) / 2;
+        if ((next - estimate).abs() < 0.5) return;
+        estimate = next;
+        step(remaining - 1);
+      });
+      SchedulerBinding.instance.scheduleFrame();
+    }
+
+    step(remainingFrames);
   }
 
   /// Scrolls [cardContext] into the visible band above the composer using its

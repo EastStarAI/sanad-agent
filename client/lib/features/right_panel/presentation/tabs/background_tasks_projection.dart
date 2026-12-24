@@ -205,14 +205,21 @@ String? _backgroundResultTaskId(CanonicalEvent event) {
 
 /// The value the Background tasks tab and its entry points watch.
 ///
-/// It is value-equal: two states with the same tasks (and the same waiting
-/// calls) compare equal, so a streamed text delta rebuilds neither the tab nor
-/// its projection.
+/// It is value-equal: two states with the same tasks and waiting requests
+/// compare equal, so a streamed text delta rebuilds neither the tab nor its
+/// projection. [waitingRequests] is the conversation's pending list itself (the
+/// same requests the cards render), never a second store; [runningTasks] drops
+/// what finished and what already waits for the user, so a call appears in one
+/// section only.
 @immutable
 class BackgroundTasksView {
   final List<BackgroundTaskEntry> tasks;
+  final List<DeviceSuspendedRequest> waitingRequests;
 
-  const BackgroundTasksView(this.tasks);
+  const BackgroundTasksView(
+    this.tasks, {
+    this.waitingRequests = const <DeviceSuspendedRequest>[],
+  });
 
   static const BackgroundTasksView empty = BackgroundTasksView(
     <BackgroundTaskEntry>[],
@@ -223,19 +230,55 @@ class BackgroundTasksView {
   factory BackgroundTasksView.fromState(
     List<CanonicalEvent> events, {
     Iterable<DeviceSuspendedRequest> pendingRequests = const [],
+    String? sessionId,
   }) {
-    return BackgroundTasksView(
-      projectBackgroundTasks(
-        [
-          for (final event in events)
-            if (_isBackgroundEvent(event)) event,
-        ],
-        awaitingRequestIdsByToolCallId: _awaitingRequestIdsByToolCallId(pendingRequests),
-      ),
+    final waiting = _waitingRequests(pendingRequests, sessionId);
+    return _project(
+      [
+        for (final event in events)
+          if (_isBackgroundEvent(event)) event,
+      ],
+      waiting,
     );
   }
 
-  bool get isEmpty => tasks.isEmpty;
+  static BackgroundTasksView _project(
+    List<CanonicalEvent> backgroundEvents,
+    List<DeviceSuspendedRequest> waiting,
+  ) => BackgroundTasksView(
+    projectBackgroundTasks(
+      backgroundEvents,
+      awaitingRequestIdsByToolCallId: _awaitingRequestIdsByToolCallId(waiting),
+    ),
+    waitingRequests: List<DeviceSuspendedRequest>.unmodifiable(waiting),
+  );
+
+  /// The tasks still running in the background, once a waiting card is not
+  /// theirs: a finished task and a task waiting for the user are not running.
+  List<BackgroundTaskEntry> get runningTasks => [
+    for (final task in tasks)
+      if (task.state == BackgroundTaskState.running && !task.hasPendingCard)
+        task,
+  ];
+
+  /// Durable tasks waiting for the user whose card this Client does not hold.
+  ///
+  /// They have no card to link to, but they are still waiting: dropping them
+  /// would hide a request from the user, so the list shows them and the
+  /// indicator counts them.
+  List<BackgroundTaskEntry> get unheldWaitingTasks => [
+    for (final task in tasks)
+      if (task.state == BackgroundTaskState.awaitingUser && !task.hasPendingCard) task,
+  ];
+
+  int get runningCount => runningTasks.length;
+
+  int get waitingCount => waitingRequests.length + unheldWaitingTasks.length;
+
+  /// Whether the indicator has anything to say.
+  bool get hasCounts => runningCount > 0 || waitingCount > 0;
+
+  bool get isEmpty => tasks.isEmpty && waitingRequests.isEmpty;
 
   static bool _isBackgroundEvent(CanonicalEvent event) =>
       event.metadata?['background'] is Map ||
@@ -243,11 +286,21 @@ class BackgroundTasksView {
 
   @override
   bool operator ==(Object other) =>
-      other is BackgroundTasksView && listEquals(tasks, other.tasks);
+      other is BackgroundTasksView &&
+      listEquals(tasks, other.tasks) &&
+      listEquals(waitingRequests, other.waitingRequests);
 
   @override
-  int get hashCode => Object.hashAll(tasks);
+  int get hashCode => Object.hash(Object.hashAll(tasks), Object.hashAll(waitingRequests));
 }
+
+List<DeviceSuspendedRequest> _waitingRequests(
+  Iterable<DeviceSuspendedRequest> requests,
+  String? sessionId,
+) => [
+  for (final request in requests)
+    if (sessionId == null || request.sessionId == sessionId) request,
+];
 
 Map<String, String> _awaitingRequestIdsByToolCallId(
   Iterable<DeviceSuspendedRequest> pendingRequests,
@@ -260,13 +313,14 @@ Map<String, String> _awaitingRequestIdsByToolCallId(
 ///
 /// [viewFor] is the tab's only projection point, and it is gated on a cheap
 /// change signal: the background-relevant events compared by identity plus the
-/// awaiting calls of the pending cards. A streamed text delta changes neither,
+/// session's waiting list compared by value. A streamed text delta changes
+/// neither,
 /// so the per-task accumulation, sorting and entry building are skipped and
 /// the last view is returned as-is. [projectionCount] records how many times
 /// the tasks were actually projected so a test can prove that.
 class BackgroundTasksProjection {
   List<CanonicalEvent> _backgroundEvents = const [];
-  Map<String, String> _awaiting = const {};
+  List<DeviceSuspendedRequest> _waiting = const [];
   BackgroundTasksView _view = BackgroundTasksView.empty;
   bool _projected = false;
   int _projections = 0;
@@ -278,27 +332,23 @@ class BackgroundTasksProjection {
   BackgroundTasksView viewFor(
     List<CanonicalEvent> events, {
     Iterable<DeviceSuspendedRequest> pendingRequests = const [],
+    String? sessionId,
   }) {
     final backgroundEvents = <CanonicalEvent>[
       for (final event in events)
         if (BackgroundTasksView._isBackgroundEvent(event)) event,
     ];
-    final awaiting = _awaitingRequestIdsByToolCallId(pendingRequests);
+    final waiting = _waitingRequests(pendingRequests, sessionId);
     if (_projected &&
         _sameEvents(backgroundEvents, _backgroundEvents) &&
-        mapEquals(awaiting, _awaiting)) {
+        listEquals(waiting, _waiting)) {
       return _view;
     }
     _backgroundEvents = backgroundEvents;
-    _awaiting = awaiting;
+    _waiting = waiting;
     _projected = true;
     _projections++;
-    return _view = BackgroundTasksView(
-      projectBackgroundTasks(
-        backgroundEvents,
-        awaitingRequestIdsByToolCallId: awaiting,
-      ),
-    );
+    return _view = BackgroundTasksView._project(backgroundEvents, waiting);
   }
 
   static bool _sameEvents(List<CanonicalEvent> left, List<CanonicalEvent> right) {

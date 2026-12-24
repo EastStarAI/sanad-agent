@@ -3211,6 +3211,40 @@
   "backgroundTaskStatusLabel": "Status",
   "backgroundTaskResultLabel": "Result",
   "openBackgroundTasksTooltip": "Open background tasks",
+  "backgroundTasksWaitingSection": "Waiting for you",
+  "backgroundTasksRunningSection": "Running in the background",
+  "backgroundTasksSkipAll": "Skip all",
+  "backgroundTasksStopAll": "Stop all",
+  "backgroundTasksSkipAllConfirmTitle": "Skip all waiting requests?",
+  "backgroundTasksSkipAllConfirmBody": "The waiting requests are skipped without an answer.",
+  "backgroundTasksStopAllConfirmTitle": "Stop all background tasks?",
+  "backgroundTasksStopAllConfirmBody": "The running tasks are stopped.",
+  "backgroundTasksRunningInBackground": "{count} running in the background",
+  "@backgroundTasksRunningInBackground": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backgroundTasksWaitingForYou": "{count} waiting for you",
+  "@backgroundTasksWaitingForYou": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backgroundTasksSectionCount": "{count}",
+  "@backgroundTasksSectionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backgroundTasksActionNotSent": "The request was not sent. Check the connection with the Agent and try again.",
+  "backgroundTasksIndicatorSeparator": ", ",
   "rightPanelBackTooltip": "Back",
   "rightPanelResizeLabel": "Resize panel",
   "rightPanelResizeValue": "{width} px",

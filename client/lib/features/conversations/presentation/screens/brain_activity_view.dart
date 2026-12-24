@@ -5,14 +5,15 @@ import 'dart:async';
 
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_cards_tail.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_status_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/completion_paint_observer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
@@ -26,6 +27,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/inline_turn_edit_controller.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/l10n/app_localizations_en.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -35,13 +37,17 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/manual_scroll_anchor_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/pending_cards_timeline.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_clock.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_expansion_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchors.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_scroll_metrics_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_viewport_preserver.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_visible_anchor.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/stream_reveal_timeline_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_geometry.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_timeline_slivers.dart';
 
 /// Displays the live conversation timeline as a stream of `CanonicalEvent`s
 /// sourced from the active conversation repository.
@@ -73,6 +79,10 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   final bool activityEligible;
   @override
   final SessionExecutionSnapshot? executionSnapshot;
+
+  /// The waiting/background entry point shown in the status bar; it keeps the
+  /// bar visible while the Agent is idle.
+  final Widget? waitingIndicator;
   final Set<String> pendingSteerCancellationRequestIds;
   final Set<String> pendingSteerSendNowInFlightMessageIds;
   final bool supportsPendingSteerSendNow;
@@ -116,6 +126,7 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.visualState = ConversationVisualState.newConversation,
     this.activityEligible = false,
     this.executionSnapshot,
+    this.waitingIndicator,
     this.pendingSteerCancellationRequestIds = const {},
     this.pendingSteerSendNowInFlightMessageIds = const {},
     this.supportsPendingSteerSendNow = false,
@@ -148,15 +159,19 @@ class _BrainActivityViewState extends State<BrainActivityView>
   final ScrollController _scrollController = ScrollController(
     keepScrollOffset: false,
   );
+  late final TimelineViewportPreserver _viewportPreserver = TimelineViewportPreserver(
+    scrollController: _scrollController,
+    viewportBox: () => _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
+    rowKeys: _eventViewportKeys,
+    isMounted: () => mounted,
+  );
   late final ConversationTailFollow _tailFollow = ConversationTailFollow(_scrollController);
   int get _scrollGeneration => _tailFollow.generation;
   set _scrollGeneration(int value) => _tailFollow.generation = value;
   final GlobalKey _conversationAnchorKey = GlobalKey();
   final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _composerKey = GlobalKey();
-  ValueKey<String> get _pendingCardsItemKey => ValueKey('pending-cards-tail:${widget.sessionId ?? ''}');
-  final GlobalKey _pendingCardsKey = GlobalKey();
-  bool _hasPendingCards = false;
+  final PendingCardsTimeline _pendingCards = PendingCardsTimeline();
   bool _syncedInitialPending = false;
   final Map<String, GlobalKey> _eventViewportKeys = {};
   double _composerHeight = ConversationTimelineGeometry.defaultComposerHeight;
@@ -171,8 +186,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   List<ConversationTimelineItem> _timelineItems = [];
   StreamSubscription<List<CanonicalEvent>>? _messagesSubscription;
   final TimelineExpansionState _expansion = TimelineExpansionState();
-  late final ValueNotifier<DateTime> _clockNotifier = ValueNotifier<DateTime>(DateTime.now());
-  Timer? _clockTimer;
+  late final TimelineClock _clock = TimelineClock();
   final Set<String> _pendingEntranceEventIds = {};
 
   late final InlineTurnEditController _inlineEditor;
@@ -195,6 +209,38 @@ class _BrainActivityViewState extends State<BrainActivityView>
   bool _newerHistoryRequestPending = false;
   bool _preferOlderAutoFill = true;
 
+  late final StreamRevealTimelineController _reveal = StreamRevealTimelineController(
+    scrollController: _scrollController,
+    tailFollow: _tailFollow,
+    isMounted: () => mounted,
+    messages: () => _messages,
+    activityEligible: () => widget.activityEligible,
+    sessionId: () => widget.sessionId,
+    composerSessionId: () => widget.composerSessionId,
+    readReducedMotion: () =>
+        MediaQuery.disableAnimationsOf(context) ||
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion,
+    autoFollowEligible: () => _autoFollowEligible,
+    isFollowingTail: () => _isFollowingTail,
+    hasTimelineItems: () => _timelineItems.isNotEmpty || !_pendingCards.isEmpty,
+    canActivateTailFollow: () => !(_openAtTail && !_hasResolvedOpeningTailAlignment),
+    viewportBox: () =>
+        _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
+    latestEventBox: () => _latestTailBox,
+    visibleContentTopInset: () => _visibleContentTopInset,
+    visibleContentBottomInset: () => _visibleContentBottomInset,
+    onActivateAtBoundary: () {
+      if (_reveal.usesContinuousAssistantFollow) {
+        _reveal.advanceFollowFrame();
+      } else if (_timelineItems.isNotEmpty) {
+        _revealFollowedEvent(_timelineItems.last.id);
+      }
+    },
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
+
   @override
   void initState() {
     super.initState();
@@ -209,11 +255,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
       },
     );
     _messages = List.from(widget.initialMessages);
-    _timelineItems = projectConversationTimeline(
-      _messages,
-      activityEligible: widget.activityEligible,
-      includeActivityItem: false,
-    );
+    _timelineItems = _pendingCards.project(_messages, const [], activityEligible: widget.activityEligible);
     _prepareInitialSessionPosition();
     _isOpeningSession = _timelineItems.isEmpty;
     _subscribeToMessages();
@@ -222,6 +264,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _updateComposerHeight();
       _requestMissingSavedAnchor();
       _maybeAutoFillHistory();
+      _onPendingCardReveal();
     });
   }
 
@@ -241,73 +284,106 @@ class _BrainActivityViewState extends State<BrainActivityView>
   void dispose() {
     widget.pendingCardReveal?.removeListener(_onPendingCardReveal);
     WidgetsBinding.instance.removeObserver(this);
-    _clockTimer?.cancel();
-    _clockNotifier.dispose();
+    _clock.dispose();
     unawaited(_messagesSubscription?.cancel());
     _inlineEditor.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _onPendingCardReveal() =>
-      _reveal.revealPendingCard(widget.pendingCardReveal?.intent, widget.sessionId, _pendingCardsKey);
+  void _onPendingCardReveal() {
+    final itemId = _pendingCards.reveal(widget.pendingCardReveal, widget.sessionId, _timelineItems);
+    if (itemId == null) return;
+    setState(() {});
+    final index = _timelineItems.indexWhere((item) => item.id == itemId);
+    if (index < 0) return;
+    // The highlighted card reveals itself once its row builds; a row far from
+    // the viewport is first mounted by seeking the scroll by item index.
+    _reveal.seekToItemIndex(
+      targetIndex: index,
+      itemCount: _timelineItems.length,
+      isItemMounted: (itemIndex) =>
+          _eventViewportKeys[_timelineItems[itemIndex].id]?.currentContext != null,
+      builtIndexRange: _builtTimelineIndexRange,
+      onMounted: () {},
+    );
+  }
 
-  Widget _buildPendingCards() => PendingCardsTail(
-    cardsKey: _pendingCardsKey,
-    sessionId: widget.sessionId,
-    reveal: widget.pendingCardReveal,
-    onRevealCard: _reveal.revealCardInView,
-    onLayoutChanged: _reveal.scheduleFollowAfterFrame,
-    translucent: widget.showComposerBlur,
-  );
+  /// The first and last built timeline item, or null when none is laid out.
+  ({int min, int max})? _builtTimelineIndexRange() {
+    int? min;
+    int? max;
+    for (var index = 0; index < _timelineItems.length; index++) {
+      if (_eventViewportKeys[_timelineItems[index].id]?.currentContext == null) continue;
+      min ??= index;
+      max = index;
+    }
+    return min == null ? null : (min: min, max: max!);
+  }
 
-  RenderBox? get _latestTailBox {
-    final pending = _pendingCardsKey.currentContext?.findRenderObject() as RenderBox?;
-    if (pending != null && pending.attached && pending.size.height > 0) return pending;
-    return _timelineItems.isEmpty
-        ? null
-        : _eventViewportKeys[_timelineItems.last.id]?.currentContext?.findRenderObject() as RenderBox?;
+  void _onRevealCard(BuildContext cardContext) {
+    _reveal.revealCardInView(cardContext);
+    _pendingCards.consume(widget.pendingCardReveal);
+  }
+
+  Widget _buildPendingCards(List<DeviceSuspendedRequest> requests) {
+    _pendingCards.ensureCardKeys(requests);
+    return PendingInteractiveCards(
+      requests: requests,
+      cardKeys: _pendingCards.cardKeys,
+      highlightedRequestId: _pendingCards.highlightedRequestId,
+      revealRevision: _pendingCards.revealRevision,
+      onRevealCard: _onRevealCard,
+      onLayoutChanged: () => _pendingCards.settleLayout(
+        followingTail: _isFollowingTail, jumpToTail: _reveal.scrollToBottom, scheduleFollow: _reveal.scheduleFollowAfterFrame,
+      ),
+      translucent: widget.showComposerBlur,
+    );
+  }
+
+  RenderBox? get _latestTailBox => _timelineItems.isEmpty
+      ? null
+      : _eventViewportKeys[_timelineItems.last.id]?.currentContext?.findRenderObject() as RenderBox?;
+
+  /// The row the timeline opens on; it is the first child of the forward
+  /// sliver, so it is laid out even when the rows after it are still unbuilt.
+  RenderBox? get _anchorRowBox {
+    if (_openAnchorIndex < 0 || _openAnchorIndex >= _timelineItems.length) return null;
+    return _eventViewportKeys[_timelineItems[_openAnchorIndex].id]?.currentContext?.findRenderObject()
+        as RenderBox?;
   }
 
   void _syncInitialPendingCards() {
     if (_syncedInitialPending || widget.visualState.isNewConversation) return;
     _syncedInitialPending = true;
-    if (pendingRequestsFor(context.read<ConversationInputCubit>().state, widget.sessionId).isEmpty) return;
-    _hasPendingCards = true;
+    final requests = pendingRequestsFor(context.read<ConversationInputCubit>().state, widget.sessionId);
+    if (!_pendingCards.apply(requests)) return;
+    _timelineItems = _pendingCards.project(_messages, _timelineItems, activityEligible: widget.activityEligible);
     _prepareInitialSessionPosition();
   }
 
-  late final StreamRevealTimelineController _reveal = StreamRevealTimelineController(
-    scrollController: _scrollController,
-    tailFollow: _tailFollow,
-    isMounted: () => mounted,
-    messages: () => _messages,
-    activityEligible: () => widget.activityEligible,
-    sessionId: () => widget.sessionId,
-    composerSessionId: () => widget.composerSessionId,
-    readReducedMotion: () =>
-        MediaQuery.disableAnimationsOf(context) ||
-        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion,
-    autoFollowEligible: () => _autoFollowEligible,
-    isFollowingTail: () => _isFollowingTail,
-    hasTimelineItems: () => _timelineItems.isNotEmpty || _hasPendingCards,
-    canActivateTailFollow: () => !(_openAtTail && !_hasResolvedOpeningTailAlignment),
-    viewportBox: () =>
-        _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
-    latestEventBox: () => _latestTailBox,
-    visibleContentTopInset: () => _visibleContentTopInset,
-    visibleContentBottomInset: () => _visibleContentBottomInset,
-    onActivateAtBoundary: () {
-      if (_reveal.usesContinuousAssistantFollow) {
-        _reveal.advanceFollowFrame();
-      } else if (_timelineItems.isNotEmpty) {
-        _revealFollowedEvent(_timelineItems.last.id);
-      }
-    },
-    onChanged: () {
-      if (mounted) setState(() {});
-    },
-  );
+  /// Re-projects the waiting-card rows after a pending change, keeping the
+  /// open anchor on the same item so answering a card never moves the reader.
+  void _applyPendingRequests(List<DeviceSuspendedRequest> requests) {
+    if (!_pendingCards.apply(requests)) return;
+    final visible = _isFollowingTail
+        ? null
+        : _viewportPreserver.capture(
+            itemIds: _timelineItems.map((item) => item.id),
+            topInset: _visibleContentTopInset,
+            bottomInset: _visibleContentBottomInset,
+          );
+    final projection = _pendingCards.projectKeepingAnchor(_messages, _timelineItems, _openAnchorIndex, activityEligible: widget.activityEligible);
+    setState(() {
+      _timelineItems = projection.items;
+      _openAnchorIndex = projection.anchorIndex;
+    });
+    _viewportPreserver.restore(visible);
+    _onPendingCardReveal();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pendingCards.pruneCardKeys());
+    _reveal.scheduleFollowAfterFrame();
+  }
+
 
   void _handleStopRequested() {
     _reveal.admitStop();
@@ -334,7 +410,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   }
 
   void _requestMissingSavedAnchor() {
-    if (!mounted || _openAtTail || _hasPendingCards) return;
+    if (!mounted || _openAtTail || _pendingCards.requests.isNotEmpty) return;
     final anchorEventId = widget.initialViewportAnchorEventId;
     if (anchorEventId == null || anchorEventId == _attemptedAnchorEventId) {
       return;
@@ -434,8 +510,14 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _forkPendingEventId = null;
       _reveal.clearBypassedRuns();
       _syncedInitialPending = true;
-      _hasPendingCards = !widget.visualState.isNewConversation &&
-          pendingRequestsFor(context.read<ConversationInputCubit>().state, widget.sessionId).isNotEmpty;
+      _pendingCards
+        ..resetReveal()
+        ..apply(
+          widget.visualState.isNewConversation
+              ? const []
+              : pendingRequestsFor(context.read<ConversationInputCubit>().state, widget.sessionId),
+        )
+        ..clearCardKeys();
     }
     if (!sessionChanged && oldWidget.isOlderHistoryLoading && !widget.isOlderHistoryLoading) {
       _olderHistoryRequestPending = false;
@@ -499,18 +581,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
       widget.activityEligible && widget.sessionId != null && widget.sessionId == widget.composerSessionId;
 
   void _syncClockTimer() {
-    final hasRunningWork = _activityEligible || _messages.any((m) => m.status == EventStatus.running);
-    if (hasRunningWork) {
-      if (_clockTimer == null || !_clockTimer!.isActive) {
-        _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-          if (!mounted) return;
-          _clockNotifier.value = DateTime.now();
-        });
-      }
-    } else {
-      _clockTimer?.cancel();
-      _clockTimer = null;
-    }
+    _clock.sync(
+      hasRunningWork: _activityEligible || _messages.any((m) => m.status == EventStatus.running),
+    );
   }
 
   // ── Scroll helpers ───────────────────────────────────────────────────────
@@ -549,19 +622,23 @@ class _BrainActivityViewState extends State<BrainActivityView>
       previousItems: _timelineItems,
       activityEligible: widget.activityEligible,
       includeActivityItem: false,
+      pendingCards: _pendingCards.requests,
     );
-    final previousAnchorEventIds = _openAnchorIndex >= 0 && _openAnchorIndex < _timelineItems.length
-        ? _timelineItems[_openAnchorIndex].events.map((event) => event.id).toSet()
-        : const <String>{};
+    final previousAnchorItem = _openAnchorIndex >= 0 && _openAnchorIndex < _timelineItems.length
+        ? _timelineItems[_openAnchorIndex]
+        : null;
+    final previousAnchorEventIds = previousAnchorItem?.events.map((event) => event.id).toSet() ?? const <String>{};
 
     setState(() {
       _messages = List.from(messages);
       _timelineItems = nextTimelineItems;
       if (!isOpeningSession && _timelineItems.isNotEmpty) {
         final projectedAnchor = _timelineItems.indexWhere(
-          (item) => item.events.any(
-            (event) => previousAnchorEventIds.contains(event.id),
-          ),
+          (item) => previousAnchorEventIds.isNotEmpty
+              ? item.events.any(
+                  (event) => previousAnchorEventIds.contains(event.id),
+                )
+              : item.id == previousAnchorItem?.id,
         );
         if (projectedAnchor >= 0) _openAnchorIndex = projectedAnchor;
       }
@@ -644,17 +721,16 @@ class _BrainActivityViewState extends State<BrainActivityView>
         _timelineItems.last.events.any(
           (event) => event.metadata?['informational_kind'] == 'session_fork',
         );
-    _openAtTail = widget.followLatestOnOpen || opensAtForkMarker || _hasPendingCards;
+    _openAtTail = widget.followLatestOnOpen || opensAtForkMarker || !_pendingCards.isEmpty;
     _openingTailAnchorPixels = null;
     _hasResolvedOpeningTailAlignment = true;
     _autoFollowEligible = false;
     _isFollowingTail = false;
-    if (_timelineItems.isEmpty && !_hasPendingCards) {
+    if (_timelineItems.isEmpty) {
       _openAnchorIndex = 0;
       return;
     }
     if (_openAtTail &&
-        !_hasPendingCards &&
         _timelineItems.last.events.length == 1 &&
         _timelineItems.last.event.kind == EventKind.userMessage) {
       _openAtTail = false;
@@ -666,7 +742,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _autoFollowEligible = true;
       // Keep older history in the upward-growing sliver, but place the latest
       // projected item after the center so streamed content grows downward.
-      _openAnchorIndex = _timelineItems.isEmpty ? 0 : _timelineItems.length - 1;
+      // A waiting card is not the anchor: cards follow their call, and
+      // anchoring on one would push that call off-screen.
+      _openAnchorIndex = _pendingCards.contentAnchorIndex(_timelineItems);
       return;
     }
     final savedAnchorEventId = widget.initialViewportAnchorEventId;
@@ -713,12 +791,14 @@ class _BrainActivityViewState extends State<BrainActivityView>
         !_openAtTail ||
         _hasResolvedOpeningTailAlignment ||
         !_hasMeasuredComposer ||
-        (_timelineItems.isEmpty && !_hasPendingCards)) {
+        _timelineItems.isEmpty) {
       return;
     }
 
     final viewport = _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    final latestBox = _latestTailBox;
+    // The last row can stay unbuilt behind a tall waiting card; aligning on the
+    // always-laid-out anchor row keeps opening from hiding the whole timeline.
+    final latestBox = _latestTailBox ?? _anchorRowBox;
     if (viewport == null || !viewport.attached || latestBox == null || !latestBox.attached) {
       return;
     }
@@ -1066,21 +1146,24 @@ class _BrainActivityViewState extends State<BrainActivityView>
 
     _syncInitialPendingCards();
     return ConversationClockScope(
-      clock: _clockNotifier,
+      clock: _clock.notifier,
       child: Container(
         color: Colors.transparent,
         padding: ConversationTimelineGeometry.outerPadding,
         child: BlocListener<ConversationInputCubit, ConversationInputState>(
-          listenWhen: (previous, current) => pendingRequestsChanged(previous, current, widget.sessionId),
+          listenWhen: (previous, current) =>
+              pendingRequestsChanged(previous, current, widget.sessionId) ||
+              (previous.error != current.error && current.error == SuspendedAnswerFailure.workspaceUnavailable),
           listener: (context, state) {
-            final hasPending = pendingRequestsFor(state, widget.sessionId).isNotEmpty;
-            if (_hasPendingCards != hasPending) setState(() => _hasPendingCards = hasPending);
-            _reveal.scheduleFollowAfterFrame();
+            if (state.error == SuspendedAnswerFailure.workspaceUnavailable) {
+              ToastUtils.showError(context, AppLocalizations.of(context)!.suspendedAnswerFolderMissing, key: const ValueKey('suspended-answer-folder-missing'));
+            }
+            _applyPendingRequests(pendingRequestsFor(state, widget.sessionId));
           },
           child: Stack(
             children: [
               Positioned.fill(
-                child: !_hasMeasuredComposer || (_timelineItems.isEmpty && !_hasPendingCards)
+                child: !_hasMeasuredComposer || _timelineItems.isEmpty
                     ? const SizedBox.shrink()
                     : Opacity(
                         opacity: !_openAtTail || _hasResolvedOpeningTailAlignment ? 1 : 0,
@@ -1112,7 +1195,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
                                     : 0.0;
                                 final anchorIndex = _timelineItems.isEmpty
                                     ? 0
-                                    : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
+                                    : _openAnchorIndex.clamp(0, _timelineItems.length).toInt();
 
                                 return SizedBox.expand(
                                   key: _scrollViewportKey,
@@ -1127,57 +1210,14 @@ class _BrainActivityViewState extends State<BrainActivityView>
                                         controller: _scrollController,
                                         center: _conversationAnchorKey,
                                         anchor: anchor,
-                                        slivers: [
-                                          SliverPadding(
-                                            padding: ConversationTimelineGeometry.sliverPadding(
-                                              top: topPadding,
-                                              bottom: 0,
-                                            ),
-                                            sliver: SliverList.builder(
-                                              itemCount: anchorIndex,
-                                              itemBuilder: (context, index) {
-                                                final itemIndex = anchorIndex - index - 1;
-                                                final item = _timelineItems[itemIndex];
-                                                return Center(
-                                                  child: ConstrainedBox(
-                                                    constraints: const BoxConstraints(
-                                                      maxWidth: ConversationTimelineGeometry.maxContentWidth,
-                                                    ),
-                                                    child: _buildViewportTrackedItem(item),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                          ),
-                                          SliverPadding(
-                                            key: _conversationAnchorKey,
-                                            padding: ConversationTimelineGeometry.sliverPadding(
-                                              top: ConversationTimelineGeometry.anchorSliverTopGap,
-                                              bottom: bottomPadding,
-                                            ),
-                                            sliver: SliverList.builder(
-                                              itemCount: _timelineItems.length - anchorIndex + (_hasPendingCards ? 1 : 0),
-                                              findChildIndexCallback: (key) => key == _pendingCardsItemKey && _hasPendingCards
-                                                  ? _timelineItems.length - anchorIndex
-                                                  : null,
-                                              itemBuilder: (context, index) {
-                                                final itemIndex = anchorIndex + index;
-                                                final isPending = itemIndex == _timelineItems.length;
-                                                return Center(
-                                                  key: isPending ? _pendingCardsItemKey : null,
-                                                  child: ConstrainedBox(
-                                                    constraints: const BoxConstraints(
-                                                      maxWidth: ConversationTimelineGeometry.maxContentWidth,
-                                                    ),
-                                                    child: isPending
-                                                        ? _buildPendingCards()
-                                                        : _buildViewportTrackedItem(_timelineItems[itemIndex]),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                          ),
-                                        ],
+                                        slivers: buildConversationTimelineSlivers(
+                                          items: _timelineItems,
+                                          anchorIndex: anchorIndex,
+                                          topPadding: topPadding,
+                                          bottomPadding: bottomPadding,
+                                          anchorKey: _conversationAnchorKey,
+                                          contentBuilder: _buildViewportTrackedItem,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1210,28 +1250,13 @@ class _BrainActivityViewState extends State<BrainActivityView>
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (_activityEligible)
-                                SizedBox(
-                                  height: 38,
-                                  child: OverflowBox(
-                                    minHeight: 52,
-                                    maxHeight: 52,
-                                    alignment: Alignment.topCenter,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                                      child: ConversationActivityBar(
-                                        key: const Key('fixed_conversation_activity_bar'),
-                                        clock: _clockNotifier,
-                                        activity: resolveCurrentActivity(
-                                          _messages,
-                                          activityEligible: _activityEligible,
-                                        ),
-                                        latestDescription: resolveLatestToolDescription(_messages),
-                                        executionSnapshot: widget.executionSnapshot,
-                                        isRtl: resolveConversationIsRtl(_messages),
-                                      ),
-                                    ),
-                                  ),
+                              if (_activityEligible || widget.waitingIndicator != null)
+                                ConversationStatusBar(
+                                  clock: _clock.notifier,
+                                  messages: _messages,
+                                  activityEligible: _activityEligible,
+                                  executionSnapshot: widget.executionSnapshot,
+                                  waitingIndicator: widget.waitingIndicator,
                                 ),
                               ConversationInputPanel(
                                 onSendMessage: _handleSendMessage,
@@ -1255,6 +1280,13 @@ class _BrainActivityViewState extends State<BrainActivityView>
   }
 
   Widget _buildViewportTrackedItem(ConversationTimelineItem item) {
+    if (item.isPendingCards) {
+      return SizedBox(
+        key: _eventViewportKeys.putIfAbsent(item.id, () => GlobalKey()),
+        width: double.infinity,
+        child: _buildPendingCards(item.pendingCards),
+      );
+    }
     final entranceEvent = item.isActivity ? item.activity!.event : item.events.first;
     final animateEntrance =
         entranceEvent != null &&

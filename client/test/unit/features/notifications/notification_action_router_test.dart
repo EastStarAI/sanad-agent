@@ -46,11 +46,15 @@ NotificationPayload _payload({
 class _Recorder {
   final List<NotificationPayload> opened = <NotificationPayload>[];
   final List<({DeviceSuspendedRequest request, NotificationActionIntent intent})> responses = [];
+  bool throwOnRespond = false;
 
   late final NotificationActionRouter router = NotificationActionRouter(
     readPendingAsk: (sessionId, {deviceId}) => pending,
     openSession: (payload) async => opened.add(payload),
-    respondToAsk: (request, intent, payload) async => responses.add((request: request, intent: intent)),
+    respondToAsk: (request, intent, payload) async {
+      if (throwOnRespond) throw StateError('The Agent is not reachable; the response was not sent.');
+      responses.add((request: request, intent: intent));
+    },
     clock: () => _now,
   );
 
@@ -136,6 +140,15 @@ void main() {
 
       expect(outcome, NotificationActionOutcome.stale);
       expect(recorder.responses, isEmpty);
+    });
+
+    test('an answer that was not sent is dropped, not left uncaught', () async {
+      final recorder = _Recorder()..throwOnRespond = true;
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.dropped);
+      expect(recorder.pending?.requestId, 'r1', reason: 'the ask stays pending and visible');
     });
 
     test('never turns an approval into a decision for a non-approval kind', () async {

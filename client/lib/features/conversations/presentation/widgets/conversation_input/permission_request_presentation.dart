@@ -243,3 +243,20 @@ class PermissionRequestPresentation {
     return value.toString();
   }
 }
+
+/// The one title of a waiting request: a clarifying question, a secret form,
+/// or the permission it asks for.
+///
+/// The timeline card and the Background tasks list render the same request, so
+/// they resolve its title here instead of wording it twice.
+String suspendedRequestTitle(
+  DeviceSuspendedRequest request,
+  AppLocalizations l10n,
+) {
+  if (request.toolName == 'system_ask_user') {
+    final total = request.questions.length;
+    return l10n.clarifyingQuestionHeader(1, total == 0 ? 1 : total);
+  }
+  if (request.isSecretRequest) return l10n.secretRequestTitle;
+  return PermissionRequestPresentation.fromRequest(request, l10n).title;
+}

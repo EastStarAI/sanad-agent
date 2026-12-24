@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 
@@ -14,8 +15,13 @@ import 'background_tasks_tab.dart';
 /// top of it selects the value-equal [BackgroundTasksView], so an equal view
 /// rebuilds neither the tab nor its rows.
 class BackgroundTasksTabHost extends StatefulWidget {
-  /// Cancels one task by the tool call id its row already targets.
-  final ValueChanged<String>? onCancelTask;
+  /// Cancels one task by the tool call id its row already targets; reports
+  /// whether the request was sent.
+  final Future<bool> Function(String)? onCancelTask;
+
+  /// Skips one waiting request without answering it; reports whether the
+  /// answer was sent.
+  final Future<bool> Function(DeviceSuspendedRequest)? onSkipRequest;
 
   /// Reveals the waiting card of one task in the conversation.
   final void Function(String sessionId, String requestId)? onOpenCard;
@@ -34,6 +40,7 @@ class BackgroundTasksTabHost extends StatefulWidget {
   const BackgroundTasksTabHost({
     super.key,
     this.onCancelTask,
+    this.onSkipRequest,
     this.onOpenCard,
     this.onDismissSheet,
     this.online = true,
@@ -54,10 +61,12 @@ class _BackgroundTasksTabHostState extends State<BackgroundTasksTabHost> {
       selector: (state) => _projection.viewFor(
         state.messages,
         pendingRequests: state.effectivePendingSuspendedRequests,
+        sessionId: state.activeSessionId,
       ),
       builder: (context, view) => BackgroundTasksTab(
         view: view,
         onCancelTask: widget.onCancelTask,
+        onSkipRequest: widget.onSkipRequest,
         onOpenCard: widget.onOpenCard,
         onDismissSheet: widget.onDismissSheet,
         online: widget.online,
