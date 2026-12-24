@@ -57,10 +57,11 @@ void main() {
         // Pre-script the fake LLM: first request returns a 429 so the
         // orchestrator emits a real waiting notice. After a forced process
         // restart, the restored resume_at timer must issue the second request
-        // without a manual Retry command. Retry-After must outlast the daemon
-        // restart so the restored work item is still waiting when inspected;
-        // a resume_at that already elapsed is resumed immediately on restore.
-        h.fakeLlm.enqueueRateLimit(retryAfterSeconds: 15);
+        // without a manual Retry command. The retry window is sized well above
+        // a measured daemon restart (about 5 s) so the restored work item is
+        // still waiting when inspected; a resume_at that already elapsed is
+        // resumed immediately on restore.
+        h.fakeLlm.enqueueRateLimit(retryAfterSeconds: 30);
         h.fakeLlm.enqueueText('gate-f-recovered');
 
         final client1 = await h.startFirstDaemon();
@@ -103,11 +104,18 @@ void main() {
         final requestsBeforeAutoResume = fake.requestCount;
         final client2 = await h.startSecondDaemon();
         try {
-          // Give restore a moment to promote the work item and rehydrate
-          // the notice, then verify the durable state again and confirm that
+          // Wait for restore to promote the work item and rehydrate the
+          // notice, then verify the durable state again and confirm that
           // session history hydration exposes the restored runtime notice.
-          await Future<void>.delayed(const Duration(milliseconds: 500));
-          final afterRestart = await h.readDurableState(sessionId: sessionId);
+          final restoreDeadline = DateTime.now().add(
+            const Duration(seconds: 10),
+          );
+          var afterRestart = await h.readDurableState(sessionId: sessionId);
+          while (afterRestart.activeWorkItems.single['state'] != 'waiting' &&
+              DateTime.now().isBefore(restoreDeadline)) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            afterRestart = await h.readDurableState(sessionId: sessionId);
+          }
           expect(
             afterRestart.activeWorkItems.single['state'],
             equals('waiting'),
@@ -131,7 +139,7 @@ void main() {
 
           final answer = await client2.waitForFinalAnswer(
             sessionId: sessionId,
-            timeout: const Duration(seconds: 30),
+            timeout: const Duration(seconds: 60),
           );
           expect(
             answer,
@@ -1597,9 +1605,19 @@ class FakeLlmServer {
           await request.response.close();
           continue;
         }
+        final body = await utf8.decoder.bind(request).join();
+        // The title generator shares the session's provider but is not the
+        // turn under test: answer it from a fixed script so it never consumes
+        // a scripted turn response and never shifts the request counters.
+        if (body.contains('You name chat sessions')) {
+          await _writeSse(
+            request,
+            _openAiChunks(content: '{"title":"Gate F session"}'),
+          );
+          continue;
+        }
         _requestCount++;
-        // Drain the request body so the connection can be safely re-used.
-        _requestBodies.add(await utf8.decoder.bind(request).join());
+        _requestBodies.add(body);
 
         if (_responses.isEmpty) {
           await _writeError(
@@ -2079,17 +2097,40 @@ class _TestClient {
     return false;
   }
 
+  /// Frames read by one waiter but owned by another (the history reply can
+  /// arrive after a `final_answer`) are kept in order instead of dropped.
+  final List<Map<String, dynamic>> _pendingFrames = [];
+
+  Future<Map<String, dynamic>?> _readFrame(Duration remaining) async {
+    if (_pendingFrames.isNotEmpty) return _pendingFrames.removeAt(0);
+    final moved = await frames.moveNext().timeout(remaining);
+    if (!moved) return null;
+    return jsonDecode(frames.current as String) as Map<String, dynamic>;
+  }
+
   Future<String> waitForFinalAnswer({
     required String sessionId,
     required Duration timeout,
   }) async {
+    for (var index = 0; index < _pendingFrames.length; index++) {
+      final frame = _pendingFrames[index];
+      if (frame['type'] != 'device_event' ||
+          frame['event'] != 'final_answer') {
+        continue;
+      }
+      final payload = frame['payload'] is Map
+          ? Map<String, dynamic>.from(frame['payload'] as Map)
+          : <String, dynamic>{};
+      final content = payload['content']?.toString().trim() ?? '';
+      if (content.isEmpty) continue;
+      _pendingFrames.removeAt(index);
+      return content;
+    }
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       final remaining = deadline.difference(DateTime.now());
-      final moved = await frames.moveNext().timeout(remaining);
-      if (!moved) break;
-      final frame =
-          jsonDecode(frames.current as String) as Map<String, dynamic>;
+      final frame = await _readFrame(remaining);
+      if (frame == null) break;
       if (frame['type'] != 'device_event') continue;
       final eventName = frame['event'] as String?;
       final payload = frame['payload'] is Map
@@ -2155,20 +2196,30 @@ class _TestClient {
     });
 
     final deadline = DateTime.now().add(timeout);
-    while (DateTime.now().isBefore(deadline)) {
-      final remaining = deadline.difference(DateTime.now());
-      final moved = await frames.moveNext().timeout(remaining);
-      if (!moved) break;
-      final frame =
-          jsonDecode(frames.current as String) as Map<String, dynamic>;
-      if (frame['type'] != 'device_event') continue;
-      if (frame['event'] != 'session_history') continue;
-      final payload = frame['payload'] is Map
-          ? Map<String, dynamic>.from(frame['payload'] as Map)
-          : <String, dynamic>{};
-      if (payload['session_id'] == sessionId) {
-        return payload;
+    final held = <Map<String, dynamic>>[];
+    try {
+      while (DateTime.now().isBefore(deadline)) {
+        final remaining = deadline.difference(DateTime.now());
+        final frame = await _readFrame(remaining);
+        if (frame == null) break;
+        if (frame['type'] != 'device_event') {
+          held.add(frame);
+          continue;
+        }
+        if (frame['event'] != 'session_history') {
+          held.add(frame);
+          continue;
+        }
+        final payload = frame['payload'] is Map
+            ? Map<String, dynamic>.from(frame['payload'] as Map)
+            : <String, dynamic>{};
+        if (payload['session_id'] == sessionId) {
+          return payload;
+        }
+        held.add(frame);
       }
+    } finally {
+      _pendingFrames.insertAll(0, held);
     }
     throw TimeoutException(
       'Timed out waiting for session_history on $sessionId',
