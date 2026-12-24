@@ -117,6 +117,9 @@ conversation.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
-| Writer | subq-savant-1.4 | ~175 | ~65 | shared test queue saturated by other runs | three admission refusals before one combined run passed |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4 (terminal) | 81.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-831-android-one-identity] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 1.8 | 25.7 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-831-android-one-identity] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 12.7 | 0.1 | rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol to 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash; route terminal-only |
+| reviewer r1 [review-831-android-one-identity-r2] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time over (queue waits); lines over the 420 estimate; weight as planned; review rounds -
+Estimate vs actual: time 150m vs 128.8m wall; lines 420 vs 862; weight 5 vs -; review rounds 3
