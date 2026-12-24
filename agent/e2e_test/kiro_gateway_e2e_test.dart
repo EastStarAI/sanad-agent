@@ -1,3 +1,9 @@
+@Skip(
+  'Manual only: needs a live Kiro Gateway on localhost:9000 with real model '
+  'credentials; run it by hand with --run-skipped.',
+)
+library;
+
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';

@@ -82,7 +82,7 @@ void main() {
         isRtl: true,
         topInset: 32,
       ),
-      const EdgeInsets.only(top: 32, left: 16, right: 16, bottom: 8),
+      const EdgeInsets.only(top: 32, left: 88, right: 16, bottom: 8),
     );
   });
 

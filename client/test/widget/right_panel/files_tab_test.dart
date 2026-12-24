@@ -11,7 +11,7 @@ import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
-import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_toggle_button.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -241,17 +241,17 @@ void main() {
     );
   });
 
-  testWidgets('the app bar action opens Files beside Details with Details active', (tester) async {
+  testWidgets('the window toggle opens Files beside Details with Details active', (tester) async {
     final panel = RightPanelController();
     addTearDown(panel.dispose);
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(body: RightPanelAppBarAction(controller: panel)),
+        home: Scaffold(body: RightPanelToggleButton(controller: panel)),
       ),
     );
-    await tester.tap(find.byKey(const Key('right_panel_open_btn')));
+    await tester.tap(find.byKey(const Key('right_panel_toggle_btn')));
     await tester.pump();
 
     expect(panel.tabs, [const RightPanelTab.conversationDetails(), const RightPanelTab.files()]);

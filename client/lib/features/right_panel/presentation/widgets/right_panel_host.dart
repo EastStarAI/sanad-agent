@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/workspace_glass_surface.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../right_panel_controller.dart';
 import '../right_panel_registry.dart';
 import 'right_panel_tab_strip.dart';
+import 'right_panel_toggle_button.dart';
 
 /// The docked presentation of the right panel: one 36 px tab row and the
-/// active tab's body, [width] wide.
+/// active tab's body, [width] wide, on the sidebar's glass surface.
 class RightPanelHost extends StatelessWidget {
   final RightPanelController controller;
   final RightPanelTabRegistry registry;
@@ -28,52 +30,59 @@ class RightPanelHost extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    // The fixed toggle stands above this header at the window's end edge, and
+    // on macOS in RTL the native window buttons share that same physical edge:
+    // keep the tab row clear of both.
+    final headerEndReserve =
+        RightPanelToggleButton.edgeInset(isRtl: isRtl, isMacOS: AppPlatform.isMacOS) +
+        RightPanelToggleButton.targetSize +
+        RightPanelToggleButton.edgeGap;
 
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
         final active = controller.activeTab;
-        return Container(
+        return SizedBox(
           key: const Key('right_panel_dock'),
           width: width,
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
+          child: WorkspaceGlassSurface(
             border: BorderDirectional(
-              start: BorderSide(
-                color: theme.colorScheme.outline.withValues(alpha: 0.24),
-              ),
+              start: BorderSide(color: theme.colorScheme.outline.withValues(alpha: 0.25)),
             ),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (resizeHandle != null) resizeHandle!,
-              Expanded(
-                child: Column(
-                  children: [
-                    RightPanelTabStrip(
-                      controller: controller,
-                      registry: registry,
-                      minTargetSize: 32,
-                      height: headerHeight,
-                      chipHeight: 28,
-                      onClosePanel: controller.dismiss,
-                      closeButtonKey: const Key('right_panel_close_btn'),
-                      closeTooltip: l10n.rightPanelCloseTooltip,
-                    ),
-                    Expanded(
-                      child: active == null
-                          ? const SizedBox.shrink()
-                          : KeyedSubtree(
-                              key: ValueKey('right_panel_body_${active.id}'),
-                              child: registry.build(context, active),
-                            ),
-                    ),
-                  ],
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (resizeHandle != null) resizeHandle!,
+                Expanded(
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.only(
+                          left: isRtl ? headerEndReserve : 0,
+                          right: isRtl ? 0 : headerEndReserve,
+                        ),
+                        child: RightPanelTabStrip(
+                          controller: controller,
+                          registry: registry,
+                          minTargetSize: 32,
+                          height: headerHeight,
+                          chipHeight: 28,
+                        ),
+                      ),
+                      Expanded(
+                        child: active == null
+                            ? const SizedBox.shrink()
+                            : KeyedSubtree(
+                                key: ValueKey('right_panel_body_${active.id}'),
+                                child: registry.build(context, active),
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
