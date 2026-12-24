@@ -4761,6 +4761,323 @@ model_capabilities:
       );
     },
   );
+
+  // Characterization of what Send now and Delete do on a session with no
+  // running turn after an outside stop (CLI stop, Retry, Edit), for every
+  // waiting-message kind and payload shape. The owner decision keeps the
+  // message in place, so both actions must work without a live run.
+  group('outside stop keeps a waiting message actionable', () {
+    const shapes = ['text', 'files', 'both'];
+
+    String waitingText(String shape) =>
+        shape == 'files' ? '' : 'Waiting $shape message';
+
+    Future<(Future<void>,)> startRunningTurn(String shape) async {
+      final rootTurn = orchestrator
+          .handleEvent(
+            think('req-root-outside-$shape', message: 'Use gate tool'),
+          )
+          .catchError((Object _) {});
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      return (rootTurn,);
+    }
+
+    Future<void> outsideStop(String rootRequestId) =>
+        orchestrator.handleEvent(
+          GatewayEvent(
+            sessionId: sessionId,
+            platformId: 'cli_client',
+            type: 'stop',
+            message: Message(role: MessageRole.user, content: ''),
+            runId: rootRequestId,
+            metadata: {
+              'command': 'stop',
+              'payload': {
+                'session_id': sessionId,
+                'request_id': 'stop-$rootRequestId',
+              },
+            },
+          ),
+        ).timeout(const Duration(seconds: 8));
+
+    Future<void> admitPending(String shape, {UserAttachment? attachment}) =>
+        orchestrator.handleEvent(
+          think(
+            'req-wait-$shape',
+            message: waitingText(shape),
+            attachmentIds: attachment == null ? const [] : [attachment.id],
+          ),
+        );
+
+    Future<void> queueMessage(String shape, {UserAttachment? attachment}) =>
+        orchestrator.handleEvent(
+          think(
+            'req-queued-$shape',
+            message: waitingText(shape),
+            queue: true,
+            attachmentIds: attachment == null ? const [] : [attachment.id],
+          ),
+        );
+
+    Future<UserAttachment?> stageFor(String shape, String requestId) async =>
+        shape == 'text'
+        ? null
+        : await stageAttachment(
+            admissionId: requestId,
+            fileName: '$requestId.png',
+          );
+
+    Map<String, dynamic>? lastCanonical(String type) {
+      final entries = canonical(type);
+      return entries.isEmpty ? null : entries.last;
+    }
+
+    for (final shape in shapes) {
+      test('pending steer ($shape) after an outside stop', () async {
+        final (rootTurn,) = await startRunningTurn(shape);
+        final attachment = await stageFor(shape, 'req-wait-$shape');
+        await admitPending(shape, attachment: attachment);
+        await waitFor(
+          () => runtime.pendingInputs.find(sessionId, 'req-wait-$shape') != null,
+          reason: 'pending steer persisted',
+        );
+        final pending = runtime.pendingInputs.find(
+          sessionId,
+          'req-wait-$shape',
+        )!;
+
+        await outsideStop('req-root-outside-$shape');
+        await rootTurn.timeout(const Duration(seconds: 8));
+
+        final afterStop = runtime.pendingInputs.find(
+          sessionId,
+          'req-wait-$shape',
+        );
+        expect(afterStop, isNotNull, reason: 'outside stop keeps the row');
+        expect(afterStop!.state, PendingSteerState.pending);
+        expect(
+          adapter.lastUserByCall,
+          isNot(contains(waitingText(shape))),
+          reason: 'outside stop never sends the waiting message itself',
+        );
+
+        final callsBefore = adapter.calls;
+        await orchestrator
+            .sendPendingSteerNow(
+              sessionId: sessionId,
+              messageId: pending.messageId!,
+              requestId: 'cmd-now-$shape',
+            )
+            .timeout(const Duration(seconds: 10));
+
+        await waitFor(
+          () =>
+              lastCanonical('session.pending_steer_send_now_result') != null &&
+              runtime.pendingInputs.find(sessionId, 'req-wait-$shape')?.state ==
+                  PendingSteerState.delivered &&
+              !orchestrator.isSessionBusy(sessionId),
+          reason: 'send now after stop delivers',
+        );
+        final result = lastCanonical('session.pending_steer_send_now_result')!;
+        expect(result['outcome'], 'promoted');
+        expect(
+          adapter.calls,
+          callsBefore + 1,
+          reason: 'exactly one promoted turn ran',
+        );
+        final promotedRow = adapter.providerRequests.last.lastWhere(
+          (message) => message.role == MessageRole.user,
+        );
+        expect(promotedRow.metadata?['request_id'], 'req-wait-$shape');
+        final rootRows = persistedMessages()
+            .where(
+              (message) =>
+                  message.role == MessageRole.user &&
+                  message.metadata?['request_id'] == 'req-wait-$shape',
+            )
+            .toList(growable: false);
+        expect(
+          rootRows,
+          hasLength(1),
+          reason: 'the waiting message becomes exactly one root row',
+        );
+        expect(
+          rootRows.single.attachments.map((item) => item.id).toList(),
+          attachment == null ? isEmpty : [attachment.id],
+          reason: 'the promoted turn carries the staged file',
+        );
+        if (attachment != null) {
+          final attachmentRow = state.db.select(
+            'SELECT status, message_id FROM user_attachments '
+            'WHERE attachment_id = ?',
+            [attachment.id],
+          ).single;
+          expect(attachmentRow['status'], 'attached');
+          expect(
+            attachmentRow['message_id'],
+            rootRows.single.metadata?['message_id'],
+          );
+        }
+      });
+
+      test('pending steer ($shape) delete after an outside stop', () async {
+        final (rootTurn,) = await startRunningTurn(shape);
+        final attachment = await stageFor(shape, 'req-wait-$shape');
+        await admitPending(shape, attachment: attachment);
+        await waitFor(
+          () => runtime.pendingInputs.find(sessionId, 'req-wait-$shape') != null,
+          reason: 'pending steer persisted',
+        );
+
+        await outsideStop('req-root-outside-$shape');
+        await rootTurn.timeout(const Duration(seconds: 8));
+
+        await orchestrator
+            .cancelPendingSteer(
+              sessionId: sessionId,
+              targetRequestId: 'req-wait-$shape',
+              commandRequestId: 'cmd-del-$shape',
+            )
+            .timeout(const Duration(seconds: 8));
+
+        await waitFor(
+          () => lastCanonical('session.pending_steer_cancel_result') != null,
+          reason: 'cancel result published',
+        );
+        final result = lastCanonical('session.pending_steer_cancel_result');
+        expect(result, isNotNull);
+        expect(result!['outcome'], 'cancelled');
+        expect(
+          runtime.pendingInputs.find(sessionId, 'req-wait-$shape')!.state,
+          PendingSteerState.cancelled,
+        );
+        expect(adapter.lastUserByCall, isNot(contains(waitingText(shape))));
+      });
+
+      test('queued message ($shape) after an outside stop', () async {
+        final (rootTurn,) = await startRunningTurn(shape);
+        final attachment = await stageFor(shape, 'req-queued-$shape');
+        await queueMessage(shape, attachment: attachment);
+        await waitFor(
+          () =>
+              runtime.workItems.findByRequestId(
+                sessionId,
+                'req-queued-$shape',
+              ) !=
+              null,
+          reason: 'queued work persisted',
+        );
+
+        await outsideStop('req-root-outside-$shape');
+        await rootTurn.timeout(const Duration(seconds: 8));
+
+        final work = runtime.workItems.findByRequestId(
+          sessionId,
+          'req-queued-$shape',
+        );
+        expect(work, isNotNull, reason: 'outside stop keeps the queued work');
+        expect(
+          work!.state,
+          isNot(SessionWorkState.cancelled),
+          reason: 'outside stop does not drain the queued message',
+        );
+        expect(
+          adapter.lastUserByCall,
+          isNot(contains(waitingText(shape))),
+          reason: 'the kept queued message does not run by itself',
+        );
+        expect(
+          orchestrator.getQueuedEvents(sessionId),
+          isEmpty,
+          reason: 'the kept queued run is held aside, not claimable',
+        );
+
+        orchestrator.deleteQueuedMessage(
+          sessionId: sessionId,
+          targetRequestId: 'req-queued-$shape',
+          commandRequestId: 'cmd-qdel-$shape',
+        );
+        await waitFor(
+          () => lastCanonical('session.queued_message_delete_result') != null,
+          reason: 'queued delete result published',
+        );
+        final result = lastCanonical('session.queued_message_delete_result');
+        expect(result, isNotNull);
+        expect(result!['outcome'], 'deleted');
+        expect(
+          runtime.workItems.findByRequestId(
+            sessionId,
+            'req-queued-$shape',
+          )!.state,
+          SessionWorkState.cancelled,
+        );
+      });
+    }
+
+    test('app Stop still recovers drafts into the composer', () async {
+      final (rootTurn,) = await startRunningTurn('text');
+      await admitPending('text');
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-wait-text') != null,
+        reason: 'pending steer persisted',
+      );
+
+      await orchestrator
+          .requestStop(
+            sessionId,
+            stopRequestId: 'stop-ui-text',
+            recoveryOwnerToken: 'user-stop-token',
+          )
+          .timeout(const Duration(seconds: 8));
+      await rootTurn.timeout(const Duration(seconds: 8));
+
+      expect(canonical('session.stop_draft_recovery'), hasLength(1));
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-wait-text')!.state,
+        PendingSteerState.recovered,
+      );
+    });
+
+    test('a queued message still starts when the turn ends normally', () async {
+      final (rootTurn,) = await startRunningTurn('text');
+      await queueMessage('text');
+      await waitFor(
+        () => runtime.workItems.findByRequestId(sessionId, 'req-queued-text') !=
+            null,
+        reason: 'queued work persisted',
+      );
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 8));
+      await waitFor(
+        () => adapter.lastUserByCall.contains(waitingText('text')),
+        reason: 'normal turn end drains the queued message',
+      );
+    });
+
+    test('the next user message resumes a queue parked by an outside stop',
+        () async {
+      final (rootTurn,) = await startRunningTurn('text');
+      await queueMessage('text');
+      await waitFor(
+        () => runtime.workItems.findByRequestId(sessionId, 'req-queued-text') !=
+            null,
+        reason: 'queued work persisted',
+      );
+      await outsideStop('req-root-outside-text');
+      await rootTurn.timeout(const Duration(seconds: 8));
+      expect(adapter.lastUserByCall, isNot(contains(waitingText('text'))));
+
+      await orchestrator
+          .handleEvent(think('req-after-park', message: 'New message after park'))
+          .timeout(const Duration(seconds: 8));
+
+      await waitFor(
+        () => adapter.lastUserByCall.contains(waitingText('text')),
+        reason: 'the user input resumes the parked queue',
+      );
+    });
+  });
 }
 
 /// Minimal bridge so the history projection is read through the same payload

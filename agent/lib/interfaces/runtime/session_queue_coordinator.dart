@@ -53,6 +53,7 @@ class SessionQueueCoordinator {
   static const _secretsRedactor = SecretsRedactor();
 
   final Map<String, List<QueuedRun>> _pendingEvents = {};
+  final Map<String, List<QueuedRun>> _parkedRuns = {};
   final PersistedRuntimeStateRepository? Function() _getPersistedState;
   final String? Function(String providerInstanceId) _defaultModelForProvider;
 
@@ -62,6 +63,25 @@ class SessionQueueCoordinator {
     defaultModelForProvider,
   }) : _getPersistedState = getPersistedState,
        _defaultModelForProvider = defaultModelForProvider;
+
+  /// Whether an outside Stop is holding this session's queued runs aside.
+  ///
+  /// The runs stay durable and visible in history, but they are not claimable
+  /// and never start by themselves; the next user input puts them back, so an
+  /// outside Stop never sends a waiting message by itself.
+  bool isParked(String sessionId) => _parkedRuns.containsKey(sessionId);
+
+  void park(String sessionId) {
+    final queue = _pendingEvents.remove(sessionId);
+    if (queue == null || queue.isEmpty) return;
+    _parkedRuns[sessionId] = queue;
+  }
+
+  void unpark(String sessionId) {
+    final parked = _parkedRuns.remove(sessionId);
+    if (parked == null) return;
+    _pendingEvents.putIfAbsent(sessionId, () => []).insertAll(0, parked);
+  }
 
   List<GatewayEvent> getQueuedEvents(String sessionId) {
     final queue = _pendingEvents[sessionId];
@@ -73,7 +93,10 @@ class SessionQueueCoordinator {
 
   bool hasQueuedEvents(String sessionId) {
     final queue = _pendingEvents[sessionId];
-    return queue != null && queue.isNotEmpty;
+    // Held-aside runs still count as waiting work: the next Send must queue
+    // behind them and resume them instead of starting a new turn over them.
+    return (queue != null && queue.isNotEmpty) ||
+        _parkedRuns.containsKey(sessionId);
   }
 
   Iterable<String> get sessionIds => _pendingEvents.keys;
@@ -197,17 +220,17 @@ class SessionQueueCoordinator {
 
   void removePendingEvents(String sessionId) {
     _pendingEvents.remove(sessionId);
+    _parkedRuns.remove(sessionId);
   }
 
   void removeQueuedRunByRequestId(String sessionId, String requestId) {
-    final queue = _pendingEvents[sessionId];
-    if (queue != null) {
+    for (final runs in [_pendingEvents, _parkedRuns]) {
+      final queue = runs[sessionId];
+      if (queue == null) continue;
       queue.removeWhere(
         (queuedRun) => requestIdForEvent(queuedRun.event) == requestId,
       );
-      if (queue.isEmpty) {
-        _pendingEvents.remove(sessionId);
-      }
+      if (queue.isEmpty) runs.remove(sessionId);
     }
   }
 
