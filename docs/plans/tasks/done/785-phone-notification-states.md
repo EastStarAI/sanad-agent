@@ -50,6 +50,7 @@ Give every phone notification one correct state matching the owner-approved tabl
 - [x] `NotificationAskRegistry`: device-scoped pending/resolved tracking and `isProvenResolved`.
 - [x] `NotificationService`: bounded tray read-back before local ask show (fail-open to show), owner-checked display claims and fallback guard, mobile withdrawal callback for tray entries not in `_presented`, and bounded durable ask event-id dedupe.
 - [x] `MobilePushService` and `NotificationBridge`: delete `removeDeliveredAsksForVisibleConversation`, add replay-proven `reconcileDeliveredAsks` scoped to account generation and bootstrap proof, and keep desktop untouched.
+- [x] Round 2 repairs: pass `payload.deviceId` through `NotificationActionRouter` to `NotificationAskRegistry.pendingFor`; store `(token, eventId, requestId, deviceId)` in `NotificationService._activeDisplays` and require exact identity (no id-less fallthrough in `matchesKey`, `NotificationAskRegistry.observe`, `MobilePushService.removeMatchingDeliveredAsks`, or `SanadPushIdentity.matches`); send `allow_whole_session: true` only for terminal `stopped` events from Dart to `SanadAskCopyLane`.
 
 ### G3 - Documentation
 - [x] Update `docs/technical/mobile_push_delivery.md`, `client/lib/features/notifications/AGENTS.md`, and `docs/llms.txt`.

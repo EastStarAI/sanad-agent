@@ -87,7 +87,8 @@ class NotificationAskRegistry {
       }
       final current = _asks[scopeKey];
       if (current == null) return null;
-      if (requestId != null && requestId != current.requestId) return null;
+      // An id-less resolved event cannot prove it matches the current ask.
+      if (requestId == null || requestId != current.requestId) return null;
       _asks.remove(scopeKey);
       return sessionId;
     }

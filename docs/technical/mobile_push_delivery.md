@@ -276,7 +276,11 @@ data-only message. It carries only matching identity (`sanad_instruction`,
 - Matching is by ask identity: a delivered copy of another ask (another
   `event_id`/`request_id`, or another `device_id`) for the same session and kind
   survives, and a withdrawal that arrives first or twice removes nothing. A
-  withdrawal that names neither event id nor request id cancels nothing.
+  withdrawal or `tool_permission_resolved` that names neither event id nor
+  request id cancels nothing; only a terminal session event (`stopped`) passes
+  `allow_whole_session: true` to remove that device/session's delivered ask
+  copies immediately (on iOS through `SanadAskCopyLane`, on Android through
+  `removeMatchingDeliveredAsks`).
 - Every step of one ask shares the tag (and on iOS, the relay's `collapse_key`
   identifier via `postAskCopy`), so a replacement step overwrites its previous
   banner. Two different asks of the same session and kind are separate tray

@@ -68,6 +68,7 @@ class NotificationService {
       String? eventId,
       String? requestId,
       String? deviceId,
+      bool allowWholeSession,
     })? onWithdrawAsk,
     Set<String> initialSeenAskEventIds = const <String>{},
     void Function(Set<String> ids)? onSeenAskEventIdsChanged,
@@ -126,6 +127,7 @@ class NotificationService {
     String? eventId,
     String? requestId,
     String? deviceId,
+    bool allowWholeSession,
   })? _onWithdrawAsk;
   final void Function(Set<String> ids)? _onSeenAskEventIdsChanged;
 
@@ -138,8 +140,8 @@ class NotificationService {
   final Map<String, String> _presentedRequestIds = <String, String>{};
   final Map<String, String> _presentedDeviceIds = <String, String>{};
   final Map<String, String> _presentedTags = <String, String>{};
-  final Map<String, int> _activeDisplayTokens = <String, int>{};
-  final Map<String, String> _activeDisplayEventIds = <String, String>{};
+  final Map<String, ({int token, String eventId, String? requestId, String? deviceId})> _activeDisplays =
+      <String, ({int token, String eventId, String? requestId, String? deviceId})>{};
   final LinkedHashSet<String> _seenAskEventIds = LinkedHashSet<String>();
   int _displaySeq = 0;
 
@@ -274,11 +276,14 @@ class NotificationService {
     final eventName = event['event']?.toString();
     final eventPayload = event['payload'];
     final payloadMap = eventPayload is Map ? eventPayload : const <Object?, Object?>{};
+    final resolvedEventType = (eventName == null || eventName.trim().isEmpty)
+        ? payloadMap['type']?.toString().trim()
+        : eventName.trim();
+    final isTerminalSession = NotificationAskRegistry.terminalSessionEvents.contains(resolvedEventType);
+    final isResolvedEvent = resolvedEventType == NotificationAskRegistry.resolvedEvent;
     final resolvedSessionId = _askRegistry.observe(event);
     if (resolvedSessionId != null ||
-        (_onWithdrawAsk != null &&
-            (eventName == NotificationAskRegistry.resolvedEvent ||
-                NotificationAskRegistry.terminalSessionEvents.contains(eventName)))) {
+        (_onWithdrawAsk != null && (isResolvedEvent || isTerminalSession))) {
       final sessionId = resolvedSessionId ??
           event['session_id']?.toString().trim() ??
           payloadMap['session_id']?.toString().trim();
@@ -289,6 +294,7 @@ class NotificationService {
           sessionId,
           requestId: (requestId?.isEmpty ?? true) ? null : requestId,
           deviceId: (deviceId?.isEmpty ?? true) ? null : deviceId,
+          allowWholeSession: isTerminalSession,
         );
       }
     }
@@ -338,12 +344,16 @@ class NotificationService {
 
     // Invalidate any older in-flight ask for this collapse key before awaiting.
     final claimToken = ++_displaySeq;
-    _activeDisplayTokens[payload.collapseKey] = claimToken;
-    _activeDisplayEventIds[payload.collapseKey] = payload.eventId;
+    _activeDisplays[payload.collapseKey] = (
+      token: claimToken,
+      eventId: payload.eventId,
+      requestId: payload.requestId,
+      deviceId: payload.deviceId,
+    );
     try {
       if (_readDeliveredAsks != null && payload.kind.isAsk) {
         final alreadyInTray = await _hasMatchingDeliveredAsk(payload);
-        if (_disposed || _activeDisplayTokens[payload.collapseKey] != claimToken) {
+        if (_disposed || _activeDisplays[payload.collapseKey]?.token != claimToken) {
           return null;
         }
         if (alreadyInTray) {
@@ -358,9 +368,8 @@ class NotificationService {
       final shown = await _display(payload, rawEvent: event, claimToken: claimToken);
       return shown ? decision : _presentationFailure(decision);
     } finally {
-      if (_activeDisplayTokens[payload.collapseKey] == claimToken) {
-        _activeDisplayTokens.remove(payload.collapseKey);
-        _activeDisplayEventIds.remove(payload.collapseKey);
+      if (_activeDisplays[payload.collapseKey]?.token == claimToken) {
+        _activeDisplays.remove(payload.collapseKey);
       }
     }
   }
@@ -451,7 +460,7 @@ class NotificationService {
     int? claimToken,
   }) async {
     bool isStillOwner() =>
-        !_disposed && (claimToken == null || _activeDisplayTokens[payload.collapseKey] == claimToken);
+        !_disposed && (claimToken == null || _activeDisplays[payload.collapseKey]?.token == claimToken);
 
     final copy = _copyResolver(payload.kind);
     final actions = <NotificationPresentationAction>[];
@@ -654,6 +663,7 @@ class NotificationService {
     String? eventId,
     String? requestId,
     String? deviceId,
+    bool allowWholeSession = false,
   }) async {
     final prefix = 'ask\u0000$sessionId\u0000';
     bool matchesKey(String key, String? storedEventId, String? storedRequestId, String? storedDeviceId) {
@@ -667,19 +677,17 @@ class NotificationService {
         return false;
       }
       if (eventId != null) return storedEventId == eventId;
-      if (requestId != null && storedRequestId != null && storedRequestId.isNotEmpty) {
-        return storedRequestId == requestId;
-      }
-      return true;
+      if (requestId != null) return storedRequestId != null && storedRequestId == requestId;
+      return allowWholeSession;
     }
 
     // Invalidate matching in-flight claims before awaiting so a late native failure cannot fall back.
-    final invalidated = _activeDisplayTokens.keys
-        .where((key) => matchesKey(key, _activeDisplayEventIds[key], null, null))
+    final invalidated = _activeDisplays.entries
+        .where((entry) => matchesKey(entry.key, entry.value.eventId, entry.value.requestId, entry.value.deviceId))
+        .map((entry) => entry.key)
         .toList();
     for (final key in invalidated) {
-      _activeDisplayTokens.remove(key);
-      _activeDisplayEventIds.remove(key);
+      _activeDisplays.remove(key);
     }
 
     final keys = _presented
@@ -706,6 +714,7 @@ class NotificationService {
           eventId: eventId,
           requestId: requestId,
           deviceId: deviceId,
+          allowWholeSession: allowWholeSession,
         );
       } catch (error) {
         _logger.fine('could not withdraw delivered ask notification: $error');
@@ -763,8 +772,7 @@ class NotificationService {
     _presentedRequestIds.clear();
     _presentedDeviceIds.clear();
     _presentedTags.clear();
-    _activeDisplayTokens.clear();
-    _activeDisplayEventIds.clear();
+    _activeDisplays.clear();
     _askRegistry.clear();
     _quietWindow.clear();
   }

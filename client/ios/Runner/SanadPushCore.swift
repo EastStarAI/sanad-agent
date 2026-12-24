@@ -299,7 +299,10 @@ enum SanadPushIdentity {
         if !withdraw.requestId.isEmpty && !delivered.requestId.isEmpty {
             return withdraw.requestId == delivered.requestId
         }
-        return withdraw.eventId.isEmpty && delivered.eventId.isEmpty
+        return withdraw.eventId.isEmpty
+            && withdraw.requestId.isEmpty
+            && delivered.eventId.isEmpty
+            && delivered.requestId.isEmpty
     }
 
     /// Shared selector check for lane removals, reconciliation, and queued posts.

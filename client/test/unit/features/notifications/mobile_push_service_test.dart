@@ -194,6 +194,7 @@ Map<String, dynamic> _request({String eventType = 'tool_permission_request', Str
     'event_id': 'evt-ask-$eventType',
     'session_id': 's1',
     'request_id': requestId,
+    'device_id': 'cloud-1',
     'payload': <String, dynamic>{
       'request_id': requestId,
       'session_id': 's1',
@@ -355,6 +356,74 @@ void main() {
       await service.handleInteraction(_push(_notification(), actionId: 'deny'));
 
       expect(respondedIntents.single, NotificationActionIntent.deny);
+    });
+
+    test('real device_id envelopes approve and deny the right Agent ask on phone and keep same session apart', () async {
+      final dualService = MobilePushService(
+        transport: transport,
+        notifications: notifications,
+        actionRouter: NotificationActionRouter(
+          readPendingAsk: asks.pendingFor,
+          openSession: (payload) async => opened.add(payload.sessionId),
+          respondToAsk: (request, intent, payload) async {
+            responded.add(request);
+            respondedIntents.add(intent);
+          },
+          clock: () => now,
+        ),
+        readPresence: () => presence,
+        isAppInForeground: () => false,
+        isAuthenticated: () => true,
+        awaitReady: () async => <DeviceConfig>[
+          DeviceConfig(id: 'agent-a', name: 'A', metadata: const <String, dynamic>{'cloud_device_id': 'dev-a'}),
+          DeviceConfig(id: 'agent-b', name: 'B', metadata: const <String, dynamic>{'cloud_device_id': 'dev-b'}),
+        ],
+        clock: () => now,
+      );
+      addTearDown(dualService.dispose);
+
+      final serverEnv = <String, dynamic>{
+        ..._request(requestId: 'r-a'),
+        'device_id': 'dev-a',
+        'hardware_id': 'hw-a',
+      };
+      final localEnv = <String, dynamic>{
+        'type': 'device_event',
+        'message_type': 'event',
+        ..._request(requestId: 'r-b'),
+        'device_id': 'dev-b',
+        'hardware_id': 'hw-b',
+      };
+      asks.observe(serverEnv);
+      asks.observe(localEnv);
+
+      final outcomeA = await dualService.handleInteraction(
+        _push(
+          <String, dynamic>{..._notification(requestId: 'r-a'), 'device_id': 'dev-a', 'hardware_id': 'hw-a'},
+          actionId: 'allow_once',
+        ),
+      );
+      final outcomeB = await dualService.handleInteraction(
+        _push(
+          <String, dynamic>{..._notification(requestId: 'r-b'), 'device_id': 'dev-b', 'hardware_id': 'hw-b'},
+          actionId: 'deny',
+        ),
+      );
+      final crossAgent = await dualService.handleInteraction(
+        _push(
+          <String, dynamic>{..._notification(requestId: 'r-b'), 'device_id': 'dev-a', 'hardware_id': 'hw-a'},
+          actionId: 'allow_once',
+        ),
+      );
+
+      expect(outcomeA, NotificationActionOutcome.responded);
+      expect(outcomeB, NotificationActionOutcome.responded);
+      expect(crossAgent, NotificationActionOutcome.stale);
+      expect(responded.map((r) => r.requestId), <String>['r-a', 'r-b']);
+      expect(respondedIntents, <NotificationActionIntent>[
+        NotificationActionIntent.allowOnce,
+        NotificationActionIntent.deny,
+      ]);
     });
 
     test('opening a notification navigates without answering anything', () async {
@@ -1187,6 +1256,25 @@ void main() {
 
       expect(transport.removed.map((entry) => entry.deviceId), <String>['dev-a']);
       await reconcileService.dispose();
+    });
+
+    test('id-less removeMatchingDeliveredAsks requires allowWholeSession', () async {
+      transport.delivered = <DeliveredPushAsk>[
+        ask('s1', 'r1', deviceId: 'dev-a'),
+        ask('s1', 'r2', deviceId: 'dev-b'),
+      ];
+      final withdrawalService = buildReconcileService();
+
+      await withdrawalService.removeMatchingDeliveredAsks(sessionId: 's1', deviceId: 'dev-a');
+      expect(transport.removed, isEmpty);
+
+      await withdrawalService.removeMatchingDeliveredAsks(
+        sessionId: 's1',
+        deviceId: 'dev-a',
+        allowWholeSession: true,
+      );
+      expect(transport.removed.map((entry) => entry.deviceId), <String>['dev-a']);
+      await withdrawalService.dispose();
     });
   });
 }

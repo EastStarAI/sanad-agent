@@ -111,7 +111,7 @@ class _Recorder {
   final List<NotificationPayload> opened = <NotificationPayload>[];
 
   NotificationActionRouter get router => NotificationActionRouter(
-    readPendingAsk: (String sessionId) => pending?.sessionId == sessionId ? pending : null,
+    readPendingAsk: (String sessionId, {String? deviceId}) => pending?.sessionId == sessionId ? pending : null,
     openSession: (payload) async => opened.add(payload),
     respondToAsk: (request, intent, payload) async => responses.add(intent),
     clock: () => DateTime.utc(2026, 1, 1, 12),

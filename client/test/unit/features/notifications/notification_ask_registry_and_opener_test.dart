@@ -78,6 +78,14 @@ void main() {
 
       expect(resolved, isNull);
       expect(registry.pendingFor('s1')?.requestId, 'r1');
+
+      final idLess = registry.observe(<String, dynamic>{
+        'event': 'tool_permission_resolved',
+        'session_id': 's1',
+        'payload': <String, dynamic>{'session_id': 's1'},
+      });
+      expect(idLess, isNull);
+      expect(registry.pendingFor('s1')?.requestId, 'r1');
     });
 
     test('a stopped session ends its ask', () {

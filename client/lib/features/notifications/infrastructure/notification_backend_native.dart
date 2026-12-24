@@ -491,6 +491,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, N
         'event_id': identity.eventId,
         'request_id': identity.requestId,
         'device_id': identity.deviceId,
+        'allow_whole_session': identity.allowWholeSession,
       });
     } catch (error) {
       _lastFailure = error.toString();

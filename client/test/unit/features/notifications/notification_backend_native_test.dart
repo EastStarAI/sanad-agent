@@ -373,7 +373,7 @@ void main() {
       try {
         final adapter = FlutterLocalNotificationsAdapter();
         final router = NotificationActionRouter(
-          readPendingAsk: (_) => null,
+          readPendingAsk: (_, {deviceId}) => null,
           openSession: (payload) async => openedSessions.add(payload.sessionId),
           respondToAsk: (_, __, ___) async {},
           clock: () => now,
@@ -610,6 +610,21 @@ void main() {
         expect(removeArgs['event_id'], 'evt-1');
         expect(removeArgs['request_id'], 'r1');
         expect(removeArgs['device_id'], 'dev-a');
+        expect(removeArgs['allow_whole_session'], isFalse);
+
+        await adapter.removeAskCopies(
+          const NotificationAskCopyIdentity(
+            sessionId: 's1',
+            deviceId: 'dev-a',
+            allowWholeSession: true,
+          ),
+        );
+        final wholeArgs = Map<String, Object?>.from(calls.last.arguments as Map);
+        expect(wholeArgs['session_id'], 's1');
+        expect(wholeArgs['device_id'], 'dev-a');
+        expect(wholeArgs['event_id'], '');
+        expect(wholeArgs['request_id'], '');
+        expect(wholeArgs['allow_whole_session'], isTrue);
       } finally {
         messenger.setMockMethodCallHandler(pushChannel, null);
       }

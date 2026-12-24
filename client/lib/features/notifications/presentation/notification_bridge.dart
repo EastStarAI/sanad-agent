@@ -279,6 +279,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     String? eventId,
     String? requestId,
     String? deviceId,
+    bool allowWholeSession = false,
   }) async {
     if (AppPlatform.isIOS && _adapter is NativeAskCopyPresenter) {
       await (_adapter as NativeAskCopyPresenter).removeAskCopies(
@@ -288,6 +289,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
           eventId: eventId ?? '',
           requestId: requestId ?? '',
           deviceId: deviceId ?? '',
+          allowWholeSession: allowWholeSession,
         ),
       );
       return;
@@ -298,6 +300,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       eventId: eventId,
       requestId: requestId,
       deviceId: deviceId,
+      allowWholeSession: allowWholeSession,
     );
   }
 

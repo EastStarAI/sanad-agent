@@ -153,6 +153,7 @@ class NotificationAskCopyIdentity extends Equatable {
     this.eventId = '',
     this.requestId = '',
     this.deviceId = '',
+    this.allowWholeSession = false,
   });
 
   final String sessionId;
@@ -161,8 +162,11 @@ class NotificationAskCopyIdentity extends Equatable {
   final String requestId;
   final String deviceId;
 
+  /// True only for terminal session events (`stopped`) that carry no ask id.
+  final bool allowWholeSession;
+
   @override
-  List<Object?> get props => [sessionId, kind, eventId, requestId, deviceId];
+  List<Object?> get props => [sessionId, kind, eventId, requestId, deviceId, allowWholeSession];
 }
 
 /// A platform adapter that can present and remove ask copies natively under the

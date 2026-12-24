@@ -33,7 +33,7 @@ const NotificationCopy _copy = NotificationCopy(
 
 NotificationActionRouter _idleRouter(DateTime Function() clock) {
   return NotificationActionRouter(
-    readPendingAsk: (String sessionId) => null,
+    readPendingAsk: (String sessionId, {String? deviceId}) => null,
     openSession: (NotificationPayload payload) async {},
     respondToAsk:
         (
@@ -181,8 +181,14 @@ void main() {
     Future<NotificationService> mountPhone({
       NotificationPlatformAdapter? customAdapter,
       Future<List<DeliveredPushAsk>> Function()? readDeliveredAsks,
-      Future<void> Function(String sessionId, {String? kind, String? eventId, String? requestId, String? deviceId})?
-          onWithdrawAsk,
+      Future<void> Function(
+        String sessionId, {
+        String? kind,
+        String? eventId,
+        String? requestId,
+        String? deviceId,
+        bool allowWholeSession,
+      })? onWithdrawAsk,
       Duration deliveredReadTimeout = const Duration(milliseconds: 400),
       Set<String> initialSeenAskEventIds = const <String>{},
       void Function(Set<String> ids)? onSeenAskEventIdsChanged,
@@ -289,7 +295,7 @@ void main() {
       final withdrawn = <String>[];
       final phone = await mountPhone(
         readDeliveredAsks: () async => const <DeliveredPushAsk>[],
-        onWithdrawAsk: (sessionId, {kind, eventId, requestId, deviceId}) async {
+        onWithdrawAsk: (sessionId, {kind, eventId, requestId, deviceId, allowWholeSession = false}) async {
           withdrawn.add('$deviceId|$sessionId|$eventId|$requestId');
         },
       );
@@ -398,6 +404,102 @@ void main() {
       final replay = await secondRun.handleEvent(_ask(eventId: 'evt-persist', sessionId: 's1', requestId: 'r1'));
       expect(replay!.outcome.name, 'dropDuplicate');
       expect(secondAdapter.shown, isEmpty);
+    });
+
+    test('late or repeated resolved for an older ask never invalidates a newer ask claim', () async {
+      await mount();
+      final readGates = <Completer<List<DeliveredPushAsk>>>[];
+      final withdrawn = <String>[];
+      final phone = await mountPhone(
+        readDeliveredAsks: () {
+          final gate = Completer<List<DeliveredPushAsk>>();
+          readGates.add(gate);
+          return gate.future;
+        },
+        onWithdrawAsk: (sessionId, {kind, eventId, requestId, deviceId, allowWholeSession = false}) async {
+          withdrawn.add('$deviceId|$sessionId|$requestId');
+        },
+      );
+
+      final first = phone.handleEvent(<String, dynamic>{..._ask(eventId: 'evt-1', sessionId: 's1', requestId: 'r1'), 'device_id': 'dev-a'});
+      final second = phone.handleEvent(<String, dynamic>{..._ask(eventId: 'evt-2', sessionId: 's1', requestId: 'r2'), 'device_id': 'dev-a'});
+      // Late resolved for r1, wrong-device resolved for r2, and id-less resolved must leave r2's claim alive.
+      await phone.handleEvent(<String, dynamic>{
+        'event': 'tool_permission_resolved',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'request_id': 'r1',
+        'payload': <String, dynamic>{'session_id': 's1', 'request_id': 'r1'},
+      });
+      await phone.handleEvent(<String, dynamic>{
+        'event': 'tool_permission_resolved',
+        'device_id': 'dev-b',
+        'session_id': 's1',
+        'request_id': 'r2',
+        'payload': <String, dynamic>{'session_id': 's1', 'request_id': 'r2'},
+      });
+      await phone.handleEvent(<String, dynamic>{
+        'event': 'tool_permission_resolved',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'payload': <String, dynamic>{'session_id': 's1'},
+      });
+
+      readGates[0].complete(const <DeliveredPushAsk>[]);
+      readGates[1].complete(const <DeliveredPushAsk>[]);
+      await first;
+      final secondDecision = await second;
+
+      expect(secondDecision, isNotNull);
+      expect(secondDecision!.shouldDisplay, isTrue);
+      expect(adapter.shown, hasLength(1));
+      expect(adapter.shown.single.payload, contains('r2'));
+      expect(withdrawn, isNotEmpty);
+    });
+
+    test('stopped event matching session_command_outcome_publisher withdraws whole session; id-less resolved does not', () async {
+      await mount();
+      final native = _FakeNativeAskAdapter();
+      final readGate = Completer<List<DeliveredPushAsk>>();
+      final withdrawCalls = <String>[];
+      final phone = await mountPhone(
+        customAdapter: native,
+        readDeliveredAsks: () => readGate.future,
+        onWithdrawAsk: (sessionId, {kind, eventId, requestId, deviceId, allowWholeSession = false}) async {
+          withdrawCalls.add('$deviceId|$sessionId|$requestId|$allowWholeSession');
+        },
+      );
+
+      final pending = phone.handleEvent(<String, dynamic>{
+        ..._ask(eventId: 'evt-stop', sessionId: 's1', requestId: 'r1'),
+        'device_id': 'dev-a',
+      });
+      // Id-less resolved must NOT cancel the in-flight ask.
+      await phone.handleEvent(<String, dynamic>{
+        'event': 'tool_permission_resolved',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'payload': <String, dynamic>{'session_id': 's1'},
+      });
+      // Stopped event carries only session_id (no request_id/event_id).
+      await phone.handleEvent(<String, dynamic>{
+        'event': 'stopped',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'payload': <String, dynamic>{'session_id': 's1'},
+      });
+      readGate.complete(const <DeliveredPushAsk>[]);
+      for (final completer in native.completers) {
+        if (!completer.isCompleted) completer.complete(NotificationAskCopyOutcome.posted);
+      }
+      await pending;
+
+      expect(withdrawCalls, <String>[
+        'dev-a|s1|null|false',
+        'dev-a|s1|null|true',
+      ]);
+      expect(native.pluginShown, isEmpty);
+      expect(native.nativeAttempts, 0);
     });
   });
 }

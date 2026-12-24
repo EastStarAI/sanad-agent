@@ -419,6 +419,7 @@ class MobilePushService {
     String? eventId,
     String? requestId,
     String? deviceId,
+    bool allowWholeSession = false,
   }) async {
     if (_disposed || !_transport.isSupported) return;
     final List<DeliveredPushAsk> delivered;
@@ -437,7 +438,7 @@ class MobilePushService {
             (deviceId == null || deviceId.isEmpty || ask.deviceId.isEmpty || ask.deviceId == deviceId) &&
             ((eventId != null && eventId.isNotEmpty)
                 ? ask.eventId == eventId
-                : (requestId != null && requestId.isNotEmpty ? ask.requestId == requestId : true)))
+                : (requestId != null && requestId.isNotEmpty ? ask.requestId == requestId : allowWholeSession)))
           ask,
     ];
     if (matching.isEmpty) return;

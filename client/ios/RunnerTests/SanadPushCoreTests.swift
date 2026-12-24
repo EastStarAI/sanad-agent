@@ -274,6 +274,18 @@ final class SanadPushCoreTests: XCTestCase {
                 )
             )
         )
+        // A request-id-specific withdrawal must not match an unidentified delivered copy.
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: anonymousWithdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "",
+                    requestId: ""
+                )
+            )
+        )
     }
 
     func testForwardedPresentationOptionsAreDeliveredUnchanged() {
