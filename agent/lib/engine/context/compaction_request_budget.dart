@@ -10,6 +10,11 @@ import '../compaction/compaction_enums.dart';
 typedef CompactionWireMeter =
     Future<WireInputMeasurement?> Function(List<Message> projection);
 
+/// Removes per-turn prompt material a persisted confirmation proof excludes,
+/// through the assembler that owns that shape (card 339).
+typedef CompactionProjectionNormalizer =
+    List<Message> Function(List<Message> projection);
+
 /// Complete-request inputs measured before the retained tail is selected
 /// (Task 118 Stage3A).
 ///
