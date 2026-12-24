@@ -25,6 +25,7 @@ import {
   readJournalEvents,
   readResultDigest,
   resultBelongsToTask,
+  routeArguments,
   runPaths,
   secondsOption,
   taskResultForView,
@@ -43,6 +44,7 @@ import { dueReminders as loadDueReminders, markRemindersDelivered, reminderWatch
 import { coordinatorIdentity, watchPresenceStart } from './supervisor-presence.mjs';
 import { loadWatchSettings } from './supervisor-watch-config.mjs';
 import { clockNowMs } from './supervisor-test-clock.mjs';
+import { spawnCommand, taskEnvironment } from './supervisor-worker/child-process.mjs';
 
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
 
@@ -55,6 +57,9 @@ const HOOK_TIMEOUT_MS = 120_000;
 const HOOK_OUTPUT_LIMIT = 8 * 1024;
 const REPORT_NAMES = ['review.md', 'REPORT.md', 'REVIEW.md', 'finalMessage'];
 const BLOCKING_LINE = /^\s*(?:[-*]\s*)?(?:blocks?\s+the\s+merge|merge\s+blocker|blocking\b|blocked\b|not\s+ready)\b/i;
+const LIMITS_TIMEOUT_MS = 5_000;
+const LIMITS_RESET_PERCENT = 80;
+const ROUTE_EVENT_STATUSES = new Set(['completed', 'failed', 'blocked']);
 
 function taskOutputDir(runDir, task) {
   const spec = readTasks(runDir).find((entry) => entry?.id === task?.id);
@@ -397,6 +402,220 @@ function validTaskRoute(task) {
   if (!route || typeof route !== 'object') return null;
   if (!task?.sessionId || route.sessionId !== task.sessionId) return null;
   return route;
+}
+
+function firstText(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+// A notice line may precede the JSON compound, so only lines that parse as an
+// accepted object count and the last one wins.
+function parseJsonLine(text, accept) {
+  const lines = String(text ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    if (!line.startsWith('{')) continue;
+    try {
+      const value = JSON.parse(line);
+      if (value && typeof value === 'object' && !Array.isArray(value) && accept(value)) return value;
+    } catch {
+      // Not the JSON projection.
+    }
+  }
+  return null;
+}
+
+// One bounded read with the task's own CLI invocation and Home. It always
+// resolves, on timeout or failure with empty output, so a slow provider never
+// holds an event or changes the watcher's exit code.
+function runBoundedRead(invocation, specTask) {
+  return new Promise((resolvePromise) => {
+    let child;
+    try {
+      child = spawnCommand(invocation.command, invocation.args, {
+        cwd: invocation.cwd,
+        env: taskEnvironment(specTask, process.env),
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch {
+      resolvePromise({ stdout: '', stderr: '' });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise({ stdout, stderr });
+    };
+    const timer = setTimeout(() => {
+      // A wrapper like fvm can leave the real process alive on these pipes, so
+      // kill hard and release them: a late read must never keep watch alive.
+      try { child.kill('SIGKILL'); } catch {}
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish();
+    }, LIMITS_TIMEOUT_MS);
+    timer.unref();
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk) => { stdout += chunk; });
+    child.stderr?.on('data', (chunk) => { stderr += chunk; });
+    child.once('error', finish);
+    child.once('close', finish);
+  });
+}
+
+// Mirrors the task's own invocation form (installed `sanad` or `fvm dart run
+// <entry>/sanad_agent.dart`) plus its gateway and Home pins, so a provider read
+// reaches the exact daemon the task ran against.
+function providersInvocation(specTask, subcommand) {
+  if (!specTask?.command || specTask.remote) return null;
+  const args = Array.isArray(specTask.args) ? specTask.args : [];
+  const base = basename(specTask.command).toLowerCase();
+  const pinned = [...subcommand];
+  const gateway = taskArg(args, '--gateway-url');
+  if (gateway) pinned.push('--gateway-url', gateway);
+  if (specTask.home) pinned.push('--home', specTask.home);
+  const cwd = specTask.spawnCwd || specTask.workspace || process.cwd();
+  if (/^sanad(\.(exe|cmd|bat))?$/.test(base)) return { command: specTask.command, args: pinned, cwd };
+  if (/^fvm(\.(exe|cmd|bat))?$/.test(base) && args[0] === 'dart' && args[1] === 'run'
+    && typeof args[2] === 'string') {
+    return { command: specTask.command, args: ['dart', 'run', args[2], ...pinned], cwd };
+  }
+  return null;
+}
+
+function formatLimits(projection) {
+  if (!projection || projection.status !== 'available' || !Array.isArray(projection.windows)) {
+    return 'limits unknown';
+  }
+  const segments = [];
+  for (const window of projection.windows) {
+    if (!window || typeof window.type !== 'string') continue;
+    const usedRaw = window.used_percent != null
+      ? Number(window.used_percent)
+      : (window.remaining_percent != null ? 100 - Number(window.remaining_percent) : NaN);
+    if (!Number.isFinite(usedRaw)) continue;
+    const used = Math.round(usedRaw * 10) / 10;
+    let segment = `${window.type} ${Number.isInteger(used) ? used : used.toFixed(1)}%`;
+    if (used >= LIMITS_RESET_PERCENT && typeof window.reset_at === 'string' && window.reset_at) {
+      segment += ` reset ${window.reset_at}`;
+    }
+    segments.push(segment);
+  }
+  return segments.length ? `limits ${segments.join(' ')}` : 'limits unknown';
+}
+
+// What the supervisor already observed about the route that ran, then the
+// task's own spec arguments as the fallback.
+function resolveEventRoute(entry, task, specTask) {
+  const args = Array.isArray(specTask?.args) ? specTask.args : (Array.isArray(task?.args) ? task.args : []);
+  const flags = routeArguments(args);
+  const sources = [];
+  if (entry.kind === 'provider_wait') sources.push({ providerInstanceId: entry.provider, model: entry.model });
+  const route = validTaskRoute(task);
+  if (route) sources.push({ providerInstanceId: route.providerInstanceId, provider: route.provider, model: route.model });
+  if (task?.routeChange?.toRoute) sources.push(task.routeChange.toRoute);
+  if (task?.result && typeof task.result === 'object') sources.push(task.result);
+  sources.push({ providerInstanceId: flags.provider, model: flags.model });
+  let instanceId = null;
+  let label = null;
+  let model = null;
+  for (const source of sources) {
+    if (!source || typeof source !== 'object') continue;
+    instanceId ??= firstText(source.providerInstanceId, source.provider_instance_id);
+    label ??= firstText(source.provider, source.providerName, source.provider_name);
+    model ??= firstText(source.model, source.modelId, source.model_id);
+  }
+  return { instanceId, label, model };
+}
+
+// One `ROUTE` line per eligible event: the route that ran plus the provider's
+// usage limits. All reads are started together, one per provider and batch, so
+// the event lines stay first and no limit read can reorder or delay them.
+function planRouteLines(batch, { runDirs, manifests }) {
+  const manifestByRun = new Map(runDirs.map((runDir, index) => [
+    resolve(runDir),
+    manifests[index] ?? readManifestQuiet(runDir),
+  ]));
+  const specsByRun = new Map();
+  const specFor = (runDir, taskId) => {
+    const key = resolve(runDir);
+    if (!specsByRun.has(key)) specsByRun.set(key, readTasks(runDir));
+    return specsByRun.get(key).find((task) => task?.id === taskId) ?? null;
+  };
+  const targets = [];
+  for (const entry of batch) {
+    if (!entry?.taskId || !entry?.run) continue;
+    if (!(entry.kind === 'provider_wait' || ROUTE_EVENT_STATUSES.has(entry.to))) continue;
+    const specTask = specFor(entry.run, entry.taskId);
+    const task = manifestByRun.get(resolve(entry.run))?.tasks?.[entry.taskId] ?? null;
+    const implementer = firstText(specTask?.implementer, task?.implementer, entry.implementer);
+    if (implementer !== 'sanad' && implementer !== 'agy') continue;
+    targets.push({ entry, implementer, specTask, route: resolveEventRoute(entry, task, specTask) });
+  }
+  if (!targets.length) return [];
+
+  const usageReads = new Map();
+  let namesPromise = null;
+  for (const target of targets) {
+    const { instanceId } = target.route;
+    if (target.implementer !== 'sanad' || !instanceId || !target.specTask) continue;
+    if (!usageReads.has(instanceId)) {
+      const invocation = providersInvocation(target.specTask, ['providers', 'usage', instanceId, '--json']);
+      const read = invocation
+        ? runBoundedRead(invocation, target.specTask).then(({ stdout, stderr }) => (
+          parseJsonLine(stdout, (value) => typeof value.status === 'string')
+            ?? parseJsonLine(stderr, (value) => typeof value.status === 'string')
+        )).catch(() => null)
+        : Promise.resolve(null);
+      usageReads.set(instanceId, read);
+    }
+    if (namesPromise === null) {
+      const invocation = providersInvocation(target.specTask, ['providers', '--json']);
+      namesPromise = invocation
+        ? runBoundedRead(invocation, target.specTask).then(({ stdout, stderr }) => {
+          const doc = parseJsonLine(stdout, (value) => Array.isArray(value.providers))
+            ?? parseJsonLine(stderr, (value) => Array.isArray(value.providers));
+          const names = new Map();
+          for (const provider of doc?.providers ?? []) {
+            const id = firstText(provider?.id);
+            const name = firstText(provider?.display_name, provider?.displayName);
+            if (id && name) names.set(id, name);
+          }
+          return names;
+        }).catch(() => new Map())
+        : Promise.resolve(new Map());
+    }
+  }
+  if (namesPromise === null) namesPromise = Promise.resolve(new Map());
+  const names = namesPromise;
+
+  return targets.map((target) => ({
+    entry: target.entry,
+    line: async () => {
+      const { instanceId, label, model } = target.route;
+      if (target.implementer === 'agy') {
+        return `  ROUTE  ${model ?? '-'} on agy  limits unknown`;
+      }
+      let providerLabel = label;
+      if (instanceId) {
+        const display = (await names)?.get(instanceId) ?? null;
+        providerLabel = display ?? instanceId.slice(0, 8);
+      }
+      const projection = instanceId && usageReads.has(instanceId)
+        ? await usageReads.get(instanceId)
+        : null;
+      return `  ROUTE  ${model ?? '-'} on ${providerLabel ?? '-'}  ${formatLimits(projection)}`;
+    },
+  }));
 }
 
 function enrichWatchEvent(runDir, event) {
@@ -934,6 +1153,7 @@ export async function watchCommand(options) {
     }
     // Hook events are produced between cycles and join the next batch.
     batch.push(...hookQueue.splice(0));
+    const routePlans = options.json ? [] : planRouteLines(batch, { runDirs, manifests });
     if (batch.length > 0) {
       if (!grouped) {
         const summaries = buildWatchSummaries({
@@ -955,8 +1175,24 @@ export async function watchCommand(options) {
     // An external entry is settled only after it is printed: the durable file
     // offset then advances over it.
     for (const handle of externalHandles) handle.settle(batch);
+    // Capture the handled boundary before any route read await below, so a
+    // flushed cursor that clears pendingCursor can never rewind the scan.
     for (const run of runs) {
       run.handled = Math.max(run.handled, pendingCursor.get(run.runDir) ?? 0);
+    }
+    // The `ROUTE` line trails the event in batch order; a slow provider read is
+    // bounded and already started, so it can never delay the event line itself.
+    for (const plan of routePlans) {
+      let routeLine = null;
+      try {
+        routeLine = await plan.line();
+      } catch {
+        routeLine = null;
+      }
+      if (!routeLine || writeFailed) continue;
+      await new Promise((resolvePromise) => {
+        process.stdout.write(`${routeLine}\n`, () => resolvePromise());
+      });
     }
     await whenDrained();
     if (!writeFailed) flushCursor();
