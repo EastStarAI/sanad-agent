@@ -94,7 +94,8 @@ commit did not happen; the plan file was written before any code.
       replacement keeps O2a. Test: `the replacement starts ahead of messages
       queued before it` (red on round-1 code, green now).
 - [x] Waiting-case refusal copy, plus direct usage-window and attachment tests.
-- [ ] Pending-steer draft recovery on the replacement: BLOCKED. The same owner
+- [ ] Pending-steer draft recovery on the replacement: BLOCKED (superseded by
+      Round 3: the owner chose no recovery). The same owner
       (`StopDraftRecoveryCapture` / `PendingInputRepository.saveStopOutcome`)
       can recover the row and its files, but the Client applies a `user_stop`
       recovery only when it retained the `recovery_owner_token` from its own
@@ -104,8 +105,33 @@ commit did not happen; the plan file was written before any code.
       reason/path - the second path the brief says to stop on. No schema change
       is needed.
 
-## Acceptance criteria
+## Round 3 (cards 278 and 495 merged)
 
+- [x] Merged main (card 278 outside-stop pending steer, card 495 kept request
+      ids) keeping both behaviors; a waiting replacement still head-inserts.
+- [x] Owner decision on the Round 2 blocked item: no draft recovery and no
+      second path. After the waiting replacement the earlier pending steer stays
+      where it is, visible with Send now and Delete, exactly as after an outside
+      stop.
+- [x] It survives the replacement: the row is still pending with its text and
+      the last live `session.pending_steer_changed` payload is pending. Test:
+      `a pending steer survives the replacement and Send now runs it once`.
+- [x] Send now on it promotes exactly one turn while the replacement turn runs,
+      and again after it ended. Tests: the same test plus `Send now after the
+      replacement turn ended sends the steer once`.
+- [x] Delete after the replacement turn ended cancels it: `Delete cancels the
+      pending steer after the replacement turn ended`.
+- Note: the unit harness builds `PersistedRuntimeStateRepository.fromState`
+      without an `AttachmentStore`, so Send now of a file-bearing steer cannot be
+      exercised there (the claim reports `store_unavailable`); the proofs use a
+      text steer.
+
+Evidence: `blocked_request_replacement_test.dart` 34 passed / 2.5s;
+`pending_steer_send_now_test.dart` + `background_result_delivery_test.dart` +
+`session_queue_coordinator_test.dart` + `steer_only_admission_test.dart`
+80 passed / 3.7s; `test/guards` 43 passed / 11.8s; `fvm dart analyze` clean.
+
+## Acceptance criteria
 - [ ] Cancelling the waiting request and saving the new message happen together
       or not at all, crash-safe.
 - [x] If the countdown ends exactly when the message arrives, exactly one runs

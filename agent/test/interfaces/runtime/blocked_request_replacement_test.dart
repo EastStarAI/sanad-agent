@@ -39,6 +39,7 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
@@ -571,6 +572,50 @@ void main() {
       waitKind: waitKind,
     );
   }
+
+  /// Admits one explicit steer against the waiting run and returns its row.
+  Future<PendingSteerRecord> steerDuringWait(
+    String sessionId,
+    String requestId,
+    String text, {
+    List<String> attachmentIds = const [],
+  }) async {
+    await orchestrator.handleEvent(
+      GatewayEvent(
+        sessionId: sessionId,
+        platformId: 'client',
+        type: 'steer',
+        message: Message(role: MessageRole.user, content: text),
+        metadata: {
+          if (attachmentIds.isNotEmpty)
+            'payload': {'attachment_ids': attachmentIds},
+        },
+        runId: requestId,
+        turnRequest: request(
+          sessionId,
+          requestId,
+          text,
+          metadata: {
+            if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
+          },
+        ),
+      ),
+    );
+    return runtime.pendingInputs.findForSession(sessionId).single;
+  }
+
+  List<Map<String, dynamic>> pendingSteerPayloads() => responses
+      .map((response) => response.message.metadata)
+      .whereType<Map<String, dynamic>>()
+      .where(
+        (metadata) =>
+            metadata['canonical_event_type'] == 'session.pending_steer_changed',
+      )
+      .map(
+        (metadata) =>
+            Map<String, dynamic>.from(metadata['canonical_payload'] as Map),
+      )
+      .toList();
 
   test(
     'a new message replaces the blocked request: the failed request is '
@@ -2199,8 +2244,115 @@ void main() {
     );
     expect(adapter.calls, 1, reason: 'the waiting request did not run');
   });
-}
 
+  test('a pending steer survives the replacement and Send now runs it once',
+      () async {
+    const sessionId = 's-254-steer-now';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    await parkInRetryWait(sessionId, timers);
+    await steerDuringWait(sessionId, 'steer-1', 'earlier steer');
+
+    final hold = Completer<void>();
+    adapter.holdNext = hold;
+    final send = orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await waitFor(() => adapter.calls == 2, reason: 'the replacement turn runs');
+
+    final after = runtime.pendingInputs.findForSession(sessionId).single;
+    expect(
+      after.state,
+      PendingSteerState.pending,
+      reason: 'the steer is never stranded or silently sent',
+    );
+    expect(after.runId, 'req-1', reason: 'it still belongs to the old request');
+    expect(after.text, 'earlier steer');
+    expect(
+      pendingSteerPayloads().last['state'],
+      'pending',
+      reason: 'the live projection still shows it',
+    );
+
+    final now = orchestrator.sendPendingSteerNow(
+      sessionId: sessionId,
+      messageId: after.messageId!,
+      requestId: 'now-1',
+    );
+    hold.complete();
+    adapter.holdNext = null;
+    await now;
+    await send;
+    await waitFor(() => adapter.calls == 3, reason: 'one promoted turn');
+    await waitFor(
+      () => !orchestrator.isSessionBusy(sessionId),
+      reason: 'the promoted turn ends',
+    );
+    expect(userContents(adapter.histories[2]).last, 'earlier steer');
+    expect(
+      runtime.pendingInputs
+          .findForSession(sessionId)
+          .where((record) => record.state == PendingSteerState.pending),
+      isEmpty,
+    );
+    expect(adapter.calls, 3, reason: 'the steer runs exactly once');
+  });
+
+  test('Send now after the replacement turn ended sends the steer once',
+      () async {
+    const sessionId = 's-254-steer-now-idle';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    await parkInRetryWait(sessionId, timers);
+    await steerDuringWait(sessionId, 'steer-1', 'earlier steer');
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await terminalFor('req-2');
+
+    final pending = runtime.pendingInputs.findForSession(sessionId).single;
+    expect(pending.state, PendingSteerState.pending);
+    await orchestrator.sendPendingSteerNow(
+      sessionId: sessionId,
+      messageId: pending.messageId!,
+      requestId: 'now-1',
+    );
+    await waitFor(() => adapter.calls == 3, reason: 'one promoted turn');
+    await waitFor(
+      () => !orchestrator.isSessionBusy(sessionId),
+      reason: 'the promoted turn ends',
+    );
+    expect(userContents(adapter.histories[2]).last, 'earlier steer');
+    expect(adapter.calls, 3, reason: 'nothing runs twice');
+  });
+
+  test('Delete cancels the pending steer after the replacement turn ended',
+      () async {
+    const sessionId = 's-254-steer-delete';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    await parkInRetryWait(sessionId, timers);
+    await steerDuringWait(sessionId, 'steer-1', 'earlier steer');
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await terminalFor('req-2');
+
+    await orchestrator.cancelPendingSteer(
+      sessionId: sessionId,
+      targetRequestId: 'steer-1',
+      commandRequestId: 'del-1',
+    );
+    expect(
+      runtime.pendingInputs
+          .findForSession(sessionId)
+          .where((record) => record.state == PendingSteerState.pending),
+      isEmpty,
+      reason: 'the row is cancelled, not left actionable',
+    );
+    expect(adapter.calls, 2, reason: 'the deleted steer never runs');
+  });
+}
 /// A timer whose firing is driven by the test.
 class _RecordingTimer implements Timer {
   final Duration duration;
