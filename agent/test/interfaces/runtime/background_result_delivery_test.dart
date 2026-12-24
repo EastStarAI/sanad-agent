@@ -202,7 +202,7 @@ void main() {
           resumeInFlight: (_) => false,
         );
         expect(
-          replacement.settle(
+          await replacement.settle(
             sessionId: sessionId,
             event: GatewayEvent(
               sessionId: sessionId,

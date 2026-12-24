@@ -225,8 +225,13 @@ void main() {
 
   /// Registers one runtime over [opened]. Called by [setUp] and again by the
   /// fresh-database image test, which reopens the same state file with a new
-  /// connection.
-  Future<void> boot(AgentStateDatabase opened) async {
+  /// connection. [now] and [scheduleTimer] let a test own the clock so a retry
+  /// countdown never waits in real time.
+  Future<void> boot(
+    AgentStateDatabase opened, {
+    DateTime Function()? now,
+    Timer Function(Duration, void Function())? scheduleTimer,
+  }) async {
     await getIt.reset();
     SessionManager.resetForTesting();
     getIt.allowReassignment = true;
@@ -255,8 +260,12 @@ void main() {
     sessions = SessionManager();
     getIt.registerSingleton<SessionManager>(sessions);
     getIt.registerSingleton<Config>(Config());
-    recovery = RuntimeRecoveryService(repo, ProviderRateLimiter())
-      ..attachPersistedState(runtime);
+    recovery = RuntimeRecoveryService(
+      repo,
+      ProviderRateLimiter(),
+      now: now,
+      scheduleTimer: scheduleTimer,
+    )..attachPersistedState(runtime);
     getIt.registerSingleton<RuntimeRecoveryService>(recovery);
 
     final workspace = LocalWorkspaceRuntimeService(
@@ -449,6 +458,85 @@ void main() {
     await boot(AgentStateDatabase.atPath(stateHome));
     adapter.failFirstCall = failFirstProviderCall;
     await orchestrator.restorePersistedState();
+  }
+
+  /// Reboots the runtime with a test-owned clock and recording timers, so a
+  /// retry countdown is fired by the test instead of waited for.
+  Future<void> bootWithClock(
+    _FakeClock clock,
+    List<_RecordingTimer> timers, {
+    AgentStateDatabase? opened,
+  }) async {
+    await responseSub.cancel();
+    await getIt.reset();
+    SessionManager.resetForTesting();
+    state.dispose();
+    await boot(
+      opened ?? AgentStateDatabase.inMemory(),
+      now: clock.call,
+      scheduleTimer: (delay, callback) {
+        final timer = _RecordingTimer(delay, callback);
+        timers.add(timer);
+        return timer;
+      },
+    );
+  }
+
+  /// Fails the first provider stream so the turn parks in its automatic-retry
+  /// countdown, and returns the recording timer that owns that wait.
+  Future<_RecordingTimer> parkInRetryWait(
+    String sessionId,
+    List<_RecordingTimer> timers,
+  ) async {
+    adapter.failStreams = 1;
+    final firstTurn = orchestrator.handleEvent(
+      think(sessionId, 'req-1', 'first'),
+    );
+    unawaited(firstTurn.then((_) {}, onError: (_) {}));
+    await waitFor(
+      () =>
+          recovery.activeNotice(sessionId)?.status ==
+          RuntimeNoticeStatus.waiting,
+      reason: 'the temporary failure scheduled its retry',
+    );
+    expect(recovery.activeNotice(sessionId)!.retryAttempt, 1);
+    return timers.last;
+  }
+
+  /// Seeds the durable image a restart leaves behind for a rate-limit wait:
+  /// one waiting owner and its throttling notice.
+  Future<void> seedWaitingRateLimitOwner(String sessionId) async {
+    sessions.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.user,
+        content: 'first',
+        metadata: {'request_id': 'req-1'},
+      ),
+    ]);
+    runtime.enqueueWorkItem(
+      workItemId: 'work-req-1',
+      sessionId: sessionId,
+      requestId: 'req-1',
+      providerInstanceId: providerId,
+      modelId: modelId,
+      state: SessionWorkState.waiting,
+      payload: {'message': 'first', 'runId': 'req-1'},
+      continuationMetadata: {'owner_run_id': 'req-1', 'owner_generation': 1},
+    );
+    runtime.upsertNotice(
+      sessionId: sessionId,
+      requestId: 'req-1',
+      runId: 'req-1',
+      status: 'waiting',
+      reason: 'rateLimit',
+      title: 'Rate limit reached',
+      message: 'Continuing automatically in 60s.',
+      resumeAt: DateTime.now()
+          .toUtc()
+          .add(const Duration(minutes: 1))
+          .toIso8601String(),
+      actions: const ['stop', 'changeProvider'],
+    );
   }
 
   test(
@@ -1348,6 +1436,10 @@ void main() {
     );
     state.db.execute('DROP TRIGGER fail_notice_delete');
 
+    // The response stream delivers asynchronously: let the refusal that the
+    // rolled-back settlement published reach its listener before asserting.
+    await pumpEventQueue();
+
     expect(
       runtime.findNotice(sessionId),
       isNotNull,
@@ -1584,6 +1676,274 @@ void main() {
       hasLength(1),
     );
   });
+
+  test('a new message during the countdown cancels the wait and starts',
+      () async {
+    const sessionId = 's-254-message-first';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    final retryTimer = await parkInRetryWait(sessionId, timers);
+
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    final second = await terminalFor('req-2');
+
+    expect(second.message.metadata?['error_code'], isNull);
+    expect(second.message.content, contains('ok'));
+    expect(retryTimer.isActive, isFalse, reason: 'the countdown is cancelled');
+    expect(recovery.activeNotice(sessionId), isNull);
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-1')?.state,
+      SessionWorkState.cancelled,
+      reason: 'the waiting request is cancelled once',
+    );
+    expect(adapter.calls, 2, reason: 'the waiting request never runs again');
+    expect(userContents(adapter.histories.last), ['first', 'second']);
+
+    retryTimer.fire();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(
+      adapter.calls,
+      2,
+      reason: 'a stale timer cannot start the replaced request',
+    );
+  });
+
+  test('when the countdown ends first the old request answers, then the '
+      'message runs', () async {
+    const sessionId = 's-254-countdown-first';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    final retryTimer = await parkInRetryWait(sessionId, timers);
+
+    clock.advance(const Duration(seconds: 20));
+    retryTimer.fire();
+    await waitFor(
+      () => adapter.calls == 2,
+      reason: 'the countdown resumed the old request',
+    );
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await terminalFor('req-2');
+
+    expect(adapter.histories.map(userContents).toList(), [
+      ['first'],
+      ['first'],
+      ['first', 'second'],
+    ], reason: 'the old request answers once, then the message');
+    final oldAnswer = responses.indexWhere(
+      (response) =>
+          response.isComplete &&
+          response.runId == 'req-1' &&
+          response.message.role == MessageRole.assistant,
+    );
+    final newAnswer = responses.indexWhere(
+      (response) =>
+          response.isComplete &&
+          response.runId == 'req-2' &&
+          response.message.role == MessageRole.assistant,
+    );
+    expect(oldAnswer, isNonNegative);
+    expect(newAnswer, isNonNegative);
+    expect(
+      oldAnswer,
+      lessThan(newAnswer),
+      reason: 'no old answer appears after the new turn started',
+    );
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-1')?.state,
+      SessionWorkState.completed,
+    );
+  });
+
+  test('a Stop at the same moment as the replacement stops both', () async {
+    const sessionId = 's-254-stop-race';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    final retryTimer = await parkInRetryWait(sessionId, timers);
+
+    // The Send settles and starts the replacement turn; the Stop is issued
+    // while that turn is still running, so it owns both requests.
+    final hold = Completer<void>();
+    adapter.holdNext = hold;
+    final send = orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await waitFor(
+      () => adapter.calls == 2,
+      reason: 'the replacement turn starts before the Stop',
+    );
+    final stop = orchestrator.requestStop(sessionId);
+    hold.complete();
+    adapter.holdNext = null;
+    await stop;
+    await send;
+    expect(retryTimer.isActive, isFalse, reason: 'the countdown is cancelled');
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-1')?.state,
+      SessionWorkState.cancelled,
+    );
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-2')?.state,
+      SessionWorkState.cancelled,
+      reason: 'the Stop still owns the replacement turn',
+    );
+    expect(
+      responses.where(
+        (response) =>
+            response.isComplete &&
+            response.message.role == MessageRole.assistant &&
+            response.message.content?.contains('ok') == true,
+      ),
+      isEmpty,
+      reason: 'neither request answers',
+    );
+    expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+    expect(runtime.findActiveWorkItem(sessionId), isNull);
+  });
+
+  test('a rolled-back settlement keeps the countdown and queues nothing',
+      () async {
+    const sessionId = 's-254-rollback';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    final retryTimer = await parkInRetryWait(sessionId, timers);
+
+    state.db.execute('''
+      CREATE TRIGGER fail_notice_delete
+      BEFORE DELETE ON session_runtime_notices
+      BEGIN
+        SELECT RAISE(ABORT, 'notice delete blocked');
+      END;
+    ''');
+    await expectLater(
+      orchestrator.handleEvent(think(sessionId, 'req-2', 'second')),
+      completes,
+    );
+    state.db.execute('DROP TRIGGER fail_notice_delete');
+
+    // The response stream delivers asynchronously: let the refusal that the
+    // rolled-back settlement published reach its listener before asserting.
+    await pumpEventQueue();
+
+    expect(retryTimer.isActive, isTrue, reason: 'the countdown survives');
+    expect(
+      recovery.activeNotice(sessionId)?.status,
+      RuntimeNoticeStatus.waiting,
+    );
+    expect(
+      runtime.findActiveWorkItem(sessionId)?.state,
+      SessionWorkState.waiting,
+    );
+    expect(runtime.workItems.findByRequestId(sessionId, 'req-2'), isNull);
+    expect(adapter.calls, 1, reason: 'the waiting request did not run');
+    expect(
+      responses.where(
+        (response) =>
+            (response.message.metadata?['canonical_payload']
+                as Map?)?['code'] ==
+            'replacement_refused',
+      ),
+      hasLength(1),
+      reason: 'the refusal is explicit, never a silent loss',
+    );
+
+    // The same Send now settles and starts.
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await terminalFor('req-2');
+    expect(adapter.calls, 2);
+    expect(retryTimer.isActive, isFalse);
+  });
+
+  test('a crash between the settlement commit and the drain runs the message '
+      'once', () async {
+    const sessionId = 's-254-crash-image';
+    final stateHome = '${tempDir.path}/state-254';
+    Directory(stateHome).createSync(recursive: true);
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(
+      clock,
+      timers,
+      opened: AgentStateDatabase.atPath(stateHome),
+    );
+    await createSession(sessionId);
+    await parkInRetryWait(sessionId, timers);
+
+    // A storage fault stops the drain right after the settlement commits: the
+    // exact picture of a crash between commit and drain.
+    state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+    state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+    state.db.execute('''
+      CREATE TRIGGER fail_claim
+      BEFORE UPDATE ON session_work_items
+      WHEN NEW.state = 'running' AND OLD.state = 'queued'
+        AND (SELECT COUNT(*) FROM claim_fault) > 0
+      BEGIN
+        SELECT RAISE(ABORT, 'claim blocked');
+      END;
+    ''');
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    state.db.execute('DELETE FROM claim_fault');
+
+    expect(adapter.calls, 1, reason: 'the drain could not claim');
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-1')?.state,
+      SessionWorkState.cancelled,
+      reason: 'the wait is cancelled durably with the message',
+    );
+    expect(runtime.findNotice(sessionId), isNull);
+    final carrying = runtime.workItems
+        .findAllWorkItems(sessionId)
+        .where((item) => item.requestId == 'req-2');
+    expect(carrying, hasLength(1));
+    expect(carrying.single.state, SessionWorkState.queued);
+
+    // The next daemon start drains that queued row exactly once.
+    await reopenFromDisk(stateHome, failFirstProviderCall: false);
+    final terminal = await terminalFor('req-2');
+    expect(terminal.message.metadata?['error_code'], isNull);
+    expect(adapter.calls, 1, reason: 'exactly one carrying dispatch');
+    expect(userContents(adapter.histories.last), ['first', 'second']);
+    expect(
+      runtime.workItems
+          .findAllWorkItems(sessionId)
+          .where((item) => item.requestId == 'req-2'),
+      hasLength(1),
+    );
+  });
+
+  test('a rate-limit wait keeps wake-and-resume, never replacement', () async {
+    const sessionId = 's-254-rate-limit';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    await seedWaitingRateLimitOwner(sessionId);
+    await reopen();
+    adapter.failFirstCall = false;
+
+    expect(
+      recovery.activeNotice(sessionId)?.status,
+      RuntimeNoticeStatus.waiting,
+    );
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await terminalFor('req-2');
+
+    expect(adapter.histories.map(userContents).toList(), [
+      ['first'],
+      ['first', 'second'],
+    ], reason: 'the waiting request resumes first, then the message follows');
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-1')?.state,
+      SessionWorkState.completed,
+      reason: 'the throttled request was not replaced',
+    );
+  });
 }
 
 /// A timer whose firing is driven by the test.
@@ -1608,4 +1968,15 @@ class _RecordingTimer implements Timer {
     _active = false;
     _callback();
   }
+}
+
+/// A clock the test moves instead of waiting.
+class _FakeClock {
+  _FakeClock([DateTime? start]) : now = start ?? DateTime.now().toUtc();
+
+  DateTime now;
+
+  DateTime call() => now;
+
+  void advance(Duration by) => now = now.add(by);
 }
