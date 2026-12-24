@@ -35,6 +35,8 @@ class NotificationPresentationRequest extends Equatable {
     this.androidChannelId,
     this.iosCategoryId,
     this.tag,
+    this.iosIdentifier,
+    this.iosEnvelope,
   });
 
   /// Stable id derived from the collapse key; the platform replaces the banner
@@ -80,6 +82,12 @@ class NotificationPresentationRequest extends Equatable {
   /// `session:kind` prefix. Other platforms ignore it.
   final String? tag;
 
+  /// The iOS notification identifier shared with the relay's `apns-collapse-id`.
+  final String? iosIdentifier;
+
+  /// Canonical envelope JSON stored in the native iOS copy's `userInfo`.
+  final String? iosEnvelope;
+
   @override
   List<Object?> get props => [
     id,
@@ -94,6 +102,8 @@ class NotificationPresentationRequest extends Equatable {
     androidChannelId,
     iosCategoryId,
     tag,
+    iosIdentifier,
+    iosEnvelope,
   ];
 }
 
@@ -119,6 +129,57 @@ typedef NotificationPlatformResponseCallback =
     void Function(
       NotificationPlatformResponse response,
     );
+
+/// What happened to a native ask-copy presentation request.
+enum NotificationAskCopyOutcome {
+  /// The copy was accepted by the operating system.
+  posted,
+
+  /// A matching removal/withdrawal cancelled this presentation.
+  cancelled,
+
+  /// A newer post sharing the same identifier superseded this one.
+  superseded,
+
+  /// The native call failed or timed out; caller may fall back if still owned.
+  failed,
+}
+
+/// Exact identity of one native ask copy for removal.
+class NotificationAskCopyIdentity extends Equatable {
+  const NotificationAskCopyIdentity({
+    required this.sessionId,
+    this.kind = '',
+    this.eventId = '',
+    this.requestId = '',
+    this.deviceId = '',
+    this.allowWholeSession = false,
+  });
+
+  final String sessionId;
+  final String kind;
+  final String eventId;
+  final String requestId;
+  final String deviceId;
+
+  /// True only for terminal session events (`stopped`) that carry no ask id.
+  final bool allowWholeSession;
+
+  @override
+  List<Object?> get props => [sessionId, kind, eventId, requestId, deviceId, allowWholeSession];
+}
+
+/// A platform adapter that can present and remove ask copies natively under the
+/// relay's shared notification identity.
+abstract class NativeAskCopyPresenter {
+  /// Presents one ask copy natively, or returns `null` when not applicable.
+  Future<NotificationAskCopyOutcome?> presentAskCopy(
+    NotificationPresentationRequest request,
+  );
+
+  /// Removes matching native ask copies by exact identity.
+  Future<void> removeAskCopies(NotificationAskCopyIdentity identity);
+}
 
 /// The one local notification path the desktop Client uses.
 ///

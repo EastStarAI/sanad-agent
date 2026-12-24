@@ -160,6 +160,21 @@ struct SanadPushAskIdentity: Equatable {
     let kind: String
     let eventId: String
     let requestId: String
+    let deviceId: String
+
+    init(
+        sessionId: String,
+        kind: String,
+        eventId: String,
+        requestId: String,
+        deviceId: String = ""
+    ) {
+        self.sessionId = sessionId
+        self.kind = kind
+        self.eventId = eventId
+        self.requestId = requestId
+        self.deviceId = deviceId
+    }
 }
 
 enum SanadPushIdentity {
@@ -167,18 +182,27 @@ enum SanadPushIdentity {
     static let presentationKey = "payload"
     static let instructionKey = "sanad_instruction"
     static let withdrawInstruction = "withdraw"
+    static let localAskKey = "sanad_local_ask"
 
     /// Identity of one delivered notification, or `nil` when it carries none.
     static func ask(fromUserInfo userInfo: [String: String]) -> SanadPushAskIdentity? {
         if let raw = userInfo[envelopeKey], let envelope = object(raw) {
             let payload = envelope["payload"] as? [String: Any] ?? [:]
             let block = payload["notification"] as? [String: Any] ?? [:]
-            let session = string(block, "session_id")
+            let deepLink = block["deep_link"] as? [String: Any] ?? [:]
+            let blockSession = string(block, "session_id")
+            let deepSession = blockSession.isEmpty ? string(deepLink, "session_id") : blockSession
+            let resolvedSession = deepSession.isEmpty ? string(payload, "session_id") : deepSession
+            let blockRequest = string(block, "request_id")
+            let resolvedRequest = blockRequest.isEmpty ? string(deepLink, "request_id") : blockRequest
+            let device = string(envelope, "device_id")
+            let blockDevice = device.isEmpty ? string(block, "device_id") : device
             return identity(
-                sessionId: session.isEmpty ? string(payload, "session_id") : session,
+                sessionId: resolvedSession.isEmpty ? (userInfo["session_id"] ?? "") : resolvedSession,
                 kind: string(block, "kind"),
                 eventId: string(block, "event_id"),
-                requestId: string(block, "request_id")
+                requestId: resolvedRequest,
+                deviceId: blockDevice.isEmpty ? (userInfo["device_id"] ?? "") : blockDevice
             )
         }
         if let raw = userInfo[presentationKey], let presented = object(raw) {
@@ -186,7 +210,8 @@ enum SanadPushIdentity {
                 sessionId: string(presented, "session_id"),
                 kind: string(presented, "kind"),
                 eventId: string(presented, "event_id"),
-                requestId: string(presented, "request_id")
+                requestId: string(presented, "request_id"),
+                deviceId: string(presented, "device_id")
             )
         }
         return nil
@@ -196,12 +221,60 @@ enum SanadPushIdentity {
     /// not one. Only the relay's flat identity keys are read.
     static func withdraw(fromUserInfo userInfo: [String: String]) -> SanadPushAskIdentity? {
         guard userInfo[instructionKey] == withdrawInstruction else { return nil }
-        return identity(
+        guard let parsed = identity(
             sessionId: userInfo["session_id"] ?? "",
             kind: userInfo["kind"] ?? "",
             eventId: userInfo["event_id"] ?? "",
-            requestId: userInfo["request_id"] ?? ""
-        )
+            requestId: userInfo["request_id"] ?? "",
+            deviceId: userInfo["device_id"] ?? ""
+        ) else { return nil }
+        // A withdrawal carrying neither event id nor request id cannot prove which ask it means.
+        guard !parsed.eventId.isEmpty || !parsed.requestId.isEmpty else { return nil }
+        return parsed
+    }
+
+    /// Converts a plugin fallback ask's presentation payload into a canonical
+    /// `sanad_envelope` JSON string so cold-start taps travel the single replay
+    /// queue. Non-ask kinds and malformed payloads return `nil`.
+    static func envelopeFromPresentationPayload(_ userInfo: [String: String]) -> String? {
+        guard let raw = userInfo[presentationKey], let presented = object(raw) else {
+            return nil
+        }
+        let kind = trimmed(string(presented, "kind"))
+        let sessionId = trimmed(string(presented, "session_id"))
+        guard (kind == "permission_request" || kind == "user_question"), !sessionId.isEmpty else {
+            return nil
+        }
+        let eventId = trimmed(string(presented, "event_id"))
+        let requestId = trimmed(string(presented, "request_id"))
+        let deviceId = trimmed(string(presented, "device_id"))
+        let hardwareId = trimmed(string(presented, "hardware_id"))
+        var deepLink: [String: Any] = ["session_id": sessionId]
+        if !requestId.isEmpty { deepLink["request_id"] = requestId }
+        var notification: [String: Any] = [
+            "event_id": eventId,
+            "kind": kind,
+            "urgency": string(presented, "urgency").isEmpty ? "high" : string(presented, "urgency"),
+            "title": string(presented, "title"),
+            "body": string(presented, "body"),
+            "deep_link": deepLink,
+        ]
+        if !requestId.isEmpty { notification["request_id"] = requestId }
+        let expiresAt = trimmed(string(presented, "expires_at"))
+        if !expiresAt.isEmpty { notification["expires_at"] = expiresAt }
+        if let actions = presented["actions"] { notification["actions"] = actions }
+        if let hints = presented["platform_hints"] { notification["platform_hints"] = hints }
+        var envelope: [String: Any] = [
+            "event": "notification.dispatch",
+            "event_id": eventId,
+            "payload": ["notification": notification],
+        ]
+        if !deviceId.isEmpty { envelope["device_id"] = deviceId }
+        if !hardwareId.isEmpty { envelope["hardware_id"] = hardwareId }
+        guard let data = try? JSONSerialization.data(withJSONObject: envelope),
+              let json = String(data: data, encoding: .utf8)
+        else { return nil }
+        return json
     }
 
     /// Whether a withdrawal names exactly the ask a delivered notification shows.
@@ -217,20 +290,49 @@ enum SanadPushIdentity {
         guard withdraw.sessionId == delivered.sessionId,
               withdraw.kind == delivered.kind
         else { return false }
+        if !withdraw.deviceId.isEmpty && !delivered.deviceId.isEmpty && withdraw.deviceId != delivered.deviceId {
+            return false
+        }
         if !withdraw.eventId.isEmpty && !delivered.eventId.isEmpty {
             return withdraw.eventId == delivered.eventId
         }
         if !withdraw.requestId.isEmpty && !delivered.requestId.isEmpty {
             return withdraw.requestId == delivered.requestId
         }
-        return withdraw.eventId.isEmpty && delivered.eventId.isEmpty
+        return withdraw.eventId.isEmpty
+            && withdraw.requestId.isEmpty
+            && delivered.eventId.isEmpty
+            && delivered.requestId.isEmpty
+    }
+
+    /// Shared selector check for lane removals, reconciliation, and queued posts.
+    static func matchesRemoval(
+        ask: SanadPushAskIdentity,
+        sessionId: String,
+        kinds: Set<String>?,
+        eventId: String?,
+        requestId: String?,
+        deviceId: String?,
+        allowWholeSession: Bool
+    ) -> Bool {
+        let session = trimmed(sessionId)
+        guard !session.isEmpty, ask.sessionId == session else { return false }
+        if let kinds, !kinds.isEmpty, !kinds.contains(ask.kind) { return false }
+        let device = trimmed(deviceId ?? "")
+        if !device.isEmpty && !ask.deviceId.isEmpty && device != ask.deviceId { return false }
+        let event = trimmed(eventId ?? "")
+        if !event.isEmpty { return !ask.eventId.isEmpty && ask.eventId == event }
+        let request = trimmed(requestId ?? "")
+        if !request.isEmpty { return !ask.requestId.isEmpty && ask.requestId == request }
+        return allowWholeSession
     }
 
     private static func identity(
         sessionId: String,
         kind: String,
         eventId: String,
-        requestId: String
+        requestId: String,
+        deviceId: String
     ) -> SanadPushAskIdentity? {
         let session = trimmed(sessionId)
         let kind = trimmed(kind)
@@ -239,7 +341,8 @@ enum SanadPushIdentity {
             sessionId: session,
             kind: kind,
             eventId: trimmed(eventId),
-            requestId: trimmed(requestId)
+            requestId: trimmed(requestId),
+            deviceId: trimmed(deviceId)
         )
     }
 
@@ -302,6 +405,328 @@ enum SanadPushWithdrawal {
             notifications.remove(handles: handles)
             notifications.delivered { _ in once.call(true) }
         }
+    }
+}
+
+/// One ask copy the Client presents itself, named by the platform identity it
+/// shares with the relay's copy and by the ask it shows.
+struct SanadAskCopyIdentity: Equatable {
+    let identifier: String
+    let ask: SanadPushAskIdentity
+}
+
+/// What happened to one ask-copy operation.
+enum SanadAskCopyOutcome: String {
+    case posted
+    case cancelled
+    case superseded
+    case removed
+    case absent
+    case failed
+}
+
+/// The delivered store the ask-copy lane reads and writes.
+protocol SanadAskCopyStore {
+    associatedtype Content
+    func delivered(_ body: @escaping ([(handle: String, userInfo: [String: String])]) -> Void)
+    func add(identifier: String, content: Content, completion: @escaping (Bool) -> Void)
+    func remove(handles: [String])
+}
+
+/// Serial FIFO lane owning iOS ask-copy posts, exact-identity removals, and
+/// silent withdrawals. Every store wait is bounded and answered once; a late
+/// add callback after timeout reconciles against removals that ran meanwhile.
+final class SanadAskCopyLane<Store: SanadAskCopyStore> {
+    init(
+        store: Store,
+        timeout: TimeInterval = 2.0,
+        maxRecentRemovals: Int = 64,
+        scheduleTimeout: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    ) {
+        self.store = store
+        self.timeout = timeout
+        self.maxRecentRemovals = maxRecentRemovals
+        self.scheduleTimeout = scheduleTimeout
+    }
+
+    private let store: Store
+    private let timeout: TimeInterval
+    private let maxRecentRemovals: Int
+    private let scheduleTimeout: (TimeInterval, @escaping () -> Void) -> Void
+
+    private struct RemovalRecord {
+        let seq: UInt64
+        let sessionId: String
+        let kinds: Set<String>?
+        let eventId: String?
+        let requestId: String?
+        let deviceId: String?
+        let allowWholeSession: Bool
+    }
+
+    private enum Operation {
+        case post(identity: SanadAskCopyIdentity, content: Store.Content, answer: (SanadAskCopyOutcome) -> Void)
+        case remove(
+            sessionId: String,
+            kinds: Set<String>?,
+            eventId: String?,
+            requestId: String?,
+            deviceId: String?,
+            allowWholeSession: Bool,
+            answer: (SanadAskCopyOutcome) -> Void
+        )
+        case withdraw(identity: SanadPushAskIdentity, answer: (Bool) -> Void)
+    }
+
+    private var queue: [Operation] = []
+    private var recentRemovals: [RemovalRecord] = []
+    private var runningOpId: UInt64?
+    private var nextSeq: UInt64 = 0
+
+    func post(
+        _ identity: SanadAskCopyIdentity,
+        content: Store.Content,
+        answer: @escaping (SanadAskCopyOutcome) -> Void
+    ) {
+        queue.append(.post(identity: identity, content: content, answer: answer))
+        runNext()
+    }
+
+    func remove(
+        sessionId: String,
+        kinds: Set<String>? = nil,
+        eventId: String? = nil,
+        requestId: String? = nil,
+        deviceId: String? = nil,
+        allowWholeSession: Bool = false,
+        answer: @escaping (SanadAskCopyOutcome) -> Void = { _ in }
+    ) {
+        queue.append(
+            .remove(
+                sessionId: sessionId,
+                kinds: kinds,
+                eventId: eventId,
+                requestId: requestId,
+                deviceId: deviceId,
+                allowWholeSession: allowWholeSession,
+                answer: answer
+            )
+        )
+        runNext()
+    }
+
+    func withdraw(
+        _ identity: SanadPushAskIdentity,
+        answer: @escaping (Bool) -> Void
+    ) {
+        queue.append(.withdraw(identity: identity, answer: answer))
+        runNext()
+    }
+
+    private func runNext() {
+        guard runningOpId == nil, !queue.isEmpty else { return }
+        nextSeq += 1
+        let opId = nextSeq
+        runningOpId = opId
+        switch queue.removeFirst() {
+        case let .post(identity, content, answer):
+            runPost(opId: opId, identity: identity, content: content, answer: answer)
+        case let .remove(sessionId, kinds, eventId, requestId, deviceId, allowWholeSession, answer):
+            recordRemoval(
+                seq: opId,
+                sessionId: sessionId,
+                kinds: kinds,
+                eventId: eventId,
+                requestId: requestId,
+                deviceId: deviceId,
+                allowWholeSession: allowWholeSession
+            )
+            runMatchingRemoval(opId: opId, matcher: { ask in
+                SanadPushIdentity.matchesRemoval(
+                    ask: ask,
+                    sessionId: sessionId,
+                    kinds: kinds,
+                    eventId: eventId,
+                    requestId: requestId,
+                    deviceId: deviceId,
+                    allowWholeSession: allowWholeSession
+                )
+            }) { removed in
+                answer(removed ? .removed : .absent)
+            }
+        case let .withdraw(identity, answer):
+            recordRemoval(
+                seq: opId,
+                sessionId: identity.sessionId,
+                kinds: [identity.kind],
+                eventId: identity.eventId,
+                requestId: identity.requestId,
+                deviceId: identity.deviceId,
+                allowWholeSession: false
+            )
+            runMatchingRemoval(opId: opId, matcher: { ask in
+                SanadPushIdentity.matches(withdraw: identity, delivered: ask)
+            }, answer: answer)
+        }
+    }
+
+    private func finish(opId: UInt64) {
+        guard runningOpId == opId else { return }
+        runningOpId = nil
+        runNext()
+    }
+
+    private func recordRemoval(
+        seq: UInt64,
+        sessionId: String,
+        kinds: Set<String>?,
+        eventId: String?,
+        requestId: String?,
+        deviceId: String?,
+        allowWholeSession: Bool
+    ) {
+        recentRemovals.append(
+            RemovalRecord(
+                seq: seq,
+                sessionId: sessionId,
+                kinds: kinds,
+                eventId: eventId,
+                requestId: requestId,
+                deviceId: deviceId,
+                allowWholeSession: allowWholeSession
+            )
+        )
+        if recentRemovals.count > maxRecentRemovals {
+            recentRemovals.removeFirst(recentRemovals.count - maxRecentRemovals)
+        }
+    }
+
+    private func runPost(
+        opId: UInt64,
+        identity: SanadAskCopyIdentity,
+        content: Store.Content,
+        answer: @escaping (SanadAskCopyOutcome) -> Void
+    ) {
+        let once = CompletionOnce(answer)
+        let ahead = outcomeAhead(for: identity)
+        if ahead == .cancelled {
+            once.call(.cancelled)
+            finish(opId: opId)
+            return
+        }
+        scheduleTimeout(timeout) { [weak self] in
+            guard once.isPending else { return }
+            once.call(.failed)
+            self?.finish(opId: opId)
+        }
+        store.add(identifier: identity.identifier, content: content) { [weak self] added in
+            guard let self else { return }
+            if !once.isPending {
+                // Late add after timeout: undo only if a matching removal ran since and it is still our copy.
+                if added {
+                    self.reconcileLateAdd(postSeq: opId, identity: identity)
+                }
+                return
+            }
+            guard added else {
+                once.call(.failed)
+                self.finish(opId: opId)
+                return
+            }
+            // Leave actual tray removal to the queued remove/withdraw so it verifies exact identity once.
+            once.call(self.outcomeAhead(for: identity))
+            self.finish(opId: opId)
+        }
+    }
+
+    private func reconcileLateAdd(postSeq: UInt64, identity: SanadAskCopyIdentity) {
+        let shouldUndo = recentRemovals.contains { record in
+            record.seq > postSeq && SanadPushIdentity.matchesRemoval(
+                ask: identity.ask,
+                sessionId: record.sessionId,
+                kinds: record.kinds,
+                eventId: record.eventId,
+                requestId: record.requestId,
+                deviceId: record.deviceId,
+                allowWholeSession: record.allowWholeSession
+            )
+        }
+        guard shouldUndo else { return }
+        store.delivered { [weak self] entries in
+            guard let self else { return }
+            let handles = entries.compactMap { entry -> String? in
+                guard let ask = SanadPushIdentity.ask(fromUserInfo: entry.userInfo) else { return nil }
+                return SanadPushIdentity.matches(withdraw: identity.ask, delivered: ask)
+                    ? entry.handle
+                    : nil
+            }
+            if !handles.isEmpty {
+                self.store.remove(handles: handles)
+            }
+        }
+    }
+
+    private func runMatchingRemoval(
+        opId: UInt64,
+        matcher: @escaping (SanadPushAskIdentity) -> Bool,
+        answer: @escaping (Bool) -> Void
+    ) {
+        let once = CompletionOnce(answer)
+        scheduleTimeout(timeout) { [weak self] in
+            guard once.isPending else { return }
+            once.call(false)
+            self?.finish(opId: opId)
+        }
+        store.delivered { [weak self] entries in
+            guard let self, once.isPending else { return }
+            let handles = entries.compactMap { entry -> String? in
+                guard let ask = SanadPushIdentity.ask(fromUserInfo: entry.userInfo) else {
+                    return nil
+                }
+                return matcher(ask) ? entry.handle : nil
+            }
+            guard !handles.isEmpty else {
+                once.call(false)
+                self.finish(opId: opId)
+                return
+            }
+            self.store.remove(handles: handles)
+            self.store.delivered { [weak self] _ in
+                guard let self, once.isPending else { return }
+                once.call(true)
+                self.finish(opId: opId)
+            }
+        }
+    }
+
+    /// Walks queued operations in order: the first matching remove cancels,
+    /// the first post sharing [identity.identifier] supersedes without deleting.
+    private func outcomeAhead(for identity: SanadAskCopyIdentity) -> SanadAskCopyOutcome {
+        for operation in queue {
+            switch operation {
+            case let .post(next, _, _):
+                if next.identifier == identity.identifier { return .superseded }
+            case let .remove(sessionId, kinds, eventId, requestId, deviceId, allowWholeSession, _):
+                if SanadPushIdentity.matchesRemoval(
+                    ask: identity.ask,
+                    sessionId: sessionId,
+                    kinds: kinds,
+                    eventId: eventId,
+                    requestId: requestId,
+                    deviceId: deviceId,
+                    allowWholeSession: allowWholeSession
+                ) {
+                    return .cancelled
+                }
+            case let .withdraw(withdraw, _):
+                if SanadPushIdentity.matches(withdraw: withdraw, delivered: identity.ask) {
+                    return .cancelled
+                }
+            }
+        }
+        return .posted
     }
 }
 

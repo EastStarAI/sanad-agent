@@ -48,7 +48,7 @@ class _Recorder {
   final List<({DeviceSuspendedRequest request, NotificationActionIntent intent})> responses = [];
 
   late final NotificationActionRouter router = NotificationActionRouter(
-    readPendingAsk: (sessionId) => pending,
+    readPendingAsk: (sessionId, {deviceId}) => pending,
     openSession: (payload) async => opened.add(payload),
     respondToAsk: (request, intent, payload) async => responses.add((request: request, intent: intent)),
     clock: () => _now,

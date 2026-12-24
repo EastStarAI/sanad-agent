@@ -6,8 +6,10 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_copy.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_payload.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_permission_status.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_platform_adapter.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_preferences.dart';
@@ -371,7 +373,7 @@ void main() {
       try {
         final adapter = FlutterLocalNotificationsAdapter();
         final router = NotificationActionRouter(
-          readPendingAsk: (_) => null,
+          readPendingAsk: (_, {deviceId}) => null,
           openSession: (payload) async => openedSessions.add(payload.sessionId),
           respondToAsk: (_, __, ___) async {},
           clock: () => now,
@@ -507,6 +509,125 @@ void main() {
         isNull,
         reason: 'a launch without a response is not an interaction',
       );
+    });
+  });
+
+  group('iOS native ask copy presenter and identity models', () {
+    test('DeliveredPushAsk.matches compares device, session, kind, event id, then request id', () {
+      const delivered = DeliveredPushAsk(
+        handle: 's1:permission_request',
+        sessionId: 's1',
+        kind: 'permission_request',
+        eventId: 'evt-1',
+        requestId: 'r1',
+        deviceId: 'dev-a',
+      );
+
+      expect(delivered.matches(sessionId: 's1', kind: 'permission_request', eventId: 'evt-1', deviceId: 'dev-a'), isTrue);
+      expect(delivered.matches(sessionId: 's1', kind: 'permission_request', eventId: 'evt-2', requestId: 'r1', deviceId: 'dev-a'), isFalse);
+      expect(delivered.matches(sessionId: 's1', kind: 'permission_request', eventId: 'evt-1', deviceId: 'dev-b'), isFalse);
+      expect(delivered.matches(sessionId: 's1', kind: 'permission_request'), isFalse);
+      expect(
+        const DeliveredPushAsk(handle: 'h', sessionId: 's1', kind: 'permission_request', requestId: 'r1')
+            .matches(sessionId: 's1', kind: 'permission_request', requestId: 'r1'),
+        isTrue,
+      );
+    });
+
+    test('NotificationPayload.relayCollapseKey falls back to session:kind and rejects control chars', () {
+      final fallback = NotificationPayload.fromEvent(<String, dynamic>{
+        'event': 'notification.dispatch',
+        'event_id': 'e1',
+        'payload': <String, dynamic>{
+          'kind': 'permission_request',
+          'deep_link': <String, dynamic>{'session_id': 's1', 'request_id': 'r1'},
+        },
+      });
+      expect(fallback?.relayCollapseKey, 's1:permission_request');
+
+      final control = NotificationPayload.fromEvent(<String, dynamic>{
+        'event': 'notification.dispatch',
+        'event_id': 'e1',
+        'payload': <String, dynamic>{
+          'kind': 'permission_request',
+          'collapse_key': 's1\u0000permission_request',
+          'deep_link': <String, dynamic>{'session_id': 's1', 'request_id': 'r1'},
+        },
+      });
+      expect(control?.relayCollapseKey, isNull);
+    });
+
+    test('presentAskCopy and removeAskCopies route through the iOS mobilePush channel', () async {
+      const pushChannel = MethodChannel('com.eaststarai.sanad/mobilePush');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      var nextReply = 'posted';
+      messenger.setMockMethodCallHandler(pushChannel, (call) async {
+        calls.add(call);
+        if (call.method == 'postAskCopy') return nextReply;
+        return null;
+      });
+      try {
+        final adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.iOS);
+        const req = NotificationPresentationRequest(
+          id: 42,
+          title: 'Approve',
+          body: 'Run ls',
+          urgency: NotificationUrgency.high,
+          payload: '{}',
+          iosCategoryId: 'SANAD_PERMISSION_REQUEST',
+          threadId: 's1',
+          iosIdentifier: 's1:permission_request',
+          iosEnvelope: '{"event":"notification.dispatch"}',
+        );
+
+        expect(await adapter.presentAskCopy(req), NotificationAskCopyOutcome.posted);
+        nextReply = 'cancelled';
+        expect(await adapter.presentAskCopy(req), NotificationAskCopyOutcome.cancelled);
+        nextReply = 'superseded';
+        expect(await adapter.presentAskCopy(req), NotificationAskCopyOutcome.superseded);
+        nextReply = 'unexpected';
+        expect(await adapter.presentAskCopy(req), NotificationAskCopyOutcome.failed);
+
+        await adapter.removeAskCopies(
+          const NotificationAskCopyIdentity(
+            sessionId: 's1',
+            kind: 'permission_request',
+            eventId: 'evt-1',
+            requestId: 'r1',
+            deviceId: 'dev-a',
+          ),
+        );
+
+        final postArgs = Map<String, Object?>.from(calls.first.arguments as Map);
+        expect(postArgs['identifier'], 's1:permission_request');
+        expect(postArgs['envelope'], '{"event":"notification.dispatch"}');
+        expect(postArgs['sound'], isTrue);
+
+        final removeArgs = Map<String, Object?>.from(calls.last.arguments as Map);
+        expect(removeArgs['session_id'], 's1');
+        expect(removeArgs['kind'], 'permission_request');
+        expect(removeArgs['event_id'], 'evt-1');
+        expect(removeArgs['request_id'], 'r1');
+        expect(removeArgs['device_id'], 'dev-a');
+        expect(removeArgs['allow_whole_session'], isFalse);
+
+        await adapter.removeAskCopies(
+          const NotificationAskCopyIdentity(
+            sessionId: 's1',
+            deviceId: 'dev-a',
+            allowWholeSession: true,
+          ),
+        );
+        final wholeArgs = Map<String, Object?>.from(calls.last.arguments as Map);
+        expect(wholeArgs['session_id'], 's1');
+        expect(wholeArgs['device_id'], 'dev-a');
+        expect(wholeArgs['event_id'], '');
+        expect(wholeArgs['request_id'], '');
+        expect(wholeArgs['allow_whole_session'], isTrue);
+      } finally {
+        messenger.setMockMethodCallHandler(pushChannel, null);
+      }
     });
   });
 }
