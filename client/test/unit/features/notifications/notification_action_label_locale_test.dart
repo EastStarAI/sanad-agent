@@ -46,8 +46,7 @@ class _RecordingAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {}
 
@@ -64,8 +63,7 @@ class _RecordingAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async => shown.add(request);
 
   @override
-  Future<bool> cancel(int notificationId) async => true;
-
+  Future<bool> cancel(int notificationId, {String? tag}) async => true;
 
   @override
   Future<bool> openSystemSettings() async => false;
@@ -75,24 +73,24 @@ class _RecordingAdapter implements NotificationPlatformAdapter {
 }
 
 NotificationActionRouter _idleRouter() => NotificationActionRouter(
-      readPendingAsk: (String sessionId) => null,
-      openSession: (payload) async {},
-      respondToAsk: (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
-    );
+  readPendingAsk: (String sessionId, {String? deviceId}) => null,
+  openSession: (payload) async {},
+  respondToAsk: (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
+);
 
 Map<String, dynamic> _completed({required String eventId}) => <String, dynamic>{
-      'type': 'device_event',
-      'event': 'notification.dispatch',
-      'event_id': eventId,
-      'session_id': 's1',
-      'payload': <String, dynamic>{
-        'kind': NotificationKind.completed.wire,
-        'urgency': 'normal',
-        'title': 'Run finished',
-        'body': 'The run finished.',
-        'deep_link': <String, dynamic>{'session_id': 's1'},
-      },
-    };
+  'type': 'device_event',
+  'event': 'notification.dispatch',
+  'event_id': eventId,
+  'session_id': 's1',
+  'payload': <String, dynamic>{
+    'kind': NotificationKind.completed.wire,
+    'urgency': 'normal',
+    'title': 'Run finished',
+    'body': 'The run finished.',
+    'deep_link': <String, dynamic>{'session_id': 's1'},
+  },
+};
 
 void main() {
   test('the open action label follows the language in use, without a restart', () async {

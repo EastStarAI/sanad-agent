@@ -155,7 +155,10 @@ void main() {
         expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
         final json =
             jsonDecode('${result.stdout}'.trim()) as Map<String, dynamic>;
-        expect(json['outcome'], 'accepted');
+        // The daemon answers after the compaction settles, so the CLI reports
+        // the completed outcome rather than an early `accepted`
+        // (docs/technical/sanad_cli_architecture.md, `session compact`).
+        expect(json['outcome'], 'completed');
         expect(json['compaction_id'], isNotEmpty);
         expect(
           stopwatch.elapsed,

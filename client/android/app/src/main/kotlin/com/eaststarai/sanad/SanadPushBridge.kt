@@ -1,7 +1,9 @@
 package com.eaststarai.sanad
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -141,7 +143,113 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any>(
 
     companion object {
         const val tapIdKey = "tap_id"
+
+        /** Marks the silent provider message that removes a delivered notification. */
+        const val instructionKey = "sanad_instruction"
+        const val withdrawInstruction = "withdraw"
+
         private const val defaultMaxPendingTaps = 16
+
+        /** Separates the ask identity from the `session:kind` replacement prefix. */
+        private const val askSeparator = '@'
+
+        fun isWithdraw(data: Map<String, String>): Boolean =
+            data[instructionKey] == withdrawInstruction
+
+        /** One ask's tray identity: the replacement prefix plus its request id. */
+        data class AskIdentity(
+            val sessionId: String,
+            val kind: String,
+            val requestId: String,
+        )
+
+        /**
+         * The tray tag one ask's notification is posted with.
+         *
+         * `session:kind` stays the prefix so every step of one ask replaces the
+         * previous one, and the request id names the exact ask so a late
+         * withdrawal cannot match a newer ask of the same session and kind.
+         * Both the relay (system notification) and the Client (local
+         * presentation) post with this tag, so the native bridge can list and
+         * remove either one.
+         */
+        fun notificationTag(sessionId: String?, kind: String?, requestId: String? = null): String? {
+            val session = sessionId?.trim().orEmpty()
+            val kindValue = kind?.trim().orEmpty()
+            if (session.isEmpty() || kindValue.isEmpty()) return null
+            val base = "$session:$kindValue"
+            val ask = requestId?.trim().orEmpty()
+            return if (ask.isEmpty()) base else "$base$askSeparator$ask"
+        }
+
+        /**
+         * The tag a withdrawal may cancel, or `null` when it names no ask.
+         *
+         * Without a request id the withdrawal cannot prove which ask it means,
+         * so it cancels nothing instead of the whole `session:kind` prefix.
+         */
+        fun withdrawTag(data: Map<String, String>): String? {
+            if (data["request_id"]?.trim().isNullOrEmpty()) return null
+            return notificationTag(data["session_id"], data["kind"], data["request_id"])
+        }
+
+        private const val handleSeparator = "\u0000"
+
+        /** Opaque platform handle for one delivered tray entry. */
+        fun deliveredHandle(tag: String, id: Int): String = "$tag$handleSeparator$id"
+
+        fun parseDeliveredHandle(handle: String): Pair<String, Int>? {
+            val index = handle.lastIndexOf(handleSeparator)
+            if (index <= 0 || index == handle.length - 1) return null
+            val id = handle.substring(index + 1).toIntOrNull() ?: return null
+            return handle.substring(0, index) to id
+        }
+
+        /**
+         * Delivered tray entries that carry a Sanad ask identity.
+         *
+         * Both a relay dispatch (posted by the system with `android.notification.tag`)
+         * and a locally presented ask (posted by the Client plugin with the same tag
+         * and a numeric id) are listed; the handle keeps the exact tag and id so
+         * removal cancels the entry it read.
+         */
+        fun deliveredAsks(context: Context): List<Map<String, String>> {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return emptyList()
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return emptyList()
+            return manager.activeNotifications.mapNotNull { entry ->
+                val tag = entry.tag ?: return@mapNotNull null
+                val identity = splitNotificationTag(tag) ?: return@mapNotNull null
+                mapOf(
+                    "handle" to deliveredHandle(tag, entry.id),
+                    "session_id" to identity.sessionId,
+                    "kind" to identity.kind,
+                    "request_id" to identity.requestId,
+                )
+            }
+        }
+
+        fun removeDeliveredAsks(context: Context, handles: List<String>) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            for (handle in handles) {
+                val target = parseDeliveredHandle(handle) ?: continue
+                manager.cancel(target.first, target.second)
+            }
+        }
+
+        /** Splits the `session:kind@request_id` tag an ask was posted with. */
+        fun splitNotificationTag(tag: String): AskIdentity? {
+            val askIndex = tag.lastIndexOf(askSeparator)
+            val prefix = if (askIndex >= 0) tag.substring(0, askIndex) else tag
+            val requestId = if (askIndex >= 0) tag.substring(askIndex + 1).trim() else ""
+            val index = prefix.lastIndexOf(':')
+            if (index <= 0 || index == prefix.length - 1) return null
+            val session = prefix.substring(0, index).trim()
+            val kind = prefix.substring(index + 1).trim()
+            if (session.isEmpty() || kind.isEmpty()) return null
+            return AskIdentity(session, kind, requestId)
+        }
 
         val pluginNotificationActions = setOf(
             "SELECT_NOTIFICATION",
@@ -264,6 +372,30 @@ class SanadPushBridge private constructor(private val appContext: Context) {
             bridge.emitMessage(bridge.locked { core.recordToken(token, provider) })
         }
 
+        /**
+         * Cancels the delivered notification one silent withdrawal names.
+         *
+         * Runs without an engine: a data message can start the process in the
+         * background. The target tag carries the ask's request id, so a late
+         * withdrawal of an older ask never matches the newer ask displayed for
+         * the same session and kind. Every active entry with that exact tag is
+         * cancelled, which covers both a system-posted dispatch (id 0) and a
+         * locally presented ask (numeric id); a withdrawal that arrives first
+         * or twice simply finds nothing.
+         */
+        fun handleWithdraw(context: Context, data: Map<String, String>) {
+            val target = SanadPushBridgeCore.withdrawTag(data) ?: return
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                manager.cancel(target, 0)
+                return
+            }
+            for (entry in manager.activeNotifications) {
+                if (entry.tag == target) manager.cancel(entry.tag, entry.id)
+            }
+        }
+
         /** Publishes a notification that arrived while the process was alive. */
         fun onDisplay(data: Map<String, String>) {
             val bridge = instance ?: return
@@ -368,6 +500,16 @@ class SanadPushBridge private constructor(private val appContext: Context) {
             "setVisibleSession" -> {
                 // Android decides foreground presentation in Dart; the mirror is
                 // accepted so both platforms answer the same channel contract.
+                result.success(null)
+            }
+
+            "deliveredAsks" -> result.success(
+                SanadPushBridgeCore.deliveredAsks(appContext)
+            )
+
+            "removeDeliveredAsks" -> {
+                val handles = call.argument<List<String>>("handles") ?: emptyList()
+                SanadPushBridgeCore.removeDeliveredAsks(appContext, handles)
                 result.success(null)
             }
 

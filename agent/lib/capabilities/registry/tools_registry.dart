@@ -380,7 +380,9 @@ class ToolsRegistry {
   /// [resolveExecution], so a deferred tool name the model emitted on its own
   /// crosses the call bridge instead of failing lookup.
   ToolResolution? resolveCall(ToolCall toolCall) =>
-      resolveExecution(toolCall.name, toolCall.arguments);
+      toolCall.argumentParseError != null
+      ? null
+      : resolveExecution(toolCall.name, toolCall.arguments);
 
   /// The spec a registered [tool] carries, resolved the same way registration
   /// resolves it, so a caller can classify a tool before it is registered.

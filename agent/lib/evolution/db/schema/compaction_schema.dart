@@ -14,6 +14,10 @@ class CompactionSchema {
 
   static const String table = 'session_compaction_operations';
 
+  /// Value of `fork_copy_verified` for a fork copy that is known sound: it was
+  /// created correctly or the startup repair proved it.
+  static const int forkCopyVerified = 1;
+
   /// The status column's CHECK constraint, whatever its legacy spacing.
   static final RegExp _statusCheck = RegExp(
     r'status\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*status\s+IN\s*\(([^)]*)\)',
@@ -138,6 +142,13 @@ class CompactionSchema {
       db,
       'ALTER TABLE session_compaction_operations ADD COLUMN superseded_by_turn_id TEXT',
     );
+    // Task 813: a compaction copied into a forked conversation was created
+    // correctly or proved sound. The startup repair skips a marked copy, so it
+    // is never re-checked and never cancelled when the original is gone.
+    safeAddColumn(
+      db,
+      'ALTER TABLE session_compaction_operations ADD COLUMN fork_copy_verified INTEGER NOT NULL DEFAULT 0 CHECK (fork_copy_verified IN (0, 1))',
+    );
 
     _widenStatusCheck(db);
     _createIndexes(db);
@@ -151,35 +162,25 @@ class CompactionSchema {
   /// constraint widened, copy the rows by name, drop the old table, rename the
   /// replacement, then restore every dependent index and trigger from its
   /// stored SQL. Foreign-key enforcement is switched off outside the
-  /// transaction (SQLite ignores the pragma inside one) and restored after,
-  /// and `PRAGMA foreign_key_check` must pass before the commit. The decision
-  /// is made again under the writer lock, so two starters cannot both copy.
+  /// transaction (SQLite ignores the pragma inside one) and restored after.
+  /// Before the commit, `PRAGMA foreign_key_check(session_compaction_operations)`
+  /// must report no violation that the rebuild added: a row orphaned before it
+  /// is an old defect that is copied unchanged, never a reason to refuse the
+  /// start. The decision is made again under the writer lock, so two starters
+  /// cannot both copy.
   /// A failure (including lock contention, which the open-time busy policy
   /// retries) rolls back and leaves the previous table intact.
   static void _widenStatusCheck(Database db) {
     if (!tableExists(db, table)) return;
     if (_statusAcceptsCancelled(db)) return;
-    final foreignKeys =
-        db.select('PRAGMA foreign_keys').single['foreign_keys'] == 1;
-    if (foreignKeys) db.execute('PRAGMA foreign_keys = OFF');
-    try {
-      db.execute('BEGIN IMMEDIATE');
-      try {
-        // Another starter may have widened the CHECK while this one waited
-        // for the writer lock; its whole table is already the new shape.
-        if (_statusAcceptsCancelled(db)) {
-          db.execute('ROLLBACK');
-          return;
-        }
-        _rebuildWithWidenedStatus(db);
-        db.execute('COMMIT');
-      } catch (_) {
-        SqliteTransaction.rollbackQuietly(db);
-        rethrow;
+    runTableRebuild(db, () {
+      // Another starter may have widened the CHECK while this one waited
+      // for the writer lock; its whole table is already the new shape.
+      if (_statusAcceptsCancelled(db)) {
+        SqliteTransaction.abort(null);
       }
-    } finally {
-      if (foreignKeys) db.execute('PRAGMA foreign_keys = ON');
-    }
+      _rebuildWithWidenedStatus(db);
+    });
   }
 
   /// Whether the stored table DDL already accepts the `cancelled` terminal.
@@ -202,6 +203,9 @@ class CompactionSchema {
   static const String _rebuildTable = '${table}_rebuild';
 
   static void _rebuildWithWidenedStatus(Database db) {
+    // Only a violation this rebuild adds may fail the start; a row that was
+    // already orphaned is an old defect it must copy unchanged.
+    final violationsBefore = _foreignKeyViolationCounts(db);
     final stored =
         db
                 .select(
@@ -270,9 +274,33 @@ class CompactionSchema {
     // The canonical indexes belong to the widened shape too, so a conflicting
     // row still rolls the whole rebuild back instead of leaving it committed.
     _createIndexes(db);
-    if (db.select('PRAGMA foreign_key_check').isNotEmpty) {
-      throw StateError('$table rebuild violates a foreign key');
+    final violationsAfter = _foreignKeyViolationCounts(db);
+    final added = {
+      for (final entry in violationsAfter.entries)
+        if (entry.value > (violationsBefore[entry.key] ?? 0))
+          '${entry.key}:+${entry.value - (violationsBefore[entry.key] ?? 0)}',
+    };
+    if (added.isNotEmpty) {
+      throw StateError('$table rebuild added foreign key violations: $added');
     }
+  }
+
+  /// Counts the rebuilt table's own foreign-key violations per `(parent, fkid)`.
+  ///
+  /// Counting avoids rowids, which the copy reassigns when a `TEXT PRIMARY KEY`
+  /// row holds NULL, while still failing if the rebuild adds a violation even
+  /// when an earlier row already broke the same constraint.
+  ///
+  /// `PRAGMA foreign_key_check(table)` checks only that table's outgoing
+  /// references, never a child table pointing at it; no table in the schema
+  /// references [table] today, so a future one must extend this check.
+  static Map<String, int> _foreignKeyViolationCounts(Database db) {
+    final counts = <String, int>{};
+    for (final row in db.select('PRAGMA foreign_key_check($table)')) {
+      final key = '${row['parent']}|${row['fkid']}';
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    return counts;
   }
 
   static void _createIndexes(Database db) {

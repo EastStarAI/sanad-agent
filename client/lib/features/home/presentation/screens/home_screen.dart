@@ -46,13 +46,13 @@ import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_di
 import 'package:sanad_client/features/home/presentation/widgets/provider_setup_gate.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_tab_registry_composition.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
-import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
@@ -273,7 +273,9 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
 
   void _syncOpenFileTabs() {
     _fileViewerStore.syncOpenPaths(
-      _rightPanelController.tabs.where((tab) => tab.kind == RightPanelTabKind.file).map((tab) => tab.id),
+      _rightPanelController.tabs
+          .where((tab) => tab.kind == RightPanelTabKind.files && tab.filePath != null)
+          .map((tab) => tab.filePath!),
     );
   }
 
@@ -281,7 +283,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   /// this State's method keeps its identity across builds, so the inherited
   /// intent never notifies for an unchanged controller.
   void _openFileInRightPanel(String path) {
-    _rightPanelController.open(RightPanelTab.file(path));
+    _rightPanelController.openFile(path);
   }
 
   /// Stops one background task through the same request the tool row's x
@@ -297,12 +299,11 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     final providedController = context.read<RightPanelController?>();
     _ownsRightPanelController = providedController == null;
     _rightPanelController = (providedController ?? RightPanelController())..addListener(_syncOpenFileTabs);
-    _filesTreeController = FilesTreeController(
-      repository: context.read<ConversationCacheRepository>(),
+    final fileSource = RepositoryWorkspaceFileSource(
+      context.read<ConversationCacheRepository>(),
     );
-    _fileViewerStore = FileViewerStore(
-      repository: context.read<ConversationCacheRepository>(),
-    );
+    _filesTreeController = FilesTreeController(source: fileSource);
+    _fileViewerStore = FileViewerStore(source: fileSource);
     _rightPanelTabRegistry = composeRightPanelTabRegistry(
       controller: _rightPanelController,
       filesTreeController: _filesTreeController,
@@ -316,6 +317,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       _leaveHomeWhenNoDeviceSurface();
       _deletedSessionSubscription = context.read<SessionCubit>().deletedSessions.listen((deleted) {
         if (!mounted) return;
+        _rightPanelController.forgetConversation(deleted.deviceId, deleted.sessionId);
         context.read<SessionMessagesCubit>().invalidateDeletedSession(
           deleted.deviceId,
           deleted.sessionId,
@@ -775,9 +777,6 @@ class _MainContent extends StatelessWidget {
                           device: activeDevice,
                           isMobile: isMobile,
                           onMenuPressed: isMobile ? () => Scaffold.of(context).openDrawer() : null,
-                          trailingAction: rightPanelController == null
-                              ? null
-                              : RightPanelAppBarAction(controller: rightPanelController!),
                         ),
                       ),
                   ],

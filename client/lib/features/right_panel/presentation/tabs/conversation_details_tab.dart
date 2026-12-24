@@ -24,6 +24,8 @@ class ConversationDetailsTab extends StatelessWidget {
     this.execution,
     this.usage,
     this.providerDisplayNames = const {},
+    this.notificationsEnabled,
+    this.onNotificationsChanged,
   });
 
   final Session? session;
@@ -34,6 +36,13 @@ class ConversationDetailsTab extends StatelessWidget {
   /// Provider display names of the conversation's logical device, the same
   /// projection the composer names a model route with.
   final Map<String, String> providerDisplayNames;
+
+  /// The conversation's notification switch, or null when the connected
+  /// Agent cannot persist it; a null value hides the row.
+  final bool? notificationsEnabled;
+
+  /// Receives the requested switch value.
+  final ValueChanged<bool>? onNotificationsChanged;
 
   static String _number(int value) => intl.NumberFormat.decimalPattern().format(value);
 
@@ -119,6 +128,11 @@ class ConversationDetailsTab extends StatelessWidget {
               value: device!.isOnline ? '$deviceName · ${l10n.connected}' : '$deviceName · ${l10n.disconnected}',
             ),
           if (model != null) _DetailRow(id: 'model', label: l10n.model, value: model),
+          if (notificationsEnabled != null)
+            _NotificationSwitchRow(
+              enabled: notificationsEnabled!,
+              onChanged: onNotificationsChanged,
+            ),
           if (fraction != null && inputTokens != null && contextWindow != null)
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -246,6 +260,73 @@ class _ContextUsageCard extends StatelessWidget {
               color: scheme.onSurfaceVariant,
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The per-conversation notification switch.
+///
+/// On the phone sheet the whole label row is a touch-sized target; docked it is
+/// a compact label and switch. A null [onChanged] disables the control.
+class _NotificationSwitchRow extends StatelessWidget {
+  const _NotificationSwitchRow({required this.enabled, this.onChanged});
+
+  final bool enabled;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final onChanged = this.onChanged;
+    final label = Text(
+      l10n.rightPanelDetailsNotifications,
+      style: theme.textTheme.labelSmall?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
+    final inSheet = RightPanelSheet.isInSheet(context);
+
+    return Padding(
+      key: const ValueKey('right-panel-detail-notifications'),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: inSheet
+                    ? InkWell(
+                        onTap: onChanged == null ? null : () => onChanged(!enabled),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: RightPanelSheet.minTargetSize,
+                          ),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: label,
+                          ),
+                        ),
+                      )
+                    : label,
+              ),
+              Switch(
+                key: const ValueKey('right-panel-detail-value-notifications'),
+                value: enabled,
+                onChanged: onChanged,
+              ),
+            ],
+          ),
+          if (!enabled)
+            Text(
+              l10n.rightPanelDetailsNotificationsOff,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
         ],
       ),
     );

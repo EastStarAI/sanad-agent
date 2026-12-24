@@ -7,7 +7,7 @@ description: Review a Sanad pull request against its owning Issue, plan, contrac
 
 Use this skill for evidence-first review. It serves the **reviewer** and **critic** roles (D35) and is not loaded for writer or landing work. As the independent reviewer you run in a separate session with fresh context from the implementer (D51); a different model from the implementer is only a preference, never a requirement, and this skill names no model. If no separate reviewer session can be used, you fail closed with no substitute and state the gap explicitly in the report. The critic role is read-only: it reviews the study or design and reports findings without editing files. You review the change inside the isolation boundary and never claim an approval you cannot verify.
 
-Load every skill your brief lists. For the external skills (`ponytail`, the `graphify` wrapper with its Home upstream guide) the install recipe and readiness are in `docs/agent_engine/capability_runtime.md`; the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+Load every skill your brief lists. For the external skills (`ponytail`, the `graphify` wrapper with its Home upstream guide) the install recipe and readiness are in `docs/agent_engine/capability_runtime.md`; the shared load directive and guardrails are in `sanad-orchestrator` (`references/delegation-and-briefs.md` "Brief boilerplate").
 
 ## Review Procedure
 
@@ -15,7 +15,7 @@ Load every skill your brief lists. For the external skills (`ponytail`, the `gra
 2. Inspect the complete diff against the target branch, including renamed and generated files. Confirm the branch has a common ancestor with `main`.
 3. Read the nearest `AGENTS.md` for every changed area and verify that owning `docs/` pages changed when behavior or design changed.
 4. Review correctness, regressions, error handling, security/privacy, secret exposure, cross-platform behavior, agent/client protocol parity, dependencies, release impact, and rollback; flag a new competing path (asking the user, notifications, storage, and similar) that lacks the task file's written reason.
-5. Verify focused tests and analyzers, then inspect the stable `All required checks pass` result. A skipped affected lane, fork secret access, or hidden failure is blocking. Use the bounded `pr-checks` monitor (`scripts/workflow_guards`) instead of fragile shell parsing for long check waits.
+5. Verify focused tests and analyzers, then inspect the stable `All required checks pass` result. A skipped affected lane, fork secret access, or hidden failure is blocking. A native iOS, macOS or Android change (Swift, Objective-C, Kotlin, Java, Gradle, plist, Podfile, CMake, or C++ under `client/<platform>/` or a `client/third_party/*` plugin) is not approved without the writer's compile evidence for that platform, or the reviewer builds it; Windows and Linux native files are not covered yet. Use the bounded `pr-checks` monitor (`scripts/workflow_guards`) instead of fragile shell parsing for long check waits.
 6. Map paths to protected labels:
    - `.github/`, governance, and the label manifest: `maintainer-reviewed`;
    - authentication, credentials, or security boundaries: `security-reviewed`;
@@ -24,6 +24,10 @@ Load every skill your brief lists. For the external skills (`ponytail`, the `gra
 8. Confirm the pull request also carries its mandatory non-protected labels: exactly one `type/*` and at least one `comp/*`, plus `platform/*` only when the change is platform-specific and a `size/*` entry when the size is material. Apply or request the missing labels, and report an unlabeled or misclassified pull request as a finding instead of reviewing around it. A green `All required checks pass` never proves these labels exist, because the protected-label job checks protected labels only.
 9. Review dependency and lockfile diffs explicitly.
 10. Treat the task file's size estimate as a signal: report a large deviation and review over-building, never fail a change on size alone, and never conflate the estimate with the `size/*` label.
+
+## Database Upgrade Rehearsal
+
+A diff that touches database schema or a migration under `agent/lib/evolution/db` is not approved until `cd agent && fvm dart run tool/database_upgrade_rehearsal.dart <old-database-path>` ran on a real old database, or its report says the rehearsal is still owed.
 
 ## Changed Tests Axis
 
@@ -36,7 +40,7 @@ Sort every finding into one of two classes and give the verdict from the first c
 - **Blocks the merge:** data loss, a security hole or exposed secret, an application that crashes or stops, or an acceptance criterion of the card that does not work.
 - **After the merge:** everything else, however useful. The Coordinator turns each one into a card; it never holds the merge. When unsure, name the concrete user-visible harm; without one, the finding belongs here.
 
-A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A second review round checks only whether the blocking findings are fixed and what those fixes changed.
+A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A later review round checks only whether the previous round's blocking findings are fixed and what those fixes changed.
 
 Each finding includes a precise path/location, impact, evidence, and actionable correction. If no finding remains, state the residual risks and exact verification reviewed. Do not claim approval for a security-sensitive change solely because this skill produced no findings.
 
@@ -44,7 +48,7 @@ The findings go to one destination: the review report file `<out-dir>/review.md`
 
 ## Repair Authority (Delegated Workflow)
 
-Inside the delegated workflow, the reviewer may repair a finding itself only when the fix weighs 1 or 2 on the D44 scale (the Fibonacci scale 1, 2, 3, 5, 8, 13 of effort, complexity, uncertainty and risk; 1–2 means a small, clear, low-risk fix), needs no design or owner decision, and comes with a failing-then-passing test where code changes (D56); it commits, pushes, and updates the Draft PR so CI re-validates. Anything larger returns to the writer. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Report larger findings to the writer (or to the coordinator for dispatch); the critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
+Inside the delegated workflow, if there are blocking findings, weigh them together on the D44 scale (the Fibonacci scale 1, 2, 3, 5, 8, 13 of effort, complexity, uncertainty and risk; 1–2 means a small, clear, low-risk fix). When they weigh 1 or 2, need no design or owner decision, and you can test them, you MUST repair them yourself in the same round with a `review:` commit and a failing-then-passing test where code changes (D56), then approve. If blockers remain, reject with one fixed report line, `Weight left: <n>`, the weight of all remaining blocking repairs together as you judge it. Give the report to the coordinator for dispatch (or to the writer if no coordinator owns dispatch). For self-repairs, keep the fix scoped to the reviewed change, re-run affected focused checks, then push and update the Draft PR so CI re-validates. The critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
 
 ## Maintainability Findings
 

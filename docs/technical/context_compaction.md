@@ -89,10 +89,30 @@ Removing `ContextEngine` does **not** alter these independent paths:
   without alternate codecs or transport-counting discrepancies.
 - A baseline recovered from persisted usage requires a compact versioned
   non-content proof (`wire_proof`, format `v1:<sha256>`) that binds the
-  confirmed input to the complete ordered wire items (`inputItemFingerprints`),
-  stable material (`stableMaterialFingerprint`), and safe route signature. The
-  live producer writes `wire_proof` into the frozen per-step `context_usage`
-  snapshot. On restore after restart, the active adapter remeasures the exact
+  confirmed input to the ordered wire items (`inputItemFingerprints`) of the
+  durable request material, the stable material
+  (`stableMaterialFingerprint`), and the safe route signature. The live
+  producer writes `wire_proof` into the frozen per-step `context_usage`
+  snapshot. Durable material excludes only the per-turn volatile tail of the
+  assembled system prompt (date line, session/model/provider identity, memory),
+  which `AgentContextAssembler.withoutVolatileTail` removes before measuring
+  (the region after the carried stable prefix, never a rebuilt or matched tail
+  text);
+  stable identity, context prompt material, tool schemas, request options,
+  route identity and historical message content remain bound. A memory write
+  or date change therefore no longer discards a same-route confirmed value,
+  while a real prompt, schema, option, route or historical-message change still
+  yields a different proof. The extension delta is computed from that durable
+  material too, and the volatile tail's cost is added back separately: only
+  positive growth is priced when the earlier cost is known from the live
+  baseline, while a restored baseline or a pre-normalization proof reserves the
+  current tail in full because it cannot price the earlier one; a shrinking
+  tail clamps to zero. The estimate may therefore be a little high, never low.
+  Admission's explicit fallback estimate is still taken from the exact,
+  unnormalized wire measurement. A proof persisted before the normalization
+  still verifies against the exact material (the volatile-free proof is tried
+  first), so its confirmed value stays usable with the full tail reserved. On
+  restore after restart, the active adapter remeasures the
   historical request prefix preceding the assistant row; the baseline is
   restored only if the adapter exposes `WireInputUsageMeasurer`, the row
   carries a valid `wire_proof`, the persisted proof matches the remeasured
@@ -344,7 +364,7 @@ line when the boundary removed skills from the conversation:
 
 `Skills loaded earlier in this conversation; compaction removed their text: `A`, `B`. Before you continue, reload the ones that define your current role or that your current task needs. Skip those that only served finished side work.`
 
-- Names come from code, never the model, and from every tool call in the boundary's own source range (card 251): a `skill_load` call gives its trimmed skill label unless its result is an error, and one regular expression over the argument text gives every path ending exactly in `/SKILL.md`, whole and as written. Paths containing `$` are skipped. Names are deduplicated exactly in first-seen order, and a name the retained tail still carries is not named. There is no path normalization, name-to-path matching, file/directory check or per-tool branch, so an extra name is accepted rather than wrong reload advice.
+- Names come from code, never the model, and from every tool call in the boundary's own source range (card 251, card 500): a successful `skill_load` gives the folder of the `SKILL.md` path its result reported, or its canonical skill name when the result carries no `SKILL.md` path, and one regular expression over the argument text gives the folder directly above every path ending exactly in `/SKILL.md`. Paths containing `$` or `*` are skipped. Each skill is named once by its folder name in first-seen order, and a skill the retained tail still carries (same path, or a tail load name without a path) is not named. When one folder name appears at more than one `SKILL.md` path in a skill root (`skills`, `commands`, or `omc-learned`), those entries keep their paths so they stay distinguishable, because `skill_load` resolves a bare name through root precedence; a path outside those roots also keeps its path because the name cannot resolve. There is no filesystem path normalization, path-to-skill lookup, file/directory check or per-tool branch beyond that.
 - Each boundary extracts only its own source range. `loadedSkillNames` is an optional additive field of `internal_summary_json`; a row without it reads as empty, and no earlier list is carried into a later summary.
 - The reminder is rendered only on the normal projection and the measurements that price it. The summary pass re-renders the marked prior-summary message from the typed previous summary without the line, and fit, send and repair share that one base, so a pass is never skipped for a line it would not send. Nothing is stripped from a summary's text.
 - No UI, setting, automatic reload, hook or schema migration is involved; manual, automatic and overflow compactions share the same path.
@@ -378,16 +398,16 @@ The tail selection cost is the cost of the tail as transmitted, not a provider-n
 `ContextCompactionEngine.measureRequest` builds `CompactionTailCosts`, keyed by the timeline index where a candidate tail starts:
 
 1. **Alignment.** The active provider projection must match the timeline after the previous source range, row for row (leading instructions and the previous summary aside). If it does not, nothing is claimed and selection falls back to the provider-neutral estimate.
-2. **Wire estimate.** Walking from the newest row backward, each candidate start `i` is remeasured as the projection prefix before `i`. The wire estimate of the tail is `full − prefix(i)`.
+2. **Wire estimate.** Walking from the newest row backward, each candidate start `i` is remeasured as the projection prefix before `i`, in the same volatile-free shape the persisted proof was produced from (`AgentContextAssembler.withoutVolatileTail`, card 814); a pre-normalization proof that binds the raw material is still verified against the raw prefix. The wire estimate of the tail is `full − prefix(i)`, and `full` stays the complete raw request with the volatile tail so the measurement still covers it.
 3. **Proven receipts.** An assistant row's `context_usage` (`ConfirmedUsageReceipt`, shared with the restart restore) is a proven receipt only when all of these hold:
    - its route identity matches;
-   - its `wire_proof` equals the proof of the remeasured prefix;
-   - the current request extends that prefix.
+   - its `wire_proof` equals the proof of the remeasured prefix in that shape;
+   - the current request extends that same measured prefix.
 4. **Provider attribution.** Between the nearest proven receipt at or after `i` and the newest proven receipt, the provider-confirmed input difference replaces the wire estimate: `cost(i) = (full − prefix(i)) + (δ_newest − δ_nearest)`, where `δ = confirmed input − wire estimate of the same prefix`. That span carries replayed reasoning, tool framing and media at the cost the provider reported.
 5. **Unknown replay.** Opaque replay items (`CompactionTokenEstimator.opaqueWireKeys`, for example encrypted reasoning) outside a proven span have unknown cost. They are counted in `unproven_replay_items`, never priced as zero or from ciphertext length. An estimated request that looks within the target with unproven replay is recorded as `estimated_target_outcome: unknown`, not `met`.
 6. **Bounded walk.** The walk stops once a tail exceeds the target and the newest connected exchange is covered; a missing index means "over budget".
 
-The complete current request is then `full + δ_newest` (`mixed`) when a receipt is proven. The decision snapshot records `retained_tail_cost_kind` (`mixed` / `estimated`), `retained_tail_confirmed_tokens`, `unproven_replay_items` and `proven_receipts`. Missing, stale, foreign-route and unbound receipts fail closed to the wire estimate. The first actual provider-confirmed post-input remains the authority for the target outcome.
+The complete current request is then `full + δ_newest` (`mixed`) when a receipt is proven. `δ` subtracts only the normalized prefix, so `full` keeps the volatile tail and the estimate reserves its current cost in full when the earlier tail cost is unknown (card 339/814). The decision snapshot records `retained_tail_cost_kind` (`mixed` / `estimated`), `retained_tail_confirmed_tokens`, `unproven_replay_items` and `proven_receipts`. Missing, stale, foreign-route and unbound receipts fail closed to the wire estimate. The first actual provider-confirmed post-input remains the authority for the target outcome.
 
 ## 5. Provider Wire Stripping (Gate A0)
 
@@ -589,6 +609,8 @@ When `replaceMessages` structurally inserts, removes, or reorders rows at or bef
 
 1. Forked session with deterministic message-id mapping ⇒ remap range columns or copy boundaries with mapped ids.
 2. When mapping is not deterministic ⇒ new session starts with **no** inherited active boundary; canonical history copies without implying projection.
+3. Each copied row gets its own fresh child `message_id`, even if legacy source rows have missing or repeated IDs. The child row is resolved by its persisted identity (`session_id` + `message_id`), never by the connection's last insert id: persisting a message can also insert search-projection rows (Task 748). A cloned boundary therefore keeps the message it anchored on, and history renders it before the answer that followed it in the parent.
+4. Existing children are repaired at database open by `ForkCompactionEndpointRepair` (`agent/lib/evolution/db/migrations/fork_compaction_endpoint_repair.dart`). The old mapping could misplace all four range endpoints, not just the history anchor: a wrong retained start omits unsummarized messages from the model projection, and a wrong source end moves where the next compaction starts. The repair matches the clone to exactly one source lifecycle row, resolves each endpoint through the child's unique `origin_message_id`, and rewrites the four endpoints plus the tail-end anchor only when the mapping is unique and ordered. Otherwise it invalidates only that projection (`superseded_by_turn_id`), so the next turn rebuilds from canonical history; a deleted parent nulls the child's `parent_session_id` and an unprovable clone is invalidated rather than left corrupt. It never writes message rows and never touches operations the child ran itself. A copy is examined at most once: the additive `fork_copy_verified` column (default 0) marks a copy that the fork created correctly or that the repair proved sound or rewrote, and a marked copy is skipped by the pending select, so it is never checked again and is never invalidated when its parent conversation is deleted. A pre-change database is checked once and marked on its first open; only an unmarked copy whose parent is already gone stays unprovable and keeps the invalidation. It runs once per open in one transaction with a savepoint per conversation, and a second run changes nothing. If any message row scanned by `CompactionMessageAnchorLocator` is unreadable (invalid JSON, non-object data, or failed `Message.fromJson` decode normalized to a content-free `FormatException`), the repair rolls back and skips only that conversation — leaving all of its rows unchanged — and logs one short warning without content, so startup continues. Cost is one join over terminal operations when nothing is pending, plus one prefix scan per corrected tail end.
 
 Dart helper: `CompactionBoundaryValidity` in `agent/lib/evolution/models/compaction_operation_record.dart`.
 
@@ -1051,11 +1073,21 @@ so there is no in-place downgrade. The migration widens the CHECK in place by a
 transactional table rebuild following SQLite's documented order (create the
 replacement from the stored DDL, copy, drop the old table, rename), restoring
 every dependent index and trigger from its stored SQL. Foreign-key enforcement
-is switched off outside the transaction (SQLite ignores the pragma inside one)
-and restored after it; `PRAGMA foreign_key_check` and a copied-row count must
-pass before the commit. The decision is made again under the writer lock, so a
-second starter does not copy the table again. The under-lock recheck is proven
-by a sequential second-starter regression, not by a concurrent race test.
+is switched off outside the transaction and restored after it through the shared
+`runTableRebuild` helper in `schema_migration_support.dart` (SQLite ignores
+the pragma inside a transaction); a copied-row count and
+`PRAGMA foreign_key_check(session_compaction_operations)` must pass before the
+commit. The check is scoped to the rebuilt table: a legacy database can hold
+rows orphaned elsewhere (messages whose session was deleted), and that old
+defect must not refuse the start. Violations are counted per `(parent, fkid)`
+before and after rather than keyed by rowid, so a pre-existing orphan row —
+including one with a NULL `compaction_id` whose rowid shifts during the copy —
+is kept, and only a violation count increase fails the rebuild.
+No table in the schema references the rebuilt table today, so the scoped check
+covers its own references only. The decision is made again under the writer
+lock, so a second starter does not copy the table again. The under-lock recheck
+is proven by a sequential second-starter regression, not by a concurrent race
+test.
 
 ## 9. Orchestration and Protocol Contract (Task 53d)
 

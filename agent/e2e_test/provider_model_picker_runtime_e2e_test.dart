@@ -19,8 +19,9 @@ void main() {
     () async {
       if (port == null || sanadHomePath == null || sanadHomePath.isEmpty) {
         markTestSkipped(
-          'Set SANAD_E2E_GATEWAY_PORT and SANAD_E2E_SANAD_HOME for the isolated '
-          'running local gateway before executing this E2E test.',
+          'Manual only: needs a running isolated local gateway with real '
+          'providers. Set SANAD_E2E_GATEWAY_PORT and SANAD_E2E_SANAD_HOME '
+          'before executing it; --run-skipped alone is not enough.',
         );
         return;
       }

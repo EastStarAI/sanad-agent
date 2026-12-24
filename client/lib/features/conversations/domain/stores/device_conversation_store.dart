@@ -242,7 +242,15 @@ class DeviceConversationStore {
       runtimeNotice: _runtimeNoticeBySessionId[sessionId],
       pendingSuspendedRequest: pending.firstOrNull,
       pendingSuspendedRequests: pending,
+      pendingStateKnown: _pendingSuspendedRegistry.hasAuthoritativeSnapshot(sessionId),
     );
+  }
+
+  /// Drops loaded pending-ask snapshots so only a fresh authoritative reply can
+  /// prove an ask answered. Open pending requests stay known until then.
+  void invalidatePendingSnapshots() {
+    _pendingSuspendedRegistry.invalidateSnapshots();
+    _emitAttention();
   }
 
   bool isSessionProcessing(String? sessionId) => processingSnapshot.isSessionProcessing(sessionId);
@@ -828,14 +836,20 @@ class DeviceConversationStore {
       applyRoutePayload(routePayload, expectedSessionId: sessionId);
     }
 
-    if (_pendingCards.reconcilePayload(
+    final hadAuthoritativeSnapshot = _pendingSuspendedRegistry.hasAuthoritativeSnapshot(sessionId);
+    final snapshotChanged = _pendingCards.reconcilePayload(
       payload,
       sessionId: sessionId,
       sinceSeq: pendingStateSeq,
       retainedEvents: _conversation.events,
       authorityEvents: pendingAuthorityEvents,
-    )) {
+    );
+    final gainedAuthoritativeSnapshot =
+        hadAuthoritativeSnapshot != _pendingSuspendedRegistry.hasAuthoritativeSnapshot(sessionId);
+    if (snapshotChanged) {
       _emitPendingSuspended();
+    }
+    if (snapshotChanged || gainedAuthoritativeSnapshot) {
       _emitAttention();
     }
 

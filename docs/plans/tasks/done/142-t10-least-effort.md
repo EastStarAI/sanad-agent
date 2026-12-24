@@ -70,7 +70,7 @@ never duplicated.
   directory, so its digest is untouched). No new CLI, registry, bootstrap
   service, `--force` default, or scanner bypass. No `skills sync` command.
 - D20 load: naming roles is not loading. One shared load directive in
-  `sanad-orchestrator` §4 "Brief boilerplate" (the existing delegation/brief
+  `sanad-orchestrator` §4 "Brief boilerplate" (historical; now `references/delegation-and-briefs.md` "Brief boilerplate") (the existing delegation/brief
   guidance) says that for the roles in a skill's manifest `roles` record (D35),
   the role's actual Home has the pinned skill from `agent/external_skills.json`
   (recipe in `docs/agent_engine/capability_runtime.md`) and `ponytail` is in the
@@ -80,9 +80,9 @@ never duplicated.
   validation, security, data safety and accessibility are never cut — is stated
   explicitly because the upstream "Never cut" list does not name data safety. The
   upstream skill is never edited.
-- D21: amend `sanad-orchestrator` §4 "Reference first" in place with the
+- D21: amend `sanad-orchestrator` §4 "Reference first" (historical; now `references/delegation-and-briefs.md` "Reference first") in place with the
   search-and-extend requirement (asking the user, notifications, storage); keep the
-  written-reason check in §4 "Study only when it pays" and the reviewer's existing
+  written-reason check in §4 "Study only when it pays" (historical; now `references/delegation-and-briefs.md` "Study and critic") and the reviewer's existing
   procedure item 4. No neighboring new rule, no repeated rule.
 - D22: `sanad-agentic-developer` §2 item 10 remains the one rule (estimate is a
   signal, never a cap). §5 item 3 is the writer's PR-report hook; the reviewer's
@@ -187,7 +187,7 @@ never duplicated.
 - [-] Inventory the exact grounding and resolver lines that still state or enforce
       pinning (`sanad-reference-grounding/SKILL.md`,
       `references/evidence-packet-authoring.md` §2.5/§3/§5,
-      `scripts/resolve_packet.sh`, `sanad-orchestrator` §4 "Reference first") and
+      `scripts/resolve_packet.sh`, `sanad-orchestrator` §4 "Reference first" (historical; now `references/delegation-and-briefs.md` "Reference first")) and
       record the inventory in this task file or the gate report. Do not publish
       behavior-facing instructions that contradict the still-active resolver; those
       land with G3.
@@ -235,7 +235,7 @@ never duplicated.
       amended resolver.
 
 ### G4 — `sanad-orchestrator` amendments and regeneration (25m)
-- [x] `sanad-orchestrator` §4: replace "Reference first" in place with "Start with
+- [x] `sanad-orchestrator` §4 (historical; now `references/delegation-and-briefs.md`): replace "Reference first" in place with "Start with
       the curated list; refresh a clone older than seven days without checking out
       a branch; cite the inspected commit, never pin work to it. Get coordinator
       approval before cloning outside the list." plus the D21 search-and-extend
@@ -280,7 +280,7 @@ never duplicated.
       carries the size-estimate signal rule.
 - [x] Five-role route walkthrough recorded with evidence: a study brief, a critic
       brief, writer direct entry, reviewer direct entry, and tester entry (via
-      `sanad-orchestrator` §8 "On-demand skill inheritance" and `sanad-tester`)
+      `sanad-orchestrator` §8 "On-demand skill inheritance" (historical; now `SKILL.md` §5) and `sanad-tester`)
       each resolves the provisioned Home skill and **loads** the same installed
       `ponytail`, not merely lists it.
       **Evidence:** throwaway Home (deleted) provisioned with the unmodified
@@ -289,10 +289,10 @@ never duplicated.
       proof is in G1).
       Walkthrough checked the manifest `roles` record
       `[study, critic, writer, reviewer, tester]`; each role's route text (study and
-      critic: `sanad-orchestrator` §4 "Brief boilerplate"; writer:
-      `sanad-agentic-developer` and `sanad-subagent-developer` pointers plus §4;
-      reviewer: `sanad-pull-request-review` pointer plus §4; tester:
-      `sanad-orchestrator` §8 route plus `sanad-tester`) resolves `ponytail` and
+      critic: `sanad-orchestrator` §4 "Brief boilerplate" (historical; now `references/delegation-and-briefs.md` "Brief boilerplate"); writer:
+      `sanad-agentic-developer` and `sanad-subagent-developer` pointers plus §4 (historical; now `references/delegation-and-briefs.md`);
+      reviewer: `sanad-pull-request-review` pointer plus §4 (historical; now `references/delegation-and-briefs.md`); tester:
+      `sanad-orchestrator` §8 route (historical; now `SKILL.md` §5) plus `sanad-tester`) resolves `ponytail` and
       loads `<Home>/skills/ponytail/SKILL.md` from the role's actual Home —
       bytes 3496, sha256 `9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509`
       identical for all five roles; the full MIT notice is present.
@@ -371,7 +371,7 @@ never duplicated.
 | r1-5 SHOULD-FIX — gate order and independently checkable outcomes | Gates reordered and time-boxed with regeneration and focused test beside the orchestrator edit; duplicate DoD command lists replaced by references to gate evidence; single install instruction location. |
 | r1-6 NIT — empty list and neutrality | `reference_projects.md` ships EMPTY with a header-only two-column `Name / Clone URL` table, no dummy rows/Notes/refresh dates/branch/SHA columns; freshness local to clones; G6 uses changed-active-text neutrality scan. |
 | r1 owner decisions + D35 | Empty list shipped; no `skills sync`; narrow resolver correction done now, no redesign; D35 roles record added. |
-| r2-1 SHOULD-FIX — stale orchestrator section anchors | Locked decisions, G3, G4 and G5 name rules and branch sections instead of old numbers: `sanad-orchestrator` §4 "Reference first" / "Study only when it pays" / "Brief boilerplate", and §8 "On-demand skill inheritance" for the tester pointer; G4 notes `sanad-tester` is new from T8/T11 and needs a new §8 line plus the walkthrough. |
+| r2-1 SHOULD-FIX — stale orchestrator section anchors | Locked decisions, G3, G4 and G5 name rules and branch sections instead of old numbers: `sanad-orchestrator` §4 "Reference first" / "Study only when it pays" / "Brief boilerplate", and §8 "On-demand skill inheritance" (historical; now `references/delegation-and-briefs.md` and `SKILL.md` §5) for the tester pointer; G4 notes `sanad-tester` is new from T8/T11 and needs a new §8 line plus the walkthrough. |
 | r2-2 SHOULD-FIX — D35 roles record scope overstated | D35 states each manifest entry records its own roles; this task records `roles` for `ponytail` only in `agent/external_skills.json`; other skills' roles records are out of scope; the roles table and briefs load a skill's roles from its manifest record where one exists; the roles sentence dropped from G2's `reference_projects.md` item. |
 | r2-3 SHOULD-FIX — resolver "automated fixture tests" | Resolver coverage is recorded scratch-fixture command evidence under `$TMPDIR` (three scenarios, fixture deleted at gate end) in G3/Acceptance; automated coverage stays only for the bundled generator (`generate_bundled_skills_test.dart` + `--check`). |
 | r2-4 SHOULD-FIX — G3 over-full gate | Split into G3 — Resolver correction and grounding doctrine (30m) and G4 — `sanad-orchestrator` amendments and regeneration (25m); old G4/G5 renumbered G5/G6; time boxes 15+25+15+30+25+20+15 = 2h25m (`estimate_time` updated). |

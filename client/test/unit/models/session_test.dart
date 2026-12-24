@@ -87,4 +87,38 @@ void main() {
       expect(session.metadata?['source'], 'direct');
     });
   });
+
+  group('notifications switch', () {
+    Session withMetadata(Map<String, dynamic>? metadata) => Session(
+      id: 's1',
+      title: 'Conversation',
+      metadata: metadata,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+
+    test('absent metadata means notifications are on', () {
+      expect(withMetadata(null).notificationsEnabled, isTrue);
+      expect(withMetadata(const {}).notificationsEnabled, isTrue);
+    });
+
+    test('only a boolean false turns notifications off', () {
+      expect(
+        withMetadata(const {'notifications_enabled': false})
+            .notificationsEnabled,
+        isFalse,
+      );
+      expect(
+        withMetadata(const {'notifications_enabled': true})
+            .notificationsEnabled,
+        isTrue,
+      );
+      // A non-boolean is ignored as if absent, like the Agent's own read.
+      expect(
+        withMetadata(const {'notifications_enabled': 'false'})
+            .notificationsEnabled,
+        isTrue,
+      );
+    });
+  });
 }

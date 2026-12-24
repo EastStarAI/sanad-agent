@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'driver_widget_filters.dart';
+
 /// Returns the rendered plain text owned directly by supported text widgets.
 ///
 /// Markdown commonly produces `Text.rich`, where [Text.data] is null and the
@@ -142,6 +144,65 @@ String? allInspectableDescendantText(
 
   visit(root);
   return parts.isEmpty ? null : parts.join('\n');
+}
+
+/// Longest text field the batch `texts` projection returns when uncapped.
+const int defaultSubtreeTextMaxLength = 200;
+
+/// Upper bound of a `texts` request, so one row cannot return megabytes.
+const int maxSubtreeTextMaxLength = 10000;
+
+/// One rendered text collected from a keyed row or subtree.
+typedef ProjectedSubtreeText = ({String text, int length, bool truncated});
+
+/// Collects every non-empty rendered text leaf in [root]'s subtree, in order.
+///
+/// A `Text`/`SelectableText` leaf contributes once (its `RichText` child is
+/// not duplicated), a `TextField`/`TextFormField` contributes its inspectable
+/// non-obscured text once, and every text is capped at [maxLength] with the
+/// original length kept so truncation is explicit rather than silent.
+List<ProjectedSubtreeText> collectInspectableSubtreeTexts(
+  Element root, {
+  int maxLength = defaultSubtreeTextMaxLength,
+}) {
+  if (maxLength < 1 || maxLength > maxSubtreeTextMaxLength) {
+    throw ArgumentError.value(
+      maxLength,
+      'maxLength',
+      'must be between 1 and $maxSubtreeTextMaxLength',
+    );
+  }
+  final texts = <ProjectedSubtreeText>[];
+
+  void add(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return;
+    if (isIconGlyph(trimmed)) return;
+    final truncated = trimmed.length > maxLength;
+    texts.add((
+      text: truncated ? trimmed.substring(0, maxLength) : trimmed,
+      length: trimmed.length,
+      truncated: truncated,
+    ));
+  }
+
+  void walk(Element element) {
+    final widget = element.widget;
+    if (widget is TextField || widget is TextFormField) {
+      final value = inspectableTextFieldDetails(element).text;
+      if (value != null) add(value);
+      return;
+    }
+    final value = inspectableWidgetText(widget);
+    if (value != null) {
+      if (!isIconGlyph(value)) add(value);
+      return;
+    }
+    element.visitChildren(walk);
+  }
+
+  walk(root);
+  return texts;
 }
 
 /// Keys of form fields whose text is a credential.

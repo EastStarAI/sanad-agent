@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -244,10 +243,7 @@ void main() {
   }
 
   Future<void> openFileFromPlusMenu(WidgetTester tester, String fileName) async {
-    await tester.tap(find.byKey(const Key('right_panel_open_btn')));
-    // On macOS, ConversationAppBar wraps the row in DragToMoveArea (with onDoubleTap),
-    // so IconButton's onTap waits for kDoubleTapTimeout before firing.
-    await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const Key('right_panel_toggle_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
     await tester.tap(find.byKey(const Key('right_panel_tab_files')));
@@ -324,8 +320,7 @@ void main() {
 
   testWidgets('phone sheet keeps each conversation tabs when switching conversations and back', (tester) async {
     final router = await pumpApp(tester, size: const Size(390, 844));
-    await tester.tap(find.byKey(const Key('right_panel_open_btn')));
-    await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const Key('right_panel_toggle_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
     await tester.tap(find.byKey(const Key('right_panel_tab_files')));

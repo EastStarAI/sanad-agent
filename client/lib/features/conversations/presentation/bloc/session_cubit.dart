@@ -44,6 +44,9 @@ class SessionCubit extends Cubit<SessionState> {
   final Map<String, StreamSubscription> _sessionCreatedSubscriptions = {};
   final Map<String, StreamSubscription> _processingSubscriptions = {};
   final Map<String, StreamSubscription> _attentionSubscriptions = {};
+  /// Per-conversation notification switch bookkeeping, shared with the
+  /// switch coordinator in the messages cubit.
+  final Map<String, SessionNotificationSwitchState> notificationSwitches = {};
   final Map<String, StreamSubscription> _routeSubscriptions = {};
   late final bool _ownsProcessingStore;
   StreamSubscription? _agentStateSubscription;
@@ -439,7 +442,6 @@ class SessionCubit extends Cubit<SessionState> {
     String? model,
     String? thinkingMode,
   }) {
-    final selected = state.selectedSession;
     final normalizedProvider = providerId?.trim();
     final effectiveProvider = (normalizedProvider == null || normalizedProvider.isEmpty) ? null : normalizedProvider;
     final normalizedModel = model?.trim();
@@ -448,35 +450,64 @@ class SessionCubit extends Cubit<SessionState> {
     final effectiveThinking = (normalizedThinking == null || normalizedThinking.isEmpty) ? null : normalizedThinking;
     final hasThinkingKey = thinkingMode != null;
 
-    String? foundDeviceId = selected?.id == sessionId ? selected?.deviceId : null;
-    if (foundDeviceId == null) {
-      for (final entry in state.agentSessions.entries) {
-        if (entry.value.any((s) => s.id == sessionId)) {
-          foundDeviceId = entry.key;
-          break;
-        }
-      }
-    }
-
-    Session updateSession(Session s) {
-      return s.copyWith(
+    _projectSession(
+      sessionId,
+      (s) => s.copyWith(
         modelProvider: effectiveProvider ?? s.modelProvider,
         model: effectiveModel ?? s.model,
         thinkingMode: hasThinkingKey ? effectiveThinking : s.thinkingMode,
         clearThinkingMode: hasThinkingKey && effectiveThinking == null,
-      );
-    }
+      ),
+    );
+  }
 
-    if (conversationCacheRepository != null && foundDeviceId != null) {
-      final list = conversationCacheRepository!.sessionsForDevice(foundDeviceId);
+  /// Applies a raw `notifications_enabled` metadata value to [sessionId].
+  ///
+  /// A null [rawValue] removes the key, restoring the unset default. Returns
+  /// the Agent-confirmed value, which a refused request restores exactly;
+  /// [confirm] records [rawValue] as that confirmed value.
+  Object? applySessionNotificationsEnabled(String sessionId, Object? rawValue, {bool confirm = false}) {
+    final previous = _projectSession(sessionId, (s) {
+      final metadata = <String, dynamic>{...?s.metadata};
+      if (rawValue == null) {
+        metadata.remove('notifications_enabled');
+      } else {
+        metadata['notifications_enabled'] = rawValue;
+      }
+      return s.copyWith(metadata: metadata);
+    });
+    final switchState = notificationSwitches.putIfAbsent(sessionId, SessionNotificationSwitchState.new);
+    final confirmed = switchState.hasConfirmed ? switchState.confirmed : previous?.metadata?['notifications_enabled'];
+    switchState..confirmed = confirm ? rawValue : confirmed..hasConfirmed = true;
+    return confirmed;
+  }
+
+  /// Replaces every copy of [sessionId] with the result of [update].
+  ///
+  /// The cache is authoritative when it holds the session; otherwise the
+  /// per-device lists and the selected session are updated together. Returns
+  /// the session as it was before the update, or null when nothing matched.
+  Session? _projectSession(String sessionId, Session Function(Session) update) {
+    final selected = state.selectedSession;
+    final target = selected?.id == sessionId
+        ? selected
+        : state.agentSessions.values
+            .expand((sessions) => sessions)
+            .where((session) => session.id == sessionId)
+            .firstOrNull;
+    final deviceId = target?.deviceId;
+
+    if (conversationCacheRepository != null && deviceId != null) {
+      final list = conversationCacheRepository!.sessionsForDevice(deviceId);
       final index = list.indexWhere((s) => s.id == sessionId);
       if (index != -1) {
-        final updated = updateSession(list[index]);
-        conversationCacheRepository!.applySessionUpdated(foundDeviceId, updated);
+        final previous = list[index];
+        final updated = update(previous);
+        conversationCacheRepository!.applySessionUpdated(deviceId, updated);
         if (selected?.id == sessionId) {
           emit(state.copyWith(selectedSession: updated));
         }
-        return;
+        return previous;
       }
     }
 
@@ -484,11 +515,12 @@ class SessionCubit extends Cubit<SessionState> {
       for (final entry in state.agentSessions.entries)
         entry.key: [
           for (final session in entry.value)
-            if (session.id == sessionId) updateSession(session) else session,
+            if (session.id == sessionId) update(session) else session,
         ],
     };
-    final updatedSelected = selected?.id == sessionId ? updateSession(selected!) : selected;
+    final updatedSelected = selected?.id == sessionId ? update(selected!) : selected;
     emit(state.copyWith(selectedSession: updatedSelected, agentSessions: sessionsByAgent));
+    return target;
   }
 
   void applyThinkingMode(String sessionId, String? thinkingMode) {
@@ -879,6 +911,10 @@ class SessionCubit extends Cubit<SessionState> {
   }
 
   Session _applySessionUpdatePayload(Session existing, Map<String, dynamic> payload) {
+    final metadata = payload['metadata'];
+    if (metadata is Map && metadata.containsKey('notifications_enabled')) {
+      notificationSwitches[existing.id]?..confirmed = metadata['notifications_enabled']..hasConfirmed = true;
+    }
     final title = payload['title'] as String?;
     final model = payload['model'] as String?;
     final modelProvider =

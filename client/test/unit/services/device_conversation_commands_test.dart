@@ -294,6 +294,47 @@ void main() {
     await future;
   });
 
+  test('updateSessionPreferences sends only the notification switch when it is the only change', () async {
+    final future = commands.updateSessionPreferences(
+      sessionId: 'session-1',
+      notificationsEnabled: false,
+    );
+
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'update_session_preferences');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload, containsPair('notifications_enabled', false));
+    expect(
+      payload.keys,
+      unorderedEquals(['request_id', 'session_id', 'notifications_enabled']),
+      reason: 'the switch never restates the route it did not change',
+    );
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_updated',
+      'payload': {
+        'request_id': payload['request_id'],
+        'session_id': 'session-1',
+        'metadata': {'notifications_enabled': false},
+      },
+    });
+
+    await future;
+  });
+
+  test('updateSessionPreferences fails when the Agent answers nothing', () async {
+    socket.setConnected(false);
+
+    await expectLater(
+      commands.updateSessionPreferences(
+        sessionId: 'session-1',
+        notificationsEnabled: false,
+      ),
+      throwsA(isA<StateError>()),
+    );
+  });
+
   test('replayTurn sends the current route and explicit safety confirmation', () async {
     final future = commands.replayTurn(
       sessionId: 'session-1',
@@ -2999,6 +3040,7 @@ void main() {
       expect(noOpCompleted, isTrue, reason: 'nothing to compact stays silent');
     });
   });
+
   test('an elicitation accept carries its action and values only in the response command', () async {
     store.activateSession('session-1');
     const request = DeviceSuspendedRequest(

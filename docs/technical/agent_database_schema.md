@@ -1090,7 +1090,7 @@ After readiness:
 | `user_secrets_schema.dart` | `user_secret_metadata`: the non-secret metadata of a stored user secret (Task 140), appended last |
 | `search_projection_schema.dart` | `search_surfaces` and `search_projection_state`: the write-time conversation-search projection and its per-session completeness watermark (Issue 479), appended last |
 
-`migrations/workspace_identity_migration.dart` owns the legacy workspace-UUID migration (including orphaned absolute-path repair), and `schema/schema_migration_support.dart` owns the shared `safeAddColumn`/`tableExists`/`columnExists`/`isBusyOrLocked` helpers. Modules run in a fixed order that interleaves two of them, so `RuntimeWorkSchema.applySuspendedCheckpoints` and `WorkspacesSchema.applySecurityPolicies` exist as second entry points; the order in `_createSchemaAndMigrate` must not be rearranged.
+`migrations/workspace_identity_migration.dart` owns the legacy workspace-UUID migration (including orphaned absolute-path repair), and `schema/schema_migration_support.dart` owns the shared `safeAddColumn`/`tableExists`/`columnExists`/`isBusyOrLocked`/`runTableRebuild` helpers. Modules run in a fixed order that interleaves two of them, so `RuntimeWorkSchema.applySuspendedCheckpoints` and `WorkspacesSchema.applySecurityPolicies` exist as second entry points; the order in `_createSchemaAndMigrate` must not be rearranged.
 
 | Snapshot | Shape it represents |
 |---|---|
@@ -1127,3 +1127,36 @@ What the snapshots enforce:
 - A legacy upgrade may differ from a fresh create only where a snapshot already records the difference — for example the retained legacy `run_at NOT NULL`, or a column that a legacy database receives through `ALTER TABLE` instead of the base `CREATE TABLE`.
 
 The snapshots characterize current behavior; they are not a target. A difference they surface is either a deliberate schema change or a separate follow-up, and it is never relaxed by editing an expectation silently.
+
+---
+
+## 11. Upgrade Rehearsal (Task 782)
+
+`agent/tool/database_upgrade_rehearsal.dart` rehearses every agent-state database upgrade on a private read-only copy of an old real database, without starting a runtime and without writing the source:
+
+```bash
+cd agent && fvm dart run tool/database_upgrade_rehearsal.dart <database-path> [--target <copy-path>] [--keep]
+```
+
+- **Copy.** The source is opened with SQLite `OpenMode.readOnly` and copied in one step with `VACUUM INTO` into the target file. `PRAGMA query_only` is deliberately not set: SQLite refuses `VACUUM INTO` on a `query_only` connection with `SQLITE_READONLY` (code 8), while read-only mode alone already forbids writes. A cleanly closed WAL-mode source (WAL file header, no `-shm`, no non-empty `-wal`, checked beside the real file when the path is a symlink) is read through an immutable read-only URI, because a normal read-only open either leaves new `-wal`/`-shm` files beside it or, with the macOS system SQLite, fails with `SQLITE_CANTOPEN`. Every other source, such as a live or a rollback-mode one, keeps the normal open with its locks. Do not start an Agent on the source while the copy runs.
+- **Private target.** Without `--target`, the command creates `sanad-db-upgrade-rehearsal-XXXXXX/state.db` under `TMPDIR` with folder mode `0700`. An explicit `--target` must be a new file in an existing directory. An existing target is refused, never overwritten. The copy and any SQLite sidecars it creates are restricted to owner-only access (mode `0600` on POSIX), whether they sit in the private folder or at an explicit `--target`. The copy and its sidecars are deleted after the run unless `--keep` is passed.
+- **Two real opens.** The copy is opened twice through `AgentStateDatabase.externalFile`, the same harness production startup uses. The first open runs the migrations; the second proves the migrated copy reopens. Both are always attempted and timed, even when the first refuses, because a failed first open can leave a partially migrated copy whose second open is diagnostic evidence.
+- **Report.** The command prints `source:`, `copy:`, `open 1:` and `open 2:` (each `opened (<N> ms)` or `refused: <cause> (<N> ms)`), `result: opened|refused`, `table row counts (before -> after):` with one line per table in the union (`name: before -> after`, plus `(+N)` when rows grew, `(-N) ROWS LOST` when they shrank, `(new)` for a table absent before, and `(missing)` for a table absent after), `rows lost: none|<tables>`, and `cleanup: deleted|kept`. Before counts are read from the freshly copied, not-yet-migrated database, so both columns describe the same snapshot even if the source is live.
+- **Sanitized causes.** A `SqliteException` is printed only as `SqliteException(<extended code>): <message>`; its statement text and bound parameters are never printed, because a failed statement can carry row values. Other errors print their safe message or type only, collapsed to one line and bounded to 240 characters.
+- **Exit codes.** `0` both opens succeeded and no rows were lost; `1` an open was refused or rows were lost; `2` usage or input refusal (missing path, unknown option, missing source, existing target, copy failure).
+
+```
+database upgrade rehearsal
+source: /path/to/old/state.db
+copy: /tmp/sanad-db-upgrade-rehearsal-AbCdEf/state.db
+open 1: opened (68 ms)
+open 2: opened (4 ms)
+result: opened
+table row counts (before -> after):
+  sessions: 3 -> 3
+  workspaces: 2 -> 3 (+1)
+rows lost: none
+cleanup: deleted
+```
+
+The damaged legacy fixture helper `agent/test/support/damaged_legacy_state_fixture.dart` adds an orphan message and an orphan attachment to the committed `legacy_pre_attachments_v2` fixture. The snapshot suite opens it as one test; on the current migrations that open refuses with `SqliteException(787): ... FOREIGN KEY constraint failed` in `AttachmentsSchema._migrateUserAttachmentsV2`, so the test is skipped with that exact reason until migrations handle or reject orphan rows deliberately. Migrations are not changed by the rehearsal tool or its tests.

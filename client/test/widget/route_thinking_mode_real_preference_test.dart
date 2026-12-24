@@ -139,7 +139,7 @@ void main() {
   }
 
   /// Every thinking write sent through the real `updateSessionPreferences`.
-  List<Map<String, String?>> thinkingWrites() => conversationRepository.updatedSessionPreferences
+  List<Map<String, dynamic>> thinkingWrites() => conversationRepository.updatedSessionPreferences
       .where((entry) => entry.containsKey('thinking_mode') && entry['thinking_mode'] != null)
       .toList();
 

@@ -186,9 +186,12 @@ class RunnerCompactionOrchestrator {
     final measurementAdapter = _wireMeasurementAdapter(
       host.turnRoute.adapterForTurn(),
     );
+    final baselineMaterial = host.contextAssembler.withoutVolatileTail(
+      requestMessages,
+    );
     final wireMeasurement = measurementAdapter is WireInputUsageMeasurer
         ? await (measurementAdapter as WireInputUsageMeasurer).measureInput(
-            requestMessages,
+            baselineMaterial,
             tools: host.registry.payloadSchemas,
             modelOverride: modelId,
             options: host.requestOptionsForTurn(providerId),
@@ -205,11 +208,24 @@ class RunnerCompactionOrchestrator {
       runtimeContext: '',
       toolSchemas: toolSchemas,
       wireMeasurement: wireMeasurement,
+      volatileTokens: _volatileTokens(requestMessages, baselineMaterial),
     );
   }
 
   static LLMAdapter _wireMeasurementAdapter(LLMAdapter adapter) =>
       adapter is RateLimitedLLMAdapter ? adapter.providerAdapter : adapter;
+
+  /// Wire-estimate cost of the volatile tail that
+  /// [AgentContextAssembler.withoutVolatileTail] removed from [messages].
+  ///
+  /// The estimator prices the system content as one text leaf, so the
+  /// difference between the full and the normalized content is exactly the
+  /// tail's share of the wire estimate.
+  static int _volatileTokens(List<Message> messages, List<Message> normalized) {
+    if (identical(messages, normalized) || messages.isEmpty) return 0;
+    return CompactionTokenEstimator.estimateText(messages.first.content) -
+        CompactionTokenEstimator.estimateText(normalized.first.content);
+  }
 
   /// Confirms the staged input baseline from one provider response's usage
   /// and reconciles post-boundary usage for the active compaction boundary.
@@ -400,15 +416,33 @@ class RunnerCompactionOrchestrator {
       final measuredMessages = prospectiveHistory.sublist(0, index);
       final toolSchemas = host.registry.payloadSchemas;
 
-      final measurement = await measurer.measureInput(
+      final baselineMaterial = host.contextAssembler.withoutVolatileTail(
         measuredMessages,
+      );
+      final options = host.requestOptionsForTurn(providerId);
+      final measurement = await measurer.measureInput(
+        baselineMaterial,
         tools: toolSchemas,
         modelOverride: modelId,
-        options: host.requestOptionsForTurn(providerId),
+        options: options,
       );
       if (measurement == null) continue;
 
-      if (!receipt.provenBy(measurement, routeSignature)) {
+      var proven = receipt.provenBy(measurement, routeSignature);
+      if (!proven && !identical(baselineMaterial, measuredMessages)) {
+        // A proof persisted before the volatile-free normalization still binds
+        // the exact material; it stays usable with the tail reserved in full.
+        final exactMeasurement = await measurer.measureInput(
+          measuredMessages,
+          tools: toolSchemas,
+          modelOverride: modelId,
+          options: options,
+        );
+        proven =
+            exactMeasurement != null &&
+            receipt.provenBy(exactMeasurement, routeSignature);
+      }
+      if (!proven) {
         // Historical wire material, tool schemas, prompt, or route mismatch:
         // fails closed.
         continue;
@@ -501,6 +535,27 @@ class RunnerCompactionOrchestrator {
                     options: host.requestOptionsForTurn(routing.providerId),
                   )
             : null);
+    // Admission above keeps the exact estimate, but the baseline extension
+    // proof compares only material that survives to the next turn: the
+    // volatile system tail is rebuilt every turn and must not discard an
+    // otherwise matching same-route confirmed value (card 339).
+    final baselineMaterial = host.contextAssembler.withoutVolatileTail(
+      prospectiveHistory,
+    );
+    final volatileTailTokens = _volatileTokens(
+      prospectiveHistory,
+      baselineMaterial,
+    );
+    final baselineMeasurement =
+        wireMeasurement == null ||
+            identical(baselineMaterial, prospectiveHistory)
+        ? wireMeasurement
+        : await measurementAdapter!.measureInput(
+            baselineMaterial,
+            tools: host.registry.payloadSchemas,
+            modelOverride: routing.model,
+            options: host.requestOptionsForTurn(routing.providerId),
+          );
     final routeSignature = getIt<AgentRuntimeService>().resolveSignature(
       providerId: routing.providerId,
       modelId: routing.model,
@@ -512,7 +567,7 @@ class RunnerCompactionOrchestrator {
         routeSignature: routeSignature,
         providerId: routing.providerId,
         modelId: routing.model,
-        currentMeasurement: wireMeasurement,
+        currentMeasurement: baselineMeasurement,
       );
     } else {
       // Generic OpenAI-compatible adapters expose no wire measurement, but
@@ -541,7 +596,8 @@ class RunnerCompactionOrchestrator {
         toolSchemas: toolSchemas,
         confirmedInputUsage: confirmedInputUsageBaseline,
         wireEstimatedInputTokens: wireEstimatedInputTokens,
-        wireMeasurement: wireMeasurement,
+        wireMeasurement: baselineMeasurement,
+        volatileTailTokens: volatileTailTokens,
         thresholdRatio: policy.threshold,
       );
       preflightPressure = pressure;
@@ -589,6 +645,7 @@ class RunnerCompactionOrchestrator {
         ),
         thresholdRatio: policy.threshold,
         targetRatio: policy.targetRatio,
+        normalizeProjection: host.contextAssembler.withoutVolatileTail,
       );
       final outcome = await getIt<CompactionCoordinator>().runCompaction(
         request: request,

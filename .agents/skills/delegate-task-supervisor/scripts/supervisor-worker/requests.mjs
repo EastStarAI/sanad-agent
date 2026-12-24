@@ -789,7 +789,7 @@ function replaceBriefArgument(args, briefPath) {
         ctx.taskMap.set(task.id, task);
         ctx.taskList.push(task);
         ctx.manifest.tasks[task.id] = publicTask(task, ctx.runDir, 'held');
-        ctx.transition(task, 'held');
+        ctx.transition(task, 'held', { stateSince: new Date().toISOString() });
       }
       ctx.persistTasks();
       ctx.persist();

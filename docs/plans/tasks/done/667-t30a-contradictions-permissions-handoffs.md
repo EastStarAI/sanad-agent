@@ -44,13 +44,13 @@ Documentation-only changes to `.agents/skills/`; no product code.
 - [x] Re-read both changed sections together and confirm no sentence now contradicts the other skill.
 
 ### G2 — Reviewer identity and repair authority (20 min)
-- [x] F-02: remove "never run on the implementer's model" and the implementer-identity substitution. State instead that independence is a separate session with fresh context (D51), and that with no separate reviewer session configured the review fails closed and reports the gap, matching `sanad-orchestrator` §4.
+- [x] F-02: remove "never run on the implementer's model" and the implementer-identity substitution. State instead that independence is a separate session with fresh context (D51), and that with no separate reviewer session configured the review fails closed and reports the gap, matching `sanad-orchestrator` §4 (historical; now `SKILL.md` §4 and `references/delegation-and-briefs.md`).
 - [x] F-08: the Reviewer row in the roles table grants a repair commit only for a weight-1/2 finding, with no design or owner decision, and a failing-then-passing test where code changes; larger fixes return to the writer (D56).
 - [x] Confirm the review skill no longer contains both a model ban and a sentence that runs on that model, and names no model.
 
 ### G3 — Plan PR merge and merge ownership (25 min)
-- [x] F-03: one merge method stated once (in `sanad-pull-request-lifecycle`, the delivery owner) as "one pull request, squash-merged" as the default; `sanad-orchestrator` §5.6 points to it and states that a checklist decision overrides the default (D54).
-- [x] F-06: one short table naming each merge (task→plan = Coordinator; plan→main = Merge/landing) and one worktree remover; update the template Merge row and §5.6/§5.7.
+- [x] F-03: one merge method stated once (in `sanad-pull-request-lifecycle`, the delivery owner) as "one pull request, squash-merged" as the default; `sanad-orchestrator` §5.6 (historical; now `references/review-acceptance-merge.md` "Task versus plan") points to it and states that a checklist decision overrides the default (D54).
+- [x] F-06: one short table naming each merge (task→plan = Coordinator; plan→main = Merge/landing) and one worktree remover; update the template Merge row and §5.6/§5.7 (historical; now `references/review-acceptance-merge.md` "Task versus plan" and "Worktrees").
 - [x] Grep for `merge commit`, `squash`, `remove the worktree` and confirm one authoritative statement each.
 
 ### G4 — Permission rows (25 min)
@@ -59,13 +59,13 @@ Documentation-only changes to `.agents/skills/`; no product code.
 - [x] Every role in `agent/skill_roles.json` has a permission entry; list it in this file's evidence. Roles: study, writer, reviewer, merge, planner, coordinator, critic, tester, browser, issue writer; `user-facing` is not a role (O-6), so all 10 have a row.
 
 ### G5 — Handoffs (25 min)
-- [x] F-09: add "the writer writes its short task file as its first gate" to `sanad-orchestrator` §4.
+- [x] F-09: add "the writer writes its short task file as its first gate" to `sanad-orchestrator` §4 (historical; now `references/delegation-and-briefs.md` "Study and critic").
 - [x] F-10: name the study draft path (`<out-dir>/<id>-task.draft.md`) and pass it in the critic brief.
 - [x] F-11: name one findings destination and its reader in `sanad-pull-request-review`.
 
 ### G6 — Verify and close (15 min)
 - [x] `git diff` read line by line; no unrelated edit.
-- [x] No removed rule was the only copy; every moved rule has a pointer at the old place. (Repair authority → `sanad-pull-request-review`; plan merge method → `sanad-pull-request-lifecycle`; worktree cleanup → the §5.6 ownership table.)
+- [x] No removed rule was the only copy; every moved rule has a pointer at the old place. (Repair authority → `sanad-pull-request-review`; plan merge method → `sanad-pull-request-lifecycle`; worktree cleanup → the §5.6 ownership table (historical; now `references/review-acceptance-merge.md` "Task versus plan").)
 - [x] Task file gates ticked and committed after each gate; estimate vs actual noted if it deviated. Actual ~50 changed lines against the 120 estimate; the change was smaller because each rule had one owning skill.
 
 ## Acceptance Criteria

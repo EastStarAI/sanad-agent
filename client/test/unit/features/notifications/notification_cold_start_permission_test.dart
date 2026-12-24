@@ -51,8 +51,7 @@ class _ColdStartAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {
     initialized = true;
@@ -76,8 +75,7 @@ class _ColdStartAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async => shown.add(request);
 
   @override
-  Future<bool> cancel(int notificationId) async => true;
-
+  Future<bool> cancel(int notificationId, {String? tag}) async => true;
 
   @override
   Future<bool> openSystemSettings() async => false;
@@ -96,24 +94,24 @@ final NotificationCopy _copy = NotificationCopy(
 
 /// The canonical Agent envelope for a completed run.
 Map<String, dynamic> _completedRun({String eventId = 'evt-completed'}) => <String, dynamic>{
-      'type': 'device_event',
-      'event': 'notification.dispatch',
-      'event_id': eventId,
-      'session_id': 's1',
-      'payload': <String, dynamic>{
-        'kind': NotificationKind.completed.wire,
-        'urgency': 'normal',
-        'title': 'Run finished',
-        'body': 'The run finished in 4m.',
-        'deep_link': <String, dynamic>{'session_id': 's1'},
-      },
-    };
+  'type': 'device_event',
+  'event': 'notification.dispatch',
+  'event_id': eventId,
+  'session_id': 's1',
+  'payload': <String, dynamic>{
+    'kind': NotificationKind.completed.wire,
+    'urgency': 'normal',
+    'title': 'Run finished',
+    'body': 'The run finished in 4m.',
+    'deep_link': <String, dynamic>{'session_id': 's1'},
+  },
+};
 
 NotificationActionRouter _idleRouter() => NotificationActionRouter(
-      readPendingAsk: (String sessionId) => null,
-      openSession: (payload) async {},
-      respondToAsk: (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
-    );
+  readPendingAsk: (String sessionId, {String? deviceId}) => null,
+  openSession: (payload) async {},
+  respondToAsk: (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
+);
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
@@ -170,8 +168,7 @@ void main() {
 
     expect(decision!.shouldDisplay, isTrue);
     expect(decision.outcome, NotificationDisplayOutcome.display);
-    expect(adapter.shown, hasLength(1),
-        reason: 'an Agent-raised notification is deliverable without opening Settings');
+    expect(adapter.shown, hasLength(1), reason: 'an Agent-raised notification is deliverable without opening Settings');
     expect(adapter.shown.single.title, 'Run finished');
   });
 
@@ -258,8 +255,11 @@ void main() {
     await cubit.load();
 
     expect(readiness.isReady, isFalse, reason: 'nothing ever released the gate');
-    expect(cubit.state.permission, NotificationPermissionStatus.unavailable,
-        reason: 'the read proceeded and reported what the platform answered');
+    expect(
+      cubit.state.permission,
+      NotificationPermissionStatus.unavailable,
+      reason: 'the read proceeded and reported what the platform answered',
+    );
   });
 
   test('a platform that is not initialized yet reports the failure it had', () async {

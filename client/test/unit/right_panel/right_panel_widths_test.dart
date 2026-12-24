@@ -2,21 +2,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_widths.dart';
 
 void main() {
-  test('dock width is 380 while the conversation keeps its 360', () {
-    expect(RightPanelWidths.dockWidth(1040), 380);
-    expect(RightPanelWidths.dockWidth(740), 380);
-    expect(RightPanelWidths.dockWidth(2000), 380);
+  test('the panel docks by its 360 conversation budget with no maximum of its own', () {
+    expect(RightPanelWidths.maxDockWidth(1040), 680);
+    expect(RightPanelWidths.maxDockWidth(740), 380);
+    expect(RightPanelWidths.maxDockWidth(680), 320);
+    expect(RightPanelWidths.maxDockWidth(2000), 1640);
   });
 
-  test('dock width shrinks between 380 and 320 exactly at the boundary', () {
-    expect(RightPanelWidths.dockWidth(739), 379);
-    expect(RightPanelWidths.dockWidth(700), 340);
-    expect(RightPanelWidths.dockWidth(680), 320);
+  test('below the budget boundary the sheet presents instead', () {
+    expect(RightPanelWidths.maxDockWidth(679), isNull);
+    expect(RightPanelWidths.maxDockWidth(591), isNull);
+    expect(RightPanelWidths.maxDockWidth(0), isNull);
   });
 
-  test('below the boundary the sheet presents instead', () {
-    expect(RightPanelWidths.dockWidth(679), isNull);
-    expect(RightPanelWidths.dockWidth(591), isNull);
-    expect(RightPanelWidths.dockWidth(0), isNull);
+  test('the file tree column keeps a 140 minimum and two panes need 360', () {
+    expect(RightPanelFileTreeWidths.preferred, 180);
+    expect(RightPanelFileTreeWidths.minimum, 140);
+    expect(RightPanelFileTreeWidths.twoPaneMinimum, 360);
   });
 }

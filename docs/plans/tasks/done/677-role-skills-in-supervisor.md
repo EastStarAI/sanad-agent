@@ -85,7 +85,7 @@ option exactly as they are today.
 
 ### G1b - One load rule and the superseded wording (coordinator review)
 
-- [x] `sanad-orchestrator` §4 states the one operational rule; §8 keeps plain
+- [x] `sanad-orchestrator` §4 (historical; now `references/delegation-and-briefs.md` "Brief boilerplate") states the one operational rule; §8 (historical; now `SKILL.md` §5) keeps plain
       on-demand pointers with no second rule.
 - [x] `graphify`, `sanad-agentic-developer`, and `sanad-pull-request-review`
       say to load every skill the brief lists and keep only readiness guidance.
@@ -140,7 +140,7 @@ decided the supervisor never writes a caller's brief.
       refusal gives the exact block as one JSON-escaped string, not a bare id.
 - [x] Remote and opaque-relay tasks are refused with one actionable line.
 - [x] No `roleSkills` on the task record and no brief write anywhere.
-- [x] `sanad-orchestrator` §4 says the coordinator writes the block and the
+- [x] `sanad-orchestrator` §4 (historical; now `references/delegation-and-briefs.md` "Brief boilerplate") says the coordinator writes the block and the
       supervisor refuses a brief without it; no sentence still says the
       supervisor adds it.
 - [x] `continue` stays out of scope in one documented sentence.

@@ -127,6 +127,7 @@ const FIXTURE_PREFIXES = [
   'delegate-verify-test-',
   'delegate-watch-cursor-test-',
   'delegate-watch-replay-test-',
+  'delegate-watch-route-',
   'delegate-worker-lost-test-',
 ];
 

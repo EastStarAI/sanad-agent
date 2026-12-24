@@ -123,6 +123,10 @@ abstract class ConversationRepository {
   Map<String, SessionAttentionState> currentAttentionStates(
     DeviceConfig agent,
   ) => const {};
+
+  /// Drops loaded pending-ask snapshots so the next authoritative reply decides.
+  void invalidatePendingSnapshots(DeviceConfig agent) {}
+
   Map<String, SessionRouteSnapshot> currentRouteSnapshots(DeviceConfig agent) => const {};
 
   void activateSession(DeviceConfig agent, String sessionId);
@@ -253,6 +257,7 @@ abstract class ConversationRepository {
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   });
   Future<SessionQueryResult> getSessions(
     DeviceConfig agent, {

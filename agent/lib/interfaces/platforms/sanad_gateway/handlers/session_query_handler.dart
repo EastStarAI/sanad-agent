@@ -170,7 +170,10 @@ class SessionQueryHandler {
     if (usage == null) return envelope;
     return {
       ...envelope,
-      'payload': {...Map<String, dynamic>.from(payload), 'provider_usage': usage},
+      'payload': {
+        ...Map<String, dynamic>.from(payload),
+        'provider_usage': usage,
+      },
     };
   }
 
@@ -796,7 +799,8 @@ class SessionQueryHandler {
     }
 
     final metadata = Map<String, dynamic>.from(
-      _sessionManager.getSessionMetadata(sessionId) ?? const <String, dynamic>{},
+      _sessionManager.getSessionMetadata(sessionId) ??
+          const <String, dynamic>{},
     );
     metadata['allow_all_tools'] = fullAccess;
     metadata['permission_mode'] = fullAccess ? 'full_access' : 'default_mode';
@@ -821,6 +825,9 @@ class SessionQueryHandler {
     }
 
     _sessionManager.deleteSession(sessionId);
+    // A deleted conversation cannot still be waiting on the user: withdraw its
+    // pending asks through the one owner of notification lifecycles.
+    _notifications?.onSessionTerminal(sessionId);
     _broadcastFamilyEvent?.call(
       CanonicalEvent(
         type: CanonicalEventTypes.sessionDeleted,
@@ -865,5 +872,4 @@ class SessionQueryHandler {
     }
     return event.runId;
   }
-
 }

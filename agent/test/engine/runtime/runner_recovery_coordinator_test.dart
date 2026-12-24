@@ -16,6 +16,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dar
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/provider_history_projection_exception.dart';
+import 'package:sanad_agent/engine/adapters/provider_payload_decode_exception.dart';
 import 'package:sanad_agent/engine/runtime/runner_recovery_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/turn_route_state.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -223,7 +224,9 @@ void main() {
     state.dispose();
   });
 
-  test('projection rejection is blocked with no failover or automatic retry', () async {
+  test(
+    'projection rejection is blocked with no failover or automatic retry',
+    () async {
     final coordinator = RunnerRecoveryCoordinator(_Host());
     final failed = <String>{};
 
@@ -244,7 +247,10 @@ void main() {
     } on RuntimeTurnFailed catch (error) {
       final record = error.record;
       expect(record.reason, RuntimeFailureReason.invalidRequest);
-      expect(record.title, 'Conversation history not supported by this model');
+        expect(
+          record.title,
+          'Conversation history not supported by this model',
+        );
       expect(record.retryable, isFalse);
       expect(record.providerMessage, isNull);
       expect(record.actions, ['change_provider', 'retry']);
@@ -257,16 +263,116 @@ void main() {
       isNull,
       reason: 'a closed turn leaves no blocked notice behind',
     );
+    },
+  );
+
+  test(
+    'a local FormatException is never a provider reason or provider words',
+    () async {
+      final coordinator = RunnerRecoveryCoordinator(_Host());
+
+      try {
+        await coordinator.handleRuntimeFailure(
+          const FormatException(
+            'Malformed arguments for Responses tool shell_execute.',
+          ),
+          providerInstanceId: 'provider-1',
+          modelId: 'gpt-4o',
+          attempt: 0,
+          streamStarted: true,
+          failedProviderInstanceIds: <String>{},
+        );
+        fail('expected RuntimeRecoveryRequired');
+      } on RuntimeRecoveryRequired catch (error) {
+        expect(error.reason, RuntimeFailureReason.localRuntimeError);
+      }
+
+      final notice = recovery.activeNotice('session-1');
+      expect(notice, isNotNull);
+      expect(notice!.reason, RuntimeFailureReason.localRuntimeError);
+      expect(
+        notice.providerMessage,
+        isNull,
+        reason: 'a local exception is never shown as the provider words',
+      );
+      expect(notice.message, isNot(contains('Malformed arguments')));
+    },
+  );
+
+  test(
+    'a provider payload decode failure keeps its classification and retry',
+    () async {
+      final coordinator = RunnerRecoveryCoordinator(_Host());
+
+      try {
+        await coordinator.handleRuntimeFailure(
+          ProviderPayloadDecodeException(
+            const FormatException(
+              'Unexpected character',
+              '<html><body>Gateway Timeout</body></html>',
+            ),
+          ),
+          providerInstanceId: 'provider-1',
+          modelId: 'gpt-4o',
+          attempt: 0,
+          streamStarted: true,
+          failedProviderInstanceIds: <String>{},
+        );
+        fail('expected RuntimeRecoveryRequired');
+      } on RuntimeRecoveryRequired catch (error) {
+        expect(error.reason, RuntimeFailureReason.timeout);
+      }
+
+      final notice = recovery.activeNotice('session-1');
+      expect(notice, isNotNull);
+      expect(notice!.reason, RuntimeFailureReason.timeout);
+      expect(
+        coordinator.automaticRetryBudget(notice.reason),
+        greaterThan(0),
+        reason: 'an undecodable provider answer keeps its retry',
+      );
+      expect(
+        notice.providerMessage,
+        isNotNull,
+        reason: 'the provider text stays available for classification',
+      );
+    },
+  );
+
+  test('a transport error keeps its class and retry', () async {
+    final coordinator = RunnerRecoveryCoordinator(_Host());
+
+    try {
+      await coordinator.handleRuntimeFailure(
+        const SocketException('Connection closed before full header'),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+        attempt: 0,
+        streamStarted: true,
+        failedProviderInstanceIds: <String>{},
+      );
+      fail('expected RuntimeRecoveryRequired');
+    } on RuntimeRecoveryRequired catch (error) {
+      expect(error.reason, RuntimeFailureReason.networkError);
+    }
+
+    final notice = recovery.activeNotice('session-1');
+    expect(notice, isNotNull);
+    expect(notice!.reason, RuntimeFailureReason.networkError);
+    expect(coordinator.automaticRetryBudget(notice.reason), greaterThan(0));
   });
 
-  test('overflow probe follows auto-failover for a model-not-found failure', () async {
+  test(
+    'overflow probe follows auto-failover for a model-not-found failure',
+    () async {
     final host = _FailoverHost();
     final coordinator = RunnerRecoveryCoordinator(host);
 
     final handled = await coordinator.debugTryOverflowCompactionRecovery(
       error: const LlmHttpException(
         statusCode: 404,
-        body: '{"error":{"code":"model_not_found","message":"model not found"}}',
+          body:
+              '{"error":{"code":"model_not_found","message":"model not found"}}',
         headers: {},
         operation: 'chat.completions',
       ),
@@ -278,7 +384,8 @@ void main() {
     expect(host.updatedProvider, 'provider-2');
     expect(host.turnRoute.rewrittenProvider, 'provider-2');
     expect(host.resolvedProvider, 'provider-2');
-  });
+    },
+  );
 
   test('a provider-unavailable failure fails over before parking', () async {
     final host = _FailoverHost();
@@ -400,7 +507,10 @@ void main() {
               'the Client needs the body without the English retry sentence',
         );
         expect(waiting.message, startsWith(waiting.providerMessage!));
-        expect(waiting.providerMessage, isNot(contains('Retrying automatically')));
+        expect(
+          waiting.providerMessage,
+          isNot(contains('Retrying automatically')),
+        );
         expect(
           waitingActions,
           isNot(contains(RuntimeNoticeAction.retry)),
@@ -439,6 +549,7 @@ void main() {
             'Stop and Change provider only',
       );
       expect(waiting.$2, contains(RuntimeNoticeAction.stop));
+      expect(waiting.$2, contains(RuntimeNoticeAction.changeProvider));
     });
 
     test(
@@ -474,7 +585,8 @@ void main() {
       },
     );
 
-    test('a non-retryable failure parks the turn instead of closing it',
+    test(
+      'a non-retryable failure parks the turn instead of closing it',
         () async {
       final coordinator = RunnerRecoveryCoordinator(_RetryHost());
 
@@ -500,9 +612,11 @@ void main() {
         contains(RuntimeNoticeAction.retry),
         reason: 'O3: Retry is always shown while the conversation is blocked',
       );
-    });
+      },
+    );
 
-    test('a terminal overload after streaming parks blocked with no deadline',
+    test(
+      'a terminal overload after streaming parks blocked with no deadline',
         () async {
       final coordinator = RunnerRecoveryCoordinator(_RetryHost());
 
@@ -532,7 +646,8 @@ void main() {
       );
       expect(notice.isAutomaticRetryPending, isFalse);
       expect(notice.actions, contains(RuntimeNoticeAction.retry));
-    });
+      },
+    );
 
     test('a bare provider 500 parks the turn with Retry', () async {
       final coordinator = RunnerRecoveryCoordinator(_RetryHost());
@@ -583,7 +698,8 @@ void main() {
       expect(notice.actions, contains(RuntimeNoticeAction.stop));
     });
 
-    test('a usage-window wall with no trusted reset is blocked honestly',
+    test(
+      'a usage-window wall with no trusted reset is blocked honestly',
         () async {
       // A sole instance with auto-failover disabled: the wall is presented,
       // not routed away.
@@ -636,7 +752,8 @@ void main() {
       expect(notice.resumeAt, isNull, reason: 'no fabricated deadline');
       expect(notice.message, contains('reset time is unavailable'));
       expect(notice.isAutomaticRetryPending, isFalse);
-    });
+      },
+    );
 
     test(
       'a structured usage-limit 429 with no reset and no hint is a billing wall',
@@ -696,7 +813,9 @@ void main() {
       },
     );
 
-    test('a trusted usage window waits exactly for its reset deadline', () async {
+    test(
+      'a trusted usage window waits exactly for its reset deadline',
+      () async {
       final isolatedState = AgentStateDatabase.inMemory();
       addTearDown(isolatedState.dispose);
       final providerRepo = ProviderInstanceRepository.fromDatabase(
@@ -725,7 +844,8 @@ void main() {
         ),
       );
       final timers = <_RecordingWaitTimer>[];
-      final isolatedRecovery = RuntimeRecoveryService(
+        final isolatedRecovery =
+            RuntimeRecoveryService(
         providerRepo,
         limiter,
         autoFailoverEnabled: false,
@@ -735,7 +855,9 @@ void main() {
           timers.add(timer);
           return timer;
         },
-      )..attachPersistedState(PersistedRuntimeStateRepository(isolatedState.db));
+            )..attachPersistedState(
+              PersistedRuntimeStateRepository(isolatedState.db),
+            );
       getIt.unregister<RuntimeRecoveryService>();
       getIt.registerSingleton<RuntimeRecoveryService>(isolatedRecovery);
       final coordinator = RunnerRecoveryCoordinator(_RetryHost());
@@ -783,7 +905,8 @@ void main() {
 
       isolatedRecovery.abort('session-1');
       await expectLater(future, throwsA(isA<Object>()));
-    });
+      },
+    );
 
     /// 2026-11-09: a provider 429 produced a live Client banner
     /// (`retrying automatically in 30s (attempt 1 of 3)`) while
@@ -950,7 +1073,9 @@ void main() {
   });
 
   group('provider-primary notice copy', () {
-    test('the provider message is the notice text without a generic prefix', () {
+    test(
+      'the provider message is the notice text without a generic prefix',
+      () {
       final coordinator = RunnerRecoveryCoordinator(_Host());
       final message = coordinator.buildNoticeMessage(
         RuntimeFailureReason.providerUnavailable,
@@ -960,7 +1085,8 @@ void main() {
       expect(message, 'Upstream request failed: Endpoint is unavailable.');
       expect(message, isNot(contains('Provider response:')));
       expect(message, isNot(contains('temporarily unavailable')));
-    });
+      },
+    );
 
     test('the generic sentence is used only when the provider sent none', () {
       final coordinator = RunnerRecoveryCoordinator(_Host());
@@ -1089,7 +1215,8 @@ void main() {
         ),
       );
       timers = <_RecordingWaitTimer>[];
-      isolatedRecovery = RuntimeRecoveryService(
+      isolatedRecovery =
+          RuntimeRecoveryService(
         providerRepo,
         limiter,
         autoFailoverEnabled: false,
@@ -1099,7 +1226,9 @@ void main() {
           timers.add(timer);
           return timer;
         },
-      )..attachPersistedState(PersistedRuntimeStateRepository(isolatedState.db));
+          )..attachPersistedState(
+            PersistedRuntimeStateRepository(isolatedState.db),
+          );
       getIt.unregister<RuntimeRecoveryService>();
       getIt.registerSingleton<RuntimeRecoveryService>(isolatedRecovery);
     });
@@ -1125,7 +1254,8 @@ void main() {
       );
     }
 
-    test('a shorter reset publishes and waits for the effective stored hold',
+    test(
+      'a shorter reset publishes and waits for the effective stored hold',
         () async {
       final stored = clock.add(const Duration(seconds: 7000));
       limiter.recordUsageHoldUntil('provider-1', stored);
@@ -1143,9 +1273,11 @@ void main() {
       expect(limiter.usageHoldUntil('provider-1'), stored);
       isolatedRecovery.abort('session-1');
       await expectLater(future, throwsA(isA<Object>()));
-    });
+      },
+    );
 
-    test('a wait that fires before its UTC deadline never claims the turn',
+    test(
+      'a wait that fires before its UTC deadline never claims the turn',
         () async {
       final host = _WakeHost();
       final future = failWithEnvelope(host);
@@ -1163,9 +1295,11 @@ void main() {
       timers.last.fire();
       expect(await future, isTrue);
       expect(host.claims, 1, reason: 'claimed exactly once at the deadline');
-    });
+      },
+    );
 
-    test('a trusted reset after streaming starts is terminal, not a retry',
+    test(
+      'a trusted reset after streaming starts is terminal, not a retry',
         () async {
       final host = _WakeHost();
       final future = RunnerRecoveryCoordinator(host).handleRuntimeFailure(
@@ -1188,14 +1322,21 @@ void main() {
       expect(
         notice.resumeAt,
         isNull,
-        reason: 'no automatic attempt owns the turn, so no deadline is promised',
+          reason:
+              'no automatic attempt owns the turn, so no deadline is promised',
       );
       expect(notice.waitKind, isNull);
       expect(notice.isAutomaticRetryPending, isFalse);
-      expect(timers, isEmpty, reason: 'no retry timer exists for this notice');
-    });
+        expect(
+          timers,
+          isEmpty,
+          reason: 'no retry timer exists for this notice',
+        );
+      },
+    );
 
-    test('the scheduled usage-window notice has no relative seconds copy',
+    test(
+      'the scheduled usage-window notice has no relative seconds copy',
         () async {
       final host = _WakeHost();
       final future = failWithEnvelope(host);
@@ -1211,9 +1352,11 @@ void main() {
       );
       isolatedRecovery.abort('session-1');
       await expectLater(future, throwsA(isA<Object>()));
-    });
+      },
+    );
 
-    test('a hold extension publishes the deadline to the live wait at once',
+    test(
+      'a hold extension publishes the deadline to the live wait at once',
         () async {
       final host = _WakeHost();
       final future = failWithEnvelope(host);
@@ -1230,8 +1373,9 @@ void main() {
         isolatedRecovery.activeNotice('session-1')!.resumeAt!.toUtc(),
         extended,
       );
-      final row = PersistedRuntimeStateRepository(isolatedState.db)
-          .findNotice('session-1');
+        final row = PersistedRuntimeStateRepository(
+          isolatedState.db,
+        ).findNotice('session-1');
       expect(DateTime.parse(row!.resumeAt!).toUtc(), extended);
       expect(timers.length, 1, reason: 'the old timer is still pending');
 
@@ -1244,9 +1388,11 @@ void main() {
       timers.last.fire();
       expect(await future, isTrue);
       expect(host.claims, 1);
-    });
+      },
+    );
 
-    test('a hold extension updates every matching live wait at that moment',
+    test(
+      'a hold extension updates every matching live wait at that moment',
         () async {
       final repository = ProviderInstanceRepository.fromDatabase(
         isolatedState.db,
@@ -1303,7 +1449,8 @@ void main() {
         initial,
         reason: 'a wait on another provider is untouched',
       );
-    });
+      },
+    );
   });
 
   group('automatic retry ladder', () {
@@ -1335,7 +1482,8 @@ void main() {
         ),
       );
       timers = <_RecordingWaitTimer>[];
-      isolatedRecovery = RuntimeRecoveryService(
+      isolatedRecovery =
+          RuntimeRecoveryService(
         providerRepo,
         ProviderRateLimiter(),
         autoFailoverEnabled: false,
@@ -1432,8 +1580,10 @@ void main() {
       );
 
       expect(timers, isEmpty);
-      expect(isolatedRecovery.activeNotice('session-1')!.status,
-          RuntimeNoticeStatus.blocked);
+      expect(
+        isolatedRecovery.activeNotice('session-1')!.status,
+        RuntimeNoticeStatus.blocked,
+      );
     });
 
     test('an unavailable model retries once and then parks', () async {
@@ -1461,6 +1611,112 @@ void main() {
       expect(terminal.actions, contains(RuntimeNoticeAction.retry));
       expect(timers.length, 1, reason: 'only the single automatic retry');
     });
+
+    test(
+      'model_unavailable retries once with provider text, then parks',
+      () async {
+      final host = _WakeHost();
+      const body =
+          '{"error":{"type":"server_error","message":'
+          '"Upstream request failed: Model is unavailable."}}';
+
+      final future = fail(host, statusCode: 400, body: body);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final waiting = isolatedRecovery.activeNotice('session-1')!;
+      expect(waiting.status, RuntimeNoticeStatus.waiting);
+      expect(waiting.reason, RuntimeFailureReason.modelUnavailable);
+      expect(waiting.retryAttempt, 1);
+      expect(waiting.retryBudget, 1);
+      expect(
+        waiting.providerMessage,
+        'Upstream request failed: Model is unavailable.',
+      );
+      expect(waiting.actions, contains(RuntimeNoticeAction.changeProvider));
+      expect(waiting.actions, isNot(contains(RuntimeNoticeAction.retry)));
+      timers.single.fire();
+      expect(await future, isTrue);
+
+      await expectLater(
+        fail(host, attempt: 1, statusCode: 400, body: body),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+      final terminal = isolatedRecovery.activeNotice('session-1')!;
+      expect(terminal.status, RuntimeNoticeStatus.blocked);
+      expect(terminal.reason, RuntimeFailureReason.modelUnavailable);
+      expect(terminal.retryAttempt, 1);
+      expect(terminal.retryBudget, 1);
+      expect(
+        terminal.providerMessage,
+        'Upstream request failed: Model is unavailable.',
+      );
+      expect(terminal.actions, [
+        RuntimeNoticeAction.stop,
+        RuntimeNoticeAction.changeProvider,
+        RuntimeNoticeAction.retry,
+      ]);
+      expect(timers.length, 1, reason: 'only the single automatic retry');
+      },
+    );
+
+    test(
+      'model_unavailable fails over before retrying when a candidate exists',
+      () async {
+      final repository = ProviderInstanceRepository.fromDatabase(
+        isolatedState.db,
+      );
+      repository.createInstance(
+        ProviderInstance(
+          id: 'provider-2',
+          templateId: 'openai',
+          displayName: 'provider-2',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+          status: InstanceStatus.ready,
+          createdAt: clock,
+          updatedAt: clock,
+        ),
+      );
+      final failoverRecovery = RuntimeRecoveryService(
+        repository,
+        ProviderRateLimiter(),
+        autoFailoverEnabled: true,
+        now: () => clock,
+        scheduleTimer: (delay, callback) {
+          final timer = _RecordingWaitTimer(delay, callback);
+          timers.add(timer);
+          return timer;
+        },
+      );
+      getIt.unregister<RuntimeRecoveryService>();
+      getIt.registerSingleton<RuntimeRecoveryService>(failoverRecovery);
+
+      final host = _FailoverHost();
+      final failed = <String>{};
+        final handled = await RunnerRecoveryCoordinator(host)
+            .handleRuntimeFailure(
+        const LlmHttpException(
+          statusCode: 400,
+          body:
+              '{"error":{"type":"server_error","message":'
+              '"Upstream request failed: Model is unavailable."}}',
+          headers: {},
+          operation: 'chat.completions',
+        ),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+        attempt: 0,
+        streamStarted: false,
+        failedProviderInstanceIds: failed,
+      );
+
+      expect(handled, isTrue);
+      expect(host.updatedProvider, 'provider-2');
+      expect(failed, contains('provider-1'));
+      expect(timers, isEmpty, reason: 'failover ran before any retry wait');
+      },
+    );
 
     test('a usage-window wait keeps its own bound', () async {
       isolatedRecovery.reportFailure(
@@ -1545,6 +1801,7 @@ void main() {
       String? waitKind,
       required String resumeReason,
       int retryAttempt = 4,
+      int retryBudget = 5,
       Duration advance = const Duration(seconds: 40),
     }) async {
       final persisted = PersistedRuntimeStateRepository(isolatedState.db);
@@ -1559,7 +1816,7 @@ void main() {
         providerInstanceId: 'provider-1',
         resumeAt: clock.add(advance).toUtc().toIso8601String(),
         retryAttempt: retryAttempt,
-        retryBudget: 5,
+        retryBudget: retryBudget,
         waitKind: waitKind,
         actions: const ['stop'],
       );
@@ -1588,6 +1845,38 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       return coordinator;
     }
+
+    test('a restored unavailable-model retry parks on failure', () async {
+      final host = _SeedHost();
+      final through = await restoreAndWake(
+        host,
+        reason: RuntimeFailureReason.modelUnavailable,
+        resumeReason: 'auto_resume',
+        retryAttempt: 1,
+        retryBudget: 1,
+      );
+      final waits = timers.length;
+      final result = expectLater(
+        fail(
+          host,
+          through: through,
+          statusCode: 400,
+          body: 'Model is unavailable.',
+        ),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        timers.length,
+        waits,
+        reason: 'the restored wake spent the only retry',
+      );
+      await result;
+      final notice = isolatedRecovery.activeNotice('session-1')!;
+      expect(notice.status, RuntimeNoticeStatus.blocked);
+      expect(notice.retryAttempt, 1);
+      expect(notice.retryBudget, 1);
+    });
 
     test('a restored throttle does not seed the next throttle', () async {
       final host = _SeedHost();

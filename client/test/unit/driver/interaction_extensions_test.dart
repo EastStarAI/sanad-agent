@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/driver/drag_extension.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
 import 'package:sanad_client/driver/key_press_extension.dart';
 import 'package:sanad_client/driver/ui_bounds.dart';
@@ -1106,6 +1107,133 @@ void main() {
       );
       final details = inspectableTextFieldDetails(element);
       expect(details.text, isNull);
+    });
+  });
+
+  group('synthetic drag', () {
+    testWidgets('a drag updates a pan gesture target without OS input', (
+      tester,
+    ) async {
+      final updates = <Offset>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: GestureDetector(
+                key: const ValueKey('drag_target'),
+                behavior: HitTestBehavior.opaque,
+                onPanUpdate: (details) => updates.add(details.delta),
+                child: const SizedBox(width: 120, height: 80),
+              ),
+            ),
+          ),
+        ),
+      );
+      final center = tester.getCenter(
+        find.byKey(const ValueKey('drag_target')),
+      );
+
+      await dispatchSyntheticDrag(
+        center,
+        const Offset(80, 0),
+        durationMs: 0,
+      );
+      await tester.pump();
+
+      expect(updates, isNotEmpty);
+      final total = updates.fold(Offset.zero, (sum, delta) => sum + delta);
+      expect(total.dx, greaterThan(30));
+      expect(total.dx, lessThanOrEqualTo(80));
+      expect(total.dy.abs(), lessThan(1));
+    });
+
+    test('rejects a duration beyond the Client bound', () async {
+      await expectLater(
+        dispatchSyntheticDrag(
+          Offset.zero,
+          const Offset(10, 0),
+          durationMs: maxDragDurationMs + 1,
+        ),
+        throwsArgumentError,
+      );
+    });
+  });
+
+  group('scroll offset resolution', () {
+    testWidgets('positive deltas move vertical down and horizontal right', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView.builder(
+              key: const ValueKey('vertical_list'),
+              itemCount: 50,
+              itemBuilder: (context, index) =>
+                  SizedBox(height: 40, child: Text('row $index')),
+            ),
+          ),
+        ),
+      );
+      final vertical = tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byKey(const ValueKey('vertical_list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(
+        resolveScrollTargetOffset(
+          position: vertical.position,
+          dx: 0,
+          dy: 300,
+        ),
+        closeTo(300, 0.01),
+      );
+      expect(
+        resolveScrollTargetOffset(
+          position: vertical.position,
+          dx: 0,
+          dy: -300,
+        ),
+        0,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              key: const ValueKey('horizontal_list'),
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (var index = 0; index < 50; index++)
+                  SizedBox(width: 80, height: 50, child: Text('col $index')),
+              ],
+            ),
+          ),
+        ),
+      );
+      final horizontal = tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byKey(const ValueKey('horizontal_list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(
+        resolveScrollTargetOffset(
+          position: horizontal.position,
+          dx: 300,
+          dy: 0,
+        ),
+        closeTo(300, 0.01),
+      );
+      expect(
+        resolveScrollTargetOffset(
+          position: horizontal.position,
+          dx: -300,
+          dy: 0,
+        ),
+        0,
+      );
     });
   });
 

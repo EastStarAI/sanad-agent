@@ -588,6 +588,7 @@ class ConversationCommands {
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) async {
     final nextModel = model?.trim();
     final nextThinkingMode = thinkingMode?.trim();
@@ -595,6 +596,7 @@ class ConversationCommands {
     final hasThinkingModeUpdate = thinkingMode != null;
     if ((nextModel == null || nextModel.isEmpty) &&
         !hasThinkingModeUpdate &&
+        notificationsEnabled == null &&
         (nextProviderId == null || nextProviderId.isEmpty)) {
       return;
     }
@@ -608,6 +610,8 @@ class ConversationCommands {
         if (nextModel != null && nextModel.isNotEmpty) 'model': nextModel,
         if (nextProviderId != null && nextProviderId.isNotEmpty) 'provider_instance_id': nextProviderId,
         if (hasThinkingModeUpdate) 'thinking_mode': nextThinkingMode ?? '',
+        if (notificationsEnabled != null)
+          'notifications_enabled': notificationsEnabled,
       },
       requestId: requestId,
     );

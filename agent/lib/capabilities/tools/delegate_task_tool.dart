@@ -4,6 +4,7 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 
 class DelegateTaskTool extends BaseTool {
   @override
@@ -91,6 +92,12 @@ class DelegateTaskTool extends BaseTool {
       final response = await subAgent.sendMessage(task);
       return ToolExecutionResult.text(
         'Sub-agent result:\n${response.content ?? "No content returned."}',
+      );
+    } on RuntimeTurnFailed catch (failure) {
+      return ToolExecutionResult.text(
+        'Sub-agent stopped: ${failure.record.title}. ${failure.record.message}',
+        isError: true,
+        errorCode: ToolResultErrorCode.executionFailed,
       );
     } catch (error) {
       return ToolExecutionResult.text(

@@ -1904,6 +1904,14 @@ bypass the gate; every other event keeps it.
 - A withdrawal is account-scoped because the Agent names targets, not tokens:
   it cannot know which devices the relay reached. A device that never saw the
   notification identity drops the withdrawal.
+- A withdrawal reaches a phone as a **silent** provider message, never as a
+  second alert: APNs uses `apns-push-type: background`, `apns-priority: 5`, and
+  an `aps` object with `content-available` only (no alert or sound); FCM uses a
+  data-only message (no `notification` block). It carries only matching
+  identity (`session_id`, `kind`, and the ask's `event_id`), never copy. The
+  relay keeps no record of what it dispatched, so it forwards a withdrawal even
+  when it cannot know that a dispatch left for that phone; receivers that never
+  showed the identity drop it.
 
 ### 7.7 Redaction, bounds, and expiry
 
@@ -1986,6 +1994,18 @@ transport for a device it cannot reach.
 - Ignore an instruction whose `protocol` or `version` is unknown.
 - Drop a `notification.withdraw` whose identity is not currently shown, and never
   re-raise a notification after it.
+- Match a withdrawal by the ask's `event_id` (falling back to `request_id` only
+  when both sides carry no event id): a newer ask of the same session and kind
+  has a different identity and must survive. A withdrawal that arrives first or
+  twice is harmless. On Android the tray tag is that ask identity
+  (`session_id:kind@request_id`), shared by a pushed and a locally presented
+  ask; a withdrawal naming no request id cancels nothing rather than the shared
+  prefix.
+- When a conversation becomes visible (opened from the list or a tap, or already
+  open on resume), the Client removes that conversation's delivered ask
+  notifications through the existing delivered-ask channel. It compares no
+  pending state, because the open conversation shows the ask card itself;
+  another conversation's ask, and result notifications, stay.
 - Raise the OS notification locally on desktop. Desktop never uses a push
   provider: both the local and the cloud route deliver the event to a running
   Client, which raises the notification itself.
@@ -2185,8 +2205,11 @@ projection.
   A value that is not a boolean is ignored as if absent.
 - A request carrying only this field still answers with a normal
   `session_updated`; its `metadata.notifications_enabled` is the stored value.
-- An Agent that predates the switch answers `null` for such a request. A Client
-  treats a null reply as unsupported and does not assume the value was stored.
+- An Agent that predates the switch does not advertise
+  `session_notifications_v1`, so the Client hides the switch instead of
+  offering a control that cannot persist. A null reply to a preferences
+  request remains an error the Client surfaces; it never assumes the value was
+  stored.
 
 **Effect.** The Agent reads the switch once, in `NotificationDispatcher`:
 
@@ -2208,3 +2231,12 @@ projection.
 - The interactive CLI/TUI starts on.
 - A fork inherits the parent's value at fork time; later changes to either
   conversation do not propagate.
+
+**Client surface.** The Agent advertises `session_notifications_v1` in its
+capabilities, and the Client shows the switch in the Conversation details tab
+only when the connected Agent advertises it. The row renders the stored value
+(absent means on; only an explicit boolean `false` turns it off), moves at once
+when toggled, sends only `notifications_enabled`, and restores the exact
+previous value when the request is refused, surfacing the error. A
+`session_updated` from another device moves the same switch because the key is
+Agent-owned metadata. On the phone sheet the whole row is the touch target.

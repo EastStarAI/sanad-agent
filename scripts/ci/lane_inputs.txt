@@ -37,6 +37,38 @@ glob all */pubspec.lock
 glob all agent/native/*
 glob all shared/*
 
+# ---- Agent E2E --------------------------------------------------------------
+# The daemon-backed E2E suites run the whole Agent, so their real inputs are
+# every file they import (the Agent runtime itself) plus the shared test
+# support they use. The entries are every suite in `agent/e2e_test/`; the
+# shard lister finds files by directory, so a new suite runs without a workflow
+# edit, and the globs cover its imports.
+entry agent-e2e agent/e2e_test/context_compaction_daemon_e2e_test.dart
+entry agent-e2e agent/e2e_test/durable_recovery_restart_e2e_test.dart
+entry agent-e2e agent/e2e_test/kiro_gateway_anthropic_detailed_e2e_test.dart
+entry agent-e2e agent/e2e_test/kiro_gateway_e2e_test.dart
+entry agent-e2e agent/e2e_test/local_memory_tool_e2e_test.dart
+entry agent-e2e agent/e2e_test/local_runtime_context_refresh_e2e_test.dart
+entry agent-e2e agent/e2e_test/local_runtime_queries_e2e_test.dart
+entry agent-e2e agent/e2e_test/local_skill_load_e2e_test.dart
+entry agent-e2e agent/e2e_test/local_tool_permissions_e2e_test.dart
+entry agent-e2e agent/e2e_test/manual_routing_e2e_test.dart
+entry agent-e2e agent/e2e_test/manual_search_e2e_test.dart
+entry agent-e2e agent/e2e_test/platform_tool_execution_e2e_test.dart
+entry agent-e2e agent/e2e_test/provider_model_picker_runtime_e2e_test.dart
+entry agent-e2e agent/e2e_test/remote_device_control_e2e_test.dart
+entry agent-e2e agent/e2e_test/sanad_gateway_platform_e2e_test.dart
+entry agent-e2e agent/e2e_test/session_queue_release_e2e_test.dart
+entry agent-e2e agent/e2e_test/shell_environment_isolation_e2e_test.dart
+entry agent-e2e agent/e2e_test/supervised_restart_e2e_test.dart
+entry agent-e2e agent/e2e_test/thinking_mode_gate_i_e2e_test.dart
+entry agent-e2e agent/e2e_test/view_image_tool_e2e_test.dart
+glob agent-e2e agent/e2e_test/*
+glob agent-e2e agent/lib/*
+glob agent-e2e agent/bin/*
+glob agent-e2e agent/test/support/*
+glob agent-e2e agent/tool/scripted_provider.dart
+
 # ---- Native dictation -------------------------------------------------------
 # The lane builds, verifies, loads, and stages the whisper and sherpa runtimes on
 # five runners, so its real inputs are the smoke suites that load them, the

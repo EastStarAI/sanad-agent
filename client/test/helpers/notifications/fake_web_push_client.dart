@@ -57,11 +57,10 @@ class FakeNotificationAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async => shown.add(request);
 
   @override
-  Future<bool> cancel(int notificationId) async {
+  Future<bool> cancel(int notificationId, {String? tag}) async {
     cancelled.add(notificationId);
     return true;
   }
-
 
   @override
   Future<bool> openSystemSettings() async => false;

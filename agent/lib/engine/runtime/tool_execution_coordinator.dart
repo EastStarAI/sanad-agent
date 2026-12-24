@@ -244,6 +244,20 @@ class ToolExecutionCoordinator {
 
     final toolTiming =
         <String, ({DateTime startedAt, DateTime terminalAt, int runtimeMs})>{};
+    // A call whose arguments could not be decoded is answered without running:
+    // it never starts and never marks itself executing. Its one terminal event
+    // is published at the end, after the checkpoint that makes it durable.
+    final rejectedCalls = toolCallsToRun
+        .where((call) => call.argumentParseError != null)
+        .toList();
+    toolCallsToRun.removeWhere((call) => call.argumentParseError != null);
+    for (final toolCall in rejectedCalls) {
+      typedResults[toolCall.id] = ToolRejection.forCall(
+        registry,
+        toolCall.name,
+        argumentParseError: toolCall.argumentParseError,
+      );
+    }
     if (toolCallsToRun.isNotEmpty) {
       final executedResults = parallel
           ? await _executeParallel(
@@ -343,9 +357,10 @@ class ToolExecutionCoordinator {
       removeRestartTerminalizedToolCallIds: toolCalls.map((call) => call.id),
     );
     if (onToolEvent != null) {
-      for (final toolCall in toolCallsToRun.where(
-        (call) => _defersMediaEvent(call.name),
-      )) {
+      for (final toolCall in [
+        ...toolCallsToRun.where((call) => _defersMediaEvent(call.name)),
+        ...rejectedCalls,
+      ]) {
         final result = typedResults[toolCall.id]!;
         final timing = toolTiming[toolCall.id];
         await _maybeEmitToolEvent(
@@ -781,7 +796,7 @@ class ToolExecutionCoordinator {
     );
     final argumentsString = _eventInputFor(effectiveToolCall);
     final startedAt = startedAtOverride ?? DateTime.now().toUtc();
-    if (emitStartEvent && onToolEvent != null) {
+    if (emitStartEvent && onToolEvent != null && toolCall.argumentParseError == null) {
       await _maybeEmitToolEvent(
         cancellationScope,
         emit: () => onToolEvent(
@@ -824,7 +839,7 @@ class ToolExecutionCoordinator {
     } else {
       final resolution = registry.resolveCall(effectiveToolCall);
       if (resolution == null) {
-        typedResult = ToolRejection.forCall(registry, toolCall.name);
+        typedResult = ToolRejection.forCall(registry, toolCall.name, argumentParseError: toolCall.argumentParseError);
       } else {
         final backgroundRegistry = resolution.tool.backgroundCapable
             ? _backgroundRegistry

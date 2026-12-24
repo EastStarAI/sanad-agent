@@ -410,10 +410,15 @@ test('a provider wait watch line names the resume time when the daemon stated on
       waitedMs: 180_000,
       resumeAt,
     })}\n`);
+    const config = join(root, 'config');
+    mkdirSync(join(config, 'delegate-task-supervisor'), { recursive: true });
+    const env = { ...process.env, XDG_CONFIG_HOME: config, APPDATA: config };
+    delete env.SANAD_STATE_HOME;
+    delete env.SANAD_HOME;
     const output = execFileSync(process.execPath, [
       fileURLToPath(new URL('../scripts/supervisor.mjs', import.meta.url)),
       'watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json', '--timeout-sec', '5',
-    ], { encoding: 'utf8' });
+    ], { encoding: 'utf8', env });
     const printed = output.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
     const watched = printed.find((entry) => entry.kind === 'provider_wait');
     assert.ok(watched, 'watch must print the provider wait');

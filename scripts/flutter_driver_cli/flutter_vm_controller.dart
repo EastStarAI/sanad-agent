@@ -1477,6 +1477,227 @@ class FlutterVmController {
     );
   }
 
+  /// Drags a synthetic touch pointer from a selector or coordinates by dx/dy.
+  Future<DriverActionResult> drag({
+    String? key,
+    String? text,
+    String? type,
+    String? within,
+    int index = 0,
+    double? x,
+    double? y,
+    double dx = 0.0,
+    double dy = 0.0,
+    int durationMs = dragDefaultDurationMs,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    final targetDesc = key ?? text ?? type ?? '($x, $y)';
+    if (dx == 0 && dy == 0) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'drag',
+        message: 'drag requires a non-zero dx or dy',
+        duration: stopwatch.elapsed,
+        targetKey: key,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+    if (durationMs < 0 || durationMs > dragMaxDurationMs) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'drag',
+        message: 'duration_ms must be between 0 and $dragMaxDurationMs',
+        duration: stopwatch.elapsed,
+        targetKey: key,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+    try {
+      final isolateId = await _discoverIsolateId('ext.sanad_client.drag');
+      final stale = _staleScreenRefusal('drag', targetKey: key);
+      if (stale != null) {
+        stopwatch.stop();
+        return stale;
+      }
+      final res =
+          await _callRpc('ext.sanad_client.drag', {
+            'isolateId': isolateId,
+            if (key != null) 'key': key,
+            if (text != null) 'text': text,
+            if (type != null) 'type': type,
+            if (within != null) 'within': within,
+            if (index > 0) 'index': index.toString(),
+            if (x != null) 'x': x.toString(),
+            if (y != null) 'y': y.toString(),
+            'dx': dx.toString(),
+            'dy': dy.toString(),
+            'duration_ms': durationMs.toString(),
+          }) as Map<String, dynamic>?;
+      if (res != null && res['status'] == 'ok') {
+        stopwatch.stop();
+        return DriverActionResult(
+          success: true,
+          action: 'drag',
+          message:
+              'Dragged $targetDesc by ($dx, $dy) over ${durationMs}ms',
+          data: res,
+          duration: stopwatch.elapsed,
+          targetKey: key,
+          verification: UiVerification.none,
+          generation: _nextGeneration(),
+        );
+      }
+      throw const _DriverException('extension returned no result');
+    } catch (error) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'drag',
+        message: 'Drag failed for $targetDesc: ${_conciseError(error)}',
+        data: _targetAbsentData(error),
+        duration: stopwatch.elapsed,
+        targetKey: key,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+  }
+
+  /// Finds inspected elements matching a batch `find` step.
+  Future<DriverActionResult> find({
+    String? key,
+    String? text,
+    String? type,
+    String? query,
+    String? within,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    if (key == null && text == null && type == null && query == null) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'find',
+        message: 'find requires key, text, type, or query',
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+    try {
+      final matches = await findElements(
+        key: key,
+        text: text,
+        type: type,
+        query: query,
+        within: within,
+      );
+      stopwatch.stop();
+      final scope = within != null ? " within '$within'" : '';
+      return DriverActionResult(
+        success: matches.isNotEmpty,
+        action: 'find',
+        message: matches.isEmpty
+            ? 'No matching elements found$scope.'
+            : 'Found ${matches.length} matching element(s)$scope.',
+        data: {
+          'count': matches.length,
+          'elements': matches.map((element) => element.toJson()).toList(),
+          if (matches.isEmpty) 'target_absent': true,
+        },
+        duration: stopwatch.elapsed,
+        targetKey: key,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    } catch (error) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'find',
+        message: 'Find failed: ${_conciseError(error)}',
+        duration: stopwatch.elapsed,
+        targetKey: key,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+  }
+
+  /// Returns every rendered text in one keyed row/subtree, each capped in length.
+  Future<DriverActionResult> texts({
+    required String? key,
+    int maxLength = defaultBatchTextExtractionLength,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    if (key == null || key.trim().isEmpty) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'texts',
+        message: 'texts requires a key naming a row or subtree',
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+    if (maxLength < 1 || maxLength > maxBatchTextExtractionLength) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'texts',
+        message:
+            'max_length must be between 1 and $maxBatchTextExtractionLength',
+        duration: stopwatch.elapsed,
+        targetKey: key,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+    try {
+      final isolateId = await _discoverIsolateId('ext.sanad_client.inspect_ui');
+      final res =
+          await _callRpc('ext.sanad_client.inspect_ui', {
+            'isolateId': isolateId,
+            'within': key,
+            'texts': 'true',
+            'max_length': maxLength.toString(),
+          }) as Map<String, dynamic>?;
+      if (res != null && res['status'] == 'ok') {
+        final count = (res['count'] as num?)?.toInt() ?? 0;
+        stopwatch.stop();
+        return DriverActionResult(
+          success: true,
+          action: 'texts',
+          message:
+              'Extracted $count text(s) from $key'
+              '${res['truncated'] == true ? ' (capped at $maxLength chars)' : ''}',
+          data: res,
+          duration: stopwatch.elapsed,
+          targetKey: key,
+          verification: UiVerification.none,
+          generation: _nextGeneration(),
+        );
+      }
+      throw const _DriverException('extension returned no result');
+    } catch (error) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'texts',
+        message: 'Texts failed for $key: ${_conciseError(error)}',
+        data: _targetAbsentData(error),
+        duration: stopwatch.elapsed,
+        targetKey: key,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+  }
+
   /// Scrolls a scrollable container or scrolls until target widget is visible.
   ///
   /// `untilVisibleKey` is driven by bounded offset scrolling plus tree probes,
@@ -1484,7 +1705,7 @@ class FlutterVmController {
   Future<DriverActionResult> scroll({
     String? key,
     double dx = 0.0,
-    double dy = -300.0,
+    double dy = 300.0,
     Duration duration = const Duration(milliseconds: 300),
     String? to,
     String? untilVisibleKey,
@@ -1580,7 +1801,7 @@ class FlutterVmController {
     required Duration timeout,
     required Stopwatch stopwatch,
   }) async {
-    final stepDy = dy == 0 ? -300.0 : dy;
+    final stepDy = dy == 0 ? 300.0 : dy;
     final deadline = Stopwatch()..start();
     var previousSignature = '';
     var attempts = 0;
@@ -2039,11 +2260,46 @@ class FlutterVmController {
           results.add(res);
           break;
 
+        case 'drag':
+          final res = await drag(
+            key: step.key,
+            text: step.text,
+            type: step.type,
+            within: step.within,
+            index: step.index ?? 0,
+            x: step.x,
+            y: step.y,
+            dx: step.dx ?? 0.0,
+            dy: step.dy ?? 0.0,
+            durationMs: step.durationMs ?? dragDefaultDurationMs,
+          );
+          results.add(res);
+          break;
+
+        case 'find':
+          final res = await find(
+            key: step.key,
+            text: step.text,
+            type: step.type,
+            query: step.query,
+            within: step.within,
+          );
+          results.add(res);
+          break;
+
+        case 'texts':
+          final res = await texts(
+            key: step.key,
+            maxLength: step.maxTextLength ?? defaultBatchTextExtractionLength,
+          );
+          results.add(res);
+          break;
+
         case 'scroll':
           final res = await scroll(
             key: step.key,
             dx: step.dx ?? 0.0,
-            dy: step.dy ?? -300.0,
+            dy: step.dy ?? (step.dx == null ? 300.0 : 0.0),
             to: step.to,
             untilVisibleKey: step.untilVisibleKey,
             timeout: stepTimeout,

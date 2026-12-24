@@ -13,7 +13,6 @@ import 'package:sanad_agent/capabilities/tools/system/host_capability_discovery_
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
-import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
@@ -27,7 +26,6 @@ import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
-import 'package:sanad_agent/evolution/session_manager.dart';
 
 import 'interactive_user_input.dart';
 import 'tool_builders/ask_user_tool.dart';
@@ -39,6 +37,7 @@ import 'tool_builders/workspace_file_tools.dart';
 
 import 'web_search/web_fetch_service.dart';
 import 'web_search/web_search_service.dart';
+import 'execution_target_resolver.dart';
 import 'workspace_path_resolver.dart';
 
 typedef AdmittedAttachmentPathsResolver =
@@ -70,6 +69,10 @@ class LocalRuntimeCatalog {
            admittedAttachmentPathsResolver ?? _noAdmittedAttachmentPaths,
        _userSecrets = userSecrets {
     _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore();
+    _targetResolver = ExecutionTargetResolver(
+      workspaceRuntimeService: _workspaceRuntimeService,
+      pathResolver: _pathResolver,
+    );
     _permissionManager =
         permissionManager ??
         PermissionManager(policyStore: _workspacePolicyStore);
@@ -96,6 +99,7 @@ class LocalRuntimeCatalog {
 
   final LocalWorkspaceRuntimeService _workspaceRuntimeService;
   final WorkspacePathResolver _pathResolver;
+  late final ExecutionTargetResolver _targetResolver;
   final WebSearchService _webSearchService;
   final WebFetchService _webFetchService;
   late final McpRuntimeManager _mcpRuntimeManager;
@@ -126,7 +130,7 @@ class LocalRuntimeCatalog {
     final trace = TurnStageTrace.current;
     final toolsWatch = trace?.begin();
     final workspaceWatch = trace?.begin();
-    final workspacePath = await _resolveTargetWorkspacePath(request);
+    final workspacePath = (await _targetResolver.resolve(request))?.path;
     trace?.stage(
       'discovery_workspace',
       watch: workspaceWatch,
@@ -328,51 +332,6 @@ class LocalRuntimeCatalog {
       fields: {'tools': allowedTools.length},
     );
     return allowedTools;
-  }
-
-  Future<String?> _resolveTargetWorkspacePath(AgentTurnRequest request) async {
-    final execRoot = request.executionRoot;
-    if (execRoot != null && execRoot.isNotEmpty) {
-      return _pathResolver.validateAndNormalizeExecutionRoot(execRoot);
-    }
-
-    final effectiveId = request.effectiveWorkspaceId;
-    final execRootPath = executionRootOfWorkspaceId(effectiveId);
-    if (execRootPath != null) {
-      return _pathResolver.validateAndNormalizeExecutionRoot(execRootPath);
-    }
-
-    if (effectiveId != null && effectiveId.isNotEmpty) {
-      final workspacePath = await _resolveWorkspacePath(effectiveId);
-      if (workspacePath != null && workspacePath.isNotEmpty) {
-        return workspacePath;
-      }
-    }
-
-    if (getIt.isRegistered<SessionManager>()) {
-      final sessionMeta = getIt<SessionManager>().getSessionMetadata(
-        request.sessionId,
-      );
-      final sessionExecRoot = sessionMeta?['execution_root']?.toString();
-      if (sessionExecRoot != null && sessionExecRoot.isNotEmpty) {
-        return _pathResolver.validateAndNormalizeExecutionRoot(sessionExecRoot);
-      }
-      final sessionWorkspacePath = sessionMeta?['workspace_path']?.toString();
-      if (sessionWorkspacePath != null && sessionWorkspacePath.isNotEmpty) {
-        return sessionWorkspacePath;
-      }
-    }
-    return null;
-  }
-
-  Future<String?> _resolveWorkspacePath(String? workspaceId) async {
-    if (workspaceId == null || workspaceId.trim().isEmpty) {
-      return null;
-    }
-    final workspace = await _workspaceRuntimeService.describeWorkspace(
-      workspaceId,
-    );
-    return workspace?['path'] as String?;
   }
 
   BaseTool _buildSkillLoadTool(

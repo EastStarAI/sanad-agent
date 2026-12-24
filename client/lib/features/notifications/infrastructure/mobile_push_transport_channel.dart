@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_token.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
@@ -182,6 +183,52 @@ class MethodChannelMobilePushTransport implements MobilePushTransport {
       await _methods.invokeMethod<void>('ensureRegistration');
     } on PlatformException catch (error) {
       _logger.info('mobile push registration could not start: ${error.code}');
+    } on MissingPluginException {
+      _nativeUnavailable = true;
+    }
+  }
+
+  @override
+  Future<List<DeliveredPushAsk>> deliveredAsks() async {
+    if (!isSupported) return const <DeliveredPushAsk>[];
+    try {
+      final raw = await _methods.invokeMethod<Object?>('deliveredAsks');
+      if (raw is! List) return const <DeliveredPushAsk>[];
+      return <DeliveredPushAsk>[
+        for (final entry in raw)
+          if (entry is Map)
+            if (DeliveredPushAsk.fromMap(Map<Object?, Object?>.from(entry))
+                case final ask?)
+              ask,
+      ];
+    } on PlatformException catch (error) {
+      _logger.info('delivered notifications unavailable: ${error.code}');
+      return const <DeliveredPushAsk>[];
+    } on MissingPluginException {
+      _nativeUnavailable = true;
+      return const <DeliveredPushAsk>[];
+    }
+  }
+
+  @override
+  Future<void> removeDeliveredAsks(List<DeliveredPushAsk> asks) async {
+    if (!isSupported || asks.isEmpty) return;
+    try {
+      await _methods.invokeMethod<void>('removeDeliveredAsks', <String, Object?>{
+        'handles': <String>[for (final ask in asks) ask.handle],
+        'asks': <Map<String, String>>[
+          for (final ask in asks)
+            <String, String>{
+              'session_id': ask.sessionId,
+              'kind': ask.kind,
+              'event_id': ask.eventId,
+              'request_id': ask.requestId,
+              'device_id': ask.deviceId,
+            },
+        ],
+      });
+    } on PlatformException catch (error) {
+      _logger.fine('could not remove delivered notifications: ${error.code}');
     } on MissingPluginException {
       _nativeUnavailable = true;
     }

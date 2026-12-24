@@ -6,6 +6,7 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/engine/adapters/tool_call_decoder.dart';
 import 'realtime_voice_provider.dart';
 
 /// Gemini Multimodal Live API implementation of [RealtimeVoiceProvider].
@@ -252,17 +253,23 @@ class GeminiRealtimeVoiceProvider extends RealtimeVoiceProvider {
           final toolCall = data['toolCall'] as Map;
           if (toolCall.containsKey('functionCalls')) {
             final functionCalls = toolCall['functionCalls'] as List;
-            for (final call in functionCalls) {
-              if (call is Map) {
-                final id = call['id'] as String?;
-                final name = call['name'] as String?;
-                final args = Map<String, dynamic>.from(
-                  call['args'] as Map? ?? {},
+            for (var index = 0; index < functionCalls.length; index++) {
+              final call = functionCalls[index];
+              if (call is! Map) continue;
+              final name = call['name']?.toString() ?? '';
+              if (name.isEmpty) continue;
+              final id = ToolCallDecoder.idOrFallback(call['id']);
+              final decoded = ToolCallDecoder.decode(
+                call['args'],
+                toolName: name,
+                allowText: false,
+              );
+              _executeToolCallLocally(
+                id,
+                name,
+                decoded.arguments,
+                parseError: decoded.parseError,
                 );
-                if (id != null && name != null) {
-                  _executeToolCallLocally(id, name, args);
-                }
-              }
             }
           }
         }
@@ -290,13 +297,20 @@ class GeminiRealtimeVoiceProvider extends RealtimeVoiceProvider {
   Future<void> _executeToolCallLocally(
     String id,
     String name,
-    Map<String, dynamic> args,
-  ) async {
+    Map<String, dynamic> args, {
+    String? parseError,
+  }) async {
     _logger.info(
       'Gemini Live requested tool call: $name (id: $id) with args: $args',
     );
 
     String output;
+    if (parseError != null) {
+      // Answer the model so it can correct the call; never execute it and
+      // never abort the sibling calls of the same batch.
+      output = 'Invalid tool arguments: $parseError Tool was not executed.';
+      _logger.warning(output);
+    } else {
     try {
       final toolsRegistry = getIt<ToolsRegistry>();
       final tool = toolsRegistry.getTool(name);
@@ -314,6 +328,7 @@ class GeminiRealtimeVoiceProvider extends RealtimeVoiceProvider {
     } catch (e, stack) {
       output = 'Error executing tool: $e';
       _logger.severe('Exception executing tool $name', e, stack);
+    }
     }
 
     final responsePayload = {

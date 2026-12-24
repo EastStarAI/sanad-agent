@@ -66,6 +66,14 @@ export const ACTIONABLE_KINDS = new Set([
   'reminder_due',
 ]);
 
+// Non-terminal states in which nothing is working and the task waits for the
+// coordinator (`blocked`, `needs_input`, `needs_permission`).
+export const STOPPED_STATUSES = new Set([
+  'blocked',
+  'needs_input',
+  'needs_permission',
+]);
+
 // States an orchestrator must react to: terminal outcomes plus every stop that
 // asks for input or permission. `running`, `resuming`, `retrying`, `following`,
 // `queued`, `held`, `waiting`, and plain progress are not actionable.
@@ -75,9 +83,7 @@ export const ACTIONABLE_KINDS = new Set([
 // whether the worker is still attached or already gone.
 export const ACTIONABLE_STATUSES = new Set([
   ...TERMINAL_STATUSES,
-  'blocked',
-  'needs_input',
-  'needs_permission',
+  ...STOPPED_STATUSES,
 ]);
 
 // `watch-once` keeps its wider legacy wake set (it also surfaces `waiting` and

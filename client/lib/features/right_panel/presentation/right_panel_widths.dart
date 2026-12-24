@@ -1,6 +1,6 @@
 /// Width budget of the docked right panel.
 abstract final class RightPanelWidths {
-  /// The widest the panel grows, matching the approved look.
+  /// The width the dock starts at, and the one a restart returns to.
   static const double preferred = 380;
 
   /// The narrowest the panel shrinks before the sheet presents instead.
@@ -12,17 +12,23 @@ abstract final class RightPanelWidths {
   /// The widest the dock may be for [availableWidth] - the workspace width
   /// left after the pinned sidebar and its divider - or null when the
   /// conversation would fall under [minimumConversation] and the sheet must
-  /// present instead.
+  /// present instead. The panel has no maximum of its own: it grows as far as
+  /// the conversation budget allows.
   static double? maxDockWidth(double availableWidth) {
     if (availableWidth < minimumConversation + minimum) return null;
-    return (availableWidth - minimumConversation).clamp(minimum, preferred).toDouble();
+    return availableWidth - minimumConversation;
   }
+}
 
-  /// Docked panel width for [availableWidth] and the owner's [requested]
-  /// width: the request kept inside 320-380 and inside the conversation
-  /// budget.
-  static double? dockWidth(double availableWidth, {double requested = preferred}) {
-    final max = maxDockWidth(availableWidth);
-    return max == null ? null : requested.clamp(minimum, max).toDouble();
-  }
+/// Width budget of the Files tab's tree column beside its open file.
+abstract final class RightPanelFileTreeWidths {
+  /// The width the tree column starts at, and the one a restart returns to.
+  static const double preferred = 180;
+
+  /// The narrowest the tree column shrinks to; it has no maximum of its own.
+  static const double minimum = 140;
+
+  /// Below this panel width (and inside the sheet) two columns do not fit, so
+  /// the tree and the file share the panel as two views instead.
+  static const double twoPaneMinimum = 360;
 }

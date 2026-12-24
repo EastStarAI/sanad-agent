@@ -40,6 +40,7 @@ class RequestPressureEvaluator {
     ConfirmedInputUsageBaseline? confirmedInputUsage,
     int? wireEstimatedInputTokens,
     WireInputMeasurement? wireMeasurement,
+    int volatileTailTokens = 0,
     double thresholdRatio = 1.0,
   }) {
     final historyTokens = CompactionTokenEstimator.estimateMessages(
@@ -70,6 +71,7 @@ class RequestPressureEvaluator {
       runtimeContext: runtimeContext,
       toolSchemas: toolSchemas,
       wireMeasurement: wireMeasurement,
+      volatileTailTokens: volatileTailTokens,
     );
     final confirmedInputTokens = baselineDelta == null
         ? null
@@ -182,6 +184,7 @@ class RequestPressureEvaluator {
     required String runtimeContext,
     required List<Map<String, dynamic>> toolSchemas,
     required WireInputMeasurement? wireMeasurement,
+    required int volatileTailTokens,
   }) {
     if (baseline == null || baseline.routeSignature != routeSignature) {
       return null;
@@ -199,7 +202,17 @@ class RequestPressureEvaluator {
       }
       final delta =
           wireMeasurement.estimatedTokens - baselineWire.estimatedTokens;
-      return delta < 0 ? null : delta;
+      if (delta < 0) return null;
+      // The volatile system tail is excluded from that proof, so its cost is
+      // added back here: only growth is priced when the earlier cost is known,
+      // and the whole current tail is reserved when it is not (a restored
+      // baseline or a pre-normalization proof). A shrinking tail clamps to
+      // zero. Over-reserving is safe; under-reserving can overflow.
+      final earlierVolatile = baseline.volatileTokens;
+      final volatileGrowth = earlierVolatile == null
+          ? volatileTailTokens
+          : volatileTailTokens - earlierVolatile;
+      return delta + (volatileGrowth > 0 ? volatileGrowth : 0);
     }
     if (wireMeasurement != null ||
         baseline.systemPrompt != systemPrompt ||
