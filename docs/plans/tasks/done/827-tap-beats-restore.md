@@ -23,14 +23,18 @@ plain start still restores the last conversation with no phantom back entry.
 
 ## Locked decisions and scope
 
-- **One check.** `_goAutomatically` is the single place every automatic Home
-  route passes. It re-reads the router's current path and navigates only while
-  that path is still the destination the decision was made for (`from`; null
-  means the destination-less Home route). No flag, no delay, no second path in
-  the notification code.
-- **History follows the route.** The startup restore reconciles the history only
-  after Home actually presents the restored destination, so a conversation that
+- **One owner of the check.** `ConversationRouteOwnership.owns` compares the router's
+  current typed destination with the typed destination a decision was made for
+  (null means the destination-less Home route). It is consulted before
+  `startNewChat`, before the history is reconciled, before an automatic route is
+  written, and again after a device switch inside `startNewChat`. No flag, no
+  delay, no second path in the notification code. A decision that no longer owns
+  the route writes nothing: no route, no selected session, no history entry.
+- **History follows the route.** The startup restore and the first-send promotion
+  reconcile the history only when the check admits them, so a conversation that
   was never shown never enters the back stack.
+- **Typed identity.** Two New Conversation routes with different workspaces are
+  different destinations; a path comparison is not enough.
 - **Scope.** `client/lib/features/notifications` is owned by
   `fix/785-phone-notification-states` and is not touched. Only affected suites
   run; no runtime, no Test Home, never `~/.sanad`.
@@ -50,6 +54,17 @@ plain start still restores the last conversation with no phantom back entry.
 - [x] The startup restore reconciles the history only after the automatic route
   was applied.
 - [x] Every other automatic call site passes the destination it decided from.
+
+### G3 - Review repair (round 2)
+
+- [x] The two reviewer probes are in the suite as red tests first
+  (`an opened session leaves no entry for superseded list alignment`, `a late
+  device alignment may not clear the newly opened selection`).
+- [x] Ownership is checked before `startNewChat` and before history
+  reconciliation, and the same check guards the state and history writes after
+  the device-switch await in `SessionCubit.startNewChat`.
+- [x] Typed destinations are compared, and the first-send promotion replaces its
+  history entry only when the check admits it.
 
 ### G2 - Verify and deliver
 
@@ -71,12 +86,19 @@ plain start still restores the last conversation with no phantom back entry.
   stays current.
 - [x] Automated coverage: `client/test/widget/conversation_navigation_back_forward_test.dart`
   group `an opened destination beats the automatic restore (827)`.
+- [x] Given a list route superseded by an opened session, when the list alignment
+  resumes, then no New Conversation or last-session entry is in the back stack.
+- [x] Given a held device switch, when another session is opened and the switch
+  completes, then the URL, selection, messages and history stay on that session.
 
 ## Definition of Done
 
 - [x] `fvm flutter analyze` clean in `client/`.
 - [x] Affected widget/unit suites and `client/test/guards` pass through the
   shared runner.
+- [x] File-size ratchet respected: the ownership check moved to
+  `client/lib/core/navigation/conversation_route_ownership.dart` and the
+  `home_screen.dart` automatic-route helper stayed under the limit.
 - [x] No documentation sentence became wrong; docs untouched.
 - [x] Local commit only; no push, no PR, no tracker.
 - [x] Task plan moved to `docs/plans/tasks/done/`.

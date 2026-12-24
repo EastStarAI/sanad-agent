@@ -10,6 +10,7 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/account_landing.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
+import 'package:sanad_client/core/navigation/conversation_route_ownership.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -149,6 +150,12 @@ class _HomeScreenState extends State<HomeScreen> {
         navTrace('home.applyRoute', 'route=null mounted=$mounted branch=skip');
         return;
       }
+      // A route the user opened meanwhile owns the surface; a stale widget
+      // must not reconcile its superseded destination into the history.
+      if (!ConversationRouteOwnership.owns(context, routeDestination)) {
+        navTrace('home.applyRoute', 'route=${destTrace(routeDestination)} branch=superseded');
+        return;
+      }
       final dest = routeDestination.isConversationsList
           ? ConversationDestination.newConversation(deviceId: routeDestination.deviceId)
           : routeDestination;
@@ -247,21 +254,14 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   /// Routes to a destination Home chose on its own (see
   /// [_HomeScreenState._automaticRoute]).
   ///
-  /// [from] is the destination the decision was made for; null means the
-  /// destination-less Home route. The current route is read again here,
-  /// because a destination opened meanwhile (notification tap, link, tray) must
-  /// never be replaced by Home's own choice. Returns whether the route moved.
+  /// [from] is the destination the decision was made for; null is Home.
+  /// Returns whether the route moved.
   bool _goAutomatically(
     ConversationDestination destination, {
     ConversationDestination? from,
   }) {
-    final currentPath = GoRouter.of(context).routeInformationProvider.value.uri.path;
-    final expectedPath = from == null ? AppRoutes.home : Uri.parse(from.routePath).path;
-    if (currentPath != expectedPath) {
-      navTrace(
-        'home.autoRoute',
-        'skip ${destTrace(destination)} current=$currentPath expected=$expectedPath',
-      );
+    if (!ConversationRouteOwnership.owns(context, from)) {
+      navTrace('home.autoRoute', 'skip ${destTrace(destination)} from=${destTrace(from)}');
       return false;
     }
     context.findAncestorStateOfType<_HomeScreenState>()?._markAutomaticRoute(destination);
@@ -424,6 +424,11 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       // A hosted device surface owns the content slot and the URL; conversation
       // routing must not redirect away from it.
       if (widget.deviceContent != null) return;
+      // A destination opened meanwhile owns the surface; write nothing.
+      if (!ConversationRouteOwnership.owns(context, dest)) {
+        navTrace('home.applySession', 'route=${destTrace(dest)} branch=superseded');
+        return;
+      }
 
       if (dest == null) {
         final deviceState = context.read<DeviceCubit>().state;
@@ -434,9 +439,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         }
         final restored = context.read<SessionCubit>().resolveDeviceDestination(activeDevice.id);
         final history = getIt<ConversationHistoryController>();
-        // The automatic destination enters the history only when Home actually
-        // presents it: a destination opened meanwhile stays current, and the
-        // history keeps no entry for a conversation that was never shown.
+        // The history records only the destination Home actually presents.
         final moved = mounted && _goAutomatically(restored);
         final branch = moved ? history.reconcile(restored) : null;
         navTrace(
@@ -466,8 +469,11 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         // The requested device is not in the inventory. Its typed destination is
         // unknowable here, so the active conversation falls back to New
         // Conversation through the single owner of that intent.
-        final resolved = await context.read<SessionCubit>().startNewChat(fallbackAgent);
-        if (mounted) _goAutomatically(resolved, from: dest);
+        final resolved = await context.read<SessionCubit>().startNewChat(
+          fallbackAgent,
+          owns: () => mounted && ConversationRouteOwnership.owns(context, dest),
+        );
+        if (mounted && resolved != null) _goAutomatically(resolved, from: dest);
         return;
       }
 
@@ -493,20 +499,24 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         final resolved = await context.read<SessionCubit>().startNewChat(
           destinationAgent,
           workspaceId: dest.workspaceId,
+          owns: () => mounted && ConversationRouteOwnership.owns(context, dest),
         );
         // The New Conversation surface must have a single route identity. The
         // resolver may attach the restored workspace this route arrived
         // without, so make that resolved destination the visible URL instead of
         // leaving the history current destination and the URL disagreeing.
-        if (mounted && resolved != dest) {
+        if (mounted && resolved != null && resolved != dest) {
           navTrace('home.applySession', 'route=${destTrace(dest)} -> ${destTrace(resolved)} branch=new-align');
           _goAutomatically(resolved, from: dest);
         }
       } else if (dest.isConversationsList) {
         // The device conversation list is not a typed destination of its own:
         // it presents the resolved New Conversation destination for the device.
-        final resolved = await context.read<SessionCubit>().startNewChat(destinationAgent);
-        if (mounted) {
+        final resolved = await context.read<SessionCubit>().startNewChat(
+          destinationAgent,
+          owns: () => mounted && ConversationRouteOwnership.owns(context, dest),
+        );
+        if (mounted && resolved != null) {
           navTrace('home.applySession', 'route=${destTrace(dest)} -> ${destTrace(resolved)} branch=conversationsList');
           _goAutomatically(resolved, from: dest);
         }
@@ -688,8 +698,9 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
             'home.selectionListener',
             'promote ${destTrace(current)} -> ${destTrace(destination)}',
           );
-          historyCtrl.replaceCurrent(destination);
-          _goAutomatically(destination, from: current);
+          if (_goAutomatically(destination, from: current)) {
+            historyCtrl.replaceCurrent(destination);
+          }
         });
       },
       child: BlocListener<DeviceCubit, DeviceState>(

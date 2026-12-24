@@ -68,7 +68,7 @@ void main() {
   late FakeSanadSocketService socket;
   late FakeDeviceRepository agentRepository;
   late FakeDeviceClientRegistry agentClientRegistry;
-  late TestDeviceCubit deviceCubit;
+  late _GatedDeviceCubit deviceCubit;
   late DeviceCapabilitiesStore capabilities;
   late DeviceConnectionCoordinator resolver;
   late _TestConversationRepository conversationRepository;
@@ -106,7 +106,7 @@ void main() {
     socket = FakeSanadSocketService()..setConnected(true);
     agentRepository = FakeDeviceRepository();
     agentClientRegistry = FakeDeviceClientRegistry();
-    deviceCubit = TestDeviceCubit(
+    deviceCubit = _GatedDeviceCubit(
       socketService: socket,
       agentRepository: agentRepository,
       agentClientRegistry: agentClientRegistry,
@@ -192,13 +192,17 @@ void main() {
     String initialLocation, {
     Size size = const Size(1400, 1000),
     void Function(GoRouter router)? onFirstFrame,
+    GatewayConnectionStatus? gatewayStatus,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
+    final gatewayCubit = _FakeGatewayConnectionCubit(gatewayStatus ?? const GatewayConnectionStatus.initial());
+    addTearDown(gatewayCubit.dispose);
     final setup = AppRouter.createRouter(
       authCubit,
+      gatewayConnectionCubit: gatewayStatus == null ? null : gatewayCubit,
       initialLocation: initialLocation,
       historyController: history,
     );
@@ -208,8 +212,6 @@ void main() {
     if (onFirstFrame != null) {
       tester.binding.addPostFrameCallback((_) => onFirstFrame(setup.router));
     }
-    final gatewayCubit = _FakeGatewayConnectionCubit();
-    addTearDown(gatewayCubit.dispose);
     await tester.pumpWidget(
       MultiRepositoryProvider(
         providers: [RepositoryProvider<SanadSocketService>.value(value: socket)],
@@ -761,7 +763,17 @@ void main() {
     testWidgets('a normal start still restores the last conversation without a back entry', (
       tester,
     ) async {
-      final router = await pumpHome(tester, AppRoutes.home);
+      final router = await pumpHome(
+        tester,
+        AppRoutes.splash,
+        gatewayStatus: const GatewayConnectionStatus(
+          localGateway: LocalGatewayStatus.connected,
+          sanadGateway: SanadGatewayStatus.disconnected,
+          actions: [],
+          recommendedRoute: AppRoutes.home,
+          isDesktop: true,
+        ),
+      );
 
       expect(currentPath(router), restored.routePath);
       expect(history.snapshot.current, restored);
@@ -779,7 +791,47 @@ void main() {
 
       expect(currentPath(router), tapped.routePath);
       expect(history.snapshot.current, tapped);
-      expect(history.snapshot.backStack, isNot(contains(restored)));
+      expect(history.snapshot.backStack, isEmpty);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+    });
+
+    testWidgets('an opened session leaves no entry for superseded list alignment', (tester) async {
+      final router = await pumpHome(
+        tester,
+        ConversationDestination.conversationsList(deviceId: deviceA.id).routePath,
+        onFirstFrame: (router) => router.go(tapped.routePath),
+      );
+
+      expect(currentPath(router), tapped.routePath);
+      expect(history.snapshot.current, tapped);
+      expect(history.snapshot.backStack, isEmpty);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+    });
+
+    testWidgets('a late device alignment may not clear the newly opened selection', (tester) async {
+      final gate = Completer<void>();
+      deviceCubit.switchGate = (deviceB.id, gate.future);
+      final router = await pumpHome(tester, AppRoutes.home);
+      router.go(ConversationDestination.conversationsList(deviceId: deviceB.id).routePath);
+      await tester.pumpAndSettle();
+      expect(deviceCubit.heldSwitches, greaterThan(0));
+
+      router.go(tapped.routePath);
+      await tester.pumpAndSettle();
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(currentPath(router), tapped.routePath);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+      expect(history.snapshot.current, tapped);
     });
 
     testWidgets('the restore lands first and a later session open still wins', (tester) async {
@@ -791,6 +843,10 @@ void main() {
 
       expect(currentPath(router), tapped.routePath);
       expect(history.snapshot.current, tapped);
+      expect(history.snapshot.backStack, [restored]);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
     });
   });
 }
@@ -817,6 +873,23 @@ class _TestConversationRepository extends FakeConversationRepository {
       throw StateError('session_not_found: $sessionId');
     }
     return super.loadSessionHistory(agent, sessionId);
+  }
+}
+
+class _GatedDeviceCubit extends TestDeviceCubit {
+  _GatedDeviceCubit({required super.socketService, required super.agentRepository, required super.agentClientRegistry});
+
+  (String, Future<void>)? switchGate;
+  int heldSwitches = 0;
+
+  @override
+  Future<void> switchAgent(DeviceConfig config) async {
+    await super.switchAgent(config);
+    final gate = switchGate;
+    if (gate != null && gate.$1 == config.id) {
+      heldSwitches++;
+      await gate.$2;
+    }
   }
 }
 
@@ -890,10 +963,12 @@ class _FakeAuthRepository implements IAuthRepository {
 /// The window status bar reads only gateway state; no probe or action is
 /// exercised by these navigation tests.
 class _FakeGatewayConnectionCubit extends Fake implements GatewayConnectionCubit {
+  _FakeGatewayConnectionCubit(this.state);
+
   final StreamController<GatewayConnectionStatus> _controller = StreamController<GatewayConnectionStatus>.broadcast();
 
   @override
-  GatewayConnectionStatus get state => const GatewayConnectionStatus.initial();
+  final GatewayConnectionStatus state;
 
   @override
   Stream<GatewayConnectionStatus> get stream => _controller.stream;
