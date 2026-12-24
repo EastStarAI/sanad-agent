@@ -30,7 +30,11 @@ contract as it is now, with the restart rules in one place.
 - `BackgroundResultDeliveryService` is the one owner of the second entry. It
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
-  round. The entry's message id is `background:<taskId>`.
+  round. The entry's message id is `background:<taskId>`. When both immediate
+  terminal-record writes fail, the registry keeps the settled call with the
+  pending record and hands it to this owner as soon as a later registry write
+  persists it; the daemon-exit flush only persists, so startup reconciliation
+  still delivers what an exit leaves behind.
 - `suspended_checkpoints` holds a waiting card's durable answer path until the
   card is answered or its task ends. Deletes by tool call id that preserve a
   live task's wait - the first-entry promotion, the rich terminal commit and

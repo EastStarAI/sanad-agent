@@ -368,6 +368,10 @@ class SessionMessageRepository {
               ''
             ) != 'steer'
             AND COALESCE(json_extract(data, '\$.metadata.steer'), 0) != 1
+            AND COALESCE(
+              json_extract(data, '\$.metadata.origin_kind'),
+              ''
+            ) != '${MessageHistoryIdentity.backgroundResultOriginKind}'
           THEN 1 ELSE 0
         END AS is_root_user
       FROM (

@@ -122,7 +122,7 @@ final GetIt getIt = GetIt.instance;
 void flushBackgroundToolTerminalWritesOnExit() {
   if (getIt.isRegistered<ToolBackgroundRegistry>() &&
       getIt.checkLazySingletonInstanceExists<ToolBackgroundRegistry>()) {
-    getIt<ToolBackgroundRegistry>().flushPendingTerminalWrites();
+    getIt<ToolBackgroundRegistry>().flushPendingTerminalWrites(deliver: false);
   }
 }
 

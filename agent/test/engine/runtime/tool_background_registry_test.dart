@@ -365,6 +365,40 @@ void main() {
     expect(busySessions, isNot(contains(sessionId)));
   });
 
+  test('a terminal record retried later still delivers its second entry',
+      () async {
+    final failing = _FailThenRecoverRepository(state);
+    final delivery = _RecordingDelivery();
+    final recovering = ToolBackgroundRegistry(
+      repository: failing,
+      busySessions: busySessions,
+      delivery: delivery,
+    );
+    final first = recovering.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-first', name: 'shell_execute', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    recovering.move(first, future: Future.value(ToolExecutionResult.text('done')));
+    await first.settled.future;
+    expect(delivery.settled, isEmpty, reason: 'both terminal writes failed');
+
+    // The next registry write retries the pending terminal record.
+    final pending = Completer<ToolExecutionResult>();
+    final second = recovering.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-second', name: 'shell_execute', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+    );
+    recovering.move(second, future: pending.future);
+
+    expect(delivery.settled.map((entry) => entry.taskId), [first.taskId]);
+    pending.complete(ToolExecutionResult.text('done'));
+    await second.settled.future;
+  });
+
   test(
     'a rejected move returns the original result without detaching',
     () async {
@@ -804,5 +838,35 @@ class _CountingFailureRepository extends BackgroundToolTaskRepository {
   }) {
     attempts++;
     throw StateError('terminal storage failure');
+  }
+}
+
+/// Fails the first two terminal writes, then stores them like the real owner.
+class _FailThenRecoverRepository extends BackgroundToolTaskRepository {
+  _FailThenRecoverRepository(super.state);
+
+  int failuresRemaining = 2;
+
+  @override
+  BackgroundToolTaskRecord? transition({
+    required String taskId,
+    required BackgroundToolTaskStatus to,
+    Map<String, dynamic>? processFingerprint,
+    String? resultMessageId,
+    DateTime? deadlineAt,
+    DateTime? at,
+  }) {
+    if (failuresRemaining > 0) {
+      failuresRemaining--;
+      throw StateError('terminal storage failure');
+    }
+    return super.transition(
+      taskId: taskId,
+      to: to,
+      processFingerprint: processFingerprint,
+      resultMessageId: resultMessageId,
+      deadlineAt: deadlineAt,
+      at: at,
+    );
   }
 }
