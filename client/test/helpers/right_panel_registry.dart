@@ -47,19 +47,22 @@ RightPanelTabRegistry buildTestRightPanelRegistry() {
 Widget withRightPanelMenuScopes(
   Widget child, {
   required String deviceId,
-  required bool backgroundCapable,
+  bool backgroundCapable = false,
+  Capability? capability,
   bool includeSession = true,
   bool includeCapabilities = true,
 }) {
-  final capability = backgroundCapable
-      ? const Capability(backgroundCapableTools: {'shell_execute'})
-      : const Capability();
+  final resolvedCapability =
+      capability ??
+      (backgroundCapable
+          ? const Capability(backgroundCapableTools: {'shell_execute'})
+          : const Capability());
   final providers = <BlocProvider<dynamic>>[
     if (includeSession)
       BlocProvider<SessionCubit>.value(value: _StubSessionCubit(deviceId)),
     if (includeCapabilities)
       BlocProvider<DeviceCapabilitiesCubit>.value(
-        value: _StaticCapabilitiesCubit({deviceId: capability}),
+        value: _StaticCapabilitiesCubit({deviceId: resolvedCapability}),
       ),
   ];
   if (providers.isEmpty) return child;
