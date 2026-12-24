@@ -122,7 +122,7 @@ class SessionManager {
     // when it names the same run identity; otherwise it is superseded.
     final seeded = _inFlightSnapshots.remove(sessionId);
     final seedContent = seeded != null &&
-            seeded['type'] == type &&
+        seeded['type'] == type &&
             seeded['run_id'] == runId &&
             seeded['turn_id'] == turnId &&
             seeded['model_step_id'] == modelStepId &&
@@ -438,15 +438,21 @@ class SessionManager {
         historyRevision: session.historyRevision,
         messages: messages,
       );
-      _db.state.transaction((transaction) {
+      if (checkpointToolCallId == null) {
+        // Keep the ordinary history save at its two-write lock scope; only a
+        // tool result that must retire its answered checkpoint needs one
+        // aggregate transaction.
         _db.saveSession(updatedSession);
-        _db.replaceMessagesInTransaction(sessionId, messages, transaction);
-        if (checkpointToolCallId != null) {
+        _db.replaceMessages(sessionId, messages);
+      } else {
+        _db.state.transaction((transaction) {
+          _db.saveSession(updatedSession);
+          _db.replaceMessagesInTransaction(sessionId, messages, transaction);
           _db.deleteAnsweredSuspendedCheckpointByToolCallId(
             checkpointToolCallId,
           );
-        }
-      });
+        });
+      }
       final persisted = _db.getMessages(sessionId);
       final revision = _db.getSessionRecord(sessionId)?.historyRevision;
       if (revision == null) {

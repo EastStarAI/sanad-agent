@@ -217,8 +217,8 @@ decision enters `resolved_decision`: the claim stores it as `not_saved`, and
 only a successful vault commit moves it to `stored` with the names on the live
 and restored paths; a vault refusal becomes `failed`. A crash or vault failure
 in between resumes the honest sanitized result once without replaying the
-vault write, tells the model the secret was not saved and that it can ask the
-user again, and never persists a secret value.
+vault write, tells the model the secret could not be confirmed as saved and
+that it can ask the user again, and never persists a secret value.
 
 A forced timeout deliberately preserves ambiguous durable tool state for
 startup recovery. Automatic startup remains fail-closed. Any later manual

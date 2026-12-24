@@ -338,9 +338,10 @@ class SecretAcquisition {
       case 'not_saved':
         return (
           text: jsonEncode({
-            'status': 'not_saved',
+            'status': 'not_confirmed',
             'message':
-                'The secret was not saved. Ask the user to provide it again.',
+                'The secret could not be confirmed as saved. '
+                'Ask the user to provide it again.',
           }),
           isError: true,
         );

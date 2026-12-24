@@ -181,6 +181,111 @@ void main() {
   );
 
   test(
+    'a crash after the vault write before the decision update reports unconfirmed',
+    () async {
+      await SanadHomeBootstrap.identity().prepare();
+      await getIt.reset();
+      getIt.allowReassignment = true;
+      SessionManager.resetForTesting();
+      final state = AgentStateDatabase.inMemory();
+      SecretVaults? vaults;
+      try {
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        state.db.execute('''
+          INSERT INTO sessions (session_id, model, created_at, updated_at)
+          VALUES ('$_sessionId', 'model-a', '2026-12-24', '2026-12-24')
+        ''');
+        final persisted = PersistedRuntimeStateRepository.fromState(state);
+        getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+        final sessionManager = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessionManager);
+        vaults = await SecretVaults.open(store: MemoryAgentSecretStore());
+        final crashStore = _CrashAfterVaultStore(
+          sessionManager: sessionManager,
+        );
+        getIt.registerSingleton<SuspendedCheckpointStore>(crashStore);
+        final bridge = PlatformRuntimeBridge(
+          secretAcquisition: SecretAcquisition(
+            vault: UserSecretVault(vaults: () => vaults),
+          ),
+        );
+        bridge.attachResponseSink((_) {});
+        final input = InteractiveUserInput(
+          bridge: bridge,
+          checkpointStore: () => crashStore,
+        );
+        const scenario = _Scenario(
+          'after vault crash',
+          phase: 'liveClaim',
+          placement: _Placement.foreground,
+          answer: 'secret_submit',
+        );
+        await _seedHistory(
+          sessionManager,
+          toolName: SecretToolNames.request,
+          toolCallId: _toolCallId,
+          arguments: _toolArgumentsFor(scenario),
+        );
+        await _seedWorkItem(persisted, toolCallId: _toolCallId);
+        final setupFailure = _capture(
+          input.request(
+            toolName: SecretToolNames.request,
+            checkpointPrefix: 'card',
+            context: ToolContext(
+              sessionId: _sessionId,
+              toolCallId: _toolCallId,
+            ),
+            args: _toolArgumentsFor(scenario),
+            fields: _toolArgumentsFor(scenario),
+          ),
+        );
+        await _pumpUntil(
+          () => bridge
+              .pendingPermissionRequestIdsForSession(_sessionId)
+              .isNotEmpty,
+          reason: 'live secret pending not registered',
+        );
+        final requestId = bridge
+            .pendingPermissionRequestIdsForSession(_sessionId)
+            .single;
+        Object? answerFailure;
+        try {
+          await bridge.handlePermissionResponse(
+            _answerEvent(requestId, 'secret_submit'),
+          );
+        } catch (error) {
+          answerFailure = error;
+        }
+        expect(answerFailure, isA<_Crash>());
+        bridge.cancelPermissionRequest(
+          requestId: requestId,
+          sessionId: _sessionId,
+        );
+        await _pumpTurns(20);
+        unawaited(setupFailure);
+        final afterCrash = _checkpointByRequest(state, requestId);
+        expect(
+          afterCrash?.resolvedDecision?[SecretAcquisition.outcomeKey],
+          'not_saved',
+        );
+        expect(vaults.custom.read('DEMO_TOKEN'), isNotNull);
+        final recovery = await _RecoveryHarness.start(state, vaults: vaults);
+        await recovery.recover();
+        final output = recovery.decisionResumes.single.forcedOutput;
+        expect(output, contains('"status":"not_confirmed"'));
+        expect(output, contains('could not be confirmed as saved'));
+        expect(output, isNot(contains('"status":"stored"')));
+        expect(output, isNot(contains('"status":"not_saved"')));
+      } finally {
+        await SecretVaults.closeAll();
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        state.dispose();
+      }
+    },
+  );
+
+  test(
     'a waiting card survives startup when history only holds its move notice',
     () async {
       await SanadHomeBootstrap.identity().prepare();
@@ -1064,6 +1169,18 @@ class _CrashStore extends SuspendedCheckpointStore {
   }
 }
 
+class _CrashAfterVaultStore extends SuspendedCheckpointStore {
+  _CrashAfterVaultStore({required super.sessionManager});
+
+  @override
+  Future<void> updateResolvedDecision({
+    required String requestId,
+    required Map<String, dynamic> resolvedDecision,
+  }) async {
+    throw const _Crash('after-vault-before-row-update');
+  }
+}
+
 class _CrashAfterRestoredClaimRepository extends PersistedRuntimeStateRepository {
   _CrashAfterRestoredClaimRepository(
     super.state, {
@@ -1497,10 +1614,14 @@ class _RecoveryHarness {
         } else {
           expect(
             resume.forcedOutput,
-            contains('"status":"not_saved"'),
-            reason: 'a crash before the vault write must not claim stored',
+            contains('"status":"not_confirmed"'),
+            reason:
+                'a crash before or after the vault write must not claim stored',
           );
-          expect(resume.forcedOutput, contains('The secret was not saved'));
+          expect(
+            resume.forcedOutput,
+            contains('could not be confirmed as saved'),
+          );
           expect(
             resume.forcedOutput,
             contains('Ask the user to provide it again.'),
