@@ -4,15 +4,6 @@ class SlashCommand {
 
   const SlashCommand({required this.command, required this.description});
 
-  factory SlashCommand.fromJson(Map<String, dynamic> json) {
-    final command = json['command'];
-    final description = json['description'];
-    return SlashCommand(
-      command: command is String ? command : '',
-      description: description is String ? description : '',
-    );
-  }
-
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;

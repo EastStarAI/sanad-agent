@@ -168,6 +168,7 @@ class Capability {
 
   factory Capability.fromJson(Map<String, dynamic> json) {
     final caps = _mapField(json['capabilities']) ?? json;
+    final dictationRelay = _mapField(caps['dictation_relay_v1']);
     final attachmentContract =
         _mapField(caps['attachment_media_v1']) ?? const <String, dynamic>{};
     final attachmentVersion = attachmentContract['version'];
@@ -197,23 +198,21 @@ class Capability {
       dictationUnavailableReason:
           _stringField(caps['dictation_unavailable_reason']),
       dictationRelayVersion: _parseDictationRelayVersion(
-        caps['dictation_relay_v1'],
+        dictationRelay,
       ),
       dictationRelayMaxFrameBytes: _parseDictationRelayMaxFrameBytes(
-        caps['dictation_relay_v1'],
+        dictationRelay,
       ),
       dictationRelayMaxSessionBytes: _parseDictationRelayMaxSessionBytes(
-        caps['dictation_relay_v1'],
+        dictationRelay,
       ),
       dictationRelayMaxSessionSeconds: _parseDictationRelayMaxSessionSeconds(
-        caps['dictation_relay_v1'],
+        dictationRelay,
       ),
       supportsVoiceOrigin: caps['voice_origin_v1'] == true,
       supportsPendingSteerSendNow: caps['pending_steer_send_now_v1'] == true,
-      supportsStreamSequence: _parseStreamSequence(caps['stream_sequence_v1']),
-      supportsWorkspaceFileRead: _parseWorkspaceFileRead(
-        caps['workspace_file_read_v1'],
-      ),
+      supportsStreamSequence: _boolOrVersionedMap(caps['stream_sequence_v1']),
+      supportsWorkspaceFileRead: _boolOrVersionedMap(caps['workspace_file_read_v1']),
       supportsStop: _boolField(caps['supports_stop']),
       supportsWorkplace: _boolField(caps['supports_workplace']),
       supportsAttachments: supportsAttachmentMedia,
@@ -245,7 +244,7 @@ class Capability {
         rawList: caps['thinking_modes_list'],
       ),
       workplacesList: _stringListField(caps['workplaces_list']),
-      slashCommandsList: _slashCommandListField(caps['slash_commands_list']),
+      slashCommandsList: _listField(caps['slash_commands_list'], _slashCommand),
       appearance: appearanceMap,
       agentVersion: _parseAgentVersion(
         caps['agent_version'] ?? json['agent_version'],
@@ -371,9 +370,8 @@ class Capability {
   /// resolve to null, so the hosted channel is treated as unavailable instead of
   /// negotiated. Malformed recognized capability is rejected at the producer
   /// boundary; the Client still refuses defensively.
-  static int? _parseDictationRelayVersion(dynamic raw) {
-    if (raw is! Map) return null;
-    final version = raw['version'];
+  static int? _parseDictationRelayVersion(Map<String, dynamic>? raw) {
+    final version = raw?['version'];
     if (version is int && version == dictationRelayVersion1) return version;
     if (version == '$dictationRelayVersion1') return dictationRelayVersion1;
     return null;
@@ -383,8 +381,8 @@ class Capability {
   ///
   /// A value of the wrong type is a malformed advertisement, not an exception:
   /// capability parsing must never throw on input another device chose.
-  static int _parseDictationRelayMaxFrameBytes(dynamic raw) {
-    final value = raw is Map ? raw['max_frame_bytes'] : null;
+  static int _parseDictationRelayMaxFrameBytes(Map<String, dynamic>? raw) {
+    final value = raw?['max_frame_bytes'];
     // Only an integer is a declared bound: a fractional or textual value
     // is malformed, and truncating it would invent a bound nobody sent.
     final declared = value is int ? value : null;
@@ -397,8 +395,8 @@ class Capability {
   }
 
   /// The declared session byte bound, clamped to the contract maximum.
-  static int _parseDictationRelayMaxSessionBytes(dynamic raw) {
-    final value = raw is Map ? raw['max_session_bytes'] : null;
+  static int _parseDictationRelayMaxSessionBytes(Map<String, dynamic>? raw) {
+    final value = raw?['max_session_bytes'];
     // Only an integer is a declared bound: a fractional or textual value
     // is malformed, and truncating it would invent a bound nobody sent.
     final declared = value is int ? value : null;
@@ -411,8 +409,8 @@ class Capability {
   }
 
   /// The declared session duration bound, clamped to the contract maximum.
-  static int _parseDictationRelayMaxSessionSeconds(dynamic raw) {
-    final value = raw is Map ? raw['max_session_seconds'] : null;
+  static int _parseDictationRelayMaxSessionSeconds(Map<String, dynamic>? raw) {
+    final value = raw?['max_session_seconds'];
     // Only an integer is a declared bound: a fractional or textual value
     // is malformed, and truncating it would invent a bound nobody sent.
     final declared = value is int ? value : null;
@@ -472,7 +470,8 @@ class Capability {
 
   static String? _stringField(dynamic raw) => raw is String ? raw : null;
 
-  static int? _intField(dynamic raw) => raw is num ? raw.toInt() : null;
+  static int? _intField(dynamic raw) =>
+      raw is num && raw.isFinite ? raw.toInt() : null;
 
   static Map<String, dynamic>? _mapField(dynamic raw) {
     if (raw is! Map) return null;
@@ -482,17 +481,21 @@ class Capability {
     };
   }
 
-  static List<String> _stringListField(dynamic raw) => raw is List
-      ? raw.whereType<String>().toList(growable: false)
-      : const [];
+  static List<T> _listField<T>(dynamic raw, T? Function(dynamic) read) =>
+      raw is List ? raw.map(read).whereType<T>().toList() : <T>[];
 
-  static List<SlashCommand> _slashCommandListField(dynamic raw) => raw is! List
-      ? const []
-      : [
-          for (final entry in raw)
-            if (entry is Map)
-              SlashCommand.fromJson(_mapField(entry) ?? const {}),
-        ];
+  static List<String> _stringListField(dynamic raw) =>
+      _listField(raw, _stringField);
+
+  static SlashCommand? _slashCommand(dynamic raw) {
+    final entry = _mapField(raw);
+    final command = _stringField(entry?['command']);
+    if (command == null) return null;
+    return SlashCommand(
+      command: command,
+      description: _stringField(entry?['description']) ?? '',
+    );
+  }
 
   /// Whether thinking options must come from the active model snapshot.
   bool get usesModelThinkingControls => thinkingModeSource == ThinkingModeSource.model;
@@ -528,29 +531,7 @@ class Capability {
     return value.isEmpty ? null : value;
   }
 
-  /// Reads the `stream_sequence_v1` declaration.
-  ///
-  /// Only the presence of an orderly contract is consumed; the declared
-  /// counter name and repair command are documentation for a human reader. An
-  /// unknown future version is still a declaration, because ordering decisions
-  /// follow the ordinals actually present on deltas rather than this flag.
-  static bool _parseStreamSequence(dynamic raw) {
-    if (raw == true) return true;
-    if (raw is! Map) return false;
-    final version = raw['version'];
-    if (version is num) return version.toInt() >= 1;
-    return true;
-  }
-
-  /// Reads the `workspace_file_read_v1` declaration.
-  ///
-  /// `true` or a map with version at least 1 advertises the command. Anything
-  /// else is unsupported: an old Agent silently ignores it and the Client must
-  /// never assume support from a version number.
-  static bool _parseWorkspaceFileRead(dynamic raw) {
-    if (raw == true) return true;
-    if (raw is! Map) return false;
-    final version = raw['version'];
-    return version is num && version.toInt() >= 1;
-  }
+  /// The legacy `true` flag or an explicit, versioned capability block.
+  static bool _boolOrVersionedMap(dynamic raw) =>
+      _boolField(raw) || (_intField(_mapField(raw)?['version']) ?? 0) >= 1;
 }

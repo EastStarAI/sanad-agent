@@ -382,12 +382,16 @@ void main() {
         'slash_commands_list': [
           {'command': 'help', 'description': 'Help'},
           'bad',
-          {'command': 7, 'description': 'kept'},
+          {'command': 7, 'description': 'not a command'},
+          {'description': 'missing command'},
+          {'command': 'status', 'description': 7},
+          {'command': 'legacy'},
         ],
       });
       expect(mixed.slashCommandsList, const [
         SlashCommand(command: 'help', description: 'Help'),
-        SlashCommand(command: '', description: 'kept'),
+        SlashCommand(command: 'status', description: ''),
+        SlashCommand(command: 'legacy', description: ''),
       ]);
     });
   });

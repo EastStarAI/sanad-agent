@@ -43,10 +43,9 @@ malformed value.
 
 ### G1 - Implementation
 
-- [x] Shared field helpers (`_boolField`, `_stringField`, `_intField`,
-      `_mapField`, `_stringListField`, `_slashCommandListField`) used by every
-      field of their shape; `SlashCommand.fromJson` reads its two fields under
-      the same rule.
+- [x] Shared shape readers in `Capability`: a single list reader drops
+      unreadable entries, including slash commands without a readable command.
+      An unreadable stream contract does not enable repair.
 
 ### G2 - Verification
 
