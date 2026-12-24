@@ -91,22 +91,23 @@ This contract applies to `client/lib/features/notifications/`.
   interaction's real arrival, so cold-start queue/bootstrap time is inside the
   bound; when it ends without the ask, the ask's conversation opens instead of
   losing the decision, and a proven-resolved or expired ask stays stale. A
-  pressed decision is recorded before waiting or sending in the bounded
-  app-private `notifications_push_pending_decisions` store (presentation payload,
-  action id, account user id) and kept until the Agent confirms the ask ended
-  (replay resolution, authoritative answered snapshot, or a newer ask replacing
-  it); it is delivered at most once per run, including once at the next start
-  when the exact ask is still pending, and is dropped on sign-out, account
-  switch, expiry, or an ended ask. Drained and live interactions share one serial
-  lane so acknowledgement order equals tap order; the pending snapshot reserves
-  that lane first, so a live tap arriving while it is read is handled after the
-  drained taps, and each tap keeps the account generation, origin device, and
-  request id it arrived with. Android launcher
+  repeated press for the same ask sends no second decision in the same run.
+  Nothing is persisted across a process close: the ask stays pending on the
+  Agent and the user answers it in the conversation. A sign-out or account
+  switch during the wait drops the press without answering or opening. The
+  native queue keeps a press until its decision was answered or its conversation
+  was opened, and only then acknowledges its `tap_id`; a dropped, stale,
+  expired, signed-out, or account-switched press is not acknowledged. Drained
+  and live interactions share one serial lane so acknowledgement order equals
+  tap order; the pending snapshot reserves that lane first, so a live tap
+  arriving while it is read is handled after the drained taps, and each tap
+  keeps the account generation, origin device, and request id it arrived with.
+  Android launcher
   intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
   is present (keeping local-only intents unchanged), pass only `sanad_envelope`
-  with `action_id = "open"` (ignored when Firebase is unconfigured), and hold
+  with `action_id = \"open\"` (ignored when Firebase is unconfigured), and hold
   unhandled taps in a bounded in-process FIFO until the active engine
-  acknowledges each `tap_id` after handling. iOS holds one bounded FIFO in
+  acknowledges each handled `tap_id`. iOS holds one bounded FIFO in
   `SanadPushCore`: sink, drain, and acknowledgement belong to the active engine
   binding, and a superseded engine's calls are ignored. Legacy local, desktop,
   and web paths keep `NotificationSessionOpener` unchanged.

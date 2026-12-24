@@ -344,13 +344,14 @@ command; no new authorization path exists for mobile.
   conversation opens and the user answers there; a proven-resolved or expired
   ask stays stale. A decision is never applied to a newer ask of the same
   session.
-- A pressed decision is recorded before waiting or sending in the bounded
-  app-private `notifications_push_pending_decisions` store (presentation payload,
-  action id, account user id) and kept until the Agent confirms the ask ended
-  (replay resolution, authoritative answered snapshot, or a newer ask replacing
-  it). It is delivered at most once per run, including once at the next start
-  when the exact ask is still pending, and is dropped on sign-out, account
-  switch, expiry, or an ended ask.
+- A repeated press for the same ask sends no second decision in the same run.
+  Nothing is persisted across a process close: if the app closes between the
+  press and the answer, the ask stays pending on the Agent and the user answers
+  it in the conversation. A sign-out or account switch during the wait drops
+  the press without answering or opening.
+- The native queue keeps a press until its decision was answered or its
+  conversation was opened, and only then acknowledges its `tap_id`; a dropped,
+  stale, expired, signed-out, or account-switched press is not acknowledged.
 - **Open** (the ordinary click) navigates to the session and request.
 - Nothing is answered optimistically, and no Client state is mutated by the
   response: the in-app prompt clears from the Agent's resolved event.
@@ -372,8 +373,9 @@ command; no new authorization path exists for mobile.
   in-process FIFO of unacknowledged taps across activity recreation while
   ignoring stale detach, cancel, drain, and `ackInteraction` calls from
   superseded engines. `MobilePushService.start()` subscribes to the event
-  streams before draining `takePendingInteractions()` and acknowledges each
-  `tap_id` only after handling completes while active.
+  streams before draining `takePendingInteractions()`, and acknowledges a
+  `tap_id` while active only after its decision was answered or its
+  conversation was opened; a dropped or stale press is not acknowledged.
   `SanadFirebaseMessagingService` forwards `onNewToken` and `onMessageReceived`
   (copying `notification.title` and `notification.body` into `data` for
   foreground parsing). Background and terminated notification taps arrive as

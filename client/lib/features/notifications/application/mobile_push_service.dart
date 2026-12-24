@@ -6,7 +6,6 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
-import 'package:sanad_client/features/notifications/data/pending_notification_decision_store.dart';
 import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
@@ -15,7 +14,6 @@ import 'package:sanad_client/features/notifications/domain/models/notification_k
 import 'package:sanad_client/features/notifications/domain/models/notification_payload.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
 import 'package:sanad_client/features/notifications/domain/services/mobile_foreground_policy.dart';
-import 'package:sanad_client/features/notifications/domain/services/notification_ask_registry.dart';
 
 /// Resolves the inventory an interaction may resolve its origin against.
 ///
@@ -67,9 +65,6 @@ class MobilePushService {
     bool Function(DeliveredPushAsk ask)? isAskResolvedByReplay,
     DeliveredAskStateResolver? resolveDeliveredAsk,
     Duration? deliveredReadTimeout,
-    NotificationAskRegistry? askRegistry,
-    PendingNotificationDecisionStore? pendingDecisionStore,
-    String? Function()? readAccountId,
     DateTime Function()? clock,
   }) : _transport = transport,
        _notifications = notifications,
@@ -85,9 +80,6 @@ class MobilePushService {
        _isAskResolvedByReplay = isAskResolvedByReplay,
        _resolveDeliveredAsk = resolveDeliveredAsk,
        _deliveredReadTimeout = deliveredReadTimeout ?? const Duration(milliseconds: 400),
-       _askRegistry = askRegistry,
-       _pendingDecisionStore = pendingDecisionStore,
-       _readAccountId = readAccountId,
        _clock = clock ?? DateTime.now;
 
   /// Bound on waiting for the Agent's replayed ask, counted from the press's
@@ -199,9 +191,6 @@ class MobilePushService {
   final bool Function(DeliveredPushAsk ask)? _isAskResolvedByReplay;
   final DeliveredAskStateResolver? _resolveDeliveredAsk;
   final Duration _deliveredReadTimeout;
-  final NotificationAskRegistry? _askRegistry;
-  final PendingNotificationDecisionStore? _pendingDecisionStore;
-  final String? Function()? _readAccountId;
   final DateTime Function() _clock;
 
   static final Logger _logger = Logger('notifications.push.service');
@@ -211,8 +200,6 @@ class MobilePushService {
   final Set<String> _inFlightTapIds = <String>{};
   final Set<String> _completedTapIds = <String>{};
   final Set<String> _sentDecisionKeys = <String>{};
-  Future<void>? _restorePending;
-  bool _pruningDecisions = false;
 
   /// The one serial lane every interaction enters, drained or live.
   Future<void> _interactionTail = Future<void>.value();
@@ -238,7 +225,6 @@ class MobilePushService {
     final pendingAccountKey = _readSessionKey?.call();
     final pendingArrivedAt = _clock();
     final pending = _transport.takePendingInteractions();
-    _askRegistry?.addListener(_onAskRegistryChanged);
     final pendingBatch = _chainInteraction(() async {
       for (final message in await pending) {
         if (_disposed) break;
@@ -246,7 +232,6 @@ class MobilePushService {
           _arrivalFor(message, accountKey: pendingAccountKey, arrivedAt: pendingArrivedAt),
         );
       }
-      await restorePendingDecisions();
     });
     _subscriptions.add(
       _transport.interactions.listen(
@@ -365,22 +350,18 @@ class MobilePushService {
       final payload = message.payload;
       if (payload == null) {
         _logger.fine('dropped an unreadable push interaction');
-        await _ackIfActive(tapId);
         return null;
       }
       if (!_isAuthenticated() && !_isAuthPending()) {
         _logger.info('dropped a push interaction while signed out');
-        await _ackIfActive(tapId);
         return NotificationActionOutcome.dropped;
       }
       if (_isStaleGeneration(arrival)) {
         _logger.info('dropped a push interaction from another account generation');
-        await _ackIfActive(tapId);
         return NotificationActionOutcome.dropped;
       }
       if (payload.isExpiredAt(_clock())) {
         _logger.info('dropped an interaction with an expired ask');
-        await _ackIfActive(tapId);
         return NotificationActionOutcome.stale;
       }
 
@@ -397,7 +378,6 @@ class MobilePushService {
           await _ackIfActive(tapId);
           return NotificationActionOutcome.responded;
         }
-        await _recordPendingDecision(arrival, message.actionId!, payload);
         final actionOutcome = await _actionRouter.handle(
           payload,
           message.actionId,
@@ -408,17 +388,8 @@ class MobilePushService {
               !_isStaleGeneration(arrival),
         );
         if (_disposed) return null;
-        switch (actionOutcome) {
-          case NotificationActionOutcome.responded:
-            _sentDecisionKeys.add(decisionKey);
-          case NotificationActionOutcome.stale:
-            await _removePendingDecision(payload.sessionId, requestId);
-          case NotificationActionOutcome.dropped:
-            if ((!_isAuthenticated() && !_isAuthPending()) || _isStaleGeneration(arrival)) {
-              await _removePendingDecision(payload.sessionId, requestId);
-            }
-          case NotificationActionOutcome.opened:
-            break;
+        if (actionOutcome == NotificationActionOutcome.responded) {
+          _sentDecisionKeys.add(decisionKey);
         }
         outcome = actionOutcome;
       } else {
@@ -426,17 +397,14 @@ class MobilePushService {
         if (_disposed) return null;
         if (!_isAuthenticated()) {
           _logger.info('dropped a push interaction after sign-out');
-          await _ackIfActive(tapId);
           return NotificationActionOutcome.dropped;
         }
         if (_isStaleGeneration(arrival)) {
           _logger.info('dropped a push interaction after account switch');
-          await _ackIfActive(tapId);
           return NotificationActionOutcome.dropped;
         }
         if (payload.isExpiredAt(_clock())) {
           _logger.info('dropped an interaction with an expired ask');
-          await _ackIfActive(tapId);
           return NotificationActionOutcome.stale;
         }
         final readyAccountKey = _readSessionKey?.call();
@@ -457,7 +425,12 @@ class MobilePushService {
           if (_disposed) return null;
         }
       }
-      await _ackIfActive(tapId);
+      // The native queue keeps the press until it was answered or its
+      // conversation was opened; a dropped or stale press is not acknowledged.
+      if (outcome == NotificationActionOutcome.responded ||
+          outcome == NotificationActionOutcome.opened) {
+        await _ackIfActive(tapId);
+      }
       _logger.info('push interaction handled: ${outcome.name}');
       return outcome;
     } finally {
@@ -474,180 +447,13 @@ class MobilePushService {
   /// alone, an offline device, a missing or stale snapshot, a still-open ask,
   /// a newer ask, tray read failure/timeout, or an account switch removes
   /// nothing.
-  /// Delivers decisions that outlived the process that received them.
-  ///
-  /// Each exact pending ask is answered at most once per run; an ended ask,
-  /// expiry, sign-out, or a different account drops the stored decision.
-  Future<void> restorePendingDecisions() {
-    final running = _restorePending;
-    if (running != null) return running;
-    final future = _restorePendingDecisions();
-    _restorePending = future;
-    return future.whenComplete(() {
-      if (identical(_restorePending, future)) _restorePending = null;
-    });
-  }
-
-  Future<void> _restorePendingDecisions() async {
-    final store = _pendingDecisionStore;
-    if (store == null || _disposed || !_transport.isSupported) return;
-    if (!_isAuthenticated()) {
-      if (!_isAuthPending()) await clearPendingDecisions();
-      return;
-    }
-    final List<PendingNotificationDecision> decisions;
-    try {
-      decisions = await store.read();
-    } catch (error) {
-      _logger.fine('pending decision restore read failed: $error');
-      return;
-    }
-    for (final decision in decisions) {
-      if (_disposed) return;
-      if (!_isAuthenticated()) {
-        if (!_isAuthPending()) await clearPendingDecisions();
-        return;
-      }
-      if (_decisionAccountDropped(decision) || _decisionEnded(decision)) {
-        await _removePendingDecision(decision.sessionId, decision.requestId);
-        continue;
-      }
-      final key = _decisionKey(decision.sessionId, decision.requestId);
-      if (_sentDecisionKeys.contains(key)) continue;
-      final payload = _decisionPayload(decision);
-      if (payload == null) {
-        await _removePendingDecision(decision.sessionId, decision.requestId);
-        continue;
-      }
-      final outcome = await _actionRouter.handle(
-        payload,
-        decision.actionId,
-        arrivedAt: _clock(),
-        canRespond: () =>
-            !_disposed && _isAuthenticated() && !_decisionAccountDropped(decision),
-      );
-      if (_disposed) return;
-      if (outcome == NotificationActionOutcome.responded) {
-        _sentDecisionKeys.add(key);
-      } else if (outcome == NotificationActionOutcome.stale ||
-          outcome == NotificationActionOutcome.dropped) {
-        await _removePendingDecision(decision.sessionId, decision.requestId);
-      }
-    }
-  }
-
-  Future<void> clearPendingDecisions() async {
-    _sentDecisionKeys.clear();
-    try {
-      await _pendingDecisionStore?.clear();
-    } catch (error) {
-      _logger.warning('could not clear pending notification decisions: $error');
-    }
-  }
-
-  Future<void> _prunePendingDecisions() async {
-    final store = _pendingDecisionStore;
-    if (store == null || _disposed || _pruningDecisions) return;
-    _pruningDecisions = true;
-    try {
-      final decisions = await store.read();
-      for (final decision in decisions) {
-        if (_disposed) return;
-        if (_decisionAccountDropped(decision) || _decisionEnded(decision)) {
-          await _removePendingDecision(decision.sessionId, decision.requestId);
-        }
-      }
-    } catch (error) {
-      _logger.fine('pending decision prune failed: $error');
-    } finally {
-      _pruningDecisions = false;
-    }
-  }
-
-  void _onAskRegistryChanged() {
-    unawaited(_prunePendingDecisions());
-  }
-
   static String _decisionKey(String sessionId, String requestId) =>
       '$sessionId\u0000$requestId';
-
-  NotificationPayload? _decisionPayload(PendingNotificationDecision decision) =>
-      NotificationPayload.fromPresentationPayload(decision.payload);
-
-  DeliveredPushAsk _decisionAsk(PendingNotificationDecision decision) {
-    final payload = _decisionPayload(decision);
-    return DeliveredPushAsk(
-      handle: 'decision:${decision.sessionId}:${decision.requestId}',
-      sessionId: decision.sessionId,
-      kind: (payload?.kind ?? NotificationKind.permissionRequest).wire,
-      requestId: decision.requestId,
-      deviceId: decision.deviceId,
-    );
-  }
-
-  bool _decisionAccountDropped(PendingNotificationDecision decision) {
-    final account = _readAccountId?.call();
-    if (account == null) return false;
-    return decision.accountId != null && decision.accountId != account;
-  }
-
-  bool _decisionEnded(PendingNotificationDecision decision) {
-    final ask = _decisionAsk(decision);
-    if (_isAskResolvedByReplay?.call(ask) ?? false) return true;
-    if (_resolveDeliveredAsk?.call(ask) == DeliveredAskState.answered) return true;
-    final payload = _decisionPayload(decision);
-    if (payload == null || payload.isExpiredAt(_clock())) return true;
-    final registry = _askRegistry;
-    if (registry == null) return false;
-    if (registry.findPending(
-          sessionId: decision.sessionId,
-          requestId: decision.requestId,
-          deviceId: decision.deviceId,
-        ) !=
-        null) {
-      return false;
-    }
-    final current = registry.pendingFor(decision.sessionId, deviceId: decision.deviceId);
-    return current != null && current.requestId != decision.requestId;
-  }
-
-  Future<void> _recordPendingDecision(
-    _InteractionArrival arrival,
-    String actionId,
-    NotificationPayload payload,
-  ) async {
-    final store = _pendingDecisionStore;
-    final requestId = arrival.requestId;
-    if (store == null || requestId == null || requestId.isEmpty) return;
-    try {
-      await store.write(
-        PendingNotificationDecision(
-          sessionId: payload.sessionId,
-          requestId: requestId,
-          deviceId: payload.deviceId ?? '',
-          actionId: actionId,
-          accountId: _readAccountId?.call(),
-          payload: payload.toPresentationPayload(),
-        ),
-      );
-    } catch (error) {
-      _logger.warning('could not record a pending notification decision: $error');
-    }
-  }
-
-  Future<void> _removePendingDecision(String sessionId, String requestId) async {
-    try {
-      await _pendingDecisionStore?.remove(sessionId: sessionId, requestId: requestId);
-    } catch (error) {
-      _logger.warning('could not remove a pending notification decision: $error');
-    }
-  }
 
   Future<void> reconcileDeliveredAsks() async {
     if (_disposed || !_transport.isSupported || !_isAuthenticated()) return;
     final capturedAccountKey = _readSessionKey?.call();
     if (capturedAccountKey == null) return;
-    await _prunePendingDecisions();
     final inventory = await _awaitAuthoritativeState();
     if (inventory == null || _disposed || !_isAuthenticated()) return;
     if (_readSessionKey?.call() != capturedAccountKey) return;
@@ -735,7 +541,6 @@ class MobilePushService {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
-    _askRegistry?.removeListener(_onAskRegistryChanged);
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
