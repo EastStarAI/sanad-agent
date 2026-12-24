@@ -11,6 +11,7 @@ import '../session_history_revision_repository.dart';
 import '../agent_state_database.dart';
 import '../message_history_identity.dart';
 import '../persisted_runtime_state_repository.dart';
+import '../suspended_checkpoint_repository.dart';
 import 'manual_owner_projection.dart';
 import 'pending_input_repository.dart';
 import 'queue_steer_promotion.dart';
@@ -521,10 +522,7 @@ class SessionExecutionStateCoordinator {
 
       MessageHistoryIdentity.persist(tx.db, sessionId, historyMessage);
       SessionHistoryRevisionRepository.bumpDatabase(tx.db, sessionId);
-      tx.db.execute(
-        'DELETE FROM suspended_checkpoints WHERE tool_call_id = ?',
-        [toolCallId],
-      );
+      SuspendedCheckpointRepository.deleteByToolCallId(tx.db, toolCallId);
       richResults.remove(toolCallId);
       _storeRichCheckpointMap(metadata, richResults);
       _workItems.transitionWorkItemState(

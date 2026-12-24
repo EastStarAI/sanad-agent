@@ -180,6 +180,20 @@ class SessionWorkItemRepository {
     return SessionWorkItem.fromRow(rows.first);
   }
 
+  /// Whether the session's active work item still executes [toolCallId].
+  ///
+  /// The work item's `currently_executing_tools` is the durable ownership of an
+  /// in-flight call: session recovery replays it or terminalizes it, so another
+  /// owner must not delete the checkpoint it is working from.
+  bool isExecutingTool(String sessionId, String toolCallId) {
+    final active = findActiveWorkItem(sessionId);
+    if (active == null) return false;
+    final executing =
+        active.continuationMetadata['currently_executing_tools'] as List? ??
+        const [];
+    return executing.contains(toolCallId);
+  }
+
   /// Finds all queued work items in FIFO order.
   List<SessionWorkItem> findQueuedWorkItems(String sessionId) {
     final rows = _db.select(

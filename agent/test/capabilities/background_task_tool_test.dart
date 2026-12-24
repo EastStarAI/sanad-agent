@@ -147,6 +147,24 @@ void main() {
     sibling.$2.complete(ToolExecutionResult.text('done'));
   });
 
+  test('stop of an already answered wait does not cancel the call', () async {
+    final own = await movedTask(sessionId: ownSession, toolCallId: 'call-own');
+    registry.markAwaitingUserForCall(ownSession, 'call-own');
+    registry.markWaitAnswered(ownSession, 'call-own', runsTool: false);
+
+    final stopped = await run({'action': 'stop', 'task_id': own.$1.taskId});
+
+    expect(stopped, contains('already answering'));
+    expect(registry.task(own.$1.taskId), isNotNull);
+    expect(
+      records.findTask(own.$1.taskId)!.status,
+      BackgroundToolTaskStatus.awaitingUser,
+    );
+
+    own.$2.complete(ToolExecutionResult.text('done'));
+    await Future<void>.delayed(Duration.zero);
+  });
+
   test('an action outside the three is refused', () async {
     await expectLater(
       run({'action': 'wait', 'task_id': 'x'}),

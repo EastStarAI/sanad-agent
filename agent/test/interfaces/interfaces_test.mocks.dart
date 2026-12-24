@@ -2059,11 +2059,13 @@ class MockSessionManager extends _i1.Mock implements _i5.SessionManager {
   bool claimSuspendedCheckpointDecision({
     required String? requestId,
     required String? status,
+    Map<String, dynamic>? resolvedDecision,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#claimSuspendedCheckpointDecision, [], {
               #requestId: requestId,
               #status: status,
+              #resolvedDecision: resolvedDecision,
             }),
             returnValue: false,
           )
@@ -2774,11 +2776,13 @@ class MockSessionDB extends _i1.Mock implements _i19.SessionDB {
   bool claimSuspendedCheckpointDecision({
     required String? requestId,
     required String? status,
+    Map<String, dynamic>? resolvedDecision,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#claimSuspendedCheckpointDecision, [], {
               #requestId: requestId,
               #status: status,
+              #resolvedDecision: resolvedDecision,
             }),
             returnValue: false,
           )
