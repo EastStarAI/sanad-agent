@@ -18,12 +18,17 @@ abstract final class RightPanelWidths {
     if (availableWidth < minimumConversation + minimum) return null;
     return availableWidth - minimumConversation;
   }
+}
 
-  /// Docked panel width for [availableWidth] and the owner's [requested]
-  /// width: the request kept above [minimum] and inside the conversation
-  /// budget.
-  static double? dockWidth(double availableWidth, {double requested = preferred}) {
-    final max = maxDockWidth(availableWidth);
-    return max == null ? null : requested.clamp(minimum, max).toDouble();
-  }
+/// Width budget of the Files tab's tree column beside its open file.
+abstract final class RightPanelFileTreeWidths {
+  /// The width the tree column starts at, and the one a restart returns to.
+  static const double preferred = 180;
+
+  /// The narrowest the tree column shrinks to; it has no maximum of its own.
+  static const double minimum = 140;
+
+  /// Below this panel width (and inside the sheet) two columns do not fit, so
+  /// the tree and the file share the panel as two views instead.
+  static const double twoPaneMinimum = 360;
 }

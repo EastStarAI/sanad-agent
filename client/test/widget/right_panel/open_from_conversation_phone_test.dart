@@ -22,9 +22,9 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
-        builder: (context, tab) => Text('viewer ${tab.id}'),
-        label: (context, tab) => tab.id,
+        RightPanelTabKind.files,
+        builder: (context, tab) => Text('viewer ${tab.filePath}'),
+        label: (context, tab) => tab.filePath ?? 'Files',
       );
 
     await tester.pumpWidget(

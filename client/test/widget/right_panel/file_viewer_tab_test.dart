@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/stores/conversation_c
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
@@ -59,7 +60,7 @@ void main() {
   setUp(() {
     transport = _QueuedFileTransport();
     repository = ConversationCacheRepository(cache: ConversationCacheStore(), transport: transport);
-    store = FileViewerStore(repository: repository);
+    store = FileViewerStore(source: RepositoryWorkspaceFileSource(repository));
   });
 
   tearDown(() => store.dispose());
@@ -71,7 +72,6 @@ void main() {
     String? workspaceId = 'ws-1',
     Locale locale = const Locale('en'),
     Size size = const Size(380, 600),
-    VoidCallback? onClose,
   }) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
@@ -88,7 +88,6 @@ void main() {
             sessionId: sessionId,
             workspaceId: workspaceId,
             path: path,
-            onClose: onClose ?? () {},
           ),
         ),
       ),
@@ -110,7 +109,9 @@ void main() {
     expect(find.byType(CodeContentView), findsOneWidget);
     expect(find.text('1\n2'), findsOneWidget);
     expect(find.byType(SelectableText), findsOneWidget);
-    expect(find.byKey(const Key('right_panel_file_header_path')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_file_header_path')), findsNothing);
+    expect(find.byKey(const Key('right_panel_file_close_btn')), findsNothing);
+    expect(find.byKey(const Key('right_panel_file_refresh_btn')), findsNothing);
     expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
     expect(find.byKey(const Key('right_panel_file_retry_btn')), findsNothing);
   });
@@ -275,7 +276,7 @@ void main() {
     expect(store.entryFor('notes.txt').lines, ['line1', 'line2', 'line3']);
     expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
 
-    await tester.tap(find.byKey(const Key('right_panel_file_refresh_btn')));
+    store.refresh('notes.txt');
     await tester.pumpAndSettle();
     expect(transport.workspaceFileReadRequests.last['offset'], '0');
     expect(find.text('fresh'), findsOneWidget);
@@ -341,11 +342,9 @@ void main() {
     await pumpViewer(tester, path: hostile);
     await tester.pumpAndSettle();
     expect(fileTabLabel(hostile), 'gnp.exe.txt');
-    expect(
-      tester.widget<Text>(find.byKey(const Key('right_panel_file_header_path'))).data,
-      'lib/gnp.exe.txt',
-    );
-    expect(find.text('gnp.exe.txt'), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_file_header_path')), findsNothing);
+    expect(find.text('gnp.exe.txt'), findsNothing, reason: 'the viewer no longer renders a header path');
+    expect(find.textContaining('\u202E'), findsNothing);
   });
 
   test('a late page never lands after the scope changes', () async {
@@ -376,9 +375,9 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
-        builder: (context, tab) => Text('body ${tab.id}'),
-        label: (context, tab) => fileTabLabel(tab.id),
+        RightPanelTabKind.files,
+        builder: (context, tab) => Text('body ${tab.filePath}'),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
     await tester.pumpWidget(
       MaterialApp(
@@ -430,16 +429,15 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
+        RightPanelTabKind.files,
         builder: (context, tab) => FileViewerTab(
           store: store,
           device: device,
           sessionId: 's1',
           workspaceId: 'ws-1',
-          path: tab.id,
-          onClose: () => panel.close(tab),
+          path: tab.filePath!,
         ),
-        label: (context, tab) => fileTabLabel(tab.id),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
 
     tester.view.devicePixelRatio = 1.0;
@@ -465,10 +463,8 @@ void main() {
     final sheetRect = tester.getRect(find.byKey(const Key('right_panel_sheet')));
     expect(sheetRect.height, closeTo(844 * 2 / 3, 2));
     expect(Directionality.of(tester.element(find.byType(AppMarkdownRenderer))), TextDirection.rtl);
-    expect(
-      tester.widget<Text>(find.byKey(const Key('right_panel_file_header_path'))).textDirection,
-      TextDirection.ltr,
-    );
+    expect(find.byKey(const Key('right_panel_file_header_path')), findsNothing);
+    expect(find.byKey(const Key('right_panel_file_close_btn')), findsNothing);
 
     panel.open(RightPanelTab.file('lib/wide.dart'));
     await tester.pumpAndSettle();
@@ -528,16 +524,15 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
+        RightPanelTabKind.files,
         builder: (context, tab) => FileViewerTab(
           store: store,
           device: device,
           sessionId: 's1',
           workspaceId: 'ws-1',
-          path: tab.id,
-          onClose: () => panel.close(tab),
+          path: tab.filePath!,
         ),
-        label: (context, tab) => fileTabLabel(tab.id),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
 
     tester.view.devicePixelRatio = 1.0;
@@ -587,16 +582,15 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
+        RightPanelTabKind.files,
         builder: (context, tab) => FileViewerTab(
           store: store,
           device: device,
           sessionId: 's1',
           workspaceId: 'ws-1',
-          path: tab.id,
-          onClose: () => panel.close(tab),
+          path: tab.filePath!,
         ),
-        label: (context, tab) => fileTabLabel(tab.id),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
 
     tester.view.devicePixelRatio = 1.0;
@@ -689,16 +683,15 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
+        RightPanelTabKind.files,
         builder: (context, tab) => FileViewerTab(
           store: store,
           device: device,
           sessionId: 's1',
           workspaceId: 'ws-1',
-          path: tab.id,
-          onClose: () => panel.close(tab),
+          path: tab.filePath!,
         ),
-        label: (context, tab) => fileTabLabel(tab.id),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
 
     tester.view.devicePixelRatio = 1.0;
