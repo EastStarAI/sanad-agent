@@ -78,6 +78,8 @@ name shared by different skills in different roots stays distinguishable.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---:|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 12.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-816-skill-name-once] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 7.3 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 19.9m wall; lines 70 vs 375; weight 3 vs -; review rounds 1
