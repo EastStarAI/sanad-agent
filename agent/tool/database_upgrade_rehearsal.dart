@@ -36,9 +36,6 @@ const String _copyFileName = 'state.db';
 /// Bound on every printed failure cause so an exception never floods a report.
 const int _maxCauseLength = 240;
 
-/// SQLite primary result code for `SQLITE_CANTOPEN`.
-const int _sqliteCantOpen = 14;
-
 const int _exitSuccess = 0;
 const int _exitRefusedOrRowLoss = 1;
 const int _exitUsageOrInput = 2;
@@ -342,25 +339,19 @@ _CopyTarget _prepareCopyTarget(_Arguments args) {
 /// connection with `SQLITE_READONLY` (code 8), while read-only mode alone
 /// already forbids every write.
 ///
-/// SQLite opens a WAL-mode database lazily: a source with no `-shm` (for
-/// example a cleanly closed `state.db` copied alone) opens read-only and only
-/// fails on its first read with `SQLITE_CANTOPEN`. That case retries through
-/// an immutable read-only URI, which is exact only when no non-empty `-wal` or
-/// hot `-journal` is present and so never drops uncheckpointed writes.
+/// A read-only open of a WAL-mode database still needs its `-shm`. When none
+/// exists (a cleanly closed `state.db`), the usual SQLite build creates `-wal`
+/// and `-shm` beside the source and leaves them there, while the macOS system
+/// build refuses with `SQLITE_CANTOPEN`. Such a source is read through an
+/// immutable read-only URI instead; every other source keeps the normal open
+/// and its locks.
 void _copyDatabaseReadOnly(String sourcePath, String copyPath) {
   if (_pathExists(copyPath)) {
     throw StateError('refusing to overwrite existing target: $copyPath');
   }
-  try {
-    _vacuumInto(sourcePath, copyPath, immutable: false);
-  } on SqliteException catch (error) {
-    if (error.resultCode != _sqliteCantOpen ||
-        _hasUncheckpointedSidecar(sourcePath)) {
-      rethrow;
-    }
-    _deleteIfExists(copyPath);
-    _vacuumInto(sourcePath, copyPath, immutable: true);
-  }
+  // SQLite keeps the sidecars beside the real file, not beside a symlink.
+  final realPath = File(sourcePath).resolveSymbolicLinksSync();
+  _vacuumInto(realPath, copyPath, immutable: _isClosedWalDatabase(realPath));
 }
 
 /// Runs `VACUUM INTO` from a read-only source connection, optionally through
@@ -373,9 +364,9 @@ void _vacuumInto(
   final source = immutable
       ? sqlite3.open(
           Uri.file(sourcePath)
-              .replace(queryParameters: const <String, String>{
-                'immutable': '1',
-              })
+              .replace(
+                queryParameters: const <String, String>{'immutable': '1'},
+              )
               .toString(),
           mode: OpenMode.readOnly,
           uri: true,
@@ -389,14 +380,22 @@ void _vacuumInto(
   }
 }
 
-/// Whether a WAL or rollback journal that may hold uncheckpointed writes sits
-/// beside [sourcePath].
-bool _hasUncheckpointedSidecar(String sourcePath) {
-  for (final suffix in const <String>['-wal', '-journal']) {
-    final sidecar = File('$sourcePath$suffix');
-    if (sidecar.existsSync() && sidecar.lengthSync() > 0) return true;
+/// Whether [path] is a WAL-mode database that no connection has open and whose
+/// writes are all in the main file: every open WAL connection keeps a `-shm`,
+/// and a non-empty `-wal` holds writes the main file lacks.
+bool _isClosedWalDatabase(String path) {
+  final file = File(path).openSync();
+  final List<int> header;
+  try {
+    header = file.readSync(20);
+  } finally {
+    file.closeSync();
   }
-  return false;
+  // Header byte 18 is the write version: 2 means WAL.
+  if (header.length < 20 || header[18] != 2) return false;
+  final wal = File('$path-wal');
+  return !_pathExists('$path-shm') &&
+      !(wal.existsSync() && wal.lengthSync() > 0);
 }
 
 /// Result of one `AgentStateDatabase.externalFile` open of the rehearsal copy.

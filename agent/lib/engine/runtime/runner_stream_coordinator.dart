@@ -704,7 +704,10 @@ class RunnerStreamCoordinator {
           rethrow;
         }
         host.recoveryCoordinator.recordProviderAttempt(
-            attemptsByProviderInstanceId, provider, providerAttempt);
+          attemptsByProviderInstanceId,
+          provider,
+          providerAttempt,
+        );
         final refreshedRouting = host.turnRoute.resolveTurnRouting();
         final routeChanged =
             refreshedRouting.providerId != previousProvider ||
@@ -797,6 +800,12 @@ class RunnerStreamCoordinator {
           onToolEvent: onToolEvent,
         );
         if (host.admissionGate.stopRequested) return;
+        // An all-malformed round spends the turn's continuation budget; when
+        // it is exhausted the turn closes with a readable failure, never a
+        // silent tool-only answer.
+        if (!continuation.claimMalformedToolContinuation(toolCalls)) {
+          host.recoveryCoordinator.throwMalformedToolCallsExhausted();
+        }
         yield* streamNextResponse(
           runtimeSystemPrompt: runtimeSystemPrompt,
           onToolEvent: onToolEvent,
