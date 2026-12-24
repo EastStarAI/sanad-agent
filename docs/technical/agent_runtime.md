@@ -643,7 +643,10 @@ with a non-empty token, stores `recovery_reason = pending_delete`, the cancel
 command request id as `stop_request_id`, and one `pending_steer` item carrying
 the deleted text; the daemon publishes `session.stop_draft_recovery` after
 commit. Non-cancelled outcomes and token-less legacy commands write no outcome
-and emit no event. Acknowledgement accepts only the matching owner token, and
+and emit no event. A live run is not required: when the session has no active
+turn, the pending row's own `run_id`/`generation` authorize the cancel, so a
+waiting steer on a stopped session can still be deleted. Acknowledgement accepts
+only the matching owner token, and
 history redelivers an unacknowledged outcome until then. The owning client
 applies it once to the target session's persisted draft through the
 device-scoped recovery subscription (deduping by request id across restart),

@@ -61,6 +61,12 @@ class SocketConversationCommandGateway implements ConversationCommandGateway {
   void sendCommand({
     required String command,
     Map<String, dynamic>? payload,
+  }) => _send(command: command, payload: payload);
+
+  void _send({
+    required String command,
+    Map<String, dynamic>? payload,
+    String? requestId,
   }) {
     if (!_controller.isConnected) return;
 
@@ -70,6 +76,7 @@ class SocketConversationCommandGateway implements ConversationCommandGateway {
           : (_config.accountDeviceId ?? _config.id),
       command: command,
       payload: payload,
+      requestId: requestId,
     );
   }
 
@@ -101,7 +108,7 @@ class SocketConversationCommandGateway implements ConversationCommandGateway {
 
     final completer = Completer<Map<String, dynamic>>();
     _pendingRequests[requestId] = completer;
-    sendCommand(command: command, payload: payload);
+    _send(command: command, payload: payload, requestId: requestId);
 
     try {
       return await completer.future.timeout(timeout);

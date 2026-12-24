@@ -720,6 +720,7 @@ void setupDI() {
         metadata: getIt<UserSecretMetadataRepository>(),
       ),
       notifications: getIt<NotificationDispatcher>(),
+      checkpointStore: getIt<SuspendedCheckpointStore>(),
       backgroundTasks: getIt<ToolBackgroundRegistry>(),
     ),
   );

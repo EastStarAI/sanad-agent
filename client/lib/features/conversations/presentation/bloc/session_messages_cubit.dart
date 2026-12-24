@@ -890,7 +890,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         modelId: modelId,
       );
 
-  Future<void> respondToSuspendedRequest(
+  Future<bool> respondToSuspendedRequest(
     DeviceSuspendedRequest request, {
     required bool allow,
     String? scope,

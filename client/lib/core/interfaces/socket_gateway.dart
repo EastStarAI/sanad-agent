@@ -3,6 +3,7 @@ abstract class ISocketGateway {
     required String deviceId,
     required String command,
     Map<String, dynamic>? payload,
+    String? requestId,
   });
 
   void sendToolResult({

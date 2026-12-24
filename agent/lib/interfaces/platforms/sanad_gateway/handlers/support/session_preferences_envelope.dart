@@ -129,14 +129,34 @@ Map<String, dynamic>? buildSessionPreferencesEnvelope({
       requestId: requestId,
     );
     if (route.changed && route.eventId != null) {
+      final payload = <String, dynamic>{
+        ...route.toPayload(),
+        if (hasThinkingModeKey) 'thinking_mode': effectiveThinkingMode,
+      };
+      if (notificationsEnabled is bool) {
+        // This event is the command's only answer, so it restates the same
+        // conversation projection session_updated owns; otherwise a switch
+        // changed in the same update would be lost (Clients project
+        // `metadata.notifications_enabled` from it). Route fields stay as
+        // written, and a route-only update keeps its exact payload.
+        final updated = buildSessionUpdatedEnvelope(
+          sessionId,
+          requestId: requestId,
+          partial: const <String, dynamic>{},
+        );
+        final projection = updated?['payload'];
+        if (projection is Map) {
+          payload.addAll({
+            for (final entry in projection.entries)
+              if (!payload.containsKey(entry.key)) entry.key: entry.value,
+          });
+        }
+      }
       return bridge.buildAgentEventEnvelope(
         CanonicalEvent(
           type: CanonicalEventTypes.sessionPreferencesUpdated,
           sessionId: sessionId,
-          payload: {
-            ...route.toPayload(),
-            if (hasThinkingModeKey) 'thinking_mode': effectiveThinkingMode,
-          },
+          payload: payload,
           eventId: route.eventId!,
           delivery: const DeliveryPolicy.platformFamily(
             PlatformFamily.sanadClient,

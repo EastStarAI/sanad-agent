@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../capabilities/permissions/permission_manager.dart';
+import '../../capabilities/runtime/interactive_request_answer.dart';
 import '../../capabilities/tools/background_call_arguments.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
@@ -379,11 +380,17 @@ class ToolBackgroundRegistry {
     if (requestId != null) {
       _onRequestEnded?.call(sessionId, requestId, cancelled.record.toolName);
     }
+    final answer = InteractiveRequestAnswer.forCancel(
+      toolName: cancelled.record.toolName,
+    );
     _delivery?.onTaskSettled(
       BackgroundToolTask.fromRecord(cancelled.record),
       ToolExecutionResult.text(
-        'The background task was cancelled before its outcome arrived.',
-        isError: true,
+        answer.resultText,
+        isError: answer.isError,
+        errorCode: answer.kind == InteractiveRequestKind.permission
+            ? ToolResultErrorCode.permissionDenied
+            : null,
       ),
       BackgroundToolTaskStatus.cancelled,
     );

@@ -31,12 +31,17 @@ class BackgroundTasksTab extends StatefulWidget {
   /// tab is docked and the panel stays open.
   final VoidCallback? onDismissSheet;
 
+  /// Whether the Agent is reachable; a stop while offline is disabled with a
+  /// tooltip instead of sending a request that would be dropped.
+  final bool online;
+
   const BackgroundTasksTab({
     super.key,
     required this.view,
     this.onCancelTask,
     this.onOpenCard,
     this.onDismissSheet,
+    this.online = true,
   });
 
   @override
@@ -97,6 +102,7 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
           onCancelTask: widget.onCancelTask,
           onOpenCard: widget.onOpenCard,
           onDismissSheet: widget.onDismissSheet,
+          online: widget.online,
         );
       },
     );
@@ -110,6 +116,7 @@ class _BackgroundTaskTile extends StatelessWidget {
   final ValueChanged<String>? onCancelTask;
   final void Function(String sessionId, String requestId)? onOpenCard;
   final VoidCallback? onDismissSheet;
+  final bool online;
 
   const _BackgroundTaskTile({
     required this.task,
@@ -118,6 +125,7 @@ class _BackgroundTaskTile extends StatelessWidget {
     required this.onCancelTask,
     required this.onOpenCard,
     required this.onDismissSheet,
+    required this.online,
   });
 
   @override
@@ -201,8 +209,10 @@ class _BackgroundTaskTile extends StatelessWidget {
                 if (canStop)
                   IconButton(
                     key: Key('background_task_stop_${task.taskId}'),
-                    tooltip: l10n.backgroundTaskStopTooltip,
-                    onPressed: () => onCancelTask!(toolCallId),
+                    tooltip: online
+                        ? l10n.backgroundTaskStopTooltip
+                        : l10n.backgroundTaskStopOfflineTooltip,
+                    onPressed: online ? () => onCancelTask!(toolCallId) : null,
                     icon: const Icon(Icons.stop_rounded, size: 20),
                     color: theme.colorScheme.error,
                     padding: EdgeInsets.zero,

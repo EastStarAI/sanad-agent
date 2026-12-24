@@ -29,6 +29,7 @@ import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 import '../sanad_protocol_bridge.dart';
 import 'session_history/history_row_placement.dart';
 import 'session_history/session_history_projector.dart';
+import 'support/session_notification_preference.dart';
 import 'support/session_preferences_envelope.dart' as session_preferences;
 import 'support/session_provider_usage_projection.dart';
 import 'support/session_runtime_projection.dart';
@@ -824,10 +825,17 @@ class SessionQueryHandler {
       return null;
     }
 
-    _sessionManager.deleteSession(sessionId);
     // A deleted conversation cannot still be waiting on the user: withdraw its
-    // pending asks through the one owner of notification lifecycles.
-    _notifications?.onSessionTerminal(sessionId);
+    // pending asks through the one owner of notification lifecycles. The asks
+    // are read first because the deletion removes their checkpoints; an open
+    // request among them (a card moved to the background) keeps its
+    // notification.
+    final unresolvedAsks = notifiableSessionAsks(_sessionManager, sessionId);
+    _sessionManager.deleteSession(sessionId);
+    _notifications?.onSessionTerminal(
+      sessionId,
+      unresolvedAsks: unresolvedAsks,
+    );
     _broadcastFamilyEvent?.call(
       CanonicalEvent(
         type: CanonicalEventTypes.sessionDeleted,

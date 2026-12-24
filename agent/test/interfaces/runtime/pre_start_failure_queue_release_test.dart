@@ -15,8 +15,14 @@ import 'dart:io';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
+import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
+import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
+import 'package:sanad_agent/capabilities/runtime/workspace_path_resolver.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -35,14 +41,19 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_executor.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 import 'package:test/test.dart';
 
 class _RecordingAdapter implements LLMAdapter {
@@ -85,6 +96,46 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
   @override
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async =>
       const [];
+}
+
+class _DeleteAfterFirstValidatePathResolver extends WorkspacePathResolver {
+  _DeleteAfterFirstValidatePathResolver(this.onFirstValidated);
+
+  final void Function() onFirstValidated;
+  bool _deleted = false;
+
+  @override
+  String? validateAndNormalizeExecutionRoot(String? rawExecutionRoot) {
+    final result = super.validateAndNormalizeExecutionRoot(rawExecutionRoot);
+    if (!_deleted) {
+      _deleted = true;
+      onFirstValidated();
+    }
+    return result;
+  }
+}
+
+class _DeleteThenBuildToolsCatalog extends LocalRuntimeCatalog {
+  _DeleteThenBuildToolsCatalog({
+    required super.workspaceRuntimeService,
+    required this.onBuildTools,
+  });
+
+  final void Function() onBuildTools;
+
+  @override
+  Future<List<BaseTool>> buildTools({
+    required ToolsRegistry registry,
+    required AgentTurnRequest request,
+    List<String> pendingAttachmentIds = const [],
+  }) {
+    onBuildTools();
+    return super.buildTools(
+      registry: registry,
+      request: request,
+      pendingAttachmentIds: pendingAttachmentIds,
+    );
+  }
 }
 
 void main() {
@@ -285,6 +336,76 @@ void main() {
     ''');
   }
 
+  Future<({SuspendedResumeService service, SuspendedCheckpointStore store})>
+  seedMissingRootSuspension({
+    required String sessionId,
+    required String requestId,
+    required String toolCallId,
+    required String workItemId,
+  }) async {
+    await createSession(sessionId);
+    final now = DateTime.now().toUtc();
+    sessions.saveSessionMetadata(sessionId, {
+      ...?sessions.getSessionMetadata(sessionId),
+      'execution_root': missingExecutionRoot,
+      'model': modelId,
+    });
+    sessions.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-$sessionId',
+        sessionId: sessionId,
+        requestId: requestId,
+        toolCallId: toolCallId,
+        toolName: 'shell_execute',
+        status: 'awaiting_permission',
+        toolArguments: const {'command': 'echo never'},
+        permissionPayload: const {'command': 'echo never'},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    runtime.insertWorkItem(
+      SessionWorkItem(
+        workItemId: workItemId,
+        sessionId: sessionId,
+        requestId: 'turn-$sessionId',
+        sequence: 0,
+        state: SessionWorkState.waiting,
+        attempt: 0,
+        continuationMetadata: {
+          'owner_run_id': 'run-$sessionId',
+          'owner_generation': 1,
+          'currently_executing_tools': [toolCallId],
+        },
+        payload: const {
+          'message': 'run the command',
+          'eventMetadata': <String, dynamic>{},
+        },
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await orchestrator.restorePersistedState();
+    final store = SuspendedCheckpointStore(sessionManager: sessions);
+    final service = SuspendedResumeService(
+      checkpointStore: store,
+      sessionManager: sessions,
+      runtimeCatalog: getIt<LocalRuntimeCatalog>(),
+      runtimeContextBuilder: const RuntimeContextBuilder(),
+      workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+      permissionManager: PermissionManager(
+        policyStore: WorkspacePolicyStore(),
+        platformRuntimeBridge: PlatformRuntimeBridge(),
+        checkpointStore: store,
+      ),
+      persistedState: runtime,
+      runtimeRecovery: recovery,
+      onTerminalCommitted: (id) =>
+          orchestrator.reconcilePersistedSuspendedTerminal(id),
+    );
+    return (service: service, store: store);
+  }
+
   List<String> classifications(String requestId) => responses
       .where(
         (r) =>
@@ -377,24 +498,22 @@ void main() {
     expect(runtime.findActiveWorkItem(sessionId), isNull);
   });
 
-  test(
-    'Transient claim failure preserves head and drains once without another '
-    'Send',
-    () async {
-      const sessionId = 's-g3-claim';
-      await createSession(sessionId);
+  test('Transient claim failure preserves head and drains once without another '
+      'Send', () async {
+    const sessionId = 's-g3-claim';
+    await createSession(sessionId);
 
-      // Park the session busy so the next Send is durably queued.
-      orchestrator.debugMarkSessionBusy(sessionId);
-      await orchestrator.handleEvent(think(sessionId, 'req-queued'));
-      await Future<void>.delayed(Duration.zero);
-      expect(classifications('req-queued'), ['queue']);
-      expect(orchestrator.getQueuedEvents(sessionId), hasLength(1));
+    // Park the session busy so the next Send is durably queued.
+    orchestrator.debugMarkSessionBusy(sessionId);
+    await orchestrator.handleEvent(think(sessionId, 'req-queued'));
+    await Future<void>.delayed(Duration.zero);
+    expect(classifications('req-queued'), ['queue']);
+    expect(orchestrator.getQueuedEvents(sessionId), hasLength(1));
 
-      // Storage fault: the claim UPDATE aborts while the marker row exists.
-      state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
-      state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
-      state.db.execute('''
+    // Storage fault: the claim UPDATE aborts while the marker row exists.
+    state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+    state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+    state.db.execute('''
         CREATE TRIGGER fail_claim
         BEFORE UPDATE ON session_work_items
         WHEN (SELECT COUNT(*) FROM claim_fault) > 0
@@ -403,68 +522,64 @@ void main() {
         END;
       ''');
 
-      orchestrator.debugClearSessionBusy(sessionId);
-      orchestrator.debugExitCompactionBarrier(sessionId);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(adapter.calls, 0, reason: 'a failed claim never dispatches');
-      expect(
-        orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
-        ['req-queued'],
-        reason: 'the accepted head is never dequeued on failure',
-      );
-      expect(
-        runtime.workItems
-            .findAllWorkItems(sessionId)
-            .firstWhere((item) => item.requestId == 'req-queued')
-            .state,
-        SessionWorkState.queued,
-      );
+    orchestrator.debugClearSessionBusy(sessionId);
+    orchestrator.debugExitCompactionBarrier(sessionId);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(adapter.calls, 0, reason: 'a failed claim never dispatches');
+    expect(
+      orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+      ['req-queued'],
+      reason: 'the accepted head is never dequeued on failure',
+    );
+    expect(
+      runtime.workItems
+          .findAllWorkItems(sessionId)
+          .firstWhere((item) => item.requestId == 'req-queued')
+          .state,
+      SessionWorkState.queued,
+    );
 
-      // Fault clears: the bounded re-drive drains the same head exactly once.
-      state.db.execute('DELETE FROM claim_fault');
-      final terminal = await terminalFor('req-queued');
-      expect(terminal.message.content, contains('ok'));
-      expect(adapter.calls, 1);
-      expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
-      expect(
-        runtime.workItems
-            .findAllWorkItems(sessionId)
-            .firstWhere((item) => item.requestId == 'req-queued')
-            .state,
-        SessionWorkState.completed,
-      );
-    },
-  );
+    // Fault clears: the bounded re-drive drains the same head exactly once.
+    state.db.execute('DELETE FROM claim_fault');
+    final terminal = await terminalFor('req-queued');
+    expect(terminal.message.content, contains('ok'));
+    expect(adapter.calls, 1);
+    expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+    expect(
+      runtime.workItems
+          .findAllWorkItems(sessionId)
+          .firstWhere((item) => item.requestId == 'req-queued')
+          .state,
+      SessionWorkState.completed,
+    );
+  });
 
-  test(
-    'startup claim failure re-drives the restored head once without another '
-    'Send',
-    () async {
-      const sessionId = 's-startup-claim';
-      const requestId = 'req-startup-claim';
-      await createSession(sessionId);
-      seedRestoredHeadWithClaimFault(sessionId, requestId);
+  test('startup claim failure re-drives the restored head once without another '
+      'Send', () async {
+    const sessionId = 's-startup-claim';
+    const requestId = 'req-startup-claim';
+    await createSession(sessionId);
+    seedRestoredHeadWithClaimFault(sessionId, requestId);
 
-      await orchestrator.restorePersistedState();
-      expect(adapter.calls, 0, reason: 'a failed claim never dispatches');
-      expect(
-        orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
-        [requestId],
-        reason: 'the restored head stays in its FIFO place',
-      );
+    await orchestrator.restorePersistedState();
+    expect(adapter.calls, 0, reason: 'a failed claim never dispatches');
+    expect(
+      orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+      [requestId],
+      reason: 'the restored head stays in its FIFO place',
+    );
 
-      // Fault clears: the bounded re-drive drains the restored head once.
-      state.db.execute('DELETE FROM claim_fault');
-      final terminal = await terminalFor(requestId);
-      expect(terminal.message.content, contains('ok'));
-      expect(adapter.calls, 1);
-      expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
-      expect(
-        runtime.workItems.findByRequestId(sessionId, requestId)?.state,
-        SessionWorkState.completed,
-      );
-    },
-  );
+    // Fault clears: the bounded re-drive drains the restored head once.
+    state.db.execute('DELETE FROM claim_fault');
+    final terminal = await terminalFor(requestId);
+    expect(terminal.message.content, contains('ok'));
+    expect(adapter.calls, 1);
+    expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+    expect(
+      runtime.workItems.findByRequestId(sessionId, requestId)?.state,
+      SessionWorkState.completed,
+    );
+  });
 
   test(
     'a retried startup claim starts no turn while a controlled restart drain '
@@ -528,19 +643,20 @@ void main() {
     );
   });
 
-  test('exhausted storage keeps the queue instead of rejecting the Send',
-      () async {
-    const sessionId = 's-g3-exhausted';
-    await createSession(sessionId);
+  test(
+    'exhausted storage keeps the queue instead of rejecting the Send',
+    () async {
+      const sessionId = 's-g3-exhausted';
+      await createSession(sessionId);
 
-    orchestrator.debugMarkSessionBusy(sessionId);
-    await orchestrator.handleEvent(think(sessionId, 'req-queued'));
-    await Future<void>.delayed(Duration.zero);
-    expect(classifications('req-queued'), ['queue']);
+      orchestrator.debugMarkSessionBusy(sessionId);
+      await orchestrator.handleEvent(think(sessionId, 'req-queued'));
+      await Future<void>.delayed(Duration.zero);
+      expect(classifications('req-queued'), ['queue']);
 
-    state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
-    state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
-    state.db.execute('''
+      state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+      state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+      state.db.execute('''
       CREATE TRIGGER fail_claim
       BEFORE UPDATE ON session_work_items
       WHEN (SELECT COUNT(*) FROM claim_fault) > 0
@@ -549,35 +665,36 @@ void main() {
       END;
     ''');
 
-    orchestrator.debugClearSessionBusy(sessionId);
-    orchestrator.debugExitCompactionBarrier(sessionId);
-    // Let the bounded re-drive exhaust itself.
-    await Future<void>.delayed(const Duration(milliseconds: 600));
+      orchestrator.debugClearSessionBusy(sessionId);
+      orchestrator.debugExitCompactionBarrier(sessionId);
+      // Let the bounded re-drive exhaust itself.
+      await Future<void>.delayed(const Duration(milliseconds: 600));
 
-    expect(adapter.calls, 0);
-    expect(
-      orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
-      ['req-queued'],
-      reason: 'an exhausted claim keeps the queue',
-    );
-    expect(
-      runtime.workItems
-          .findAllWorkItems(sessionId)
-          .firstWhere((item) => item.requestId == 'req-queued')
-          .state,
-      SessionWorkState.queued,
-    );
-    expect(
-      responses.where(
-        (response) =>
-            (response.message.metadata?['canonical_payload']
-                as Map?)?['code'] ==
-            'replacement_refused',
-      ),
-      isEmpty,
-      reason: 'the accepted Send is never rejected by a storage failure',
-    );
-  });
+      expect(adapter.calls, 0);
+      expect(
+        orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+        ['req-queued'],
+        reason: 'an exhausted claim keeps the queue',
+      );
+      expect(
+        runtime.workItems
+            .findAllWorkItems(sessionId)
+            .firstWhere((item) => item.requestId == 'req-queued')
+            .state,
+        SessionWorkState.queued,
+      );
+      expect(
+        responses.where(
+          (response) =>
+              (response.message.metadata?['canonical_payload']
+                  as Map?)?['code'] ==
+              'replacement_refused',
+        ),
+        isEmpty,
+        reason: 'the accepted Send is never rejected by a storage failure',
+      );
+    },
+  );
 
   test(
     'a live background task holds the queue and its last release re-drives it',
@@ -664,5 +781,809 @@ void main() {
     expect(recorded, [
       'work-resume',
     ], reason: 'a blocked resume must own a SuspendedRun so Retry works');
+  });
+
+  test('a suspended permission answer with a deleted root refuses before claim '
+      'and the same answer succeeds once the folder returns', () async {
+    const sessionId = 's-missing-answer';
+    const requestId = 'req-perm-missing';
+    const toolCallId = 'call-perm-missing';
+    const workItemId = 'work-missing-answer';
+    await createSession(sessionId);
+    final now = DateTime.now().toUtc();
+    sessions.saveSessionMetadata(sessionId, {
+      ...?sessions.getSessionMetadata(sessionId),
+      'execution_root': missingExecutionRoot,
+      'model': modelId,
+    });
+    sessions.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-perm-missing',
+        sessionId: sessionId,
+        requestId: requestId,
+        toolCallId: toolCallId,
+        toolName: 'shell_execute',
+        status: 'awaiting_permission',
+        toolArguments: const {'command': 'echo never'},
+        permissionPayload: const {'command': 'echo never'},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    runtime.insertWorkItem(
+      SessionWorkItem(
+        workItemId: workItemId,
+        sessionId: sessionId,
+        requestId: 'turn-missing-answer',
+        sequence: 0,
+        state: SessionWorkState.waiting,
+        attempt: 0,
+        continuationMetadata: const {
+          'owner_run_id': 'run-missing-answer',
+          'owner_generation': 1,
+          'currently_executing_tools': [toolCallId],
+        },
+        payload: const {
+          'message': 'run the command',
+          'eventMetadata': <String, dynamic>{},
+        },
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await orchestrator.restorePersistedState();
+    expect(orchestrator.hasSuspendedEvent(sessionId), isTrue);
+    final workStateBeforeAnswer = runtime.findWorkItem(workItemId)?.state;
+
+    final checkpointStore = SuspendedCheckpointStore(sessionManager: sessions);
+    final permissionManager = PermissionManager(
+      policyStore: WorkspacePolicyStore(),
+      platformRuntimeBridge: PlatformRuntimeBridge(),
+      checkpointStore: checkpointStore,
+    );
+    final service = SuspendedResumeService(
+      checkpointStore: checkpointStore,
+      sessionManager: sessions,
+      runtimeCatalog: getIt<LocalRuntimeCatalog>(),
+      runtimeContextBuilder: const RuntimeContextBuilder(),
+      workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+      permissionManager: permissionManager,
+      persistedState: runtime,
+      onTerminalCommitted: (id) =>
+          orchestrator.reconcilePersistedSuspendedTerminal(id),
+    );
+    final emitted = <GatewayResponse>[];
+    final resumed = await service.resumeFromDecision(
+      requestId: requestId,
+      decision: const {'allowed': false},
+      emitResponse: (response) async => emitted.add(response),
+    );
+
+    expect(resumed, isFalse);
+    expect(emitted, isEmpty, reason: 'refusal emits no model or terminal row');
+    expect(adapter.calls, 0, reason: 'no model request for the refused answer');
+    expect(
+      sessions.getSuspendedCheckpointByRequestId(requestId)?.status,
+      'awaiting_permission',
+    );
+    expect(
+      runtime.findWorkItem(workItemId)?.state,
+      workStateBeforeAnswer,
+      reason: 'the work item stays untouched when the answer is refused',
+    );
+    expect(workStateBeforeAnswer, isNot(SessionWorkState.cancelled));
+    expect(orchestrator.isSessionBusy(sessionId), isTrue);
+    expect(orchestrator.hasSuspendedEvent(sessionId), isTrue);
+    expect(
+      await service.folderMissingMessageForSession(sessionId),
+      'Execution root directory does not exist.',
+    );
+
+    Directory(missingExecutionRoot).createSync(recursive: true);
+    final retried = await service.resumeFromDecision(
+      requestId: requestId,
+      decision: const {'allowed': false},
+      emitResponse: (response) async => emitted.add(response),
+    );
+    expect(retried, isTrue);
+    expect(emitted, isNotEmpty);
+    expect(emitted.last.isComplete, isTrue);
+    expect(emitted.last.message.content, contains('ok'));
+    expect(adapter.calls, 1, reason: 'the restored answer reaches the model');
+    expect(sessions.getSuspendedCheckpointByRequestId(requestId), isNull);
+    expect(runtime.findWorkItem(workItemId)?.state, SessionWorkState.completed);
+    expect(orchestrator.hasSuspendedEvent(sessionId), isFalse);
+  });
+
+  test(
+    'a suspended answer whose registered workspace folder was deleted refuses '
+    'with the existing workspace text and keeps the request waiting',
+    () async {
+      const sessionId = 's-missing-workspace-answer';
+      const requestId = 'req-workspace-missing';
+      const toolCallId = 'call-workspace-missing';
+      const workItemId = 'work-workspace-missing';
+      await createSession(sessionId);
+      final workspace = getIt<LocalWorkspaceRuntimeService>();
+      final created = await workspace.createWorkspace(
+        name: 'gone-workspace',
+        path: missingExecutionRoot,
+      );
+      final workspaceId = created['id'] as String;
+      Directory(missingExecutionRoot).deleteSync(recursive: true);
+      final now = DateTime.now().toUtc();
+      sessions.saveSessionMetadata(sessionId, {
+        ...?sessions.getSessionMetadata(sessionId),
+        'workspace_id': workspaceId,
+        'model': modelId,
+      });
+      sessions.saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'checkpoint-workspace-missing',
+          sessionId: sessionId,
+          requestId: requestId,
+          toolCallId: toolCallId,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'echo never'},
+          permissionPayload: const {'command': 'echo never'},
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      runtime.insertWorkItem(
+        SessionWorkItem(
+          workItemId: workItemId,
+          sessionId: sessionId,
+          requestId: 'turn-workspace-missing',
+          sequence: 0,
+          state: SessionWorkState.waiting,
+          attempt: 0,
+          continuationMetadata: {
+            'owner_run_id': 'run-workspace-missing',
+            'owner_generation': 1,
+            'currently_executing_tools': [toolCallId],
+          },
+          payload: const {
+            'message': 'run the command',
+            'eventMetadata': <String, dynamic>{},
+          },
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await orchestrator.restorePersistedState();
+      final workStateBeforeAnswer = runtime.findWorkItem(workItemId)?.state;
+
+      final checkpointStore = SuspendedCheckpointStore(
+        sessionManager: sessions,
+      );
+      final service = SuspendedResumeService(
+        checkpointStore: checkpointStore,
+        sessionManager: sessions,
+        runtimeCatalog: getIt<LocalRuntimeCatalog>(),
+        runtimeContextBuilder: const RuntimeContextBuilder(),
+        workspaceRuntimeService: workspace,
+        permissionManager: PermissionManager(
+          policyStore: WorkspacePolicyStore(),
+          platformRuntimeBridge: PlatformRuntimeBridge(),
+          checkpointStore: checkpointStore,
+        ),
+        persistedState: runtime,
+        onTerminalCommitted: (id) =>
+            orchestrator.reconcilePersistedSuspendedTerminal(id),
+      );
+      final emitted = <GatewayResponse>[];
+      final resumed = await service.resumeFromDecision(
+        requestId: requestId,
+        decision: const {'allowed': false},
+        emitResponse: (response) async => emitted.add(response),
+      );
+
+      expect(resumed, isFalse);
+      expect(emitted, isEmpty);
+      expect(adapter.calls, 0);
+      expect(
+        await service.folderMissingMessageForSession(sessionId),
+        'Workspace folder is unavailable. Reconnect it before continuing.',
+      );
+      expect(
+        sessions.getSuspendedCheckpointByRequestId(requestId)?.status,
+        'awaiting_permission',
+      );
+      expect(runtime.findWorkItem(workItemId)?.state, workStateBeforeAnswer);
+      expect(workStateBeforeAnswer, isNot(SessionWorkState.cancelled));
+      expect(orchestrator.isSessionBusy(sessionId), isTrue);
+      expect(orchestrator.hasSuspendedEvent(sessionId), isTrue);
+    },
+  );
+
+  test('Stop while the folder is missing closes the waiting request and leaves '
+      'the conversation usable', () async {
+    const sessionId = 's-missing-stop';
+    const requestId = 'req-missing-stop';
+    const workItemId = 'work-missing-stop';
+    final seeded = await seedMissingRootSuspension(
+      sessionId: sessionId,
+      requestId: requestId,
+      toolCallId: 'call-missing-stop',
+      workItemId: workItemId,
+    );
+    final emitted = <GatewayResponse>[];
+    expect(
+      await seeded.service.resumeFromDecision(
+        requestId: requestId,
+        decision: const {'allowed': false},
+        emitResponse: (response) async => emitted.add(response),
+      ),
+      isFalse,
+    );
+    expect(emitted, isEmpty);
+    expect(orchestrator.hasSuspendedEvent(sessionId), isTrue);
+
+    await orchestrator.requestStop(sessionId);
+    expect(orchestrator.isSessionBusy(sessionId), isFalse);
+    expect(orchestrator.hasSuspendedEvent(sessionId), isFalse);
+    expect(sessions.getSuspendedCheckpointByRequestId(requestId), isNull);
+
+    Directory(missingExecutionRoot).createSync(recursive: true);
+    await orchestrator.handleEvent(think(sessionId, 'req-after-stop'));
+    final next = await terminalFor('req-after-stop');
+    expect(next.message.content, contains('ok'));
+    expect(next.message.metadata?['error_code'], isNull);
+  });
+
+  test('a refused suspended answer leaves a queued message queued', () async {
+    const sessionId = 's-missing-queued';
+    const requestId = 'req-missing-queued';
+    const toolCallId = 'call-missing-queued';
+    await createSession(sessionId);
+    final now = DateTime.now().toUtc();
+    sessions.saveSessionMetadata(sessionId, {
+      ...?sessions.getSessionMetadata(sessionId),
+      'execution_root': missingExecutionRoot,
+      'model': modelId,
+    });
+    sessions.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-missing-queued',
+        sessionId: sessionId,
+        requestId: requestId,
+        toolCallId: toolCallId,
+        toolName: 'shell_execute',
+        status: 'awaiting_permission',
+        toolArguments: const {'command': 'echo never'},
+        permissionPayload: const {'command': 'echo never'},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    orchestrator.debugMarkSessionBusy(sessionId);
+    await orchestrator.handleEvent(think(sessionId, 'req-queued'));
+    await Future<void>.delayed(Duration.zero);
+    expect(classifications('req-queued'), ['queue']);
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-queued')?.state,
+      SessionWorkState.queued,
+    );
+
+    final checkpointStore = SuspendedCheckpointStore(sessionManager: sessions);
+    final service = SuspendedResumeService(
+      checkpointStore: checkpointStore,
+      sessionManager: sessions,
+      runtimeCatalog: getIt<LocalRuntimeCatalog>(),
+      runtimeContextBuilder: const RuntimeContextBuilder(),
+      workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+      permissionManager: PermissionManager(
+        policyStore: WorkspacePolicyStore(),
+        platformRuntimeBridge: PlatformRuntimeBridge(),
+        checkpointStore: checkpointStore,
+      ),
+      persistedState: runtime,
+    );
+    expect(
+      await service.resumeFromDecision(
+        requestId: requestId,
+        decision: const {'allowed': false},
+        emitResponse: (_) async {},
+      ),
+      isFalse,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(adapter.calls, 0);
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-queued')?.state,
+      SessionWorkState.queued,
+    );
+    expect(
+      orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+      contains('req-queued'),
+    );
+  });
+
+  test(
+    'a refused suspended answer leaves a foreign run notice intact',
+    () async {
+      const sessionId = 's-missing-foreign-notice';
+      const requestId = 'req-missing-foreign-notice';
+      final seeded = await seedMissingRootSuspension(
+        sessionId: sessionId,
+        requestId: requestId,
+        toolCallId: 'call-missing-foreign-notice',
+        workItemId: 'work-missing-foreign-notice',
+      );
+      recovery.emitResuming(
+        sessionId: sessionId,
+        reason: 'suspended_input',
+        requestId: 'foreign-request',
+        runId: 'foreign-run',
+        message: 'Foreign run is resuming.',
+      );
+      expect(recovery.activeNotice(sessionId)?.runId, 'foreign-run');
+
+      expect(
+        await seeded.service.resumeFromDecision(
+          requestId: requestId,
+          decision: const {'allowed': false},
+          emitResponse: (_) async {},
+        ),
+        isFalse,
+      );
+      expect(recovery.activeNotice(sessionId)?.runId, 'foreign-run');
+    },
+  );
+
+  test('a bridge answer returns the folder-missing refusal before claim and '
+      'the same answer succeeds after the folder returns', () async {
+    const sessionId = 's-missing-bridge';
+    const requestId = 'req-missing-bridge';
+    const workItemId = 'work-missing-bridge';
+    final seeded = await seedMissingRootSuspension(
+      sessionId: sessionId,
+      requestId: requestId,
+      toolCallId: 'call-missing-bridge',
+      workItemId: workItemId,
+    );
+    getIt.registerSingleton<SuspendedCheckpointStore>(seeded.store);
+    getIt.registerSingleton<SuspendedResumeService>(seeded.service);
+    final bridge = PlatformRuntimeBridge();
+    addTearDown(() => bridge.unregisterSession(sessionId));
+    bridge.registerSessionHandlers(sessionId, responseEmitter: (_) async {});
+    final event = CanonicalEvent(
+      type: CanonicalEventTypes.toolPermissionResponse,
+      sessionId: sessionId,
+      payload: {
+        'request_id': requestId,
+        'session_id': sessionId,
+        'allowed': false,
+      },
+    );
+
+    final refused = await bridge.handlePermissionResponse(event);
+    expect(refused.isSuccess, isFalse);
+    expect(refused.outcome, 'folder_missing');
+    expect(refused.errorCode, 'WORKSPACE_UNAVAILABLE');
+    expect(refused.errorMessage, 'Execution root directory does not exist.');
+    expect(adapter.calls, 0);
+    expect(
+      sessions.getSuspendedCheckpointByRequestId(requestId)?.status,
+      'awaiting_permission',
+    );
+    expect(
+      runtime.findWorkItem(workItemId)?.state,
+      isNot(SessionWorkState.cancelled),
+    );
+
+    Directory(missingExecutionRoot).createSync(recursive: true);
+    final accepted = await bridge.handlePermissionResponse(event);
+    expect(accepted.isSuccess, isTrue, reason: accepted.errorMessage);
+    await waitUntil(() => adapter.calls == 1);
+    expect(adapter.calls, 1);
+    expect(sessions.getSuspendedCheckpointByRequestId(requestId), isNull);
+  });
+
+  test(
+    'a live pending permission, question, or secret refuses before consuming '
+    'the answer and works once the folder returns',
+    () async {
+      const sessionId = 's-missing-live';
+      await createSession(sessionId);
+      sessions.saveSessionMetadata(sessionId, {
+        ...?sessions.getSessionMetadata(sessionId),
+        'execution_root': missingExecutionRoot,
+        'model': modelId,
+      });
+      final store = SuspendedCheckpointStore(sessionManager: sessions);
+      final service = SuspendedResumeService(
+        checkpointStore: store,
+        sessionManager: sessions,
+        runtimeCatalog: getIt<LocalRuntimeCatalog>(),
+        runtimeContextBuilder: const RuntimeContextBuilder(),
+        workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+        permissionManager: PermissionManager(
+          policyStore: WorkspacePolicyStore(),
+          platformRuntimeBridge: PlatformRuntimeBridge(),
+          checkpointStore: store,
+        ),
+      );
+      getIt.registerSingleton<SuspendedResumeService>(service);
+      final bridge = PlatformRuntimeBridge();
+      addTearDown(() => bridge.unregisterSession(sessionId));
+      bridge.registerSessionHandlers(sessionId, responseEmitter: (_) async {});
+
+      final permission = bridge.requestToolPermission(
+        sessionId: sessionId,
+        payload: {
+          'request_id': 'live-permission-missing',
+          'tool_name': 'shell_execute',
+          'tool_input': {'command': 'echo never'},
+        },
+      );
+      final question = bridge.requestToolPermission(
+        sessionId: sessionId,
+        payload: {
+          'request_id': 'live-question-missing',
+          'tool_name': 'system_ask_user',
+          'questions': [
+            {'question': 'Proceed?'},
+          ],
+        },
+      );
+      final secret = bridge.requestToolPermission(
+        sessionId: sessionId,
+        payload: {
+          'request_id': 'live-secret-missing',
+          'tool_name': 'system_request_secret',
+          'reason': 'connect',
+          'fields': [
+            {'name': 'DEMO_TOKEN', 'label': 'Token', 'masked': true},
+          ],
+        },
+      );
+      var permissionDone = false;
+      var questionDone = false;
+      var secretDone = false;
+      unawaited(permission.then((_) => permissionDone = true));
+      unawaited(question.then((_) => questionDone = true));
+      unawaited(secret.then((_) => secretDone = true));
+
+      final permissionRefused = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionId,
+          payload: {
+            'request_id': 'live-permission-missing',
+            'session_id': sessionId,
+            'allowed': false,
+            'decision': 'deny',
+          },
+        ),
+      );
+      final questionRefused = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionId,
+          payload: {
+            'request_id': 'live-question-missing',
+            'session_id': sessionId,
+            'answer': 'yes',
+          },
+        ),
+      );
+      final secretRefused = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionId,
+          payload: {
+            'request_id': 'live-secret-missing',
+            'session_id': sessionId,
+            'allowed': false,
+            'decision': 'deny',
+            CommandAuthority.payloadKey: CommandAuthority.owner.value,
+          },
+        ),
+      );
+      for (final outcome in [
+        permissionRefused,
+        questionRefused,
+        secretRefused,
+      ]) {
+        expect(outcome.isSuccess, isFalse);
+        expect(outcome.outcome, 'folder_missing');
+        expect(outcome.errorCode, 'WORKSPACE_UNAVAILABLE');
+        expect(
+          outcome.errorMessage,
+          'Execution root directory does not exist.',
+        );
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(permissionDone, isFalse);
+      expect(questionDone, isFalse);
+      expect(secretDone, isFalse);
+
+      Directory(missingExecutionRoot).createSync(recursive: true);
+      final permissionAccepted = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionId,
+          payload: {
+            'request_id': 'live-permission-missing',
+            'session_id': sessionId,
+            'allowed': false,
+            'decision': 'deny',
+          },
+        ),
+      );
+      expect(permissionAccepted.isSuccess, isTrue);
+      expect((await permission)['allowed'], isFalse);
+      final questionAccepted = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionId,
+          payload: {
+            'request_id': 'live-question-missing',
+            'session_id': sessionId,
+            'answer': 'yes',
+          },
+        ),
+      );
+      expect(questionAccepted.isSuccess, isTrue);
+      expect((await question)['answer'], 'yes');
+    },
+  );
+
+  test(
+    'a folder that vanishes between the checks or after claim still refuses '
+    'typed and a post-claim setup failure closes the owning run',
+    () async {
+      const sessionA = 's-folder-between-probes';
+      const requestA = 'req-folder-between-probes';
+      const callA = 'call-folder-between-probes';
+      const workA = 'work-folder-between-probes';
+      final rootA = Directory('${tempDir.path}/between-probes-root')
+        ..createSync();
+      await createSession(sessionA);
+      final now = DateTime.now().toUtc();
+      sessions.saveSessionMetadata(sessionA, {
+        ...?sessions.getSessionMetadata(sessionA),
+        'execution_root': rootA.path,
+        'model': modelId,
+      });
+      sessions.saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'checkpoint-between-probes',
+          sessionId: sessionA,
+          requestId: requestA,
+          toolCallId: callA,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'echo never'},
+          permissionPayload: const {'command': 'echo never'},
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      runtime.insertWorkItem(
+        SessionWorkItem(
+          workItemId: workA,
+          sessionId: sessionA,
+          requestId: 'turn-folder-between-probes',
+          sequence: 0,
+          state: SessionWorkState.waiting,
+          attempt: 0,
+          continuationMetadata: const {
+            'owner_run_id': 'run-folder-between-probes',
+            'owner_generation': 1,
+            'currently_executing_tools': [callA],
+          },
+          payload: const {
+            'message': 'run the command',
+            'eventMetadata': <String, dynamic>{},
+          },
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await orchestrator.restorePersistedState();
+      final storeA = SuspendedCheckpointStore(sessionManager: sessions);
+      final serviceA = SuspendedResumeService(
+        checkpointStore: storeA,
+        sessionManager: sessions,
+        runtimeCatalog: getIt<LocalRuntimeCatalog>(),
+        runtimeContextBuilder: RuntimeContextBuilder(
+          pathResolver: _DeleteAfterFirstValidatePathResolver(() {
+            if (rootA.existsSync()) rootA.deleteSync(recursive: true);
+          }),
+        ),
+        workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+        permissionManager: PermissionManager(
+          policyStore: WorkspacePolicyStore(),
+          platformRuntimeBridge: PlatformRuntimeBridge(),
+          checkpointStore: storeA,
+        ),
+        persistedState: runtime,
+        runtimeRecovery: recovery,
+        onTerminalCommitted: (id) =>
+            orchestrator.reconcilePersistedSuspendedTerminal(id),
+      );
+      if (getIt.isRegistered<SuspendedCheckpointStore>()) {
+        getIt.unregister<SuspendedCheckpointStore>();
+      }
+      if (getIt.isRegistered<SuspendedResumeService>()) {
+        getIt.unregister<SuspendedResumeService>();
+      }
+      getIt.registerSingleton<SuspendedCheckpointStore>(storeA);
+      getIt.registerSingleton<SuspendedResumeService>(serviceA);
+      final bridge = PlatformRuntimeBridge();
+      addTearDown(() {
+        bridge.unregisterSession(sessionA);
+        bridge.unregisterSession('s-folder-after-claim');
+      });
+      bridge.registerSessionHandlers(sessionA, responseEmitter: (_) async {});
+      final stateBeforeA = runtime.findWorkItem(workA)?.state;
+      expect(stateBeforeA, isNot(SessionWorkState.cancelled));
+      final refusedA = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionA,
+          payload: {
+            'request_id': requestA,
+            'session_id': sessionA,
+            'allowed': false,
+            'decision': 'deny',
+          },
+        ),
+      );
+      expect(refusedA.isSuccess, isFalse);
+      expect(refusedA.outcome, 'folder_missing');
+      expect(refusedA.errorCode, 'WORKSPACE_UNAVAILABLE');
+      expect(refusedA.errorMessage, 'Execution root directory does not exist.');
+      expect(
+        sessions.getSuspendedCheckpointByRequestId(requestA)?.status,
+        'awaiting_permission',
+      );
+      expect(runtime.findWorkItem(workA)?.state, stateBeforeA);
+      expect(rootA.existsSync(), isFalse);
+
+      const sessionB = 's-folder-after-claim';
+      const requestB = 'req-folder-after-claim';
+      const callB = 'call-folder-after-claim';
+      const workB = 'work-folder-after-claim';
+      final rootB = Directory('${tempDir.path}/after-claim-root')
+        ..createSync();
+      await createSession(sessionB);
+      final nowB = DateTime.now().toUtc();
+      sessions.saveSessionMetadata(sessionB, {
+        ...?sessions.getSessionMetadata(sessionB),
+        'execution_root': rootB.path,
+        'model': modelId,
+      });
+      sessions.saveSuspendedCheckpoint(
+        SuspendedCheckpoint(
+          checkpointId: 'checkpoint-after-claim',
+          sessionId: sessionB,
+          requestId: requestB,
+          toolCallId: callB,
+          toolName: 'shell_execute',
+          status: 'awaiting_permission',
+          toolArguments: const {'command': 'echo never'},
+          permissionPayload: const {'command': 'echo never'},
+          createdAt: nowB,
+          updatedAt: nowB,
+        ),
+      );
+      runtime.insertWorkItem(
+        SessionWorkItem(
+          workItemId: workB,
+          sessionId: sessionB,
+          requestId: 'turn-folder-after-claim',
+          sequence: 0,
+          state: SessionWorkState.waiting,
+          attempt: 0,
+          continuationMetadata: const {
+            'owner_run_id': 'run-folder-after-claim',
+            'owner_generation': 1,
+            'currently_executing_tools': [callB],
+          },
+          payload: const {
+            'message': 'run the command',
+            'eventMetadata': <String, dynamic>{},
+          },
+          createdAt: nowB,
+          updatedAt: nowB,
+        ),
+      );
+      await orchestrator.restorePersistedState();
+      final storeB = SuspendedCheckpointStore(sessionManager: sessions);
+      final catalogB = _DeleteThenBuildToolsCatalog(
+        workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+        onBuildTools: () {
+          if (rootB.existsSync()) rootB.deleteSync(recursive: true);
+        },
+      );
+      final serviceB = SuspendedResumeService(
+        checkpointStore: storeB,
+        sessionManager: sessions,
+        runtimeCatalog: catalogB,
+        runtimeContextBuilder: const RuntimeContextBuilder(),
+        workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+        permissionManager: PermissionManager(
+          policyStore: WorkspacePolicyStore(),
+          platformRuntimeBridge: PlatformRuntimeBridge(),
+          checkpointStore: storeB,
+        ),
+        persistedState: runtime,
+        runtimeRecovery: recovery,
+        onTerminalCommitted: (id) =>
+            orchestrator.reconcilePersistedSuspendedTerminal(id),
+      );
+      if (getIt.isRegistered<SuspendedCheckpointStore>()) {
+        getIt.unregister<SuspendedCheckpointStore>();
+      }
+      if (getIt.isRegistered<SuspendedResumeService>()) {
+        getIt.unregister<SuspendedResumeService>();
+      }
+      getIt.registerSingleton<SuspendedCheckpointStore>(storeB);
+      getIt.registerSingleton<SuspendedResumeService>(serviceB);
+      final emittedB = <GatewayResponse>[];
+      bridge.registerSessionHandlers(
+        sessionB,
+        responseEmitter: (response) async => emittedB.add(response),
+      );
+      final refusedB = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionB,
+          payload: {
+            'request_id': requestB,
+            'session_id': sessionB,
+            'allowed': false,
+            'decision': 'deny',
+          },
+        ),
+      );
+      expect(refusedB.isSuccess, isFalse);
+      expect(refusedB.outcome, 'folder_missing');
+      expect(refusedB.errorCode, 'WORKSPACE_UNAVAILABLE');
+      expect(refusedB.errorMessage, 'Execution root directory does not exist.');
+      expect(adapter.calls, 0);
+      expect(runtime.findWorkItem(workB)?.state, SessionWorkState.cancelled);
+      expect(runtime.findActiveWorkItem(sessionB), isNull);
+      expect(orchestrator.hasSuspendedEvent(sessionB), isFalse);
+      expect(orchestrator.isSessionBusy(sessionB), isFalse);
+      expect(
+        emittedB.any(
+          (response) =>
+              response.message.metadata?['display_kind'] == 'failed_turn',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test('only the known missing-folder result refuses', () async {
+    const sessionId = 's-other-root-error';
+    final notDirectory = File('${tempDir.path}/not-a-directory')
+      ..writeAsStringSync('x');
+    await createSession(sessionId);
+    sessions.saveSessionMetadata(sessionId, {
+      ...?sessions.getSessionMetadata(sessionId),
+      'execution_root': notDirectory.path,
+      'model': modelId,
+    });
+    final store = SuspendedCheckpointStore(sessionManager: sessions);
+    final service = SuspendedResumeService(
+      checkpointStore: store,
+      sessionManager: sessions,
+      runtimeCatalog: getIt<LocalRuntimeCatalog>(),
+      runtimeContextBuilder: const RuntimeContextBuilder(),
+      workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+      permissionManager: PermissionManager(
+        policyStore: WorkspacePolicyStore(),
+        platformRuntimeBridge: PlatformRuntimeBridge(),
+        checkpointStore: store,
+      ),
+    );
+    expect(await service.folderMissingMessageForSession(sessionId), isNull);
   });
 }

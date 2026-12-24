@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
+import 'folder_missing_reason.dart';
+
 class WorkspacePathResolution {
   const WorkspacePathResolution({
     required this.workspaceRoot,
@@ -66,8 +68,8 @@ class WorkspacePathResolver {
     final absolute = p.normalize(p.absolute(trimmed));
     final type = FileSystemEntity.typeSync(absolute, followLinks: true);
     if (type == FileSystemEntityType.notFound) {
-      throw FileSystemException(
-        'Execution root directory does not exist.',
+      throw MissingFolderFileSystemException(
+        FolderMissingReason.executionRoot,
         absolute,
       );
     }

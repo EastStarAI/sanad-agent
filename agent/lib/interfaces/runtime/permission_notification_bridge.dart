@@ -8,24 +8,38 @@ import '../models/delivery/models.dart';
 import '../notifications/notification_ask.dart';
 import '../notifications/notification_dispatcher.dart';
 import '../notifications/notification_kind.dart';
+import 'elicitation_notification_identity.dart';
 import 'pending_permission_entry.dart';
+import 'suspended_checkpoint_store.dart';
 
 class PermissionNotificationBridge {
-  const PermissionNotificationBridge(this._notifications);
+  PermissionNotificationBridge(
+    this._notifications, {
+    SuspendedCheckpointStore? checkpointStore,
+  }) : _elicitationIdentity = ElicitationNotificationIdentity(
+         store: checkpointStore,
+       );
 
   final NotificationDispatcher? _notifications;
 
+  /// Durable identity of an ask whose request lives only in memory.
+  final ElicitationNotificationIdentity _elicitationIdentity;
+
   /// Hands one live suspension to the notification owner.
   ///
-  /// The ask is reduced to the excerpt a notification may carry; the full
-  /// suspension payload never leaves this method.
-  void askCreated({
+  /// The identity is durable before the announcement, so a shown notification
+  /// can always be withdrawn after a restart; a failed store keeps the ask
+  /// usable in the app but sends no untracked notification. The ask is reduced
+  /// to the excerpt a notification may carry; the full suspension payload
+  /// never leaves this method.
+  Future<void> askCreated({
     required PendingPermissionEntry pending,
     required String eventId,
     required OriginContext? origin,
-  }) {
+  }) async {
     final notifications = _notifications;
     if (notifications == null) return;
+    if (!await _elicitationIdentity.store(pending)) return;
     final isUserInput = pending.isUserQuestion || pending.isSecretRequest;
     notifications.onAskCreated(
       ask: NotificationAsk.fromSuspension(
@@ -40,6 +54,10 @@ class PermissionNotificationBridge {
       origin: origin,
     );
   }
+
+  /// Ends the durable identity of an ask that is over.
+  Future<void> askEnded(PendingPermissionEntry pending) =>
+      _elicitationIdentity.delete(pending);
 
   /// Withdraws the ask of a resolution with the kind the request notified as.
   ///
