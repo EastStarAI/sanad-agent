@@ -20,6 +20,9 @@ const String _entrypoint = 'tool/database_upgrade_rehearsal.dart';
 /// Permission bits for mode `0700` (Dart has no octal literals).
 const int _ownerOnlyMode = 0x1C0;
 
+/// Permission bits for mode `0600` on the copy file.
+const int _ownerOnlyFileMode = 0x180;
+
 void main() {
   late Directory root;
   late Directory temp;
@@ -93,6 +96,25 @@ void main() {
     return path;
   }
 
+  String writeWalFixture() {
+    final directory = Directory(p.join(temp.path, 'source-wal'))..createSync();
+    final path = p.join(directory.path, 'state.db');
+    final db = sqlite3.open(path);
+    try {
+      db.execute(
+        File(
+          legacyFixtureSqlPath('legacy_pre_workspace_uuid'),
+        ).readAsStringSync(),
+      );
+      // A real Agent state.db is WAL mode; a clean close leaves the WAL header
+      // with no -wal/-shm sidecars, which is the normal old-database shape.
+      db.execute('PRAGMA journal_mode = WAL');
+    } finally {
+      db.dispose();
+    }
+    return path;
+  }
+
   String writeDamagedFixture() {
     final directory = Directory(p.join(temp.path, 'source-damaged'))
       ..createSync();
@@ -107,6 +129,28 @@ void main() {
       home: home,
       extraEnvironment: <String, String>{'TMPDIR': tmp.path},
     );
+  }
+
+  /// Runs the compiled tool under a permissive umask so a missing owner-only
+  /// restriction is visible in the file mode.
+  Future<ProcessResult> runWithUmask(List<String> arguments) async {
+    final compiled = await cli.kernel();
+    return Process.run(
+      '/bin/sh',
+      <String>[
+        '-c',
+        'umask 022; exec "\$0" "\$@"',
+        Platform.resolvedExecutable,
+        compiled.path,
+        ...arguments,
+      ],
+      environment: <String, String>{
+        ...Platform.environment,
+        'SANAD_HOME': home.path,
+        'SANAD_STATE_HOME': home.path,
+        'TMPDIR': tmp.path,
+      },
+    ).timeout(cliArtifactRunBudget);
   }
 
   test('refuses without a database path and creates nothing', () async {
@@ -188,6 +232,69 @@ void main() {
       expect(File(copyPath).existsSync(), isTrue);
     },
   );
+
+  test(
+    'opens a cleanly closed WAL database whose sidecars are already gone',
+    () async {
+      final source = writeWalFixture();
+      final sourceDigestBefore = sha256OfFile(source);
+      expect(File('$source-wal').existsSync(), isFalse);
+      expect(File('$source-shm').existsSync(), isFalse);
+
+      final result = await run(<String>[source]);
+
+      final stdout = result.stdout as String;
+      expect(
+        result.exitCode,
+        0,
+        reason: 'stdout:\n$stdout\nstderr:\n${result.stderr}',
+      );
+      expect(stdout, contains('result: opened'));
+      expect(stdout, contains('workspaces: 2 -> 3 (+1)'));
+      expect(stdout, contains('rows lost: none'));
+      expect(stdout, contains('cleanup: deleted'));
+      expect(sha256OfFile(source), sourceDigestBefore);
+      expect(
+        File('$source-wal').existsSync(),
+        isFalse,
+        reason: 'no WAL sidecar is left on the source',
+      );
+      expect(
+        File('$source-shm').existsSync(),
+        isFalse,
+        reason: 'no shared-memory sidecar is left on the source',
+      );
+    },
+  );
+
+  test('keeps an explicit --target copy owner-only', () async {
+    if (Platform.isWindows) return;
+    final source = writeLegacyFixture('legacy_pre_workspace_uuid');
+    final target = p.join(temp.path, 'explicit-copy.db');
+
+    final result = await runWithUmask(<String>[
+      source,
+      '--target',
+      target,
+      '--keep',
+    ]);
+
+    expect(
+      result.exitCode,
+      0,
+      reason: 'stdout:\n${result.stdout}\nstderr:\n${result.stderr}',
+    );
+    for (final path in <String>[target, '$target-wal', '$target-shm']) {
+      final file = File(path);
+      if (!file.existsSync()) continue;
+      expect(
+        file.statSync().mode & 0x1FF,
+        _ownerOnlyFileMode,
+        reason: '$path must be owner-only',
+      );
+    }
+    expect(File(target).existsSync(), isTrue);
+  });
 
   test('refuses an existing target and leaves it untouched', () async {
     final source = writeLegacyFixture('legacy_pre_workspace_uuid');

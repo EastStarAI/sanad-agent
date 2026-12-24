@@ -99,6 +99,7 @@ int runDatabaseUpgradeRehearsal(
   try {
     try {
       _copyDatabaseReadOnly(sourcePath, target.path);
+      _restrictCopyToOwner(target.path);
     } catch (error) {
       errors.writeln(
         'error: could not copy database: ${describeUpgradeError(error)}',
@@ -120,10 +121,20 @@ int runDatabaseUpgradeRehearsal(
       return _exitUsageOrInput;
     }
 
-    final opens = <_OpenResult>[
-      _openThroughMigrationHarness(target.path),
-      _openThroughMigrationHarness(target.path),
-    ];
+    final opens = <_OpenResult>[];
+    try {
+      for (var index = 0; index < 2; index++) {
+        opens.add(_openThroughMigrationHarness(target.path));
+        // The opens switch the copy to WAL and create its sidecars.
+        _restrictCopyToOwner(target.path);
+      }
+    } catch (error) {
+      errors.writeln(
+        'error: could not protect the rehearsal copy: '
+        '${describeUpgradeError(error)}',
+      );
+      return _exitUsageOrInput;
+    }
 
     Map<String, int> after = const <String, int>{};
     String? afterFailure;
@@ -307,7 +318,7 @@ _CopyTarget _prepareCopyTarget(_Arguments args) {
     );
   }
   try {
-    _restrictToOwner(folder.path);
+    _restrictToOwner(folder.path, '700');
   } catch (error) {
     _deleteDirectoryQuietly(folder.path);
     throw _UsageException(
@@ -330,40 +341,51 @@ _CopyTarget _prepareCopyTarget(_Arguments args) {
 /// is deliberately not set: SQLite refuses `VACUUM INTO` on a `query_only`
 /// connection with `SQLITE_READONLY` (code 8), while read-only mode alone
 /// already forbids every write.
+///
+/// SQLite opens a WAL-mode database lazily: a source with no `-shm` (for
+/// example a cleanly closed `state.db` copied alone) opens read-only and only
+/// fails on its first read with `SQLITE_CANTOPEN`. That case retries through
+/// an immutable read-only URI, which is exact only when no non-empty `-wal` or
+/// hot `-journal` is present and so never drops uncheckpointed writes.
 void _copyDatabaseReadOnly(String sourcePath, String copyPath) {
   if (_pathExists(copyPath)) {
     throw StateError('refusing to overwrite existing target: $copyPath');
   }
-  final source = _openReadOnlySource(sourcePath);
   try {
-    source.execute('PRAGMA busy_timeout = 5000');
-    source.execute('VACUUM INTO ?', <Object?>[copyPath]);
-  } finally {
-    source.dispose();
-  }
-}
-
-/// Opens [sourcePath] read-only, tolerating a WAL-mode database whose
-/// sidecars are already gone.
-///
-/// SQLite needs the `-shm` file to open a WAL-mode database read-only; when a
-/// user copied only `state.db`, the plain read-only open fails with
-/// `SQLITE_CANTOPEN`. An immutable read-only URI bypasses WAL/shm, which is
-/// exact only when no non-empty `-wal` or hot `-journal` is present, so that
-/// fallback is limited to that case and never silently drops uncheckpointed
-/// writes.
-Database _openReadOnlySource(String sourcePath) {
-  try {
-    return sqlite3.open(sourcePath, mode: OpenMode.readOnly);
+    _vacuumInto(sourcePath, copyPath, immutable: false);
   } on SqliteException catch (error) {
     if (error.resultCode != _sqliteCantOpen ||
         _hasUncheckpointedSidecar(sourcePath)) {
       rethrow;
     }
-    final uri = Uri.file(
-      sourcePath,
-    ).replace(queryParameters: const <String, String>{'immutable': '1'});
-    return sqlite3.open(uri.toString(), mode: OpenMode.readOnly, uri: true);
+    _deleteIfExists(copyPath);
+    _vacuumInto(sourcePath, copyPath, immutable: true);
+  }
+}
+
+/// Runs `VACUUM INTO` from a read-only source connection, optionally through
+/// the immutable URI that bypasses a missing WAL `-shm`.
+void _vacuumInto(
+  String sourcePath,
+  String copyPath, {
+  required bool immutable,
+}) {
+  final source = immutable
+      ? sqlite3.open(
+          Uri.file(sourcePath)
+              .replace(queryParameters: const <String, String>{
+                'immutable': '1',
+              })
+              .toString(),
+          mode: OpenMode.readOnly,
+          uri: true,
+        )
+      : sqlite3.open(sourcePath, mode: OpenMode.readOnly);
+  try {
+    source.execute('PRAGMA busy_timeout = 5000');
+    source.execute('VACUUM INTO ?', <Object?>[copyPath]);
+  } finally {
+    source.dispose();
   }
 }
 
@@ -525,16 +547,32 @@ bool _pathExists(String path) =>
     FileSystemEntity.typeSync(path, followLinks: false) !=
     FileSystemEntityType.notFound;
 
-/// Restricts [path] to owner-only access (mode 0700) on POSIX.
-void _restrictToOwner(String path) {
+/// Restricts [path] to owner-only access at [mode] on POSIX.
+void _restrictToOwner(String path, String mode) {
   if (Platform.isWindows) return;
-  final result = Process.runSync('chmod', <String>['700', path]);
+  final result = Process.runSync('chmod', <String>[mode, path]);
   if (result.exitCode != 0) {
     throw FileSystemException(
-      'chmod 700 failed (exit ${result.exitCode}): '
+      'chmod $mode failed (exit ${result.exitCode}): '
       '${result.stderr.toString().trim()}',
       path,
     );
+  }
+}
+
+/// Restricts the copy and its SQLite sidecars to owner-only (mode 0600) on
+/// POSIX, so even an explicit `--target` copy stays private.
+void _restrictCopyToOwner(String copyPath) {
+  if (Platform.isWindows) return;
+  for (final path in <String>[
+    copyPath,
+    '$copyPath-wal',
+    '$copyPath-shm',
+    '$copyPath-journal',
+  ]) {
+    if (FileSystemEntity.typeSync(path) == FileSystemEntityType.file) {
+      _restrictToOwner(path, '600');
+    }
   }
 }
 
