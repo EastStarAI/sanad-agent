@@ -13,6 +13,7 @@ import '../models/compaction_usage_reconciliation.dart';
 import 'agent_state_database.dart';
 import 'compaction_message_anchor_locator.dart';
 import 'compaction_pre_call_attribution_reader.dart';
+import 'schema/compaction_schema.dart';
 import 'session_history_revision_repository.dart';
 import 'session_projection_revision_repository.dart';
 
@@ -890,8 +891,9 @@ class CompactionBoundaryRepository {
           summarization_output_tokens, summarization_reasoning_tokens,
           summarization_attempts,
           internal_summary_json, failure_reason,
-          failure_detail_json, started_at, completed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          failure_detail_json, started_at, completed_at,
+          fork_copy_verified
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''',
         [
           const Uuid().v4(),
@@ -933,6 +935,7 @@ class CompactionBoundaryRepository {
           row['failure_detail_json'],
           row['started_at'],
           row['completed_at'],
+          CompactionSchema.forkCopyVerified,
         ],
       );
       copied++;

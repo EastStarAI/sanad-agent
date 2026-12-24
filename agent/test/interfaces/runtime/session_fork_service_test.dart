@@ -88,6 +88,50 @@ void main() {
     return session.sessionId;
   }
 
+  /// Forks [seedThreeTurns] with one completed parent compaction whose
+  /// retained tail ends before the fork target, and returns the child session
+  /// plus the operation copied into it.
+  ({String parentId, String childId, String cloneId}) forkCompactedConversation({
+    required String requestId,
+    String goal = 'copied goal',
+  }) {
+    final parentId = seedThreeTurns();
+    final db = SessionDB.fromState(state);
+    final parentRows = db.getPersistedMessages(parentId);
+    int parentRowId(String messageId) => parentRows
+        .singleWhere(
+          (entry) =>
+              MessageHistoryIdentity.read(entry.message).messageId == messageId,
+        )
+        .rowId;
+    _insertCompaction(
+      state,
+      id: 'compact-$requestId',
+      sessionId: parentId,
+      status: 'completed',
+      sourceStart: parentRowId('m-u1'),
+      sourceEnd: parentRowId('m-a1'),
+      tailStart: parentRowId('m-u2'),
+      tailEnd: parentRowId('m-tool-res'),
+      startedAt: '2026-08-30T00:01:00Z',
+      completedAt: '2026-08-30T00:01:01Z',
+      summaryGoal: goal,
+    );
+    final result = fork.fork(
+      sourceSessionId: parentId,
+      requestId: requestId,
+      targetMessageId: 'm-a2',
+      targetTurnId: 'turn-2',
+    );
+    expect(result.outcome, SessionForkOutcome.accepted);
+    final childId = result.child!.sessionId;
+    return (
+      parentId: parentId,
+      childId: childId,
+      cloneId: _cloneIdForGoal(state, childId, goal),
+    );
+  }
+
   test('copies the active prefix through the target turn only', () {
     final parentId = seedThreeTurns();
     final result = fork.fork(
@@ -1157,6 +1201,8 @@ void main() {
     );
     final cloneId = _cloneIdForGoal(state, childId, 'orphan goal');
     expect(boundaries.listCompletedForSession(childId), hasLength(1));
+    // A copy from before the verification mark: a copy known sound is kept.
+    _clearForkCopyMark(state, cloneId);
 
     state.db.execute(
       'DELETE FROM session_compaction_operations WHERE session_id = ?',
@@ -1330,6 +1376,93 @@ void main() {
       expect(warnings.single, isNot(contains('unknown_role')));
     },
   );
+
+  test('does not check a sound fork copy on a second startup', () {
+    final ids = forkCompactedConversation(requestId: 'fork-second-open');
+    final before = _compactionRow(state, ids.cloneId);
+
+    // A second startup would re-check the copy; with the source operation gone
+    // that check could only invalidate it.
+    state.db.execute(
+      'DELETE FROM session_compaction_operations WHERE session_id = ?',
+      [ids.parentId],
+    );
+    ForkCompactionEndpointRepair.apply(state.db);
+
+    expect(_compactionRow(state, ids.cloneId), before);
+  });
+
+  test('keeps a sound fork copy after the original conversation is deleted', () {
+    final ids = forkCompactedConversation(requestId: 'fork-original-deleted');
+
+    sessions.deleteSession(ids.parentId);
+    ForkCompactionEndpointRepair.apply(state.db);
+
+    final boundaries = CompactionBoundaryRepository(
+      state,
+      SessionHistoryRevisionRepository(state),
+    );
+    expect(boundaries.findById(ids.cloneId)!.supersededByTurnId, isNull);
+    expect(boundaries.listCompletedForSession(ids.childId), hasLength(1));
+  });
+
+  test('repairs a wrong fork copy once and never cancels it again', () {
+    final ids = forkCompactedConversation(requestId: 'fork-wrong-once');
+    _storeOneRowLate(state, compactionId: ids.cloneId, sessionId: ids.childId);
+
+    ForkCompactionEndpointRepair.apply(state.db);
+
+    final repaired = _compactionRow(state, ids.cloneId);
+    expect(repaired['superseded_by_turn_id'], isNull);
+    expect(_forkCopyMark(state, ids.cloneId), 1);
+    state.db.execute(
+      'DELETE FROM session_compaction_operations WHERE session_id = ?',
+      [ids.parentId],
+    );
+    ForkCompactionEndpointRepair.apply(state.db);
+    expect(_compactionRow(state, ids.cloneId), repaired);
+  });
+
+  test('invalidates an unprovable fork copy once', () {
+    final ids = forkCompactedConversation(requestId: 'fork-unprovable-once');
+    _storeOneRowLate(state, compactionId: ids.cloneId, sessionId: ids.childId);
+    state.db.execute(
+      'DELETE FROM session_compaction_operations WHERE session_id = ?',
+      [ids.parentId],
+    );
+
+    ForkCompactionEndpointRepair.apply(state.db);
+
+    final invalidated = _compactionRow(state, ids.cloneId);
+    expect(
+      invalidated['superseded_by_turn_id'],
+      ForkCompactionEndpointRepair.invalidationMarker,
+    );
+    ForkCompactionEndpointRepair.apply(state.db);
+    expect(_compactionRow(state, ids.cloneId), invalidated);
+  });
+
+  test('marks a fork copy at creation', () {
+    final ids = forkCompactedConversation(requestId: 'fork-marked');
+
+    expect(_forkCopyMark(state, ids.cloneId), 1);
+  });
+
+  test('checks a pre-change database once and never again', () {
+    final ids = forkCompactedConversation(requestId: 'fork-pre-change');
+    _clearForkCopyMark(state, ids.cloneId);
+
+    ForkCompactionEndpointRepair.apply(state.db);
+
+    expect(_forkCopyMark(state, ids.cloneId), 1);
+    final checked = _compactionRow(state, ids.cloneId);
+    state.db.execute(
+      'DELETE FROM session_compaction_operations WHERE session_id = ?',
+      [ids.parentId],
+    );
+    ForkCompactionEndpointRepair.apply(state.db);
+    expect(_compactionRow(state, ids.cloneId), checked);
+  });
 }
 
 void _insertCompaction(
@@ -1437,12 +1570,14 @@ String _cloneIdForGoal(
 
 /// Rewrites a clone to the shape the old fork map stored: every endpoint names
 /// the row after the copied message, and the anchor describes that shifted tail
-/// end because the old code derived it from the same wrong row.
+/// end because the old code derived it from the same wrong row. It also clears
+/// the verification mark, because a row in that shape predates the mark.
 void _storeOneRowLate(
   AgentStateDatabase state, {
   required String compactionId,
   required String sessionId,
 }) {
+  _clearForkCopyMark(state, compactionId);
   final row = state.db.select(
     'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
     [compactionId],
@@ -1487,3 +1622,33 @@ List<Map<String, Object?>> _compactionRows(AgentStateDatabase state) => [
   ))
     {for (final key in row.keys) key: row[key]},
 ];
+
+/// Whether this database carries the durable fork-copy verification mark.
+bool _hasForkCopyMark(AgentStateDatabase state) => state.db
+    .select('PRAGMA table_info(session_compaction_operations)')
+    .map((row) => row['name'])
+    .contains('fork_copy_verified');
+
+/// The durable fork-copy verification mark, or -1 when the column is absent
+/// (a database shaped before Task 813).
+int _forkCopyMark(AgentStateDatabase state, String compactionId) {
+  if (!_hasForkCopyMark(state)) return -1;
+  return state.db
+          .select(
+            'SELECT fork_copy_verified FROM session_compaction_operations '
+            'WHERE compaction_id = ?',
+            [compactionId],
+          )
+          .single['fork_copy_verified']
+      as int;
+}
+
+/// Emulates a copy cloned before the durable mark existed.
+void _clearForkCopyMark(AgentStateDatabase state, String compactionId) {
+  if (!_hasForkCopyMark(state)) return;
+  state.db.execute(
+    'UPDATE session_compaction_operations SET fork_copy_verified = 0 '
+    'WHERE compaction_id = ?',
+    [compactionId],
+  );
+}
