@@ -85,6 +85,9 @@ gateway background-command exception in the gateway contract.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---:|---:|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 49.7 | 6.4 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-822-late-background-result] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 5.1 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-822-late-background-result-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 7.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 63.6m wall; lines 140 vs 770; weight 3 vs -; review rounds 2
