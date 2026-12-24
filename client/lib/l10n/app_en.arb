@@ -2777,6 +2777,7 @@
   "runtimeTitlePayloadTooLarge": "Request too large",
   "runtimeTitleInvalidRequest": "Invalid request",
   "runtimeTitleModelNotFound": "Model not found",
+  "runtimeTitleModelUnavailable": "Model unavailable",
   "runtimeTitleContentPolicy": "Blocked by content policy",
   "runtimeTitleToolRuntime": "Tool execution failed",
   "runtimeTitleLocalRuntime": "Runtime error",
@@ -2809,6 +2810,7 @@
   "runtimeHintLocalRuntime": "The local runtime hit an error.",
   "runtimeHintStorageFull": "Free disk space, then retry.",
   "changeProvider": "Change Provider",
+  "changeModelOrProvider": "Change model or provider",
   "deviceSelector": "Device selector",
   "noDevices": "No devices",
   "deviceSettingsTitle": "Device Settings",
@@ -2866,6 +2868,26 @@
   "addNewWorkspace": "Add New Workspace",
   "selectWorkspaceBeforeFirstMessage": "Select a workspace before your first Sanad Agent message.",
   "allowMcpToolTitle": "Allow Sanad to use this MCP tool?",
+  "allowShellExecuteTitle": "Allow Sanad to run this command?",
+  "allowFileReadTitle": "Allow Sanad to read this file?",
+  "allowFileWriteTitle": "Allow Sanad to write to this file?",
+  "allowFileEditTitle": "Allow Sanad to edit this file?",
+  "allowSearchGlobTitle": "Allow Sanad to search for matching files?",
+  "allowSearchGrepTitle": "Allow Sanad to search these files?",
+  "allowToolTitle": "Allow Sanad to use this tool?",
+  "permissionWorkingDirectoryLabel": "Working directory",
+  "permissionPatternLabel": "Pattern",
+  "permissionEditsLabel": "Edits",
+  "permissionModificationsCount": "{count, plural, one{1 modification} other{{count} modifications}}",
+  "@permissionModificationsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "permissionValueLabel": "Value",
+  "permissionNoneValue": "None",
   "continueWithProvider": "Continue With Provider",
   "noDefaultModel": "No default model",
   "queuedMessagesHeader": "Queued Messages ({count})",

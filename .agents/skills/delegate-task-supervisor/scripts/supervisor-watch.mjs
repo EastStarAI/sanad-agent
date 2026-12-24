@@ -25,6 +25,7 @@ import {
   readJournalEvents,
   readResultDigest,
   resultBelongsToTask,
+  routeArguments,
   runPaths,
   secondsOption,
   taskResultForView,
@@ -37,12 +38,13 @@ import {
   isActionableEvent,
 } from './supervisor-events.mjs';
 import { boundCardLine, parseCardHookLine, writeRunningCards } from './supervisor-cards.mjs';
-import { buildWatchSummaries, formatNowLine, formatRoute, parseSizeCaps, readTasks, taskArg } from './supervisor-summary.mjs';
+import { buildWatchSummaries, formatNowLine, formatRoute, parseSizeCaps, readTasks, stoppedTask, taskArg } from './supervisor-summary.mjs';
 import { createExternalEvents, decideExternalFlush, parseExternalSpec } from './supervisor-external.mjs';
 import { dueReminders as loadDueReminders, markRemindersDelivered, reminderWatchEntry } from './supervisor-reminders.mjs';
 import { coordinatorIdentity, watchPresenceStart } from './supervisor-presence.mjs';
 import { loadWatchSettings } from './supervisor-watch-config.mjs';
 import { clockNowMs } from './supervisor-test-clock.mjs';
+import { spawnCommand, taskEnvironment } from './supervisor-worker/child-process.mjs';
 
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
 
@@ -50,11 +52,15 @@ const CURSOR_VERSION = 'delegate-watch-cursor.v1';
 // and no earlier hook run; three failed health checks in a row are worth one
 // event; a hook is bounded so a stuck command can never freeze the watcher.
 const QUIET_MINUTE_MS = 60_000;
+const STOPPED_REMIND_MS = 10 * 60_000;
 const HEALTH_FAILURE_THRESHOLD = 3;
 const HOOK_TIMEOUT_MS = 120_000;
 const HOOK_OUTPUT_LIMIT = 8 * 1024;
 const REPORT_NAMES = ['review.md', 'REPORT.md', 'REVIEW.md', 'finalMessage'];
 const BLOCKING_LINE = /^\s*(?:[-*]\s*)?(?:blocks?\s+the\s+merge|merge\s+blocker|blocking\b|blocked\b|not\s+ready)\b/i;
+const LIMITS_TIMEOUT_MS = 5_000;
+const LIMITS_RESET_PERCENT = 80;
+const ROUTE_EVENT_STATUSES = new Set(['completed', 'failed', 'blocked']);
 
 function taskOutputDir(runDir, task) {
   const spec = readTasks(runDir).find((entry) => entry?.id === task?.id);
@@ -399,6 +405,219 @@ function validTaskRoute(task) {
   return route;
 }
 
+function firstText(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+// A notice line may precede the JSON compound, so only lines that parse as an
+// accepted object count and the last one wins.
+function parseJsonLine(text, accept) {
+  const lines = String(text ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    if (!line.startsWith('{')) continue;
+    try {
+      const value = JSON.parse(line);
+      if (value && typeof value === 'object' && !Array.isArray(value) && accept(value)) return value;
+    } catch {
+      // Not the JSON projection.
+    }
+  }
+  return null;
+}
+
+// One bounded read with the task's own CLI invocation and Home. It always
+// resolves, on timeout or failure with empty output, so a slow provider never
+// holds an event or changes the watcher's exit code.
+function runBoundedRead(invocation, specTask) {
+  return new Promise((resolvePromise) => {
+    let child;
+    try {
+      child = spawnCommand(invocation.command, invocation.args, {
+        cwd: invocation.cwd,
+        env: taskEnvironment(specTask, process.env),
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    } catch {
+      resolvePromise('');
+      return;
+    }
+    let stdout = '';
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise(stdout);
+    };
+    const timer = setTimeout(() => {
+      // A wrapper like fvm can leave the real process alive on these pipes, so
+      // kill hard and release them: a late read must never keep watch alive.
+      try { child.kill('SIGKILL'); } catch {}
+      child.stdout?.destroy();
+      finish();
+    }, LIMITS_TIMEOUT_MS);
+    timer.unref();
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk) => { stdout += chunk; });
+    child.once('error', finish);
+    child.once('close', finish);
+  });
+}
+
+// Mirrors the task's own invocation form (installed `sanad` or `fvm dart run
+// <entry>/sanad_agent.dart`) plus its gateway and Home pins, so a provider read
+// reaches the exact daemon the task ran against.
+function providersInvocation(specTask, subcommand) {
+  if (!specTask?.command || specTask.remote) return null;
+  const args = Array.isArray(specTask.args) ? specTask.args : [];
+  const base = basename(specTask.command).toLowerCase();
+  const pinned = [...subcommand];
+  const gateway = taskArg(args, '--gateway-url');
+  if (gateway) pinned.push('--gateway-url', gateway);
+  if (specTask.home) pinned.push('--home', specTask.home);
+  const cwd = specTask.spawnCwd || specTask.workspace || process.cwd();
+  if (/^sanad(\.(exe|cmd|bat))?$/.test(base)) return { command: specTask.command, args: pinned, cwd };
+  if (/^fvm(\.(exe|cmd|bat))?$/.test(base) && args[0] === 'dart' && args[1] === 'run'
+    && typeof args[2] === 'string') {
+    return { command: specTask.command, args: ['dart', 'run', args[2], ...pinned], cwd };
+  }
+  return null;
+}
+
+function formatLimits(projection) {
+  if (!projection || projection.status !== 'available' || !Array.isArray(projection.windows)) {
+    return 'limits unknown';
+  }
+  const segments = [];
+  for (const window of projection.windows) {
+    if (!window || typeof window.type !== 'string') continue;
+    const usedRaw = window.used_percent == null ? NaN : Number(window.used_percent);
+    if (!Number.isFinite(usedRaw)) continue;
+    const used = Math.round(usedRaw * 10) / 10;
+    let segment = `${window.type} ${Number.isInteger(used) ? used : used.toFixed(1)}%`;
+    if (used >= LIMITS_RESET_PERCENT && typeof window.reset_at === 'string' && window.reset_at) {
+      segment += ` reset ${window.reset_at}`;
+    }
+    segments.push(segment);
+  }
+  return segments.length ? `limits ${segments.join(' ')}` : 'limits unknown';
+}
+
+// What the supervisor already observed about the route that ran, then the
+// task's own spec arguments as the fallback.
+function resolveEventRoute(entry, task, specTask) {
+  const args = Array.isArray(specTask?.args) ? specTask.args : (Array.isArray(task?.args) ? task.args : []);
+  const flags = routeArguments(args);
+  const sources = [];
+  if (entry.kind === 'provider_wait') sources.push({ providerInstanceId: entry.provider, model: entry.model });
+  const route = validTaskRoute(task);
+  if (route) sources.push({ providerInstanceId: route.providerInstanceId, provider: route.provider, model: route.model });
+  if (task?.routeChange?.toRoute) sources.push(task.routeChange.toRoute);
+  if (task?.result && typeof task.result === 'object') sources.push(task.result);
+  let instanceId = null;
+  let label = null;
+  let model = null;
+  for (const source of sources) {
+    if (!source || typeof source !== 'object') continue;
+    instanceId ??= firstText(source.providerInstanceId);
+    label ??= firstText(source.provider);
+    model ??= firstText(source.model);
+  }
+  if ((!instanceId || !label || !model) && entry.result?.path) {
+    const artifact = readResultDigest(entry.result.path);
+    if (resultBelongsToTask(task, artifact)) {
+      instanceId ??= artifact.providerInstanceId;
+      label ??= artifact.provider;
+      model ??= artifact.model;
+    }
+  }
+  return { instanceId: instanceId ?? flags.provider, label, model: model ?? flags.model };
+}
+
+// One `ROUTE` line per eligible event: the route that ran plus the provider's
+// usage limits. All reads are started together, one per provider and batch, so
+// the event lines stay first and no limit read can reorder or delay them.
+function planRouteLines(batch, { runDirs, manifests }) {
+  const manifestByRun = new Map(runDirs.map((runDir, index) => [
+    resolve(runDir),
+    manifests[index] ?? readManifestQuiet(runDir),
+  ]));
+  const specsByRun = new Map();
+  const specFor = (runDir, taskId) => {
+    const key = resolve(runDir);
+    if (!specsByRun.has(key)) specsByRun.set(key, readTasks(runDir));
+    return specsByRun.get(key).find((task) => task?.id === taskId) ?? null;
+  };
+  const targets = [];
+  for (const entry of batch) {
+    if (!entry?.taskId || !entry?.run) continue;
+    if (!(entry.kind === 'provider_wait' || ROUTE_EVENT_STATUSES.has(entry.to))) continue;
+    const specTask = specFor(entry.run, entry.taskId);
+    const task = manifestByRun.get(resolve(entry.run))?.tasks?.[entry.taskId] ?? null;
+    const implementer = firstText(specTask?.implementer, task?.implementer, entry.implementer);
+    if (implementer !== 'sanad' && implementer !== 'agy') continue;
+    targets.push({ entry, implementer, specTask, route: resolveEventRoute(entry, task, specTask) });
+  }
+  if (!targets.length) return [];
+
+  const usageReads = new Map();
+  let namesPromise = null;
+  for (const target of targets) {
+    const { instanceId } = target.route;
+    if (target.implementer !== 'sanad' || !instanceId || !target.specTask) continue;
+    if (!usageReads.has(instanceId)) {
+      const invocation = providersInvocation(target.specTask, ['providers', 'usage', instanceId, '--json']);
+      const read = invocation
+        ? runBoundedRead(invocation, target.specTask)
+          .then((stdout) => parseJsonLine(stdout, (value) => typeof value.status === 'string'))
+          .catch(() => null)
+        : Promise.resolve(null);
+      usageReads.set(instanceId, read);
+    }
+    if (namesPromise === null) {
+      const invocation = providersInvocation(target.specTask, ['providers', '--json']);
+      namesPromise = invocation
+        ? runBoundedRead(invocation, target.specTask).then((stdout) => {
+          const doc = parseJsonLine(stdout, (value) => Array.isArray(value.providers));
+          const names = new Map();
+          for (const provider of doc?.providers ?? []) {
+            const id = firstText(provider?.id);
+            const name = firstText(provider?.display_name, provider?.displayName);
+            if (id && name) names.set(id, name);
+          }
+          return names;
+        }).catch(() => new Map())
+        : Promise.resolve(new Map());
+    }
+  }
+  if (namesPromise === null) namesPromise = Promise.resolve(new Map());
+  const names = namesPromise;
+
+  return targets.map((target) => ({
+    entry: target.entry,
+    line: async () => {
+      const { instanceId, label, model } = target.route;
+      if (target.implementer === 'agy') {
+        return `  ROUTE  ${model ?? '-'} on agy  limits unknown`;
+      }
+      let providerLabel = label;
+      if (instanceId) {
+        const display = (await names)?.get(instanceId) ?? null;
+        providerLabel = display ?? instanceId.slice(0, 8);
+      }
+      const projection = instanceId && usageReads.has(instanceId)
+        ? await usageReads.get(instanceId)
+        : null;
+      return `  ROUTE  ${model ?? '-'} on ${providerLabel ?? '-'}  ${formatLimits(projection)}`;
+    },
+  }));
+}
+
 function enrichWatchEvent(runDir, event) {
   const actionable = isActionableEvent(event);
   const manifest = readManifestQuiet(runDir);
@@ -670,8 +889,64 @@ export async function watchCommand(options) {
   let lastWorkAnswer = typeof initialWork?.lastAnswer === 'string' ? initialWork.lastAnswer : null;
   let lastAfterFailure = typeof initialAfter?.lastFailure === 'string' ? initialAfter.lastFailure : null;
   const workAnswerByEntry = new WeakMap();
+  const stoppedSentAtByEntry = new WeakMap();
+  const pendingStopped = new Map();
+  let liveStoppedKeys = new Set();
   let pendingHookState = {};
   const hookQueue = [];
+
+  const readStoppedReminders = (manifests, localBatch) => {
+    const now = clockNowMs();
+    const live = new Set();
+    const entries = [];
+    for (let index = 0; index < runDirs.length; index += 1) {
+      const runDir = runDirs[index];
+      const manifest = manifests[index];
+      if (!manifest || manifest.closed === true || runIsFinished(runDir)) continue;
+      for (const task of Object.values(manifest.tasks ?? {})) {
+        const stop = task && stoppedTask(task, manifest, now);
+        if (!stop) continue;
+        const { since: sinceMs, reason, action } = stop;
+        const sinceIso = sinceMs == null ? '' : new Date(sinceMs).toISOString();
+        const key = `${runDir}|${task.id}|${task.status}|${task.attempt ?? 1}|${sinceIso}`;
+        live.add(key);
+        const reportedNow = localBatch.some(
+          (entry) => entry.run === runDir && entry.taskId === task.id
+            && (entry.to === task.status || (task.status === 'queued' && entry.kind === 'start_after_unmet')),
+        );
+        if (reportedNow) {
+          pendingStopped.set(key, now);
+          continue;
+        }
+        const saved = cursor.stopped?.[key];
+        const lastAt = Number.isFinite(saved) ? saved : sinceMs;
+        if (lastAt == null) {
+          pendingStopped.set(key, now);
+          continue;
+        }
+        if (now - lastAt < STOPPED_REMIND_MS) continue;
+        const age = formatDuration(Math.max(0, now - (sinceMs ?? lastAt)));
+        const at = new Date(now).toISOString();
+        const entry = {
+          version: WATCH_EVENT_VERSION,
+          run: runDir,
+          source: 'stopped_task',
+          kind: 'stopped_reminder',
+          taskId: task.id,
+          status: task.status,
+          cause: reason,
+          stoppedKey: key,
+          at,
+          actionable: true,
+          line: `${at}  ${task.id}  STOPPED, needs you (${reason}, ${age})  ${action}`,
+        };
+        stoppedSentAtByEntry.set(entry, now);
+        entries.push(entry);
+      }
+    }
+    liveStoppedKeys = live;
+    return entries;
+  };
 
   const runHook = (command) => {
     const result = spawnSync(command, {
@@ -811,6 +1086,25 @@ export async function watchCommand(options) {
       changed = true;
     }
     pendingHookState = {};
+    if (pendingStopped.size > 0) {
+      cursor.stopped ??= {};
+      for (const [key, atMs] of pendingStopped) {
+        if (cursor.stopped[key] !== atMs) {
+          cursor.stopped[key] = atMs;
+          changed = true;
+        }
+      }
+      pendingStopped.clear();
+    }
+    if (cursor.stopped && typeof cursor.stopped === 'object') {
+      for (const key of Object.keys(cursor.stopped)) {
+        const owned = runDirs.some((runDir) => key.startsWith(`${runDir}|`));
+        if (owned && !liveStoppedKeys.has(key)) {
+          delete cursor.stopped[key];
+          changed = true;
+        }
+      }
+    }
     if (changed) saveCursor(cursorPath, cursor);
     if (pendingReminderIds.size > 0) {
       const ids = [...pendingReminderIds];
@@ -853,6 +1147,9 @@ export async function watchCommand(options) {
       } else if (entry.kind === 'idle_work' && hooks.work && workAnswerByEntry.has(entry)) {
         pendingHookState.work = { command: hooks.work, lastAnswer: workAnswerByEntry.get(entry) };
         workAnswerByEntry.delete(entry);
+      } else if (entry.kind === 'stopped_reminder' && entry.stoppedKey && stoppedSentAtByEntry.has(entry)) {
+        pendingStopped.set(entry.stoppedKey, stoppedSentAtByEntry.get(entry));
+        stoppedSentAtByEntry.delete(entry);
       }
       inFlight -= 1;
       if (inFlight === 0) {
@@ -899,9 +1196,10 @@ export async function watchCommand(options) {
     const localBatch = scan();
     const dueReminders = readDueReminders();
     const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
+    const stoppedDue = readStoppedReminders(manifests, localBatch);
     let batch;
     if (!externalHandles.length) {
-      batch = [...localBatch, ...dueReminders];
+      batch = [...localBatch, ...dueReminders, ...stoppedDue];
     } else {
       const notices = [];
       const level1 = [];
@@ -919,7 +1217,7 @@ export async function watchCommand(options) {
       }
       const actionableLocal = localBatch.filter((entry) => entry.actionable);
       const otherLocal = includeAll ? localBatch.filter((entry) => !entry.actionable) : [];
-      const flush = forceExternal || decideExternalFlush({
+      const flush = forceExternal || stoppedDue.length > 0 || decideExternalFlush({
         pendingCount,
         oldestPendingAt,
         now: clockNowMs(),
@@ -929,11 +1227,12 @@ export async function watchCommand(options) {
       const level3 = flush ? externalHandles.flatMap((handle) => handle.flushAll()) : [];
       // D49 order inside one cycle: source notices, level 1 (local work and due
       // reminders first, then external events touching running cards), level 2,
-      // the batched level 3.
-      batch = [...notices, ...actionableLocal, ...dueReminders, ...level1, ...otherLocal, ...level3];
+      // the batched level 3. A stopped reminder never holds owner comments.
+      batch = [...notices, ...actionableLocal, ...dueReminders, ...level1, ...otherLocal, ...level3, ...stoppedDue];
     }
     // Hook events are produced between cycles and join the next batch.
     batch.push(...hookQueue.splice(0));
+    const routePlans = options.json ? [] : planRouteLines(batch, { runDirs, manifests });
     if (batch.length > 0) {
       if (!grouped) {
         const summaries = buildWatchSummaries({
@@ -955,8 +1254,22 @@ export async function watchCommand(options) {
     // An external entry is settled only after it is printed: the durable file
     // offset then advances over it.
     for (const handle of externalHandles) handle.settle(batch);
+    // Capture the handled boundary before any route read await below, so a
+    // flushed cursor that clears pendingCursor can never rewind the scan.
     for (const run of runs) {
       run.handled = Math.max(run.handled, pendingCursor.get(run.runDir) ?? 0);
+    }
+    // The `ROUTE` line trails the event in batch order; a slow provider read is
+    // bounded and already started, so it can never delay the event line itself.
+    for (const plan of routePlans) {
+      let routeLine = null;
+      try {
+        routeLine = await plan.line();
+      } catch {
+        routeLine = null;
+      }
+      if (!routeLine || writeFailed) continue;
+      process.stdout.write(`${routeLine}\n`);
     }
     await whenDrained();
     if (!writeFailed) flushCursor();

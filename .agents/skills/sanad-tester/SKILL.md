@@ -21,6 +21,11 @@ Use this skill to select and execute the smallest reliable verification surface 
 - Do not stop, restart, or mutate a runtime not proven to be owned by the current worktree. Runtime source switching requires explicit user authorization under the repository contract.
 - Keep logs bounded and free of secrets or entered values.
 
+## Database upgrade rehearsal
+
+Run `cd agent && fvm dart run tool/database_upgrade_rehearsal.dart <old-database-path> [--keep]` on a copy of a real old state database; it prints opened/refused with both open durations and every table's before/after row counts with differences marked.
+Owner data is private: reports carry only that summary, never row content, message text, or session ids — the command prints only sanitized causes, and you must not paste any row content into a report.
+
 ## Live evidence reporting
 
 - Take a text snapshot (`sanad-dev ui snapshot`, `find`, `elements`) before any screenshot. Screenshots are only for layout evidence, and the report states how many were taken and why.
