@@ -1871,7 +1871,11 @@ records the keys the Client has not authored yet.
    end, Stop of the turn, or a new turn neither cancels its timer nor withdraws
    its notification, and the 90-second escalation still arrives once. Its own
    answer, cancel, timeout, or conversation deletion withdraws it, including
-   after an Agent restart where the request is restored from its checkpoint.
+   after an Agent restart where the request is restored from its checkpoint;
+   that withdrawal uses the request's real kind (`user_question` for a question
+   or secret, `permission_request` for a permission). A database error while
+   looking up whether a request is still open logs one line and keeps that ask
+   instead of breaking the snapshot listener.
    Nothing is dispatched after a resolution, even if a late creation arrives
    for the same ask.
 

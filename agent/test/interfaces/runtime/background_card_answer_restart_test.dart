@@ -240,6 +240,67 @@ void main() {
     );
   });
 
+  group('a restored answer withdraws with the request kind', () {
+    test('a restored permission withdraws as permission_request', () async {
+      await saveCard(toolName: 'shell_execute');
+
+      final outcome = await bridge.handlePermissionResponse(
+        answer({'allowed': true, 'decision': 'allow', 'scope': 'once'}),
+      );
+
+      expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
+      await pumpUntil(() => withdrawals().isNotEmpty);
+      expect(
+        notificationOf(withdrawals().single)['kind'],
+        NotificationKind.permissionRequest.value,
+      );
+    });
+
+    test('a restored question withdraws as user_question', () async {
+      await saveCard(
+        toolName: 'system_ask_user',
+        permissionPayload: {
+          'questions': [
+            {'question': 'Which file?'},
+          ],
+        },
+      );
+
+      final outcome = await bridge.handlePermissionResponse(
+        answer({'answer': 'README.md'}),
+      );
+
+      expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
+      await pumpUntil(() => withdrawals().isNotEmpty);
+      expect(
+        notificationOf(withdrawals().single)['kind'],
+        NotificationKind.userQuestion.value,
+      );
+    });
+
+    test('a restored secret withdraws as user_question', () async {
+      await saveCard(
+        toolName: 'system_request_secret',
+        permissionPayload: {
+          'fields': [
+            {'name': 'DEPLOY_TOKEN', 'label': 'Deployment token'},
+          ],
+        },
+      );
+
+      final outcome = await bridge.handlePermissionResponse(
+        answer({'allowed': false}),
+      );
+
+      expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
+      await pumpUntil(() => withdrawals().isNotEmpty);
+      expect(
+        notificationOf(withdrawals().single)['kind'],
+        NotificationKind.userQuestion.value,
+      );
+    });
+  });
+
   test('a denied answer settles the record too', () async {
     await saveCard();
 

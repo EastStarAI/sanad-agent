@@ -221,6 +221,8 @@ class NotificationDispatcher {
   /// turn that started it, so the turn end and Stop of that turn cannot end its
   /// notification. The request's own checkpoint decides: once it is answered,
   /// cancelled, timed out, or deleted, the ask withdraws exactly once here.
+  /// A failed lookup of that checkpoint logs once and keeps the ask, so a
+  /// database error never breaks the snapshot listener that called this.
   void onSessionTerminal(String sessionId) => _withdrawSession(
     sessionId,
     NotificationWithdrawReason.sessionTerminal,
@@ -244,7 +246,10 @@ class NotificationDispatcher {
       for (final entry in _pending.entries)
         if (entry.value.ask.sessionId == sessionId &&
             !(keepOpenRequests &&
-                _isRequestOpen(sessionId, entry.value.ask.requestId)))
+                _isRequestOpenSafely(
+                  sessionId,
+                  entry.value.ask.requestId,
+                )))
           entry.key,
     ];
     for (final key in keys) {
@@ -253,6 +258,20 @@ class NotificationDispatcher {
       pending.timer?.cancel();
       pending.timer = null;
       _publishWithdraw(pending, reason);
+    }
+  }
+
+  /// Whether the request is still open; a lookup failure keeps its
+  /// notification instead of breaking the snapshot listener that asked.
+  bool _isRequestOpenSafely(String sessionId, String requestId) {
+    try {
+      return _isRequestOpen(sessionId, requestId);
+    } on Object catch (error) {
+      _logger.warning(
+        'Keeping ask of session $sessionId: open-request lookup failed '
+        '(${error.runtimeType})',
+      );
+      return true;
     }
   }
 
