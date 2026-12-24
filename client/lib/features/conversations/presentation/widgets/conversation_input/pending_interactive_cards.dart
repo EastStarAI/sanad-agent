@@ -33,6 +33,12 @@ bool pendingRequestsChanged(
 class PendingInteractiveCards extends StatefulWidget {
   final List<DeviceSuspendedRequest> requests;
 
+  /// One stable place per request id, owned by the timeline: when a card moves
+  /// between the tail run and its call's row (or either row is rebuilt), the
+  /// same key carries the card's state - including a typed secret - instead of
+  /// starting a fresh card.
+  final Map<String, GlobalKey> cardKeys;
+
   /// The request whose card the Background tasks tab asked for; its card is
   /// outlined and scrolled into view so a tail with several cards is
   /// unambiguous.
@@ -56,6 +62,7 @@ class PendingInteractiveCards extends StatefulWidget {
   const PendingInteractiveCards({
     super.key,
     required this.requests,
+    this.cardKeys = const {},
     this.highlightedRequestId,
     this.revealRevision = 0,
     this.onRevealCard,
@@ -105,6 +112,12 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
             children: [
           for (final request in requests)
             Builder(
+              // The column's immediate child carries the request identity:
+              // answering one request reorders the rest by key instead of
+              // rebuilding the survivor's card (and dropping its draft).
+              key:
+                  widget.cardKeys[request.requestId] ??
+                  ValueKey('pending_card_slot:${request.requestId}'),
               builder: (cardContext) {
                 // The card itself is the only context that measures exactly
                 // this card; reveal it once per request through the timeline

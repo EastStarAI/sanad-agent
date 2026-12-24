@@ -41,9 +41,11 @@ import 'package:sanad_client/features/conversations/presentation/utils/pending_c
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_expansion_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchors.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_scroll_metrics_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_viewport_preserver.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_visible_anchor.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/stream_reveal_timeline_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_geometry.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_timeline_slivers.dart';
 
 /// Displays the live conversation timeline as a stream of `CanonicalEvent`s
 /// sourced from the active conversation repository.
@@ -150,6 +152,12 @@ class _BrainActivityViewState extends State<BrainActivityView>
   final ScrollController _scrollController = ScrollController(
     keepScrollOffset: false,
   );
+  late final TimelineViewportPreserver _viewportPreserver = TimelineViewportPreserver(
+    scrollController: _scrollController,
+    viewportBox: () => _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
+    rowKeys: _eventViewportKeys,
+    isMounted: () => mounted,
+  );
   late final ConversationTailFollow _tailFollow = ConversationTailFollow(_scrollController);
   int get _scrollGeneration => _tailFollow.generation;
   set _scrollGeneration(int value) => _tailFollow.generation = value;
@@ -250,6 +258,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _updateComposerHeight();
       _requestMissingSavedAnchor();
       _maybeAutoFillHistory();
+      _onPendingCardReveal();
     });
   }
 
@@ -295,20 +304,32 @@ class _BrainActivityViewState extends State<BrainActivityView>
     _pendingCards.consume(widget.pendingCardReveal);
   }
 
-  Widget _buildPendingCards(List<DeviceSuspendedRequest> requests) => PendingInteractiveCards(
-    requests: requests,
-    highlightedRequestId: _pendingCards.highlightedRequestId,
-    revealRevision: _pendingCards.revealRevision,
-    onRevealCard: _onRevealCard,
-    onLayoutChanged: () => _pendingCards.settleLayout(
-      followingTail: _isFollowingTail, jumpToTail: _reveal.scrollToBottom, scheduleFollow: _reveal.scheduleFollowAfterFrame,
-    ),
-    translucent: widget.showComposerBlur,
-  );
+  Widget _buildPendingCards(List<DeviceSuspendedRequest> requests) {
+    _pendingCards.ensureCardKeys(requests);
+    return PendingInteractiveCards(
+      requests: requests,
+      cardKeys: _pendingCards.cardKeys,
+      highlightedRequestId: _pendingCards.highlightedRequestId,
+      revealRevision: _pendingCards.revealRevision,
+      onRevealCard: _onRevealCard,
+      onLayoutChanged: () => _pendingCards.settleLayout(
+        followingTail: _isFollowingTail, jumpToTail: _reveal.scrollToBottom, scheduleFollow: _reveal.scheduleFollowAfterFrame,
+      ),
+      translucent: widget.showComposerBlur,
+    );
+  }
 
   RenderBox? get _latestTailBox => _timelineItems.isEmpty
       ? null
       : _eventViewportKeys[_timelineItems.last.id]?.currentContext?.findRenderObject() as RenderBox?;
+
+  /// The row the timeline opens on; it is the first child of the forward
+  /// sliver, so it is laid out even when the rows after it are still unbuilt.
+  RenderBox? get _anchorRowBox {
+    if (_openAnchorIndex < 0 || _openAnchorIndex >= _timelineItems.length) return null;
+    return _eventViewportKeys[_timelineItems[_openAnchorIndex].id]?.currentContext?.findRenderObject()
+        as RenderBox?;
+  }
 
   void _syncInitialPendingCards() {
     if (_syncedInitialPending || widget.visualState.isNewConversation) return;
@@ -323,13 +344,24 @@ class _BrainActivityViewState extends State<BrainActivityView>
   /// open anchor on the same item so answering a card never moves the reader.
   void _applyPendingRequests(List<DeviceSuspendedRequest> requests) {
     if (!_pendingCards.apply(requests)) return;
+    final visible = _isFollowingTail
+        ? null
+        : _viewportPreserver.capture(
+            itemIds: _timelineItems.map((item) => item.id),
+            topInset: _visibleContentTopInset,
+            bottomInset: _visibleContentBottomInset,
+          );
     final projection = _pendingCards.projectKeepingAnchor(_messages, _timelineItems, _openAnchorIndex, activityEligible: widget.activityEligible);
     setState(() {
       _timelineItems = projection.items;
       _openAnchorIndex = projection.anchorIndex;
     });
+    _viewportPreserver.restore(visible);
+    _onPendingCardReveal();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pendingCards.pruneCardKeys());
     _reveal.scheduleFollowAfterFrame();
   }
+
 
   void _handleStopRequested() {
     _reveal.admitStop();
@@ -462,7 +494,8 @@ class _BrainActivityViewState extends State<BrainActivityView>
           widget.visualState.isNewConversation
               ? const []
               : pendingRequestsFor(context.read<ConversationInputCubit>().state, widget.sessionId),
-        );
+        )
+        ..clearCardKeys();
     }
     if (!sessionChanged && oldWidget.isOlderHistoryLoading && !widget.isOlderHistoryLoading) {
       _olderHistoryRequestPending = false;
@@ -750,7 +783,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
 
     final viewport = _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    final latestBox = _latestTailBox;
+    // The last row can stay unbuilt behind a tall waiting card; aligning on the
+    // always-laid-out anchor row keeps opening from hiding the whole timeline.
+    final latestBox = _latestTailBox ?? _anchorRowBox;
     if (viewport == null || !viewport.attached || latestBox == null || !latestBox.attached) {
       return;
     }
@@ -1156,50 +1191,14 @@ class _BrainActivityViewState extends State<BrainActivityView>
                                         controller: _scrollController,
                                         center: _conversationAnchorKey,
                                         anchor: anchor,
-                                        slivers: [
-                                          SliverPadding(
-                                            padding: ConversationTimelineGeometry.sliverPadding(
-                                              top: topPadding,
-                                              bottom: 0,
-                                            ),
-                                            sliver: SliverList.builder(
-                                              itemCount: anchorIndex,
-                                              itemBuilder: (context, index) {
-                                                final itemIndex = anchorIndex - index - 1;
-                                                final item = _timelineItems[itemIndex];
-                                                return Center(
-                                                  child: ConstrainedBox(
-                                                    constraints: const BoxConstraints(
-                                                      maxWidth: ConversationTimelineGeometry.maxContentWidth,
-                                                    ),
-                                                    child: _buildViewportTrackedItem(item),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                          ),
-                                          SliverPadding(
-                                            key: _conversationAnchorKey,
-                                            padding: ConversationTimelineGeometry.sliverPadding(
-                                              top: ConversationTimelineGeometry.anchorSliverTopGap,
-                                              bottom: bottomPadding,
-                                            ),
-                                            sliver: SliverList.builder(
-                                              itemCount: _timelineItems.length - anchorIndex,
-                                              itemBuilder: (context, index) {
-                                                final item = _timelineItems[anchorIndex + index];
-                                                return Center(
-                                                  child: ConstrainedBox(
-                                                    constraints: const BoxConstraints(
-                                                      maxWidth: ConversationTimelineGeometry.maxContentWidth,
-                                                    ),
-                                                    child: _buildViewportTrackedItem(item),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                          ),
-                                        ],
+                                        slivers: buildConversationTimelineSlivers(
+                                          items: _timelineItems,
+                                          anchorIndex: anchorIndex,
+                                          topPadding: topPadding,
+                                          bottomPadding: bottomPadding,
+                                          anchorKey: _conversationAnchorKey,
+                                          contentBuilder: _buildViewportTrackedItem,
+                                        ),
                                       ),
                                     ),
                                   ),

@@ -94,10 +94,11 @@ void main() {
     createdAt: createdAt,
   );
 
-  DeviceSuspendedRequest secretRequest({String id = 'sec-1', String sessionId = 'session-1', DateTime? createdAt, int fieldCount = 1}) =>
+  DeviceSuspendedRequest secretRequest({String id = 'sec-1', String sessionId = 'session-1', DateTime? createdAt, int fieldCount = 1, String? toolCallId}) =>
       DeviceSuspendedRequest(
         requestId: id,
         sessionId: sessionId,
+        toolCallId: toolCallId,
         toolName: DeviceSuspendedRequest.secretRequestToolName,
         permissionClass: 'secret_request',
         scope: 'once',
@@ -1467,4 +1468,82 @@ void main() {
 
     expect(find.byKey(const ValueKey('pending_card:permission-hosts-1')), findsNothing);
   });
+  testWidgets('review probe: late call preserves an unfocused secret draft', (tester) async {
+    final user = timelineEvent(id: 'user', kind: EventKind.userMessage, second: 0, text: 'Do it');
+    final call = timelineEvent(id: 'late', kind: EventKind.toolCall, second: 1, toolCallId: 'late-call', toolName: 'system_request_secret');
+    final after = timelineEvent(id: 'after', kind: EventKind.finalAnswer, second: 2, text: 'Following', status: EventStatus.done);
+    await pumpView(tester, initialMessages: [user, after], pending: [secretRequest(toolCallId: 'late-call')], size: const Size(1280, 1600));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const Key('secret_input_TOKEN_0'));
+    await tester.enterText(input, 'synthetic draft');
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.pumpAndSettle();
+    messagesController.add([user, call, after]);
+    await tester.pumpAndSettle();
+    expect(input, findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, 'synthetic draft');
+  });
+
+  testWidgets('review probe: resolving one card preserves its sibling draft', (tester) async {
+    final user = timelineEvent(id: 'user', kind: EventKind.userMessage, second: 0, text: 'Do it');
+    final call = timelineEvent(id: 'tool', kind: EventKind.toolCall, second: 1, toolCallId: 'call');
+    final first = permissionRequest(toolCallId: 'call', createdAt: DateTime.utc(2026, 12, 22));
+    final second = secretRequest(toolCallId: 'call', createdAt: DateTime.utc(2026, 12, 23));
+    await pumpView(tester, initialMessages: [user, call], pending: [first, second], size: const Size(1280, 1600));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const Key('secret_input_TOKEN_0'));
+    await tester.enterText(input, 'synthetic draft');
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      final done = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.length == 1);
+      sessionMessagesCubit.emitState(sessionMessagesCubit.state.copyWith(pendingSuspendedRequest: second, pendingSuspendedRequests: [second]));
+      await done;
+    });
+    await tester.pumpAndSettle();
+    expect(input, findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, 'synthetic draft');
+  });
+
+  testWidgets('review probe: resolving an inline card keeps the visible message still', (tester) async {
+    final many = longMessages();
+    final call = timelineEvent(id: 'inline-tool', kind: EventKind.toolCall, second: 30, minute: 33, toolCallId: 'call');
+    final messages = [...many.take(34), call, ...many.skip(34)];
+    await pumpView(tester, initialMessages: messages, pending: [permissionRequest(toolCallId: 'call')], size: const Size(1000, 850));
+    await tester.pumpAndSettle();
+    final controller = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
+    await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, 610));
+    await tester.pumpAndSettle();
+    final target = find.byKey(ValueKey(many[32].id));
+    final before = tester.getTopLeft(target).dy;
+    expect(find.byKey(const ValueKey('pending_card:perm-1')), findsOneWidget);
+    await tester.runAsync(() async {
+      final done = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.isEmpty);
+      sessionMessagesCubit.emitState(sessionMessagesCubit.state.copyWith(clearPendingSuspendedRequest: true));
+      await done;
+    });
+    await tester.pumpAndSettle();
+    expect(controller.hasClients, isTrue);
+    expect(tester.getTopLeft(target).dy, closeTo(before, 1));
+  });
+
+  testWidgets('review extra: opening with two waiting runs does not hide the timeline', (tester) async {
+    final user = timelineEvent(id: 'user', kind: EventKind.userMessage, second: 0, text: 'Do it');
+    final a = timelineEvent(id: 'first-call', kind: EventKind.toolCall, second: 1, toolCallId: 'call-a', toolName: 'system_request_secret');
+    final b = timelineEvent(id: 'second-call', kind: EventKind.toolCall, second: 2, toolCallId: 'call-b');
+    await pumpView(tester, initialMessages: [user, a, b], pending: [secretRequest(toolCallId: 'call-a', fieldCount: 12), permissionRequest(toolCallId: 'call-b')], size: const Size(800, 600));
+    await tester.pumpAndSettle();
+    final opacity = find.ancestor(of: find.byKey(const Key('conversation_timeline_scroll')), matching: find.byType(Opacity));
+    expect(tester.widget<Opacity>(opacity.first).opacity, 1.0);
+  });
+
+  testWidgets('review extra: previously queued reveal applies on mount', (tester) async {
+    final reveal = PendingCardRevealController()..reveal('session-1', 'perm-1');
+    addTearDown(reveal.dispose);
+    await pumpView(tester, initialMessages: longMessages(), pending: [permissionRequest()], pendingCardReveal: reveal);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pending_card:perm-1')), findsOneWidget);
+    expect(reveal.intent, isNull);
+  });
+
 }

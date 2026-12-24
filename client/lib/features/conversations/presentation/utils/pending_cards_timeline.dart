@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../domain/models/canonical_event.dart';
 import '../../domain/models/device_suspended_request.dart';
@@ -15,9 +16,31 @@ class PendingCardsTimeline {
   List<DeviceSuspendedRequest> _requests = const [];
   String? _highlightedRequestId;
   int _revealRevision = 0;
+  final Map<String, GlobalKey> _cardKeys = {};
 
   /// The waiting requests of this conversation, in request order.
   List<DeviceSuspendedRequest> get requests => _requests;
+
+  /// One stable place per waiting request, so a card keeps its state (and a
+  /// typed secret) when its row is rebuilt or it moves between the tail run and
+  /// its call's row.
+  Map<String, GlobalKey> get cardKeys => _cardKeys;
+
+  /// Creates the place of every request that has none yet.
+  void ensureCardKeys(Iterable<DeviceSuspendedRequest> requests) {
+    for (final request in requests) {
+      _cardKeys.putIfAbsent(request.requestId, () => GlobalKey());
+    }
+  }
+
+  /// Forgets the places of requests that are no longer waiting.
+  void pruneCardKeys() {
+    final live = {for (final request in _requests) request.requestId};
+    _cardKeys.removeWhere((requestId, _) => !live.contains(requestId));
+  }
+
+  /// Drops every place when the conversation changes.
+  void clearCardKeys() => _cardKeys.clear();
 
   /// The request whose card is outlined and scrolled into view, if any.
   String? get highlightedRequestId => _highlightedRequestId;
