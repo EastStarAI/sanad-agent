@@ -354,6 +354,75 @@ void main() {
     });
   });
 
+  group('live wait admission', () {
+    test('Cancel removes an unresolved checkpoint and reports its request', () {
+      saveCheckpoint('call-live', status: 'awaiting_permission');
+
+      final result = tasks.cancelUnresolvedWait(sessionId, 'call-live');
+
+      expect(result.outcome, WaitCancellationOutcome.cancelled);
+      expect(result.requestId, 'request-$sessionId-call-live');
+      expect(hasCheckpoint('call-live'), isFalse);
+    });
+
+    test('Cancel keeps a claimed or answered checkpoint and reports it', () {
+      for (final status in [
+        'decision_ready',
+        'executing_tool',
+        'approved',
+        'denied',
+      ]) {
+        saveCheckpoint(
+          'call-$status',
+          status: status,
+          resolvedDecision: const {'allowed': true},
+        );
+
+        final result = tasks.cancelUnresolvedWait(sessionId, 'call-$status');
+
+        expect(
+          result.outcome,
+          WaitCancellationOutcome.alreadyResolved,
+          reason: status,
+        );
+        expect(result.requestId, isNotNull, reason: status);
+        expect(hasCheckpoint('call-$status'), isTrue, reason: status);
+      }
+    });
+
+    test('Cancel reports no wait when the call has no checkpoint', () {
+      final result = tasks.cancelUnresolvedWait(sessionId, 'call-none');
+
+      expect(result.outcome, WaitCancellationOutcome.noWait);
+      expect(result.requestId, isNull);
+    });
+
+    test('a restored Cancel reports the request id it ended', () {
+      tasks.insertTask(
+        record(
+          taskId: 'task-restored-request',
+          toolCallId: 'call-restored-request',
+          status: BackgroundToolTaskStatus.awaitingUser,
+        ),
+      );
+      saveCheckpoint(
+        'call-restored-request',
+        requestId: 'request-restored-request',
+        status: 'awaiting_permission',
+      );
+
+      final cancelled = tasks.cancelWaitingTaskWithRequest(
+        sessionId,
+        'call-restored-request',
+      );
+
+      expect(cancelled, isNotNull);
+      expect(cancelled!.record.status, BackgroundToolTaskStatus.cancelled);
+      expect(cancelled.requestId, 'request-restored-request');
+      expect(hasCheckpoint('call-restored-request'), isFalse);
+    });
+  });
+
   test('the session foreign key removes its tasks with the session', () {
     tasks.insertTask(record(taskId: 'task-cascade'));
 

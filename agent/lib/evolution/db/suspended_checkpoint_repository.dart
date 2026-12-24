@@ -4,6 +4,13 @@ import '../models/suspended_checkpoint.dart';
 import 'agent_state_database.dart';
 import 'sqlite_transaction.dart';
 
+/// What removing a call's wait through its checkpoint row did.
+///
+/// [cancelled] means this removal won and ended an unresolved wait.
+/// [alreadyResolved] means a claimed or answered wait owns the row, so Cancel
+/// must write nothing. [noWait] means no checkpoint exists for the call.
+enum WaitCancellationOutcome { cancelled, alreadyResolved, noWait }
+
 /// Persistent storage for suspended checkpoints and work-item state.
 class SuspendedCheckpointRepository {
   final AgentStateDatabase _state;
@@ -197,6 +204,68 @@ class SuspendedCheckpointRepository {
       [sessionId, toolCallId],
     );
     return db.updatedRows > 0;
+  }
+
+  /// Ends one call's wait when it is still unresolved and reports what won.
+  ///
+  /// The returned request id is the removed wait on [WaitCancellationOutcome.cancelled],
+  /// or the row that already owns the call on
+  /// [WaitCancellationOutcome.alreadyResolved]. A claimed decision, an
+  /// executing command, or any other status is never removed here.
+  static ({WaitCancellationOutcome outcome, String? requestId})
+  cancelUnresolvedForSessionAndToolCall(
+    Database db,
+    String sessionId,
+    String toolCallId,
+  ) {
+    final unresolved = _findCheckpointRequestId(
+      db,
+      sessionId,
+      toolCallId,
+      unresolvedOnly: true,
+    );
+    if (unresolved != null &&
+        deleteUnresolvedForSessionAndToolCall(db, sessionId, toolCallId)) {
+      return (outcome: WaitCancellationOutcome.cancelled, requestId: unresolved);
+    }
+    final existing = _findCheckpointRequestId(
+      db,
+      sessionId,
+      toolCallId,
+      unresolvedOnly: false,
+    );
+    if (existing != null) {
+      return (
+        outcome: WaitCancellationOutcome.alreadyResolved,
+        requestId: existing,
+      );
+    }
+    return (outcome: WaitCancellationOutcome.noWait, requestId: null);
+  }
+
+  static String? _findCheckpointRequestId(
+    Database db,
+    String sessionId,
+    String toolCallId, {
+    required bool unresolvedOnly,
+  }) {
+    final rows = db.select(
+      unresolvedOnly
+          ? '''
+            SELECT request_id FROM suspended_checkpoints
+            WHERE session_id = ? AND tool_call_id = ?
+              AND status = 'awaiting_permission' AND resolved_decision IS NULL
+            LIMIT 1
+            '''
+          : '''
+            SELECT request_id FROM suspended_checkpoints
+            WHERE session_id = ? AND tool_call_id = ?
+            LIMIT 1
+            ''',
+      [sessionId, toolCallId],
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['request_id'] as String?;
   }
 
   /// Deletes every checkpoint of [sessionId], whatever owns it.

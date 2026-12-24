@@ -340,6 +340,9 @@ class SuspendedResumeService {
           requestId: requestId,
           status: 'executing_tool',
         );
+        if (claimedBackgroundTask != null) {
+          backgroundTasks?.markCallRunning(claimedBackgroundTask.taskId);
+        }
       }
       String fullContent = '';
       await for (final chunk in agentRunner.resumeAfterToolCall(

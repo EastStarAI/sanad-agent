@@ -1,7 +1,7 @@
 ---
 title: "777: An unanswered permission card survives an Agent restart"
 status: "completed"
-current_gate: "G6"
+current_gate: "G7"
 remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
@@ -156,6 +156,50 @@ Precedence:
   `ruby scripts/ci/check_plan_numbers.rb` and
   `ruby scripts/ci/check_done_gates.rb main` exit 0.
 - [x] Local commit only; no runtime or environment started.
+
+### G7 - Review round 4 (one wait admission for Cancel and answer)
+
+Round 4 is limited to one point: cancelling a waiting request uses the same
+single admission as answering it, live and restored (card 433, owner decision
+on card 451). The checkpoint row is that admission: the live answer claims
+`awaiting_permission` to `decision_ready` before consuming its pending waiter,
+writing a secret or completing the tool; live Cancel removes the same row
+before cancelling its live scope; restored Cancel removes it in the same
+transaction as its terminal task write. First wins: a losing answer returns the
+existing `already_resolved` failure, a losing Cancel writes nothing, and the
+registry remembers an ended wait so a late restored answer gets
+`already_resolved` instead of not-found. A started command is past the wait and
+Cancel stops it through its ordinary scope; a `background_task` stop for a task
+with no live process keeps the existing "not running in this daemon" answer.
+`SuspendedResumeService` marks an allowed restored command running only after
+`executing_tool`; every other claimed answer stays settling.
+
+- [x] Red first: new
+  `test/interfaces/runtime/background_wait_cancel_answer_race_test.dart` failed
+  14 of 16 before the repair (Cancel-first answered `not_found`;
+  deny/question/secret answer-first had Cancel return true); the restored
+  answer-first test in `suspended_resume_restart_test.dart` failed
+  `question: the claimed answer wins over Cancel`.
+- [x] `SuspendedCheckpointRepository.cancelUnresolvedForSessionAndToolCall` and
+  `BackgroundToolTaskRepository.cancelUnresolvedWait` return the winner and
+  request id; `BackgroundToolTaskRepository.cancelWaitingTaskWithRequest`
+  returns the restored terminal record and removed request id. Registry
+  `BackgroundToolWaitPhase`, `markWaitAnswered`, `markCallRunning` and
+  `cancelledWaitSessionFor` own live phases and late-answer memory.
+  `LivePermissionAdmission` owns bridge admission; `ResolvedPermissionStore`
+  owns bounded resolution memory; `BackgroundToolTask` moved to its own file to
+  keep the registry under the 1000-line ratchet.
+- [x] Focused race file 16 passed (2802ms): both orders live and restored for
+  allow, deny, question, secret skip and secret submit; double Cancel; exactly
+  one resolution; cancelled secret writes no vault value; running command
+  Cancel unchanged.
+- [x] All focused wait/cancel/bridge files 151 passed (34431ms); broad
+  interface/resume files 119 passed (5925ms); `fvm dart analyze` No issues
+  found.
+- [x] Landing checks: `fvm dart test test/guards` 43 passed (11621ms);
+  `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` exit 0;
+  `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` exit 0.
+- [x] Docs/AGENTS corrected; local commit only; no runtime/environment started.
 
 ## Acceptance Criteria
 

@@ -202,7 +202,10 @@ class BackgroundTaskTool extends SpecBackedTool {
     final live = _tasks?.task(taskId);
     if (live != null) {
       if (live.sessionId != sessionId) return _notFound(taskId);
-      await _tasks!.cancel(taskId);
+      final stopped = await _tasks!.cancelToolCall(sessionId, live.toolCallId);
+      if (!stopped) {
+        return 'Task $taskId is already answering; its result is on the way.';
+      }
       return 'Task $taskId stopped.';
     }
     final record = _records?.findTask(taskId);

@@ -391,6 +391,16 @@ class BackgroundToolTaskRepository {
   BackgroundToolTaskRecord? cancelWaitingTask(
     String sessionId,
     String toolCallId,
+  ) => cancelWaitingTaskWithRequest(sessionId, toolCallId)?.record;
+
+  /// Ends a restored wait and returns both the terminal record and the request
+  /// id whose checkpoint was removed, so a late answer can be told the wait
+  /// was already resolved. The terminal write and the checkpoint removal
+  /// commit together.
+  ({BackgroundToolTaskRecord record, String? requestId})?
+  cancelWaitingTaskWithRequest(
+    String sessionId,
+    String toolCallId,
   ) => _state.transaction((tx) {
     final task = findUnfinishedTaskForToolCall(
       sessionId,
@@ -398,19 +408,33 @@ class BackgroundToolTaskRepository {
       transaction: tx,
     );
     if (task == null) return null;
-    if (!SuspendedCheckpointRepository.deleteUnresolvedForSessionAndToolCall(
-      tx.db,
-      sessionId,
-      toolCallId,
-    )) {
-      return null;
-    }
-    return _transitionIn(
+    final wait = SuspendedCheckpointRepository
+        .cancelUnresolvedForSessionAndToolCall(tx.db, sessionId, toolCallId);
+    if (wait.outcome != WaitCancellationOutcome.cancelled) return null;
+    final record = _transitionIn(
       tx,
       taskId: task.taskId,
       to: BackgroundToolTaskStatus.cancelled,
     );
+    if (record == null) return null;
+    return (record: record, requestId: wait.requestId);
   });
+
+  /// Ends a live call's wait through the same checkpoint row a claim uses.
+  ///
+  /// [WaitCancellationOutcome.cancelled] is the only outcome that authorizes
+  /// cancelling the live scope: a claimed decision or a started command owns
+  /// the row and the caller must leave the call alone.
+  ({WaitCancellationOutcome outcome, String? requestId}) cancelUnresolvedWait(
+    String sessionId,
+    String toolCallId,
+  ) => _state.transaction(
+    (tx) => SuspendedCheckpointRepository.cancelUnresolvedForSessionAndToolCall(
+      tx.db,
+      sessionId,
+      toolCallId,
+    ),
+  );
 
   /// Deletes the suspended checkpoint of [task] unless the session's active
   /// work item still executes the call, in which case session recovery owns

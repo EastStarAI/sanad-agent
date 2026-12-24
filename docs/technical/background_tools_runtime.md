@@ -131,22 +131,35 @@ claimed task id and is never replayed on a subsequent restart.
 
 The registry is empty after a restart, so list Cancel cannot find a live task
 for a restored wait. `ToolBackgroundRegistry.cancelToolCall` then asks
-`BackgroundToolTaskRepository.cancelWaitingTask` for the unfinished record of
-that session and call id: one transaction writes the terminal `cancelled`
-state and removes the checkpoint, and the registry hands the record's carrier
-to the delivery owner, which writes exactly one second entry. A second Cancel
-finds nothing and delivers nothing. The wait has no expiry and its execution
-budget stays paused; only an explicit answer, Cancel or Stop ends it.
+`BackgroundToolTaskRepository.cancelWaitingTaskWithRequest` for the unfinished
+record of that session and call id: one transaction writes the terminal
+`cancelled` state, removes the checkpoint, and reports the removed request id,
+and the registry hands the record's carrier to the delivery owner, which writes
+exactly one second entry. A second Cancel finds nothing and delivers nothing.
+The wait has no expiry and its execution budget stays paused; only an explicit
+answer, Cancel or Stop ends it.
 
-The checkpoint row is the one mutex between that Cancel and an answer. A claim
-moves it out of `awaiting_permission` with a status-checked update that persists
-the decision; the Cancel removes it with a status-checked delete that only
-matches an unresolved wait. Exactly one wins: a persisted decision (allow,
-deny, answer or skip) keeps the wait, so a later Cancel writes no terminal
-record and no entry, and startup reclaim can still resume the saved decision; a
-Cancel that ends the wait first makes every later claim a no-op. An allowed
-command that already runs is past the wait: Cancel stops it as an ordinary
-running task through its live cancellation scope.
+The checkpoint row is the one mutex between that Cancel and an answer, live or
+restored. A claim moves it out of `awaiting_permission` with a status-checked
+update that persists the decision; the Cancel removes it with a status-checked
+delete that only matches an unresolved wait. Exactly one wins: a persisted
+decision (allow, deny, answer or skip) keeps the wait, so a later Cancel writes
+no terminal record and no entry, and startup reclaim can still resume the saved
+decision; a Cancel that ends the wait first makes every later claim a no-op.
+An allowed command that already runs is past the wait: Cancel stops it as an
+ordinary running task through its live cancellation scope.
+
+A live wait uses the same row. `ToolBackgroundRegistry.cancelToolCall` calls
+`BackgroundToolTaskRepository.cancelUnresolvedWait` and only ends the live
+scope when that status-checked delete won; a claimed answer makes it return
+false and write nothing. The bridge answer path claims the row before consuming
+its pending waiter, writing a secret to the vault, or completing the tool, so a
+Cancel that made a late answer lose cannot resume the card or reach a vault
+write. The registry remembers the request id a Cancel ended; a late answer for
+it gets the ordinary `already_resolved` failure (and no second resolution),
+while an unknown id remains `request_not_found`. `background_task` `stop` for a
+live task goes through the same registry admission; a stop for a task with no
+live process keeps its existing "not running in this daemon" answer.
 
 Session deletion is the other end without a live task: `suspended_checkpoints`
 has no foreign key to `sessions`, so both delete paths
