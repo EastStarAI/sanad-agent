@@ -477,11 +477,6 @@ class SessionDB {
         toolCallId,
       );
 
-  void deleteSuspendedCheckpointsForSession(String sessionId) =>
-      _suspendedCheckpointRepository.deleteSuspendedCheckpointsForSession(
-        sessionId,
-      );
-
   SessionForkCommit commitFork({
     required String sourceSessionId,
     required String requestId,

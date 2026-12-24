@@ -20,9 +20,8 @@ Future<void> discardNotificationLeftovers({
 
 /// Keeps the withdrawal identity of an MCP elicitation while it is presented.
 ///
-/// An elicitation request lives only in memory, so after a restart the
-/// per-conversation switch would have nothing to withdraw. Only the identity
-/// (session id, request id, tool name) is stored, in the existing suspended
+/// Only the identity (session id, request id, tool name) is stored, in the
+/// existing suspended
 /// checkpoints, marked [SuspendedCheckpoint.notificationPendingStatus]:
 /// recovery never lists that status, so the interrupted MCP call cannot be
 /// answered from it. The form itself is never stored, and the row is deleted
@@ -77,8 +76,7 @@ class ElicitationNotificationIdentity {
 
   /// Deletes the identity of [pending] when it is an elicitation.
   ///
-  /// A missing row is the normal case after a restart, where the switch
-  /// already withdrew the notification and deleted it.
+  /// The notification switch may already have deleted the row.
   Future<void> delete(PendingPermissionEntry pending) async {
     final store = _store;
     if (store == null || !pending.isElicitationRequest) return;

@@ -14,7 +14,9 @@ Two leftovers of the per-conversation notification switch (card 411, from
 card 403) are closed:
 
 1. Turning a conversation's notifications off withdraws a notification shown
-   before the Agent restarted, on every device that got it.
+   before the Agent restarted, on every device that got it, if the ask still
+   waits. Card 511 excludes interrupted MCP elicitations: their old
+   notifications are dismissed by hand.
 2. One `update_session_preferences` that changes the model and the switch
    together answers with the updated conversation data, not only the route.
 
@@ -62,8 +64,9 @@ The Agent decides; the Clients follow. No cloud-server change and no
       whose payload carries the stored `metadata.notifications_enabled`.
 - [x] `platform_runtime_bridge_notification_test.dart`: the real elicitation
       producer stores only its withdrawal identity, deletes it when the ask
-      ends, and after a restart an empty dispatcher's switch-off withdraws it
-      while the interrupted MCP call stays unanswerable.
+      ends, and withdraws account-wide on live mute without closing the ask.
+      Startup discards leftover identities without sending withdrawals or
+      removing answerable checkpoints.
 - [x] `run_session_permission_projection_test.dart`: the route-only answer is
       unchanged, and the combined route+switch answer uses the session
       projection, including a legacy string `allow_all_tools`.
@@ -93,11 +96,11 @@ The Agent decides; the Clients follow. No cloud-server change and no
 
 ## Acceptance Criteria
 
-- [x] Given a notification shown before the Agent restarted, including an MCP
-      elicitation whose request lived only in memory, when the conversation's
-      switch is turned off after the restart, then one withdrawal with reason
-      `notifications_disabled` is published for the ask's derived event id and
-      it reaches the account, while the interrupted call stays unanswerable.
+- [x] Muting an ask that still waits withdraws its derived event id to the
+      account, including an MCP elicitation while live or a durable ask after
+      a restart. An MCP call interrupted by a restart is no longer answerable;
+      startup deletes its leftover identity, and the user dismisses the old
+      notification by hand.
 - [x] Given no stored unresolved checkpoint, when the switch turns off, then
       only the in-memory asks are withdrawn as before.
 - [x] Given one update carrying a model change and a switch change, then the

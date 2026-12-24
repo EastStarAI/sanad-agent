@@ -26,9 +26,8 @@ void applySessionNotificationPreference({
       sessionId,
       unresolvedAsks: stored.map(_askFor),
     );
-    // A notification-only identity has no pending ask left to answer, so the
-    // withdrawal ends it. An awaiting checkpoint stays: the switch silences
-    // the notification, not the question.
+    // Only retire the notification identity; a live waiter or answerable
+    // checkpoint must stay open.
     for (final checkpoint in stored) {
       if (checkpoint.status == SuspendedCheckpoint.notificationPendingStatus) {
         sessionManager.deleteSuspendedCheckpointByRequestId(
@@ -42,8 +41,7 @@ void applySessionNotificationPreference({
 /// The suspended checkpoints that may still have a notification shown.
 ///
 /// `awaiting_permission` is an answerable ask. `notification_pending` is the
-/// withdrawal identity of an ask whose request lived only in memory (an MCP
-/// elicitation), kept so a restart can still withdraw it.
+/// withdrawal identity of an MCP elicitation that is only answerable in memory.
 List<SuspendedCheckpoint> _notifiableCheckpoints(
   SessionManager sessionManager,
   String sessionId,

@@ -16,6 +16,7 @@ import '../search/session_search_query.dart';
 import 'agent_state_database.dart';
 import 'session_message_repository.dart';
 import 'sqlite_transaction.dart';
+import 'suspended_checkpoint_repository.dart';
 
 /// Persistent storage for workspaces and sessions (lifecycle, metadata, titles).
 class SessionRepository {
@@ -472,6 +473,9 @@ class SessionRepository {
     const savepoint = 'sanad_delete_session';
     _db.execute('SAVEPOINT $savepoint');
     try {
+      SuspendedCheckpointRepository(
+        _state,
+      ).deleteSuspendedCheckpointsForSession(sessionId);
       _db.execute(
         'UPDATE sessions SET parent_session_id = NULL '
         'WHERE parent_session_id = ?',

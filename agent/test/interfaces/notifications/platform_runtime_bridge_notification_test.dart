@@ -456,10 +456,11 @@ void main() {
     );
 
     test(
-      'after a restart an empty dispatcher withdraws the stored identity and the call is not answerable',
+      'muting a live elicitation withdraws to the account and leaves the ask open',
       () async {
+        final dispatcher = emptyDispatcher();
         final before = PlatformRuntimeBridge(
-          notifications: emptyDispatcher(),
+          notifications: dispatcher,
           checkpointStore: checkpoints,
         );
         registerOrigin(before);
@@ -473,7 +474,7 @@ void main() {
           isNotNull,
         );
 
-        // A restart: a fresh bridge and dispatcher over the same durable state.
+        // Without the live waiter, the stored identity is not answerable.
         final afterRestart = PlatformRuntimeBridge(
           checkpointStore: checkpoints,
         );
@@ -495,10 +496,9 @@ void main() {
         expect(refusal.isSuccess, isFalse);
         expect(refusal.errorCode, 'ALREADY_RESOLVED');
 
-        final restartedDispatcher = emptyDispatcher();
         applySessionNotificationPreference(
           sessionManager: sessions,
-          notifications: restartedDispatcher,
+          notifications: dispatcher,
           sessionId: _sessionId,
           enabled: false,
         );
@@ -520,8 +520,10 @@ void main() {
         );
         expect(withdrawn['reason'], 'notifications_disabled');
 
-        // The original waiter is abandoned by the restart; ending it here
-        // leaves no live timer behind.
+        expect(withdrawn['target'], {'scope': 'account'});
+        expect(before.pendingPermissionRequestIdsForSession(_sessionId), [
+          'elicit-restart',
+        ]);
         await before.cancelPendingElicitationPermissions(sessionId: _sessionId);
         await pending;
       },
@@ -602,6 +604,10 @@ void main() {
         sessions.saveSuspendedCheckpoint(
           notificationCheckpoint('elicit-leftover'),
         );
+        final waiting = notificationCheckpoint(
+          'real-wait',
+        ).copyWith(toolName: 'system_ask_user', status: 'awaiting_permission');
+        sessions.saveSuspendedCheckpoint(waiting);
 
         await discardNotificationLeftovers(store: checkpoints);
 
@@ -617,12 +623,16 @@ void main() {
 
         await discardNotificationLeftovers(store: checkpoints);
         expect(instructions, isEmpty);
+        expect(
+          (await checkpoints.listAwaitingPermission()).single.requestId,
+          waiting.requestId,
+        );
       },
     );
 
     test(
-      'a failed session delete keeps the session and its notification identity',
-      () {
+      'a failed session delete keeps the session, checkpoint, and attachment bytes',
+      () async {
         sessions.db.saveSession(
           SessionState(
             sessionId: _sessionId,
@@ -638,10 +648,7 @@ void main() {
         );
 
         void expectFailedDeleteKeepsBoth() {
-          expect(
-            () => sessions.deleteSession(_sessionId),
-            throwsA(anything),
-          );
+          expect(() => sessions.deleteSession(_sessionId), throwsA(anything));
           expect(sessions.getSessionRecord(_sessionId), isNotNull);
           expect(
             sessions.getSuspendedCheckpointByRequestId('elicit-kept'),
@@ -652,12 +659,35 @@ void main() {
         sessions.saveSuspendedCheckpoint(notificationCheckpoint('elicit-kept'));
         expectFailedDeleteKeepsBoth();
 
-        // The other storage branch: the attachment owner deletes the session.
-        getIt.registerSingleton<AttachmentStore>(AttachmentStore(sessions.db.state));
+        // Fail at COMMIT in the attachment branch, after the DELETE succeeds.
+        final db = sessions.db.state.db;
+        db.execute('DROP TRIGGER refuse_session_delete');
+        db.execute('''
+          CREATE TABLE deferred_reference (
+            session_id TEXT REFERENCES sessions(session_id)
+              DEFERRABLE INITIALLY DEFERRED
+          );
+        ''');
+        db.execute('INSERT INTO deferred_reference VALUES (?)', [_sessionId]);
+        final store = AttachmentStore(
+          sessions.db.state,
+          stateHome: tempDir.path,
+        );
+        getIt.registerSingleton<AttachmentStore>(store);
+        final upload = await store.create(fileName: 'owned.txt');
+        await store.write(upload, 'owned'.codeUnits);
+        final attachment = await store.commit(
+          upload,
+          sessionId: _sessionId,
+          admissionId: 'admission',
+        );
+        final file = File(store.resolveAttachmentPath(attachment)!);
         expectFailedDeleteKeepsBoth();
+        expect(file.readAsStringSync(), 'owned');
 
-        sessions.db.state.db.execute('DROP TRIGGER refuse_session_delete');
+        db.execute('DROP TABLE deferred_reference');
         sessions.deleteSession(_sessionId);
+        expect(file.existsSync(), isFalse);
         expect(
           sessions.getSuspendedCheckpointByRequestId('elicit-kept'),
           isNull,

@@ -11,6 +11,7 @@ import '../../core/models/message.dart';
 import '../../core/models/user_attachment.dart';
 import '../db/agent_state_database.dart';
 import '../db/message_history_identity.dart';
+import '../db/suspended_checkpoint_repository.dart';
 
 /// Closed failures safe to surface without filenames, paths, or bytes.
 enum AttachmentStoreErrorCode {
@@ -750,6 +751,9 @@ final class AttachmentStore {
       [sessionId],
     );
     _state.transaction((transaction) {
+      SuspendedCheckpointRepository(
+        _state,
+      ).deleteSuspendedCheckpointsForSession(sessionId);
       transaction.db.execute(
         'UPDATE sessions SET parent_session_id = NULL WHERE parent_session_id = ?',
         [sessionId],

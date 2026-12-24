@@ -339,17 +339,12 @@ class SessionManager {
     if (getIt.isRegistered<CronScheduler>()) {
       getIt<CronScheduler>().pauseForDeletedSession(sessionId);
     }
-    // The session and its pending checkpoints (no foreign key ties them) leave
-    // in one transaction, in either storage branch, so a failed delete keeps
-    // both.
-    _db.state.transaction((_) {
-      _db.deleteSuspendedCheckpointsForSession(sessionId);
-      if (getIt.isRegistered<AttachmentStore>()) {
-        getIt<AttachmentStore>().deleteSessionSync(sessionId);
-      } else {
-        _db.deleteSession(sessionId);
-      }
-    });
+    final attachments = _registeredAttachmentStore();
+    if (attachments != null) {
+      attachments.deleteSessionSync(sessionId);
+    } else {
+      _db.deleteSession(sessionId);
+    }
     _releaseDurableToolMedia(sessionId);
     _historySnapshots.remove(sessionId);
   }
