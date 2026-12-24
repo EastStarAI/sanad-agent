@@ -1,0 +1,80 @@
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/material.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+
+/// The composer's glass surface, shared by every card that must read as the
+/// same material.
+///
+/// It is the one owner of the values: the translucent fill, the outline, the
+/// corner radius and the blur. [blur] stays opt-in because a backdrop filter
+/// captures and allocates its backdrop on every frame it repaints, which the
+/// scrolling conversation cards deliberately do not pay.
+class ComposerSurface extends StatelessWidget {
+  const ComposerSurface({
+    super.key,
+    required this.child,
+    this.blur = true,
+    this.translucent = true,
+    this.color,
+    this.borderColor,
+  });
+
+  /// Opacity of the surface over whatever is behind it.
+  static const double fillAlpha = 0.35;
+
+  /// Opacity of the card's outline.
+  static const double outlineAlpha = 0.30;
+
+  /// Tint a revealed card adds over the shared fill.
+  static const double highlightAlpha = 0.06;
+
+  /// Blur radius of the composer's backdrop.
+  static const double blurSigma = 15;
+
+  static const BorderRadius radius = BorderRadius.all(Radius.circular(12));
+
+  final Widget child;
+  final bool blur;
+
+  /// Whether the fill is translucent; without a backdrop filter the composer
+  /// keeps its solid surface.
+  final bool translucent;
+
+  /// Overrides the fill (a drag state or a revealed card's highlight).
+  final Color? color;
+
+  /// Overrides the outline (a drag state or a revealed card).
+  final Color? borderColor;
+
+  /// The composer's fill, optionally tinted for a revealed card.
+  static Color fill(ColorScheme scheme, {bool highlighted = false}) {
+    final base = scheme.surface.withValues(alpha: fillAlpha);
+    if (!highlighted) return base;
+    return Color.alphaBlend(
+      scheme.primary.withValues(alpha: highlightAlpha),
+      base,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final surface = Container(
+      decoration: BoxDecoration(
+        color: color ?? (translucent ? fill(scheme) : scheme.surface),
+        borderRadius: radius,
+        border: Border.all(
+          color: borderColor ?? scheme.outline.withValues(alpha: outlineAlpha),
+          width: 1.0,
+        ),
+      ),
+      child: child,
+    );
+    if (!blur) return surface;
+    return GlassBackdropFilter(
+      filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+      child: surface,
+    );
+  }
+}

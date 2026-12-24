@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
@@ -42,6 +43,77 @@ void main() {
     expect(find.byKey(const Key('tool_running_progress_indicator')), findsOneWidget);
     expect(find.byKey(const Key('tool_waiting_permission_icon')), findsNothing);
   });
+
+  group('a moved interactive row waits from its background block', () {
+    testWidgets('the secret tool waits for the user, not the model notice', (
+      tester,
+    ) async {
+      await pumpMovedEvent(tester, toolName: 'system_request_secret');
+
+      expect(find.byKey(const Key('moved_tool_waiting')), findsOneWidget);
+      expect(find.text('Waiting for your answer'), findsOneWidget);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+    });
+
+    testWidgets('a permission wait says so in Arabic', (tester) async {
+      await pumpMovedEvent(
+        tester,
+        toolName: 'shell_execute',
+        locale: const Locale('ar'),
+      );
+
+      expect(find.text('بانتظار الإذن'), findsOneWidget);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+    });
+
+    testWidgets('a running moved row keeps its own tile', (tester) async {
+      await pumpMovedEvent(
+        tester,
+        toolName: 'shell_execute',
+        state: 'running',
+        expanded: true,
+      );
+
+      expect(find.byKey(const Key('moved_tool_waiting')), findsNothing);
+      expect(find.byType(TerminalToolTile), findsOneWidget);
+    });
+  });
+}
+
+Future<void> pumpMovedEvent(
+  WidgetTester tester, {
+  required String toolName,
+  String state = 'awaiting_user',
+  Locale locale = const Locale('en'),
+  bool expanded = false,
+}) {
+  return tester.pumpWidget(
+    MaterialApp(
+      locale: locale,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: EventTile(
+          isExpanded: expanded ? true : null,
+          event: CanonicalEvent(
+            id: 'tool-moved',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            timestamp: DateTime(2026),
+            toolCallId: 'call-1',
+            metadata: {
+              'background': {'state': state, 'task_id': 'task-1'},
+            },
+            tool: {
+              'name': toolName,
+              'input': {'query': 'test'},
+              'output': 'Still running in the background as task task-1.',
+            },
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 Future<void> pumpEvent(
