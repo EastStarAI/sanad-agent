@@ -116,6 +116,9 @@ because liveness never probes the endpoint.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 62.0 | 8.0 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-795-stale-agent-record] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 6.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-795-stale-agent-record-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.9 | 0.3 | unclassified | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 75.5m wall; lines 420 vs 519; weight 3 vs 3; review rounds 2
