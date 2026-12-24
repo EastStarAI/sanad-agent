@@ -119,12 +119,13 @@ void main() {
     expect(find.byKey(const Key('right_panel_chevron_btn')), findsNothing);
     expect(find.byKey(const Key('right_panel_resize_handle')), findsNothing, reason: 'the sheet has no handle');
 
-    // Arabic RTL order: plus button at physical right, strip middle, close at physical left.
+    // Arabic RTL order: tabs at physical right, plus right after the last
+    // tab, close at physical left.
     final addRect = tester.getRect(find.byKey(const Key('right_panel_add_tab_btn')));
     final stripRect = tester.getRect(find.byKey(const Key('right_panel_tab_strip')));
     final closeRect = tester.getRect(find.byKey(const Key('right_panel_sheet_close_btn')));
-    expect(addRect.left, greaterThanOrEqualTo(stripRect.right - 1));
-    expect(closeRect.right, lessThanOrEqualTo(stripRect.left + 1));
+    expect(addRect.right, lessThanOrEqualTo(stripRect.left + 1));
+    expect(closeRect.right, lessThanOrEqualTo(addRect.left + 1));
 
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
     expect(navigator.canPop(), isTrue, reason: 'the sheet is a route');

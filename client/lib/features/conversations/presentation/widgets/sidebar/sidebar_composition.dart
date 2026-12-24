@@ -56,6 +56,22 @@ class SidebarBreakpoints {
   /// edge on macOS.
   static const double macOSWindowEdgeInset = 12;
 
+  /// The physical edge inset of a top-row control anchored at a window edge.
+  /// The side that holds the native macOS window buttons reserves the
+  /// traffic-light space; the opposite edge keeps a plain breathing room.
+  static double topRowTrafficLightInset(bool isMacOS) => isMacOS ? macOSTrafficLightsLeadingInset : 8;
+
+  /// The physical edge inset on the side without window buttons.
+  static const double topRowPlainInset = 16;
+
+  /// The top inset of a top-row control.
+  static double topRowTopInset(bool isMacOS) => isMacOS ? 12 : 8;
+
+  /// Target and glyph size of a top-row control (the sidebar's buttons and
+  /// the right panel toggle that follows them).
+  static const double topRowButtonSize = 24;
+  static const double topRowIconSize = 16;
+
   /// Optical vertical alignment with the native macOS traffic lights.
   static const double macOSHeaderActionsVerticalOffset = 2;
 
