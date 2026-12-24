@@ -13,6 +13,75 @@ import '../../utils/numbered_label.dart';
 import 'permission_request_presentation.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
+final _needsCommandOverride = RegExp(r'[^\x00-\x7F]|[\r\x1C-\x1E]');
+final _commandDisplayControl = RegExp(
+  r'[\r\x1C-\x1E\u0085\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]',
+);
+
+class _CommandPreview extends StatelessWidget {
+  const _CommandPreview(this.source, this.style);
+
+  final String source;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    // Force source order per paragraph and expose any input that could undo it.
+    final display = StringBuffer()..write('\u202D');
+    final sourceOffsets = [0, 0];
+    for (var i = 0; i < source.length; i++) {
+      final char = source[i];
+      final shown = _commandDisplayControl.hasMatch(char)
+          ? '\\u{${char.codeUnitAt(0).toRadixString(16).toUpperCase()}}'
+          : char == '\n'
+          ? '\n\u202D'
+          : char == r'\'
+          ? r'\\'
+          : char;
+      display.write(shown);
+      for (var j = 1; j < shown.length; j++) {
+        sourceOffsets.add(char == '\n' ? i + 1 : i);
+      }
+      sourceOffsets.add(i + 1);
+    }
+
+    void copy(EditableTextState? editable) {
+      final selection = editable?.textEditingValue.selection;
+      if (selection == null || !selection.isValid || selection.isCollapsed) return;
+      final text = source.substring(sourceOffsets[selection.start], sourceOffsets[selection.end]);
+      if (text.isNotEmpty) unawaited(Clipboard.setData(ClipboardData(text: text)));
+    }
+
+    return Actions(
+      actions: {
+        CopySelectionTextIntent: CallbackAction<CopySelectionTextIntent>(
+          onInvoke: (_) =>
+              copy(FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>()),
+        ),
+      },
+      child: SelectableText.rich(
+        TextSpan(text: display.toString(), style: style),
+        textDirection: TextDirection.ltr,
+        contextMenuBuilder: (context, editable) => AdaptiveTextSelectionToolbar.buttonItems(
+          anchors: editable.contextMenuAnchors,
+          buttonItems: [
+            for (final item in editable.contextMenuButtonItems)
+              if (item.type == ContextMenuButtonType.copy)
+                item.copyWith(
+                  onPressed: () {
+                    copy(editable);
+                    editable.hideToolbar();
+                  },
+                )
+              else
+                item,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class PermissionRequestCard extends StatefulWidget {
   final DeviceSuspendedRequest request;
   final Color borderColor;
@@ -127,6 +196,51 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
     }
   }
 
+  Widget _buildDetail(
+    BuildContext context,
+    PermissionRequestDetail detail,
+    TextStyle style,
+  ) {
+    final label = detail.label;
+    final labelSpan = label == null
+        ? null
+        : TextSpan(
+            text: '$label: ',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          );
+    final mono = AppTypography.mono();
+    if (detail.isCommand && _needsCommandOverride.hasMatch(detail.value)) {
+      return _CommandPreview(detail.value, style.merge(mono));
+    }
+        if (labelSpan != null &&
+        detail.isLtr && Directionality.of(context) == TextDirection.rtl) {
+      // Give the label and value separate paragraphs, not clipboard characters.
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Text.rich(TextSpan(style: style, children: [labelSpan])),
+          Flexible(
+            child: SelectableText.rich(
+              TextSpan(text: detail.value, style: style.merge(mono)),
+              textDirection: TextDirection.ltr,
+            ),
+          ),
+        ],
+      );
+    }
+    return SelectableText.rich(
+      TextSpan(
+        style: style,
+        children: [
+          if (labelSpan != null) labelSpan,
+          TextSpan(text: detail.value, style: mono),
+        ],
+      ),
+      textDirection: label == null && detail.isLtr ? TextDirection.ltr : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -135,6 +249,11 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
       AppLocalizations.of(context)!,
     );
     final showNumbers = !AppPlatform.isMobile;
+    final detailStyle = TextStyle(
+      color: colorScheme.onSurface,
+      fontSize: 13,
+      height: 1.45,
+    );
 
     final cardContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -173,26 +292,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
             children: [
               for (var index = 0; index < presentation.details.length; index++) ...[
                 if (index > 0) const SizedBox(height: 8),
-                SelectableText.rich(
-                  TextSpan(
-                    style: TextStyle(
-                      color: colorScheme.onSurface,
-                      fontSize: 13,
-                      height: 1.45,
-                    ),
-                    children: [
-                      if (presentation.details[index].label != null)
-                        TextSpan(
-                          text: '${presentation.details[index].label}: ',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      TextSpan(
-                        text: presentation.details[index].value,
-                        style: AppTypography.mono(),
-                      ),
-                    ],
-                  ),
-                ),
+                _buildDetail(context, presentation.details[index], detailStyle),
               ],
             ],
           ),
