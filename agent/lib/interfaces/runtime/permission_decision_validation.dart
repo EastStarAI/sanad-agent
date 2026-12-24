@@ -70,12 +70,14 @@ class PermissionDecisionValidator {
     String? decision;
     if (hasDecision) {
       final rawDecision = payload['decision']?.toString().toLowerCase().trim();
-      if (rawDecision != 'allow' && rawDecision != 'deny') {
+      if (rawDecision != 'allow' &&
+          rawDecision != 'deny' &&
+          rawDecision != 'skip') {
         return const PermissionDecisionOutcome.failure(
           outcome: 'invalid_decision',
           errorCode: 'MALFORMED_DECISION',
           errorMessage:
-              'The "decision" field must be either "allow" or "deny".',
+              'The "decision" field must be "allow", "deny" or "skip".',
         );
       }
       decision = rawDecision;

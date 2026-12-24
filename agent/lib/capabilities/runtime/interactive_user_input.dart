@@ -1,3 +1,4 @@
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -45,9 +46,9 @@ class InteractiveUserInput {
   final SuspendedCheckpointStore Function() _checkpointStore;
   final ToolBackgroundRegistry? _backgroundTasks;
 
+  /// Today's cancellation text; card 495 owns its replacement.
   static const String cancelledMessage =
-      'The request was cancelled because the call was stopped or timeout_ms '
-      'elapsed; the user did not answer.';
+      InteractiveRequestAnswer.cancelledText;
 
   ToolBackgroundRegistry? get _tasks =>
       _backgroundTasks ??
@@ -124,9 +125,15 @@ class InteractiveUserInput {
         payload: payload,
       );
       if (decision['cancelled'] == true) {
+        final timedOut = scope?.reason == RunCancellationReason.timeout;
         throw InteractiveInputCancelled(
-          cancelledMessage,
-          timedOut: scope?.reason == RunCancellationReason.timeout,
+          InteractiveRequestAnswer.forDecision(
+            toolName: toolName,
+            arguments: args,
+            decision: decision,
+            timedOut: timedOut,
+          ).text,
+          timedOut: timedOut,
         );
       }
       answered = true;

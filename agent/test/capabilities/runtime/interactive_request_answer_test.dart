@@ -1,0 +1,998 @@
+/// Task 849: the message the model reads after a permission, question or
+/// secret request states what the user did, names the request, never a value,
+/// and reads the same whether the answer came immediately, from a background
+/// call, or from a restart.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:mockito/mockito.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
+import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_user_input.dart';
+import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
+import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
+import 'package:sanad_agent/capabilities/runtime/tool_builders/ask_user_tool.dart';
+import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/capabilities/skills/skill_load_service.dart';
+import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
+import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/permission_decision_validation.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
+import 'package:test/test.dart';
+
+import '../../interfaces/interfaces_test.mocks.dart';
+import '../../support/isolated_sanad_test_home.dart';
+import '../../support/memory_workspace_policy_store.dart';
+
+/// One kind x outcome row of the owner contract.
+typedef _AnswerCase = ({
+  String name,
+  String toolName,
+  Map<String, dynamic> arguments,
+  Map<String, dynamic> decision,
+  bool? timedOut,
+  InteractiveRequestOutcome outcome,
+  String text,
+  bool isError,
+  bool reachesModel,
+});
+
+const _shellArguments = {'command': 'rm -rf build'};
+const _twoQuestions = {
+  'questions': [
+    {'question': 'Which database?', 'options': ['a', 'b', 'c']},
+    {'question': 'Which port?', 'options': ['a', 'b', 'c']},
+  ],
+};
+
+String _skippedJson(List<String> fields) => jsonEncode({
+  'status': 'skipped',
+  'fields': fields,
+  'message': 'The user did not provide: ${fields.join(', ')}.',
+});
+
+String _timedOutSecretJson(List<String> fields) => jsonEncode({
+  'status': 'timed_out',
+  'fields': fields,
+  'message':
+      'The user did not provide ${fields.join(', ')} before the time limit.',
+});
+
+final List<_AnswerCase> _answerCases = [
+  (
+    name: 'permission deny names the command and says it did not run',
+    toolName: 'shell_execute',
+    arguments: _shellArguments,
+    decision: {'allowed': false},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.denied,
+    text:
+        'User denied permission for tool shell_execute: `rm -rf build`.\n'
+        'The command did not run.',
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'permission deny keeps the user comment',
+    toolName: 'shell_execute',
+    arguments: _shellArguments,
+    decision: {'allowed': false, 'comment': 'too dangerous'},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.denied,
+    text:
+        'User denied permission for tool shell_execute: `rm -rf build`.\n'
+        'The command did not run.\n'
+        'User comment: too dangerous',
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'permission deny without a command names the tool',
+    toolName: 'system_other',
+    arguments: const {},
+    decision: {'allowed': false},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.denied,
+    text: 'User denied permission for tool system_other.\nThe tool did not run.',
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'permission skip is not a deny',
+    toolName: 'shell_execute',
+    arguments: _shellArguments,
+    decision: {'allowed': false, 'decision': 'skip'},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.skipped,
+    text:
+        'User skipped permission for tool shell_execute: `rm -rf build`.\n'
+        'The command did not run.',
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'permission skip is accepted from the boolean field',
+    toolName: 'shell_execute',
+    arguments: _shellArguments,
+    decision: {'allowed': false, 'skipped': true},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.skipped,
+    text:
+        'User skipped permission for tool shell_execute: `rm -rf build`.\n'
+        'The command did not run.',
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'permission allow leaves nothing to tell the model',
+    toolName: 'shell_execute',
+    arguments: _shellArguments,
+    decision: {'allowed': true},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.allowed,
+    text: '',
+    isError: false,
+    reachesModel: false,
+  ),
+  (
+    name: 'permission timeout is not a deny',
+    toolName: 'shell_execute',
+    arguments: _shellArguments,
+    decision: {'cancelled': true, 'allowed': false},
+    timedOut: true,
+    outcome: InteractiveRequestOutcome.timedOut,
+    text:
+        'The permission request for tool shell_execute: `rm -rf build` '
+        'timed out.\nThe command did not run.',
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'permission cancel keeps the legacy text',
+    toolName: 'shell_execute',
+    arguments: _shellArguments,
+    decision: {'cancelled': true, 'allowed': false},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.cancelled,
+    text: InteractiveRequestAnswer.cancelledText,
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'question answer is canonical and names the question',
+    toolName: 'system_ask_user',
+    arguments: {
+      'questions': [
+        {'question': 'Which database?', 'options': ['a', 'b', 'c']},
+      ],
+    },
+    decision: {'answer': 'Postgres'},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.answered,
+    text: '[{"question":"Which database?","answer":"Postgres"}]',
+    isError: false,
+    reachesModel: true,
+  ),
+  (
+    name: 'question answer keeps every question/answer pair',
+    toolName: 'system_ask_user',
+    arguments: _twoQuestions,
+    decision: {
+      'answer':
+          '[{"question":"Which database?","answer":"Postgres"},'
+          '{"question":"Which port?","answer":"5432"}]',
+    },
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.answered,
+    text:
+        '[{"question":"Which database?","answer":"Postgres"},'
+        '{"question":"Which port?","answer":"5432"}]',
+    isError: false,
+    reachesModel: true,
+  ),
+  (
+    name: 'question answer fills a missing question from the request',
+    toolName: 'system_ask_user',
+    arguments: {
+      'questions': [
+        {'question': 'Which database?', 'options': ['a', 'b', 'c']},
+      ],
+    },
+    decision: {
+      'answer': '[{"answer":"Postgres"}]',
+    },
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.answered,
+    text: '[{"question":"Which database?","answer":"Postgres"}]',
+    isError: false,
+    reachesModel: true,
+  ),
+  (
+    name: 'question skip names every question',
+    toolName: 'system_ask_user',
+    arguments: _twoQuestions,
+    decision: {'answer': 'user skipped this questions'},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.skipped,
+    text:
+        'The user skipped the questions "Which database?"; "Which port?".',
+    isError: false,
+    reachesModel: true,
+  ),
+  (
+    name: 'question skip is accepted from the boolean field',
+    toolName: 'system_ask_user',
+    arguments: _twoQuestions,
+    decision: {'answer': 'not needed', 'skipped': true},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.skipped,
+    text:
+        'The user skipped the questions "Which database?"; "Which port?".',
+    isError: false,
+    reachesModel: true,
+  ),
+  (
+    name: 'question timeout is not a skip',
+    toolName: 'system_ask_user',
+    arguments: {
+      'questions': [
+        {'question': 'Which database?', 'options': ['a', 'b', 'c']},
+      ],
+    },
+    decision: {'answer': 'user skipped this question', 'cancelled': true},
+    timedOut: true,
+    outcome: InteractiveRequestOutcome.timedOut,
+    text:
+        'The question "Which database?" timed out; the user did not answer.',
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'question cancel keeps the legacy text',
+    toolName: 'system_ask_user',
+    arguments: _twoQuestions,
+    decision: {'answer': 'x', 'cancelled': true},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.cancelled,
+    text: InteractiveRequestAnswer.cancelledText,
+    isError: false,
+    reachesModel: true,
+  ),
+  (
+    name: 'secret stored keeps the status contract',
+    toolName: 'system_request_secret',
+    arguments: {
+      'fields': [
+        {'name': 'API_KEY'},
+      ],
+    },
+    decision: {
+      'secret_outcome': 'stored',
+      'secret_names': ['API_KEY'],
+    },
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.answered,
+    text: jsonEncode({
+      'status': 'stored',
+      'secrets': ['API_KEY'],
+      'usage':
+          'Pass these names in shell_execute "secrets" to use them. '
+          'Values are never shown to you.',
+    }),
+    isError: false,
+    reachesModel: true,
+  ),
+  (
+    name: 'secret skip names the requested fields',
+    toolName: 'system_request_secret',
+    arguments: {
+      'fields': [
+        {'name': 'API_KEY'},
+        {'name': 'DB_URL'},
+      ],
+    },
+    decision: {'secret_outcome': 'skipped'},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.skipped,
+    text: _skippedJson(['API_KEY', 'DB_URL']),
+    isError: false,
+    reachesModel: true,
+  ),
+  (
+    name: 'secret timeout is not a skip',
+    toolName: 'system_request_secret',
+    arguments: {
+      'fields': [
+        {'name': 'API_KEY'},
+      ],
+    },
+    decision: {'secret_outcome': 'skipped'},
+    timedOut: true,
+    outcome: InteractiveRequestOutcome.timedOut,
+    text: _timedOutSecretJson(['API_KEY']),
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'secret failed is an error result',
+    toolName: 'system_request_secret',
+    arguments: {
+      'fields': [
+        {'name': 'API_KEY'},
+      ],
+    },
+    decision: {'secret_outcome': 'failed'},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.answered,
+    text: jsonEncode({
+      'status': 'failed',
+      'message':
+          'The secret was not saved in the Agent vault. '
+          'Ask the user to provide it again.',
+    }),
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'secret not confirmed is an error result',
+    toolName: 'system_request_secret',
+    arguments: {
+      'fields': [
+        {'name': 'API_KEY'},
+      ],
+    },
+    decision: {'secret_outcome': 'not_saved'},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.answered,
+    text: jsonEncode({
+      'status': 'not_confirmed',
+      'message':
+          'The secret could not be confirmed as saved. '
+          'Ask the user to provide it again.',
+    }),
+    isError: true,
+    reachesModel: true,
+  ),
+  (
+    name: 'secret cancel keeps the legacy text',
+    toolName: 'system_request_secret',
+    arguments: {
+      'fields': [
+        {'name': 'API_KEY'},
+      ],
+    },
+    decision: {'cancelled': true, 'allowed': false},
+    timedOut: null,
+    outcome: InteractiveRequestOutcome.cancelled,
+    text: InteractiveRequestAnswer.cancelledText,
+    isError: false,
+    reachesModel: true,
+  ),
+];
+
+/// A bridge whose card decision the test completes.
+class _CardBridge extends PlatformRuntimeBridge {
+  final Completer<Map<String, dynamic>> decision = Completer();
+  final Completer<void> started = Completer();
+  final List<String> cancelledRequestIds = [];
+
+  @override
+  Future<Map<String, dynamic>> requestToolPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    Duration timeout = const Duration(seconds: 60),
+  }) {
+    if (!started.isCompleted) started.complete();
+    return decision.future;
+  }
+
+  @override
+  bool cancelPermissionRequest({
+    required String requestId,
+    String? sessionId,
+    String outcome = 'cancelled',
+  }) {
+    cancelledRequestIds.add(requestId);
+    if (!decision.isCompleted) {
+      decision.complete({
+        'cancelled': true,
+        'allowed': false,
+        'outcome': outcome,
+      });
+    }
+    return true;
+  }
+}
+
+class _MemoryCheckpointStore extends SuspendedCheckpointStore {
+  final Map<String, SuspendedCheckpoint> byRequestId = {};
+
+  @override
+  Future<void> save(SuspendedCheckpoint checkpoint) async {
+    byRequestId[checkpoint.requestId] = checkpoint;
+  }
+
+  @override
+  Future<SuspendedCheckpoint?> getByRequestId(String requestId) async =>
+      byRequestId[requestId];
+
+  @override
+  Future<void> updateStatus({
+    required String requestId,
+    required String status,
+  }) async {
+    final current = byRequestId[requestId];
+    if (current == null) return;
+    byRequestId[requestId] = current.copyWith(
+      status: status,
+      updatedAt: DateTime.now(),
+    );
+  }
+
+  @override
+  Future<void> deleteByRequestId(String requestId) async {
+    byRequestId.remove(requestId);
+  }
+}
+
+class _NoopMcpRuntimeManager extends McpRuntimeManager {
+  @override
+  Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async =>
+      const [];
+}
+
+void main() {
+  useIsolatedSanadTestHome();
+
+  group('the one text owner', () {
+    for (final testCase in _answerCases) {
+      test(testCase.name, () {
+        final answer = InteractiveRequestAnswer.forDecision(
+          toolName: testCase.toolName,
+          arguments: testCase.arguments,
+          decision: testCase.decision,
+          timedOut: testCase.timedOut,
+        );
+        expect(answer.outcome, testCase.outcome);
+        expect(answer.text, testCase.text);
+        expect(answer.isError, testCase.isError);
+        expect(answer.reachesModel, testCase.reachesModel);
+        if (answer.reachesModel) {
+          expect(answer.resultText, isNotEmpty);
+        }
+      });
+    }
+
+    test('a secret value never reaches any text', () {
+      const value = 'sk-live-super-secret-value';
+      final answer = InteractiveRequestAnswer.forDecision(
+        toolName: 'system_request_secret',
+        arguments: {
+          'fields': [
+            {'name': 'API_KEY'},
+          ],
+        },
+        decision: {
+          'secret_outcome': 'stored',
+          'secret_names': ['API_KEY'],
+          'secret_values': {'API_KEY': value},
+        },
+      );
+      expect(answer.text, isNot(contains(value)));
+      expect(answer.resultText, isNot(contains(value)));
+    });
+
+    test('a persisted decision marker carries the timeout', () {
+      final fromMarker = InteractiveRequestAnswer.forDecision(
+        toolName: 'system_ask_user',
+        arguments: _twoQuestions,
+        decision: {'answer': 'x', 'outcome': 'timed_out'},
+      );
+      expect(fromMarker.outcome, InteractiveRequestOutcome.timedOut);
+      expect(fromMarker.text, contains('timed out'));
+    });
+
+    test('a permission skip is a valid decision and an old deny is too', () {
+      expect(
+        PermissionDecisionValidator.validateToolDecision({
+          'allowed': false,
+          'decision': 'skip',
+        }),
+        isNull,
+      );
+      expect(
+        PermissionDecisionValidator.validateToolDecision({
+          'allowed': false,
+          'decision': 'deny',
+        }),
+        isNull,
+      );
+      expect(
+        PermissionDecisionValidator.validateToolDecision({
+          'allowed': true,
+          'decision': 'skip',
+        })?.errorCode,
+        'CONTRADICTORY_DECISION',
+      );
+    });
+  });
+
+  group('the live permission path', () {
+    late Directory tempDir;
+    late Directory workspaceDir;
+    late MemoryWorkspacePolicyStore store;
+    late _CardBridge bridge;
+    late PermissionManager manager;
+    late LocalToolSpec shellTool;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('answer-live-permission');
+      workspaceDir = Directory('${tempDir.path}/workspace')
+        ..createSync(recursive: true);
+      store = MemoryWorkspacePolicyStore();
+      store.bind(workspaceDir.path, workspaceDir.path);
+      bridge = _CardBridge();
+      manager = PermissionManager(
+        policyStore: store,
+        platformRuntimeBridge: bridge,
+        checkpointStore: _MemoryCheckpointStore(),
+      );
+      shellTool = const LocalToolSpec(
+        name: 'shell_execute',
+        displayName: 'Shell Execute',
+        description: 'Run a shell command.',
+        inputSchema: {
+          'type': 'object',
+          'properties': {
+            'command': {'type': 'string'},
+          },
+          'required': ['command'],
+        },
+        source: {'type': 'platform', 'owner': 'platform', 'id': 'local-ui'},
+        category: 'system',
+        workspaceRequired: true,
+        approval: {
+          'mode': 'default',
+          'sensitive': true,
+          'scope': 'workspace',
+          'permission_class': 'shell',
+        },
+        execution: {'target': 'platform'},
+      );
+    });
+
+    tearDown(() async {
+      await tempDir.delete(recursive: true);
+    });
+
+    ToolContext contextFor({RunCancellationScope? scope}) => ToolContext(
+      sessionId: 'live-permission-session',
+      toolCallId: 'live-permission-call',
+      cancellationScope: scope,
+      metadata: {
+        'workspace': {
+          'id': workspaceDir.path,
+          'name': 'workspace',
+          'path': workspaceDir.path,
+        },
+      },
+    );
+
+    Future<String?> runLive(
+      _AnswerCase testCase, {
+      RunCancellationScope? scope,
+    }) async {
+      bridge.decision.complete(testCase.decision);
+      try {
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: testCase.arguments,
+          context: contextFor(scope: scope),
+        );
+        return null;
+      } on ToolPermissionDeniedException catch (error) {
+        return error.message;
+      }
+    }
+
+    for (final testCase in _answerCases.where(
+      (row) =>
+          row.toolName == 'shell_execute' &&
+          row.outcome != InteractiveRequestOutcome.allowed &&
+          row.timedOut != true,
+    )) {
+      test('${testCase.name} words the same answer', () async {
+        final message = await runLive(testCase);
+        expect(
+          'Error executing tool: Exception: $message',
+          InteractiveRequestAnswer.forDecision(
+            toolName: testCase.toolName,
+            arguments: testCase.arguments,
+            decision: testCase.decision,
+            timedOut: testCase.timedOut,
+          ).resultText,
+        );
+      });
+    }
+
+    test('a cancelled deadline is a timeout, not a deny', () async {
+      final scope = RunCancellationScope(
+        sessionId: 'live-permission-session',
+        runId: 'run-live-permission',
+        workItemId: null,
+        generation: 1,
+      );
+      final running = manager
+          .ensureAuthorized(
+            tool: shellTool,
+            arguments: _shellArguments,
+            context: contextFor(scope: scope),
+          )
+          .then<String?>(
+            (_) => null,
+            onError: (Object error) => error is ToolPermissionDeniedException
+                ? error.message
+                : '$error',
+          );
+      await bridge.started.future;
+      await scope.cancel(reason: RunCancellationReason.timeout);
+      final message = await running;
+      expect(message, contains('timed out'));
+      expect(message, isNot(contains('User denied permission')));
+    });
+  });
+
+  group('the live question and secret path', () {
+    late _CardBridge bridge;
+    late _MemoryCheckpointStore checkpoints;
+    late InteractiveUserInput input;
+
+    setUp(() {
+      bridge = _CardBridge();
+      checkpoints = _MemoryCheckpointStore();
+      input = InteractiveUserInput(
+        bridge: bridge,
+        checkpointStore: () => checkpoints,
+      );
+    });
+
+    Future<String> ask(_AnswerCase testCase) async {
+      final tool = buildAskUserTool(userInput: input);
+      bridge.decision.complete(testCase.decision);
+      final result = await tool.executeResult(
+        testCase.arguments,
+        context: ToolContext(
+          sessionId: 'live-question-session',
+          toolCallId: 'live-question-call',
+        ),
+      );
+      return result.displayText;
+    }
+
+    for (final testCase in _answerCases.where(
+      (row) =>
+          row.toolName == 'system_ask_user' &&
+          row.outcome != InteractiveRequestOutcome.cancelled &&
+          row.timedOut != true,
+    )) {
+      test('${testCase.name} words the same answer', () async {
+        expect(
+          await ask(testCase),
+          InteractiveRequestAnswer.forDecision(
+            toolName: testCase.toolName,
+            arguments: testCase.arguments,
+            decision: testCase.decision,
+          ).text,
+        );
+      });
+    }
+
+    test('a question deadline is a timeout, not a skip', () async {
+      final scope = RunCancellationScope(
+        sessionId: 'live-question-session',
+        runId: 'run-live-question',
+        workItemId: null,
+        generation: 1,
+      );
+      final tool = buildAskUserTool(userInput: input);
+      final running = tool.executeResult(
+        _twoQuestions,
+        context: ToolContext(
+          sessionId: 'live-question-session',
+          toolCallId: 'live-question-call',
+          cancellationScope: scope,
+        ),
+      );
+      await bridge.started.future;
+      await scope.cancel(reason: RunCancellationReason.timeout);
+      await expectLater(
+        running,
+        throwsA(
+          isA<InteractiveInputCancelled>()
+              .having((error) => error.timedOut, 'timedOut', isTrue)
+              .having(
+                (error) => error.message,
+                'message',
+                contains('timed out'),
+              ),
+        ),
+      );
+    });
+
+    test('a secret skip names its fields and never a value', () {
+      const value = 'sk-live-super-secret-value';
+      final decision = {
+        'secret_outcome': 'skipped',
+        'secret_values': {'API_KEY': value},
+      };
+      final result = SecretAcquisition.resultFor(
+        decision,
+        arguments: {
+          'fields': [
+            {'name': 'API_KEY'},
+          ],
+        },
+      );
+      expect(
+        result.text,
+        InteractiveRequestAnswer.forDecision(
+          toolName: 'system_request_secret',
+          arguments: {
+            'fields': [
+              {'name': 'API_KEY'},
+            ],
+          },
+          decision: decision,
+        ).text,
+      );
+      expect(result.text, contains('API_KEY'));
+      expect(result.text, isNot(contains(value)));
+    });
+  });
+
+  group('the restart-answer path', () {
+    late AgentStateDatabase stateDb;
+    late PersistedRuntimeStateRepository repo;
+    late MockAgentRunner runner;
+    late MockSessionManager sessions;
+    late SuspendedResumeService service;
+    String? capturedForcedOutput;
+    bool? capturedForcedIsError;
+
+    setUp(() async {
+      await getIt.reset();
+      SessionManager.resetForTesting();
+      getIt.allowReassignment = true;
+      capturedForcedOutput = null;
+      capturedForcedIsError = null;
+
+      stateDb = AgentStateDatabase.inMemory();
+      repo = PersistedRuntimeStateRepository(stateDb.db);
+      getIt.registerSingleton<AgentStateDatabase>(stateDb);
+      getIt.registerSingleton<PersistedRuntimeStateRepository>(repo);
+
+      runner = MockAgentRunner();
+      sessions = MockSessionManager();
+      final sessionDb = MockSessionDB();
+      when(sessions.db).thenReturn(sessionDb);
+      when(sessionDb.saveSession(any)).thenReturn(null);
+      when(sessions.getSessionMetadata(any)).thenReturn(null);
+      when(sessions.saveSessionMetadata(any, any)).thenReturn(null);
+
+      when(runner.accumulatedUsage).thenReturn({
+        'prompt_tokens': 0,
+        'completion_tokens': 0,
+        'total_tokens': 0,
+      });
+      when(runner.lastUsage).thenReturn({
+        'prompt_tokens': 0,
+        'completion_tokens': 0,
+        'total_tokens': 0,
+      });
+      when(runner.runtimeMs).thenReturn(50);
+      when(runner.activeModel).thenReturn('mock-model');
+      when(runner.activeModelDisplay).thenReturn('Mock Model');
+      when(runner.activeProvider).thenReturn('mock-provider');
+      when(runner.currentModelStepId).thenReturn('model_step_restart');
+      when(runner.getContextTokens()).thenAnswer((_) async => 100);
+      when(runner.getContextUsageSnapshot()).thenAnswer((_) async => null);
+      when(runner.attachMetadataToLastAssistantMessage(any)).thenReturn(null);
+      when(runner.registry).thenReturn(ToolsRegistry());
+      when(
+        runner.beginAuthoritativeRun(
+          any,
+          workItemId: anyNamed('workItemId'),
+          generation: anyNamed('generation'),
+        ),
+      ).thenReturn(null);
+      when(
+        runner.resumeAfterToolCall(
+          toolCallId: anyNamed('toolCallId'),
+          toolName: anyNamed('toolName'),
+          arguments: anyNamed('arguments'),
+          runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+          forcedOutput: anyNamed('forcedOutput'),
+          forcedIsError: anyNamed('forcedIsError'),
+          forcedErrorCode: anyNamed('forcedErrorCode'),
+          onToolEvent: anyNamed('onToolEvent'),
+          onThoughtDelta: anyNamed('onThoughtDelta'),
+          onReasoningDelta: anyNamed('onReasoningDelta'),
+        ),
+      ).thenAnswer((invocation) async* {
+        capturedForcedOutput =
+            invocation.namedArguments[#forcedOutput] as String?;
+        capturedForcedIsError =
+            invocation.namedArguments[#forcedIsError] as bool?;
+        yield 'continued';
+      });
+      when(runner.endAuthoritativeRun(any)).thenReturn(null);
+      getIt.registerFactoryParam<AgentRunner, String, void>(
+        (sessionId, _) => runner,
+      );
+
+      final skillRegistry = const SkillRegistry();
+      final workspaceRuntimeService = LocalWorkspaceRuntimeService(
+        skillRegistry: skillRegistry,
+        skillLoadService: SkillLoadService(registry: skillRegistry),
+      );
+      getIt.registerSingleton<LocalWorkspaceRuntimeService>(
+        workspaceRuntimeService,
+      );
+      final permissionManager = PermissionManager(
+        policyStore: WorkspacePolicyStore(),
+        platformRuntimeBridge: PlatformRuntimeBridge(),
+        checkpointStore: SuspendedCheckpointStore(sessionManager: sessions),
+      );
+      getIt.registerSingleton<PermissionManager>(permissionManager);
+      final runtimeCatalog = LocalRuntimeCatalog(
+        workspaceRuntimeService: workspaceRuntimeService,
+        permissionManager: permissionManager,
+        platformRuntimeBridge: PlatformRuntimeBridge(),
+        mcpRuntimeManager: _NoopMcpRuntimeManager(),
+      );
+      getIt.registerSingleton<LocalRuntimeCatalog>(runtimeCatalog);
+      getIt.registerSingleton<RuntimeContextBuilder>(
+        const RuntimeContextBuilder(skillRegistry: SkillRegistry()),
+      );
+
+      service = SuspendedResumeService(
+        checkpointStore: SuspendedCheckpointStore(sessionManager: sessions),
+        sessionManager: sessions,
+        runtimeCatalog: runtimeCatalog,
+        runtimeContextBuilder: const RuntimeContextBuilder(
+          skillRegistry: SkillRegistry(),
+        ),
+        workspaceRuntimeService: workspaceRuntimeService,
+        permissionManager: permissionManager,
+        persistedState: repo,
+      );
+    });
+
+    tearDown(() async {
+      SessionManager.resetForTesting();
+      await getIt.reset();
+      stateDb.dispose();
+    });
+
+    Future<void> seed(_AnswerCase testCase, int index) async {
+      final sessionId = 'restart-session-$index';
+      final requestId = 'restart-request-$index';
+      final toolCallId = 'restart-call-$index';
+      final now = DateTime.now().toUtc();
+      stateDb.db.execute(
+        'INSERT INTO sessions (session_id, model, created_at, updated_at) '
+        'VALUES (?, ?, ?, ?)',
+        [sessionId, 'gpt-4o', now.toIso8601String(), now.toIso8601String()],
+      );
+      final checkpoint = SuspendedCheckpoint(
+        checkpointId: 'restart-checkpoint-$index',
+        sessionId: sessionId,
+        requestId: requestId,
+        toolCallId: toolCallId,
+        toolName: testCase.toolName,
+        status: 'decision_ready',
+        toolArguments: testCase.arguments,
+        permissionPayload: {
+          'session_id': sessionId,
+          'tool_call_id': toolCallId,
+          'tool': {
+            'name': testCase.toolName,
+            'display_name': testCase.toolName,
+            'description': '',
+            'input_schema': {'type': 'object'},
+            'source': {'type': 'platform', 'owner': 'platform', 'id': 'ui'},
+            'category': 'system',
+            'workspace_required': false,
+            'approval': {'mode': 'default', 'sensitive': true},
+            'execution': {'target': 'local_runtime'},
+          },
+          'tool_input': testCase.arguments,
+        },
+        resolvedDecision: testCase.decision,
+        createdAt: now,
+        updatedAt: now,
+      );
+      SessionDB.fromState(stateDb).saveSuspendedCheckpoint(checkpoint);
+      repo.insertWorkItem(
+        SessionWorkItem(
+          workItemId: 'restart-work-$index',
+          sessionId: sessionId,
+          requestId: 'restart-turn-$index',
+          sequence: 0,
+          state: SessionWorkState.waiting,
+          attempt: 0,
+          continuationMetadata: {
+            'owner_run_id': 'restart-run-$index',
+            'owner_generation': 2,
+            'currently_executing_tools': [toolCallId],
+          },
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      when(sessions.getSuspendedCheckpointByRequestId(requestId))
+          .thenReturn(checkpoint);
+      when(sessions.deleteSuspendedCheckpointByRequestId(requestId))
+          .thenAnswer((_) {
+            SessionDB.fromState(
+              stateDb,
+            ).deleteSuspendedCheckpointByRequestId(requestId);
+          });
+      when(
+        runner.beginAuthoritativeRun(
+          'restart-run-$index',
+          workItemId: 'restart-work-$index',
+          generation: 2,
+        ),
+      ).thenReturn(null);
+    }
+
+    const restartNames = {
+      'permission deny names the command and says it did not run',
+      'permission skip is not a deny',
+      'question answer is canonical and names the question',
+      'question skip names every question',
+      'secret skip names the requested fields',
+    };
+    var index = 0;
+    for (final testCase in _answerCases.where(
+      (row) => restartNames.contains(row.name),
+    )) {
+      test('${testCase.name} words the same answer', () async {
+        final rowIndex = index++;
+        await seed(testCase, rowIndex);
+        final resumed = await service.resumePersistedDecision(
+          requestId: 'restart-request-$rowIndex',
+          decision: testCase.decision,
+          emitResponse: (_) async {},
+        );
+        expect(resumed, isTrue);
+        final expected = InteractiveRequestAnswer.forDecision(
+          toolName: testCase.toolName,
+          arguments: testCase.arguments,
+          decision: testCase.decision,
+        );
+        expect(capturedForcedIsError, expected.isError);
+        expect(capturedForcedOutput, expected.resultText);
+      });
+    }
+  });
+}

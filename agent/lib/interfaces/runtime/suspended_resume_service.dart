@@ -7,6 +7,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
@@ -294,24 +295,13 @@ class SuspendedResumeService {
       agentRunner,
     );
 
-    final denyComment = decision['comment']?.toString().trim();
-    final secretResult = isSecretRequest
-        ? SecretAcquisition.resultFor(decision)
-        : null;
-    final forcedOutput = secretResult != null
-        ? secretResult.text
-        : isAskUser
-        ? decision['answer']!.toString()
-        : (decision['allowed'] == true
-              ? null
-              : [
-                  'Error executing tool: Exception: User denied permission for tool ${checkpoint.toolName}.',
-                  if (denyComment != null && denyComment.isNotEmpty)
-                    'User comment: $denyComment',
-                ].join('\n'));
-    final forcedIsError =
-        secretResult?.isError ??
-        (isAskUser ? false : (decision['allowed'] != true));
+    final answer = InteractiveRequestAnswer.forDecision(
+      toolName: checkpoint.toolName,
+      arguments: checkpoint.toolArguments,
+      decision: decision,
+    );
+    final forcedOutput = answer.reachesModel ? answer.resultText : null;
+    final forcedIsError = answer.reachesModel && answer.isError;
     final ownerRunId =
         resumeOwner?.runId ?? sessionMetadata['run_id']?.toString();
 
