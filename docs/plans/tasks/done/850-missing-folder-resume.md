@@ -85,3 +85,12 @@ the refusal, it keeps the card and shows the localized folder-missing message.
 - [x] Red tests observed failing first; focused tests and analyzers pass.
 - [x] Documentation updated in owning contracts and `docs/llms.txt`.
 - [x] Task plan moved to `docs/plans/tasks/done/` and committed locally.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 152.2 | 25.4 | rework round | 4 attempts; route terminal-only; rework round 25.4m |
+| reviewer | - | - | - | - | no task record in this run |
+
+Estimate vs actual: time 60m vs 177.6m wall; lines 500 vs 9837; weight 5 vs -; review rounds 0
