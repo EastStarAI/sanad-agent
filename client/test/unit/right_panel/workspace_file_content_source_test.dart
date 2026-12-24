@@ -310,6 +310,13 @@ void main() {
       expect(transport.workspaceFileReadRequests, hasLength(1));
       expect(result.content, _agentReply);
     });
+
+    test('a private-key marker in an image-suffixed text file falls back to the agent', () async {
+      writeText('disguised.png', '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n');
+      final result = await read('disguised.png');
+      expect(transport.workspaceFileReadRequests, hasLength(1));
+      expect(result.content, _agentReply);
+    });
   });
 
   group('fallback and text policy (5)', () {

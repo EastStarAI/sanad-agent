@@ -64,6 +64,8 @@ Future<WorkspaceFileContent?> readLocalWorkspaceFile({
 
     final bytes = await _admittedBytes(file, statBefore, target);
     if (bytes == null) return null;
+    final text = admittedLocalText(bytes);
+    if (text != null && containsPrivateKeyMarker(text)) return null;
     if (image) {
       return WorkspaceFileContent(
         state: WorkspaceFileReadState.image,
@@ -74,7 +76,6 @@ Future<WorkspaceFileContent?> readLocalWorkspaceFile({
         imageBytes: bytes,
       );
     }
-    final text = admittedLocalText(bytes);
     if (text == null) {
       return WorkspaceFileContent(
         state: WorkspaceFileReadState.binary,
@@ -84,7 +85,6 @@ Future<WorkspaceFileContent?> readLocalWorkspaceFile({
         revision: revision,
       );
     }
-    if (containsPrivateKeyMarker(text)) return null;
     final page = extractLocalPage(text, offset, limit);
     return WorkspaceFileContent(
       state: WorkspaceFileReadState.content,
