@@ -1,5 +1,6 @@
 import 'package:logging/logging.dart';
 
+import '../../capabilities/runtime/interactive_request_answer.dart';
 import '../../capabilities/secrets/secret_acquisition.dart';
 
 class PermissionDecisionOutcome {
@@ -42,6 +43,15 @@ class PermissionDecisionValidator {
       );
     }
 
+    if (InteractiveRequestAnswer.hasContradictoryPermissionDecision(payload)) {
+      return const PermissionDecisionOutcome.failure(
+        outcome: 'invalid_decision',
+        errorCode: 'CONTRADICTORY_DECISION',
+        errorMessage:
+            'Contradictory decision: a skip cannot allow the tool to run.',
+      );
+    }
+
     final hasAllowed = payload.containsKey('allowed');
     final hasDecision = payload.containsKey('decision');
 
@@ -70,12 +80,14 @@ class PermissionDecisionValidator {
     String? decision;
     if (hasDecision) {
       final rawDecision = payload['decision']?.toString().toLowerCase().trim();
-      if (rawDecision != 'allow' && rawDecision != 'deny') {
+      if (rawDecision != 'allow' &&
+          rawDecision != 'deny' &&
+          rawDecision != 'skip') {
         return const PermissionDecisionOutcome.failure(
           outcome: 'invalid_decision',
           errorCode: 'MALFORMED_DECISION',
           errorMessage:
-              'The "decision" field must be either "allow" or "deny".',
+              'The "decision" field must be "allow", "deny" or "skip".',
         );
       }
       decision = rawDecision;
@@ -99,6 +111,10 @@ class PermissionDecisionValidator {
   static PermissionDecisionOutcome? validateClarificationDecision(
     Map<String, dynamic> payload,
   ) {
+    if (!payload.containsKey('answer') &&
+        InteractiveRequestAnswer.isSkipDecision(payload)) {
+      return null;
+    }
     if (!payload.containsKey('answer')) {
       return const PermissionDecisionOutcome.failure(
         outcome: 'wrong_kind',

@@ -3,7 +3,7 @@
 A long tool call can move to the background: the turn receives a first tool
 result that names the task id and continues, and the real outcome arrives later
 as a second, machine-origin entry. The design record is
-[Plan 252](../plans/252-background-tools.md); this page states the runtime
+[Plan 252](../plans/done/252-background-tools.md); this page states the runtime
 contract as it is now, with the restart rules in one place.
 
 ## Owners

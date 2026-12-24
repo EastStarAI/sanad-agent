@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:sanad_agent/cli/models/clarification_answer_payload.dart';
+import 'package:sanad_agent/core/models/clarification_answer_payload.dart';
 import 'package:test/test.dart';
 
 import '../support/isolated_sanad_test_home.dart';
