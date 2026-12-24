@@ -104,7 +104,10 @@ no selection and no safe default it fails with a plain error instead of guessing
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
-| writer | subq-savant-1.4 | | | | one writer session |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal) | 36.7 | 9.2 | rework round | 3 attempts; route terminal-only; rework round 9.2m |
+| reviewer r1 [review-825-run-default-model] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-825-run-default-model-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-825-run-default-model-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.2 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 51.1m wall; lines 200 vs 749; weight 3 vs -; review rounds 3
