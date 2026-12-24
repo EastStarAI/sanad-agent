@@ -20,6 +20,7 @@ import 'package:sanad_agent/interfaces/notifications/session_notification_switch
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 import 'package:test/test.dart';
+import '../../tool/configured_route_home.dart';
 import '../support/compiled_agent_cli.dart';
 import '../support/isolated_sanad_test_home.dart';
 
@@ -313,30 +314,6 @@ class DelayedHealthyGateway {
 void _writeOwnerOnly(String path, String contents) {
   File(path).writeAsStringSync(contents);
   if (!Platform.isWindows) Process.runSync('chmod', ['600', path]);
-}
-
-/// Seeds one default provider instance with a selected model so an attaching
-/// CLI resolves a route instead of failing on an empty Home.
-void _seedConfiguredRoute({String model = 'seed-model'}) {
-  final db = AgentStateDatabase.atPath(getSanadStateHome());
-  try {
-    ProviderInstanceRepository(db).createInstance(
-      ProviderInstance(
-        id: 'seed-provider',
-        templateId: 'openai',
-        displayName: 'Seed Provider',
-        protocol: ProviderProtocol.openaiCompatible,
-        authMethod: ProviderAuthMethod.apiKey,
-        defaultModel: model,
-        status: InstanceStatus.ready,
-        isDefault: true,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ),
-    );
-  } finally {
-    db.dispose();
-  }
 }
 
 void main() {
@@ -2475,7 +2452,7 @@ void main() {
             '${home.path}/${LocalGatewayCredentials.relativePath}',
             'home-token',
           );
-          _seedConfiguredRoute();
+          seedConfiguredRoute(getSanadStateHome());
 
           final runner = OneshotRunner(
             stdinReader: () async => null,
@@ -2531,7 +2508,7 @@ void main() {
             '${home.path}/${LocalGatewayCredentials.relativePath}',
             'home-token',
           );
-          _seedConfiguredRoute();
+          seedConfiguredRoute(getSanadStateHome());
 
           final runner = OneshotRunner(
             stdinReader: () async => null,
@@ -2609,6 +2586,7 @@ void main() {
         SanadHomeFileLockLease? ownerLease;
         try {
           await cli.kernel();
+          seedConfiguredRoute(stateHome.path);
           _writeOwnerOnly(
             p.join(defaultHome.path, LocalGatewayCredentials.relativePath),
             'home-token',
