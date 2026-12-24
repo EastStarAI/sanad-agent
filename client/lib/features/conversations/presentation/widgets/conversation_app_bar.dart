@@ -25,10 +25,6 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
   final VoidCallback? onMenuHoverEnter;
   final VoidCallback? onMenuHoverExit;
 
-  /// Optional action at the trailing edge of either layout, such as the right
-  /// panel toggle. It owns its own listening so the app bar stays generic.
-  final Widget? trailingAction;
-
   const ConversationAppBar({
     super.key,
     this.sessionTitle,
@@ -38,7 +34,6 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     this.onMenuPressed,
     this.onMenuHoverEnter,
     this.onMenuHoverExit,
-    this.trailingAction,
   });
 
   @override
@@ -142,7 +137,6 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
             maxLines: 1,
           ),
         ),
-        if (trailingAction != null) trailingAction!,
       ],
     );
   }
@@ -185,7 +179,6 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
             ],
           ),
         ),
-        if (trailingAction != null) trailingAction!,
       ],
     );
 
@@ -282,12 +275,12 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
   /// Padding between the app bar card border and its content.
   ///
   /// macOS keeps its window chrome geometry physical in both reading
-  /// directions: the compact layout bleeds into the native title bar on the
-  /// left and the window edge inset stays on the physical right. A mirrored
-  /// compact header puts its actions on that physical right edge, so it keeps
-  /// the small leading inset the actions have in the left-to-right direction
-  /// instead of the wider trailing content inset. Every other platform mirrors
-  /// fully, so the menu keeps the same small leading inset in both directions.
+  /// directions: the native window buttons sit on the physical left, so a
+  /// mirrored desktop layout reserves that area exactly as the sidebar row
+  /// does, and the window edge inset stays on the physical right. The compact
+  /// layout bleeds into the native title bar instead. Every other platform
+  /// mirrors fully, so the menu keeps the same small leading inset in both
+  /// directions.
   @visibleForTesting
   static EdgeInsetsGeometry contentPaddingFor({
     required bool isMacOS,
@@ -299,7 +292,9 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     if (isMacOS) {
       return EdgeInsets.only(
         top: alignsWithMacOSTitleBar ? 3 : topInset,
-        left: alignsWithMacOSTitleBar ? 0 : 16,
+        left: alignsWithMacOSTitleBar
+            ? 0
+            : (isRtl ? SidebarBreakpoints.macOSTrafficLightsLeadingInset : 16),
         right: alignsWithMacOSTitleBar && isRtl ? 4 : 16,
         bottom: 8,
       );

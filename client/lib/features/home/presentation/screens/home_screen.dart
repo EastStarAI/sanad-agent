@@ -52,7 +52,6 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_regis
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
-import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
@@ -799,9 +798,6 @@ class _MainContent extends StatelessWidget {
                           device: activeDevice,
                           isMobile: isMobile,
                           onMenuPressed: isMobile ? () => Scaffold.of(context).openDrawer() : null,
-                          trailingAction: rightPanelController == null
-                              ? null
-                              : RightPanelAppBarAction(controller: rightPanelController!),
                         ),
                       ),
                   ],
