@@ -15,6 +15,7 @@ Map<String, dynamic> _request({
   String sessionId = 's1',
   String requestId = 'r1',
   String? eventType = 'tool_permission_request',
+  List<String>? keptRequestIds,
 }) {
   return <String, dynamic>{
     'type': 'device_event',
@@ -28,6 +29,7 @@ Map<String, dynamic> _request({
       'tool_name': 'shell',
       'permission_class': 'execute',
       'scope': 'once',
+      if (keptRequestIds != null) 'kept_request_ids': keptRequestIds,
     },
   };
 }
@@ -96,6 +98,43 @@ void main() {
 
       expect(resolved, 's1');
       expect(registry.isPending(sessionId: 's1', requestId: null), isFalse);
+    });
+
+    test('a stopped event that keeps a background request leaves its ask pending', () {
+      final registry = NotificationAskRegistry();
+      registry.observe(_request());
+
+      final resolved = registry.observe(
+        _request(eventType: 'stopped', keptRequestIds: ['r1']),
+      );
+
+      expect(resolved, isNull);
+      expect(registry.pendingFor('s1')?.requestId, 'r1');
+      expect(
+        registry.isProvenResolved(sessionId: 's1', requestId: 'r1'),
+        isFalse,
+      );
+    });
+
+    test('a stopped event that keeps another request resolves only this ask', () {
+      final registry = NotificationAskRegistry();
+      registry.observe(_request());
+
+      final resolved = registry.observe(
+        _request(eventType: 'stopped', keptRequestIds: ['r-bg']),
+      );
+
+      expect(resolved, 's1');
+      expect(registry.pendingFor('s1'), isNull);
+      expect(
+        registry.isProvenResolved(sessionId: 's1', requestId: 'r1'),
+        isTrue,
+      );
+      // The kept request's session is not terminal.
+      expect(
+        registry.isProvenResolved(sessionId: 's1', requestId: 'r-bg'),
+        isFalse,
+      );
     });
 
     test('a terminal event with no ask reports nothing to withdraw', () {

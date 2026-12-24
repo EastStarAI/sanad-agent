@@ -9,13 +9,17 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'local_workspace_runtime_service.dart';
 import 'session_run_orchestrator.dart';
 import 'session_turn_executor.dart';
@@ -39,11 +43,13 @@ class SuspendedResumeService {
     PermissionManager? permissionManager,
     PersistedRuntimeStateRepository? persistedState,
     RuntimeRecoveryService? runtimeRecovery,
+    ToolBackgroundRegistry? backgroundTasks,
     SuspendedTerminalCommitted? onTerminalCommitted,
   }) : _checkpointStore = checkpointStore ?? SuspendedCheckpointStore(),
        _sessionManagerProvided = sessionManager,
        _persistedStateProvided = persistedState,
        _runtimeRecoveryProvided = runtimeRecovery,
+       _backgroundTasksProvided = backgroundTasks,
        _onTerminalCommitted = onTerminalCommitted,
        _runtimeCatalog = runtimeCatalog ?? getIt<LocalRuntimeCatalog>(),
        _runtimeContextBuilder =
@@ -56,7 +62,9 @@ class SuspendedResumeService {
   SessionManager? _sessionManagerProvided;
   final PersistedRuntimeStateRepository? _persistedStateProvided;
   final RuntimeRecoveryService? _runtimeRecoveryProvided;
+  final ToolBackgroundRegistry? _backgroundTasksProvided;
   final SuspendedTerminalCommitted? _onTerminalCommitted;
+  final Set<String> _activeBackgroundReclaims = {};
   SessionManager get _sessionManager =>
       _sessionManagerProvided ??= SessionManager();
   PersistedRuntimeStateRepository? get _persistedState =>
@@ -68,6 +76,11 @@ class SuspendedResumeService {
       _runtimeRecoveryProvided ??
       (getIt.isRegistered<RuntimeRecoveryService>()
           ? getIt<RuntimeRecoveryService>()
+          : null);
+  ToolBackgroundRegistry? get _backgroundTasks =>
+      _backgroundTasksProvided ??
+      (getIt.isRegistered<ToolBackgroundRegistry>()
+          ? getIt<ToolBackgroundRegistry>()
           : null);
   final LocalRuntimeCatalog _runtimeCatalog;
   final RuntimeContextBuilder _runtimeContextBuilder;
@@ -98,12 +111,45 @@ class SuspendedResumeService {
     reclaimPersistedDecision: true,
   );
 
+  /// Answers a card whose call is owned by a durable background task.
+  ///
+  /// This is the entry point restart recovery uses for a moved call: the
+  /// background record, not a work item, authorizes the resume, and no
+  /// terminal work-item commit is attempted.
+  Future<bool> resumeBackgroundDecision({
+    required String requestId,
+    required Map<String, dynamic> decision,
+    required SuspendedResponseEmitter emitResponse,
+    SuspendedDecisionClaimed? onClaimed,
+    bool reclaimPersistedDecision = false,
+  }) async {
+    if (reclaimPersistedDecision &&
+        !_activeBackgroundReclaims.add(requestId)) {
+      return false;
+    }
+    try {
+      return await _resumeFromDecision(
+        requestId: requestId,
+        decision: decision,
+        emitResponse: emitResponse,
+        onClaimed: onClaimed,
+        reclaimPersistedDecision: reclaimPersistedDecision,
+        background: true,
+      );
+    } finally {
+      if (reclaimPersistedDecision) {
+        _activeBackgroundReclaims.remove(requestId);
+      }
+    }
+  }
+
   Future<bool> _resumeFromDecision({
     required String requestId,
     required Map<String, dynamic> decision,
     required SuspendedResponseEmitter emitResponse,
     SuspendedDecisionClaimed? onClaimed,
     required bool reclaimPersistedDecision,
+    bool background = false,
   }) async {
     final foundCheckpoint = await _checkpointStore.getByRequestId(requestId);
     if (foundCheckpoint == null) return false;
@@ -145,11 +191,17 @@ class SuspendedResumeService {
     final persistedState = _persistedState;
     SuspendedDecisionClaim? durableClaim;
     if (persistedState != null) {
-      durableClaim = persistedState.claimSuspendedDecision(
-        checkpoint: checkpoint,
-        decision: decision,
-        reclaimPersistedDecision: reclaimPersistedDecision,
-      );
+      durableClaim = background
+          ? persistedState.claimBackgroundSuspendedDecision(
+              checkpoint: checkpoint,
+              decision: decision,
+              reclaimPersistedDecision: reclaimPersistedDecision,
+            )
+          : persistedState.claimSuspendedDecision(
+              checkpoint: checkpoint,
+              decision: decision,
+              reclaimPersistedDecision: reclaimPersistedDecision,
+            );
       if (durableClaim == null) return false;
       checkpoint = durableClaim.checkpoint;
     } else {
@@ -157,13 +209,15 @@ class SuspendedResumeService {
       final claimed = await _checkpointStore.claimDecision(
         requestId: requestId,
         status: 'decision_ready',
+        resolvedDecision: decision,
       );
       if (!claimed) return false;
     }
     final resumeOwner = durableClaim == null
         ? null
         : (
-            workItemId: durableClaim.workItem.workItemId,
+            workItemId: durableClaim.workItem?.workItemId,
+            backgroundTaskId: durableClaim.backgroundTaskId,
             runId: durableClaim.runId,
             generation: durableClaim.generation,
           );
@@ -178,35 +232,53 @@ class SuspendedResumeService {
 
     final sessionMetadata =
         _sessionManager.getSessionMetadata(checkpoint.sessionId) ?? const {};
+    // The marker belongs to the turn, not the conversation, so an answered
+    // card of a delegated turn reads it from the turn's durable work item.
+    final durableWorkItem = resumeOwner?.workItemId == null
+        ? null
+        : _persistedState?.findWorkItem(resumeOwner!.workItemId!);
     final runtimeRequest = LocalRuntimeOrchestrator.idleRequestFor(
       checkpoint.sessionId,
       sessionMetadata,
+      runCommandTurn: runCommandMarkerInEventMetadata(
+        durableWorkItem?.payload['eventMetadata'] is Map
+            ? durableWorkItem!.payload['eventMetadata'] as Map
+            : null,
+      ),
     );
     final agentRunner = getIt<AgentRunner>(param1: checkpoint.sessionId);
     SessionRunOrchestrator? orchestrator;
     ActiveRun? activeRun;
     if (resumeOwner != null) {
-      if (getIt.isRegistered<SessionRunOrchestrator>()) {
+      final workItemId = resumeOwner.workItemId;
+      if (workItemId != null && getIt.isRegistered<SessionRunOrchestrator>()) {
         orchestrator = getIt<SessionRunOrchestrator>();
         activeRun = orchestrator.adoptPersistedSuspendedRun(
           sessionId: checkpoint.sessionId,
-          workItemId: resumeOwner.workItemId,
+          workItemId: workItemId,
           runId: resumeOwner.runId,
           generation: resumeOwner.generation,
           agentRunner: agentRunner,
         );
-      } else {
+      } else if (workItemId != null) {
         agentRunner.beginAuthoritativeRun(
           resumeOwner.runId,
-          workItemId: resumeOwner.workItemId,
+          workItemId: workItemId,
+          generation: resumeOwner.generation,
+        );
+      } else {
+        // A background-owned call has no work item; its run identity comes
+        // from the durable background record.
+        agentRunner.beginAuthoritativeRun(
+          resumeOwner.runId,
           generation: resumeOwner.generation,
         );
       }
-      final persistedWork = _persistedState?.findWorkItem(
-        resumeOwner.workItemId,
-      );
-      if (persistedWork != null) {
-        agentRunner.runStartTime = persistedWork.createdAt;
+      if (workItemId != null) {
+        final persistedWork = _persistedState?.findWorkItem(workItemId);
+        if (persistedWork != null) {
+          agentRunner.runStartTime = persistedWork.createdAt;
+        }
       }
       _clearStaleRecoveryNotice(checkpoint.sessionId);
     }
@@ -252,17 +324,38 @@ class SuspendedResumeService {
         StreamDeltaSequencer(runId: ownerRunId ?? checkpoint.sessionId);
     var terminalCommitted = false;
 
-    if (!isAskUser && !isSecretRequest && decision['allowed'] == true) {
-      // Crossing this marker means startup must never replay the approved
-      // side effect. If the process exits afterward, normal interrupted-tool
-      // recovery records an unknown outcome instead.
-      await _checkpointStore.updateStatus(
-        requestId: requestId,
-        status: 'executing_tool',
-      );
-    }
-
+    BackgroundToolTask? claimedBackgroundTask;
     try {
+      final runsTool =
+          !isAskUser && !isSecretRequest && decision['allowed'] == true;
+      final backgroundTaskId = resumeOwner?.backgroundTaskId;
+      final backgroundTasks = _backgroundTasks;
+      if (backgroundTaskId != null && backgroundTasks != null) {
+        final record = _persistedState?.backgroundTasks.findTask(
+          backgroundTaskId,
+        );
+        // An answer cannot resume under a task that already ended.
+        if (record == null || record.status.isTerminal) return false;
+        // Every background-owned answer claims its task, not only one that
+        // executes: the terminal block is then derived from the same task for
+        // question, secret, deny and command endings alike.
+        claimedBackgroundTask = backgroundTasks.attachClaimed(
+          record: record,
+          arguments: checkpoint.toolArguments,
+        );
+      }
+      if (runsTool) {
+        // Crossing this marker means startup must never replay the approved
+        // side effect. If the process exits afterward, normal interrupted-tool
+        // recovery records an unknown outcome instead.
+        await _checkpointStore.updateStatus(
+          requestId: requestId,
+          status: 'executing_tool',
+        );
+        if (claimedBackgroundTask != null) {
+          backgroundTasks?.markCallRunning(claimedBackgroundTask.taskId);
+        }
+      }
       String fullContent = '';
       await for (final chunk in agentRunner.resumeAfterToolCall(
         toolCallId: checkpoint.toolCallId,
@@ -272,7 +365,7 @@ class SuspendedResumeService {
         forcedOutput: forcedOutput,
         forcedIsError: forcedIsError,
         // A user denial never ran the tool: record the typed refusal.
-        forcedErrorCode: !isAskUser && decision['allowed'] != true
+        forcedErrorCode: !isAskUser && !isSecretRequest && decision['allowed'] != true
             ? ToolResultErrorCode.permissionDenied
             : null,
         onToolEvent:
@@ -288,6 +381,7 @@ class SuspendedResumeService {
               DateTime? terminalAt,
               int? runtimeMs,
               String? errorCode,
+              Map<String, dynamic>? background,
             }) async {
               if (!canPublish()) return;
               await emitResponse(
@@ -303,6 +397,18 @@ class SuspendedResumeService {
                       'terminal_at': ?terminalAt?.toIso8601String(),
                       'runtime_ms': ?runtimeMs,
                       if (!isStart) 'error_code': ?errorCode,
+                      if (!isStart)
+                        'background': ?(background ??
+                            _terminalBackgroundBlock(
+                              eventToolCallId:
+                                  toolRunId ?? checkpoint.toolCallId,
+                              toolCallId: checkpoint.toolCallId,
+                              isStart: isStart,
+                              isError: isError,
+                              errorCode: errorCode,
+                              claimedTask: claimedBackgroundTask,
+                              backgroundTaskId: resumeOwner?.backgroundTaskId,
+                            )),
                     },
                   ),
                   isComplete: false,
@@ -395,10 +501,11 @@ class SuspendedResumeService {
             'model_step_id': agentRunner.currentModelStepId,
         },
       );
-      if (resumeOwner != null) {
+      if (resumeOwner != null && resumeOwner.workItemId != null) {
+        final workItemId = resumeOwner.workItemId!;
         final outcome = _persistedState!.commitTerminal(
           sessionId: checkpoint.sessionId,
-          workItemId: resumeOwner.workItemId,
+          workItemId: workItemId,
           runId: resumeOwner.runId,
           generation: resumeOwner.generation,
           assistantResult: terminalMessage,
@@ -431,6 +538,9 @@ class SuspendedResumeService {
       await _checkpointStore.deleteByRequestId(requestId);
       return true;
     } finally {
+      if (claimedBackgroundTask != null) {
+        _backgroundTasks?.detachClaimed(claimedBackgroundTask.taskId);
+      }
       if (activeRun != null) {
         orchestrator!.releasePersistedSuspendedRun(activeRun);
       } else if (resumeOwner != null) {
@@ -440,6 +550,40 @@ class SuspendedResumeService {
         _onTerminalCommitted?.call(checkpoint.sessionId);
       }
     }
+  }
+
+  /// The terminal `background` block of a card answered after a restart.
+  ///
+  /// The resumed call's real result is already its one history row, so no
+  /// second entry is delivered and no second message reaches the model: the
+  /// block rides that same tool event and only ends the Client's task row.
+  /// Only the resumed call's result event carries it, never a start event and
+  /// never a later call of the continuation. The state is derived after the
+  /// call ends, never at the answer, so an allowed command reports the state
+  /// of its own end.
+  Map<String, dynamic>? _terminalBackgroundBlock({
+    required String eventToolCallId,
+    required String toolCallId,
+    required bool isStart,
+    required bool isError,
+    required String? errorCode,
+    required BackgroundToolTask? claimedTask,
+    required String? backgroundTaskId,
+  }) {
+    if (isStart || eventToolCallId != toolCallId) return null;
+    final taskId = claimedTask?.taskId ?? backgroundTaskId;
+    if (taskId == null) return null;
+    final reason = claimedTask?.cancellationScope.reason;
+    final status =
+        reason == RunCancellationReason.timeout ||
+            errorCode == ToolResultErrorCode.timedOut.wireValue
+        ? BackgroundToolTaskStatus.timedOut
+        : reason != null
+        ? BackgroundToolTaskStatus.cancelled
+        : isError
+        ? BackgroundToolTaskStatus.error
+        : BackgroundToolTaskStatus.done;
+    return {'state': status.storageName, 'task_id': taskId};
   }
 
   void _clearStaleRecoveryNotice(String sessionId) {

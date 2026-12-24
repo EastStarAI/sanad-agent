@@ -99,5 +99,6 @@ SearchNextRow? _nextRow(List<Row> messages, int index) {
   return SearchNextRow(
     role: next.role,
     steer: MessageHistoryIdentity.isSteer(next),
+    machineOrigin: MessageHistoryIdentity.isMachineOrigin(next),
   );
 }

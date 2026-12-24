@@ -200,11 +200,16 @@ class SessionCommandOutcomePublisher {
   }
 
   /// Emits the reused `stopped` acknowledgement.
+  ///
+  /// [keptRequestIds] names the pending cards the stop kept because the
+  /// background still owns their call; it is omitted when empty so an ordinary
+  /// stop payload stays byte-identical to the previous wire shape.
   void stopped({
     required String sessionId,
     String? runId,
     String? turnId,
     String? modelStepId,
+    Set<String> keptRequestIds = const {},
   }) {
     _emit(
       GatewayResponse(
@@ -219,6 +224,8 @@ class SessionCommandOutcomePublisher {
               'run_id': ?runId,
               'turn_id': ?turnId,
               'model_step_id': ?modelStepId,
+              if (keptRequestIds.isNotEmpty)
+                'kept_request_ids': keptRequestIds.toList(),
             },
           },
         ),

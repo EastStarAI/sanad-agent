@@ -175,7 +175,8 @@ The runtime resolves the LLM adapter from a `RouteSignature` keyed by
 
 Every live session turn has an internal monotonically increasing `generation`,
 one immutable `run_id`, and the exact durable `work_item_id` claimed for that
-turn. `SessionTurnExecutor.ActiveRun` is the ownership token: a turn callback
+turn. `ActiveRun` (`active_run.dart`, re-exported by `session_turn_executor.dart`)
+is the ownership token: a turn callback
 may broadcast output or mutate queue, durable execution, recovery, or busy
 state only while that exact object is still the current non-invalidated owner
 and its generation matches the session's latest generation. Looking up the

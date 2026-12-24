@@ -5,13 +5,12 @@ import 'dart:async';
 
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
-import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_cards_tail.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
@@ -36,6 +35,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/manual_scroll_anchor_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_expansion_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchors.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_scroll_metrics_tracker.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_visible_anchor.dart';
@@ -86,12 +87,20 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   final Future<void> Function(String eventId)? onLoadAnchoredHistory;
   final Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles;
 
+  /// Brings a waiting card into view (scroll plus highlight) when the
+  /// Background tasks tab asks for one; the card stays the tail item.
+  final PendingCardRevealController? pendingCardReveal;
+
   /// The presented device's attachment capability, read when an inline-edit
   /// attachment is validated so it enforces the same limits as the composer.
   /// `null` applies the canonical default limits.
   final Capability Function()? attachmentCapability;
   final ViewImageMediaLoader? viewImageMediaLoader;
   final UserAttachmentMediaLoader? userAttachmentMediaLoader;
+
+  /// Whether the composer uses its translucent blur surface; false keeps both
+  /// the composer and the waiting cards solid.
+  final bool showComposerBlur;
 
   const BrainActivityView({
     super.key,
@@ -120,9 +129,11 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.onLoadNewerHistory,
     this.onLoadAnchoredHistory,
     this.pickEditAttachmentFiles,
+    this.pendingCardReveal,
     this.attachmentCapability,
     this.viewImageMediaLoader,
     this.userAttachmentMediaLoader,
+    this.showComposerBlur = true,
   });
 
   @override
@@ -159,9 +170,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   List<CanonicalEvent> _messages = [];
   List<ConversationTimelineItem> _timelineItems = [];
   StreamSubscription<List<CanonicalEvent>>? _messagesSubscription;
-  final Set<String> _expandedEventIds = {};
-  final Set<String> _explicitlyInteractedEventIds = {};
-  final Set<String> _explicitlyInteractedToolGroupIds = {};
+  final TimelineExpansionState _expansion = TimelineExpansionState();
   late final ValueNotifier<DateTime> _clockNotifier = ValueNotifier<DateTime>(DateTime.now());
   Timer? _clockTimer;
   final Set<String> _pendingEntranceEventIds = {};
@@ -189,6 +198,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   @override
   void initState() {
     super.initState();
+    widget.pendingCardReveal?.addListener(_onPendingCardReveal);
     WidgetsBinding.instance.addObserver(this);
     _inlineEditor = InlineTurnEditController(
       l10n: () => AppLocalizations.of(context) ?? AppLocalizationsEn(),
@@ -229,6 +239,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
 
   @override
   void dispose() {
+    widget.pendingCardReveal?.removeListener(_onPendingCardReveal);
     WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
     _clockNotifier.dispose();
@@ -238,23 +249,16 @@ class _BrainActivityViewState extends State<BrainActivityView>
     super.dispose();
   }
 
-  List<DeviceSuspendedRequest> _pendingRequestsFor(ConversationInputState s) =>
-      widget.sessionId == null ? const [] : s.effectivePendingSuspendedRequests.where((r) => r.sessionId == widget.sessionId).toList(growable: false);
+  void _onPendingCardReveal() =>
+      _reveal.revealPendingCard(widget.pendingCardReveal?.intent, widget.sessionId, _pendingCardsKey);
 
-  bool _pendingChanged(ConversationInputState p, ConversationInputState c) =>
-      !listEquals(_pendingRequestsFor(p), _pendingRequestsFor(c));
-
-  Widget _buildPendingCards() => NotificationListener<SizeChangedLayoutNotification>(
-    onNotification: (_) {
-      _reveal.scheduleFollowAfterFrame();
-      return false;
-    },
-    child: SizeChangedLayoutNotifier(
-      child: BlocBuilder<ConversationInputCubit, ConversationInputState>(
-        buildWhen: _pendingChanged,
-        builder: (context, state) => PendingInteractiveCards(key: _pendingCardsKey, requests: _pendingRequestsFor(state)),
-      ),
-    ),
+  Widget _buildPendingCards() => PendingCardsTail(
+    cardsKey: _pendingCardsKey,
+    sessionId: widget.sessionId,
+    reveal: widget.pendingCardReveal,
+    onRevealCard: _reveal.revealCardInView,
+    onLayoutChanged: _reveal.scheduleFollowAfterFrame,
+    translucent: widget.showComposerBlur,
   );
 
   RenderBox? get _latestTailBox {
@@ -268,7 +272,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   void _syncInitialPendingCards() {
     if (_syncedInitialPending || widget.visualState.isNewConversation) return;
     _syncedInitialPending = true;
-    if (_pendingRequestsFor(context.read<ConversationInputCubit>().state).isEmpty) return;
+    if (pendingRequestsFor(context.read<ConversationInputCubit>().state, widget.sessionId).isEmpty) return;
     _hasPendingCards = true;
     _prepareInitialSessionPosition();
   }
@@ -291,6 +295,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     viewportBox: () =>
         _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
     latestEventBox: () => _latestTailBox,
+    visibleContentTopInset: () => _visibleContentTopInset,
     visibleContentBottomInset: () => _visibleContentBottomInset,
     onActivateAtBoundary: () {
       if (_reveal.usesContinuousAssistantFollow) {
@@ -430,7 +435,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _reveal.clearBypassedRuns();
       _syncedInitialPending = true;
       _hasPendingCards = !widget.visualState.isNewConversation &&
-          _pendingRequestsFor(context.read<ConversationInputCubit>().state).isNotEmpty;
+          pendingRequestsFor(context.read<ConversationInputCubit>().state, widget.sessionId).isNotEmpty;
     }
     if (!sessionChanged && oldWidget.isOlderHistoryLoading && !widget.isOlderHistoryLoading) {
       _olderHistoryRequestPending = false;
@@ -506,35 +511,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _clockTimer?.cancel();
       _clockTimer = null;
     }
-  }
-
-  bool _isEventExpanded(CanonicalEvent event) =>
-      _expandedEventIds.contains(event.id) ||
-      (!_explicitlyInteractedEventIds.contains(event.id) && event.isMediaToolEvent);
-
-  bool _isToolGroupExpanded(ConversationTimelineItem item) {
-    final id = _toolGroupExpansionId(item);
-    if (_explicitlyInteractedToolGroupIds.contains(id)) {
-      return _expandedEventIds.contains(id);
-    }
-    if (item.events.any((event) => event.isMediaToolEvent)) return true;
-    final firstEventId = item.events.firstOrNull?.id;
-    if (firstEventId != null) {
-      return _expandedEventIds.contains(firstEventId);
-    }
-    return false;
-  }
-
-  void _onToolGroupToggleExpanded(ConversationTimelineItem item, bool expanded) {
-    setState(() {
-      final id = _toolGroupExpansionId(item);
-      _explicitlyInteractedToolGroupIds.add(id);
-      if (expanded) {
-        _expandedEventIds.add(id);
-      } else {
-        _expandedEventIds.remove(id);
-      }
-    });
   }
 
   // ── Scroll helpers ───────────────────────────────────────────────────────
@@ -823,7 +799,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     if (notification is UserScrollNotification &&
         notification.depth == 0 &&
         notification.direction != ScrollDirection.idle) {
-      _scrollGeneration++;
+      _tailFollow.releaseFollowForScroll();
       _manualAnchorTracker.beginUserScroll(
         sessionId: widget.sessionId,
         generation: _scrollGeneration,
@@ -832,8 +808,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
         notification.metrics,
         towardOlder: notification.direction == ScrollDirection.forward,
       );
-      _autoFollowEligible = false;
-      _isFollowingTail = false;
     }
     if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta;
@@ -1097,9 +1071,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
         color: Colors.transparent,
         padding: ConversationTimelineGeometry.outerPadding,
         child: BlocListener<ConversationInputCubit, ConversationInputState>(
-          listenWhen: _pendingChanged,
+          listenWhen: (previous, current) => pendingRequestsChanged(previous, current, widget.sessionId),
           listener: (context, state) {
-            final hasPending = _pendingRequestsFor(state).isNotEmpty;
+            final hasPending = pendingRequestsFor(state, widget.sessionId).isNotEmpty;
             if (_hasPendingCards != hasPending) setState(() => _hasPendingCards = hasPending);
             _reveal.scheduleFollowAfterFrame();
           },
@@ -1263,6 +1237,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
                                 onSendMessage: _handleSendMessage,
                                 onStop: widget.onStop == null ? null : _handleStopRequested,
                                 sessionId: widget.composerSessionId ?? widget.sessionId,
+                                showBlur: widget.showComposerBlur,
                               ),
                             ],
                           ),
@@ -1299,31 +1274,28 @@ class _BrainActivityViewState extends State<BrainActivityView>
             ? ToolGroupTile(
                 key: ValueKey('tool-group:${item.id}'),
                 item: item,
-                isExpanded: _isToolGroupExpanded(item),
-                onToggleExpanded: (expanded) => _onToolGroupToggleExpanded(item, expanded),
+                isExpanded: _expansion.isToolGroupExpanded(item),
+                onToggleExpanded: (expanded) => setState(() => _expansion.toggleToolGroup(item, expanded)),
                 expandedChildEventIds: {
                   for (final event in item.events)
-                    if (_isEventExpanded(event)) event.id,
+                    if (_expansion.isEventExpanded(event)) event.id,
                 },
                 viewImageMediaLoader: widget.viewImageMediaLoader,
                 userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
-                onChildToggleExpanded: (eventId, expanded) {
-                  _explicitlyInteractedEventIds.add(eventId);
-                  if (expanded) {
-                    _expandedEventIds.add(eventId);
-                  } else {
-                    _expandedEventIds.remove(eventId);
-                  }
-                },
+                onChildToggleExpanded: _expansion.toggleEvent,
               )
-            : _buildEventTile(item.event),
+            : _buildEventTile(
+                item.event,
+                backgroundResultOutput: item.backgroundResultOutput,
+              ),
       ),
     );
   }
 
-  String _toolGroupExpansionId(ConversationTimelineItem item) => 'tool-group:${item.id}';
-
-  Widget _buildEventTile(CanonicalEvent event) {
+  Widget _buildEventTile(
+    CanonicalEvent event, {
+    String? backgroundResultOutput,
+  }) {
     final failedLatestRoot =
         event.isFailedTurn &&
         failedTurnRootIsLatest(
@@ -1344,21 +1316,15 @@ class _BrainActivityViewState extends State<BrainActivityView>
       builder: (context, waitingIndicator) => EventTile(
         key: ValueKey(event.id),
         event: event,
+        backgroundResultOutput: backgroundResultOutput,
         streamRevealBypassed: _reveal.isAssistantStreamBypassed(event),
         onStreamedRevealLayout: _reveal.handleStreamedRevealLayout,
         sessionId: widget.sessionId,
         viewImageMediaLoader: widget.viewImageMediaLoader,
         userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
         waitingIndicator: waitingIndicator,
-        isExpanded: _isEventExpanded(event),
-        onToggleExpanded: (expanded) {
-          _explicitlyInteractedEventIds.add(event.id);
-          if (expanded) {
-            _expandedEventIds.add(event.id);
-          } else {
-            _expandedEventIds.remove(event.id);
-          }
-        },
+        isExpanded: _expansion.isEventExpanded(event),
+        onToggleExpanded: (expanded) => _expansion.toggleEvent(event.id, expanded),
         onCancelPendingSteer: (requestId) =>
             context.read<ConversationInputCubit>().cancelPendingSteer(requestId: requestId),
         isCancellingPendingSteer:

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/clarifying_question_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
@@ -272,6 +273,263 @@ void main() {
     expect(find.text('Which database dialect should we target?'), findsOneWidget);
     expect(find.text('No answer provided.'), findsOneWidget);
   });
+
+  group('a moved clarification is presented from its background block', () {
+    // The exact text the model reads on a move. It is data here: the tile must
+    // never decide a state by matching it.
+    const moveNotice =
+        'Still running in the background as task task-1. The result will arrive '
+        'in this conversation by itself. Do not wait, sleep or check for it. Go '
+        'on with work that does not depend on it, or end your reply; you will '
+        'continue when it arrives.';
+    final questionInput = jsonEncode({
+      'questions': [
+        {'question': 'Which mode?'},
+      ],
+    });
+
+    CanonicalEvent moved({
+      String state = 'awaiting_user',
+      String? output = moveNotice,
+      String? input,
+    }) => CanonicalEvent(
+      id: 'event-moved',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      timestamp: DateTime(2026),
+      toolCallId: 'call-1',
+      metadata: {
+        'background': {'state': state, 'task_id': 'task-1'},
+      },
+      tool: {
+        'name': 'system_ask_user',
+        if (input != null) 'input': input,
+        if (output != null) 'output': output,
+      },
+    );
+
+    testWidgets('waiting shows the question and the English waiting line', (
+      tester,
+    ) async {
+      await _pumpTile(tester, moved(input: questionInput));
+
+      expect(find.text('Which mode?'), findsOneWidget);
+      expect(find.byKey(const Key('ask_user_waiting_for_answer')), findsOneWidget);
+      expect(find.text('Waiting for your answer'), findsOneWidget);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+      expect(find.text('User Answer:'), findsNothing);
+    });
+
+    testWidgets('waiting shows the question and the Arabic waiting line', (
+      tester,
+    ) async {
+      await _pumpTile(tester, moved(input: questionInput), locale: const Locale('ar'));
+
+      expect(find.text('Which mode?'), findsOneWidget);
+      expect(find.text('بانتظار إجابتك'), findsOneWidget);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+    });
+
+    testWidgets('the answer replaces the waiting line in the same row live', (
+      tester,
+    ) async {
+      await _pumpTile(tester, moved(input: questionInput));
+      expect(find.text('Waiting for your answer'), findsOneWidget);
+
+      await _pumpTile(
+        tester,
+        moved(
+          state: 'done',
+          input: questionInput,
+          output: jsonEncode([
+            {'question': 'Which mode?', 'answer': 'Fast'},
+          ]),
+        ),
+      );
+
+      expect(find.text('Fast'), findsOneWidget);
+      expect(find.text('Which mode?'), findsOneWidget);
+      expect(find.text('Waiting for your answer'), findsNothing);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+    });
+
+    testWidgets('an answered row reloaded from history shows the real answer', (
+      tester,
+    ) async {
+      await _pumpTile(
+        tester,
+        moved(
+          state: 'delivered',
+          input: questionInput,
+          output: jsonEncode([
+            {'question': 'Which mode?', 'answer': 'Safe'},
+          ]),
+        ),
+        locale: const Locale('ar'),
+      );
+
+      expect(find.text('Which mode?'), findsOneWidget);
+      expect(find.text('Safe'), findsOneWidget);
+      expect(find.text('بانتظار إجابتك'), findsNothing);
+    });
+
+    testWidgets('a still-running row never re-claims the wait or the notice', (
+      tester,
+    ) async {
+      await _pumpTile(tester, moved(state: 'running', input: questionInput));
+
+      expect(find.text('Running'), findsOneWidget);
+      expect(find.text('Waiting for your answer'), findsNothing);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+    });
+
+    for (final (state, line) in [
+      ('cancelled', 'Background task cancelled'),
+      ('timedOut', 'Background task timed out'),
+      ('interrupted', 'Background task interrupted'),
+    ]) {
+      testWidgets('a $state task says so', (tester) async {
+        await _pumpTile(tester, moved(state: state, input: questionInput));
+
+        expect(find.text(line), findsOneWidget);
+        expect(find.text('Which mode?'), findsOneWidget);
+        expect(find.textContaining('Still running in the background'), findsNothing);
+      });
+    }
+
+    testWidgets('a finished moved row never shows the notice as the answer in English and Arabic', (tester) async {
+      await _pumpTile(
+        tester,
+        moved(state: 'done', input: questionInput, output: moveNotice),
+      );
+
+      expect(find.text('Which mode?'), findsOneWidget);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+      expect(find.text('User Answer:'), findsNothing);
+      expect(find.text('Finished'), findsOneWidget);
+
+      await _pumpTile(
+        tester,
+        moved(state: 'delivered', input: questionInput, output: moveNotice),
+        locale: const Locale('ar'),
+      );
+
+      expect(find.textContaining('Still running in the background'), findsNothing);
+      expect(find.text('انتهت'), findsOneWidget);
+    });
+
+    testWidgets('an old row without the block keeps a safe neutral line', (
+      tester,
+    ) async {      await _pumpTile(
+        tester,
+        CanonicalEvent(
+          id: 'event-old',
+          kind: EventKind.toolCall,
+          status: EventStatus.done,
+          timestamp: DateTime(2026),
+          tool: {
+            'name': 'system_ask_user',
+            'input': questionInput,
+          },
+        ),
+      );
+
+      expect(find.text('Which mode?'), findsOneWidget);
+      expect(find.text('No answer provided.'), findsOneWidget);
+    });
+  });
+
+  group('an answered moved question shows its answer once from the paired result', () {
+    const question = 'Which mode?';
+    final questionInput = jsonEncode({
+      'questions': [
+        {'question': question},
+      ],
+    });
+    const moveNotice =
+        'Still running in the background as task task-1. The result will arrive '
+        'in this conversation by itself.';
+
+    CanonicalEvent moved({String state = 'done', String? output = moveNotice}) => CanonicalEvent(
+      id: 'ask-moved',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      timestamp: DateTime(2026),
+      toolCallId: 'call-1',
+      metadata: {
+        'background': {'state': state, 'task_id': 'task-1'},
+      },
+      tool: {
+        'name': 'system_ask_user',
+        'input': questionInput,
+        'output': output,
+      },
+    );
+
+    CanonicalEvent result(String answer) => CanonicalEvent(
+      id: 'background:task-1',
+      kind: EventKind.informational,
+      status: EventStatus.done,
+      timestamp: DateTime(2026, 1, 1, 0, 1),
+      text: 'Background task task-1 finished.\nTool: system_ask_user\nOutput:\n'
+          '${jsonEncode([{'question': question, 'answer': answer}])}',
+      metadata: const {
+        'origin_kind': 'background_result',
+        'background_task_id': 'task-1',
+        'background_task_status': 'done',
+      },
+    );
+
+    Future<void> pumpTimeline(WidgetTester tester, List<CanonicalEvent> events) async {
+      final items = projectConversationTimeline(events);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          home: Scaffold(
+            body: Column(
+              children: [
+                for (final item in items)
+                  EventTile(
+                    key: ValueKey(item.id),
+                    event: item.event,
+                    backgroundResultOutput: item.backgroundResultOutput,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('live: the second entry answer lands in the question row only once', (tester) async {
+      await pumpTimeline(tester, [moved(), result('Fast')]);
+
+      expect(find.text(question), findsOneWidget);
+      expect(find.text('Fast'), findsOneWidget);
+      expect(find.text('Finished'), findsNothing);
+      expect(find.text('Waiting for your answer'), findsNothing);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+      expect(find.byKey(const Key('background-result-event-task-1')), findsNothing);
+    });
+
+    testWidgets('restored: the reloaded pair shows the answer once', (tester) async {
+      await pumpTimeline(tester, [
+        moved(
+          state: 'delivered',
+          output: jsonEncode([
+            {'question': question, 'answer': 'Safe'},
+          ]),
+        ),
+        result('Safe'),
+      ]);
+
+      expect(find.text(question), findsOneWidget);
+      expect(find.text('Safe'), findsOneWidget);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+      expect(find.byKey(const Key('background-result-event-task-1')), findsNothing);
+    });
+  });
 }
 
 Future<void> _pumpCompletedTile(
@@ -292,6 +550,23 @@ Future<void> _pumpCompletedTile(
 
   await tester.pumpWidget(
     MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: const [Locale('en'), Locale('ar')],
+      home: Scaffold(
+        body: AskUserToolTile(event: event),
+      ),
+    ),
+  );
+}
+
+Future<void> _pumpTile(
+  WidgetTester tester,
+  CanonicalEvent event, {
+  Locale locale = const Locale('en'),
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: const [Locale('en'), Locale('ar')],
       home: Scaffold(

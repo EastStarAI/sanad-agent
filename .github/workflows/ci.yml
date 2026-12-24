@@ -1125,6 +1125,11 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: libgtk-3-dev libasound2-dev
+      # The joint wire test under test/joint runs the real Agent probe, so the
+      # Agent package needs its resolved dependencies in the Client lane too.
+      - name: Prepare the Agent package for the joint wire test
+        working-directory: agent
+        run: fvm dart pub get
       - name: Test client shard ${{ matrix.shard }}/4
         working-directory: client
         run: |

@@ -303,6 +303,26 @@ class SocketConversationRepository
   );
 
   @override
+  Future<String?> requestToolBackground(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) => _clientFor(agent).requestToolBackground(
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+  );
+
+  @override
+  Future<String?> cancelToolCall(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) => _clientFor(agent).cancelToolCall(
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+  );
+
+  @override
   Future<String?> stop(
     DeviceConfig agent, {
     String? sessionId,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'llm_usage_snapshot.dart';
+import 'background_tool_state.dart';
 import 'stream_text_accumulator.dart';
 
 /// Kinds of events that can occur in a conversation
@@ -67,6 +68,21 @@ class CanonicalEvent {
     final value = metadata?['request_id']?.toString().trim();
     return value == null || value.isEmpty ? null : value;
   }
+
+  /// The Agent's additive background state of this call, if it moved.
+  BackgroundToolState? get background =>
+      BackgroundToolState.fromJson(metadata?['background']);
+
+  /// Whether this is the machine-origin second entry of a background tool call.
+  bool get isBackgroundResult =>
+      metadata?['origin_kind']?.toString().trim() == 'background_result';
+
+  /// The task id of a [isBackgroundResult] entry, or the moved call's id.
+  String? get backgroundTaskId =>
+      _metadataText('background_task_id') ?? background?.taskId;
+
+  /// The terminal status token of a [isBackgroundResult] entry, if present.
+  String? get backgroundTaskStatus => _metadataText('background_task_status');
 
   String? get messageId {
     final value = metadata?['message_id']?.toString().trim();
@@ -438,20 +454,47 @@ bool isNewerToolTerminalEvent(
 /// when the daemon already projected its `tool_use` as done, both rows are
 /// equally terminal and versionless. The existing row must not already carry a
 /// result payload, so a second terminal result cannot overwrite the first.
+/// One narrow exception is a moved call's real result: it ends the same
+/// background task the moved placeholder still shows as live, a monotonic
+/// transition matched by task id, even when the placeholder already carried a
+/// non-error flag.
 bool canEnrichToolTerminal(
   CanonicalEvent existing,
   CanonicalEvent incoming,
 ) {
-  return existing.kind == EventKind.toolCall &&
+  final sameTerminalCall =
+      existing.kind == EventKind.toolCall &&
       incoming.kind == EventKind.toolCall &&
       existing.generation == null &&
       incoming.generation == null &&
       existing.revision == null &&
       incoming.revision == null &&
       incoming.status != EventStatus.running &&
-      terminalStatusRank(incoming.status) == terminalStatusRank(existing.status) &&
-      incoming.tool?.containsKey('isError') == true &&
+      terminalStatusRank(incoming.status) ==
+          terminalStatusRank(existing.status);
+  if (!sameTerminalCall) return false;
+  if (endsMatchingBackgroundTask(existing, incoming)) return true;
+  return incoming.tool?.containsKey('isError') == true &&
       existing.tool?.containsKey('isError') != true;
+}
+
+/// Whether [incoming] ends the background task [existing] still shows as live.
+///
+/// The real result of a moved call arrives on the same call id with the task's
+/// terminal state, while the moved placeholder carries its first entry. Only
+/// a matching task id moving from a nonterminal to a terminal state qualifies,
+/// so an older or unrelated result can never win.
+bool endsMatchingBackgroundTask(
+  CanonicalEvent existing,
+  CanonicalEvent incoming,
+) {
+  final before = existing.background;
+  final after = incoming.background;
+  return before != null &&
+      after != null &&
+      before.taskId == after.taskId &&
+      before.isRunning &&
+      !after.isRunning;
 }
 
 EventStatus _terminalStatusPrecedence(EventStatus current, EventStatus incoming) {

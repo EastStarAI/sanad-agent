@@ -9,6 +9,7 @@ import 'message_history_identity.dart';
 import '../models/session_execution_snapshot.dart';
 import '../models/suspended_checkpoint.dart';
 import 'agent_state_database.dart';
+import 'runtime/background_tool_task_repository.dart';
 import 'runtime/legacy_runtime_state_migrator.dart';
 import 'runtime/pending_input_repository.dart';
 import 'runtime/runtime_notice_repository.dart';
@@ -45,6 +46,7 @@ class PersistedRuntimeStateRepository {
   late final RuntimeNoticeRepository _notices;
   late final PendingInputRepository _pendingInputs;
   late final SuspendedCheckpointRepository _suspendedCheckpoints;
+  late final BackgroundToolTaskRepository _backgroundTasks;
   late final LegacyRuntimeStateMigrator _legacy;
   late final RuntimeStateCleanup _cleanup;
 
@@ -71,6 +73,10 @@ class PersistedRuntimeStateRepository {
     );
     _notices = RuntimeNoticeRepository(_db);
     _suspendedCheckpoints = SuspendedCheckpointRepository(state);
+    _backgroundTasks = BackgroundToolTaskRepository(
+      state,
+      isOwnedBySessionRecovery: _workItems.isExecutingTool,
+    );
     _legacy = LegacyRuntimeStateMigrator(_db);
     _cleanup = RuntimeStateCleanup(
       noticeRepository: _notices,
@@ -103,6 +109,9 @@ class PersistedRuntimeStateRepository {
   RuntimeNoticeRepository get notices => _notices;
 
   PendingInputRepository get pendingInputs => _pendingInputs;
+
+  /// The session-scoped record of tool calls that moved to the background.
+  BackgroundToolTaskRepository get backgroundTasks => _backgroundTasks;
 
   /// Direct access to the legacy runtime-state migrator (Gate E composition).
   /// Use only for reading or purging pre-Gate-C rows.
@@ -309,13 +318,17 @@ class PersistedRuntimeStateRepository {
     publishExecutionChange: publishExecutionChange,
   );
 
-  /// Deletes the durable interactive-wait checkpoints of [sessionId].
+  /// Deletes the durable interactive-wait checkpoints of [sessionId] and
+  /// returns the recoverable `request_id`s kept for unfinished background
+  /// tasks.
   ///
   /// An explicit Stop terminalizes the session's interactive waits, so a
   /// leftover `awaiting_permission` row must not outlive it: the history
   /// projection would keep reporting `pending_permission_request` for a
-  /// session that is already stopped.
-  void deleteSuspendedCheckpointsForSession(String sessionId) =>
+  /// session that is already stopped. A checkpoint owned by an unfinished
+  /// background task is kept by the repository's own SQL, so every caller -
+  /// including one that knows nothing about background tasks - gets that rule.
+  Set<String> deleteSuspendedCheckpointsForSession(String sessionId) =>
       _suspendedCheckpoints.deleteSuspendedCheckpointsForSession(sessionId);
 
   // ── Work Items (Gate C.1) — facade delegation ───────────────────────────
@@ -504,11 +517,35 @@ class PersistedRuntimeStateRepository {
       )
       .applied;
 
+  /// Retires legacy post-answer statuses before reconciliation or recovery
+  /// reads checkpoints, so no reader needs to know `approved` or `denied`.
+  void retireLegacySuspendedCheckpointStatuses() {
+    _suspendedCheckpoints.retireLegacyDecisionStatusesNow();
+  }
+
+  /// Removes checkpoints whose own tool result is already in history, before
+  /// reconciliation or recovery can resume them again.
+  void deleteSuspendedCheckpointsWithResultInHistory() {
+    _suspendedCheckpoints.deleteWithResultInHistoryNow();
+  }
+
   SuspendedDecisionClaim? claimSuspendedDecision({
     required SuspendedCheckpoint checkpoint,
     Map<String, dynamic>? decision,
     bool reclaimPersistedDecision = false,
   }) => _executionState.claimSuspendedDecision(
+    checkpoint: checkpoint,
+    decision: decision,
+    reclaimPersistedDecision: reclaimPersistedDecision,
+  );
+
+  /// Claims a suspended decision owned by a durable background task instead
+  /// of a work item.
+  SuspendedDecisionClaim? claimBackgroundSuspendedDecision({
+    required SuspendedCheckpoint checkpoint,
+    Map<String, dynamic>? decision,
+    bool reclaimPersistedDecision = false,
+  }) => _executionState.claimBackgroundSuspendedDecision(
     checkpoint: checkpoint,
     decision: decision,
     reclaimPersistedDecision: reclaimPersistedDecision,

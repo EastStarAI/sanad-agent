@@ -12,7 +12,9 @@ import 'package:sanad_agent/evolution/compaction/compaction_activation_service.d
 import 'package:sanad_agent/evolution/compaction/compaction_boundary_change.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/session_history_summary.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_transition_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
@@ -651,6 +653,39 @@ void main() {
         'thought_rows': 3,
       });
       expect(status['message_count'], 11);
+    },
+  );
+
+  test(
+    'the bounded summary classifies a machine-origin result like the decoded history',
+    () async {
+      const sessionId = 'session-machine-origin';
+      seedSession(sessionId);
+      sessions.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'turn one'),
+        Message(role: MessageRole.assistant, content: 'working on it'),
+        Message(
+          role: MessageRole.user,
+          content: 'Background task task-1 finished.',
+          metadata: {
+            'message_id': 'background:task-1',
+            MessageHistoryIdentity.originKindKey:
+                MessageHistoryIdentity.backgroundResultOriginKind,
+            'background_task_id': 'task-1',
+            'background_task_status': 'done',
+          },
+        ),
+      ]);
+
+      final status = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        sessionId,
+      );
+      final decoded = SessionHistorySummary.fromPersistedMessages(
+        manager.getPersistedMessages(sessionId),
+      );
+
+      expect(status['summary'], decoded.toPayload());
     },
   );
 

@@ -31,10 +31,17 @@ class ConversationTimelineItem {
     required this.events,
     this.toolSummary,
     this.activity,
+    this.backgroundResultOutput,
   });
 
-  factory ConversationTimelineItem.event(CanonicalEvent event) =>
-      ConversationTimelineItem._(id: event.id, events: [event]);
+  factory ConversationTimelineItem.event(
+    CanonicalEvent event, {
+    String? backgroundResultOutput,
+  }) => ConversationTimelineItem._(
+    id: event.id,
+    events: [event],
+    backgroundResultOutput: backgroundResultOutput,
+  );
 
   factory ConversationTimelineItem.toolGroup(List<CanonicalEvent> events) {
     assert(events.isNotEmpty);
@@ -60,6 +67,10 @@ class ConversationTimelineItem {
   final ToolGroupSummary? toolSummary;
   final ConversationActivity? activity;
 
+  /// The machine-origin second entry's tool output for a moved question pair,
+  /// so its row can show the answer the second entry carries.
+  final String? backgroundResultOutput;
+
   bool get isToolGroup => toolSummary != null;
   bool get isActivity => activity != null;
   CanonicalEvent get event => events.single;
@@ -80,24 +91,41 @@ List<ConversationTimelineItem> projectConversationTimeline(
     for (final item in previousItems) item.id: item,
   };
   final currentTurnStart = events.lastIndexWhere(
-    (event) => event.kind == EventKind.userMessage,
+    (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1).toList(growable: false);
+  final movedQuestionTaskIds = <String>{
+    for (final event in events)
+      if (event.kind == EventKind.toolCall &&
+          event.toolName == 'system_ask_user' &&
+          event.background != null)
+        event.background!.taskId,
+  };
+  final backgroundResultsByTaskId = <String, CanonicalEvent>{
+    for (final event in events)
+      if (event.isBackgroundResult && event.backgroundTaskId != null)
+        event.backgroundTaskId!: event,
+  };
 
   ConversationTimelineItem reuseOrCreate(
     List<CanonicalEvent> projectedEvents, {
     required bool asGroup,
+    String? backgroundResultOutput,
   }) {
     final previous = previousById[projectedEvents.first.id];
     if (previous != null &&
         previous.isToolGroup == asGroup &&
         previous.events.length == projectedEvents.length &&
+        previous.backgroundResultOutput == backgroundResultOutput &&
         _sameEventInstances(previous.events, projectedEvents)) {
       return previous;
     }
     return asGroup
         ? ConversationTimelineItem.toolGroup(projectedEvents)
-        : ConversationTimelineItem.event(projectedEvents.single);
+        : ConversationTimelineItem.event(
+            projectedEvents.single,
+            backgroundResultOutput: backgroundResultOutput,
+          );
   }
 
   void flushTools() {
@@ -109,9 +137,23 @@ List<ConversationTimelineItem> projectConversationTimeline(
   }
 
   for (final event in events) {
+    if (event.isBackgroundResult) {
+      final taskId = event.backgroundTaskId;
+      if (taskId != null && movedQuestionTaskIds.contains(taskId)) {
+        // The answer of a moved question is shown in its own row; never a
+        // second visible copy of the entry.
+        flushTools();
+        continue;
+      }
+      // A machine-origin background result is a standalone row, never
+      // collapsed into a tool group or replaced by running activity.
+      flushTools();
+      items.add(reuseOrCreate([event], asGroup: false));
+      continue;
+    }
     if (event.isFailedTurn) {
-      // A failed-turn card is a durable terminal row, never collapsed into a
-      // tool group or replaced by running activity.
+      // A failed-turn card is a standalone row, never collapsed into a tool
+      // group or replaced by running activity.
       flushTools();
       items.add(reuseOrCreate([event], asGroup: false));
       continue;
@@ -123,7 +165,13 @@ List<ConversationTimelineItem> projectConversationTimeline(
     if (isAskUser) {
       flushTools();
       if (event.status != EventStatus.running) {
-        items.add(reuseOrCreate([event], asGroup: false));
+        final taskId = event.background?.taskId;
+        final matchedResult = taskId == null ? null : backgroundResultsByTaskId[taskId];
+        items.add(reuseOrCreate(
+          [event],
+          asGroup: false,
+          backgroundResultOutput: matchedResult == null ? null : backgroundResultToolOutput(matchedResult),
+        ));
       }
       continue;
     }
@@ -156,6 +204,24 @@ List<ConversationTimelineItem> projectConversationTimeline(
   return List<ConversationTimelineItem>.unmodifiable(items);
 }
 
+/// The tool output carried by a machine-origin background result entry.
+///
+/// The second entry's text is the Agent's own summary (`Background task ...`,
+/// `Tool: ...`, then `Output:` followed by the tool output). A question row
+/// shows the answer from this output, so the moved row and its answer stay one
+/// visible row live and after a reload.
+// shortcut: the `Output:` section is pinned by the Agent's background result
+// copy; if that wording changes, expose the structured output on the entry.
+String? backgroundResultToolOutput(CanonicalEvent event) {
+  if (!event.isBackgroundResult) return null;
+  final text = event.text;
+  const marker = '\nOutput:\n';
+  final index = text.indexOf(marker);
+  if (index < 0) return null;
+  final output = text.substring(index + marker.length).trimRight();
+  return output.isEmpty ? null : output;
+}
+
 ConversationActivity? resolveCurrentActivity(
   List<CanonicalEvent> events, {
   bool activityEligible = false,
@@ -163,7 +229,7 @@ ConversationActivity? resolveCurrentActivity(
   if (!activityEligible || events.isEmpty) return null;
 
   final currentTurnStart = events.lastIndexWhere(
-    (event) => event.kind == EventKind.userMessage,
+    (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1).toList(growable: false);
   if (currentTurnEvents.isEmpty) return null;
@@ -198,7 +264,7 @@ ConversationActivity? resolveCurrentActivity(
 
 String? resolveLatestToolDescription(List<CanonicalEvent> events) {
   final currentTurnStart = events.lastIndexWhere(
-    (event) => event.kind == EventKind.userMessage,
+    (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1);
   for (final event in currentTurnEvents.toList().reversed) {
@@ -224,7 +290,9 @@ String? resolveLatestToolDescription(List<CanonicalEvent> events) {
 
 bool resolveConversationIsRtl(List<CanonicalEvent> events) {
   for (final event in events.reversed) {
-    if (event.kind == EventKind.userMessage && event.text.trim().isNotEmpty) {
+    if (event.kind == EventKind.userMessage &&
+        !event.isBackgroundResult &&
+        event.text.trim().isNotEmpty) {
       return TextUtils.getTextDirection(event.text) == TextDirection.rtl;
     }
   }

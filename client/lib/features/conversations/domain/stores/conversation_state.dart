@@ -1,4 +1,5 @@
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_tool_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 
@@ -327,9 +328,18 @@ class ConversationState {
       event.sessionId != null &&
       _legacyReplayBarrierSessionIds.contains(event.sessionId) &&
       event.turnId == null &&
-      event.runId == null;
+      event.runId == null &&
+      // A background result is a task-scoped terminal entry with no run or
+      // turn id: it settles the moved row it names and reopens nothing of the
+      // superseded turn.
+      !(event.isBackgroundResult && event.backgroundTaskId != null);
 
   void _applyInternal(CanonicalEvent event) {
+    if (event.isBackgroundResult) {
+      // The second entry is the authoritative end of the task: the moved
+      // call's row keeps its place and text but stops being controllable.
+      _settleMovedBackgroundRow(event);
+    }
     if (_isRunningAssistantStream(event)) {
       _removeSupersededRunningStream(event);
     }
@@ -379,6 +389,59 @@ class ConversationState {
 
     final existing = _events[index];
     _events[index] = _merge(existing, event);
+  }
+
+  /// Marks the moved call's first row terminal once its result entry arrives.
+  ///
+  /// Only the additive `background` metadata changes; the row keeps its
+  /// position and text. This is what a reload already shows, because history
+  /// reads the durable task state, so the live timeline and the reloaded one
+  /// agree and the stop control disappears on a finished task.
+  void _settleMovedBackgroundRow(CanonicalEvent result) {
+    final taskId = result.backgroundTaskId;
+    final state = result.backgroundTaskStatus;
+    if (taskId == null || state == null) return;
+    final index = _events.indexWhere(
+      (existing) =>
+          existing.kind == EventKind.toolCall &&
+          existing.background?.taskId == taskId &&
+          existing.background?.isRunning == true,
+    );
+    if (index == -1) return;
+    _replaceBackgroundState(index, state);
+  }
+
+  /// Moves an answered call's row from `awaiting_user` back to `running`.
+  ///
+  /// Mirrors the Agent's `ToolBackgroundRegistry._resumeAfterApproval` so the
+  /// Background tasks tab leaves "Waiting for you" live at the answer instead
+  /// of staying stuck until reload or the terminal `background_result`.
+  bool resumeAwaitingBackgroundRow(String sessionId, String toolCallId) {
+    final index = _events.indexWhere(
+      (existing) =>
+          existing.kind == EventKind.toolCall &&
+          existing.toolCallId == toolCallId &&
+          (existing.sessionId == null || existing.sessionId == sessionId) &&
+          existing.background?.state == BackgroundToolState.awaitingUser,
+    );
+    if (index == -1) return false;
+    return _replaceBackgroundState(index, BackgroundToolState.running);
+  }
+
+  bool _replaceBackgroundState(int index, String state) {
+    final existing = _events[index];
+    final background = existing.metadata?['background'];
+    if (background is! Map) return false;
+    _events[index] = existing.copyWith(
+      metadata: {
+        ...existing.metadata!,
+        'background': {
+          ...background.cast<String, dynamic>(),
+          'state': state,
+        },
+      },
+    );
+    return true;
   }
 
   /// Places a new live row under the visible root row of its own `turn_id`,
@@ -528,7 +591,7 @@ class ConversationState {
           toolCallId: incoming.toolCallId ?? existing.toolCallId,
           eventId: incoming.eventId ?? existing.eventId,
           runtimeMs: derivedRuntimeMs,
-          metadata: incoming.metadata != null ? {...?existing.metadata, ...incoming.metadata!} : existing.metadata,
+          metadata: _mergedToolMetadata(existing, incoming),
         );
 
       case EventKind.finalAnswer:
@@ -696,6 +759,33 @@ class ConversationState {
       return incoming.status;
     }
     return _advanceStatus(existing.status, incoming.status);
+  }
+
+  /// Merges a tool event's metadata without letting a foreign task block
+  /// replace the task this row already shows.
+  ///
+  /// A `background` block names its task, so only that task may update it.
+  /// Ordinary precedence still decides everything else about the event.
+  Map<String, dynamic>? _mergedToolMetadata(
+    CanonicalEvent existing,
+    CanonicalEvent incoming,
+  ) {
+    final incomingMetadata = incoming.metadata;
+    if (incomingMetadata == null) return existing.metadata;
+    final merged = <String, dynamic>{...?existing.metadata, ...incomingMetadata};
+    final existingTaskId = existing.background?.taskId;
+    final incomingTaskId = incoming.background?.taskId;
+    if (existingTaskId != null &&
+        incomingTaskId != null &&
+        existingTaskId != incomingTaskId) {
+      final existingBackground = existing.metadata?['background'];
+      if (existingBackground == null) {
+        merged.remove('background');
+      } else {
+        merged['background'] = existingBackground;
+      }
+    }
+    return merged;
   }
 
   bool _shouldApplyToolEvent(

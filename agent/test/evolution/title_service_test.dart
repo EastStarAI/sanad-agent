@@ -13,6 +13,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.da
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -578,6 +579,82 @@ void main() {
         await getIt.reset();
       }
     });
+
+    test(
+      'recovers the opener from the first real user message, not a machine entry',
+      () async {
+        await getIt.reset();
+        final state = AgentStateDatabase.inMemory();
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        final sessions = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessions);
+        final runtime = _FakeRuntime(
+          Config(
+            environment: const {},
+            modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+          ),
+          ProviderInstanceRepository.fromDatabase(state.db),
+        );
+        getIt.registerSingleton<AgentRuntimeService>(runtime);
+        try {
+          final now = DateTime.utc(2026, 12, 14);
+          sessions.db.saveSession(
+            SessionState(
+              sessionId: 'machine-first',
+              model: 'new-model',
+              providerId: 'new-provider',
+              title: 'Placeholder',
+              titleStatus: SessionTitleStatus.pending,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          sessions.db.replaceMessages('machine-first', [
+            Message(
+              role: MessageRole.user,
+              content: 'Background task t finished.',
+              metadata: const {
+                'message_id': 'background:t',
+                MessageHistoryIdentity.originKindKey:
+                    MessageHistoryIdentity.backgroundResultOriginKind,
+              },
+            ),
+            Message(
+              role: MessageRole.user,
+              content: 'Fix the daemon restart',
+              metadata: const {'request_id': 'r1'},
+            ),
+          ]);
+          runtime.liveSignature = const RouteSignature(
+            providerInstanceId: 'new-provider',
+            templateId: 'opencode-go',
+            protocol: 'openai',
+            normalizedBaseUrl: 'https://new.example/v1',
+            modelId: 'new-model',
+            configRevision: 1,
+            credentialRevision: 1,
+          );
+          runtime.providerAdapters['new-provider'] = FakeLLMAdapter()
+            ..responseToReturn = _reply('{"title": "Fix Daemon Restart"}');
+
+          final updated = await TitleService().recoverPendingTitles();
+
+          expect(updated, 1);
+          expect(
+            sessions.getSession('machine-first')!.title,
+            'Fix Daemon Restart',
+          );
+          expect(
+            runtime.providerAdapters['new-provider']!.lastHistory!.last.content,
+            'Fix the daemon restart',
+          );
+        } finally {
+          SessionManager.resetForTesting();
+          state.dispose();
+          await getIt.reset();
+        }
+      },
+    );
 
     test('waits behind the turn for the shared rate-limit permit', () async {
       await getIt.reset();

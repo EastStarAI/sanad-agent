@@ -419,6 +419,10 @@ void main() {
     final payload = history(session.sessionId);
     expect(payload['pending_permission_request_ids'], ['req-b', 'req-c']);
     expect((payload['pending_permission_request'] as Map)['request_id'], 'req-b');
+    final requests = (payload['pending_permission_requests'] as List)
+        .cast<Map<String, dynamic>>();
+    expect(requests.map((request) => request['request_id']), ['req-b', 'req-c']);
+    expect(requests.last['tool_name'], 'shell_execute');
   });
 }
 

@@ -17,18 +17,24 @@ Future<void> pumpHost(
   required RightPanelTabRegistry registry,
   double width = 380,
   Locale locale = const Locale('en'),
+  bool? backgroundCapable,
 }) {
-  return tester.pumpWidget(
-    MaterialApp(
-      locale: locale,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(
-        body: Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: RightPanelHost(width: width, controller: controller, registry: registry),
-        ),
+  final app = MaterialApp(
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Scaffold(
+      body: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: RightPanelHost(width: width, controller: controller, registry: registry),
       ),
+    ),
+  );
+  return tester.pumpWidget(
+    withRightPanelMenuScopes(
+      app,
+      deviceId: 'device-1',
+      backgroundCapable: backgroundCapable ?? false,
     ),
   );
 }
@@ -191,5 +197,46 @@ void main() {
     expect(tabInk.splashFactory, NoSplash.splashFactory);
     final closeButton = tester.widget<IconButton>(find.byKey(const Key('right_panel_tab_close_a')));
     expect(closeButton.style?.overlayColor?.resolve(<WidgetState>{}), Colors.transparent);
+  });
+
+  testWidgets('dock plus menu hides Background tasks without the Agent capability', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    await pumpHost(
+      tester,
+      controller: controller,
+      registry: buildTestRightPanelRegistry(),
+      backgroundCapable: false,
+    );
+
+    await tester.tap(find.byKey(const Key('right_panel_add_tab_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_add_backgroundTasks')), findsNothing);
+    expect(find.byKey(const Key('right_panel_add_conversationDetails')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_add_files')), findsOneWidget);
+  });
+
+  testWidgets('dock plus menu offers Background tasks third with the Agent capability', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    await pumpHost(
+      tester,
+      controller: controller,
+      registry: buildTestRightPanelRegistry(),
+      backgroundCapable: true,
+    );
+
+    await tester.tap(find.byKey(const Key('right_panel_add_tab_btn')));
+    await tester.pumpAndSettle();
+    final details = find.byKey(const Key('right_panel_add_conversationDetails'));
+    final files = find.byKey(const Key('right_panel_add_files'));
+    final background = find.byKey(const Key('right_panel_add_backgroundTasks'));
+    expect(details, findsOneWidget);
+    expect(files, findsOneWidget);
+    expect(background, findsOneWidget);
+    expect(tester.getTopLeft(details).dy, lessThan(tester.getTopLeft(files).dy));
+    expect(tester.getTopLeft(files).dy, lessThan(tester.getTopLeft(background).dy));
   });
 }
