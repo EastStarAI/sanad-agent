@@ -110,6 +110,7 @@ Map<String, dynamic> _ask({
   String requestId = 'r1',
   String? name = 'notification.dispatch',
   String kind = 'permission_request',
+  Map<String, dynamic>? target,
 }) {
   return <String, dynamic>{
     'type': 'device_event',
@@ -124,6 +125,7 @@ Map<String, dynamic> _ask({
       'title': 'Approve the command?',
       'body': 'shell wants to run ls',
       'deep_link': <String, dynamic>{'session_id': sessionId, 'request_id': requestId},
+      if (target != null) 'target': target,
     },
   };
 }
@@ -189,7 +191,7 @@ void main() {
   late NotificationPermissionStatus permission;
   late DateTime now;
 
-  Future<void> mount(WidgetTester tester) async {
+  Future<void> mount(WidgetTester tester, {String? clientInstanceId}) async {
     now = DateTime.utc(2026, 1, 1, 12);
     presence = NotificationPresence.none;
     preferences = const NotificationPreferences();
@@ -202,6 +204,7 @@ void main() {
       _Harness(
         build: () => NotificationService(
           adapter: adapter,
+          clientInstanceId: clientInstanceId,
           eventStreams: <Stream<Map<String, dynamic>>>[events.stream],
           copyResolver: (NotificationKind kind) => _copy,
           readPreferences: () => preferences,
@@ -682,6 +685,112 @@ void main() {
 
       expect(decision, isNull);
       expect(adapter.shown, isEmpty);
+    });
+  });
+
+  group('origin-first addressing', () {
+    const mine = '11111111-1111-4111-8111-111111111111';
+    const other = '22222222-2222-4222-8222-222222222222';
+    Map<String, dynamic> toInstance(String id) =>
+        <String, dynamic>{'scope': 'client_instance', 'client_instance_id': id};
+    const toAccount = <String, dynamic>{'scope': 'account'};
+
+    testWidgets('an instruction addressed to another instance is not shown', (tester) async {
+      await mount(tester, clientInstanceId: mine);
+
+      final decision = await service.handleEvent(_ask(target: toInstance(other)));
+
+      expect(decision!.outcome, NotificationDisplayOutcome.suppressedOtherTarget);
+      expect(adapter.shown, isEmpty);
+    });
+
+    testWidgets('the escalation of the ask still reaches a device that ignored the origin step', (tester) async {
+      await mount(tester, clientInstanceId: mine);
+
+      final origin = await service.handleEvent(_ask(eventId: 'ask-1', target: toInstance(other)));
+      final escalation = await service.handleEvent(_ask(eventId: 'ask-1', target: toAccount));
+
+      expect(origin!.outcome, NotificationDisplayOutcome.suppressedOtherTarget);
+      expect(
+        escalation!.outcome,
+        NotificationDisplayOutcome.display,
+        reason: 'an ignored step must not consume the ask identity the escalation carries',
+      );
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('an instruction addressed to this instance is shown at once', (tester) async {
+      await mount(tester, clientInstanceId: mine);
+
+      final decision = await service.handleEvent(_ask(target: toInstance(mine.toUpperCase())));
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('an answer before the escalation leaves this device showing nothing', (tester) async {
+      await mount(tester, clientInstanceId: mine);
+      await service.handleEvent(_permissionRequest());
+      await service.handleEvent(_ask(eventId: 'ask-1', target: toInstance(other)));
+
+      await service.handleEvent(<String, dynamic>{
+        'type': 'device_event',
+        'event': 'tool_permission_resolved',
+        'event_id': 'evt-resolved',
+        'session_id': 's1',
+        'request_id': 'r1',
+        'payload': <String, dynamic>{'request_id': 'r1', 'session_id': 's1'},
+      });
+
+      expect(adapter.shown, isEmpty);
+      expect(adapter.cancelled, isEmpty);
+    });
+
+    testWidgets('an account step from an unattached origin reaches every device', (tester) async {
+      await mount(tester, clientInstanceId: mine);
+
+      final decision = await service.handleEvent(_ask(target: toAccount));
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('an older Agent that names no target still reaches this device', (tester) async {
+      await mount(tester, clientInstanceId: mine);
+
+      final decision = await service.handleEvent(_ask());
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('an unknown target scope is kept rather than dropped', (tester) async {
+      await mount(tester, clientInstanceId: mine);
+
+      final decision = await service.handleEvent(
+        _ask(target: <String, dynamic>{'scope': 'future_scope'}),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+    });
+
+    testWidgets('a client_instance target with no id is kept', (tester) async {
+      await mount(tester, clientInstanceId: mine);
+
+      final decision = await service.handleEvent(
+        _ask(target: <String, dynamic>{'scope': 'client_instance'}),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+    });
+
+    testWidgets('a device that does not know its own instance id keeps every instruction', (tester) async {
+      await mount(tester);
+
+      final decision = await service.handleEvent(_ask(target: toInstance(other)));
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
     });
   });
 

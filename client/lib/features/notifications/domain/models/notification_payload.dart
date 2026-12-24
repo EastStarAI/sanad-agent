@@ -6,6 +6,25 @@ import 'notification_deep_link.dart';
 import 'notification_kind.dart';
 import 'notification_urgency.dart';
 
+/// Who the Agent addressed a dispatch step to.
+///
+/// Read from the instruction's own `target` and never derived from local
+/// state: the Agent owns the decision, and a Client only asks whether the step
+/// names it.
+enum NotificationTargetScope {
+  clientInstance,
+  account;
+
+  /// The scope this build understands, or `null` for an unknown token.
+  static NotificationTargetScope? fromWire(String? value) {
+    return switch (value?.trim().toLowerCase()) {
+      'client_instance' => clientInstance,
+      'account' => account,
+      _ => null,
+    };
+  }
+}
+
 /// One Agent-owned notification, parsed from a canonical `device_event`.
 ///
 /// The Agent renders the copy; the Client never invents a title from
@@ -33,6 +52,8 @@ class NotificationPayload extends Equatable {
     this.expiresAt,
     this.androidChannelId,
     this.iosCategory,
+    this.targetScope,
+    this.targetClientInstanceId,
   });
 
   /// Canonical `event_id` minted once by the Agent and preserved across the
@@ -75,6 +96,32 @@ class NotificationPayload extends Equatable {
 
   /// The iOS category the Agent named, with the same hint semantics.
   final String? iosCategory;
+
+  /// The Agent's target instruction, when it sent one this build understands.
+  ///
+  /// A `null` scope means the step names no device, which is what an older
+  /// Agent sends, so it reaches everyone.
+  final NotificationTargetScope? targetScope;
+
+  /// The Client instance a `client_instance` step names, lower-cased.
+  final String? targetClientInstanceId;
+
+  /// Whether this instruction is addressed to the Client instance
+  /// [clientInstanceId].
+  ///
+  /// Only a `client_instance` step can exclude a device, and everything
+  /// unreadable is kept: an older Agent sends no target, a newer one may send a
+  /// scope this build does not know, and a device without an instance id
+  /// cannot prove the step belongs to another. A notification is never lost to
+  /// a field this build cannot read; the trade is a possible extra banner, not
+  /// a silent ask.
+  bool isAddressedTo(String? clientInstanceId) {
+    if (targetScope != NotificationTargetScope.clientInstance) return true;
+    final target = targetClientInstanceId;
+    final mine = clientInstanceId?.trim().toLowerCase();
+    if (target == null || mine == null || mine.isEmpty) return true;
+    return target == mine;
+  }
 
   /// The event names this Client treats as a notification dispatch.
   static const Set<String> eventNames = <String>{
@@ -136,6 +183,7 @@ class NotificationPayload extends Equatable {
     )
         ? agentCollapseKey!
         : NotificationCollapseKey.forAsk(sessionId: sessionId, kind: kind);
+    final target = _target(block);
 
     return NotificationPayload(
       // The notification block carries the ask's canonical identity across
@@ -155,6 +203,23 @@ class NotificationPayload extends Equatable {
       expiresAt: _parseTimestamp(block['expires_at']),
       androidChannelId: _readString(_platformHints(block)['android_channel_id']),
       iosCategory: _readString(_platformHints(block)['ios_category']),
+      targetScope: target.scope,
+      targetClientInstanceId: target.clientInstanceId,
+    );
+  }
+
+  /// Reads the Agent's target instruction.
+  ///
+  /// An absent or malformed one is kept as "no target", so the instruction
+  /// still reaches this device instead of being dropped by a parse failure.
+  static ({NotificationTargetScope? scope, String? clientInstanceId}) _target(
+    Map<String, dynamic> block,
+  ) {
+    final raw = block['target'];
+    if (raw is! Map) return (scope: null, clientInstanceId: null);
+    return (
+      scope: NotificationTargetScope.fromWire(_readString(raw['scope'])),
+      clientInstanceId: _readString(raw['client_instance_id'])?.toLowerCase(),
     );
   }
 
@@ -323,5 +388,7 @@ class NotificationPayload extends Equatable {
         expiresAt,
         androidChannelId,
         iosCategory,
+        targetScope,
+        targetClientInstanceId,
       ];
 }

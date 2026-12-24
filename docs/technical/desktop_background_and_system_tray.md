@@ -399,7 +399,14 @@ The Windows installer is NSIS, so the process has no MSIX package identity:
 
 ### 7.4 Display decision
 
-One policy answers "does this reach the operating system?", in this order:
+One policy answers "does this reach the operating system?", in this order.
+
+Before that list runs, addressing is checked, and before deduplication: a
+`client_instance` instruction that does not name this Client instance is
+dropped, because an ignored origin step must not claim the ask identity the
+90-second account-wide escalation of the same ask carries. An absent target, an
+unknown scope, an id-less `client_instance`, and a Client without an instance id
+all keep the instruction, so an older Agent never loses a notification.
 
 1. **Platform support** — a target with no notification surface drops it.
 2. **Expiry** — a notification whose `expires_at` has passed is dropped, so a

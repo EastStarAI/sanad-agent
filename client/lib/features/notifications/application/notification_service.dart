@@ -55,6 +55,7 @@ class NotificationService {
     required NotificationPermissionStatus Function() readPermission,
     required NotificationPresence Function() readPresence,
     required NotificationActionRouter actionRouter,
+    String? clientInstanceId,
     Map<NotificationActionIntent, String> Function()? readApprovalActionLabels,
     Map<NotificationKind, String> Function()? readKindLabels,
     NotificationAskRegistry? askRegistry,
@@ -74,6 +75,7 @@ class NotificationService {
     void Function(Set<String> ids)? onSeenAskEventIdsChanged,
     DateTime Function()? clock,
   }) : _adapter = adapter,
+       _clientInstanceId = clientInstanceId,
        _eventStreams = eventStreams,
        _copyResolver = copyResolver,
        _readPreferences = readPreferences,
@@ -101,6 +103,10 @@ class NotificationService {
   static Map<NotificationKind, String> _noKindLabels() => const <NotificationKind, String>{};
 
   final NotificationPlatformAdapter _adapter;
+
+  /// This Client's authenticated instance identity, or `null` when the build
+  /// has none. It is what an origin-first instruction is matched against.
+  final String? _clientInstanceId;
   final List<Stream<Map<String, dynamic>>> _eventStreams;
   final NotificationCopyResolver _copyResolver;
   final NotificationPreferences Function() _readPreferences;
@@ -319,6 +325,18 @@ class NotificationService {
 
     final payload = NotificationPayload.fromEvent(event);
     if (payload == null) return null;
+
+    // Another device's step is dropped before dedupe: the ask identity is shared
+    // by every step, so claiming it here would make the 90-second escalation of
+    // the same ask look like a duplicate and silence the devices it exists for.
+    if (!payload.isAddressedTo(_clientInstanceId)) {
+      _logger.fine('notification not raised: addressed to another device');
+      return NotificationDisplayDecision(
+        NotificationDisplayOutcome.suppressedOtherTarget,
+        kind: payload.kind,
+        sessionId: payload.sessionId,
+      );
+    }
 
     // Dedupe before claiming any display slot so a duplicate never clears the
     // original's claim or suppresses the only copy.

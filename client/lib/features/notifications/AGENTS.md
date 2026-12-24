@@ -36,7 +36,11 @@ This contract applies to `client/lib/features/notifications/`.
   canonical `event_id` through a private `EventDeduplicator` called without a
   payload fingerprint: the transport-shared instance keys on `event_id` plus a
   payload hash and therefore cannot prove that two route copies are one
-  notification.
+  notification. Before dedupe it drops a dispatch the Agent addressed to another
+  Client instance (`NotificationPayload.isAddressedTo`), because the ask
+  identity is shared by every step and claiming it there would silence the
+  later account-wide escalation; an unreadable, absent, or unknown target is
+  kept so an older Agent never loses a notification.
 - `NotificationCollapseKey` owns replacement identity: `session_id + kind`
   derives one OS notification id, and an Agent-supplied key is accepted only when
   it matches that derivation.
@@ -112,7 +116,8 @@ This contract applies to `client/lib/features/notifications/`.
   - Conversation open in front of the user on this device: none.
   - Another conversation open: one.
   - Open on one device, another device does not show it: a notification on the
-    other.
+    other only after 90 seconds without an answer; an answer before that shows
+    nothing there.
   - Conversation opened, not answered: the notification stays.
   - Answered on any device, or the ask ended: removed from every device
     (including copies painted while the app was closed, scoped by `kind`,
