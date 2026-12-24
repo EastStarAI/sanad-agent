@@ -2632,7 +2632,7 @@ void main() {
 
     // Re-applying the resolved destination (the canonical route echo) must not
     // create a second destination or a second history entry.
-    final repeated = await cubit.startNewChat(agent, workspaceId: resolved.workspaceId);
+    final repeated = await cubit.startNewChat(agent, workspaceId: resolved!.workspaceId);
     expect(repeated, expected);
     expect(historyCtrl.snapshot.current, expected);
     expect(historyCtrl.snapshot.backStack.length, 1);
@@ -3243,6 +3243,9 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
 
   @override
   Map<String, SessionAttentionState> get currentAttentionStates => _currentAttentionStates;
+
+  @override
+  void invalidatePendingSnapshots() {}
 
   @override
   Map<String, SessionRouteSnapshot> get currentRouteSnapshots => const {};

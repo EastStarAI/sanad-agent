@@ -24,6 +24,7 @@ class NotificationPayload extends Equatable {
     required this.deepLink,
     required this.collapseKey,
     required this.notificationId,
+    this.relayCollapseKey,
     this.title = '',
     this.body = '',
     this.actions = const <NotificationAction>[],
@@ -47,6 +48,10 @@ class NotificationPayload extends Equatable {
 
   /// The stable OS notification id for [collapseKey].
   final int notificationId;
+
+  /// The Agent's `collapse_key` as the relay received it (or `session:kind`),
+  /// or `null` when it contains control characters a provider header rejects.
+  final String? relayCollapseKey;
 
   /// Agent-rendered, redacted copy. Empty means "use the Client fallback".
   final String title;
@@ -141,6 +146,7 @@ class NotificationPayload extends Equatable {
       deepLink: NotificationDeepLink(sessionId: sessionId, requestId: requestId),
       collapseKey: collapseKey,
       notificationId: NotificationCollapseKey.notificationId(collapseKey),
+      relayCollapseKey: _relayCollapseKey(agentCollapseKey, sessionId: sessionId, kind: kind),
       title: _readString(block['title']) ?? '',
       body: _readString(block['body']) ?? '',
       actions: _parseActions(block['actions'], kind: kind),
@@ -150,6 +156,18 @@ class NotificationPayload extends Equatable {
       androidChannelId: _readString(_platformHints(block)['android_channel_id']),
       iosCategory: _readString(_platformHints(block)['ios_category']),
     );
+  }
+
+  /// The identifier the relay's copy of this notification receives.
+  static String? _relayCollapseKey(
+    String? agentCollapseKey, {
+    required String sessionId,
+    required NotificationKind kind,
+  }) {
+    final raw = agentCollapseKey?.trim() ?? '';
+    if (raw.isEmpty) return '$sessionId:${kind.wire}';
+    if (raw.codeUnits.any((unit) => unit < 0x20 || unit == 0x7F)) return null;
+    return raw;
   }
 
   /// Platform hints are optional and advisory; an absent or malformed block
@@ -296,6 +314,7 @@ class NotificationPayload extends Equatable {
         deepLink,
         collapseKey,
         notificationId,
+        relayCollapseKey,
         title,
         body,
         actions,

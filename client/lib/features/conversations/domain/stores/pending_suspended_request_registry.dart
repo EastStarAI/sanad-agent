@@ -10,10 +10,27 @@ class PendingSuspendedRequestRegistry {
   final Map<String, Map<String, int>> _arrivalSeqBySession = {};
   final Map<String, Map<String, int>> _clearSeqBySession = {};
   final Map<String, int> _clearAllSeqBySession = {};
+  final Set<String> _snapshotSessions = {};
   int _seq = 0;
+  int _invalidationSeq = 0;
 
   Iterable<String> get sessionIds => _bySession.keys;
   int get mutationSeq => _seq;
+
+  /// Whether a complete pending-ask snapshot has been reconciled for
+  /// [sessionId]. An empty list is authoritative only after such a snapshot;
+  /// a session merely present in the session list is not.
+  bool hasAuthoritativeSnapshot(String sessionId) => _snapshotSessions.contains(sessionId);
+
+  /// Forgets every complete pending snapshot, so the next reconciled snapshot
+  /// is the only proof of what is open now.
+  ///
+  /// Called on resume and disconnect: a reply to a snapshot request issued
+  /// before this boundary is not authoritative and must not restore proof.
+  void invalidateSnapshots() {
+    _snapshotSessions.clear();
+    _invalidationSeq = ++_seq;
+  }
 
   /// Request ids recorded live in [sessionId] after [seq] that are still open.
   Set<String> idsArrivedSince(String sessionId, int seq) {
@@ -81,9 +98,13 @@ class PendingSuspendedRequestRegistry {
     required bool hasSingletonField,
     int? sinceSeq,
   }) {
+    // A reply to a read issued before the last invalidation describes state
+    // from before that boundary and must not move pending asks or restore proof.
+    if (sinceSeq != null && sinceSeq < _invalidationSeq) return false;
     var changed = false;
     final preserved = sinceSeq == null ? const <String>{} : idsArrivedSince(sessionId, sinceSeq);
     if (completeIds != null) {
+      _snapshotSessions.add(sessionId);
       if (retainIds(sessionId, <String>{...completeIds, ...preserved})) changed = true;
     }
     if (!hasSingletonField) return changed;

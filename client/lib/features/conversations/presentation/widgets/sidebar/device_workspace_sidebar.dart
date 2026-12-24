@@ -294,7 +294,7 @@ class _SidebarBody extends StatelessWidget {
       // location from the draft afterwards can disagree with the typed
       // destination and split one New Conversation surface into two identities.
       final destination = await sessionCubit.startNewChat(device, workspaceId: workspaceId);
-      if (!context.mounted) return;
+      if (!context.mounted || destination == null) return;
       context.go(destination.routePath);
       if (isDrawerMode && onClose != null) onClose!();
     }

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:logging/logging.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_notification_catalog.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_kind.dart';
@@ -47,7 +48,7 @@ import 'package:url_launcher/url_launcher.dart';
 ///   includes a notification that arrives while the app is terminated, so the
 ///   categories are registered here with the same action set the payload
 ///   contract defines.
-class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
+class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, NativeAskCopyPresenter {
   FlutterLocalNotificationsAdapter({
     FlutterLocalNotificationsPlugin? plugin,
     TargetPlatform? platform,
@@ -80,6 +81,10 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
 
   /// The runner's channel; accessibility already answers on it.
   static const MethodChannel _permissionsChannel = MethodChannel('com.eaststarai.sanad/permissions');
+
+  /// The mobile push bridge channel owning the shared ask identity on iOS and
+  /// Android.
+  static const MethodChannel _pushMethodsChannel = MethodChannel('com.eaststarai.sanad/mobilePush');
 
   NotificationPlatformResponseCallback? _onResponse;
   String? _lastFailure;
@@ -446,6 +451,100 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   }
 
   @override
+  Future<NotificationAskCopyOutcome?> presentAskCopy(
+    NotificationPresentationRequest request,
+  ) async {
+    if (_isAndroid) return _presentAndroidAskCopy(request);
+    final identifier = request.iosIdentifier;
+    final envelope = request.nativeEnvelope;
+    if (!_isIOS || identifier == null || envelope == null) return null;
+    try {
+      final answer = await _pushMethodsChannel.invokeMethod<String>(
+        'postAskCopy',
+        <String, Object?>{
+          'identifier': identifier,
+          'title': request.title,
+          'body': request.body,
+          'category': request.iosCategoryId,
+          'thread': request.threadId,
+          'sound': request.urgency.isInterruptive,
+          'envelope': envelope,
+        },
+      );
+      return switch (answer) {
+        'posted' => NotificationAskCopyOutcome.posted,
+        'cancelled' => NotificationAskCopyOutcome.cancelled,
+        'superseded' => NotificationAskCopyOutcome.superseded,
+        _ => NotificationAskCopyOutcome.failed,
+      };
+    } catch (error) {
+      _lastFailure = error.toString();
+      _logger.fine('native ask copy failed: $error');
+      return NotificationAskCopyOutcome.failed;
+    }
+  }
+
+  /// Posts the Client's copy of an ask under the identity the relay's copy has.
+  ///
+  /// `flutter_local_notifications` keys tap and action intents by numeric tray
+  /// id, so it cannot post a second copy under the relay's id `0` without
+  /// retargeting every ask's intents. The bridge builds the copy instead and
+  /// returns `posted` or `failed`; a build without the method (or a refused
+  /// post) falls back to the plugin presentation.
+  Future<NotificationAskCopyOutcome?> _presentAndroidAskCopy(
+    NotificationPresentationRequest request,
+  ) async {
+    final tag = request.tag;
+    final envelope = request.nativeEnvelope;
+    if (tag == null || envelope == null) return null;
+    try {
+      final answer = await _pushMethodsChannel.invokeMethod<String>(
+        'postAskCopy',
+        <String, Object?>{
+          'tag': tag,
+          'title': request.title,
+          'body': request.body,
+          'channel_id': request.androidChannelId,
+          'group': request.threadId,
+          'sound': request.urgency.isInterruptive,
+          'actions': <Map<String, String>>[
+            for (final action in request.actions)
+              <String, String>{'id': action.id, 'label': action.label},
+          ],
+          'envelope': envelope,
+        },
+      );
+      return answer == 'posted'
+          ? NotificationAskCopyOutcome.posted
+          : NotificationAskCopyOutcome.failed;
+    } on MissingPluginException {
+      return null;
+    } catch (error) {
+      _lastFailure = error.toString();
+      _logger.fine('native Android ask copy failed: $error');
+      return NotificationAskCopyOutcome.failed;
+    }
+  }
+
+  @override
+  Future<void> removeAskCopies(NotificationAskCopyIdentity identity) async {
+    if (!_isIOS) return;
+    try {
+      await _pushMethodsChannel.invokeMethod<void>('removeAskCopies', <String, Object?>{
+        'session_id': identity.sessionId,
+        'kind': identity.kind,
+        'event_id': identity.eventId,
+        'request_id': identity.requestId,
+        'device_id': identity.deviceId,
+        'allow_whole_session': identity.allowWholeSession,
+      });
+    } catch (error) {
+      _lastFailure = error.toString();
+      _logger.fine('could not remove native ask copies: $error');
+    }
+  }
+
+  @override
   Future<void> show(NotificationPresentationRequest request) async {
     if (!isSupported || !_initialized) {
       throw StateError('notification platform is not initialized');
@@ -554,6 +653,15 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   Future<bool> cancel(int notificationId, {String? tag}) async {
     if (!isSupported || !_initialized) return false;
     try {
+      if (_isAndroid && tag != null) {
+        // Both copies of an ask share tray id 0; a plugin fallback copy keeps
+        // its numeric id. Retiring both by the same tag covers either one.
+        await _plugin.cancel(id: DeliveredPushAsk.trayId, tag: tag);
+        if (notificationId != DeliveredPushAsk.trayId) {
+          await _plugin.cancel(id: notificationId, tag: tag);
+        }
+        return true;
+      }
       await _plugin.cancel(id: notificationId, tag: tag);
       return true;
     } catch (error) {

@@ -21,6 +21,68 @@ void registerInspectUiExtension() {
     final filterQuery = parameters['filter']?.trim().toLowerCase();
     final withinTarget = parameters['within']?.trim();
     final typeCensus = parameters['typeCensus'] == 'true';
+    final textsMode = parameters['texts'] == 'true';
+
+    // A texts request returns every rendered text leaf inside one keyed row or
+    // subtree, each capped at an explicit length. It reuses the inspect
+    // extension so the driver has one scope resolver and one extension path.
+    if (textsMode) {
+      try {
+        if (withinTarget == null || withinTarget.isEmpty) {
+          return developer.ServiceExtensionResponse.error(
+            developer.ServiceExtensionResponse.extensionError,
+            json.encode({'error': 'texts requires within (a keyed row or subtree)'}),
+          );
+        }
+        final rawMax = parameters['max_length']?.trim();
+        final maxLength = rawMax == null || rawMax.isEmpty
+            ? defaultSubtreeTextMaxLength
+            : int.tryParse(rawMax);
+        if (maxLength == null || maxLength < 1 || maxLength > maxSubtreeTextMaxLength) {
+          return developer.ServiceExtensionResponse.error(
+            developer.ServiceExtensionResponse.extensionError,
+            json.encode({'error': 'max_length must be between 1 and $maxSubtreeTextMaxLength'}),
+          );
+        }
+        final root = WidgetsBinding.instance.rootElement;
+        if (root == null) {
+          return developer.ServiceExtensionResponse.error(
+            developer.ServiceExtensionResponse.extensionError,
+            json.encode({'error': 'Root element not found'}),
+          );
+        }
+        final startElement = findScopeRoot(root, withinTarget);
+        if (startElement == null) {
+          return developer.ServiceExtensionResponse.error(
+            developer.ServiceExtensionResponse.extensionError,
+            json.encode({'error': 'UI scope not found: $withinTarget'}),
+          );
+        }
+        final texts = collectInspectableSubtreeTexts(startElement, maxLength: maxLength);
+        return developer.ServiceExtensionResponse.result(
+          json.encode({
+            'status': 'ok',
+            'count': texts.length,
+            'max_text_length': maxLength,
+            'truncated': texts.any((entry) => entry.truncated),
+            'texts': texts
+                .map(
+                  (entry) => {
+                    'text': entry.text,
+                    'length': entry.length,
+                    'truncated': entry.truncated,
+                  },
+                )
+                .toList(),
+          }),
+        );
+      } catch (e) {
+        return developer.ServiceExtensionResponse.error(
+          developer.ServiceExtensionResponse.extensionError,
+          json.encode({'error': e.toString()}),
+        );
+      }
+    }
 
     // A type census enumerates rendered widget runtime types instead of the
     // inspected element subset, so a caller can prove that a type is genuinely

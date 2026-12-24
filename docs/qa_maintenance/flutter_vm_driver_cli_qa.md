@@ -82,9 +82,14 @@ description: "Static, managed-runtime, live interaction, and platform compatibil
 | Hover wall clock | The launcher cap adds the `--ms` dwell (default 2000 ms) for a single hover and a batch step's `hover_ms`, because the dwell is the observation window |
 | Batch hover | A batch `hover` step accepts `hover_ms` and forwards it as the dwell of the same two-phase call |
 | Batch `press_key` | A batch `press_key` step with `modifiers` forwards the key and each held modifier to `ext.sanad_client.press_key`; the seam dispatches meta+enter to a shortcut that plain enter does not trigger, and an unknown key or modifier is rejected before any event is dispatched |
+| Batch `find` | A `find` step reuses the inspect projection and returns `count` plus matching element data; an empty match fails with `target_absent` so an `optional` step skips it |
+| Batch `drag` | A `drag` step forwards selector/coordinate fields, non-zero `dx`/`dy`, and bounded `duration_ms` to `ext.sanad_client.drag` in the same connection; the Client's named synthetic touch drag updates a pan gesture target without OS input |
+| Batch `texts` cap | A `texts` step returns every non-empty inspectable text leaf in the keyed row/subtree in order, each capped by `max_length` (default 200, max 10000) with original `length`, per-text `truncated`, and aggregate `truncated`; credential/obscured fields stay absent |
+| Machine stdout purity | `--json` progress lines and `Prepared driver CLI artifact` go to stderr; validation failures emit one `{status: "error", error: ...}` JSON document on stdout |
 | Tooltip projection | A keyed control whose `Tooltip` is a child (for example `IconButton(tooltip: …)`) exposes that message in `snapshot` and `find`, and a descendant tooltip probe stops at its bound |
 | Tooltip bound | A tooltip longer than 200 characters is cut and reported with `tooltip_truncated: true` instead of inflating the snapshot |
 | Snapshot text bound | Human `snapshot`/`find` output prints at most 200 characters of one text field with `… (+N chars; --full-text for the full value)`; `--only-keys` uses the same projection, `--full-text` prints the whole value, and `--json` always keeps it whole |
+| Scroll delta signs and directions | `--dy 300` moves a vertical scroller from offset 0 toward 300 (positive = larger offset) while `--dy -300` moves back; `--direction right`/`--dx 300` moves a horizontal list forward, `left`/negative moves back, and an option-free scroll stays one 300 px down step |
 | Connector form driver keys | The add/edit connector form exposes `mcp_form_auth_type_dropdown`, one `mcp_form_auth_type_<name>` per auth type, `mcp_form_back_btn`, `mcp_form_cancel_btn`, `mcp_form_bearer_token_input`, `mcp_form_oauth_client_id_input`, and `mcp_form_oauth_client_secret_input`; a widget test reads them through the inspection projection |
 | Credential field text | A bearer or OAuth client-secret field projects no text in `snapshot`/`find` even when revealed (`obscureText` off); its key and hint stay readable. A widget test covers both keys with a dummy value, including the inner `TextField` row |
 | Connector tool viewport | The bounded tool viewport (`connectors_tools_list_<id>`) keeps its lazy list, so an offscreen toggle is reached by scrolling to `connectors_tool_toggle_<id><tool>`; a widget test scrolls to the last of 81 tools |
@@ -157,7 +162,7 @@ description: "Static, managed-runtime, live interaction, and platform compatibil
 | Unsupported type wait | `ui wait-for --type CircularProgressIndicator --timeout 5` fails within seconds with `<type> is still rendered (proven by the rendered type census) … is not inspected` and `verification: type_census` |
 | Persisting type absence | `ui wait-for --type CircularProgressIndicator --absent --timeout 10` runs the full deadline and then fails with `<type> is still rendered (proven by the rendered type census) after Nms; absence not observed`, `data.evidence: type_census`, and `data.still_rendered: true`; adding `--no-wait` returns the same failure in one probe |
 | Screenshot | Produces a non-empty PNG outside tracked source artifacts |
-| Batch JSON mode | Emits exactly one parseable JSON result and a nonzero status when any step fails |
+| Batch JSON mode | Emits exactly one parseable JSON result and a nonzero status when any step fails; stdout stays JSON-only even for pre-flight validation errors |
 | Same-connection response evidence | A send/wait/`message_bodies` batch captures the target conversation before closing its shared Driver connection, avoiding a follow-up navigation race |
 
 ## Platform Matrix

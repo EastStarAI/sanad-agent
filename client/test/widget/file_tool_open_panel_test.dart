@@ -14,8 +14,10 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -44,12 +46,12 @@ void main() {
     expect(panel.activeTab, RightPanelTab.file('lib/a.dart'));
 
     await _tapOpen(tester);
-    expect(panel.tabs.where((tab) => tab.kind == RightPanelTabKind.file), hasLength(1), reason: 'second tap does not duplicate');
+    expect(panel.tabs.where((tab) => tab.filePath != null), hasLength(1), reason: 'second tap does not duplicate');
 
     panel.open(RightPanelTab.file('lib/b.dart'));
     await _tapOpen(tester);
     expect(panel.activeTab, RightPanelTab.file('lib/a.dart'), reason: 'an existing tab activates');
-    expect(panel.tabs.where((tab) => tab.kind == RightPanelTabKind.file), hasLength(2));
+    expect(panel.tabs.where((tab) => tab.filePath != null), hasLength(2));
   });
 
   testWidgets('the tree and a tool row name the same file as one tab', (tester) async {
@@ -60,7 +62,7 @@ void main() {
       cache: ConversationCacheStore(),
       transport: transport,
     );
-    final tree = FilesTreeController(repository: repository);
+    final tree = FilesTreeController(source: WorkspaceFileContentSource(repository));
     addTearDown(tree.dispose);
     transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async =>
         const WorkspaceTreeSnapshot(
@@ -99,10 +101,13 @@ void main() {
                   SizedBox(
                     height: 300,
                     child: FilesTab(
-                      controller: tree,
+                      treeController: tree,
+                      fileStore: FileViewerStore(source: WorkspaceFileContentSource(repository)),
+                      panel: panel,
                       device: DeviceConfig(id: 'd1', name: 'MacBook', isOnline: true),
+                      sessionId: 's1',
                       workspaceId: 'ws-1',
-                      onOpenFile: (path) => panel.open(RightPanelTab.file(path)),
+                      tab: const RightPanelTab.files(),
                     ),
                   ),
                   Expanded(
@@ -135,11 +140,11 @@ void main() {
 
     await tester.tap(find.text('a.dart'));
     await tester.pumpAndSettle();
-    expect(panel.tabs.where((tab) => tab.kind == RightPanelTabKind.file), hasLength(1));
+    expect(panel.tabs.where((tab) => tab.filePath != null), hasLength(1));
 
     await tester.tap(find.byKey(const Key('file_tool_open_btn')));
     await tester.pumpAndSettle();
-    expect(panel.tabs.where((tab) => tab.kind == RightPanelTabKind.file), hasLength(1));
+    expect(panel.tabs.where((tab) => tab.filePath != null), hasLength(1));
     expect(panel.activeTab, RightPanelTab.file('lib/a.dart'));
   });
 

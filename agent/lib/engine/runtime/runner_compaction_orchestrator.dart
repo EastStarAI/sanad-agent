@@ -653,6 +653,7 @@ class RunnerCompactionOrchestrator {
         ),
         thresholdRatio: policy.threshold,
         targetRatio: policy.targetRatio,
+        normalizeProjection: host.contextAssembler.withoutVolatileTail,
       );
       final outcome = await getIt<CompactionCoordinator>().runCompaction(
         request: request,

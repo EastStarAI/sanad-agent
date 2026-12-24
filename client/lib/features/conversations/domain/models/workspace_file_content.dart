@@ -1,10 +1,16 @@
+import 'dart:typed_data';
+
 /// One outcome of a workspace file read.
 ///
 /// Every Agent refusal maps to exactly one state, and a state is never a
-/// dialog: callers render it and the Client never falls back to a local read.
+/// dialog: callers render it. A direct desktop read on the same machine with an
+/// existing workspace root supplies the same content/binary/too-large states
+/// and adds [image] for a Flutter-decodable image; any direct failure falls
+/// back to the Agent reply instead of becoming a new state.
 enum WorkspaceFileReadState {
   content,
   binary,
+  image,
   outsideWorkspace,
   tooLarge,
   missing,
@@ -26,6 +32,7 @@ class WorkspaceFileContent {
     this.nextOffset,
     this.revision = '',
     this.code,
+    this.imageBytes,
   });
 
   /// A peer that never advertised `workspace_file_read_v1`.
@@ -41,7 +48,8 @@ class WorkspaceFileContent {
       truncated = false,
       nextOffset = null,
       revision = '',
-      code = null;
+      code = null,
+      imageBytes = null;
 
   const WorkspaceFileContent._failed(String path)
     : this(state: WorkspaceFileReadState.failed, path: path);
@@ -56,6 +64,9 @@ class WorkspaceFileContent {
 
   /// A project environment file was redacted before paging.
   final bool redacted;
+
+  /// Local bytes of a Flutter-decodable image read straight from disk.
+  final Uint8List? imageBytes;
 
   /// More lines exist after this page; [nextOffset] continues it.
   final bool truncated;

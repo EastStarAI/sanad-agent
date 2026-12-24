@@ -98,19 +98,58 @@ This contract applies to `client/lib/features/notifications/`.
   (`sanad_instruction`, `session_id`, `kind`, `event_id`, `request_id`), and the
   bridge removes the delivered notification by ask identity without an engine
   (iOS `UNUserNotificationCenter` under the `remote-notification` background
-  mode; Android cancelling every tray entry tagged
-  `session_id:kind@request_id`). A newer ask of the same session is never
-  removed, a withdrawal naming no request id cancels nothing, and a withdrawal
-  that arrives first or twice is harmless. Locally presented Android asks carry
-  the same tag, so they are removed too, including while the app is closed; a
-  force-stopped app receives nothing until its next open, when opening the
-  ask's conversation removes it.
-- When a conversation becomes visible (opened from the list or a tap, or
-  already open on resume), `MobilePushService.removeDeliveredAsksForVisibleConversation`
-  removes that conversation's delivered ask notifications through
-  `deliveredAsks`/`removeDeliveredAsks`. It compares no pending state: the open
-  conversation shows the ask card itself. Another conversation's ask, and result
-  kinds, stay.
+  mode, ordered through `SanadAskCopyLane`; Android cancelling every tray entry
+  tagged `session_id:kind@request_id`). A newer ask of the same session is never
+  removed, a withdrawal naming neither event id nor request id cancels nothing,
+  and a withdrawal that arrives first or twice is harmless. Opening or resuming
+  a conversation never removes an unanswered ask.
+- **Approved phone notification states (Task 785):**
+  - App closed or in the background: one notification.
+  - App opened from its icon: nothing new is shown (bounded ~400 ms tray
+    read-back before local ask show skips matching delivered entries; a read
+    error or timeout still shows).
+  - Left the app seconds before the ask: one notification.
+  - Conversation open in front of the user on this device: none.
+  - Another conversation open: one.
+  - Open on one device, another device does not show it: a notification on the
+    other.
+  - Conversation opened, not answered: the notification stays.
+  - Answered on any device, or the ask ended: removed from every device
+    (including copies painted while the app was closed, scoped by `kind`,
+    `device_id`, and `event_id`/`request_id`).
+  - Phone was offline when it was answered: removed on open/resume only after
+    authenticated bootstrap and its own device's authoritative proof (replay or
+    a complete loaded open-ask snapshot); offline, unloaded, stale, or
+    post-account-switch states remove nothing.
+- On open/resume, `MobilePushService.reconcileDeliveredAsks` compares each
+  delivered ask with its own connected device's loaded complete
+  `pending_permission_request_ids` snapshot (`pendingStateKnown`). Resume,
+  disconnect, and transport-scope switches invalidate loaded snapshots, and an
+  in-flight reply to a read issued before that boundary does not restore proof,
+  so a fresh snapshot decides. A session known only from the list, a missing or
+  late snapshot, a waiting/blocked execution without its pending list, a
+  still-open or newer ask, and an id-less copy while any ask is pending are all
+  kept. Opening a conversation's fresh snapshot re-runs the pass through the
+  attention-state listener; desktop is unchanged.
+- Never suppress a local ask because "push is active" (the phone cannot know
+  relay configuration, token liveness, or provider delivery). Durable bounded
+  ask event-id dedupe (`notifications_seen_ask_event_ids`, cleared on
+  logout/account switch) prevents dismissed asks from re-notifying after
+  restart.
+- On iOS, `NotificationService` posts ask copies natively under the relay's
+  `collapse_key` identifier via `SanadAskCopyLane` (`SanadPushCore.swift`).
+  Posts, removals, and silent withdrawals share one serial FIFO with bounded
+  waits and once-only replies; a late `add` callback after timeout reconciles
+  against exact-event withdrawals recorded since. Locally posted ask copies
+  carry `sanad_local_ask = "1"` so `willPresent` keeps one presentation across
+  resume instead of re-emitting a consumed event id, and plugin fallback ask
+  taps convert `userInfo["payload"]` into a canonical `sanad_envelope` so
+  cold-start taps travel the single replay FIFO. On Android the native bridge
+  posts the same copy under the relay's `(tag, 0)` identity
+  (`SanadAskCopyCore`/`SanadPushBridge.postAskCopy`) with the ask's own
+  `PendingIntent` request codes; its taps and Allow/Deny buttons re-enter the
+  existing interaction FIFO as `sanad_local_ask` intents with the canonical
+  envelope and action id. Desktop delivery stays unchanged.
 
 ## Presentation and Platform
 - `NotificationPlatformAdapter` is the only platform boundary. The native
@@ -120,9 +159,11 @@ This contract applies to `client/lib/features/notifications/`.
   transport.
 - Android channel importance is fixed at creation, so the adapter creates every
   channel at high importance at initialization and never recreates one lower.
-  Android posts and cancels local notifications by their numeric `request.id`
-  without a tray tag or shared id `0`, because `flutter_local_notifications`
-  keys tap/action `PendingIntent`s by numeric id.
+  The Client's ask copy is posted by the native bridge under the relay's tray
+  identity `(session:kind@request_id, 0)`, with one `PendingIntent` request code
+  per ask and action; `flutter_local_notifications` keys those intents by
+  numeric tray id, so it remains only the fallback for a copy without a tag or
+  a refused native post.
 - iOS fixes a notification's buttons in the registered category, so the categories
   are registered at initialization with the payload contract's action set. Every
   iOS approval action requires the phone to be unlocked

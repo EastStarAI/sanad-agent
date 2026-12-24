@@ -5,7 +5,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/utils/provider_search_filter.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
-import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/shared/widgets/app_search_field.dart';
 
 /// Lists every supported provider from the agent's `ProviderRegistry`.
 /// Shows configured/authenticated/current badges and routes to the right
@@ -84,9 +84,12 @@ class _ProviderPickerViewState extends State<ProviderPickerView> {
               ),
             ),
             const SizedBox(height: 16),
-            _ProviderSearchField(
+            AppSearchField(
+              textFieldKey: const Key('provider_picker_search_field'),
+              clearButtonKey: const Key('provider_picker_search_clear'),
               controller: _searchController,
               query: _query,
+              hintText: l10n.providerPickerSearchHint,
               onChanged: _onQueryChanged,
               onClear: _clearQuery,
             ),
@@ -127,63 +130,6 @@ class _ProviderPickerViewState extends State<ProviderPickerView> {
           ],
         );
       },
-    );
-  }
-}
-
-class _ProviderSearchField extends StatelessWidget {
-  final TextEditingController controller;
-  final String query;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onClear;
-
-  const _ProviderSearchField({
-    required this.controller,
-    required this.query,
-    required this.onChanged,
-    required this.onClear,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
-    final hasQuery = query.isNotEmpty;
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide(
-        color: theme.colorScheme.onSurface.withValues(alpha: 0.12),
-      ),
-    );
-    return TextField(
-      cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
-
-      key: const Key('provider_picker_search_field'),
-      controller: controller,
-      onChanged: onChanged,
-      textInputAction: TextInputAction.search,
-      // Never autofocus: opening the picker must not steal focus or raise a
-      // mobile keyboard before the user asks for search. The picker has no
-      // keyboard-selection model of its own, so Enter stays a plain field
-      // action and no shortcut selects a provider.
-      decoration: InputDecoration(
-        hintText: l10n.providerPickerSearchHint,
-        isDense: true,
-        prefixIcon: const Icon(Icons.search, size: 20),
-        suffixIcon: hasQuery
-            ? IconButton(
-                key: const Key('provider_picker_search_clear'),
-                tooltip: l10n.clearSearch,
-                icon: const Icon(Icons.close, size: 18),
-                onPressed: onClear,
-              )
-            : null,
-        filled: true,
-        fillColor: theme.colorScheme.onSurface.withValues(alpha: 0.03),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        border: border,
-        enabledBorder: border,
-      ),
     );
   }
 }

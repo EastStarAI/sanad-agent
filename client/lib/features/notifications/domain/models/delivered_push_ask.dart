@@ -12,6 +12,7 @@ class DeliveredPushAsk extends Equatable {
     required this.kind,
     this.eventId = '',
     this.requestId = '',
+    this.deviceId = '',
   });
 
   /// Reads one native record, or `null` when it carries no usable identity.
@@ -32,12 +33,21 @@ class DeliveredPushAsk extends Equatable {
       kind: kind,
       eventId: read('event_id'),
       requestId: read('request_id'),
+      deviceId: read('device_id'),
     );
   }
 
   /// Platform identity used for removal: the iOS notification identifier, or
   /// the Android tag and id encoded by the native bridge.
   final String handle;
+
+  /// The Android tray id every copy of one ask shares.
+  ///
+  /// FCM posts a notification message under id `0` by default, so the relay's
+  /// copy of an ask is `(session:kind@request_id, 0)`. The Client posts its own
+  /// copy under the same identity, which is what makes the later copy replace
+  /// the earlier one instead of stacking beside it.
+  static const int trayId = 0;
 
   final String sessionId;
   final String kind;
@@ -48,8 +58,31 @@ class DeliveredPushAsk extends Equatable {
   /// The suspended request identity, empty when the stored copy carries none.
   final String requestId;
 
+  /// The originating Agent device identity, empty when the stored copy carries none.
+  final String deviceId;
+
   /// The replacement identity shared by every step of one ask.
   String get collapseKey => '$sessionId:$kind';
+
+  /// Whether this delivered entry is the same ask as [eventId]/[requestId].
+  ///
+  /// Session and kind must agree first; when both sides carry a device id,
+  /// they must agree too. Then the strongest identity both sides carry decides:
+  /// the canonical event id, else the request id. With neither on both sides
+  /// nothing is proven, so the entry is kept rather than suppressed.
+  bool matches({
+    required String sessionId,
+    required String kind,
+    String eventId = '',
+    String requestId = '',
+    String deviceId = '',
+  }) {
+    if (this.sessionId != sessionId || this.kind != kind) return false;
+    if (this.deviceId.isNotEmpty && deviceId.isNotEmpty && this.deviceId != deviceId) return false;
+    if (this.eventId.isNotEmpty && eventId.isNotEmpty) return this.eventId == eventId;
+    if (this.requestId.isNotEmpty && requestId.isNotEmpty) return this.requestId == requestId;
+    return false;
+  }
 
   /// The Android tray tag one ask is posted under: `session:kind@requestId`.
   ///
@@ -70,5 +103,5 @@ class DeliveredPushAsk extends Equatable {
   }
 
   @override
-  List<Object?> get props => [handle, sessionId, kind, eventId, requestId];
+  List<Object?> get props => [handle, sessionId, kind, eventId, requestId, deviceId];
 }

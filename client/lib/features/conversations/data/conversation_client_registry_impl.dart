@@ -40,6 +40,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       final endpoint = _resolveEndpointForExistingClient(config);
 
       if (!_connectionCoordinator.isTransportReadyForAgent(config)) {
+        client.invalidatePendingSnapshots();
         _lastConnectedState[config.id] = false;
         continue;
       }
@@ -49,6 +50,9 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       final isNowConnected = endpoint.socketService.isConnected;
 
       final scopeChanged = currentScope != null && currentScope != endpoint.scope;
+      if (scopeChanged) {
+        client.invalidatePendingSnapshots();
+      }
       final becameConnected = !wasConnected && isNowConnected;
 
       if (scopeChanged || becameConnected) {

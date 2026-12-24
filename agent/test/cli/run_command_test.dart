@@ -20,6 +20,7 @@ import 'package:sanad_agent/interfaces/notifications/session_notification_switch
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 import 'package:test/test.dart';
+import '../../tool/configured_route_home.dart';
 import '../support/compiled_agent_cli.dart';
 import '../support/isolated_sanad_test_home.dart';
 
@@ -451,6 +452,87 @@ void main() {
 
       expect(await runFuture, 0);
     });
+
+    test(
+      'dispatches the catalog-only route default thinking when unflagged',
+      () async {
+        const catalogModel = 'catalog-only-review-model';
+        await SanadHomeBootstrap.identity().writeConfigText(
+          'models_dev_cache.json',
+          jsonEncode({
+            'opencode-go': {
+              'models': {
+                catalogModel: {
+                  'reasoning': true,
+                  'reasoning_options': [
+                    {
+                      'type': 'effort',
+                      'values': ['low', 'high'],
+                      'default': 'high',
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        final db = AgentStateDatabase.atPath(getSanadStateHome());
+        try {
+          ProviderInstanceRepository(db).createInstance(
+            ProviderInstance(
+              id: 'route-provider',
+              templateId: 'opencode-go',
+              displayName: 'Route Provider',
+              protocol: ProviderProtocol.openaiCompatible,
+              authMethod: ProviderAuthMethod.apiKey,
+              defaultModel: catalogModel,
+              status: InstanceStatus.ready,
+              isDefault: true,
+              configRevision: 1,
+              credentialRevision: 1,
+              createdAt: DateTime.now(),
+              updatedAt: DateTime.now(),
+            ),
+          );
+        } finally {
+          db.dispose();
+        }
+
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Use the route default',
+        ]);
+        await mockSocket.waitForSentMessages();
+        final sentEnvelope =
+            jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+        final payload = sentEnvelope['payload'] as Map<String, dynamic>;
+        expect(payload['model'], catalogModel);
+        expect(payload['provider_instance_id'], 'route-provider');
+        expect(payload['thinking_mode'], 'high');
+
+        final sessionId = payload['session_id'] as String;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'session_id': sessionId,
+              'payload': {'text': 'Done'},
+            },
+          }),
+        );
+
+        expect(await runFuture, 0);
+      },
+    );
 
     test('supports one-shot execution via top-level -p flag', () async {
       final runner = SanadCommandRunner(
@@ -2370,6 +2452,7 @@ void main() {
             '${home.path}/${LocalGatewayCredentials.relativePath}',
             'home-token',
           );
+          seedConfiguredRoute(getSanadStateHome());
 
           final runner = OneshotRunner(
             stdinReader: () async => null,
@@ -2425,6 +2508,7 @@ void main() {
             '${home.path}/${LocalGatewayCredentials.relativePath}',
             'home-token',
           );
+          seedConfiguredRoute(getSanadStateHome());
 
           final runner = OneshotRunner(
             stdinReader: () async => null,
@@ -2502,6 +2586,7 @@ void main() {
         SanadHomeFileLockLease? ownerLease;
         try {
           await cli.kernel();
+          seedConfiguredRoute(stateHome.path);
           _writeOwnerOnly(
             p.join(defaultHome.path, LocalGatewayCredentials.relativePath),
             'home-token',

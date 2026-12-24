@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/presentation/controllers/sla
 import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/same_machine_agent.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 class _FakeSessionMessagesCubit extends Fake implements SessionMessagesCubit {
@@ -74,22 +75,22 @@ void main() {
     });
   });
 
-  group('ComposerInputRouter.isSameMachineAgent', () {
+  group('isSameMachineAgent', () {
     test('returns true only when desktop and agent is local candidate', () {
-      expect(ComposerInputRouter.isSameMachineAgent(localAgent), isTrue);
-      expect(ComposerInputRouter.isSameMachineAgent(remoteAgent), isFalse);
-      expect(ComposerInputRouter.isSameMachineAgent(null), isFalse);
+      expect(isSameMachineAgent(localAgent), isTrue);
+      expect(isSameMachineAgent(remoteAgent), isFalse);
+      expect(isSameMachineAgent(null), isFalse);
     });
 
     test('returns false when on mobile regardless of agent flag', () {
       AppPlatform.overrideIsMobile = true;
-      expect(ComposerInputRouter.isSameMachineAgent(localAgent), isFalse);
+      expect(isSameMachineAgent(localAgent), isFalse);
     });
 
     test('returns false on a non-desktop client such as web', () {
       AppPlatform.overrideIsMobile = false;
       AppPlatform.overrideIsDesktop = false;
-      expect(ComposerInputRouter.isSameMachineAgent(localAgent), isFalse);
+      expect(isSameMachineAgent(localAgent), isFalse);
     });
   });
 

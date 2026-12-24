@@ -249,45 +249,78 @@ data-only message. It carries only matching identity (`sanad_instruction`,
 
 - iOS handles it in
   `AppDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)`
-  through `SanadPushBridge.handleBackgroundArrival`, which removes the matching
-  delivered notification from `UNUserNotificationCenter`. `UIBackgroundModes`
-  declares `remote-notification`, and the handler needs no Flutter engine because
-  a background push can start the process without one. UIKit calls the handler
-  only when the delegate answers `respondsToSelector:`, which the engine refuses
-  unless a plugin implements the selector, so `AppDelegate` answers that one
-  selector itself and keeps the engine's answer for every other. The completion
-  is answered exactly once: a withdrawal answers `.newData` only after a
-  delivered read follows the removal (removal itself has no callback), nothing
-  to remove answers `.noData`, and any other silent push answers `.noData` at
-  once because no plugin implements the callback and nothing is forwarded. The
-  simulator never delivers
-  `content-available` pushes ("only supported on-device"), so it cannot prove
-  this path.
+  through `SanadPushBridge.handleBackgroundArrival`, which queues the withdrawal
+  on `SanadAskCopyLane` so it waits for any in-flight `postAskCopy` and removes
+  only the exact matching delivered notification from
+  `UNUserNotificationCenter` (matching `kind`, `device_id`, and
+  `event_id`/`request_id`). `UIBackgroundModes` declares `remote-notification`,
+  and the handler needs no Flutter engine because a background push can start
+  the process without one. UIKit calls the handler only when the delegate
+  answers `respondsToSelector:`, which the engine refuses unless a plugin
+  implements the selector, so `AppDelegate` answers that one selector itself
+  and keeps the engine's answer for every other. Every lane wait is bounded and
+  answered once: a withdrawal answers `.newData` only after a delivered read
+  follows the removal (removal itself has no callback), nothing to remove or a
+  timeout answers `.noData`, and a late `add` callback after timeout reconciles
+  against exact-event withdrawals that ran meanwhile. Any other silent push
+  answers `.noData` at once. The simulator never delivers `content-available`
+  pushes ("only supported on-device"), so it cannot prove this path.
 - Android handles it in `SanadFirebaseMessagingService.onMessageReceived`,
   cancelling every tray entry whose tag is the ask's identity
   (`session_id:kind@request_id`) and forwarding nothing to the display
   pipeline. The relay uses that tag for a system-posted dispatch and the Client
   uses it for a locally presented ask, so one withdrawal reaches both even when
-  the app process is closed: the FCM service runs without a Flutter engine. A
-  force-stopped app receives nothing until its next open, when opening the
-  ask's conversation removes it.
+  the app process is closed: the FCM service runs without a Flutter engine.
+  Both copies share the tag whatever id they were posted with, so the same
+  withdrawal also retires a leftover copy from an older app version. A
+  force-stopped app receives nothing until its next open, when authoritative
+  replay removes proven-resolved asks.
 - Matching is by ask identity: a delivered copy of another ask (another
-  `request_id`) for the same session and kind is a newer ask and survives, and a
-  withdrawal that arrives first or twice removes nothing. A withdrawal that
-  names no request id cancels nothing, because the shared `session:kind` prefix
-  cannot prove which ask it means.
-- Every step of one ask shares the tag, so a replacement step overwrites its
-  previous banner. Two different asks of the same session and kind are separate
-  tray entries; each is removed by its own withdrawal or when its conversation
-  is opened, never by the other's.
+  `event_id`/`request_id`, or another `device_id`) for the same session and kind
+  survives, and a withdrawal that arrives first or twice removes nothing. A
+  withdrawal or `tool_permission_resolved` that names neither event id nor
+  request id cancels nothing; only a terminal session event (`stopped`) passes
+  `allow_whole_session: true` to remove that device/session's delivered ask
+  copies immediately (on iOS through `SanadAskCopyLane`, on Android through
+  `removeMatchingDeliveredAsks`).
+- Every step of one ask shares the tag (and on iOS, the relay's `collapse_key`
+  identifier via `postAskCopy`), so a replacement step overwrites its previous
+  banner. Two different asks of the same session and kind are separate tray
+  entries on Android; each is removed only by its own withdrawal or
+  authoritative reconciliation (replay proof or the device's own loaded
+  open-ask snapshot), never simply by opening the conversation.
 - The FCM withdrawal stays at normal priority. It only retires a notification
   the user already received, so it never takes a high-priority wake-up; Doze may
-  delay it, and opening the conversation is the bounded fallback.
-- When a conversation becomes visible (opened from the list or a tap, or already
-  open on resume), the Client removes that conversation's delivered ask
-  notifications through `deliveredAsks`/`removeDeliveredAsks`. It compares no
-  pending state: the open conversation shows the ask card itself. Another
-  conversation's ask, and result kinds, stay.
+  delay it, and authoritative reconciliation on open/resume is the fallback.
+- Opening or resuming a conversation never removes an unanswered ask. On open
+  and resume, `MobilePushService.reconcileDeliveredAsks` waits for
+  authenticated bootstrap, reads delivered asks with a bounded timeout, checks
+  account generation hasn't changed, and removes an ask only when its own
+  authoritative replay (`NotificationAskRegistry.isProvenResolved`) proved
+  resolution or terminal session end, or when its own connected device's loaded
+  complete pending snapshot does not hold its request id. The snapshot is the
+  `session_history` reply's complete `pending_permission_request_ids`
+  (`SessionAttentionState.pendingStateKnown`); a session merely present in the
+  session list, or holding only a non-exhaustive legacy singleton, is not
+  authoritative. Resume, disconnect, and transport-scope switches invalidate
+  loaded pending snapshots, and a reply to a read issued before invalidation is
+  not proof, so reconciliation waits for a fresh snapshot rather than trusting
+  pre-suspension state. Offline devices, missing or late snapshots, still-open
+  asks, newer asks, unreadable tray reads, or post-account-switch states remove
+  nothing; a delivered copy without a request id is kept while any pending ask
+  exists, and a waiting or blocked execution keeps an ask open before its
+  complete pending list arrives. On mobile, the resume reconnect resyncs the
+  open conversation, and its fresh snapshot re-runs the pass.
+- Local ask presentation never gates on "push is active". Before showing a
+  local ask on mobile, `NotificationService` reads delivered asks (bounded to
+  ~400 ms); a match via `DeliveredPushAsk.matches` skips the post, while a read
+  error or timeout shows anyway. Durable bounded ask event-id dedupe
+  (`notifications_seen_ask_event_ids`, cleared on logout/account switch)
+  prevents dismissed asks from re-notifying after restart. On iOS, locally
+  posted ask copies carry `sanad_local_ask = "1"` so `willPresent` presents
+  once across resume without re-emitting a consumed event id, and plugin
+  fallback ask taps convert `userInfo["payload"]` into a canonical
+  `sanad_envelope` for the single replay FIFO. Desktop delivery is unchanged.
 
 ## Actions
 
@@ -367,23 +400,43 @@ command; no new authorization path exists for mobile.
   local, desktop, and web paths continue using `NotificationSessionOpener`
   unchanged. Moving legacy local notification decisions onto a private
   app-owned `PendingIntent` target is tracked as a security follow-up.
-- **Android local notification identity:** Local notifications on Android use
-  their numeric `request.id` for both `show` and `cancel` (no tray tag or id
-  `0`), because `flutter_local_notifications` keys tap and action
-  `PendingIntent`s by numeric id rather than tray tag; `(tag, 0)` can retarget
-  a different session. Local withdrawal keeps the existing event-ID guard.
-  Reconciling active notifications across restart and provider-only tray
-  removal remain tracked follow-ups; keeping the socket path may show an
-  occasional second tray entry.
+- **Android ask-copy identity:** The relay posts an ask as a system notification
+  under `(tag = session:kind@request_id, id = 0)`: it sets
+  `android.notification.tag` and FCM posts the message with its default id `0`.
+  The Client posts its own copy of the same ask under exactly that identity
+  (`SanadAskCopyCore` / `SanadPushBridge.postAskCopy`), so the later copy
+  replaces the earlier one instead of stacking, and one withdrawal by tag
+  retires both. The copy is `onlyAlertOnce`, so the Client copy never raises a
+  second alert when it updates an existing entry; the relay's copy is
+  provider-owned. Tap and Allow/Deny intents are the bridge's own, keyed by a
+  stable request code per ask and action, and re-enter the bounded tap FIFO as
+  `sanad_local_ask` intents carrying the canonical envelope and action id.
+  `flutter_local_notifications` cannot express this identity safely: it keys
+  its `PendingIntent`s by numeric tray id, so every ask posted under id `0`
+  would retarget the newest payload. It stays the fallback for a copy without a
+  tag or a refused native post and keeps its numeric id; a tagged ask is
+  withdrawn under both ids, and removal is by tag (plus tray read-back), so an
+  app update leaves no old copy that cannot be withdrawn. Reconciling active
+  notifications across restart and provider-only tray removal remain tracked
+  follow-ups.
 - **Forged Android intent limit:** There is no private tap activity for FCM;
   `MainActivity` is exported as the launcher, so another app can send a forged
   intent carrying `sanad_envelope`. Before dispatching to plugins (cold in
   `onCreate`/`configureFlutterEngine` and warm in `onNewIntent`),
   `MainActivity` strips `flutter_local_notifications` action names and extras
   from any intent carrying `sanad_envelope`, leaving local-only intents
-  untouched. The bridge ignores intents when Firebase is unconfigured, forwards
-  only `sanad_envelope` (dropping `title`, `body`, and other extras), and
-  hardcodes `action_id = "open"`.
+  untouched. The bridge ignores FCM intents when Firebase is unconfigured,
+  forwards only `sanad_envelope` (dropping `title`, `body`, and other extras),
+  and hardcodes `action_id = "open"`. A local ask-copy intent is taken only
+  when it carries this install's random secret (generated once with
+  `SecureRandom`, kept in app-private preferences, put only into the app's own
+  ask-copy `PendingIntent`s, compared in constant time and never logged); a
+  missing or wrong secret takes no action and at most reaches the push path's
+  plain `open`, while an Allow/Deny press with the right secret cancels its own
+  `(tag, 0)` entry at once. Plugin fallback intents (`SELECT_NOTIFICATION` with
+  `payload`/`actionId` and no `sanad_envelope`) still reach the plugin
+  untouched because its `PendingIntent`s cannot carry this secret; moving
+  plugin fallback decisions off the exported activity remains tracked.
 - **Early token & sign-out status:** An `onNewToken` callback fired before the
   first bridge attach is dropped (`SanadPushBridge.kt`) and recovered by the
   SDK token fetch inside `ensureRegistration` at sign-in. Sign-out and terminal
@@ -449,12 +502,15 @@ reason it was not executed, and the platform owner.
 - iOS Focus, Notification Summary, and per-app settings can silence a delivery.
   The Client documents what it cannot bypass instead of working around it.
 - **Withdraw on iOS:** the Client cancels the entries it presented itself
-  (collapse id), so a foreground arrival or a socket delivery disappears when
-  its ask resolves. A remote notification the system painted while the app was
-  not running is removed by the silent withdrawal push above, and a delivered
-  ask is removed when its conversation is opened. Apple does not guarantee
-  silent-push delivery (throttling, Low Power Mode, or a force-quit app), so
-  opening the conversation is the fallback, not the push alone.
+  (exact identity through `SanadAskCopyLane`), so a foreground arrival or a
+  socket delivery disappears when its ask resolves. A remote notification the
+  system painted while the app was not running is removed by the silent
+  withdrawal push above, and authoritative reconciliation removes resolved asks
+  on open/resume (its own replay proof or the device's own loaded open-ask
+  snapshot). Opening an unanswered conversation never removes its ask.
+  Apple does not guarantee silent-push delivery (throttling, Low Power Mode, or
+  a force-quit app), so authoritative reconciliation on open/resume is the
+  fallback, not the push alone.
 - The App ID Push capability is an owner gate: until the profile is renewed, a
   device, TestFlight, or App Store build cannot be signed with
   `aps-environment`, and the simulator build never applies app entitlements at
