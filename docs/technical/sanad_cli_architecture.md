@@ -107,7 +107,14 @@ The CLI auto-discovers active runtime configuration from `SANAD_HOME`:
      exit — a runtime that refuses to stop is worse than a record the next call
      fails closed on. A record is
      usable only when it is owner-only (`0600`), names a loopback host, carries
-     a process id that is still alive, and its `home_id` matches the selected
+     a process id that is still alive (the current PID needs no command read;
+     another live PID is stale only when one bounded `ps`/CIM read with a 2 s
+     limit returns a whole lower-case command containing neither `sanad` nor
+     `daemon.dart`. The limit covers helper exit and command output; unreadable,
+     empty, late, or OS name-only answers stay alive, and a late helper is
+     ended. A reused PID whose command contains `sanad` stays alive
+     — today's wait, accepted until start-time identity exists), and its
+     `home_id` matches the selected
      Home's identity; the answer is then accepted only when `/health` reports
      the same `home_id`. Removal is ownership-checked and atomic: the record is
      claimed with a rename before the identity is re-verified, so a draining
@@ -141,22 +148,25 @@ The CLI auto-discovers active runtime configuration from `SANAD_HOME`:
      the default Home's port `58085`; a named Home, a scanned port, or a
      *mismatching* `home_id` always fails closed.
    - A selected Home with no live record, a stale record (its publisher process
-     is gone), an unreachable recorded endpoint, or a daemon that serves another
-     Home fails closed with exit code `78` and an actionable message. A
+     is gone or clearly unrelated), an unreachable recorded endpoint, or a
+     daemon that serves another Home fails closed with exit code `78` and an actionable message. A
      Home-selected call never probes `58085` and never scans the range, so an
      unpinned mutating command can no longer attach to another Home's runtime.
    - Default Home only: first probe this Home's own live runtime record
      (`.local_gateway_endpoint.json`, owner-only, matching `home_id`, and
-     naming an alive owner process) with the targeted probe policy. Only that
-     live record earns the patient bound; without one, `http://127.0.0.1:58085/health`
-     and the `58086`–`58185` scan keep the speculative single-request bound
-     (`300 ms` by default) for every caller, so a default Home with no record
-     and an accepting port is not a reason to wait, and a refused closed port
-     answers at once. If the live record's endpoint times out, discovery stops
-     there: it returns the existing not-confirmed result without probing the
-     default port or scanning. Any other record failure (refused, another Home)
-     continues with the default-port and scan path. Every candidate must prove
-     the resolved Home identity over `/health`.
+     naming a live owner whose command is not clearly unrelated) with the
+     targeted probe policy. Only that live record earns the patient bound;
+     without one, `http://127.0.0.1:58085/health` and the `58086`–`58185` scan
+     keep the speculative single-request bound (`300 ms` by default) for every
+     other port, so a default Home with no record and an accepting port is not
+     a reason to wait, and a refused closed port answers at once. A stale
+     default-Home record's recorded port receives no default probe or scan
+     token; a foreign or owner-only-invalid record changes nothing. If the live
+     record's endpoint times out, discovery stops there: it returns the
+     existing not-confirmed result without probing the default port or scanning.
+     Any other record failure (refused, another Home) continues with the
+     default-port and scan path. Every candidate must prove the resolved Home
+     identity over `/health`.
    - **Health-probe bounds and timeout-only startup-attach retry.** Targeted
      probes (an explicit `--gateway-url`/`--port`, an inherited URL/port, a
      selected-Home runtime record, and a default Home's live runtime record)

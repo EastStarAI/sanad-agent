@@ -10,6 +10,7 @@ This contract applies to `agent/lib/engine/runtime/`.
 
 ## Tool Execution
 - `ToolExecutionCoordinator` executes batches, records per-tool completion, and delegates checkpoint persistence. A call it cannot offer is refused through `tool_rejection.dart` using `ToolsRegistry.refusalReason`: an ordinary unknown name is `not_found`, while a name the turn refuses for policy — a tool group switched off for the workspace, a connector tool narrowed off by the tool-control document even if withheld before registration, or a registered connector tool no longer offered — is `permission_denied` with the named reason, so a disabled group or connector tool never runs because its handler was still reachable.
+- A model-emitted call whose arguments could not be decoded into a JSON object is partitioned out before either execution path and answered through `ToolRejection.forCall` (never `ToolsRegistry.resolveCall`), so no permission request and no execution happen. It is checkpointed as its typed `invalid_input` rejection first, with no execution marker and no start event; its single terminal error event is published after that durable write, on the sequential and the parallel path alike. The parse error names the tool only (never the arguments, which can hold secrets), the rest of the batch runs normally, and the model reads the error in the next provider request. Replay of that call sends `{}` as its arguments. A crash before the write leaves nothing announced or marked executing; a crash after it resumes the saved rejection instead of an unknown outcome.
 - `ToolExecutionCallbacks.currentImageSupport()` provides the turn's frozen `RouteImageSupport` capability tri-state, passed through to `ToolContext.imageSupport` for early tool-level capability gating.
 - Parallelize only compatible independent tools.
 - Interactive tools, shell execution, and overlapping file paths force sequential execution.
@@ -48,6 +49,7 @@ This contract applies to `agent/lib/engine/runtime/`.
 
 ## Semantic Continuation
 - `ResponseContinuationCoordinator` owns turn-bounded continuation and one-shot provider-state fallback budgets.
+- A tool round is charged to the incomplete-continuation budget only when every call in it was malformed (the round made no progress); a round with at least one readable call is free. When the budget is exhausted the turn closes as a normal failed turn (`RuntimeTurnFailed`, reason `toolRuntimeError`, Retry) instead of returning a tool-only answer, in the streaming and plain paths and through delegation.
 - Keep semantic continuation counters independent from network retry and runtime recovery counters.
 - Persist provider-state removal before retry and clear only matching namespace/issuer keys.
 

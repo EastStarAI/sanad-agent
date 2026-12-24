@@ -20,6 +20,8 @@ import 'llm_request_options.dart';
 import 'llm_http_exception.dart';
 import 'provider_request_transport.dart';
 import 'tagged_reasoning_parser.dart';
+import 'provider_payload_decode_exception.dart';
+import 'tool_call_decoder.dart';
 import 'tool_result_wire_codec.dart';
 
 class OllamaAdapter extends BaseOpenAIAdapter {
@@ -497,7 +499,7 @@ class OllamaAdapter extends BaseOpenAIAdapter {
       );
     }
 
-    final data = jsonDecode(response.body);
+    final data = decodeProviderPayload(response.body);
     final choice = data['message'];
 
     final rawContent = choice['content']?.toString() ?? '';
@@ -510,15 +512,12 @@ class OllamaAdapter extends BaseOpenAIAdapter {
 
     List<ToolCall>? toolCalls;
     final toolCallsData = choice['tool_calls'] as List?;
-    toolCalls = toolCallsData
-        ?.map(
-          (tc) => ToolCall(
-            id: tc['id'] ?? '',
-            name: tc['function']['name'],
-            arguments: tc['function']['arguments'] as Map<String, dynamic>,
-          ),
-        )
-        .toList();
+    toolCalls = toolCallsData == null
+        ? null
+        : [
+            for (var index = 0; index < toolCallsData.length; index++)
+              _decodeOllamaToolCall(toolCallsData[index], index),
+          ];
 
     final usage = {
       'prompt_tokens': data['prompt_eval_count'],
@@ -627,7 +626,7 @@ class OllamaAdapter extends BaseOpenAIAdapter {
         transport.throwIfCancelled(operation: 'generateStream');
         if (line.trim().isEmpty) continue;
 
-        final data = jsonDecode(line);
+        final data = decodeProviderPayload(line);
         final choice = data['message'];
         if (choice == null) continue;
 
@@ -641,16 +640,10 @@ class OllamaAdapter extends BaseOpenAIAdapter {
         List<ToolCall>? toolCalls;
         if (choice['tool_calls'] != null) {
           final toolCallsData = choice['tool_calls'] as List;
-          toolCalls = toolCallsData
-              .map(
-                (tc) => ToolCall(
-                  id: tc['id'] ?? '',
-                  name: tc['function']['name'],
-                  arguments:
-                      tc['function']['arguments'] as Map<String, dynamic>,
-                ),
-              )
-              .toList();
+          toolCalls = [
+            for (var index = 0; index < toolCallsData.length; index++)
+              _decodeOllamaToolCall(toolCallsData[index], index),
+          ];
         }
 
         Map<String, dynamic>? usage;
@@ -695,6 +688,23 @@ class OllamaAdapter extends BaseOpenAIAdapter {
       await transport.dispose();
     }
   }
+}
+
+ToolCall _decodeOllamaToolCall(dynamic raw, int index) {
+  final call = raw is Map ? raw : const <String, dynamic>{};
+  final function = call['function'] is Map ? call['function'] as Map : const {};
+  final name = function['name']?.toString() ?? '';
+  final decoded = ToolCallDecoder.decode(
+    function['arguments'],
+    toolName: name,
+    allowText: false,
+  );
+  return ToolCall(
+    id: ToolCallDecoder.idOrFallback(call['id']),
+    name: name,
+    arguments: decoded.arguments,
+    argumentParseError: decoded.parseError,
+  );
 }
 
 LLMFinishReason _normalizeOllamaFinishReason(

@@ -621,6 +621,33 @@ Responses stream `error` event is raised as the same `LlmHttpException` an HTTP
 failure uses (status 200, the structured event as body), so stream errors reach
 the same classifier and notice copy instead of a second error parser.
 
+A tool call whose `arguments` are not a JSON object is not a provider failure.
+Every adapter decodes through one owner and keeps the call with empty
+arguments and a parse error that names the tool only, never the raw text
+(which can hold secrets): Chat and Responses text arguments, Anthropic
+`input` and streamed `partial_json`, Ollama `arguments`, and Gemini Live voice
+`args`. A tool_use start block that already carries `input` seeds the call's
+arguments, while a start-block input that is not a JSON object or a
+`partial_json` delta that is not a string keeps the call as malformed instead
+of letting it execute as an empty, valid one; a tool_use with neither is a
+genuine no-arguments call. The tool layer answers it with an `invalid_input`
+error result before
+any permission request or execution, publishes one terminal error event for it,
+runs the other calls of the batch normally, and the same turn continues; replay
+to the provider encodes the arguments as `{}`. Empty argument text means "no
+arguments" only where the protocol says so: OpenAI Chat Completions
+`arguments: ""` and the Anthropic streamed `partial_json` empty buffer. A
+missing/null structured value (`input`, `args`) is also no arguments, while
+Responses requires `{}` and treats empty text as malformed. A local
+`FormatException` from our own code is never classified as a provider reason
+nor shown as the provider's words. A provider answer that cannot be decoded
+(HTTP 200 HTML, truncated body, broken SSE line, or bytes that are not valid
+UTF-8) is raised as `ProviderPayloadDecodeException` and keeps the
+classification and retry it had
+before: only an exception raised by our own code is a local failure, and a real
+transport failure (socket, timeout, connection closed) keeps its text
+classification too.
+
 ### Chat Completions reasoning continuity
 
 OpenAI-compatible Chat Completions endpoints may return structured
