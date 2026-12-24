@@ -68,6 +68,8 @@ bodies from study 794, and reconcile `460b` and owning docs.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 6.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-797-model-unavailable] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 9.4 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 17.2m wall; lines 180 vs 813; weight 5 vs -; review rounds 1
