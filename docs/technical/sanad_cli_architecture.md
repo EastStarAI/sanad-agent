@@ -145,43 +145,64 @@ The CLI auto-discovers active runtime configuration from `SANAD_HOME`:
      Home fails closed with exit code `78` and an actionable message. A
      Home-selected call never probes `58085` and never scans the range, so an
      unpinned mutating command can no longer attach to another Home's runtime.
-   - Default Home only: probe `http://127.0.0.1:58085/health`, then scan
-     `58086`–`58185` with a bounded timeout. Every candidate must prove the
-     resolved Home identity over `/health`.
+   - Default Home only: first probe this Home's own live runtime record
+     (`.local_gateway_endpoint.json`, owner-only, matching `home_id`, and
+     naming an alive owner process) with the targeted probe policy. Only that
+     live record earns the patient bound; without one, `http://127.0.0.1:58085/health`
+     and the `58086`–`58185` scan keep the speculative single-request bound
+     (`300 ms` by default) for every caller, so a default Home with no record
+     and an accepting port is not a reason to wait, and a refused closed port
+     answers at once. If the live record's endpoint times out, discovery stops
+     there: it returns the existing not-confirmed result without probing the
+     default port or scanning. Any other record failure (refused, another Home)
+     continues with the default-port and scan path. Every candidate must prove
+     the resolved Home identity over `/health`.
    - **Health-probe bounds and timeout-only startup-attach retry.** Targeted
-     probes (an explicit `--gateway-url`/`--port`, an inherited URL/port, or a
-     selected-Home runtime record) use a `2 s` per-attempt deadline; speculative
-     probes (default port and worktree scan) use `300 ms`. Only the initial
-     automatic `sanad run` attach selects `GatewayDiscoveryIntent.startupAttach`.
-     Under that intent a timed-out targeted health request is retried inside
-     one monotonic `15 s` budget with a `250 ms` inter-attempt delay: each
-     attempt is clamped to `min(2 s, remaining)`, a gap that cannot fit the
-     budget is skipped, remaining time is rechecked before dispatch, and each
-     timed-out attempt's owned client is closed so late completions are ignored.
-     Refusals, transport errors, completed non-health answers, `401`/`403`
-     authentication refusals, identity mismatches, and malformed payloads are
-     definitive and never retried. Every retry reports
-     `daemon busy; retrying health probe (attempt N).` to stderr only for text
-     runs (suppressed by `--json`/`--quiet`) with no URL or token. The verified
+     probes (an explicit `--gateway-url`/`--port`, an inherited URL/port, a
+     selected-Home runtime record, and a default Home's live runtime record)
+     use a `2 s` per-attempt deadline; speculative probes (the default port
+     without a live default-Home record, and the worktree port scan) use
+     `300 ms` and one request for every caller. First discovery for
+     gateway-backed CLI commands selects `GatewayDiscoveryIntent.startupAttach`
+     unless an explicit `probeTimeout` overrides it: the initial `sanad run`
+     attach, `LocalGatewayClientConnector.discoverAndConnect` (`sanad session …`,
+     `sanad providers usage`, `sanad chat`), and `WorkspaceCliService.create`,
+     which carries its verified result directly into `connectVerified` instead
+     of discovering twice. Under that intent a timed-out targeted health request is
+     retried inside one monotonic `15 s` budget with a `250 ms` inter-attempt
+     delay: each attempt is clamped to `min(2 s, remaining)`, a gap that cannot
+     fit the budget is skipped, remaining time is rechecked before dispatch, and
+     each timed-out attempt's owned client is closed so late completions are
+     ignored. Refusals, transport errors, completed non-health answers,
+     `401`/`403` authentication refusals, identity mismatches, and malformed
+     payloads are definitive and never retried. A run discovery reports every
+     retry as `daemon busy; retrying health probe (attempt N).` to stderr only
+     for text runs (suppressed by `--json`/`--quiet`) with no URL or token;
+     callers without a diagnostics sink retry silently. The verified
      `GatewayDiscoveryResult` is carried directly into `connectVerified`, so
      there is no second startup probe and no WebSocket connect after an
      unverified result.
    - **Explicit `probeTimeout` override.** A non-null `probeTimeout` replaces
      the deadline of every probe (even when it exceeds `2 s`) and forces
      targeted probes to exactly one request with no startup retry and no busy
-     diagnostic. Other callers (`discoverAndConnect`, reconnect, session/follow
-     queries, `doctor`'s per-probe `500 ms`) keep single-probe behavior.
+     diagnostic. `doctor`'s per-probe `500 ms`, reconnect, and the
+     forced-standalone ownership pre-check keep single-probe behavior.
    - **Exhaustion and exit-78 wording.** When no healthy answer is confirmed,
      discovery fails closed as before: a selected-Home record reports
      `home_runtime_unhealthy` with "a healthy daemon was not confirmed" wording
-     rather than claiming the endpoint served the Home. If automatic
-     `sanad run` then reaches the standalone factory on a Home owned by another
-     runtime, it exits `78` with `Could not confirm a healthy Sanad daemon ...`
-     and does not blame `--standalone`. The forced-standalone ownership
-     pre-check keeps single-probe semantics (`GatewayDiscoveryIntent.singleProbe`)
-     with the same targeted/speculative bounds, so a busy healthy daemon is
-     detected by one `2 s` targeted attempt (no attach retry) and the ownership
-     lease remains the authoritative backstop.
+     rather than claiming the endpoint served the Home. A default-Home live
+     record whose endpoint times out through its patient budget stops discovery
+     there: no default-port probe and no scan follow, and the existing
+     not-confirmed result is returned inside the startup budget. A non-timeout
+     record failure (refused, another Home) continues with the default-port and
+     scan path under the speculative bound. If automatic `sanad run`
+     then reaches the standalone factory on a Home owned by another runtime, it
+     exits `78` with `Could not confirm a healthy Sanad daemon ...` and does not
+     blame `--standalone`. The forced-standalone ownership pre-check keeps
+     single-probe semantics (`GatewayDiscoveryIntent.singleProbe`) with the same
+     targeted/speculative bounds, so a busy healthy daemon is detected by one
+     `2 s` targeted attempt (no attach retry) and the ownership lease remains
+     the authoritative backstop.
 
    **Endpoint-resolution failures (`session …` and any other attached command):**
    - Exit code `78` (configuration), not `1`. Exit code `1` continues to mean the

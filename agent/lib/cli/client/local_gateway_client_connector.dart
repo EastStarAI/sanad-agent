@@ -10,6 +10,13 @@ class LocalGatewayClientConnector {
   const LocalGatewayClientConnector._();
 
   /// Discover the active daemon and connect to it.
+  ///
+  /// This is the first discovery for every gateway-backed CLI command
+  /// (`sanad session …`, `sanad providers usage`, workspace, `sanad chat`), so
+  /// it selects [GatewayDiscoveryIntent.startupAttach]: a healthy daemon whose
+  /// event loop is busy is retried within the bounded startup budget instead
+  /// of being reported as absent. Only timeouts are retried; a closed port
+  /// refuses immediately.
   static Future<LocalGatewayCliClient> discoverAndConnect({
     String? urlOverride,
     int? portOverride,
@@ -28,6 +35,7 @@ class LocalGatewayClientConnector {
       urlOverride: urlOverride,
       portOverride: portOverride,
       tokenOverride: tokenOverride,
+      intent: GatewayDiscoveryIntent.startupAttach,
     );
 
     return connectVerified(
