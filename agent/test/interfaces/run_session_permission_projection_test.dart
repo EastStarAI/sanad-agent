@@ -922,34 +922,69 @@ void main() {
       },
     );
 
-    test(
-      'one update changing the model and the switch answers the stored switch',
-      () {
-        final state = sessions.db.state;
-        final routeCoordinator = SessionRouteMutationCoordinator(
+    /// The handler with a real route owner, so a model change takes the
+    /// durable route-transition branch instead of the row-only fallback.
+    SessionQueryHandler routedHandler() {
+      final state = sessions.db.state;
+      return SessionQueryHandler(
+        sessionManager: sessions,
+        bridge: SanadProtocolBridge(),
+        routeCoordinator: SessionRouteMutationCoordinator(
           state: state,
           workItems: PersistedRuntimeStateRepository.fromState(state).workItems,
           transitions: SessionRouteTransitionRepository(state),
           providerInstances: ProviderInstanceRepository.fromDatabase(state.db),
-        );
-        final routed = SessionQueryHandler(
-          sessionManager: sessions,
-          bridge: SanadProtocolBridge(),
-          routeCoordinator: routeCoordinator,
-        );
+        ),
+      );
+    }
 
-        final envelope = routed.buildSessionPreferencesEnvelope(
-          CanonicalEvent(
-            type: CanonicalEventTypes.updateSessionPreferences,
-            sessionId: 'run-session',
-            payload: const {
-              'request_id': 'req-both',
-              'session_id': 'run-session',
-              'provider_instance_id': 'inst-run-projection',
-              'model': 'next-model',
-              'notifications_enabled': false,
-            },
-          ),
+    CanonicalEvent routeCommand({bool withSwitch = false}) => CanonicalEvent(
+      type: CanonicalEventTypes.updateSessionPreferences,
+      sessionId: 'run-session',
+      payload: {
+        'request_id': 'req-route',
+        'session_id': 'run-session',
+        'provider_instance_id': 'inst-run-projection',
+        'model': 'next-model',
+        if (withSwitch) 'notifications_enabled': false,
+      },
+    );
+
+    test('a route-only update keeps the route payload unchanged', () {
+      final envelope = routedHandler().buildSessionPreferencesEnvelope(
+        routeCommand(),
+      );
+
+      expect(envelope, isNotNull);
+      expect(
+        envelope!['event'] ?? envelope['type'],
+        CanonicalEventTypes.sessionPreferencesUpdated,
+      );
+      final payload = Map<String, dynamic>.from(envelope['payload'] as Map);
+      expect(payload['model'], 'next-model');
+      expect(
+        payload.containsKey('metadata'),
+        isFalse,
+        reason: 'the route-only answer gains no conversation projection',
+      );
+      expect(payload.containsKey('permission_mode'), isFalse);
+    });
+
+    test(
+      'one update changing the model and the switch answers the stored switch',
+      () {
+        // A legacy row stored the permission flag as a string; the shared
+        // projection must normalize it instead of forwarding the raw value.
+        sessions.saveSessionMetadata('run-session', {
+          'execution_root': '/work/root',
+          'workspace_id': 'exec_root:/work/root',
+          'workspace_name': 'root',
+          'workspace_path': '/work/root',
+          'allow_all_tools': 'true',
+        });
+
+        final envelope = routedHandler().buildSessionPreferencesEnvelope(
+          routeCommand(withSwitch: true),
         );
 
         expect(envelope, isNotNull);
@@ -965,6 +1000,13 @@ void main() {
           isFalse,
           reason: 'the route event is the only answer, so it carries the switch',
         );
+        expect(
+          metadata['allow_all_tools'],
+          isTrue,
+          reason: 'the legacy string is normalized by the projection owner',
+        );
+        expect(payload['permission_mode'], 'full_access');
+        expect(payload['workspace_id'], 'exec_root:/work/root');
       },
     );
   });

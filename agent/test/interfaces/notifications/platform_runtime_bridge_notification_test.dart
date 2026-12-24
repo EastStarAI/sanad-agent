@@ -1,13 +1,22 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
+import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/support/session_notification_preference.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:test/test.dart';
 
 const _sessionId = 'session-1';
@@ -101,6 +110,11 @@ final class _Harness {
       isTrue,
     );
   }
+}
+
+final class _NoopTimer implements NotificationTimer {
+  @override
+  void cancel() {}
 }
 
 void main() {
@@ -316,6 +330,190 @@ void main() {
           isFalse,
           reason: 'an answered ask must never escalate after the answer',
         );
+      },
+    );
+  });
+
+  group('elicitation notification identity', () {
+    late Directory tempDir;
+    late SessionManager sessions;
+    late SuspendedCheckpointStore checkpoints;
+    late List<NotificationInstructionMessage> instructions;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('elicitation-identity-');
+      setSanadHomeOverride(tempDir.path);
+      await getIt.reset();
+      SessionManager.resetForTesting();
+      getIt.allowReassignment = true;
+      sessions = SessionManager();
+      getIt.registerSingleton<SessionManager>(sessions);
+      checkpoints = SuspendedCheckpointStore(sessionManager: sessions);
+      getIt.registerSingleton<SuspendedCheckpointStore>(checkpoints);
+      instructions = [];
+    });
+
+    tearDown(() async {
+      await getIt.reset();
+      SessionManager.resetForTesting();
+      setSanadHomeOverride(null);
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    NotificationDispatcher emptyDispatcher() => NotificationDispatcher(
+      sink: instructions.add,
+      presence: _Presence({_instance}),
+      profiles: ClientInstanceProfiles(),
+      sessionTitle: (sessionId) => 'Fix the build',
+      timerFactory: (delay, onFire) => _NoopTimer(),
+    );
+
+    void registerOrigin(PlatformRuntimeBridge bridge) {
+      bridge
+        ..registerSessionOrigin(
+          _sessionId,
+          OriginContext(
+            platformFamily: PlatformFamily.sanadClient,
+            transport: PlatformTransport.local,
+            platformId: 'local-daemon',
+            sessionId: _sessionId,
+            clientInstanceId: _instance,
+          ),
+        )
+        ..attachResponseSink((_) {});
+    }
+
+    Map<String, dynamic> elicitationPayload({required String requestId}) => {
+      'tool_name': McpElicitation.toolName,
+      'request_id': requestId,
+      'elicitation': {
+        'server_name': 'gmail',
+        'message': 'Send the prepared email?',
+        'fields': <dynamic>[],
+      },
+    };
+
+    test(
+      'the real producer stores only the withdrawal identity and deletes it when the ask ends',
+      () async {
+        final bridge = PlatformRuntimeBridge(
+          notifications: emptyDispatcher(),
+          checkpointStore: checkpoints,
+        );
+        registerOrigin(bridge);
+
+        final pending = bridge.requestElicitationPermission(
+          sessionId: _sessionId,
+          payload: elicitationPayload(requestId: 'elicit-durable'),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        final stored = sessions.getSuspendedCheckpointByRequestId(
+          'elicit-durable',
+        );
+        expect(stored, isNotNull);
+        expect(stored!.status, SuspendedCheckpoint.notificationPendingStatus);
+        expect(stored.toolArguments, isEmpty);
+        expect(stored.permissionPayload.keys, isNot(contains('elicitation')));
+        expect(
+          stored.permissionPayload.toString(),
+          isNot(contains('Send the prepared email')),
+          reason: 'only the withdrawal identity is durable, never the form',
+        );
+        expect(await checkpoints.listRecoverable(), isEmpty);
+        expect(await checkpoints.listAwaitingPermission(), isEmpty);
+
+        final outcome = await bridge.handlePermissionResponse(
+          CanonicalEvent(
+            type: CanonicalEventTypes.toolPermissionResponse,
+            sessionId: _sessionId,
+            payload: const {
+              'session_id': _sessionId,
+              'request_id': 'elicit-durable',
+              'elicitation_action': 'cancel',
+            },
+          ),
+        );
+        expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
+        await pending;
+
+        expect(
+          sessions.getSuspendedCheckpointByRequestId('elicit-durable'),
+          isNull,
+          reason: 'the identity ends with the ask',
+        );
+      },
+    );
+
+    test(
+      'after a restart an empty dispatcher withdraws the stored identity and the call is not answerable',
+      () async {
+        final before = PlatformRuntimeBridge(
+          notifications: emptyDispatcher(),
+          checkpointStore: checkpoints,
+        );
+        registerOrigin(before);
+        final pending = before.requestElicitationPermission(
+          sessionId: _sessionId,
+          payload: elicitationPayload(requestId: 'elicit-restart'),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          sessions.getSuspendedCheckpointByRequestId('elicit-restart'),
+          isNotNull,
+        );
+
+        // A restart: a fresh bridge and dispatcher over the same durable state.
+        final afterRestart = PlatformRuntimeBridge(
+          checkpointStore: checkpoints,
+        );
+        expect(
+          afterRestart.pendingPermissionRequestIdsForSession(_sessionId),
+          isEmpty,
+        );
+        final refusal = await afterRestart.handlePermissionResponse(
+          CanonicalEvent(
+            type: CanonicalEventTypes.toolPermissionResponse,
+            sessionId: _sessionId,
+            payload: const {
+              'session_id': _sessionId,
+              'request_id': 'elicit-restart',
+              'elicitation_action': 'accept',
+            },
+          ),
+        );
+        expect(refusal.isSuccess, isFalse);
+        expect(refusal.errorCode, 'ALREADY_RESOLVED');
+
+        final restartedDispatcher = emptyDispatcher();
+        applySessionNotificationPreference(
+          sessionManager: sessions,
+          notifications: restartedDispatcher,
+          sessionId: _sessionId,
+          enabled: false,
+        );
+
+        final withdrawals = instructions
+            .where(
+              (instruction) =>
+                  instruction.eventType ==
+                  CanonicalEventTypes.notificationWithdraw,
+            )
+            .toList(growable: false);
+        expect(withdrawals, hasLength(1));
+        final withdrawn =
+            withdrawals.single.payload[NotificationWire.payloadKey]
+                as Map<String, dynamic>;
+        expect(
+          withdrawn['event_id'],
+          NotificationAsk.eventIdFor(_sessionId, 'elicit-restart'),
+        );
+        expect(withdrawn['reason'], 'notifications_disabled');
+
+        // The original waiter is abandoned by the restart; ending it here
+        // leaves no live timer behind.
+        await before.cancelPendingElicitationPermissions(sessionId: _sessionId);
+        await pending;
       },
     );
   });

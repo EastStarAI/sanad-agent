@@ -1,3 +1,4 @@
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
@@ -20,44 +21,57 @@ void applySessionNotificationPreference({
   metadata[notificationsEnabledMetadataKey] = enabled;
   sessionManager.saveSessionMetadata(sessionId, metadata);
   if (!enabled) {
+    final stored = _notifiableCheckpoints(sessionManager, sessionId);
     notifications?.onNotificationsDisabled(
       sessionId,
-      unresolvedAsks: unresolvedAsks(sessionManager, sessionId),
+      unresolvedAsks: stored.map(_askFor),
     );
+    // A notification-only identity has no pending ask left to answer, so the
+    // withdrawal ends it. An awaiting checkpoint stays: the switch silences
+    // the notification, not the question.
+    for (final checkpoint in stored) {
+      if (checkpoint.status == SuspendedCheckpoint.notificationPendingStatus) {
+        sessionManager.deleteSuspendedCheckpointByRequestId(
+          checkpoint.requestId,
+        );
+      }
+    }
   }
 }
 
-/// The asks of [sessionId] that durable storage still records as awaiting an
-/// answer.
+/// The suspended checkpoints that may still have a notification shown.
 ///
-/// A restart empties the dispatcher's in-memory map, but an unresolved ask
-/// keeps its suspended checkpoint, so the notification identity is derived
-/// from `(session_id, request_id)` and the kind from the stored tool name and
-/// payload. No notification table is added: the checkpoint already is the
-/// durable record of a pending ask.
-Iterable<NotificationAsk> unresolvedAsks(
+/// `awaiting_permission` is an answerable ask. `notification_pending` is the
+/// withdrawal identity of an ask whose request lived only in memory (an MCP
+/// elicitation), kept so a restart can still withdraw it.
+List<SuspendedCheckpoint> _notifiableCheckpoints(
   SessionManager sessionManager,
   String sessionId,
-) sync* {
-  for (final checkpoint in sessionManager.listSuspendedCheckpoints(
-    status: 'awaiting_permission',
-  )) {
-    if (checkpoint.sessionId != sessionId) continue;
-    yield NotificationAsk(
-      sessionId: sessionId,
-      requestId: checkpoint.requestId,
-      eventId: NotificationAsk.eventIdFor(sessionId, checkpoint.requestId),
-      kind: _askKind(checkpoint.toolName, checkpoint.permissionPayload),
-      excerpt: '',
-    );
-  }
-}
+) => [
+  for (final checkpoint in sessionManager.listSuspendedCheckpoints())
+    if (checkpoint.sessionId == sessionId &&
+        (checkpoint.status == 'awaiting_permission' ||
+            checkpoint.status ==
+                SuspendedCheckpoint.notificationPendingStatus))
+      checkpoint,
+];
+
+NotificationAsk _askFor(SuspendedCheckpoint checkpoint) => NotificationAsk(
+  sessionId: checkpoint.sessionId,
+  requestId: checkpoint.requestId,
+  eventId: NotificationAsk.eventIdFor(
+    checkpoint.sessionId,
+    checkpoint.requestId,
+  ),
+  kind: _askKind(checkpoint.toolName, checkpoint.permissionPayload),
+  excerpt: '',
+);
 
 /// The kind the live suspension was notified as.
 ///
 /// Mirrors the platform bridge: a question tool, a secret form, or a payload
-/// carrying questions is a user-input ask; every other blocking tool is a
-/// permission request.
+/// carrying questions is a user-input ask; every other blocking tool
+/// (including an MCP elicitation) is a permission request.
 NotificationKind _askKind(String toolName, Map<String, dynamic> payload) {
   final isUserInput =
       toolName == 'system_ask_user' ||

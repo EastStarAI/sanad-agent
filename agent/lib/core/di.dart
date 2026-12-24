@@ -608,6 +608,10 @@ void setupDI() {
         metadata: getIt<UserSecretMetadataRepository>(),
       ),
       notifications: getIt<NotificationDispatcher>(),
+      // An MCP elicitation's request lives only in memory; its withdrawal
+      // identity is kept in the suspended checkpoints so a restart can still
+      // withdraw the notification.
+      checkpointStore: getIt<SuspendedCheckpointStore>(),
     ),
   );
   getIt.registerLazySingleton<SuspendedCheckpointStore>(

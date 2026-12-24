@@ -2132,8 +2132,11 @@ projection.
   `session_updated`; its `metadata.notifications_enabled` is the stored value.
 - An update that also changes the provider or model answers
   `session_preferences_updated` instead, because the route transition is its
-  own durable event. That event carries the route fields and the stored session
-  metadata, so a switch sent in the same update is projected too.
+  own durable event. That event keeps the route's event id, carries the route
+  fields, and when the same update changes anything else it also carries the
+  same conversation projection `session_updated` uses (metadata, workspace,
+  permission mode), so a switch sent with the model is projected too. A
+  route-only update keeps its route payload unchanged.
 - An Agent that predates the switch does not advertise
   `session_notifications_v1`, so the Client hides the switch instead of
   offering a control that cannot persist. A null reply to a preferences
@@ -2149,8 +2152,12 @@ projection.
   Client withdraws by session and event id, so the reason is informational.
   The withdrawal is derived from the ask's suspended checkpoint when this
   process no longer remembers it (after a restart), so a notification shown
-  before the restart is still withdrawn on every device that got it, and the
-  checkpoint stays awaiting an answer;
+  before the restart is still withdrawn on every device that got it, and an
+  ordinary checkpoint stays awaiting an answer. An MCP elicitation's request
+  lives only in memory, so it keeps just its withdrawal identity in a
+  `notification_pending` checkpoint: recovery never lists that status, so the
+  interrupted call is not answerable, and the identity is deleted when the ask
+  ends;
 - turning it back on never resends a withdrawn ask;
 - the ask card, the attention mark, and in-app conversation state are not
   affected: the switch only silences notifications. Per-device preferences

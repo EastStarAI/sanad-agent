@@ -16,6 +16,7 @@ import 'package:sanad_agent/interfaces/runtime/runtime_event_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
+import 'elicitation_notification_identity.dart';
 import 'pending_permission_entry.dart';
 
 export 'pending_permission_entry.dart';
@@ -62,8 +63,12 @@ class PlatformRuntimeBridge {
   PlatformRuntimeBridge({
     SecretAcquisition? secretAcquisition,
     NotificationDispatcher? notifications,
+    SuspendedCheckpointStore? checkpointStore,
   }) : _secretAcquisitionProvided = secretAcquisition,
-       _notifications = notifications;
+       _notifications = notifications,
+       _elicitationIdentity = ElicitationNotificationIdentity(
+         store: checkpointStore,
+       );
 
   final SecretAcquisition? _secretAcquisitionProvided;
 
@@ -73,6 +78,9 @@ class PlatformRuntimeBridge {
   /// tests, an embedded runtime) keeps working: an absent dispatcher means the
   /// bridge decides nothing about notifying, exactly as before plan 174.
   final NotificationDispatcher? _notifications;
+
+  /// Durable identity of an elicitation notification across a restart.
+  final ElicitationNotificationIdentity _elicitationIdentity;
   late final SecretAcquisition _secretAcquisition =
       _secretAcquisitionProvided ?? SecretAcquisition();
 
@@ -351,6 +359,7 @@ class PlatformRuntimeBridge {
       eventId: eventId,
     );
     _notifyAskCreated(pending: pending, eventId: eventId, origin: origin);
+    await _elicitationIdentity.store(pending);
 
     try {
       final future = completer.future;
@@ -382,6 +391,7 @@ class PlatformRuntimeBridge {
       rethrow;
     } finally {
       _pendingPermissionRequests.remove(requestId);
+      await _elicitationIdentity.delete(pending);
     }
   }
 

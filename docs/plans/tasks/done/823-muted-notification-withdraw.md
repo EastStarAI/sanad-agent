@@ -60,15 +60,23 @@ The Agent decides; the Clients follow. No cloud-server change and no
 - [x] `run_session_permission_projection_test.dart`: one update carrying
       `model` and `notifications_enabled` answers `session_preferences_updated`
       whose payload carries the stored `metadata.notifications_enabled`.
+- [x] `platform_runtime_bridge_notification_test.dart`: the real elicitation
+      producer stores only its withdrawal identity, deletes it when the ask
+      ends, and after a restart an empty dispatcher's switch-off withdraws it
+      while the interrupted MCP call stays unanswerable.
+- [x] `run_session_permission_projection_test.dart`: the route-only answer is
+      unchanged, and the combined route+switch answer uses the session
+      projection, including a legacy string `allow_all_tools`.
 
 ### G2 - Implementation
 - [x] `NotificationDispatcher.onNotificationsDisabled` also withdraws durable
       asks supplied by its caller, skipping keys already retired.
 - [x] `applySessionNotificationPreference` derives those asks from the
-      session's `awaiting_permission` checkpoints (identity from request id,
-      kind from the stored tool name and payload) and passes them on off.
-- [x] `buildSessionPreferencesEnvelope` adds the stored metadata to the
-      `session_preferences_updated` payload when the switch changed too.
+      session's suspended checkpoints (identity from request id, kind from the
+      stored tool name and payload) and passes them on off.
+- [x] `buildSessionPreferencesEnvelope` adds the session projection to the
+      `session_preferences_updated` payload when more than the route changed,
+      keeping the route event id and the route-only payload.
 
 ### G3 - Documentation
 - [x] `docs/technical/communication_protocols.md` §7.13 states the restart-safe
@@ -85,15 +93,17 @@ The Agent decides; the Clients follow. No cloud-server change and no
 
 ## Acceptance Criteria
 
-- [x] Given a notification shown before the Agent restarted, when the
-      conversation's switch is turned off after the restart, then one
-      withdrawal with reason `notifications_disabled` is published for the
-      ask's derived event id and it reaches the account.
+- [x] Given a notification shown before the Agent restarted, including an MCP
+      elicitation whose request lived only in memory, when the conversation's
+      switch is turned off after the restart, then one withdrawal with reason
+      `notifications_disabled` is published for the ask's derived event id and
+      it reaches the account, while the interrupted call stays unanswerable.
 - [x] Given no stored unresolved checkpoint, when the switch turns off, then
       only the in-memory asks are withdrawn as before.
 - [x] Given one update carrying a model change and a switch change, then the
       `session_preferences_updated` payload carries the route transition and
-      `metadata.notifications_enabled` from storage.
+      the session projection's `metadata` (a legacy string `allow_all_tools`
+      included), while a route-only update keeps its payload unchanged.
 - [x] Given a switch-only update, then `session_updated` still answers with the
       full projection, and given a route-only update, then the route event
       carries no metadata it did not change.
