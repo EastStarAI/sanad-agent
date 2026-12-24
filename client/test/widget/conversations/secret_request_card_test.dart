@@ -13,21 +13,35 @@ class _RecordingInputCubit extends Cubit<ConversationInputState> implements Conv
   final List<Map<String, String>> submitted = [];
   int skips = 0;
   int answers = 0;
+  int submitFailures = 0;
+  int skipFailures = 0;
 
   @override
-  Future<void> submitSecretRequest({
+  Future<bool> submitSecretRequest({
     required DeviceSuspendedRequest request,
     required Map<String, String> values,
   }) async {
     submitted.add(Map.of(values));
+    if (submitFailures > 0) {
+      submitFailures--;
+      emit(state.copyWith(error: 'Answer refused.'));
+      return false;
+    }
+    return true;
   }
 
   @override
-  Future<void> denyPendingSuspendedRequest({
+  Future<bool> denyPendingSuspendedRequest({
     required DeviceSuspendedRequest request,
     String? comment,
   }) async {
     skips++;
+    if (skipFailures > 0) {
+      skipFailures--;
+      emit(state.copyWith(error: 'Answer refused.'));
+      return false;
+    }
+    return true;
   }
 
   @override
@@ -128,6 +142,37 @@ void main() {
     await tester.tap(find.byKey(const Key('secret_request_save_btn')));
     await tester.pump();
     expect(cubit.submitted, hasLength(1));
+  });
+
+  testWidgets('a refused secret answer keeps masked values and unlocks Save and Skip for retry', (tester) async {
+    cubit.submitFailures = 1;
+    await pump(tester, _request());
+    final passwordField = find.byKey(const Key('secret_input_DEMO_DB_PASSWORD'));
+    final saveButton = find.byKey(const Key('secret_request_save_btn'));
+    final skipButton = find.byKey(const Key('secret_request_skip_btn'));
+    await tester.enterText(passwordField, 'dummy-secret');
+    await tester.tap(saveButton);
+    await tester.pump();
+
+    expect(field(tester, 'DEMO_DB_PASSWORD').controller!.text, 'dummy-secret');
+    expect(field(tester, 'DEMO_DB_PASSWORD').obscureText, isTrue);
+    expect(tester.widget<FilledButton>(saveButton).onPressed, isNotNull);
+    expect(tester.widget<OutlinedButton>(skipButton).onPressed, isNotNull);
+    expect(cubit.state.error, isNot(contains('dummy-secret')));
+
+    await tester.tap(saveButton);
+    await tester.pump();
+    expect(cubit.submitted, hasLength(2));
+    expect(cubit.submitted.last, {'DEMO_DB_PASSWORD': 'dummy-secret'});
+    expect(field(tester, 'DEMO_DB_PASSWORD').controller!.text, isEmpty);
+
+    cubit.skipFailures = 1;
+    await tester.enterText(passwordField, 'skip-secret');
+    await tester.tap(skipButton);
+    await tester.pump();
+    expect(field(tester, 'DEMO_DB_PASSWORD').controller!.text, isEmpty);
+    expect(tester.widget<OutlinedButton>(skipButton).onPressed, isNotNull);
+    expect(cubit.state.error, isNot(contains('skip-secret')));
   });
 
   testWidgets('skip denies without sending values', (tester) async {

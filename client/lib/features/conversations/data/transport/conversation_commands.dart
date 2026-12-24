@@ -23,6 +23,7 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/conversat
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
 import 'package:uuid/uuid.dart';
 
@@ -610,8 +611,7 @@ class ConversationCommands {
         if (nextModel != null && nextModel.isNotEmpty) 'model': nextModel,
         if (nextProviderId != null && nextProviderId.isNotEmpty) 'provider_instance_id': nextProviderId,
         if (hasThinkingModeUpdate) 'thinking_mode': nextThinkingMode ?? '',
-        if (notificationsEnabled != null)
-          'notifications_enabled': notificationsEnabled,
+        if (notificationsEnabled != null) 'notifications_enabled': notificationsEnabled,
       },
       requestId: requestId,
     );
@@ -764,8 +764,7 @@ class ConversationCommands {
     displayName: displayName,
   );
 
-  Future<void> removeWorkspace({required String workspaceId}) =>
-      _workspace.removeWorkspace(workspaceId: workspaceId);
+  Future<void> removeWorkspace({required String workspaceId}) => _workspace.removeWorkspace(workspaceId: workspaceId);
 
   Future<DeviceWorkspace> relocateWorkspace({
     required String workspaceId,
@@ -781,11 +780,9 @@ class ConversationCommands {
   Future<void> renameFolder({required String path, required String newName}) =>
       _workspace.renameFolder(path: path, newName: newName);
 
-  Future<void> deleteFolder({required String path}) =>
-      _workspace.deleteFolder(path: path);
+  Future<void> deleteFolder({required String path}) => _workspace.deleteFolder(path: path);
 
-  Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) =>
-      _workspace.getWorkspacePolicy(workspacePath);
+  Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) => _workspace.getWorkspacePolicy(workspacePath);
 
   Future<WorkspacePolicy> setWorkspacePermissionMode({
     required String workspaceId,
@@ -799,8 +796,7 @@ class ConversationCommands {
     sessionId: sessionId,
   );
 
-  Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) =>
-      _workspace.watchWorkspacePolicy(workspaceId);
+  Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) => _workspace.watchWorkspacePolicy(workspaceId);
 
   Future<List<CanonicalEvent>> loadSessionHistory(
     String sessionId, {
@@ -817,11 +813,9 @@ class ConversationCommands {
     String anchorEventId,
   ) => _history.loadAnchoredSessionHistory(sessionId, anchorEventId);
 
-  Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) =>
-      _history.loadOlderSessionHistory(sessionId);
+  Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) => _history.loadOlderSessionHistory(sessionId);
 
-  Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) =>
-      _history.loadNewerSessionHistory(sessionId);
+  Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) => _history.loadNewerSessionHistory(sessionId);
 
   /// Repairs one running assistant stream through the narrow
   /// `session.stream_state` query.
@@ -913,8 +907,9 @@ class ConversationCommands {
   }) async {
     if (!_gateway.isConnected) return;
 
-    _gateway.sendCommand(
+    final result = await _gateway.request(
       command: 'tool_permission_response',
+      requestId: generateConversationRequestId(),
       payload: {
         'session_id': request.sessionId,
         'request_id': request.requestId,
@@ -927,14 +922,17 @@ class ConversationCommands {
         if (secretValues != null && secretValues.isNotEmpty) 'secret_values': secretValues,
         // Elicitation answers travel only with this response command. Submitted
         // values are included only for an explicit accept, never on dismiss.
-        if (elicitationAction != null && elicitationAction.isNotEmpty)
-          'elicitation_action': elicitationAction,
-        if (elicitationAction == 'accept' &&
-            elicitationContent != null &&
-            elicitationContent.isNotEmpty)
+        if (elicitationAction != null && elicitationAction.isNotEmpty) 'elicitation_action': elicitationAction,
+        if (elicitationAction == 'accept' && elicitationContent != null && elicitationContent.isNotEmpty)
           'elicitation_content': elicitationContent,
       },
     );
+    final error = responseError(result);
+    if (error != null) {
+      throw SuspendedAnswerFailure(
+        error.message ?? 'The request was not answered.',
+        code: error.code,
+      );
+    }
   }
 }
-

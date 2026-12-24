@@ -2,10 +2,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 /// The waiting cards of [sessionId] in [state], in request order.
 List<DeviceSuspendedRequest> pendingRequestsFor(
@@ -14,8 +17,8 @@ List<DeviceSuspendedRequest> pendingRequestsFor(
 ) => sessionId == null
     ? const []
     : state.effectivePendingSuspendedRequests
-        .where((request) => request.sessionId == sessionId)
-        .toList(growable: false);
+          .where((request) => request.sessionId == sessionId)
+          .toList(growable: false);
 
 /// Whether [current] changes the waiting cards shown for [sessionId].
 bool pendingRequestsChanged(
@@ -98,25 +101,30 @@ class _PendingCardsTailState extends State<PendingCardsTail> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      NotificationListener<SizeChangedLayoutNotification>(
-        onNotification: (_) {
-          widget.onLayoutChanged();
-          return false;
-        },
-        child: SizeChangedLayoutNotifier(
-          child: BlocBuilder<ConversationInputCubit, ConversationInputState>(
-            buildWhen: (previous, current) =>
-                pendingRequestsChanged(previous, current, widget.sessionId),
-            builder: (context, state) => PendingInteractiveCards(
-              key: widget.cardsKey,
-              requests: pendingRequestsFor(state, widget.sessionId),
-              highlightedRequestId: _highlightedRequestId,
-              revealRevision: _appliedRevision,
-              onRevealCard: widget.onRevealCard,
-              translucent: widget.translucent,
-            ),
-          ),
+  Widget build(BuildContext context) => NotificationListener<SizeChangedLayoutNotification>(
+    onNotification: (_) {
+      widget.onLayoutChanged();
+      return false;
+    },
+    child: SizeChangedLayoutNotifier(
+      child: BlocConsumer<ConversationInputCubit, ConversationInputState>(
+        listenWhen: (previous, current) =>
+            previous.error != current.error && current.error == SuspendedAnswerFailure.workspaceUnavailable,
+        listener: (context, state) => ToastUtils.showError(
+          context,
+          AppLocalizations.of(context)!.suspendedAnswerFolderMissing,
+          key: const ValueKey('suspended-answer-folder-missing'),
         ),
-      );
+        buildWhen: (previous, current) => pendingRequestsChanged(previous, current, widget.sessionId),
+        builder: (context, state) => PendingInteractiveCards(
+          key: widget.cardsKey,
+          requests: pendingRequestsFor(state, widget.sessionId),
+          highlightedRequestId: _highlightedRequestId,
+          revealRevision: _appliedRevision,
+          onRevealCard: widget.onRevealCard,
+          translucent: widget.translucent,
+        ),
+      ),
+    ),
+  );
 }
