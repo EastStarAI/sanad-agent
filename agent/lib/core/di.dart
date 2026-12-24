@@ -60,6 +60,7 @@ import 'package:sanad_agent/plugins/plugin_manager.dart';
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence_controller.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
@@ -249,6 +250,15 @@ void setupDI() {
       repository: getIt<PersistedRuntimeStateRepository>().backgroundTasks,
       busySessions: getIt<SessionRunOrchestrator>().busySessions,
       delivery: getIt<BackgroundResultDeliveryService>(),
+      onRequestEnded: (sessionId, requestId, toolName) {
+        if (!getIt.isRegistered<NotificationDispatcher>()) return;
+        getIt<NotificationDispatcher>().onAskResolved(
+          sessionId: sessionId,
+          requestId: requestId,
+          kind: PendingPermissionEntry.notificationKindForToolName(toolName),
+          reason: NotificationWithdrawReason.resolved,
+        );
+      },
     ),
   );
   // Settles the durable background records a previous daemon left behind:
@@ -687,6 +697,11 @@ void setupDI() {
       notificationsEnabled: (sessionId) => sessionNotificationsEnabled(
         getIt<SessionManager>().getSessionMetadata(sessionId),
       ),
+      // The single owner of "is this request still open": a moved question's
+      // checkpoint survives the turn that started it, so turn end keeps its
+      // notification until the answer, cancel, timeout, or deletion ends it.
+      isRequestOpen: (sessionId, requestId) =>
+          getIt<SessionManager>().isRequestOpen(sessionId, requestId),
       sink: (instruction) {
         if (!getIt.isRegistered<GatewayManager>()) return;
         getIt<GatewayManager>().publishFamilyEvent(
