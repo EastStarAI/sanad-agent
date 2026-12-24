@@ -1,5 +1,6 @@
 import 'package:logging/logging.dart';
 
+import '../../capabilities/runtime/interactive_request_answer.dart';
 import '../../capabilities/secrets/secret_acquisition.dart';
 
 class PermissionDecisionOutcome {
@@ -39,6 +40,15 @@ class PermissionDecisionValidator {
         errorCode: 'INVALID_INTERVENTION_KIND',
         errorMessage:
             'Cannot submit an answer to an ordinary tool permission request.',
+      );
+    }
+
+    if (InteractiveRequestAnswer.hasContradictoryPermissionDecision(payload)) {
+      return const PermissionDecisionOutcome.failure(
+        outcome: 'invalid_decision',
+        errorCode: 'CONTRADICTORY_DECISION',
+        errorMessage:
+            'Contradictory decision: a skip cannot allow the tool to run.',
       );
     }
 
@@ -101,6 +111,10 @@ class PermissionDecisionValidator {
   static PermissionDecisionOutcome? validateClarificationDecision(
     Map<String, dynamic> payload,
   ) {
+    if (!payload.containsKey('answer') &&
+        InteractiveRequestAnswer.isTypedMarker(payload)) {
+      return null;
+    }
     if (!payload.containsKey('answer')) {
       return const PermissionDecisionOutcome.failure(
         outcome: 'wrong_kind',

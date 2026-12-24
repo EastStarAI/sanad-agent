@@ -174,11 +174,22 @@ class SuspendedResumeService {
     // A secret request resumes from the bridge-sanitized decision only: the
     // values were stored before this point and are never part of it.
     final isSecretRequest = checkpoint.toolName == SecretToolNames.request;
+    // A skip that also claims the allow bit is contradictory, and the allow
+    // bit is what authorizes execution on the restored path.
+    if (InteractiveRequestAnswer.hasContradictoryPermissionDecision(
+      decision,
+    )) {
+      return false;
+    }
     if (isSecretRequest) {
-      if (!decision.containsKey(SecretAcquisition.outcomeKey)) return false;
+      if (!decision.containsKey(SecretAcquisition.outcomeKey) &&
+          !InteractiveRequestAnswer.decisionTimedOut(decision)) {
+        return false;
+      }
     } else if (isAskUser) {
       final answer = decision['answer']?.toString().trim();
-      if (answer == null || answer.isEmpty) {
+      if ((answer == null || answer.isEmpty) &&
+          !InteractiveRequestAnswer.isTypedMarker(decision)) {
         return false;
       }
     } else {
@@ -297,7 +308,14 @@ class SuspendedResumeService {
 
     final answer = InteractiveRequestAnswer.forDecision(
       toolName: checkpoint.toolName,
-      arguments: checkpoint.toolArguments,
+      // An older checkpoint may keep the normalized request only in its
+      // permission payload; the recorded tool arguments win when both exist.
+      arguments: {
+        ...checkpoint.permissionPayload,
+        if (checkpoint.permissionPayload['tool_input'] case final Map input)
+          ...Map<String, dynamic>.from(input),
+        ...checkpoint.toolArguments,
+      },
       decision: decision,
     );
     final forcedOutput = answer.reachesModel ? answer.resultText : null;

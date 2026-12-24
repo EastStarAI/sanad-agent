@@ -65,6 +65,22 @@ class _MemoryCheckpointStore extends SuspendedCheckpointStore {
       byRequestId[requestId];
 
   @override
+  Future<bool> claimDecision({
+    required String requestId,
+    required String status,
+    Map<String, dynamic>? resolvedDecision,
+  }) async {
+    final current = byRequestId[requestId];
+    if (current == null || current.status != status) return false;
+    byRequestId[requestId] = current.copyWith(
+      status: 'decision_ready',
+      resolvedDecision: resolvedDecision,
+      updatedAt: DateTime.now(),
+    );
+    return true;
+  }
+
+  @override
   Future<void> deleteByRequestId(String requestId) async {
     byRequestId.remove(requestId);
   }
@@ -100,7 +116,8 @@ void main() {
     fields: const {'questions': []},
   );
 
-  test('a cancelled scope ends the card as cancelled and removes it', () async {
+  test('a cancelled scope ends the card as cancelled and keeps a deadline as '
+      'a typed answer', () async {
     final scope = RunCancellationScope(
       sessionId: 'card-session',
       runId: 'run-card',
@@ -114,6 +131,24 @@ void main() {
 
     await expectLater(asking, throwsA(isA<InteractiveInputCancelled>()));
     expect(bridge.cancelledRequestIds, hasLength(1));
+    final kept = checkpoints.byRequestId.values.single;
+    expect(kept.status, 'decision_ready');
+    expect(kept.resolvedDecision?['outcome'], 'timed_out');
+  });
+
+  test('a plain stop still removes the card', () async {
+    final scope = RunCancellationScope(
+      sessionId: 'card-session',
+      runId: 'run-card',
+      workItemId: null,
+      generation: 1,
+    );
+    final asking = ask(contextFor(scope));
+
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await scope.cancel();
+
+    await expectLater(asking, throwsA(isA<InteractiveInputCancelled>()));
     expect(checkpoints.byRequestId, isEmpty);
   });
 

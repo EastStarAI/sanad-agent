@@ -615,4 +615,40 @@ void main() {
     expect(appender.rows, isEmpty);
     expect(terminated, isEmpty);
   });
+
+  test('a timed-out card is delivered with its typed timeout, not generic '
+      'restart text', () async {
+    insertTask(
+      'task-timeout',
+      toolCallId: 'call-timeout',
+      toolName: 'system_ask_user',
+      status: BackgroundToolTaskStatus.timedOut,
+    );
+    histories[sessionId] = [
+      Message(
+        role: MessageRole.assistant,
+        toolCalls: [
+          ToolCall(
+            id: 'call-timeout',
+            name: 'system_ask_user',
+            arguments: const {
+              'questions': [
+                {'question': 'Which file?', 'options': <String>[]},
+              ],
+            },
+          ),
+        ],
+      ),
+    ];
+
+    await reconcile();
+
+    final entry = appender.rows.single;
+    expect(entry.content, contains('Which file?'));
+    expect(entry.content, contains('timed out'));
+    expect(
+      entry.content,
+      isNot(contains('The daemon restarted before this result was delivered.')),
+    );
+  });
 }

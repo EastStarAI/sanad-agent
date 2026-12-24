@@ -80,6 +80,13 @@ final class InteractiveRequestAnswer {
   static const String legacyQuestionDismissAllAnswer =
       'user skipped this questions';
 
+  /// The outcome name a decision uses for an elapsed deadline.
+  static const String timedOutOutcome = 'timed_out';
+
+  /// Longest request text (command, question, field list) copied into an
+  /// answer. The request is data, not prose: it is bounded before it is quoted.
+  static const int maxRequestTextLength = 400;
+
   static InteractiveRequestKind kindOf(String toolName) =>
       toolName == askUserToolName
       ? InteractiveRequestKind.question
@@ -94,9 +101,22 @@ final class InteractiveRequestAnswer {
   static bool decisionTimedOut(Map<String, dynamic> decision) {
     final outcome = decision['outcome']?.toString();
     return decision['timed_out'] == true ||
-        outcome == 'timed_out' ||
+        outcome == timedOutOutcome ||
         outcome == 'timeout';
   }
+
+  /// Whether a decision says what happened without free answer text: a skip
+  /// or a typed timeout.
+  static bool isTypedMarker(Map<String, dynamic> decision) =>
+      _isSkip(decision) || decisionTimedOut(decision);
+
+  /// Whether a decision asks to skip while also claiming the allow bit.
+  ///
+  /// The allow bit authorizes execution on both the live and the restored
+  /// path, so a contradictory reply is refused before it can.
+  static bool hasContradictoryPermissionDecision(
+    Map<String, dynamic> decision,
+  ) => _isSkip(decision) && decision['allowed'] == true;
 
   /// The answer to one decision.
   ///
@@ -147,17 +167,19 @@ final class InteractiveRequestAnswer {
       );
     }
     final command = _commandOf(arguments);
-    final target = command == null
-        ? 'tool $toolName'
-        : 'tool $toolName: `$command`';
     final didNotRun = command == null
         ? 'The tool did not run.'
         : 'The command did not run.';
+    final commandLine = command == null
+        ? ''
+        : '\nCommand: ${_quoted(command)}';
     if (isTimeout) {
       return InteractiveRequestAnswer(
         kind: InteractiveRequestKind.permission,
         outcome: InteractiveRequestOutcome.timedOut,
-        text: 'The permission request for $target timed out.\n$didNotRun',
+        text:
+            'The permission request for tool $toolName timed out.'
+            '$commandLine\n$didNotRun',
         isError: true,
       );
     }
@@ -173,7 +195,7 @@ final class InteractiveRequestAnswer {
       return InteractiveRequestAnswer(
         kind: InteractiveRequestKind.permission,
         outcome: InteractiveRequestOutcome.skipped,
-        text: 'User skipped permission for $target.\n$didNotRun',
+        text: 'User skipped permission for tool $toolName.$commandLine\n$didNotRun',
         isError: true,
       );
     }
@@ -182,9 +204,10 @@ final class InteractiveRequestAnswer {
       kind: InteractiveRequestKind.permission,
       outcome: InteractiveRequestOutcome.denied,
       text: [
-        'User denied permission for $target.',
+        'User denied permission for tool $toolName.$commandLine',
         didNotRun,
-        if (comment != null && comment.isNotEmpty) 'User comment: $comment',
+        if (comment != null && comment.isNotEmpty)
+          'User comment: ${_bounded(comment)}',
       ].join('\n'),
       isError: true,
     );
@@ -238,7 +261,9 @@ final class InteractiveRequestAnswer {
     bool isTimeout,
   ) {
     final fields = _secretFieldNames(arguments);
-    final named = fields.isEmpty ? 'the secret' : fields.join(', ');
+    final named = fields.isEmpty
+        ? 'the secret'
+        : _bounded(fields.join(', '));
     final status = decision[secretOutcomeKey]?.toString();
     if (status == null && decision['cancelled'] == true && !isTimeout) {
       return InteractiveRequestAnswer(
@@ -304,26 +329,41 @@ final class InteractiveRequestAnswer {
           isError: true,
         );
       case 'skipped':
+      case timedOutOutcome:
+        final timedOut = status == timedOutOutcome;
         return InteractiveRequestAnswer(
           kind: InteractiveRequestKind.secret,
-          outcome: InteractiveRequestOutcome.skipped,
+          outcome: timedOut
+              ? InteractiveRequestOutcome.timedOut
+              : InteractiveRequestOutcome.skipped,
           text: jsonEncode({
-            'status': 'skipped',
+            'status': timedOut ? timedOutOutcome : 'skipped',
             if (fields.isNotEmpty) 'fields': fields,
             'message': fields.isEmpty
-                ? 'The user did not provide the secret.'
-                : 'The user did not provide: ${fields.join(', ')}.',
+                ? (timedOut
+                      ? 'The user did not provide the secret before the '
+                            'time limit.'
+                      : 'The user did not provide the secret.')
+                : (timedOut
+                      ? 'The user did not provide ${_bounded(fields.join(', '))} '
+                            'before the time limit.'
+                      : 'The user did not provide: '
+                            '${_bounded(fields.join(', '))}.'),
           }),
-          isError: false,
+          isError: timedOut,
         );
     }
-    // No sanitized outcome: an old bridge answer keeps today's skip text.
+    // No sanitized outcome: an old bridge answer keeps today's skip text,
+    // with the field names the request already knew.
     return InteractiveRequestAnswer(
       kind: InteractiveRequestKind.secret,
       outcome: InteractiveRequestOutcome.skipped,
       text: jsonEncode({
         'status': 'skipped',
-        'message': 'The user did not provide the secret.',
+        if (fields.isNotEmpty) 'fields': fields,
+        'message': fields.isEmpty
+            ? 'The user did not provide the secret.'
+            : 'The user did not provide: ${_bounded(fields.join(', '))}.',
       }),
       isError: false,
     );
@@ -348,14 +388,15 @@ final class InteractiveRequestAnswer {
             text,
       ];
     }
+    if (raw is String && raw.trim().isNotEmpty) return [raw.trim()];
     final single = arguments['question']?.toString().trim();
     return single == null || single.isEmpty ? const [] : [single];
   }
 
   static String _questionsPhrase(List<String> questions) {
     if (questions.isEmpty) return 'question';
-    if (questions.length == 1) return 'question "${questions.single}"';
-    return 'questions ${questions.map((question) => '"$question"').join('; ')}';
+    if (questions.length == 1) return 'question ${_quoted(questions.single)}';
+    return 'questions ${questions.map(_quoted).join('; ')}';
   }
 
   static bool _isSkipAnswer(
@@ -405,4 +446,12 @@ final class InteractiveRequestAnswer {
         if (field is Map && field['name'] is String) field['name'] as String,
     ];
   }
+
+  /// [value] as bounded, double-quoted data: its own quotes, backslashes and
+  /// newlines are escaped, so request content cannot leave the quotation.
+  static String _quoted(String value) => jsonEncode(_bounded(value));
+
+  static String _bounded(String value) => value.length <= maxRequestTextLength
+      ? value
+      : '${value.substring(0, maxRequestTextLength)}...';
 }

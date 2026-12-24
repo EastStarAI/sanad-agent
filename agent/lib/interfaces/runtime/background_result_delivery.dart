@@ -368,13 +368,17 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     final buffer = StringBuffer()
       ..writeln('Background task ${record.taskId} $state.')
       ..writeln('Tool: ${record.toolName}');
+    final output = result.displayText.trimRight();
     final command = task.arguments['command'];
-    if (command is String && command.trim().isNotEmpty) {
-      buffer.writeln('Command: ${command.trim()}');
+    // The answer already names the command when it came from a card; a second
+    // raw rendering would repeat it outside the answer's escaping.
+    if (command is String &&
+        command.trim().isNotEmpty &&
+        !output.contains(command.trim())) {
+      buffer.writeln('Command: ${_oneLineBounded(command)}');
     }
     final errorCode = result.errorCodeWire;
     if (errorCode != null) buffer.writeln('Error: $errorCode');
-    final output = result.displayText.trimRight();
     if (output.isNotEmpty) {
       buffer
         ..writeln('Output:')
@@ -387,6 +391,13 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
       );
     }
     return buffer.toString();
+  }
+
+  /// One bounded line: a long or multi-line command cannot flood or reshape
+  /// the entry.
+  static String _oneLineBounded(String value) {
+    final flat = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return flat.length <= 200 ? flat : '${flat.substring(0, 200)}...';
   }
 }
 

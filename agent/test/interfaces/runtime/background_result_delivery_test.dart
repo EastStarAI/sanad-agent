@@ -2,6 +2,7 @@
 /// turn or by waking an idle session, and never into a compaction.
 library;
 
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
@@ -96,11 +97,15 @@ void main() {
 
   tearDown(() => state.dispose());
 
-  BackgroundToolTask task(String taskId) => BackgroundToolTask(
+  BackgroundToolTask task(
+    String taskId, {
+    String toolName = 'shell',
+    Map<String, dynamic> arguments = const {'command': 'echo hi'},
+  }) => BackgroundToolTask(
     taskId: taskId,
     sessionId: sessionId,
     toolCallId: 'call-$taskId',
-    toolName: 'shell',
+    toolName: toolName,
     runId: 'run-1',
     generation: 1,
     cancellationScope: RunCancellationScope(
@@ -110,7 +115,7 @@ void main() {
       generation: 1,
     ),
     startedAt: DateTime.utc(2026, 12, 23),
-    arguments: const {'command': 'echo hi'},
+    arguments: arguments,
   );
 
   void insertTask(
@@ -359,6 +364,36 @@ void main() {
 
     expect(fresh.rows.single.content, contains('file edited'));
     expect(fresh.rows.single.content, isNot(contains('which file?')));
+  });
+
+  test('a card answer is delivered as it is, without a second command line',
+      () async {
+    insertTask('task-1', status: BackgroundToolTaskStatus.error);
+    const command = 'rm -rf build';
+    final answer = InteractiveRequestAnswer.forDecision(
+      toolName: 'shell_execute',
+      arguments: const {'command': command},
+      decision: const {'allowed': false},
+    ).text;
+    delivery.onTaskSettled(
+      task(
+        'task-1',
+        toolName: 'shell_execute',
+        arguments: const {'command': command},
+      ),
+      ToolExecutionResult.text(answer, isError: true),
+      BackgroundToolTaskStatus.error,
+    );
+    await delivery.retry(sessionId);
+
+    final content = fresh.rows.single.content!;
+    expect(content, contains(answer));
+    expect(content, contains('Background task task-1 failed.'));
+    expect(
+      command.allMatches(content),
+      hasLength(1),
+      reason: 'the command appears once, inside the answer',
+    );
   });
 
   test('two finished tasks produce two entries and one wake', () async {

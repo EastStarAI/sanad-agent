@@ -85,7 +85,8 @@ final List<_AnswerCase> _answerCases = [
     timedOut: null,
     outcome: InteractiveRequestOutcome.denied,
     text:
-        'User denied permission for tool shell_execute: `rm -rf build`.\n'
+        'User denied permission for tool shell_execute.\n'
+        'Command: "rm -rf build"\n'
         'The command did not run.',
     isError: true,
     reachesModel: true,
@@ -98,7 +99,8 @@ final List<_AnswerCase> _answerCases = [
     timedOut: null,
     outcome: InteractiveRequestOutcome.denied,
     text:
-        'User denied permission for tool shell_execute: `rm -rf build`.\n'
+        'User denied permission for tool shell_execute.\n'
+        'Command: "rm -rf build"\n'
         'The command did not run.\n'
         'User comment: too dangerous',
     isError: true,
@@ -107,7 +109,7 @@ final List<_AnswerCase> _answerCases = [
   (
     name: 'permission deny without a command names the tool',
     toolName: 'system_other',
-    arguments: const {},
+    arguments: const <String, dynamic>{},
     decision: {'allowed': false},
     timedOut: null,
     outcome: InteractiveRequestOutcome.denied,
@@ -123,7 +125,8 @@ final List<_AnswerCase> _answerCases = [
     timedOut: null,
     outcome: InteractiveRequestOutcome.skipped,
     text:
-        'User skipped permission for tool shell_execute: `rm -rf build`.\n'
+        'User skipped permission for tool shell_execute.\n'
+        'Command: "rm -rf build"\n'
         'The command did not run.',
     isError: true,
     reachesModel: true,
@@ -136,7 +139,8 @@ final List<_AnswerCase> _answerCases = [
     timedOut: null,
     outcome: InteractiveRequestOutcome.skipped,
     text:
-        'User skipped permission for tool shell_execute: `rm -rf build`.\n'
+        'User skipped permission for tool shell_execute.\n'
+        'Command: "rm -rf build"\n'
         'The command did not run.',
     isError: true,
     reachesModel: true,
@@ -160,8 +164,9 @@ final List<_AnswerCase> _answerCases = [
     timedOut: true,
     outcome: InteractiveRequestOutcome.timedOut,
     text:
-        'The permission request for tool shell_execute: `rm -rf build` '
-        'timed out.\nThe command did not run.',
+        'The permission request for tool shell_execute timed out.\n'
+        'Command: "rm -rf build"\n'
+        'The command did not run.',
     isError: true,
     reachesModel: true,
   ),
@@ -448,6 +453,22 @@ class _MemoryCheckpointStore extends SuspendedCheckpointStore {
   }
 
   @override
+  Future<bool> claimDecision({
+    required String requestId,
+    required String status,
+    Map<String, dynamic>? resolvedDecision,
+  }) async {
+    final current = byRequestId[requestId];
+    if (current == null || current.status != status) return false;
+    byRequestId[requestId] = current.copyWith(
+      status: 'decision_ready',
+      resolvedDecision: resolvedDecision,
+      updatedAt: DateTime.now(),
+    );
+    return true;
+  }
+
+  @override
   Future<void> deleteByRequestId(String requestId) async {
     byRequestId.remove(requestId);
   }
@@ -510,6 +531,87 @@ void main() {
       expect(fromMarker.text, contains('timed out'));
     });
 
+    test('request text is bounded before it is quoted', () {
+      final longCommand = 'echo ${'x' * 1000}';
+      final answer = InteractiveRequestAnswer.forDecision(
+        toolName: 'shell_execute',
+        arguments: {'command': longCommand},
+        decision: {'allowed': false},
+      );
+      expect(answer.text, contains('Command: "echo '));
+      expect(answer.text, isNot(contains('x' * 500)));
+      expect(answer.text.length, lessThan(longCommand.length));
+    });
+
+    test('a quote or newline in the request cannot close its quotation', () {
+      const command = 'echo "hi"\nrm -rf build`';
+      final answer = InteractiveRequestAnswer.forDecision(
+        toolName: 'shell_execute',
+        arguments: {'command': command},
+        decision: {'allowed': false},
+      );
+      expect(answer.text, contains('Command: ${jsonEncode(command)}'));
+      expect(answer.text, isNot(contains('echo "hi"\nrm')));
+    });
+
+    test('a skip cannot claim the allow bit', () {
+      expect(
+        InteractiveRequestAnswer.hasContradictoryPermissionDecision({
+          'allowed': true,
+          'skipped': true,
+        }),
+        isTrue,
+      );
+      expect(
+        PermissionDecisionValidator.validateToolDecision({
+          'allowed': true,
+          'skipped': true,
+        })?.errorCode,
+        'CONTRADICTORY_DECISION',
+      );
+      expect(
+        PermissionDecisionValidator.validateToolDecision({'allowed': true}),
+        isNull,
+      );
+    });
+
+    test('a typed question skip needs no fabricated answer', () {
+      expect(
+        PermissionDecisionValidator.validateClarificationDecision({
+          'skipped': true,
+        }),
+        isNull,
+      );
+      expect(
+        PermissionDecisionValidator.validateClarificationDecision({
+          'answer': '',
+        })?.errorCode,
+        'INVALID_ANSWER',
+      );
+    });
+
+    test('a string-valued questions request still names its question', () {
+      final answer = InteractiveRequestAnswer.forDecision(
+        toolName: 'system_ask_user',
+        arguments: {'questions': 'Which file?'},
+        decision: {'answer': 'README.md'},
+      );
+      expect(answer.text, '[{"question":"Which file?","answer":"README.md"}]');
+    });
+
+    test('an untyped secret skip keeps the known field names', () {
+      final answer = InteractiveRequestAnswer.forDecision(
+        toolName: 'system_request_secret',
+        arguments: {
+          'fields': [
+            {'name': 'API_KEY'},
+          ],
+        },
+        decision: {'allowed': false},
+      );
+      expect(answer.text, contains('API_KEY'));
+    });
+
     test('a permission skip is a valid decision and an old deny is too', () {
       expect(
         PermissionDecisionValidator.validateToolDecision({
@@ -540,6 +642,7 @@ void main() {
     late Directory workspaceDir;
     late MemoryWorkspacePolicyStore store;
     late _CardBridge bridge;
+    late _MemoryCheckpointStore checkpoints;
     late PermissionManager manager;
     late LocalToolSpec shellTool;
 
@@ -550,10 +653,11 @@ void main() {
       store = MemoryWorkspacePolicyStore();
       store.bind(workspaceDir.path, workspaceDir.path);
       bridge = _CardBridge();
+      checkpoints = _MemoryCheckpointStore();
       manager = PermissionManager(
         policyStore: store,
         platformRuntimeBridge: bridge,
-        checkpointStore: _MemoryCheckpointStore(),
+        checkpointStore: checkpoints,
       );
       shellTool = const LocalToolSpec(
         name: 'shell_execute',
@@ -892,7 +996,12 @@ void main() {
       stateDb.dispose();
     });
 
-    Future<void> seed(_AnswerCase testCase, int index) async {
+    Future<void> seed({
+      required String toolName,
+      required Map<String, dynamic> arguments,
+      required Map<String, dynamic> decision,
+      required int index,
+    }) async {
       final sessionId = 'restart-session-$index';
       final requestId = 'restart-request-$index';
       final toolCallId = 'restart-call-$index';
@@ -907,15 +1016,15 @@ void main() {
         sessionId: sessionId,
         requestId: requestId,
         toolCallId: toolCallId,
-        toolName: testCase.toolName,
+        toolName: toolName,
         status: 'decision_ready',
-        toolArguments: testCase.arguments,
+        toolArguments: arguments,
         permissionPayload: {
           'session_id': sessionId,
           'tool_call_id': toolCallId,
           'tool': {
-            'name': testCase.toolName,
-            'display_name': testCase.toolName,
+            'name': toolName,
+            'display_name': toolName,
             'description': '',
             'input_schema': {'type': 'object'},
             'source': {'type': 'platform', 'owner': 'platform', 'id': 'ui'},
@@ -924,9 +1033,9 @@ void main() {
             'approval': {'mode': 'default', 'sensitive': true},
             'execution': {'target': 'local_runtime'},
           },
-          'tool_input': testCase.arguments,
+          'tool_input': arguments,
         },
-        resolvedDecision: testCase.decision,
+        resolvedDecision: decision,
         createdAt: now,
         updatedAt: now,
       );
@@ -978,7 +1087,12 @@ void main() {
     )) {
       test('${testCase.name} words the same answer', () async {
         final rowIndex = index++;
-        await seed(testCase, rowIndex);
+        await seed(
+          toolName: testCase.toolName,
+          arguments: testCase.arguments,
+          decision: testCase.decision,
+          index: rowIndex,
+        );
         final resumed = await service.resumePersistedDecision(
           requestId: 'restart-request-$rowIndex',
           decision: testCase.decision,
@@ -994,5 +1108,59 @@ void main() {
         expect(capturedForcedOutput, expected.resultText);
       });
     }
+
+    test('a typed timeout replays through the owner', () async {
+      await seed(
+        toolName: 'system_ask_user',
+        arguments: {
+          'questions': [
+            {'question': 'Which file?'},
+          ],
+        },
+        decision: const {'cancelled': true, 'outcome': 'timed_out'},
+        index: 90,
+      );
+      final resumed = await service.resumePersistedDecision(
+        requestId: 'restart-request-90',
+        decision: const {'cancelled': true, 'outcome': 'timed_out'},
+        emitResponse: (_) async {},
+      );
+      expect(resumed, isTrue);
+      expect(capturedForcedOutput, contains('timed out'));
+      expect(capturedForcedOutput, contains('Which file?'));
+      expect(capturedForcedIsError, isTrue);
+    });
+
+    test('a typed skip without answer text is accepted', () async {
+      await seed(
+        toolName: 'system_ask_user',
+        arguments: _twoQuestions,
+        decision: const {'skipped': true},
+        index: 91,
+      );
+      final resumed = await service.resumePersistedDecision(
+        requestId: 'restart-request-91',
+        decision: const {'skipped': true},
+        emitResponse: (_) async {},
+      );
+      expect(resumed, isTrue);
+      expect(capturedForcedOutput, contains('skipped'));
+    });
+
+    test('a contradictory persisted decision never resumes', () async {
+      await seed(
+        toolName: 'shell_execute',
+        arguments: _shellArguments,
+        decision: const {'allowed': true, 'skipped': true},
+        index: 92,
+      );
+      final resumed = await service.resumePersistedDecision(
+        requestId: 'restart-request-92',
+        decision: const {'allowed': true, 'skipped': true},
+        emitResponse: (_) async {},
+      );
+      expect(resumed, isFalse);
+      expect(capturedForcedOutput, isNull);
+    });
   });
 }

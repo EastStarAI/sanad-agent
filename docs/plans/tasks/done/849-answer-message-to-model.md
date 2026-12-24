@@ -157,6 +157,27 @@ timing-flaky and passed alone; the two `interfaces_test` Gate E rows were stale
 `forcedOutput` stubs, updated to the canonical question answer and rerun green
 (41 passed, 4.8s).
 
+## Review round 1 (weight 8)
+
+The review raised six blocking items. Each is closed with one test that failed
+before the fix (verified by stashing only `agent/lib` and rerunning). Product
+change: 178 lines over 6 `lib/` files.
+
+| # | Finding | Fix | Red test |
+|---|---|---|---|
+| 1 | A skip marker with `allowed: true` could authorize | `InteractiveRequestAnswer.hasContradictoryPermissionDecision`; `PermissionDecisionValidator` refuses with `CONTRADICTORY_DECISION`; `SuspendedResumeService` refuses before claiming | owner table row; `a contradictory persisted decision never resumes` |
+| 2 | A waiting deadline was dropped instead of typed | `InteractiveUserInput` claims the checkpoint as `decision_ready` with `{"cancelled": true, "outcome": "timed_out"}` (plus the secret outcome); resume accepts typed markers; `BackgroundTaskRestartReconciler` words a timed-out record through the owner | `keeps a deadline as a typed answer`; `a timed-out card is delivered with its typed timeout`; `a typed timeout replays through the owner` |
+| 3 | Request text was unbounded and closable by the command itself | the owner bounds it at `maxRequestTextLength` (400) and JSON-quotes it | owner rows for a long command and a quote/newline command |
+| 4 | Background delivery repeated the raw command | canonical body as-is, status/task id beside it, raw command only when the body does not name it | `a card answer is delivered as it is, without a second command line` |
+| 5 | A typed skip without answer text was refused | validator and resume accept `{skipped: true}` without text | owner, validator and restart rows |
+| 6 | Older checkpoints lost request fields | the owner reads string questions and keeps untyped secret fields; resume merges `permissionPayload` + `tool_input` + `toolArguments` | owner and restart rows |
+
+Re-verified: `fvm dart analyze` clean; the four affected suites 88 passed
+(9.1s); `test/guards` 43 passed (13.7s); `check_plan_numbers.rb` and
+`check_done_gates.rb main` exit 0; full `test` 6864 passed, 22 skipped, 5 failed
+(601s) - the same four plan-252 snapshot/payload failures (repaired in another
+branch) plus the known `run_command_test` timing flake, which passed alone (5s).
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
