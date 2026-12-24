@@ -180,7 +180,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dividerColor = theme.colorScheme.outline.withValues(alpha: 0.24);
-    final duration = _isResizing ? Duration.zero : const Duration(milliseconds: 250);
+    final duration = _isResizing ? Duration.zero : chromeAnimationDuration;
     final isRtl = Directionality.of(context) == TextDirection.rtl;
 
     final permanentSidebar = AnimatedContainer(
@@ -250,8 +250,14 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
             child: IconButtonTheme(
               data: IconButtonThemeData(
                 style: IconButton.styleFrom(
-                  minimumSize: const Size(24, 24),
-                  maximumSize: const Size(24, 24),
+                  minimumSize: const Size(
+                    SidebarBreakpoints.topRowButtonSize,
+                    SidebarBreakpoints.topRowButtonSize,
+                  ),
+                  maximumSize: const Size(
+                    SidebarBreakpoints.topRowButtonSize,
+                    SidebarBreakpoints.topRowButtonSize,
+                  ),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   padding: EdgeInsets.zero,
                 ),
@@ -266,10 +272,15 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                       _isPinned
                           ? (isRtl ? Symbols.dock_to_right : Symbols.dock_to_left)
                           : (isRtl ? Symbols.dock_to_left : Symbols.dock_to_right),
-                      size: 16,
+                      size: SidebarBreakpoints.topRowIconSize,
                       color: _isPinned ? theme.colorScheme.onSurface.withValues(alpha: 0.6) : theme.colorScheme.primary,
                     ),
-                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24, maxWidth: 24, maxHeight: 24),
+                    constraints: const BoxConstraints(
+                      minWidth: SidebarBreakpoints.topRowButtonSize,
+                      minHeight: SidebarBreakpoints.topRowButtonSize,
+                      maxWidth: SidebarBreakpoints.topRowButtonSize,
+                      maxHeight: SidebarBreakpoints.topRowButtonSize,
+                    ),
                     padding: EdgeInsets.zero,
                   ),
                   if (AppPlatform.isDesktop) ...[
@@ -284,16 +295,16 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                         onPressed: WindowManagerService.toggleCompactMode,
                         icon: Icon(
                           isCompact ? Symbols.open_in_full : Symbols.phone_iphone,
-                          size: 16,
+                          size: SidebarBreakpoints.topRowIconSize,
                           color: isCompact
                               ? theme.colorScheme.primary
                               : theme.colorScheme.onSurface.withValues(alpha: 0.6),
                         ),
                         constraints: const BoxConstraints(
-                          minWidth: 24,
-                          minHeight: 24,
-                          maxWidth: 24,
-                          maxHeight: 24,
+                          minWidth: SidebarBreakpoints.topRowButtonSize,
+                          minHeight: SidebarBreakpoints.topRowButtonSize,
+                          maxWidth: SidebarBreakpoints.topRowButtonSize,
+                          maxHeight: SidebarBreakpoints.topRowButtonSize,
                         ),
                         padding: EdgeInsets.zero,
                       ),
@@ -305,9 +316,14 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                     onPressed: hasBack ? () => navigate(historyController.goBack(), 'back') : null,
                     icon: const Icon(
                       Icons.arrow_back_rounded,
-                      size: 16,
+                      size: SidebarBreakpoints.topRowIconSize,
                     ),
-                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24, maxWidth: 24, maxHeight: 24),
+                    constraints: const BoxConstraints(
+                      minWidth: SidebarBreakpoints.topRowButtonSize,
+                      minHeight: SidebarBreakpoints.topRowButtonSize,
+                      maxWidth: SidebarBreakpoints.topRowButtonSize,
+                      maxHeight: SidebarBreakpoints.topRowButtonSize,
+                    ),
                     padding: EdgeInsets.zero,
                   ),
                   const SizedBox(width: 4),
@@ -316,9 +332,14 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                     onPressed: hasForward ? () => navigate(historyController.goForward(), 'forward') : null,
                     icon: const Icon(
                       Icons.arrow_forward_rounded,
-                      size: 16,
+                      size: SidebarBreakpoints.topRowIconSize,
                     ),
-                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24, maxWidth: 24, maxHeight: 24),
+                    constraints: const BoxConstraints(
+                      minWidth: SidebarBreakpoints.topRowButtonSize,
+                      minHeight: SidebarBreakpoints.topRowButtonSize,
+                      maxWidth: SidebarBreakpoints.topRowButtonSize,
+                      maxHeight: SidebarBreakpoints.topRowButtonSize,
+                    ),
                     padding: EdgeInsets.zero,
                   ),
                   const SizedBox(width: 8),

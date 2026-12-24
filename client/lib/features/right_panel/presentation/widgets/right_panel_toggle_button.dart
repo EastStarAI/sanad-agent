@@ -18,8 +18,8 @@ class RightPanelToggleButton extends StatelessWidget {
   static const Key buttonKey = Key('right_panel_toggle_btn');
 
   /// The sidebar toggle's target and icon size.
-  static const double targetSize = 24;
-  static const double iconSize = 16;
+  static const double targetSize = SidebarBreakpoints.topRowButtonSize;
+  static const double iconSize = SidebarBreakpoints.topRowIconSize;
 
   /// Breathing room between the toggle and the header content beside it.
   static const double edgeGap = 8;
