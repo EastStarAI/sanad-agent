@@ -5036,6 +5036,12 @@ model_capabilities:
         expect(sendOutcome, 'promoted');
         expect(deleteOutcome, isNot('cancelled'));
         expect(canonical('session.stop_draft_recovery'), isEmpty);
+        // The promoted message runs a turn of its own; let it end before the
+        // teardown closes the database under it.
+        await waitFor(
+          () => !orchestrator.isSessionBusy(sessionId),
+          reason: 'the promoted turn ended',
+        );
       } else {
         expect(rowState, PendingSteerState.cancelled);
         expect(deleteOutcome, 'cancelled');

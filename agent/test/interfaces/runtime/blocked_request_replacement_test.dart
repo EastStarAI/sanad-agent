@@ -2224,7 +2224,6 @@ void main() {
         attachmentIds: attachmentIds,
       ),
     );
-    state.db.execute('DELETE FROM claim_fault');
 
     final carrying = runtime.workItems.findByRequestId(sessionId, 'req-2');
     expect(carrying?.state, SessionWorkState.queued);
@@ -2243,6 +2242,16 @@ void main() {
       reason: 'the in-memory replacement turn keeps the same ordered files',
     );
     expect(adapter.calls, 1, reason: 'the waiting request did not run');
+
+    // The drain retries by itself once the fault is gone; let that turn end
+    // before the teardown removes the runner under it.
+    state.db.execute('DELETE FROM claim_fault');
+    await waitFor(
+      () =>
+          orchestrator.getQueuedEvents(sessionId).isEmpty &&
+          !orchestrator.isSessionBusy(sessionId),
+      reason: 'the replacement turn ended',
+    );
   });
 
   test('a pending steer survives the replacement and Send now runs it once',
