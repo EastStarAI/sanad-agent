@@ -568,6 +568,35 @@ test('missing-report fallback names REVIEW.md, and unknown/malformed watch confi
   }
 });
 
+test('a held task needs enqueue, while a scheduled retry is not stopped; owner comments share the reminder batch', () => {
+  const fx = createFixture('delegate-watch-held-');
+  try {
+    const since = new Date(fx.now()).toISOString();
+    const runDir = writeRun(fx.root, {
+      tasks: {
+        held: { status: 'held', stateSince: since },
+        retry: { status: 'retrying', stateSince: since },
+        backoff: { status: 'blocked', stateSince: since, nextRetryAt: new Date(fx.now() + 1_200_000).toISOString() },
+        failed: { status: 'failed' },
+        gated: { status: 'queued', startAfter: 'failed', queuedAt: new Date(fx.now() + 300_000).toISOString() },
+      },
+      events: [transition(fx.root, 1, 'failed', 'running', 'failed')],
+      active: 2,
+      max: 2,
+    });
+    const inbox = join(fx.root, 'inbox.log');
+    writeFileSync(inbox, 'op: #474 owner comment\n');
+    fx.writeConfig({ version: 'delegate-watch-config.v1', run: runDir, external: [`file:${inbox}`] });
+    fx.advance(600_000);
+    const result = runSupervisor(['watch', '--once'], fx.env);
+    assert.match(result.stdout, /^EVENTS 3\b/m, result.stdout);
+    assert.match(result.stdout, /owner comment[^]*held  STOPPED, needs you \(held, 10m 0s\)  enqueue, or cancel/, result.stdout);
+    assert.match(result.stdout, /^now: STOPPED, needs you: held \(held, 10m 0s\), gated \(start_after_unmet: failed, 5m 0s\)  seats 2\/2 queued=0  running: retry \(10m 0s\), backoff \(10m 0s\)/m);
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test('a blocked task is kept out of running, reminded every 10 minutes across restarts, and stops on continue, cancel, or close', async () => {
   const fx = createFixture('delegate-watch-stopped-remind-');
   let handle;
@@ -632,6 +661,7 @@ test('a blocked task is kept out of running, reminded every 10 minutes across re
     handle = startSupervisor(['watch'], fx.env);
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 800));
     assert.equal(handle.out(), '', 'continued task stays quiet');
+    assert.deepEqual(JSON.parse(readFileSync(cursorPath, 'utf8')).stopped, {}, 'continue prunes the cursor');
     await stop(handle);
     handle = null;
 
@@ -660,6 +690,17 @@ test('a blocked task is kept out of running, reminded every 10 minutes across re
     assert.equal(handle.out(), '', 'closed run stays quiet');
     await stop(handle);
     handle = null;
+
+    const cursor = JSON.parse(readFileSync(cursorPath, 'utf8'));
+    const staleKey = `${runDir}|task-blocked|blocked|3|${new Date(fx.now() - 20 * 60_000).toISOString()}`;
+    for (const [status, closed] of [['running', true], ['completed', false]]) {
+      updateManifest((m) => { m.status = status; m.closed = closed; });
+      writeFileSync(cursorPath, JSON.stringify({ ...cursor, stopped: { [staleKey]: fx.now() - 600_000 } }));
+      const finished = runSupervisor(['watch', '--once', '--timeout-sec', '1'], fx.env, { allowFail: true });
+      assert.equal(finished.status, closed ? 4 : 0, finished.stderr);
+      assert.equal(finished.stdout, '', 'an old blocked task never reminds after close or completion');
+      assert.deepEqual(JSON.parse(readFileSync(cursorPath, 'utf8')).stopped, {}, 'close or completion prunes the cursor');
+    }
   } finally {
     if (handle) await stop(handle);
     fx.cleanup();

@@ -32,14 +32,13 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import {
-  STOPPED_STATUSES,
   TERMINAL_STATUSES,
   WATCH_EVENT_VERSION,
   cardHookFailureReason,
   isActionableEvent,
 } from './supervisor-events.mjs';
 import { boundCardLine, parseCardHookLine, writeRunningCards } from './supervisor-cards.mjs';
-import { buildWatchSummaries, formatNowLine, formatRoute, parseSizeCaps, readTasks, taskArg } from './supervisor-summary.mjs';
+import { buildWatchSummaries, formatNowLine, formatRoute, parseSizeCaps, readTasks, stoppedTask, taskArg } from './supervisor-summary.mjs';
 import { createExternalEvents, decideExternalFlush, parseExternalSpec } from './supervisor-external.mjs';
 import { dueReminders as loadDueReminders, markRemindersDelivered, reminderWatchEntry } from './supervisor-reminders.mjs';
 import { coordinatorIdentity, watchPresenceStart } from './supervisor-presence.mjs';
@@ -441,7 +440,7 @@ function runBoundedRead(invocation, specTask) {
         cwd: invocation.cwd,
         env: taskEnvironment(specTask, process.env),
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['ignore', 'pipe', 'ignore'],
       });
     } catch {
       resolvePromise('');
@@ -460,7 +459,6 @@ function runBoundedRead(invocation, specTask) {
       // kill hard and release them: a late read must never keep watch alive.
       try { child.kill('SIGKILL'); } catch {}
       child.stdout?.destroy();
-      child.stderr?.destroy();
       finish();
     }, LIMITS_TIMEOUT_MS);
     timer.unref();
@@ -521,7 +519,6 @@ function resolveEventRoute(entry, task, specTask) {
   if (route) sources.push({ providerInstanceId: route.providerInstanceId, provider: route.provider, model: route.model });
   if (task?.routeChange?.toRoute) sources.push(task.routeChange.toRoute);
   if (task?.result && typeof task.result === 'object') sources.push(task.result);
-  sources.push({ providerInstanceId: flags.provider, model: flags.model });
   let instanceId = null;
   let label = null;
   let model = null;
@@ -531,7 +528,15 @@ function resolveEventRoute(entry, task, specTask) {
     label ??= firstText(source.provider);
     model ??= firstText(source.model);
   }
-  return { instanceId, label, model };
+  if ((!instanceId || !label || !model) && entry.result?.path) {
+    const artifact = readResultDigest(entry.result.path);
+    if (resultBelongsToTask(task, artifact)) {
+      instanceId ??= artifact.providerInstanceId;
+      label ??= artifact.provider;
+      model ??= artifact.model;
+    }
+  }
+  return { instanceId: instanceId ?? flags.provider, label, model: model ?? flags.model };
 }
 
 // One `ROUTE` line per eligible event: the route that ran plus the provider's
@@ -886,7 +891,6 @@ export async function watchCommand(options) {
   const workAnswerByEntry = new WeakMap();
   const stoppedSentAtByEntry = new WeakMap();
   const pendingStopped = new Map();
-  const stoppedFirstSeen = new Map();
   let liveStoppedKeys = new Set();
   let pendingHookState = {};
   const hookQueue = [];
@@ -900,26 +904,27 @@ export async function watchCommand(options) {
       const manifest = manifests[index];
       if (!manifest || manifest.closed === true || runIsFinished(runDir)) continue;
       for (const task of Object.values(manifest.tasks ?? {})) {
-        if (!task || !STOPPED_STATUSES.has(task.status)) continue;
-        const sinceIso = task.stateSince ?? task.blockedAt ?? '';
+        const stop = task && stoppedTask(task, manifest, now);
+        if (!stop) continue;
+        const { since: sinceMs, reason, action } = stop;
+        const sinceIso = sinceMs == null ? '' : new Date(sinceMs).toISOString();
         const key = `${runDir}|${task.id}|${task.status}|${task.attempt ?? 1}|${sinceIso}`;
         live.add(key);
         const reportedNow = localBatch.some(
-          (entry) => entry.run === runDir && entry.taskId === task.id && entry.to === task.status,
+          (entry) => entry.run === runDir && entry.taskId === task.id
+            && (entry.to === task.status || (task.status === 'queued' && entry.kind === 'start_after_unmet')),
         );
         if (reportedNow) {
           pendingStopped.set(key, now);
           continue;
         }
         const saved = cursor.stopped?.[key];
-        const sinceMs = parseIsoMillis(sinceIso);
-        let lastAt = Number.isFinite(saved) ? saved : sinceMs;
+        const lastAt = Number.isFinite(saved) ? saved : sinceMs;
         if (lastAt == null) {
-          if (!stoppedFirstSeen.has(key)) stoppedFirstSeen.set(key, now);
-          lastAt = stoppedFirstSeen.get(key);
+          pendingStopped.set(key, now);
+          continue;
         }
         if (now - lastAt < STOPPED_REMIND_MS) continue;
-        const reason = task.cause ?? task.daemonRetryReason ?? task.status;
         const age = formatDuration(Math.max(0, now - (sinceMs ?? lastAt)));
         const at = new Date(now).toISOString();
         const entry = {
@@ -933,7 +938,7 @@ export async function watchCommand(options) {
           stoppedKey: key,
           at,
           actionable: true,
-          line: `${at}  ${task.id}  STOPPED, needs you (${reason}, ${age})  continue, or cancel and dispatch again`,
+          line: `${at}  ${task.id}  STOPPED, needs you (${reason}, ${age})  ${action}`,
         };
         stoppedSentAtByEntry.set(entry, now);
         entries.push(entry);
@@ -1212,18 +1217,18 @@ export async function watchCommand(options) {
       }
       const actionableLocal = localBatch.filter((entry) => entry.actionable);
       const otherLocal = includeAll ? localBatch.filter((entry) => !entry.actionable) : [];
-      const flush = forceExternal || decideExternalFlush({
+      const flush = forceExternal || stoppedDue.length > 0 || decideExternalFlush({
         pendingCount,
         oldestPendingAt,
         now: clockNowMs(),
         seatFree: runsHaveFreeSeat(runDirs),
-        localActions: actionableLocal.length + dueReminders.length + stoppedDue.length,
+        localActions: actionableLocal.length + dueReminders.length,
       }).flush;
       const level3 = flush ? externalHandles.flatMap((handle) => handle.flushAll()) : [];
       // D49 order inside one cycle: source notices, level 1 (local work and due
       // reminders first, then external events touching running cards), level 2,
-      // the batched level 3.
-      batch = [...notices, ...actionableLocal, ...dueReminders, ...stoppedDue, ...level1, ...otherLocal, ...level3];
+      // the batched level 3. A stopped reminder never holds owner comments.
+      batch = [...notices, ...actionableLocal, ...dueReminders, ...level1, ...otherLocal, ...level3, ...stoppedDue];
     }
     // Hook events are produced between cycles and join the next batch.
     batch.push(...hookQueue.splice(0));

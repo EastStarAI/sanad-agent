@@ -59,6 +59,10 @@ The `watch` `now:` line lists only working tasks under `running:` with a matchin
 - [x] Landing checks pass.
 - [x] Plan archived in `done/`, `docs/llms.txt` updated, local commit only.
 
+## Review repair
+- `now:` and reminders share one stopped-task classifier: held tasks require enqueue, a failed prerequisite needs resolution, and scheduled retries do not require action. A stopped reminder cannot defer owner comments. Cursor cleanup covers closed and completed runs even with an old blocked task.
+- A continued session without route flags fills missing route fields from the event's validated `result-file`, then reads usage through the existing bounded provider lookup.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

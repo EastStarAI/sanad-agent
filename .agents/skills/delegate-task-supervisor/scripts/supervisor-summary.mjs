@@ -13,7 +13,7 @@ import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'nod
 import { basename, join, resolve } from 'node:path';
 
 import { codeStaleness } from './supervisor-provenance.mjs';
-import { formatDuration, parseIsoMillis, runPaths } from './supervisor-core.mjs';
+import { formatDuration, parseIsoMillis, runPaths, startAfterVerdict } from './supervisor-core.mjs';
 import { STOPPED_STATUSES, TERMINAL_STATUSES } from './supervisor-events.mjs';
 import { clockNowMs } from './supervisor-test-clock.mjs';
 
@@ -456,11 +456,27 @@ function formatSummaryLine(shared, daemonBehind) {
   return parts.join('  ');
 }
 
-/**
- * The one closing line of a grouped watch batch: what is running now, and a
- * version note only when a code path is actually behind. Unknown or current
- * versions say nothing, so the line stays quiet instead of repeating noise.
- */
+export function stoppedTask(task, manifest, now) {
+  const retryScheduled = (state) => state?.status === 'blocked' && parseIsoMillis(state.nextRetryAt) > now;
+  if (task.cancellationRequested || retryScheduled(task)) return null;
+  if (task.status === 'queued' && task.startAfter) {
+    const { reason } = startAfterVerdict(manifest, task.startAfter);
+    if (!reason) return null;
+    const prerequisite = manifest.tasks[task.startAfter];
+    if (retryScheduled(prerequisite)) return null;
+    const since = Math.max(parseIsoMillis(task.queuedAt) ?? 0,
+      parseIsoMillis(prerequisite?.finishedAt ?? prerequisite?.blockedAt) ?? 0);
+    return { reason: `start_after_unmet: ${reason}`, since: since || null, action: 'cancel, or resolve the prerequisite' };
+  }
+  if (task.status !== 'held' && !STOPPED_STATUSES.has(task.status)) return null;
+  return {
+    reason: task.cause ?? task.daemonRetryReason ?? task.status,
+    since: parseIsoMillis(task.stateSince) ?? parseIsoMillis(task.blockedAt) ?? parseIsoMillis(task.startedAt),
+    action: task.status === 'held' ? 'enqueue, or cancel' : 'continue, or cancel and dispatch again',
+  };
+}
+
+/** The closing line of a grouped batch; unknown or current versions stay quiet. */
 export function formatNowLine({ runDirs, manifests, options, cache = {} }) {
   const shared = buildSharedSummary({ runDirs, manifests, options, cache });
   const now = clockNowMs();
@@ -473,16 +489,16 @@ export function formatNowLine({ runDirs, manifests, options, cache = {} }) {
     if (Number.isInteger(manifest.maxConcurrency)) max += manifest.maxConcurrency;
     for (const task of Object.values(manifest.tasks ?? {})) {
       if (!task || TERMINAL_STATUSES.has(task.status)) continue;
+      const stop = stoppedTask(task, manifest, now);
+      if (stop) {
+        const { reason, since } = stop;
+        stopped.push(`${task.id} (${since == null ? reason : `${reason}, ${formatDuration(Math.max(0, now - since))}`})`);
+        continue;
+      }
       if (task.status === 'queued') { queued += 1; continue; }
       if (task.status === 'held') continue;
-      const since = parseIsoMillis(task.stateSince) ?? parseIsoMillis(task.blockedAt) ?? parseIsoMillis(task.startedAt);
-      const age = since == null ? null : formatDuration(Math.max(0, now - since));
-      if (STOPPED_STATUSES.has(task.status)) {
-        const reason = task.cause ?? task.daemonRetryReason ?? task.status;
-        stopped.push(`${task.id} (${age == null ? reason : `${reason}, ${age}`})`);
-      } else {
-        running.push(age == null ? task.id : `${task.id} (${age})`);
-      }
+      const since = parseIsoMillis(task.stateSince) ?? parseIsoMillis(task.startedAt);
+      running.push(since == null ? task.id : `${task.id} (${formatDuration(Math.max(0, now - since))})`);
     }
   }
   const parts = [];
