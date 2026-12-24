@@ -62,7 +62,7 @@ void main() {
       cache: ConversationCacheStore(),
       transport: transport,
     );
-    final tree = FilesTreeController(source: RepositoryWorkspaceFileSource(repository));
+    final tree = FilesTreeController(source: WorkspaceFileContentSource(repository));
     addTearDown(tree.dispose);
     transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async =>
         const WorkspaceTreeSnapshot(
@@ -102,7 +102,7 @@ void main() {
                     height: 300,
                     child: FilesTab(
                       treeController: tree,
-                      fileStore: FileViewerStore(source: RepositoryWorkspaceFileSource(repository)),
+                      fileStore: FileViewerStore(source: WorkspaceFileContentSource(repository)),
                       panel: panel,
                       device: DeviceConfig(id: 'd1', name: 'MacBook', isOnline: true),
                       sessionId: 's1',
