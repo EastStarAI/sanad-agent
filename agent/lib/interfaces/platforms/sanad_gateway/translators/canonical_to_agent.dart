@@ -155,7 +155,8 @@ class CanonicalToAgent {
   }
 
   static String? _workspaceId(Map<String, dynamic> payload) {
-    final raw = payload['workspace_id'] as String?;
+    final raw = payload['workspace_id'];
+    if (raw is! String) return null;
     final authority = CommandAuthority.fromStamped(
       payload[CommandAuthority.payloadKey],
     );
