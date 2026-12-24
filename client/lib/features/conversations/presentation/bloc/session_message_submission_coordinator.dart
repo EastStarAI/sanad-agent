@@ -3,6 +3,8 @@ import 'package:sanad_client/features/conversations/domain/models/message_delive
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/core/navigation/conversation_destination.dart';
+import 'package:sanad_client/core/navigation/conversation_route_ownership.dart';
 
 import 'session_cubit.dart';
 import 'session_messages_state.dart';
@@ -41,6 +43,14 @@ class SessionMessageSubmissionCoordinator {
   final String? Function(DeviceConfig? agent, String? sessionId) effectiveModelFor;
   final Set<String> freshSessionIdsAwaitingFirstTurn;
 
+  /// The typed draft each first send started from, until its created session
+  /// is promoted. Keyed by the created session id.
+  final Map<String, ConversationDestination> _firstTurnDrafts = {};
+
+  /// Consumes the draft a first send started from for [sessionId], if that send
+  /// still owned the route when it created the session.
+  ConversationDestination? takeFirstTurnDraft(String sessionId) => _firstTurnDrafts.remove(sessionId);
+
   /// Sends [text], creating the session first when none is active.
   ///
   /// [omitThinkingMode] is set by the composer when the target route's
@@ -59,6 +69,8 @@ class SessionMessageSubmissionCoordinator {
   }) async {
     final agent = getCurrentAgent();
     if (agent == null) return false;
+    // The typed draft this send starts from, carried across every await.
+    final draft = sessionCubit.historyController.snapshot.current;
     final thinkingForTurn = omitThinkingMode ? null : nextMessageThinkingByAgentId[agent.id];
     final workspaceId = selectedWorkspaceForAgent(agent)?.id;
     if (requiresWorkspace(agent) && (workspaceId == null || workspaceId.isEmpty)) {
@@ -85,18 +97,26 @@ class SessionMessageSubmissionCoordinator {
         onSessionCreated?.call(createdSession.id);
         freshSessionIdsAwaitingFirstTurn.add(createdSession.id);
         conversationRepository.activateSession(agent, targetSessionId);
-        // Keep SessionCubit's selectedSession in sync with the locally created
-        // session immediately, so that stream listeners in the cubit (which
-        // derive activeSessionId via _selectedSessionBelongsToCurrentClient)
-        // do not clear activeSessionId before the remote session_created event
-        // arrives. Without this, the next sendMessage() would see a null
-        // activeSessionId and create yet another new session.
-        sessionCubit.markSessionSelectedSync(createdSession);
         sessionCubit.transferNewConversationDraftToSession(
           agent.id,
           createdSession.id,
         );
-        emit(getState().copyWith(activeSessionId: targetSessionId));
+        // Selecting and showing the new session belongs to the draft the send
+        // started from: once another destination is current, only create and
+        // dispatch, and leave the route to its new owner.
+        if (ConversationRouteOwnership.ownsHistory(sessionCubit.historyController, draft)) {
+          if (draft?.isNewConversation == true) {
+            _firstTurnDrafts[createdSession.id] = draft!;
+          }
+          // Keep SessionCubit's selectedSession in sync with the locally created
+          // session immediately, so that stream listeners in the cubit (which
+          // derive activeSessionId via _selectedSessionBelongsToCurrentClient)
+          // do not clear activeSessionId before the remote session_created event
+          // arrives. Without this, the next sendMessage() would see a null
+          // activeSessionId and create yet another new session.
+          sessionCubit.markSessionSelectedSync(createdSession);
+          emit(getState().copyWith(activeSessionId: targetSessionId));
+        }
       }
 
       final repository = conversationRepository;

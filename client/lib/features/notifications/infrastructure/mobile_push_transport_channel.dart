@@ -216,6 +216,16 @@ class MethodChannelMobilePushTransport implements MobilePushTransport {
     try {
       await _methods.invokeMethod<void>('removeDeliveredAsks', <String, Object?>{
         'handles': <String>[for (final ask in asks) ask.handle],
+        'asks': <Map<String, String>>[
+          for (final ask in asks)
+            <String, String>{
+              'session_id': ask.sessionId,
+              'kind': ask.kind,
+              'event_id': ask.eventId,
+              'request_id': ask.requestId,
+              'device_id': ask.deviceId,
+            },
+        ],
       });
     } on PlatformException catch (error) {
       _logger.fine('could not remove delivered notifications: ${error.code}');

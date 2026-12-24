@@ -21,21 +21,24 @@ or background tasks (those stay in Plan 252).
 
 The panel is one surface with one controller:
 
-- Typed tabs with instance ids: kinds `conversationDetails`, `files`, `file`;
-  several of one kind; browser-like open/close/activate; one file tab per
-  workspace-relative path.
+- Typed tabs with instance ids: kinds `conversationDetails` and one unified
+  `files` kind (updated 2026-12-24); several Files tabs are allowed; browser-
+  like open/close/activate; one file tab per workspace-relative path.
 - A builder registry maps a kind to its widget, so later plans add tabs without
   touching the host.
 - One host at a time: docked at the logical end of the workspace Row while the
   conversation keeps enough width, otherwise the bottom sheet. The phone
   behavior ships in the first slice, not in a separate task.
-- Every file fact comes from the Agent: the Client never reads its own
-  filesystem for this panel, so a phone Client connected to an Agent on another
-  machine shows that Agent's workspace.
+- The tree and every remote file fact come from the Agent: a phone, web or
+  remotely connected Client shows that Agent's workspace. Superseded for the
+  desktop same-machine case by the owner's 2026-12-24 decision (card 493, task
+  829): the desktop Client reads a workspace file directly from its own disk
+  when the selected Agent is on this machine and the workspace root exists here,
+  so images render and large text is not split by the connection.
 
-Out of scope: editing, an in-panel search field, file watching, image preview,
-cross-restart persistence. The live platform matrix is the release gate of the
-plan, not a task.
+Out of scope: editing, file watching, image preview, cross-restart persistence.
+The tree filter field added by task 808 is not a separate in-panel content
+search. The live platform matrix is the release gate of the plan, not a task.
 
 ## 2. Locked decisions
 
@@ -69,9 +72,15 @@ plan, not a task.
    the desktop sheet or closes the active docked file tab, never global
    navigation. Portrait only: no landscape support or test (task 760).
 7. **Nothing changes when the panel is closed.** No host, no reserved space.
-8. **Files always come from the Agent.** One tree command, one read command, one
-   tab controller, one renderer set; no second tree service, local fallback or
-   parallel file path.
+8. **One file source, two ways (2026-12-24, card 493).** The tree always comes
+   from the Agent. One `WorkspaceFileSource` reads a file either directly from
+   the disk (desktop, same-machine Agent, workspace root exists here) or over
+   the connection as today; phone, web and a remote Agent are unchanged, and no
+   Agent, cloud server or protocol change is made. Any direct failure falls back
+   to the Agent path without an error, secret/key/`.env` files keep the Agent
+   path, containment compares resolved real paths without following links, and
+   images of Flutter-native formats up to 5 MB render from disk (larger ones
+   show the localized too-large message).
 9. **The read command authorizes the caller, not the model.** Required: the
    caller may use this device and session, the workspace is registered and
    trusted, the path is inside it (workspace-relative on the wire, no symlink
@@ -363,3 +372,8 @@ No task exceeds weight 5. The critical path is 721 -> 722 -> 724 -> 725.
 
 2026-12-22: the owner approved the proposed look (desktop dock, phone sheet, tabs) as shown.
 2026-12-23: after trying the panel on the phone, the owner replaced the sheet sizing and header (task 760): two fixed stops (`2/3` and full height below the status bar) via `DraggableScrollableSheet`, one compact top row (`+` registry menu at start, scrollable tabs, fixed close button at end) with no "Panel" title and no back chevron, shared by the dock (36 px) and the sheet (visual chips 32–36 px, >= 48 px touch targets).
+2026-12-24: task 808 unified the Files tree and file viewer behind one `files` tab kind (cards 480 and 497, owner card 478): the open file sits beside its tree on wide panels (tree at the logical end, search above it, name-only rows with the shared file icon library, resize handle with a 140 minimum, hide/show toggle, per-session width/visibility), a tree tap opens in the same tab, a conversation file open adds/fronts a file tab, and narrow/phone layouts are one column with the tree first and the file opening over it with a back control. Review-804 repair in the same change: the app bar reserves fixed toggle clearance on phones/narrow windows, the hidden dock and the sheet's non-presenting dock build no tab body (superseding the 804 kept-mounted body claim), `RightPanelWidths.dockWidth` is gone, and a widget test guards that an opening animation frame rebuilds neither the conversation nor the tab body.
+
+2026-12-24 (round 2, review 808): the Files tab now has one shared header bar above both wide columns — LTR workspace-relative path with dim folders and bright basename (folders ellipsize first), copy path (disabled when no file), thin divider, collapse all (disabled with nothing open, keeps search), active-filled list-icon tree toggle, and refresh — plus the visible thin divider between file and tree. The viewer's own header, refresh, and close X are gone, leaving the tab-strip X as the only close control; no root-path row remains, the rounded filled search is first in the tree column, folder rows are chevron+name only, file rows are type-icon+name aligned beside their icon in RTL, and Arabic tooltips/targets match. Tree taps on a file held by another Files tab front that tab. Search still filters loaded snapshots only: workspace-wide search inside unopened folders is explicitly blocked because the Client has no workspace file search command and no new protocol or whole-tree walk was added.
+
+2026-12-24 (card 493, task 829): the desktop Client reads a workspace file straight from the disk when the app is on desktop, the selected Agent passes the one shared `isSameMachineAgent` check, and the workspace root reported by the Agent exists on this disk. The tree still comes from the Agent; phone, web and a remote Agent keep today's connection read, and the Agent, cloud server and protocol are unchanged. Flutter-decodable images up to 5 MB render from the local bytes and a larger image shows the clear localized too-large message. Every direct read compares resolved real paths without following a symlink component, refuses `.sanad` and the Sanad home, and rechecks path and stat around the opened handle so the check and the read concern the same file on macOS, Windows and Linux. Secret/key/`.env` files and private-key text keep today's Agent path: the Client cannot change or import the Agent rule, so it mirrors that rule in one module and a guard test parses the Agent's own source and fails on any drift. Any direct failure or revision mismatch falls back silently to the connection path; text keeps the 10 MiB ceiling, binary detection, paging/clip rules and changed-since behavior, and `dart:io` stays behind the existing conditional import so the Web build never includes file access.

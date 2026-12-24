@@ -324,6 +324,39 @@ void main() {
     record.writeAsStringSync('{not json');
     expect(await readRecordedDaemonPid(home.path, 58085), isNull);
   });
+
+  test('a tool-origin restart only skips waiting for its own Home', () {
+    expect(
+      isRequesterBoundRestart(
+        activeHome: root.path,
+        requesterHome: root.path,
+      ),
+      isTrue,
+    );
+    expect(
+      isRequesterBoundRestart(
+        activeHome: root.path,
+        requesterHome: p.join(root.path, 'isolated-test-home'),
+      ),
+      isFalse,
+    );
+    // An older requester without SANAD_HOME keeps the safe same-Home default
+    // rather than deadlocking against its own daemon.
+    expect(
+      isRequesterBoundRestart(activeHome: root.path, requesterHome: ''),
+      isTrue,
+    );
+  });
+
+  test('requester-bound notice plainly says the port was not awaited', () {
+    final notice = requesterBoundRestartNotice(
+      port: 58085,
+      previousDaemonPid: 4700,
+    );
+    expect(notice, contains('did not wait for a new Agent'));
+    expect(notice, contains('port 58085'));
+    expect(notice, contains('pid 4700'));
+  });
 }
 
 /// Default process probe: no test asserts on a real user process.

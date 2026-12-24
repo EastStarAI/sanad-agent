@@ -12,6 +12,8 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -27,6 +29,7 @@ import 'package:sanad_client/features/notifications/application/mobile_push_serv
 import 'package:sanad_client/features/notifications/application/mobile_push_token_registrar.dart';
 import 'package:sanad_client/features/notifications/application/web_push_subscription_service.dart';
 import 'package:sanad_client/features/notifications/data/mobile_push_pending_revocation_store.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_copy.dart';
@@ -47,6 +50,7 @@ import 'package:sanad_client/infrastructure/platform/desktop_lifecycle_manager.d
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Mounts the notification pipeline for the running app.
 ///
@@ -78,6 +82,8 @@ class NotificationBridge extends StatefulWidget {
 class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBindingObserver {
   static final Logger _logger = Logger('notifications.bridge');
 
+  static const String _seenAskEventIdsKey = 'notifications_seen_ask_event_ids';
+
   late final NotificationPresenceStore _presence;
   late final NotificationPlatformAdapter _adapter;
   late final NotificationAskRegistry _askRegistry;
@@ -101,6 +107,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<WebPushSubscription>? _rotationSubscription;
   StreamSubscription<AuthState>? _authSubscription;
   StreamSubscription<DeviceState>? _pendingOpenDeviceSubscription;
+  StreamSubscription<DeviceState>? _attentionDeviceSubscription;
+  StreamSubscription<Map<String, SessionAttentionState>>? _attentionSubscription;
+  String? _attentionAgentId;
+  String _attentionPendingFingerprint = '';
 
   String? _lastAccessToken;
   String? _lastAuthUserId;
@@ -143,6 +153,9 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     }
 
     final settings = context.read<NotificationSettingsCubit>();
+    final mobileTransport = getIt.isRegistered<MobilePushTransport>() ? getIt<MobilePushTransport>() : null;
+    final isMobilePush = mobileTransport != null && mobileTransport.isSupported;
+    final prefs = isMobilePush && getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
     _service = NotificationService(
       adapter: _adapter,
       // A browser push wake-up is one more copy of the same canonical event, so
@@ -159,6 +172,12 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       readKindLabels: _resolveKindLabels,
       askRegistry: _askRegistry,
       actionRouter: _actionRouter,
+      readDeliveredAsks: isMobilePush ? mobileTransport.deliveredAsks : null,
+      onWithdrawAsk: isMobilePush ? _withdrawMobileAsk : null,
+      initialSeenAskEventIds: prefs?.getStringList(_seenAskEventIdsKey)?.toSet() ?? const <String>{},
+      onSeenAskEventIdsChanged: prefs == null
+          ? null
+          : (ids) => unawaited(prefs.setStringList(_seenAskEventIdsKey, ids.toList(growable: false))),
     );
     // Settings owns the button; the pipeline owns the action. Attaching the
     // probe here keeps one path to the platform and lets the test result honour
@@ -242,10 +261,127 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       readSessionKey: _readSessionKey,
       openPushSession: _openPushSession,
       awaitReady: _awaitAuthoritativeState,
+      isAskResolvedByReplay: (ask) => _askRegistry.isProvenResolved(
+        sessionId: ask.sessionId,
+        deviceId: ask.deviceId,
+        requestId: ask.requestId,
+      ),
+      resolveDeliveredAsk: _resolveDeliveredAsk,
     );
-    unawaited(_mobilePushService!.start());
+    unawaited(_startAndReconcileMobilePush());
+    _listenToPendingState();
     _listenToAccountSession();
     _publishVisibleSession(_presence.presence);
+  }
+
+  /// Re-runs the delivered-ask pass when the loaded pending state changes.
+  ///
+  /// A session is first known from the session list alone, with no pending
+  /// snapshot. The pass keeps its notification then, and this listener is what
+  /// applies the snapshot once history or a reconnect resync delivers it.
+  void _listenToPendingState() {
+    final deviceCubit = context.read<DeviceCubit>();
+    _followAttentionDevice(deviceCubit.state);
+    _attentionDeviceSubscription = deviceCubit.stream.listen(_followAttentionDevice);
+  }
+
+  void _followAttentionDevice(DeviceState state) {
+    final agent = switch (state) {
+      DeviceActive(:final activeAgent) => activeAgent,
+      _ => null,
+    };
+    if (agent?.id == _attentionAgentId) return;
+    _attentionAgentId = agent?.id;
+    _attentionPendingFingerprint = '';
+    unawaited(_attentionSubscription?.cancel());
+    _attentionSubscription = agent == null
+        ? null
+        : _conversations.watchAttentionStates(agent).listen(_onAttentionChanged);
+  }
+
+  /// Reruns only when the data the withdrawal decision reads has changed, so
+  /// ordinary turn progress does not relist the tray on every revision.
+  void _onAttentionChanged(Map<String, SessionAttentionState> attention) {
+    final fingerprint = <String>[
+      for (final entry in attention.entries)
+        '${entry.key}:${entry.value.pendingStateKnown ? 1 : 0}:'
+            '${entry.value.executionSnapshot.state.name}:'
+            '${entry.value.pendingSuspendedRequests.map((request) => request.requestId).join(',')}',
+    ]..sort();
+    final joined = fingerprint.join('|');
+    if (joined == _attentionPendingFingerprint) return;
+    _attentionPendingFingerprint = joined;
+    unawaited(_mobilePushService?.reconcileDeliveredAsks());
+  }
+
+  /// Projects what the loaded conversation state knows about one delivered
+  /// notification against the notification's own device.
+  DeliveredAskState _resolveDeliveredAsk(DeliveredPushAsk delivered) {
+    if (!mounted) return DeliveredAskState.unknown;
+    final device = _deliveredAskDevice(delivered.deviceId);
+    if (device == null) return DeliveredAskState.unknown;
+    final connected = getIt<DeviceConnectionCoordinator>().isTransportReadyForAgent(device);
+    final attention = _conversations.currentAttentionStates(device)[delivered.sessionId];
+    final executionState = attention?.executionSnapshot.state;
+    return MobilePushService.askState(
+      delivered: delivered,
+      deviceConnected: connected,
+      sessionKnown: attention != null,
+      pendingStateKnown: attention?.pendingStateKnown ?? false,
+      awaitingAsk: executionState == SessionExecutionState.waiting || executionState == SessionExecutionState.blocked,
+      pendingRequestIds: <String>[
+        for (final request in attention?.pendingSuspendedRequests ?? const <DeviceSuspendedRequest>[])
+          request.requestId,
+      ],
+    );
+  }
+
+  DeviceConfig? _deliveredAskDevice(String deviceId) {
+    if (deviceId.isEmpty) return null;
+    final matches = <DeviceConfig>[
+      for (final device in _readDevices())
+        if (device.canonicalDeviceKey == deviceId) device,
+    ];
+    return matches.length == 1 ? matches.single : null;
+  }
+
+  Future<void> _startAndReconcileMobilePush() async {
+    final pushService = _mobilePushService;
+    if (pushService == null) return;
+    await pushService.start();
+    if (!mounted) return;
+    await pushService.reconcileDeliveredAsks();
+  }
+
+  Future<void> _withdrawMobileAsk(
+    String sessionId, {
+    String? kind,
+    String? eventId,
+    String? requestId,
+    String? deviceId,
+    bool allowWholeSession = false,
+  }) async {
+    if (AppPlatform.isIOS && _adapter is NativeAskCopyPresenter) {
+      await (_adapter as NativeAskCopyPresenter).removeAskCopies(
+        NotificationAskCopyIdentity(
+          sessionId: sessionId,
+          kind: kind ?? '',
+          eventId: eventId ?? '',
+          requestId: requestId ?? '',
+          deviceId: deviceId ?? '',
+          allowWholeSession: allowWholeSession,
+        ),
+      );
+      return;
+    }
+    await _mobilePushService?.removeMatchingDeliveredAsks(
+      sessionId: sessionId,
+      kind: kind,
+      eventId: eventId,
+      requestId: requestId,
+      deviceId: deviceId,
+      allowWholeSession: allowWholeSession,
+    );
   }
 
   /// Registers the device token while an account session exists, and withdraws
@@ -303,7 +439,6 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       appInForeground: presence.windowVisible,
     );
     unawaited(transport.reportVisibleSession(sessionId));
-    unawaited(_mobilePushService?.removeDeliveredAsksForVisibleConversation());
   }
 
   bool _isAuthPending() {
@@ -360,11 +495,18 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   }
 
   Future<void> _onAppResumed(NotificationSettingsCubit settings) async {
+    // A snapshot loaded before the suspension may predate an ask answered
+    // meanwhile; only a fresh snapshot after resume may remove a notification.
+    if (_mobilePushService != null) {
+      for (final device in _readDevices()) {
+        _conversations.invalidatePendingSnapshots(device);
+      }
+    }
     await settings.refreshPermission();
     if (!mounted) return;
     await _promptMobilePermissionIfEligible(settings, isForeground: true);
-    // A conversation already open when the app resumes is visible again.
-    await _mobilePushService?.removeDeliveredAsksForVisibleConversation();
+    // Remove only asks proven resolved by replay or by a fresh snapshot.
+    await _mobilePushService?.reconcileDeliveredAsks();
   }
 
   Future<void> _promptMobilePermissionIfEligible(
@@ -399,6 +541,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     unawaited(_rotationSubscription?.cancel());
     unawaited(_authSubscription?.cancel());
     unawaited(_pendingOpenDeviceSubscription?.cancel());
+    unawaited(_attentionDeviceSubscription?.cancel());
+    unawaited(_attentionSubscription?.cancel());
     unawaited(_mobilePushService?.dispose());
     unawaited(_pushRegistrar?.dispose());
     _presence.reset();
@@ -471,6 +615,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   void _observeAuth(AuthState state) {
     if (state is AuthAuthenticated) {
       if (!_authenticated || _lastAuthUserId != state.userId) {
+        if (_lastAuthUserId != null && _lastAuthUserId != state.userId) {
+          _askRegistry.clear();
+          _service?.clearSeenAskEventIds();
+        }
         _authGeneration++;
       }
       _lastAuthUserId = state.userId;
@@ -487,6 +635,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     _authenticated = false;
     _authGeneration++;
     _lastAuthUserId = null;
+    _askRegistry.clear();
+    _service?.clearSeenAskEventIds();
     final accessToken = _lastAccessToken;
     _lastAccessToken = null;
     unawaited(_webPush?.revokeForLogout(accessToken: accessToken));

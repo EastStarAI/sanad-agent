@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
-import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/code_highlighting.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -34,6 +34,7 @@ enum FileViewerStatus {
   loading,
   unavailable,
   content,
+  image,
   binary,
   outsideWorkspace,
   tooLarge,
@@ -60,6 +61,7 @@ class FileViewerEntry {
   int contentLength = 0;
   int maxLineLength = 0;
   int generation = 0;
+  Uint8List? imageBytes;
   double scrollOffset = 0;
   final List<String> lines = <String>[];
   StringBuffer? _smallBuffer = StringBuffer();
@@ -80,6 +82,7 @@ class FileViewerEntry {
     contentLength = 0;
     maxLineLength = 0;
     scrollOffset = 0;
+    imageBytes = null;
     lines.clear();
     _smallBuffer = StringBuffer();
   }
@@ -123,13 +126,14 @@ class FileViewerEntry {
 
 /// Owns open file tab contents and scroll offsets for the active conversation.
 class FileViewerStore extends ChangeNotifier {
-  FileViewerStore({required ConversationCacheRepository repository}) : _repository = repository;
+  FileViewerStore({required WorkspaceFileSource source}) : _source = source;
 
-  final ConversationCacheRepository _repository;
+  final WorkspaceFileSource _source;
   final Map<String, FileViewerEntry> _entries = <String, FileViewerEntry>{};
   DeviceConfig? _device;
   String? _sessionId;
   String? _workspaceId;
+  String? _workspaceRootPath;
   int _generation = 0;
   bool _disposed = false;
 
@@ -150,16 +154,22 @@ class FileViewerStore extends ChangeNotifier {
     required DeviceConfig? device,
     required String? sessionId,
     required String? workspaceId,
+    String? workspaceRootPath,
   }) {
     final trimmedSession = sessionId?.trim();
     final trimmedWorkspace = workspaceId?.trim();
+    final trimmedRoot = workspaceRootPath?.trim();
     final validSession = trimmedSession == null || trimmedSession.isEmpty ? null : trimmedSession;
     final validWorkspace =
         trimmedWorkspace == null || trimmedWorkspace.isEmpty || isExecRootWorkspaceId(trimmedWorkspace)
         ? null
         : trimmedWorkspace;
     final validDevice = validSession == null || validWorkspace == null ? null : device;
-    if (_device?.id == validDevice?.id && _sessionId == validSession && _workspaceId == validWorkspace) {
+    final validRoot = trimmedRoot == null || trimmedRoot.isEmpty ? null : trimmedRoot;
+    final changed =
+        _device?.id != validDevice?.id || _sessionId != validSession || _workspaceId != validWorkspace;
+    _workspaceRootPath = validRoot;
+    if (!changed) {
       _device = validDevice;
       return false;
     }
@@ -236,7 +246,7 @@ class FileViewerStore extends ChangeNotifier {
     }
     final entryGen = entry.generation;
     try {
-      final result = await _repository.readWorkspaceFile(
+      final result = await _source.readWorkspaceFile(
         device,
         sessionId,
         workspaceId: workspaceId,
@@ -244,6 +254,7 @@ class FileViewerStore extends ChangeNotifier {
         offset: offset,
         limit: kFileReadPageLines,
         expectedRevision: expectedRevision,
+        workspaceRootPath: _workspaceRootPath,
       );
       if (storeGen != _generation || entryGen != entry.generation) return;
       if (offset > 0 &&
@@ -275,8 +286,15 @@ class FileViewerStore extends ChangeNotifier {
       return;
     }
     entry.size = result.size;
+    if (result.state == WorkspaceFileReadState.image) {
+      entry.imageBytes = result.imageBytes;
+      entry.revision = result.revision;
+      entry.status = result.imageBytes == null ? FileViewerStatus.binary : FileViewerStatus.image;
+      return;
+    }
     entry.status = switch (result.state) {
       WorkspaceFileReadState.binary => FileViewerStatus.binary,
+      WorkspaceFileReadState.image => FileViewerStatus.image,
       WorkspaceFileReadState.outsideWorkspace => FileViewerStatus.outsideWorkspace,
       WorkspaceFileReadState.tooLarge => FileViewerStatus.tooLarge,
       WorkspaceFileReadState.missing => FileViewerStatus.missing,
@@ -295,16 +313,18 @@ class FileViewerTab extends StatefulWidget {
     required this.device,
     required this.sessionId,
     required this.workspaceId,
+    this.workspaceRootPath,
     required this.path,
-    required this.onClose,
   });
 
   final FileViewerStore store;
   final DeviceConfig? device;
   final String? sessionId;
   final String? workspaceId;
+
+  /// The Agent-reported workspace root path used for the local disk read.
+  final String? workspaceRootPath;
   final String path;
-  final VoidCallback onClose;
 
   @override
   State<FileViewerTab> createState() => _FileViewerTabState();
@@ -322,7 +342,12 @@ class _FileViewerTabState extends State<FileViewerTab> {
   void initState() {
     super.initState();
     _isSheet = RightPanelSheet.isInSheet(context);
-    widget.store.bind(device: widget.device, sessionId: widget.sessionId, workspaceId: widget.workspaceId);
+    widget.store.bind(
+      device: widget.device,
+      sessionId: widget.sessionId,
+      workspaceId: widget.workspaceId,
+      workspaceRootPath: widget.workspaceRootPath,
+    );
     final entry = widget.store.entryFor(widget.path);
     if (!_isSheet) {
       _scrollController = ScrollController(initialScrollOffset: entry.scrollOffset)..addListener(_saveScroll);
@@ -355,6 +380,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
       device: widget.device,
       sessionId: widget.sessionId,
       workspaceId: widget.workspaceId,
+      workspaceRootPath: widget.workspaceRootPath,
     );
     if (oldWidget.store != widget.store || oldWidget.path != widget.path) {
       _highlightCache.clear();
@@ -389,9 +415,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final isSheet = _isSheet;
-    final sheetController = isSheet ? PrimaryScrollController.maybeOf(context) : null;
-    final minTarget = isSheet ? RightPanelSheet.minTargetSize : 32.0;
+    final sheetController = _isSheet ? PrimaryScrollController.maybeOf(context) : null;
     final name = fileTabLabel(widget.path);
 
     return AnimatedBuilder(
@@ -405,7 +429,6 @@ class _FileViewerTabState extends State<FileViewerTab> {
         }
         return Column(
           children: [
-            _buildHeader(entry, name, l10n, theme, minTarget, isSheet),
             if (entry.status == FileViewerStatus.content && entry.redacted)
               Padding(
                 key: const Key('right_panel_file_redacted'),
@@ -437,69 +460,6 @@ class _FileViewerTabState extends State<FileViewerTab> {
           ],
         );
       },
-    );
-  }
-
-  Widget _buildHeader(
-    FileViewerEntry entry,
-    String name,
-    AppLocalizations l10n,
-    ThemeData theme,
-    double minTarget,
-    bool isSheet,
-  ) {
-    final scheme = theme.colorScheme;
-    final buttonConstraints = BoxConstraints(minWidth: minTarget, minHeight: minTarget);
-    final density = isSheet ? VisualDensity.standard : VisualDensity.compact;
-    return Container(
-      padding: const EdgeInsetsDirectional.only(start: 12, end: 4, top: 4, bottom: 4),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: scheme.outline.withValues(alpha: 0.16))),
-      ),
-      child: Row(
-        children: [
-          FileExtensionIcon(fileName: name, size: 16),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  textDirection: TextDirection.ltr,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  sanitizeFileDisplay(widget.path),
-                  key: const Key('right_panel_file_header_path'),
-                  textDirection: TextDirection.ltr,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.mono(textStyle: theme.textTheme.labelSmall, color: scheme.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            key: const Key('right_panel_file_refresh_btn'),
-            tooltip: l10n.rightPanelFileRefreshTooltip,
-            onPressed: entry.status == FileViewerStatus.loading ? null : () => widget.store.refresh(widget.path),
-            icon: const Icon(Symbols.refresh, size: 18),
-            constraints: buttonConstraints,
-            visualDensity: density,
-          ),
-          IconButton(
-            key: const Key('right_panel_file_close_btn'),
-            tooltip: l10n.rightPanelCloseTabTooltip,
-            onPressed: widget.onClose,
-            icon: const Icon(Symbols.close, size: 18),
-            constraints: buttonConstraints,
-            visualDensity: density,
-          ),
-        ],
-      ),
     );
   }
 
@@ -548,6 +508,28 @@ class _FileViewerTabState extends State<FileViewerTab> {
           return false;
         },
         child: view,
+      );
+    }
+    if (entry.status == FileViewerStatus.image && entry.imageBytes != null) {
+      return RightPanelSheet.wrapNonScrollable(
+        sheetController,
+        Center(
+          key: const Key('right_panel_file_image'),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Image.memory(
+              entry.imageBytes!,
+              key: const Key('right_panel_file_image_bytes'),
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) => Text(
+                l10n.rightPanelFileBinary,
+                key: const Key('right_panel_file_binary'),
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ),
+          ),
+        ),
       );
     }
     if (entry.status == FileViewerStatus.binary) {

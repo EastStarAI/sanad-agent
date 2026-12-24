@@ -355,6 +355,88 @@ void main() {
       },
     );
 
+    test('--json pre-flight failures stay one JSON document on stdout', () async {
+      for (final args in <List<String>>[
+        ['enter-text', '--json'],
+        ['scroll', '--direction', 'sideways', '--json'],
+        ['batch', '--file', 'missing-recipe.json', '--json'],
+      ]) {
+        final result = await _runCli(args);
+        expect(result.code, 1, reason: args.join(' '));
+        expect(result.lines, hasLength(1), reason: args.join(' '));
+        final payload = json.decode(result.lines.single);
+        expect(payload['status'], 'error', reason: args.join(' '));
+        expect(payload['error'], isA<String>(), reason: args.join(' '));
+      }
+    });
+
+    test(
+      'scroll forwards signed offset deltas and horizontal directions',
+      () async {
+        final fake = await _FakeDriverVm.start(
+          elements: [
+            {'type': 'ListView', 'key': 'scroll_target'},
+          ],
+        );
+        try {
+          final forward = await _runCli([
+            'scroll',
+            '--key',
+            'scroll_target',
+            '--dy',
+            '300',
+            '--json',
+            '--vm-url',
+            fake.httpUrl,
+          ]);
+          expect(forward.code, 0);
+          expect(fake.scrollRequests.last['dx'], '0.0');
+          expect(fake.scrollRequests.last['dy'], '300.0');
+
+          final right = await _runCli([
+            'scroll',
+            '--key',
+            'scroll_target',
+            '--direction',
+            'right',
+            '--json',
+            '--vm-url',
+            fake.httpUrl,
+          ]);
+          expect(right.code, 0);
+          expect(fake.scrollRequests.last['dx'], '300.0');
+          expect(fake.scrollRequests.last['dy'], '0.0');
+
+          final left = await _runCli([
+            'scroll',
+            '--key',
+            'scroll_target',
+            '--direction',
+            'left',
+            '--json',
+            '--vm-url',
+            fake.httpUrl,
+          ]);
+          expect(left.code, 0);
+          expect(fake.scrollRequests.last['dx'], '-300.0');
+          expect(fake.scrollRequests.last['dy'], '0.0');
+
+          final defaults = await _runCli([
+            'scroll',
+            '--key',
+            'scroll_target',
+            '--json',
+            '--vm-url',
+            fake.httpUrl,
+          ]);
+          expect(defaults.code, 0);
+          expect(fake.scrollRequests.last['dy'], '300.0');
+        } finally {
+          await fake.close();
+        }
+      },
+    );
+
     test('driver text entry preserves the operating system input channel', () {
       final driverSource = File('lib/driver_main.dart').readAsStringSync();
       final interactionSource = File('lib/driver/interaction_extensions.dart').readAsStringSync();
@@ -2200,9 +2282,69 @@ void main() {
       }
     });
 
-    test(
-      'batch optional scroll with until_visible scrolls before deciding',
-        () async {
+    test('batch find, drag, and texts steps reach their extensions', () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'InkWell', 'key': 'resize_handle'},
+          {'type': 'Text', 'key': 'file_label', 'text': 'report.md'},
+        ],
+        requirePresentTargets: true,
+        textsResult: const {
+          'status': 'ok',
+          'count': 2,
+          'max_text_length': 50,
+          'truncated': false,
+          'texts': [
+            {'text': 'report.md', 'length': 9, 'truncated': false},
+            {'text': '2.1 KB', 'length': 6, 'truncated': false},
+          ],
+        },
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {'action': 'find', 'key': 'missing_row', 'optional': true},
+            {'action': 'find', 'key': 'resize_handle'},
+            {
+              'action': 'drag',
+              'key': 'resize_handle',
+              'dx': 120,
+              'duration_ms': 400,
+            },
+            {'action': 'texts', 'key': 'file_row', 'max_length': 50},
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 0);
+        final payload = json.decode(result.lines.single);
+        expect(payload['total'], 4);
+        expect(payload['skipped'], 1);
+        expect(payload['results'][0]['skipped'], isTrue);
+        expect(payload['results'][0]['data']['target_absent'], isTrue);
+        expect(payload['results'][1]['success'], isTrue);
+        expect(payload['results'][1]['data']['count'], 1);
+        expect(fake.dragCalls.single['key'], 'resize_handle');
+        expect(fake.dragCalls.single['dx'], '120.0');
+        expect(fake.dragCalls.single['dy'], '0.0');
+        expect(fake.dragCalls.single['duration_ms'], '400');
+        expect(payload['results'][2]['success'], isTrue);
+        expect(fake.inspectParams.last['texts'], 'true');
+        expect(fake.inspectParams.last['within'], 'file_row');
+        expect(fake.inspectParams.last['max_length'], '50');
+        expect(payload['results'][3]['success'], isTrue);
+        expect(payload['results'][3]['data']['count'], 2);
+        expect(payload['results'][3]['data']['texts'][0]['text'], 'report.md');
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch optional scroll with until_visible scrolls before deciding', () async {
       final fake = await _FakeDriverVm.start(
         elements: [
           {'type': 'ListView', 'key': 'list_view'},
@@ -3423,7 +3565,7 @@ void main() {
     });
 
     test(
-      'driver_main registers all eight service extensions in documented order',
+      'driver_main registers all twelve service extensions in documented order',
       () {
       final driverSource = File('lib/driver_main.dart').readAsStringSync();
       const expectedRegistrationCalls = <String>[
@@ -3434,6 +3576,8 @@ void main() {
         'registerTapExtension',
         'registerRevealExtension',
         'registerHoverExtension',
+        'registerPressKeyExtension',
+        'registerDragExtension',
         'registerAttachExtension',
       ];
       var lastCallIndex = -1;
@@ -3460,6 +3604,8 @@ void main() {
         'ext.sanad_client.tap',
         'ext.sanad_client.reveal',
         'ext.sanad_client.hover',
+        'ext.sanad_client.press_key',
+        'ext.sanad_client.drag',
         'ext.sanad_client.attach',
       ];
       var lastExtensionIndex = -1;
@@ -3501,6 +3647,51 @@ void main() {
       expect(
         driverSource,
         contains('WindowManagerService.activateWindowAtStartup = false'),
+      );
+    });
+
+    test('batch find, drag, and texts fields round-trip within bounds', () {
+      final drag = BatchStep.fromJson(const {
+        'action': 'drag',
+        'key': 'resize_handle',
+        'dx': 120,
+        'duration_ms': 400,
+      });
+      expect(drag.toJson()['dx'], 120);
+      expect(drag.toJson()['duration_ms'], 400);
+
+      final find = BatchStep.fromJson(const {
+        'action': 'find',
+        'query': 'report',
+        'within': 'file_tree',
+      });
+      expect(find.query, 'report');
+      expect(find.toJson()['query'], 'report');
+
+      final texts = BatchStep.fromJson(const {
+        'action': 'texts',
+        'key': 'file_row',
+        'max_length': 50,
+      });
+      expect(texts.maxTextLength, 50);
+      expect(texts.toJson()['max_length'], 50);
+
+      expect(
+        () => BatchStep.fromJson(const {
+          'action': 'texts',
+          'key': 'row',
+          'max_length': maxBatchTextExtractionLength + 1,
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => BatchStep.fromJson(const {
+          'action': 'drag',
+          'key': 'row',
+          'dx': 1,
+          'duration_ms': dragMaxDurationMs + 1,
+        }),
+        throwsFormatException,
       );
     });
 
@@ -3570,6 +3761,18 @@ class _FakeDriverVm {
 
   /// Parameters of every `ext.sanad_client.press_key` call, in order.
   final List<Map<String, dynamic>> pressKeyCalls = [];
+
+  /// Parameters of every `ext.sanad_client.drag` call, in order.
+  final List<Map<String, dynamic>> dragCalls = [];
+
+  /// Parameters of every `ext.sanad_client.scroll` call, in order.
+  final List<Map<String, dynamic>> scrollRequests = [];
+
+  /// Parameters of every `ext.sanad_client.inspect_ui` call, in order.
+  final List<Map<String, dynamic>> inspectParams = [];
+
+  /// Payload returned for keyed `texts` inspection requests.
+  Map<String, dynamic>? textsResult;
 
   /// Key whose hover enter adds [hoverAdds], modelling a hover-only row action.
   String? mutateOnHoverKey;
@@ -3652,6 +3855,7 @@ class _FakeDriverVm {
     Map<String, dynamic>? scrollAdds,
     bool requirePresentTargets = false,
     Set<String>? noScrollableKeys,
+    Map<String, dynamic>? textsResult,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final fake = _FakeDriverVm._(
@@ -3666,6 +3870,7 @@ class _FakeDriverVm {
     fake.mutateOnTapKey = mutateOnTapKey;
     fake.tapAdds = tapAdds;
     fake.scrollAdds = scrollAdds;
+    fake.textsResult = textsResult;
     fake.requirePresentTargets = requirePresentTargets;
     if (noScrollableKeys != null) {
       fake.noScrollableKeys.addAll(noScrollableKeys);
@@ -3734,13 +3939,28 @@ class _FakeDriverVm {
                     'ext.sanad_client.auth_url',
                     'ext.sanad_client.hover',
                     'ext.sanad_client.press_key',
+                    'ext.sanad_client.drag',
                   ]
                 : const ['ext.unrelated'],
           };
         case 'ext.sanad_client.inspect_ui':
           rpcOrder.add('inspect');
           inspectCalls++;
+          inspectParams.add(Map<String, dynamic>.from(params));
           onInspect?.call();
+          if (params['texts'] == 'true') {
+            response['result'] =
+                textsResult ??
+                {
+                  'status': 'ok',
+                  'count': 0,
+                  'max_text_length':
+                      int.tryParse(params['max_length'] as String? ?? '') ?? 200,
+                  'truncated': false,
+                  'texts': const <Map<String, dynamic>>[],
+                };
+            break;
+          }
           if (params['typeCensus'] == 'true') {
             typeCensusCalls++;
             final sequence = typeCensusSequence;
@@ -3835,6 +4055,30 @@ class _FakeDriverVm {
             'key': params['key'],
             'modifiers': const <String>[],
           };
+        case 'ext.sanad_client.drag':
+          dragCalls.add(Map<String, dynamic>.from(params));
+          final dragKey = params['key'] as String?;
+          if (requirePresentTargets &&
+              dragKey != null &&
+              !_elements.any((element) => element['key'] == dragKey)) {
+            response['error'] = _absentError(
+              'Drag target not found: $dragKey',
+            );
+            break;
+          }
+          final dx = double.tryParse(params['dx'] as String? ?? '') ?? 0.0;
+          final dy = double.tryParse(params['dy'] as String? ?? '') ?? 0.0;
+          response['result'] = {
+            'status': 'ok',
+            'x': 12.0,
+            'y': 34.0,
+            'to_x': 12.0 + dx,
+            'to_y': 34.0 + dy,
+            'dx': dx,
+            'dy': dy,
+            'duration_ms':
+                int.tryParse(params['duration_ms'] as String? ?? '') ?? 300,
+          };
         case 'ext.sanad_client.hover':
           rpcOrder.add('hover');
           hoverCalls.add(Map<String, dynamic>.from(params));
@@ -3895,6 +4139,7 @@ class _FakeDriverVm {
           response['result'] = enterTextResult ?? {'status': 'ok'};
         case 'ext.sanad_client.scroll':
           scrollCalls++;
+          scrollRequests.add(Map<String, dynamic>.from(params));
           final scrollKey = params['key'] as String?;
           if (requirePresentTargets &&
               scrollKey != null &&
