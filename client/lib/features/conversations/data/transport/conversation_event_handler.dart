@@ -21,6 +21,7 @@ class ConversationEventHandler {
     'tool_use',
     'tool_result',
     'user_message',
+    'background_result',
     'step_start',
     'final_answer',
     'stopped',
@@ -282,6 +283,7 @@ class ConversationEventHandler {
         _conversationStore.clearPendingSuspendedRequestForSession(
           eventSessionId,
           requestId: requestId,
+          resumeAwaitingTask: true,
         );
       }
       return;
@@ -327,10 +329,20 @@ class ConversationEventHandler {
         );
       }
       if (eventSessionId != null) {
-        _conversationStore.clearPendingSuspendedRequestForSession(
-          eventSessionId,
-          requestId: requestId,
-        );
+        final keptRequestIds = payload['kept_request_ids'];
+        if (keptRequestIds is List) {
+          // A stop that keeps background-owned cards names them; everything
+          // else in the session is terminal.
+          _conversationStore.retainPendingSuspendedRequestsForSession(
+            eventSessionId,
+            {for (final id in keptRequestIds) id.toString()},
+          );
+        } else {
+          _conversationStore.clearPendingSuspendedRequestForSession(
+            eventSessionId,
+            requestId: requestId,
+          );
+        }
       }
       _conversationStore.clearRuntimeNotice(
         sessionId: eventSessionId,

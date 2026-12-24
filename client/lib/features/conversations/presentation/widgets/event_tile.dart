@@ -22,7 +22,9 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/f
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/web_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/ask_user_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/generic_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/moved_tool_waiting_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
@@ -78,6 +80,10 @@ class EventTile extends StatefulWidget {
   /// timeline follow logic.
   final VoidCallback? onStreamedRevealLayout;
 
+  /// The tool output of the machine-origin second entry paired with a moved
+  /// question, so its row shows the answer once.
+  final String? backgroundResultOutput;
+
   const EventTile({
     super.key,
     required this.event,
@@ -113,6 +119,7 @@ class EventTile extends StatefulWidget {
     this.onDismissEditAttachmentError,
     this.streamRevealBypassed = true,
     this.onStreamedRevealLayout,
+    this.backgroundResultOutput,
   });
 
   @override
@@ -232,6 +239,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         onRetry: widget.onRetry,
         onChangeModelProvider: widget.onChangeModelProvider,
       );
+    }
+    if (widget.event.isBackgroundResult) {
+      return BackgroundResultEventTile(event: widget.event);
     }
     switch (widget.event.kind) {
       case EventKind.finalAnswer:
@@ -571,41 +581,66 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
               _buildStatusIndicator(context),
               const SizedBox(width: 8),
               Flexible(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: ToolPresentationHelper.buildTitleWidget(
-                        context: context,
-                        event: widget.event,
-                        titleColor: _getTitleColor(context),
-                        textDirection: textDirection,
-                        isArabic: isArabic,
-                      ),
-                    ),
-                    if (canExpand) ...[
-                      const SizedBox(width: 4),
-                      RotationTransition(
-                        turns: _expansionAnimation.drive(
-                          Tween<double>(begin: 0.0, end: 0.25),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    const double narrowHeaderWidth = 600.0;
+                    final titleGroup = Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: ToolPresentationHelper.buildTitleWidget(
+                            context: context,
+                            event: widget.event,
+                            titleColor: _getTitleColor(context),
+                            textDirection: textDirection,
+                            isArabic: isArabic,
+                          ),
                         ),
-                        child: Icon(
-                          Icons.chevron_right,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          size: 20,
-                        ),
-                      ),
-                    ],
-                    _buildToolHeaderTimer(context),
-                    if (isError) ...[
-                      const SizedBox(width: 6),
-                      Icon(
-                        Icons.error_outline_rounded,
-                        size: 14,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ],
-                  ],
+                        if (canExpand) ...[
+                          const SizedBox(width: 4),
+                          RotationTransition(
+                            turns: _expansionAnimation.drive(
+                              Tween<double>(begin: 0.0, end: 0.25),
+                            ),
+                            child: Icon(
+                              Icons.chevron_right,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              size: 20,
+                            ),
+                          ),
+                        ],
+                        _buildToolHeaderTimer(context),
+                        if (isError) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.error_outline_rounded,
+                            size: 14,
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ],
+                      ],
+                    );
+                    final badge = BackgroundToolBadge(event: widget.event);
+                    final controls = BackgroundToolControls(event: widget.event);
+                    if (constraints.maxWidth < narrowHeaderWidth) {
+                      // Wraps background badge and controls onto the next line
+                      // on narrow rows so the open and cancel icons stay inside
+                      // the viewport and tappable instead of overflowing right.
+                      return Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        runSpacing: 2,
+                        children: [titleGroup, badge, controls],
+                      );
+                    }
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(child: titleGroup),
+                        badge,
+                        controls,
+                      ],
+                    );
+                  },
                 ),
               ),
             ],
@@ -700,6 +735,19 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   }
 
   Widget _buildEventBody() {
+    // A moved call's first entry is written for the model. While the durable
+    // task waits for the user, the row says so; the question row owns its own
+    // waiting layout in AskUserToolTile.
+    final background = widget.event.background;
+    if (background != null &&
+        background.isAwaitingUser &&
+        widget.event.toolName != 'system_ask_user') {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+        child: MovedToolWaitingView(event: widget.event),
+      );
+    }
+
     final isAskUserRunning = widget.event.toolName == 'system_ask_user' && widget.event.status == EventStatus.running;
     final hasContent =
         (widget.event.text.trim().isNotEmpty ||
@@ -865,7 +913,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       case 'Fetch':
         return WebToolTile(event: widget.event);
       case 'Ask':
-        return AskUserToolTile(event: widget.event);
+        return AskUserToolTile(
+          event: widget.event,
+          backgroundResultOutput: widget.backgroundResultOutput,
+        );
       case 'Skill Load':
         return SkillLoadToolTile(event: widget.event);
       // todo : Memory presentation remains suspended until its UI is fixed.

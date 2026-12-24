@@ -6,6 +6,7 @@ import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 
 import 'manual_compaction_reservation.dart';
 import 'session_command_outcome_publisher.dart';
@@ -92,6 +93,15 @@ class SessionSteerAdmissionCoordinator {
       event.sessionId,
       requestId,
     );
+    // A promoted request keeps its own foreground-only marker; it never
+    // inherits the active turn's policy.
+    final queuedMetadata = existingWork?.payload['eventMetadata'];
+    final runCommandTurn = isQueuePromotion
+        ? runCommandMarkerInEventMetadata(
+            queuedMetadata is Map ? queuedMetadata : null,
+          )
+        : (runCommandMarkerInEventMetadata(event.metadata) ||
+              !turnAllowsBackgroundTools(event.turnRequest?.metadata));
     if (isQueuePromotion) {
       if (activeRun == null) return;
       final promotedIds = attachmentIds.isNotEmpty
@@ -105,6 +115,7 @@ class SessionSteerAdmissionCoordinator {
         text: text,
         receivedAt: receivedAt,
         attachmentIds: promotedIds,
+        runCommandTurn: runCommandTurn,
       );
       if (promoted.outcome != QueueMutationOutcome.promoted) {
         _outcomePublisher.commandOutcome(
@@ -143,6 +154,7 @@ class SessionSteerAdmissionCoordinator {
         text: text,
         receivedAt: receivedAt,
         attachmentIds: attachmentIds,
+        runCommandTurn: runCommandTurn,
       );
     }
     pending ??= store == null
@@ -157,6 +169,7 @@ class SessionSteerAdmissionCoordinator {
             revision: 1,
             updatedAt: receivedAt,
             attachmentIds: attachmentIds,
+            runCommandTurn: runCommandTurn,
           )
         : null;
     if (pending == null ||

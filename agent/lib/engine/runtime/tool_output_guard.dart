@@ -88,10 +88,8 @@ class ToolOutputGuard {
     return guarded;
   }
 
-  static String _marker(int originalChars, int omittedChars) =>
-      '\n\n... [TOOL OUTPUT TRUNCATED: omitted $omittedChars of $originalChars characters] ...\n\n';
-
-  /// Guards one typed result's text blocks, keeping non-text blocks intact.
+  /// Keeps a typed result inside [maxChars] while preserving its blocks,
+  /// error flag and error code; text blocks share the budget fairly.
   static ToolExecutionResult guardTypedResult(
     ToolExecutionResult result, {
     int maxChars = maxResultChars,
@@ -125,8 +123,7 @@ class ToolOutputGuard {
     );
   }
 
-  /// Guards a whole batch, then applies a fair share if the total still
-  /// exceeds the batch budget.
+  /// Enforces the aggregate budget over a batch of typed results.
   static Map<String, ToolExecutionResult> guardTypedBatch(
     Map<String, ToolExecutionResult> results,
   ) {
@@ -147,4 +144,8 @@ class ToolOutputGuard {
         entry.key: guardTypedResult(entry.value, maxChars: fairShare),
     };
   }
+
+  static String _marker(int originalChars, int omittedChars) =>
+      '\n\n... [TOOL OUTPUT TRUNCATED: omitted $omittedChars of $originalChars characters] ...\n\n';
+
 }

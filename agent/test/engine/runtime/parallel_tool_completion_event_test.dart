@@ -235,6 +235,7 @@ void main() {
               DateTime? terminalAt,
               int? runtimeMs,
               String? errorCode,
+              Map<String, dynamic>? background,
             }) async {
               if (isStart) return;
               completions.add(toolRunId!);
@@ -334,6 +335,7 @@ void main() {
               DateTime? terminalAt,
               int? runtimeMs,
               String? errorCode,
+              Map<String, dynamic>? background,
             }) async {
               if (isStart) return;
               eventOutput = output;
@@ -404,6 +406,7 @@ void main() {
                 DateTime? terminalAt,
                 int? runtimeMs,
                 String? errorCode,
+                Map<String, dynamic>? background,
               }) async {
                 if (isStart) return;
                 completionInvocations++;
@@ -492,6 +495,7 @@ void main() {
               DateTime? terminalAt,
               int? runtimeMs,
               String? errorCode,
+              Map<String, dynamic>? background,
             }) async {
               if (!isStart) completions.add(toolRunId!);
             },
@@ -570,6 +574,7 @@ void main() {
               DateTime? terminalAt,
               int? runtimeMs,
               String? errorCode,
+              Map<String, dynamic>? background,
             }) async {
               if (!isStart) completions.add(toolRunId!);
             },
@@ -658,6 +663,7 @@ void main() {
                   DateTime? terminalAt,
                   int? runtimeMs,
                   String? errorCode,
+                  Map<String, dynamic>? background,
                 }) async {
                   if (isStart) starts.add(toolRunId!);
                 },
@@ -730,6 +736,7 @@ void main() {
                   DateTime? terminalAt,
                   int? runtimeMs,
                   String? errorCode,
+                  Map<String, dynamic>? background,
                 }) async {
                   events.add((
                     id: toolRunId!,

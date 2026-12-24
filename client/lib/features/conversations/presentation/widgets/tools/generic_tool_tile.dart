@@ -24,7 +24,12 @@ class GenericToolTile extends StatelessWidget {
     }
 
     final input = event.toolInput;
-    final output = event.toolOutput;
+    final background = event.background;
+    var output = event.toolOutput;
+    if (output is String && background != null) {
+      final shown = background.withoutModelNotice(output);
+      output = shown.isEmpty ? null : shown;
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -154,6 +159,17 @@ class GenericToolTile extends StatelessWidget {
 
   Widget _buildErrorState(BuildContext context) {
     final errorColor = Theme.of(context).colorScheme.error;
+    final background = event.background;
+    final message = background == null
+        ? (event.text.isNotEmpty
+              ? event.text
+              : (event.toolOutput?.toString() ??
+                    AppLocalizations.of(context)!.toolExecutionFailed))
+        : background.withoutModelNotice(
+            event.text.isNotEmpty
+                ? event.text
+                : (event.toolOutput?.toString() ?? ''),
+          );
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -163,10 +179,9 @@ class GenericToolTile extends StatelessWidget {
         border: Border.all(color: errorColor.withValues(alpha: 0.2)),
       ),
       child: Text(
-        event.text.isNotEmpty
-            ? event.text
-            : (event.toolOutput?.toString() ??
-                  AppLocalizations.of(context)!.toolExecutionFailed),
+        message.isEmpty
+            ? AppLocalizations.of(context)!.toolExecutionFailed
+            : message,
         style: AppTypography.mono(fontSize: 11, color: errorColor),
       ),
     );

@@ -105,6 +105,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   Future<void> Function(DeviceConfig agent, String sessionId)? onLoadSessionHistory;
   final List<Map<String, String>> sendPendingSteerNowRequests = [];
   bool sendPendingSteerNowDisconnected = false;
+  final List<Map<String, String>> requestToolBackgroundRequests = [];
+  final List<Map<String, String>> cancelToolCallRequests = [];
   final List<String?> stoppedSessionIds = [];
   final List<Map<String, String?>> retriedRuntimeNotices = [];
   final List<Map<String, String?>> continuedRuntimeNotices = [];
@@ -465,6 +467,34 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     });
     if (sendPendingSteerNowDisconnected) return null;
     return requestId;
+  }
+
+  @override
+  Future<String?> requestToolBackground(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) async {
+    requestToolBackgroundRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'tool_call_id': toolCallId,
+    });
+    return toolCallId;
+  }
+
+  @override
+  Future<String?> cancelToolCall(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) async {
+    cancelToolCallRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'tool_call_id': toolCallId,
+    });
+    return toolCallId;
   }
 
   @override

@@ -48,6 +48,7 @@ import 'package:sanad_agent/evolution/db/session_history_revision_repository.dar
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/request_dump_retention.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
@@ -59,6 +60,7 @@ import 'package:sanad_agent/plugins/plugin_manager.dart';
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence_controller.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
@@ -70,11 +72,15 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gate
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/compaction_lifecycle_relay.dart';
+import 'package:sanad_agent/interfaces/runtime/background_card_answer_coordinator.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
+import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
@@ -113,6 +119,14 @@ import 'package:sanad_agent/evolution/title_service.dart';
 
 final GetIt getIt = GetIt.instance;
 
+/// Gives pending background tool records a final write attempt before exit.
+void flushBackgroundToolTerminalWritesOnExit() {
+  if (getIt.isRegistered<ToolBackgroundRegistry>() &&
+      getIt.checkLazySingletonInstanceExists<ToolBackgroundRegistry>()) {
+    getIt<ToolBackgroundRegistry>().flushPendingTerminalWrites(deliver: false);
+  }
+}
+
 void setupDI() {
   final e2eTestMode = isSanadE2eTestMode();
   requireSanadE2eTestIsolation();
@@ -125,9 +139,7 @@ void setupDI() {
     () => AuthManager(
       secretStore: getIt<AgentSecretStore>(),
       awaitVaultReady: () =>
-          SecretVaults.current?.readyWithin(
-            secretVaultStartupReadyDeadline,
-          ) ??
+          SecretVaults.current?.readyWithin(secretVaultStartupReadyDeadline) ??
           Future.value(true),
     ),
   );
@@ -153,6 +165,26 @@ void setupDI() {
               decision: decision,
               emitResponse: emitResponse,
             );
+          },
+      resumePersistedBackgroundDecision:
+          ({required checkpoint, required emitResponse}) async {
+            final decision = checkpoint.resolvedDecision;
+            if (decision == null) return false;
+            final answers = BackgroundCardAnswerCoordinator();
+            final record = answers.recordFor(
+              sessionId: checkpoint.sessionId,
+              toolCallId: checkpoint.toolCallId,
+            );
+            if (record == null) return false;
+            final resumed = await getIt<SuspendedResumeService>()
+                .resumeBackgroundDecision(
+                  requestId: checkpoint.requestId,
+                  decision: decision,
+                  emitResponse: emitResponse,
+                  reclaimPersistedDecision: true,
+                );
+            if (resumed) answers.settleAnswered(record);
+            return resumed;
           },
     ),
   );
@@ -180,6 +212,78 @@ void setupDI() {
     () => PersistedRuntimeStateRepository.fromState(
       getIt<AgentStateDatabase>(),
       attachmentStore: getIt<AttachmentStore>(),
+    ),
+  );
+  // The second entry of a finished background task: one delivery service in
+  // the session decision chain, shared by the running-turn append and the
+  // idle wake.
+  getIt.registerLazySingleton<BackgroundResultDeliveryService>(
+    () => BackgroundResultDeliveryService(
+      repository: () =>
+          getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      serializeOperation: getIt<SessionRunOrchestrator>()
+          .stopCoordinator
+          .serializeSessionOperation,
+      runnerFor: (sessionId) => getIt<AgentRunner>(param1: sessionId),
+      activeRunnerFor: getIt<SessionRunOrchestrator>().activeRunnerFor,
+      isSessionBusy: getIt<SessionRunOrchestrator>().isSessionBusy,
+      isCompacting: getIt<SessionRunOrchestrator>().isSessionCompacting,
+      hasQueued: getIt<SessionRunOrchestrator>().hasQueuedEvents,
+      drainQueue: getIt<SessionRunOrchestrator>().drainNextQueuedEvent,
+      startWake: getIt<SessionRunOrchestrator>().startBackgroundWake,
+      retryAfterCompaction:
+          getIt<SessionRunOrchestrator>().retryAfterCompaction,
+      // The same canonical family channel the runtime already uses for a
+      // conversation's events: the live copy of the second entry reaches every
+      // open Client (and a second device) without a plugin hook.
+      publishFamilyEvent: (event) {
+        if (!getIt.isRegistered<GatewayManager>()) return;
+        getIt<GatewayManager>().publishFamilyEvent(event);
+      },
+    ),
+  );
+  // One background task owner per daemon. It holds the session in the
+  // orchestrator's existing busy projection while a moved tool runs, so a
+  // queued send, the snapshot and Stop all see the same state.
+  getIt.registerLazySingleton<ToolBackgroundRegistry>(
+    () => ToolBackgroundRegistry(
+      repository: getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      busySessions: getIt<SessionRunOrchestrator>().busySessions,
+      delivery: getIt<BackgroundResultDeliveryService>(),
+      onRequestEnded: (sessionId, requestId, toolName) {
+        if (!getIt.isRegistered<NotificationDispatcher>()) return;
+        getIt<NotificationDispatcher>().onAskResolved(
+          sessionId: sessionId,
+          requestId: requestId,
+          kind: PendingPermissionEntry.notificationKindForToolName(toolName),
+          reason: NotificationWithdrawReason.resolved,
+        );
+      },
+    ),
+  );
+  // Settles the durable background records a previous daemon left behind:
+  // before session recovery it decides each record's outcome, after recovery
+  // the one delivery owner writes the second entries.
+  getIt.registerLazySingleton<BackgroundTaskRestartReconciler>(
+    () => BackgroundTaskRestartReconciler(
+      repository: () =>
+          getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      delivery: getIt<BackgroundResultDeliveryService>(),
+      activeWorkItemFor: (sessionId) =>
+          getIt<PersistedRuntimeStateRepository>().findActiveWorkItem(
+            sessionId,
+          ),
+      listSuspendedCheckpoints: () =>
+          getIt.isRegistered<SuspendedCheckpointStore>()
+          ? getIt<SuspendedCheckpointStore>().listRecoverable()
+          : Future<List<SuspendedCheckpoint>>.value(const []),
+      historyFor: (sessionId) => getIt<SessionManager>().getMessages(sessionId),
+      startWake: (sessionId, wakeId) =>
+          getIt<SessionRunOrchestrator>().startBackgroundWake(sessionId, wakeId),
+      isSessionBusy: (sessionId) =>
+          getIt<SessionRunOrchestrator>().isSessionBusy(sessionId),
+      hasQueuedEvents: (sessionId) =>
+          getIt<SessionRunOrchestrator>().hasQueuedEvents(sessionId),
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(
@@ -397,7 +501,10 @@ void setupDI() {
       // from `dispose()`: without this hook the Home kept an endpoint record
       // naming a pid that was gone, and the next Home-selected call reported a
       // Home that stopped cleanly as stale.
-      beforeDaemonExit: LocalGatewayEndpointRecord.removeOwnedOnExit,
+      beforeDaemonExit: () async {
+        await LocalGatewayEndpointRecord.removeOwnedOnExit();
+        flushBackgroundToolTerminalWritesOnExit();
+      },
     ),
   );
   getIt.registerLazySingleton<DeviceSettingsService>(
@@ -590,6 +697,11 @@ void setupDI() {
       notificationsEnabled: (sessionId) => sessionNotificationsEnabled(
         getIt<SessionManager>().getSessionMetadata(sessionId),
       ),
+      // The single owner of "is this request still open": a moved question's
+      // checkpoint survives the turn that started it, so turn end keeps its
+      // notification until the answer, cancel, timeout, or deletion ends it.
+      isRequestOpen: (sessionId, requestId) =>
+          getIt<SessionManager>().isRequestOpen(sessionId, requestId),
       sink: (instruction) {
         if (!getIt.isRegistered<GatewayManager>()) return;
         getIt<GatewayManager>().publishFamilyEvent(
@@ -608,6 +720,7 @@ void setupDI() {
         metadata: getIt<UserSecretMetadataRepository>(),
       ),
       notifications: getIt<NotificationDispatcher>(),
+      backgroundTasks: getIt<ToolBackgroundRegistry>(),
     ),
   );
   getIt.registerLazySingleton<SuspendedCheckpointStore>(
@@ -647,6 +760,17 @@ void setupDI() {
       policyStore: getIt<WorkspacePolicyStore>(),
       platformRuntimeBridge: getIt<PlatformRuntimeBridge>(),
       checkpointStore: getIt<SuspendedCheckpointStore>(),
+      // A call waiting for approval must not spend its deadline waiting.
+      onApprovalWaitStarted: (sessionId, toolCallId) =>
+          getIt<ToolBackgroundRegistry>().pauseDeadlineForApproval(
+            sessionId,
+            toolCallId,
+          ),
+      onApprovalWaitEnded: (sessionId, toolCallId) =>
+          getIt<ToolBackgroundRegistry>().resumeDeadlineAfterApproval(
+            sessionId,
+            toolCallId,
+          ),
     ),
   );
   getIt.registerLazySingleton<WebSearchService>(

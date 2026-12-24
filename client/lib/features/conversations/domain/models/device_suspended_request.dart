@@ -1,6 +1,11 @@
 class DeviceSuspendedRequest {
   final String requestId;
   final String sessionId;
+
+  /// The tool call this request suspends, when the Agent named it. The payload
+  /// already carries `tool_call_id`; keeping it lets the Background tasks tab
+  /// join a waiting task to its pending card without a new request.
+  final String? toolCallId;
   final String toolName;
   final String permissionClass;
   final String scope;
@@ -14,6 +19,7 @@ class DeviceSuspendedRequest {
   const DeviceSuspendedRequest({
     required this.requestId,
     required this.sessionId,
+    this.toolCallId,
     required this.toolName,
     required this.permissionClass,
     required this.scope,
@@ -43,6 +49,7 @@ class DeviceSuspendedRequest {
     return DeviceSuspendedRequest(
       requestId: json['request_id']?.toString() ?? '',
       sessionId: json['session_id']?.toString() ?? '',
+      toolCallId: json['tool_call_id']?.toString(),
       toolName: json['tool_name']?.toString() ?? '',
       permissionClass: json['permission_class']?.toString() ?? '',
       scope: json['scope']?.toString() ?? 'once',
@@ -63,6 +70,7 @@ class DeviceSuspendedRequest {
   Map<String, dynamic> toJson() => {
     'request_id': requestId,
     'session_id': sessionId,
+    if (toolCallId != null) 'tool_call_id': toolCallId,
     'tool_name': toolName,
     'permission_class': permissionClass,
     'scope': scope,
@@ -188,6 +196,7 @@ class DeviceSuspendedRequest {
     return other is DeviceSuspendedRequest &&
         other.requestId == requestId &&
         other.sessionId == sessionId &&
+        other.toolCallId == toolCallId &&
         other.toolName == toolName &&
         other.permissionClass == permissionClass &&
         other.scope == scope &&
@@ -201,6 +210,7 @@ class DeviceSuspendedRequest {
   int get hashCode => Object.hash(
     requestId,
     sessionId,
+    toolCallId,
     toolName,
     permissionClass,
     scope,

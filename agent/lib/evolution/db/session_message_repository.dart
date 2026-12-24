@@ -368,6 +368,10 @@ class SessionMessageRepository {
               ''
             ) != 'steer'
             AND COALESCE(json_extract(data, '\$.metadata.steer'), 0) != 1
+            AND COALESCE(
+              json_extract(data, '\$.metadata.origin_kind'),
+              ''
+            ) != '${MessageHistoryIdentity.backgroundResultOriginKind}'
           THEN 1 ELSE 0
         END AS is_root_user
       FROM (
@@ -635,6 +639,10 @@ class SessionMessageRepository {
       SELECT MIN(id) AS id FROM messages
       WHERE session_id = ? AND id > ?
         AND (input_kind IS NULL OR input_kind = 'root_turn')
+        AND COALESCE(
+          json_extract(data, '\$.metadata.${MessageHistoryIdentity.originKindKey}'),
+          ''
+        ) != '${MessageHistoryIdentity.backgroundResultOriginKind}'
         AND json_extract(data, '\$.role') = 'user'
         AND (history_status = 'active' OR history_status IS NULL)
       ''',

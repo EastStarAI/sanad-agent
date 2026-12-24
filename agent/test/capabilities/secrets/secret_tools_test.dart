@@ -152,7 +152,13 @@ void main() {
         'secrets': ['DEMO_DB_PASSWORD'],
         'usage': isA<String>(),
       });
-      expect(checkpoints.deleted, [request['request_id']]);
+      expect(
+        checkpoints.deleted,
+        isEmpty,
+        reason:
+            'an answered wait stays until its tool result transaction deletes '
+            'the checkpoint',
+      );
       expect(
         jsonEncode(checkpoints.saved.map((c) => c.toRow()).toList()),
         isNot(contains(secretValue)),

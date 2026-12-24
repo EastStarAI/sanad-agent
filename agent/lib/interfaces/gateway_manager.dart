@@ -221,9 +221,9 @@ class GatewayManager {
     _withdrawNotificationsOnTerminalState(snapshot);
   }
 
-  /// A session that stopped or came to rest cannot still be waiting on the
-  /// user: the ask it was waiting on is over, so its notification must not
-  /// outlive it.
+  /// A session that stopped or came to rest hands its asks to the dispatcher,
+  /// which withdraws only those whose request is no longer open: a question,
+  /// permission, or secret moved to the background keeps its notification.
   ///
   /// `blocked` and `waiting` are deliberately absent: those are the states in
   /// which an ask is still live, and cancelling there would withdraw the one

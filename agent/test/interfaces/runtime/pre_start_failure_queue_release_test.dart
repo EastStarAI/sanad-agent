@@ -22,6 +22,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -31,6 +32,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -576,6 +578,40 @@ void main() {
       reason: 'the accepted Send is never rejected by a storage failure',
     );
   });
+
+  test(
+    'a live background task holds the queue and its last release re-drives it',
+    () async {
+      const sessionId = 's-background-hold';
+      await createSession(sessionId);
+      final background = ToolBackgroundRegistry(
+        repository: runtime.backgroundTasks,
+        busySessions: orchestrator.busySessions,
+      );
+      final task = background.register(
+        sessionId: sessionId,
+        toolCall: ToolCall(
+          id: 'bg-call',
+          name: 'shell_execute',
+          arguments: const {},
+        ),
+        runId: 'bg-run',
+        generation: 1,
+      );
+
+      await orchestrator.handleEvent(think(sessionId, 'req-held-by-task'));
+      await Future<void>.delayed(Duration.zero);
+      expect(classifications('req-held-by-task'), ['queue']);
+      expect(adapter.calls, 0, reason: 'the running task holds the queue');
+
+      // The task ends: the last hold ends and re-drives the queued head.
+      background.release(task);
+      final terminal = await terminalFor('req-held-by-task');
+      expect(terminal.message.content, contains('ok'));
+      expect(adapter.calls, 1);
+      expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+    },
+  );
 
   test('a failed resume stays blocked but resumable: the orchestrator records '
       'the suspended state so Retry can claim it', () async {

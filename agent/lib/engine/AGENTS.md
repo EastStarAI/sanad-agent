@@ -7,8 +7,8 @@ This contract applies to `agent/lib/engine/`.
 - Own provider-neutral model execution, conversation history, prompt assembly, tool-loop coordination, steering, usage, and model-step lifecycle.
 - Keep provider adapters stateless and isolate provider-specific wire behavior from the runner.
 - Keep capability catalog construction, interface admission, and durable table ownership outside the engine.
-- Every provider request transmits `ToolsRegistry.payloadTools`, the model-facing projection; deferrable connector and plugin tools are reached through the discovery bridges and never become direct payload schemas.
-- The engine transmits that array's order unchanged: `payloadTools` already returns name-sorted tools with the discovery bridges last, so no runner, compaction, or adapter path re-sorts, re-orders, or rebuilds the sequence from registration timing.
+- Every provider request transmits `ToolsRegistry.payloadSchemas`, the model-facing resolved-spec projection in `payloadTools` order; deferrable connector and plugin tools are reached through the discovery bridges and never become direct payload schemas.
+- The engine transmits that array's order unchanged: `payloadSchemas` already follows `payloadTools` (name-sorted tools with the discovery bridges last), so no runner, compaction, or adapter path re-sorts, re-orders, or rebuilds the sequence from registration timing.
 - `ToolExecutionCoordinator` resolves each model-emitted call through `ToolsRegistry.resolveCall` and executes the resolution's tool and arguments, so a deferred tool name the model emitted on its own crosses the call bridge.
 - Test-only runtime failure probes return `false` for both `RuntimeRecoveryRequired` and `RuntimeTurnFailed`; production execution still lets `RuntimeTurnFailed` propagate to the turn executor so terminal failures close their owned turn.
 

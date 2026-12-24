@@ -1,25 +1,59 @@
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 
+/// The card ended without an answer: the call was stopped, or the
+/// `timeout_ms` the model gave elapsed.
+class InteractiveInputCancelled implements Exception {
+  const InteractiveInputCancelled(this.message, {this.timedOut = false});
+
+  final String message;
+
+  /// Whether the call's task deadline ended the card. A stop or a close is a
+  /// plain cancellation instead.
+  final bool timedOut;
+
+  @override
+  String toString() => message;
+}
+
 /// Suspends a tool call on one interactive user-input request
 /// (`system_ask_user`, `system_request_secret`): persists the durable
 /// checkpoint first, waits for the client decision through the runtime
-/// bridge, and removes the checkpoint once the live call has its answer.
+/// bridge, and leaves an answered checkpoint for the result transaction to
+/// remove. Only an unanswered wait is removed here when the wait ends.
+///
+/// There is no built-in time limit: the card waits until the user answers,
+/// closes it, or the call is stopped. A `timeout_ms` the model gave is the
+/// task deadline owned by `ToolBackgroundRegistry`, so this class only reacts
+/// to its scope being cancelled.
 class InteractiveUserInput {
   InteractiveUserInput({
     required PlatformRuntimeBridge bridge,
     SuspendedCheckpointStore Function()? checkpointStore,
+    ToolBackgroundRegistry? backgroundTasks,
   }) : _bridge = bridge,
        _checkpointStore =
-           checkpointStore ?? (() => getIt<SuspendedCheckpointStore>());
+           checkpointStore ?? (() => getIt<SuspendedCheckpointStore>()),
+       _backgroundTasks = backgroundTasks;
 
   final PlatformRuntimeBridge _bridge;
   final SuspendedCheckpointStore Function() _checkpointStore;
+  final ToolBackgroundRegistry? _backgroundTasks;
 
-  static const timeout = Duration(hours: 24);
+  static const String cancelledMessage =
+      'The request was cancelled because the call was stopped or timeout_ms '
+      'elapsed; the user did not answer.';
+
+  ToolBackgroundRegistry? get _tasks =>
+      _backgroundTasks ??
+      (getIt.isRegistered<ToolBackgroundRegistry>()
+          ? getIt<ToolBackgroundRegistry>()
+          : null);
 
   /// Requests input for [toolName]. [fields] become the request payload next
   /// to the identity fields; [args] are the original tool arguments kept in
@@ -65,14 +99,43 @@ class InteractiveUserInput {
         updatedAt: now,
       ),
     );
+    // A waiting card never holds the session queue.
+    _tasks?.markAwaitingUserForCall(toolContext.sessionId, toolCallId);
+
+    // A stopped call or an elapsed task deadline cancels this scope; the card
+    // is then resolved as cancelled instead of waiting forever.
+    RunCancellationResourceHandle? cancellationHandle;
+    final scope = toolContext.cancellationScope;
+    if (scope != null) {
+      cancellationHandle = scope.register(
+        'interactive_input:$requestId',
+        () async {
+          _bridge.cancelPermissionRequest(
+            requestId: requestId,
+            sessionId: toolContext.sessionId,
+          );
+        },
+      );
+    }
+    var answered = false;
     try {
-      return await _bridge.requestToolPermission(
+      final decision = await _bridge.requestToolPermission(
         sessionId: toolContext.sessionId,
         payload: payload,
-        timeout: timeout,
       );
+      if (decision['cancelled'] == true) {
+        throw InteractiveInputCancelled(
+          cancelledMessage,
+          timedOut: scope?.reason == RunCancellationReason.timeout,
+        );
+      }
+      answered = true;
+      return decision;
     } finally {
-      await checkpointStore.deleteByRequestId(requestId);
+      cancellationHandle?.release();
+      if (!answered) {
+        await checkpointStore.deleteUnresolvedByRequestId(requestId);
+      }
     }
   }
 }

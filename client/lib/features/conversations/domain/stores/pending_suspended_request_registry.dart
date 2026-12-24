@@ -90,22 +90,49 @@ class PendingSuspendedRequestRegistry {
   }
 
   /// Reconciles a snapshot read captured at [sinceSeq] against live arrivals
-  /// and live clears newer than that read. Returns true if state changed.
+  /// and live clears newer than that read. [protectedIds] are cards the Client
+  /// knows are still owned by a live background task: a snapshot may omit them
+  /// while the task waits, so they survive the retain like a live arrival - but
+  /// only for a peer without the complete payload list, which is the whole
+  /// waiting set by itself. [pendingRequests] is the additive complete payload
+  /// list of the read; when present it supersedes the singleton field and
+  /// carries every waiting card. Returns true if state changed.
   bool reconcileSnapshot(
     String sessionId, {
     required Set<String>? completeIds,
     required DeviceSuspendedRequest? singleton,
     required bool hasSingletonField,
+    List<DeviceSuspendedRequest>? pendingRequests,
     int? sinceSeq,
+    Set<String> protectedIds = const {},
   }) {
     // A reply to a read issued before the last invalidation describes state
     // from before that boundary and must not move pending asks or restore proof.
     if (sinceSeq != null && sinceSeq < _invalidationSeq) return false;
     var changed = false;
+    if (pendingRequests != null) {
+      final listed = <String>{};
+      for (final request in pendingRequests) {
+        listed.add(request.requestId);
+        if (sinceSeq != null &&
+            _isSuppressedOrOlderThanLive(sessionId, request.requestId, sinceSeq)) {
+          continue;
+        }
+        put(request, sessionIdOverride: sessionId, recordArrival: false);
+        changed = true;
+      }
+      completeIds = listed;
+      // The list is the complete payload set; the legacy field adds nothing.
+      hasSingletonField = false;
+    }
     final preserved = sinceSeq == null ? const <String>{} : idsArrivedSince(sessionId, sinceSeq);
+    // A retained row can still look live when the page that settled it is
+    // outside the fetched window, so with the complete payload list only that
+    // list (plus newer live arrivals) decides which cards stay.
+    final protected = pendingRequests == null ? protectedIds : const <String>{};
     if (completeIds != null) {
       _snapshotSessions.add(sessionId);
-      if (retainIds(sessionId, <String>{...completeIds, ...preserved})) changed = true;
+      if (retainIds(sessionId, <String>{...completeIds, ...preserved, ...protected})) changed = true;
     }
     if (!hasSingletonField) return changed;
     if (singleton != null) {
@@ -114,10 +141,11 @@ class PendingSuspendedRequestRegistry {
         changed = true;
       }
     } else if (completeIds == null) {
-      if (preserved.isEmpty) {
+      final kept = <String>{...preserved, ...protected};
+      if (kept.isEmpty) {
         if (remove(sessionId, recordClear: false)) changed = true;
       } else {
-        if (retainIds(sessionId, preserved)) changed = true;
+        if (retainIds(sessionId, kept)) changed = true;
       }
     }
     return changed;
@@ -130,6 +158,18 @@ class PendingSuspendedRequestRegistry {
     final clearOne = requestId.isEmpty ? 0 : (_clearSeqBySession[sessionId]?[requestId] ?? 0);
     final clearSeq = clearAll > clearOne ? clearAll : clearOne;
     return clearSeq > sinceSeq && clearSeq > arriveSeq;
+  }
+
+  /// Clears every stored request of [sessionId] except [requestIds], recording
+  /// a live clear per dropped id so an older in-flight snapshot cannot revive
+  /// it. Kept ids stay untouched; returns true when any entry was removed.
+  bool retainLive(String sessionId, Set<String> requestIds) {
+    var changed = false;
+    for (final request in sortedFor(sessionId)) {
+      if (requestIds.contains(request.requestId)) continue;
+      if (remove(sessionId, requestId: request.requestId)) changed = true;
+    }
+    return changed;
   }
 
   /// Keeps only [requestIds] for [sessionId]; returns true when any entry was removed.
