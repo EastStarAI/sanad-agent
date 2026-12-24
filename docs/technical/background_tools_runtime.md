@@ -40,9 +40,11 @@ contract as it is now, with the restart rules in one place.
   entry queues on that runner instead and flushes at its existing pre-request
   safe point before the resumed request; the runner's checkpoint save can
   therefore never erase a row after the task was marked delivered. The close
-  hook stays non-awaiting, and Stop and Send now keep their existing
-  post-release retry. The retry waits for an in-flight round and runs one fresh
-  round for anything it left; a new settlement arriving while that round or
+  hook stays non-awaiting. Stop and Send now keep their existing post-release
+  retry; replacing a parked request or completing a restored interactive
+  decision also retries any entries left on the discarded runner. The retry
+  waits for an in-flight round and runs one fresh round for anything it left;
+  a new settlement arriving while that round or
   its wake runs arms exactly one follow-up round, while unchanged deferred
   entries never arm one, so no result settles stranded and deferred work never
   loops. A settlement racing the close still yields one entry per result, one

@@ -323,9 +323,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   /// work before this method is called.
   void reconcilePersistedSuspendedTerminal(String sessionId) {
     if (persistedState?.findActiveWorkItem(sessionId) != null) return;
-    _suspendedEvents.remove(sessionId);
-    _busySessions.remove(sessionId);
-    _drainNextQueuedEvent(sessionId);
+    _notifyTurnClosed(sessionId);
   }
 
   bool acknowledgeStopRecovery(

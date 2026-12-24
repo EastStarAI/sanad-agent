@@ -219,7 +219,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     // history first and is then woken.
     final active = _activeRunnerFor(sessionId);
     final idleRunner = active == null ? _runnerFor(sessionId) : null;
-    var deliveredAny = false;
+    String? wakeId;
     for (final item in deliverable) {
       final message = _secondEntry(item);
       try {
@@ -238,15 +238,14 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         _removePending(sessionId, item.pending);
         _markDelivered(item.record.taskId, message);
         _publishEntry(sessionId, message);
-        deliveredAny = true;
+        wakeId ??= _wakeId(item);
       } catch (error) {
         _logger.warning(
           'Second entry for task ${item.record.taskId} is postponed: $error',
         );
       }
     }
-    if (!deliveredAny) return null;
-    return _WakeRequest(_wakeId(deliverable.first));
+    return wakeId == null ? null : _WakeRequest(wakeId);
   }
 
   void _removePending(String sessionId, _PendingResult pending) {
