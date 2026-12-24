@@ -55,6 +55,7 @@ class NotificationService {
     required NotificationPermissionStatus Function() readPermission,
     required NotificationPresence Function() readPresence,
     required NotificationActionRouter actionRouter,
+    String? clientInstanceId,
     Map<NotificationActionIntent, String> Function()? readApprovalActionLabels,
     Map<NotificationKind, String> Function()? readKindLabels,
     NotificationAskRegistry? askRegistry,
@@ -74,6 +75,7 @@ class NotificationService {
     void Function(Set<String> ids)? onSeenAskEventIdsChanged,
     DateTime Function()? clock,
   }) : _adapter = adapter,
+       _clientInstanceId = clientInstanceId,
        _eventStreams = eventStreams,
        _copyResolver = copyResolver,
        _readPreferences = readPreferences,
@@ -101,6 +103,10 @@ class NotificationService {
   static Map<NotificationKind, String> _noKindLabels() => const <NotificationKind, String>{};
 
   final NotificationPlatformAdapter _adapter;
+
+  /// This Client's authenticated instance identity, or `null` when the build
+  /// has none. It is what an origin-first instruction is matched against.
+  final String? _clientInstanceId;
   final List<Stream<Map<String, dynamic>>> _eventStreams;
   final NotificationCopyResolver _copyResolver;
   final NotificationPreferences Function() _readPreferences;
@@ -318,6 +324,14 @@ class NotificationService {
         final kind = block['kind']?.toString().trim();
         final requestId = (block['request_id'] ?? event['request_id'] ?? payloadMap['request_id'])?.toString().trim();
         final deviceId = (event['device_id'] ?? block['device_id'])?.toString().trim();
+        // An answered ask is finished on this device whether or not it was shown:
+        // a late copy (a reconnect replay or a delayed push) must not ring after
+        // the answer. The record a presentation claims owns this too, so a newer
+        // ask keeps its own identity.
+        _retireIdentity(
+          _withdrawEventId(event),
+          kind: NotificationKind.fromWire(kind),
+        );
         await _withdrawAsk(
           sessionId,
           kind: (kind?.isEmpty ?? true) ? null : kind,
@@ -332,18 +346,32 @@ class NotificationService {
     final payload = NotificationPayload.fromEvent(event);
     if (payload == null) return null;
 
-    // Dedupe before claiming any display slot so a duplicate never clears the
-    // original's claim or suppresses the only copy.
-    final persisted = payload.kind.isAsk &&
+    // Another device's step is dropped before dedupe: the ask identity is shared
+    // by every step, so claiming it here would make the 90-second escalation of
+    // the same ask look like a duplicate and silence the devices it exists for.
+    if (!payload.isAddressedTo(_clientInstanceId)) {
+      _logger.fine('notification not raised: addressed to another device');
+      return NotificationDisplayDecision(
+        NotificationDisplayOutcome.suppressedOtherTarget,
+        kind: payload.kind,
+        sessionId: payload.sessionId,
+      );
+    }
+
+    // A restart keeps what was already shown; the in-process record is claimed
+    // only below, once this step is really going to be presented.
+    final alreadyShown = payload.kind.isAsk &&
         payload.eventId.isNotEmpty &&
         _seenAskEventIds.contains(payload.eventId);
-    final duplicate = persisted || !_deduplicator.shouldProcess(payload.eventId, transport: 'notification');
     final decision = NotificationDisplayPolicy.decide(
       payload: payload,
-      alreadyProcessed: duplicate,
+      alreadyProcessed: alreadyShown,
       preferences: _readPreferences(),
       permission: _readPermission(),
-      quietWindowOpen: _quietWindow.isOpen,
+      // The origin step can be redelivered by a reconnect, so it keeps the
+      // replay window. The escalation and the immediate fan-out are sent once,
+      // in real time, and would be lost forever if the window swallowed them.
+      quietWindowOpen: _quietWindow.isOpen && !(payload.step?.isOneShot ?? false),
       presence: _readPresence(),
       now: _clock(),
       platformSupported: _adapter.isSupported,
@@ -352,6 +380,20 @@ class NotificationService {
     if (!decision.shouldDisplay) {
       _logger.fine('notification not raised: ${decision.reason}');
       return decision;
+    }
+
+    // The one owner of "already shown": an identity is consumed only by a step
+    // that is about to be presented, so every suppression above (on screen,
+    // another target, the replay window, permission, a preference) leaves the
+    // later escalation of the same ask free to display. Two route copies of the
+    // same step still collapse to one presentation.
+    if (!_deduplicator.shouldProcess(payload.eventId, transport: 'notification')) {
+      _logger.fine('notification not raised: already shown');
+      return NotificationDisplayDecision(
+        NotificationDisplayOutcome.dropDuplicate,
+        kind: payload.kind,
+        sessionId: payload.sessionId,
+      );
     }
 
     // Invalidate any older in-flight ask for this collapse key before awaiting.
@@ -384,6 +426,22 @@ class NotificationService {
         _activeDisplays.remove(payload.collapseKey);
       }
     }
+  }
+
+  /// Retires the exact ask identity a withdrawal names.
+  ///
+  /// The same record a presentation claims owns the answer, so a late dispatch
+  /// copy is a duplicate and a newer ask (a different identity) stays eligible.
+  /// An ask kind is also written to the durable list, so a restart cannot make
+  /// the finished ask ring again.
+  void _retireIdentity(String? eventId, {NotificationKind? kind}) {
+    if (eventId == null || eventId.isEmpty) return;
+    _deduplicator.shouldProcess(eventId, transport: 'notification');
+    if (!(kind?.isAsk ?? false)) return;
+    _seenAskEventIds.remove(eventId);
+    _seenAskEventIds.add(eventId);
+    _trimSeenAskEventIds();
+    _onSeenAskEventIdsChanged?.call(Set<String>.unmodifiable(_seenAskEventIds));
   }
 
   /// Clears durable ask event-id dedupe on logout or account switch.

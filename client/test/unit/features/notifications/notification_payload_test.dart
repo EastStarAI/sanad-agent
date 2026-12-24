@@ -259,4 +259,95 @@ void main() {
       expect(NotificationPayload.fromPresentationPayload('not a map'), isNull);
     });
   });
+
+  group('Agent addressing', () {
+    Map<String, dynamic> agentDispatch({Map<String, dynamic>? target}) => <String, dynamic>{
+      'type': 'device_event',
+      'event': 'notification.dispatch',
+      'event_id': 'env-step-1',
+      'session_id': 's9',
+      'payload': <String, dynamic>{
+        'protocol': 'sanad.notification',
+        'version': 1,
+        'session_id': 's9',
+        'notification': <String, dynamic>{
+          'instruction': 'dispatch',
+          'step': 'origin',
+          'event_id': 'ask-identity-1',
+          'request_id': 'r9',
+          'kind': 'permission_request',
+          'urgency': 'high',
+          'title': 'Fix the build',
+          'body': 'Approval needed: shell_execute: git status',
+          'deep_link': <String, dynamic>{'session_id': 's9', 'request_id': 'r9'},
+          'collapse_key': 's9:permission_request',
+          if (target != null) 'target': target,
+        },
+      },
+    };
+
+    test('reads a client_instance target and compares it case-insensitively', () {
+      final payload = NotificationPayload.fromEvent(
+        agentDispatch(
+          target: <String, dynamic>{
+            'scope': 'client_instance',
+            'client_instance_id': '11111111-1111-4111-8111-111111111111',
+          },
+        ),
+      )!;
+
+      expect(payload.targetScope, NotificationTargetScope.clientInstance);
+      expect(payload.targetClientInstanceId, '11111111-1111-4111-8111-111111111111');
+      expect(payload.step, NotificationDeliveryStep.origin);
+      expect(payload.isAddressedTo('11111111-1111-4111-8111-111111111111'), isTrue);
+      expect(
+        payload.isAddressedTo('11111111-1111-4111-8111-11111111111A'),
+        isFalse,
+      );
+    });
+
+    test('an untargeted dispatch is addressed to everyone', () {
+      final payload = NotificationPayload.fromEvent(agentDispatch())!;
+
+      expect(payload.targetScope, isNull);
+      expect(payload.isAddressedTo('anything'), isTrue);
+      expect(payload.isAddressedTo(null), isTrue);
+    });
+
+    test('an account step is addressed to everyone', () {
+      final payload = NotificationPayload.fromEvent(
+        agentDispatch(target: <String, dynamic>{'scope': 'account'}),
+      )!;
+
+      expect(payload.targetScope, NotificationTargetScope.account);
+      expect(payload.isAddressedTo('anything'), isTrue);
+    });
+
+    test('an instruction addressed elsewhere keeps everything an older Client presents', () {
+      // An older Client build ignores `target`; the new Client only adds a read
+      // of it, so the identity and copy below are still what every build shows.
+      final payload = NotificationPayload.fromEvent(
+        agentDispatch(
+          target: <String, dynamic>{
+            'scope': 'client_instance',
+            'client_instance_id': '22222222-2222-4222-8222-222222222222',
+          },
+        ),
+      )!;
+
+      expect(payload.isAddressedTo('11111111-1111-4111-8111-111111111111'), isFalse);
+      expect(payload.eventId, 'ask-identity-1');
+      expect(payload.kind, NotificationKind.permissionRequest);
+      expect(payload.sessionId, 's9');
+      expect(payload.requestId, 'r9');
+      expect(payload.title, 'Fix the build');
+      expect(payload.body, isNotEmpty);
+      expect(payload.actions, isNotEmpty);
+      expect(
+        payload.collapseKey,
+        NotificationCollapseKey.forAsk(sessionId: 's9', kind: NotificationKind.permissionRequest),
+      );
+      expect(payload.relayCollapseKey, 's9:permission_request');
+    });
+  });
 }

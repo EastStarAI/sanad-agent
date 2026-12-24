@@ -399,17 +399,27 @@ The Windows installer is NSIS, so the process has no MSIX package identity:
 
 ### 7.4 Display decision
 
-One policy answers "does this reach the operating system?", in this order:
+One policy answers "does this reach the operating system?", in this order.
+
+Before that list runs, addressing is checked, and before deduplication: a
+`client_instance` instruction that does not name this Client instance is
+dropped, because an ignored origin step must not claim the ask identity the
+90-second account-wide escalation of the same ask carries. An absent target, an
+unknown scope, an id-less `client_instance`, and a Client without an instance id
+all keep the instruction, so an older Agent never loses a notification.
 
 1. **Platform support** — a target with no notification surface drops it.
 2. **Expiry** — a notification whose `expires_at` has passed is dropped, so a
    late escalation never wakes a device for a resolved ask.
-3. **Deduplication** — the canonical `event_id` is claimed once. The
+3. **Durability** — an ask identity the durable record says was shown before a
+   restart is dropped here. The record is persisted on every platform, desktop
+   included, so a desktop restarted inside the escalation window stays as silent
+   as a phone. The in-process claim is not made at this point: it
+   is made only after every check below passes (see the closing rule). The
    transport-shared `EventDeduplicator` keys on `event_id` plus a payload
    fingerprint, so the notification path uses its own instance called without a
    fingerprint; that reduces the key to the event id and makes both route copies
-   one sighting. A duplicate in a quiet window is consumed there and never
-   replayed later.
+   one sighting.
 4. **Quiet window** — see 7.5.
 5. **Preferences** — the global switch, the per-kind switch, and the per-kind
    urgency ceiling. Every kind is enabled by default at banner-and-sound; a
@@ -426,6 +436,15 @@ One policy answers "does this reach the operating system?", in this order:
    arriving ask is what the user is about to see. A session showing a *different*
    pending ask does not count, and a hidden window never counts even when its
    selected session is the one asking.
+
+The `event_id` is claimed by a presented step, and a withdrawal retires it even
+when nothing was shown: an answer that arrives first consumes the exact ask so a
+late copy cannot ring, while a newer ask of the same session keeps its own
+identity and stays eligible. Every suppression above leaves the ask identity
+free for its later escalation, and two route copies of a shown step still
+collapse to one sighting. A one-shot `escalation` or `immediate` step is a live
+Agent decision rather than a replay, so it is exempt from the quiet window; the
+`origin` step keeps it.
 
 Window visibility is not a heuristic. `DesktopLifecycleManager` owns every hide
 and show the Client performs — close-to-tray, the tray Show item, a notification

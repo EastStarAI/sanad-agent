@@ -156,9 +156,16 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     final settings = context.read<NotificationSettingsCubit>();
     final mobileTransport = getIt.isRegistered<MobilePushTransport>() ? getIt<MobilePushTransport>() : null;
     final isMobilePush = mobileTransport != null && mobileTransport.isSupported;
-    final prefs = isMobilePush && getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
+    // The durable ask history belongs to every platform: a desktop restarted
+    // inside the escalation window must stay as silent as a phone.
+    final prefs = getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
     _service = NotificationService(
       adapter: _adapter,
+      // The Agent addresses the origin step to one instance; without this the
+      // Client cannot tell its own step from another device's.
+      clientInstanceId: getIt.isRegistered<String>(instanceName: 'clientInstanceId')
+          ? getIt<String>(instanceName: 'clientInstanceId')
+          : null,
       // A browser push wake-up is one more copy of the same canonical event, so
       // it joins the socket streams instead of owning a second display path.
       eventStreams: <Stream<Map<String, dynamic>>>[
