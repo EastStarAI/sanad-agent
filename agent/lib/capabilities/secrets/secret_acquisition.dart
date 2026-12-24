@@ -1,14 +1,13 @@
-import 'dart:convert';
-
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/evolution/db/user_secret_metadata_repository.dart';
 
 import 'user_secret_vault.dart';
 
 /// Tool names of the Plan 84 secret tools.
 abstract final class SecretToolNames {
-  static const request = 'system_request_secret';
+  static const request = InteractiveRequestAnswer.secretRequestToolName;
   static const list = 'system_list_secrets';
   static const delete = 'system_delete_secret';
 }
@@ -165,8 +164,8 @@ class SecretAcquisition {
   static final _logger = Logger('SecretAcquisition');
 
   static const valuesKey = 'secret_values';
-  static const outcomeKey = 'secret_outcome';
-  static const namesKey = 'secret_names';
+  static const outcomeKey = InteractiveRequestAnswer.secretOutcomeKey;
+  static const namesKey = InteractiveRequestAnswer.secretNamesKey;
 
   /// Validates [decision] for the request described by [permissionPayload].
   static SecretDecisionFailure? validate(
@@ -233,7 +232,13 @@ class SecretAcquisition {
   }
 
   /// Removes the values from an already [validate]d [decision].
-  PreparedSecretDecision prepare(Map<String, dynamic> decision) {
+  ///
+  /// The sanitized decision starts as `not_saved`; only a successful vault
+  /// commit moves it to `stored` and calls [onStored].
+  PreparedSecretDecision prepare(
+    Map<String, dynamic> decision, {
+    Future<void> Function(Map<String, dynamic> decision)? onStored,
+  }) {
     final sessionId = decision['session_id'];
     if (decision['allowed'] != true) {
       return PreparedSecretDecision._({
@@ -251,8 +256,7 @@ class SecretAcquisition {
     final sanitized = <String, dynamic>{
       'session_id': ?sessionId,
       'allowed': true,
-      outcomeKey: 'stored',
-      namesKey: names,
+      outcomeKey: 'not_saved',
     };
     return PreparedSecretDecision._(sanitized, () async {
       try {
@@ -268,6 +272,10 @@ class SecretAcquisition {
         return;
       }
       _recordAcquiredMetadata(names);
+      sanitized
+        ..[outcomeKey] = 'stored'
+        ..[namesKey] = names;
+      await onStored?.call(sanitized);
     });
   }
 
@@ -298,40 +306,18 @@ class SecretAcquisition {
   }
 
   /// Model-visible result for a sanitized decision. Never contains a value.
+  ///
+  /// [arguments] are the original tool arguments; only their field names are
+  /// read, so a skip or timeout can name what was requested.
   static ({String text, bool isError}) resultFor(
-    Map<String, dynamic> decision,
-  ) {
-    switch (decision[outcomeKey]) {
-      case 'stored':
-        final names = List<String>.from(
-          (decision[namesKey] as List? ?? const []).map((name) => '$name'),
-        );
-        return (
-          text: jsonEncode({
-            'status': 'stored',
-            'secrets': names,
-            'usage':
-                'Pass these names in shell_execute "secrets" to use them. '
-                'Values are never shown to you.',
-          }),
-          isError: false,
-        );
-      case 'failed':
-        return (
-          text: jsonEncode({
-            'status': 'failed',
-            'message': 'The secret could not be saved in the Agent vault.',
-          }),
-          isError: true,
-        );
-      default:
-        return (
-          text: jsonEncode({
-            'status': 'skipped',
-            'message': 'The user did not provide the secret.',
-          }),
-          isError: false,
-        );
-    }
+    Map<String, dynamic> decision, {
+    Map<String, dynamic> arguments = const {},
+  }) {
+    final answer = InteractiveRequestAnswer.forDecision(
+      toolName: SecretToolNames.request,
+      arguments: arguments,
+      decision: decision,
+    );
+    return (text: answer.text, isError: answer.isError);
   }
 }

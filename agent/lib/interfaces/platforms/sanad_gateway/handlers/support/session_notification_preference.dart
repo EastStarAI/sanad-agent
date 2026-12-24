@@ -25,8 +25,7 @@ void applySessionNotificationPreference({
     notifications?.onNotificationsDisabled(
       sessionId,
       unresolvedAsks: stored.map(_askFor),
-    );
-    // Only retire the notification identity; a live waiter or answerable
+    );    // Only retire the notification identity; a live waiter or answerable
     // checkpoint must stay open.
     for (final checkpoint in stored) {
       if (checkpoint.status == SuspendedCheckpoint.notificationPendingStatus) {
@@ -38,10 +37,16 @@ void applySessionNotificationPreference({
   }
 }
 
-/// The suspended checkpoints that may still have a notification shown.
+/// The asks of [sessionId] that durable storage still records as notifiable.
 ///
 /// `awaiting_permission` is an answerable ask. `notification_pending` is the
 /// withdrawal identity of an MCP elicitation that is only answerable in memory.
+Iterable<NotificationAsk> notifiableSessionAsks(
+  SessionManager sessionManager,
+  String sessionId,
+) => _notifiableCheckpoints(sessionManager, sessionId).map(_askFor);
+
+/// The suspended checkpoints that may still have a notification shown.
 List<SuspendedCheckpoint> _notifiableCheckpoints(
   SessionManager sessionManager,
   String sessionId,

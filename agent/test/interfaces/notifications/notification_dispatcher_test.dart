@@ -1,4 +1,5 @@
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
@@ -60,6 +61,7 @@ final class _Harness {
   _Harness({
     Set<String> attached = const {_desktopInstance},
     Set<String>? notificationsOff,
+    bool Function(String sessionId, String requestId)? isRequestOpen,
   }) : notificationsOff = {...?notificationsOff} {
     presence = _Presence(attached);
     dispatcher = NotificationDispatcher(
@@ -72,6 +74,7 @@ final class _Harness {
       escalationDelay: NotificationDispatcher.defaultEscalationDelay,
       notificationsEnabled: (sessionId) =>
           !this.notificationsOff.contains(sessionId),
+      isRequestOpen: isRequestOpen,
     );
   }
 
@@ -329,6 +332,115 @@ void main() {
         for (final timer in harness.timers.started.take(2)) {
           expect(timer.cancelled, isTrue);
         }
+      },
+    );
+
+    test(
+      'a terminal session state keeps an open request and withdraws it once closed',
+      () {
+        final openRequests = {'request-1'};
+        final harness = _Harness(
+          isRequestOpen: (sessionId, requestId) =>
+              sessionId == 'session-1' && openRequests.contains(requestId),
+        );
+        harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+        harness.dispatcher.onAskCreated(
+          ask: _ask(requestId: 'request-2'),
+          origin: _Harness.origin,
+        );
+        harness.dispatcher.onAskCreated(
+          ask: _ask(requestId: 'request-3', sessionId: 'session-2'),
+          origin: _Harness.origin,
+        );
+
+        harness.dispatcher.onSessionTerminal('session-1');
+
+        expect(
+          harness.withdrawals.map(
+            (withdrawal) =>
+                harness.notificationOf(withdrawal)['request_id'],
+          ),
+          ['request-2'],
+        );
+        expect(
+          harness.notificationOf(harness.withdrawals.single)['reason'],
+          NotificationWithdrawReason.sessionTerminal,
+        );
+        expect(harness.dispatcher.pendingCount, 2);
+        expect(harness.timers.started[0].cancelled, isFalse);
+        expect(harness.timers.started[1].cancelled, isTrue);
+        expect(
+          harness.dispatcher.isEscalationArmed(
+            sessionId: 'session-1',
+            requestId: 'request-1',
+          ),
+          isTrue,
+        );
+
+        // The request ends (answer, cancel, timeout, or deletion) and a later
+        // terminal state withdraws it once.
+        openRequests.remove('request-1');
+        harness.dispatcher.onSessionTerminal('session-1');
+        harness.dispatcher.onSessionTerminal('session-1');
+
+        expect(harness.withdrawals, hasLength(2));
+        expect(
+          harness.notificationOf(harness.withdrawals.last)['request_id'],
+          'request-1',
+        );
+        expect(harness.timers.started[0].cancelled, isTrue);
+        expect(harness.dispatcher.pendingCount, 1);
+      },
+    );
+
+    test(
+      'a failing open-request lookup keeps the ask instead of breaking the listener',
+      () {
+        final records = <LogRecord>[];
+        final root = Logger.root;
+        final previousLevel = root.level;
+        root.level = Level.WARNING;
+        final subscription = root.onRecord.listen(records.add);
+        addTearDown(() {
+          subscription.cancel();
+          root.level = previousLevel;
+        });
+        final harness = _Harness(
+          isRequestOpen: (_, _) => throw StateError('database closed'),
+        );
+        harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+
+        harness.dispatcher.onSessionTerminal('session-1');
+
+        expect(harness.withdrawals, isEmpty);
+        expect(harness.dispatcher.pendingCount, 1);
+        expect(harness.timers.started.single.cancelled, isFalse);
+        expect(
+          records
+              .where(
+                (record) =>
+                    record.loggerName == 'NotificationDispatcher' &&
+                    record.level >= Level.WARNING,
+              )
+              .toList(),
+          hasLength(1),
+        );
+      },
+    );
+
+    test(
+      'turning notifications off withdraws even an open request',
+      () {
+        final harness = _Harness(isRequestOpen: (_, _) => true);
+        harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+
+        harness.dispatcher.onNotificationsDisabled('session-1');
+
+        expect(harness.withdrawals, hasLength(1));
+        expect(
+          harness.notificationOf(harness.withdrawals.single)['reason'],
+          NotificationWithdrawReason.notificationsDisabled,
+        );
       },
     );
 

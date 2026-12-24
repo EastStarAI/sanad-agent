@@ -33,10 +33,16 @@ class SearchSurface {
 class SearchNextRow {
   final MessageRole role;
   final bool steer;
+  final bool machineOrigin;
 
-  const SearchNextRow({required this.role, required this.steer});
+  const SearchNextRow({
+    required this.role,
+    required this.steer,
+    this.machineOrigin = false,
+  });
 
-  bool get isRootUser => role == MessageRole.user && !steer;
+  bool get isRootUser =>
+      role == MessageRole.user && !steer && !machineOrigin;
 }
 
 /// The one definition of the searchable surface of a history row.
@@ -70,7 +76,8 @@ class SearchSurfaceDefinition {
     if (_isSetToOne(message.metadata?['superseded_by_steer'])) {
       return const <SearchSurface>[];
     }
-    if (MessageHistoryIdentity.isDisplayOnlyFailedTurn(message)) {
+    if (MessageHistoryIdentity.isDisplayOnlyFailedTurn(message) ||
+        MessageHistoryIdentity.isMachineOrigin(message)) {
       return const <SearchSurface>[];
     }
     switch (message.role) {
@@ -780,6 +787,7 @@ class SearchProjectionWriter {
   static SearchNextRow _nextRowOf(Message message) => SearchNextRow(
     role: message.role,
     steer: MessageHistoryIdentity.isSteer(message),
+    machineOrigin: MessageHistoryIdentity.isMachineOrigin(message),
   );
 
   static void _replaceMessageSurfaces(

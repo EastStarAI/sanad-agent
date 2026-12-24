@@ -5,6 +5,7 @@ import 'package:sanad_agent/evolution/db/session_message_repository.dart';
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_history/history_row_placement.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:test/test.dart';
 
 OriginatingToolCallContext? _noToolOrigin(
@@ -224,6 +225,112 @@ void main() {
       );
 
       expectUtcWireInstant(row['created_at'], expectedUtc: local.toUtc());
+    });
+  });
+
+  group('SessionHistoryProjector background two appearances', () {
+    test('projects the background block on tool_result and preserves machine origin metadata', () {
+      const movedAt = '2026-12-23T10:00:30.000Z';
+      final projector = SessionHistoryProjector(
+        toolCallOriginLookup: _noToolOrigin,
+        backgroundBlocksLookup: (sessionId) => sessionId == 'session-1'
+            ? {
+                'call-bg': {
+                  'state': 'delivered',
+                  'task_id': 'task-bg-1',
+                  'moved_at': movedAt,
+                },
+              }
+            : const {},
+      );
+      final projection = projector.project(
+        sessionId: 'session-1',
+        persistedMessages: [
+          PersistedMessage(
+            rowId: 1,
+            message: Message(
+              role: MessageRole.assistant,
+              content: '',
+              toolCalls: [
+                ToolCall(
+                  id: 'call-bg',
+                  name: 'shell_execute',
+                  arguments: const {'command': 'sleep 5'},
+                ),
+              ],
+            ),
+          ),
+          PersistedMessage(
+            rowId: 2,
+            message: Message(
+              role: MessageRole.tool,
+              toolCallId: 'call-bg',
+              content: 'Still running in the background as task task-bg-1.',
+              metadata: const {
+                'tool_call_id': 'call-bg',
+                'is_error': false,
+                'terminal_at': movedAt,
+              },
+            ),
+          ),
+          PersistedMessage(
+            rowId: 3,
+            message: Message(
+              role: MessageRole.user,
+              content: 'Background task task-bg-1 finished.',
+              metadata: const {
+                'message_id': 'background:task-bg-1',
+                'origin_kind': 'background_result',
+                'background_task_id': 'task-bg-1',
+                'background_task_status': 'done',
+                'received_at': '2026-12-23T10:01:00.000Z',
+              },
+            ),
+          ),
+        ],
+        followingMessage: null,
+        baseTime: DateTime.utc(2026, 12, 23, 10),
+        sessionMetadata: null,
+        activeContinuation: const {},
+      );
+
+      final toolResult = projection.messages.firstWhere(
+        (row) => row['type'] == 'tool_result',
+      );
+      expect(toolResult['background'], {
+        'state': 'delivered',
+        'task_id': 'task-bg-1',
+        'moved_at': movedAt,
+      });
+
+      final secondEntry = projection.messages.firstWhere(
+        (row) => row['type'] == 'background_result',
+      );
+      final meta = secondEntry['metadata'] as Map;
+      // The live event and the reloaded row share one id and one set of
+      // fields: a Client folds them into a single entry.
+      final live = BackgroundResultDeliveryService.secondEntryEvent(
+        sessionId: 'session-1',
+        taskId: 'task-bg-1',
+        taskStatus: 'done',
+        content: 'Background task task-bg-1 finished.',
+        timestamp: '2026-12-23T10:01:00.000Z',
+      );
+      expect(secondEntry['type'], live.type);
+      for (final field in (live.payload['metadata'] as Map).entries) {
+        expect(meta[field.key], field.value, reason: field.key);
+      }
+      expect(meta['message_id'], 'background:task-bg-1');
+      expect(meta['background_task_id'], 'task-bg-1');
+      expect(meta['background_task_status'], 'done');
+      // The machine entry is never projected as a user row: a reader that does
+      // not know `background_result` ignores it instead of showing a bubble.
+      expect(
+        projection.messages.any(
+          (row) => row['type'] == 'user_message',
+        ),
+        isFalse,
+      );
     });
   });
 }

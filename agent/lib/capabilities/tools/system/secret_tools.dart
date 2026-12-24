@@ -41,6 +41,11 @@ class RequestSecretTool extends SpecBackedTool {
   final InteractiveUserInput _userInput;
   final UserSecretVault _userSecrets;
 
+  /// A secret card can outlive its turn: it continues in the background while
+  /// the user fills the form.
+  @override
+  bool get backgroundCapable => true;
+
   static const maxReasonLength = 500;
 
   @override
@@ -103,7 +108,7 @@ class RequestSecretTool extends SpecBackedTool {
     category: 'system',
     workspaceRequired: false,
     approval: {'mode': 'default', 'sensitive': false},
-    execution: {'target': 'local_runtime', 'timeout_ms': 86400000},
+    execution: {'target': 'local_runtime'},
     serverName: 'system',
   );
 
@@ -155,7 +160,7 @@ class RequestSecretTool extends SpecBackedTool {
     );
     // Only the bridge-sanitized shape counts; any other decision (for
     // example a terminal handler's plain allow) stored nothing.
-    final result = SecretAcquisition.resultFor(decision);
+    final result = SecretAcquisition.resultFor(decision, arguments: args);
     return ToolExecutionResult.text(
       result.text,
       isError: result.isError,

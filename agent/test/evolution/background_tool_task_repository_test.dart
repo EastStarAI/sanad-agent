@@ -1,0 +1,432 @@
+/// Plan 252ab: `background_tool_tasks` is the session-scoped durable record of
+/// tool calls that moved to the background. It is additive to the agent-state
+/// schema, its id is the primary key, and its status vocabulary is validated by
+/// one transition graph in the owning repository.
+library;
+
+import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:test/test.dart';
+
+import '../support/isolated_sanad_test_home.dart';
+
+void main() {
+  useIsolatedSanadTestHome();
+
+  late AgentStateDatabase state;
+  late PersistedRuntimeStateRepository runtime;
+  late BackgroundToolTaskRepository tasks;
+  late SuspendedCheckpointRepository checkpoints;
+  late String sessionId;
+
+  setUp(() {
+    state = AgentStateDatabase();
+    runtime = PersistedRuntimeStateRepository.fromState(state);
+    tasks = runtime.backgroundTasks;
+    checkpoints = SuspendedCheckpointRepository(state);
+    sessionId = SessionManager().createSession('model-252').sessionId;
+  });
+
+  tearDown(() => state.dispose());
+
+  var sequence = 0;
+
+  BackgroundToolTaskRecord record({
+    String? taskId,
+    String toolCallId = 'call-1',
+    BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running,
+    Map<String, dynamic>? fingerprint,
+    String? forSession,
+  }) {
+    final now = DateTime.utc(2026, 12, 23, 10, sequence++);
+    return BackgroundToolTaskRecord(
+      taskId: taskId ?? 'task-$sequence',
+      sessionId: forSession ?? sessionId,
+      toolCallId: toolCallId,
+      toolName: 'shell_execute',
+      runId: 'run-1',
+      generation: 3,
+      status: status,
+      movedAt: now,
+      processFingerprint: fingerprint,
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+
+  test('a record round-trips every column', () {
+    final written = record(
+      taskId: 'task-round-trip',
+      fingerprint: const {
+        'pid': 42,
+        'start_identity': 'start-42',
+        'uses_process_group': true,
+      },
+    );
+    tasks.insertTask(written);
+
+    final read = tasks.findTask('task-round-trip');
+    expect(read, isNotNull);
+    expect(read!.taskId, written.taskId);
+    expect(read.sessionId, written.sessionId);
+    expect(read.toolCallId, written.toolCallId);
+    expect(read.toolName, written.toolName);
+    expect(read.runId, written.runId);
+    expect(read.generation, written.generation);
+    expect(read.status, BackgroundToolTaskStatus.running);
+    expect(read.movedAt, written.movedAt);
+    expect(read.deadlineAt, isNull);
+    expect(read.processFingerprint, written.processFingerprint);
+    expect(read.resultMessageId, isNull);
+    expect(read.createdAt, written.createdAt);
+    expect(read.updatedAt, written.updatedAt);
+  });
+
+  test('the task id is unique: a repeated id never overwrites', () {
+    final first = record(taskId: 'task-unique');
+    tasks.insertTask(first);
+    tasks.transition(
+      taskId: 'task-unique',
+      to: BackgroundToolTaskStatus.done,
+    );
+
+    expect(
+      () => tasks.insertTask(record(taskId: 'task-unique', toolCallId: 'other')),
+      throwsA(isA<SqliteException>()),
+    );
+    expect(tasks.findTask('task-unique')!.status, BackgroundToolTaskStatus.done);
+  });
+
+  test('one session owns several tasks and another session sees none', () {
+    tasks.insertTask(record(taskId: 'task-a', toolCallId: 'call-a'));
+    tasks.insertTask(record(taskId: 'task-b', toolCallId: 'call-b'));
+    final other = SessionManager().createSession('model-252-other');
+
+    expect(
+      tasks.findTasksForSession(sessionId).map((task) => task.taskId),
+      ['task-a', 'task-b'],
+    );
+    expect(tasks.findTasksForSession(other.sessionId), isEmpty);
+  });
+
+  test('a legal transition moves the status, fingerprint, and result id', () {
+    tasks.insertTask(record(taskId: 'task-move'));
+
+    final moved = tasks.transition(
+      taskId: 'task-move',
+      to: BackgroundToolTaskStatus.done,
+      processFingerprint: const {'pid': 7},
+    );
+    expect(moved!.status, BackgroundToolTaskStatus.done);
+    expect(moved.resultMessageId, isNull);
+
+    final delivered = tasks.transition(
+      taskId: 'task-move',
+      to: BackgroundToolTaskStatus.delivered,
+      resultMessageId: 'background:task-move',
+    );
+    expect(delivered!.status, BackgroundToolTaskStatus.delivered);
+    expect(delivered.resultMessageId, 'background:task-move');
+    expect(delivered.processFingerprint, const {'pid': 7});
+  });
+
+  test('an illegal transition throws and writes nothing', () {
+    tasks.insertTask(record(taskId: 'task-illegal'));
+
+    expect(
+      () => tasks.transition(
+        taskId: 'task-illegal',
+        to: BackgroundToolTaskStatus.delivered,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(
+      tasks.findTask('task-illegal')!.status,
+      BackgroundToolTaskStatus.running,
+    );
+  });
+
+  test('a same-state write is an idempotent metadata update', () {
+    tasks.insertTask(record(taskId: 'task-idem'));
+
+    final same = tasks.transition(
+      taskId: 'task-idem',
+      to: BackgroundToolTaskStatus.running,
+      processFingerprint: const {'pid': 9},
+    );
+    expect(same!.status, BackgroundToolTaskStatus.running);
+    expect(same.processFingerprint, const {'pid': 9});
+  });
+
+  void saveCheckpoint(
+    String toolCallId, {
+    String? forSession,
+    String? requestId,
+    String status = 'decision_ready',
+    Map<String, dynamic>? resolvedDecision,
+  }) {
+    final owner = forSession ?? sessionId;
+    final now = DateTime.utc(2026, 12, 23, 9);
+    checkpoints.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-$owner-$toolCallId',
+        sessionId: owner,
+        requestId: requestId ?? 'request-$owner-$toolCallId',
+        toolCallId: toolCallId,
+        toolName: 'shell_execute',
+        status: status,
+        toolArguments: const {},
+        permissionPayload: const {},
+        resolvedDecision: resolvedDecision,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+  }
+
+  bool hasCheckpoint(String toolCallId, {String? forSession}) {
+    final owner = forSession ?? sessionId;
+    return checkpoints.listSuspendedCheckpoints().any(
+      (checkpoint) =>
+          checkpoint.toolCallId == toolCallId && checkpoint.sessionId == owner,
+    );
+  }
+
+  test('a terminal transition deletes the task-owned checkpoint', () {
+    tasks.insertTask(record(taskId: 'task-terminal', toolCallId: 'call-t'));
+    saveCheckpoint('call-t');
+
+    tasks.transition(taskId: 'task-terminal', to: BackgroundToolTaskStatus.done);
+
+    expect(hasCheckpoint('call-t'), isFalse);
+  });
+
+  test('a checkpoint its work item still executes survives settlement', () {
+    tasks.insertTask(record(taskId: 'task-owned', toolCallId: 'call-o'));
+    saveCheckpoint('call-o');
+    runtime.workItems.enqueueWorkItem(
+      workItemId: 'work-owned',
+      sessionId: sessionId,
+      state: SessionWorkState.running,
+      continuationMetadata: const {
+        'currently_executing_tools': ['call-o'],
+      },
+    );
+
+    tasks.transition(taskId: 'task-owned', to: BackgroundToolTaskStatus.done);
+
+    expect(hasCheckpoint('call-o'), isTrue);
+  });
+
+  test('deleting a task deletes its checkpoint in the same write', () {
+    tasks.insertTask(record(taskId: 'task-del', toolCallId: 'call-d'));
+    saveCheckpoint('call-d');
+
+    tasks.deleteTask('task-del');
+
+    expect(tasks.findTask('task-del'), isNull);
+    expect(hasCheckpoint('call-d'), isFalse);
+  });
+
+  test('a live task in another session does not protect a checkpoint', () {
+    final sibling = SessionManager().createSession('model-252-sibling');
+    tasks.insertTask(
+      record(taskId: 'task-live', toolCallId: 'call-s', forSession: sibling.sessionId),
+    );
+    saveCheckpoint('call-s');
+    saveCheckpoint('call-s', forSession: sibling.sessionId);
+
+    checkpoints.deleteSuspendedCheckpointByToolCallId('call-s');
+
+    expect(hasCheckpoint('call-s'), isFalse);
+    expect(hasCheckpoint('call-s', forSession: sibling.sessionId), isTrue);
+  });
+
+  group('a claim and a list Cancel exclude each other', () {
+    const decisions = <String, Map<String, dynamic>>{
+      'allow': {'allowed': true},
+      'deny': {'allowed': false, 'comment': 'not now'},
+      'answer': {'answer': 'Cairo'},
+      'skip': {'allowed': false, SecretAcquisition.outcomeKey: 'skipped'},
+    };
+
+    SuspendedCheckpoint readCheckpoint(String requestId) =>
+        checkpoints.getSuspendedCheckpointByRequestId(requestId)!;
+
+    for (final entry in decisions.entries) {
+      final kind = entry.key;
+      final decision = entry.value;
+
+      test('a $kind claim first makes the later Cancel a no-op', () {
+        const call = 'call-claim-first';
+        const request = 'request-claim-first';
+        tasks.insertTask(
+          record(
+            taskId: 'task-claim-first',
+            toolCallId: call,
+            status: BackgroundToolTaskStatus.awaitingUser,
+          ),
+        );
+        saveCheckpoint(call, requestId: request, status: 'awaiting_permission');
+
+        final claim = runtime.claimBackgroundSuspendedDecision(
+          checkpoint: readCheckpoint(request),
+          decision: decision,
+        );
+
+        expect(claim, isNotNull);
+        expect(claim!.checkpoint.status, 'decision_ready');
+        expect(claim.checkpoint.resolvedDecision, decision);
+
+        expect(tasks.cancelWaitingTask(sessionId, call), isNull);
+        expect(
+          tasks.findTask('task-claim-first')!.status,
+          BackgroundToolTaskStatus.awaitingUser,
+          reason: 'the losing Cancel writes no terminal task',
+        );
+        expect(readCheckpoint(request).resolvedDecision, decision);
+      });
+
+      test('Cancel first makes the $kind claim a no-op', () {
+        const call = 'call-cancel-first';
+        const request = 'request-cancel-first';
+        tasks.insertTask(
+          record(
+            taskId: 'task-cancel-first',
+            toolCallId: call,
+            status: BackgroundToolTaskStatus.awaitingUser,
+          ),
+        );
+        saveCheckpoint(call, requestId: request, status: 'awaiting_permission');
+        final waiting = readCheckpoint(request);
+
+        final cancelled = tasks.cancelWaitingTask(sessionId, call);
+
+        expect(cancelled, isNotNull);
+        expect(cancelled!.status, BackgroundToolTaskStatus.cancelled);
+        expect(checkpoints.getSuspendedCheckpointByRequestId(request), isNull);
+        expect(
+          runtime.claimBackgroundSuspendedDecision(
+            checkpoint: waiting,
+            decision: decision,
+          ),
+          isNull,
+        );
+      });
+    }
+
+    test('a decision persisted before startup reclaim wins over Cancel', () {
+      const call = 'call-reclaim';
+      const request = 'request-reclaim';
+      const decision = {'answer': 'persisted before the restart'};
+      tasks.insertTask(
+        record(
+          taskId: 'task-reclaim',
+          toolCallId: call,
+          status: BackgroundToolTaskStatus.awaitingUser,
+        ),
+      );
+      saveCheckpoint(
+        call,
+        requestId: request,
+        status: 'decision_ready',
+        resolvedDecision: decision,
+      );
+
+      expect(tasks.cancelWaitingTask(sessionId, call), isNull);
+      expect(
+        tasks.findTask('task-reclaim')!.status,
+        BackgroundToolTaskStatus.awaitingUser,
+      );
+
+      final reclaimed = runtime.claimBackgroundSuspendedDecision(
+        checkpoint: readCheckpoint(request),
+        reclaimPersistedDecision: true,
+      );
+      expect(reclaimed, isNotNull);
+      expect(reclaimed!.checkpoint.resolvedDecision, decision);
+    });
+  });
+
+  group('live wait admission', () {
+    test('Cancel removes an unresolved checkpoint and reports its request', () {
+      saveCheckpoint('call-live', status: 'awaiting_permission');
+
+      final result = tasks.cancelUnresolvedWait(sessionId, 'call-live');
+
+      expect(result.outcome, WaitCancellationOutcome.cancelled);
+      expect(result.requestId, 'request-$sessionId-call-live');
+      expect(hasCheckpoint('call-live'), isFalse);
+    });
+
+    test('Cancel keeps a claimed or answered checkpoint and reports it', () {
+      for (final status in [
+        'decision_ready',
+        'executing_tool',
+        'resuming',
+      ]) {
+        saveCheckpoint(
+          'call-$status',
+          status: status,
+          resolvedDecision: const {'allowed': true},
+        );
+
+        final result = tasks.cancelUnresolvedWait(sessionId, 'call-$status');
+
+        expect(
+          result.outcome,
+          WaitCancellationOutcome.alreadyResolved,
+          reason: status,
+        );
+        expect(result.requestId, isNotNull, reason: status);
+        expect(hasCheckpoint('call-$status'), isTrue, reason: status);
+      }
+    });
+
+    test('Cancel reports no wait when the call has no checkpoint', () {
+      final result = tasks.cancelUnresolvedWait(sessionId, 'call-none');
+
+      expect(result.outcome, WaitCancellationOutcome.noWait);
+      expect(result.requestId, isNull);
+    });
+
+    test('a restored Cancel reports the request id it ended', () {
+      tasks.insertTask(
+        record(
+          taskId: 'task-restored-request',
+          toolCallId: 'call-restored-request',
+          status: BackgroundToolTaskStatus.awaitingUser,
+        ),
+      );
+      saveCheckpoint(
+        'call-restored-request',
+        requestId: 'request-restored-request',
+        status: 'awaiting_permission',
+      );
+
+      final cancelled = tasks.cancelWaitingTaskWithRequest(
+        sessionId,
+        'call-restored-request',
+      );
+
+      expect(cancelled, isNotNull);
+      expect(cancelled!.record.status, BackgroundToolTaskStatus.cancelled);
+      expect(cancelled.requestId, 'request-restored-request');
+      expect(hasCheckpoint('call-restored-request'), isFalse);
+    });
+  });
+
+  test('the session foreign key removes its tasks with the session', () {
+    tasks.insertTask(record(taskId: 'task-cascade'));
+
+    state.db.execute('DELETE FROM sessions WHERE session_id = ?', [sessionId]);
+
+    expect(tasks.findTask('task-cascade'), isNull);
+  });
+}

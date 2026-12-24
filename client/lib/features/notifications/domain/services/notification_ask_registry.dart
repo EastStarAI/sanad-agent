@@ -94,6 +94,22 @@ class NotificationAskRegistry {
     }
 
     if (terminalSessionEvents.contains(eventType)) {
+      final keptRequestIds = _keptRequestIds(payloadMap);
+      if (keptRequestIds.isNotEmpty) {
+        // A Stop that keeps background-owned cards names them. The session is
+        // not terminal for those asks: keep a matching pending ask and never
+        // record the session as proven resolved. A non-kept ask was cancelled
+        // with the turn, so only that request is marked resolved.
+        final current = _asks[scopeKey];
+        if (current == null) return null;
+        if (keptRequestIds.contains(current.requestId)) return null;
+        _asks.remove(scopeKey);
+        _recordBounded(
+          _resolved,
+          _resolvedKey(deviceId, sessionId, current.requestId),
+        );
+        return sessionId;
+      }
       _recordBounded(_terminalSessions, scopeKey);
       return _asks.remove(scopeKey) == null ? null : sessionId;
     }
@@ -142,5 +158,14 @@ class NotificationAskRegistry {
     if (value is! String) return null;
     final trimmed = value.trim();
     return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static Set<String> _keptRequestIds(Map<String, dynamic> payload) {
+    final raw = payload['kept_request_ids'];
+    if (raw is! List) return const <String>{};
+    return <String>{
+      for (final id in raw)
+        if (_readString(id) != null) _readString(id)!,
+    };
   }
 }

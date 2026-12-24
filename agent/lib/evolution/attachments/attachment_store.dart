@@ -751,9 +751,6 @@ final class AttachmentStore {
       [sessionId],
     );
     _state.transaction((transaction) {
-      SuspendedCheckpointRepository(
-        _state,
-      ).deleteSuspendedCheckpointsForSession(sessionId);
       transaction.db.execute(
         'UPDATE sessions SET parent_session_id = NULL WHERE parent_session_id = ?',
         [sessionId],
@@ -761,6 +758,12 @@ final class AttachmentStore {
       transaction.db.execute('DELETE FROM sessions WHERE session_id = ?', [
         sessionId,
       ]);
+      // Checkpoints have no foreign key to the session, so they are removed
+      // explicitly in the same transaction: none may outlive its session.
+      SuspendedCheckpointRepository.deleteAllForSession(
+        transaction.db,
+        sessionId,
+      );
     });
     for (final row in rows) {
       final relativePath = row['relative_path'] as String;

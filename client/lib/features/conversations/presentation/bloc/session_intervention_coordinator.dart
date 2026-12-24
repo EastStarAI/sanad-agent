@@ -38,6 +38,7 @@ class SessionInterventionCoordinator {
   final Map<String, String> nextMessageThinkingByAgentId;
   final DeviceWorkspace? Function(DeviceConfig) selectedWorkspaceForAgent;
   final bool Function()? getSupportsPendingSteerSendNow;
+  final bool Function()? getSupportsBackgroundTools;
 
   final Set<String> _initiatedStopRequestIds = {};
   final Map<String, String> _stopRecoveryClaimIds = {};
@@ -164,6 +165,7 @@ class SessionInterventionCoordinator {
     required this.nextMessageThinkingByAgentId,
     required this.selectedWorkspaceForAgent,
     this.getSupportsPendingSteerSendNow,
+    this.getSupportsBackgroundTools,
   });
 
   Future<void> steerMessage(String text, {required String requestId}) async {
@@ -293,6 +295,36 @@ class SessionInterventionCoordinator {
         ),
       );
     }
+  }
+
+  /// Asks the Agent to move one running tool call to the background now.
+  ///
+  /// Capability is checked again here, so a stale row can never send a request
+  /// to an Agent that would ignore it. No local terminal state is written: the
+  /// row follows the Agent's tool event.
+  Future<void> requestToolBackground({required String toolCallId}) async {
+    final agent = getCurrentAgent();
+    final sessionId = getState().activeSessionId;
+    if (agent == null || sessionId == null || toolCallId.isEmpty) return;
+    if (getSupportsBackgroundTools?.call() != true) return;
+    await conversationRepository.requestToolBackground(
+      agent,
+      sessionId: sessionId,
+      toolCallId: toolCallId,
+    );
+  }
+
+  /// Cancels exactly one live tool call, foreground or background.
+  Future<void> cancelToolCall({required String toolCallId}) async {
+    final agent = getCurrentAgent();
+    final sessionId = getState().activeSessionId;
+    if (agent == null || sessionId == null || toolCallId.isEmpty) return;
+    if (getSupportsBackgroundTools?.call() != true) return;
+    await conversationRepository.cancelToolCall(
+      agent,
+      sessionId: sessionId,
+      toolCallId: toolCallId,
+    );
   }
 
   Future<void> stop() async {

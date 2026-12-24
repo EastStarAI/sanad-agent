@@ -5,7 +5,6 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/account_landing.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
@@ -13,7 +12,6 @@ import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/conversation_route_ownership.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
-import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
@@ -24,6 +22,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_cu
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_app_bar.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
@@ -35,6 +34,7 @@ import 'package:sanad_client/features/conversations/data/repositories/conversati
 import 'package:sanad_client/features/conversations/data/repositories/conversation_media_loader_resolver.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
@@ -51,7 +51,7 @@ import 'package:sanad_client/features/right_panel/domain/workspace_file_source.d
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
-import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_tab_registry_composition.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
@@ -283,6 +283,12 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   late final FilesTreeController _filesTreeController;
   late final FileViewerStore _fileViewerStore;
 
+  /// One reveal intent from the Background tasks tab to the conversation.
+  final PendingCardRevealController _pendingCardReveal = PendingCardRevealController();
+
+  void _openPendingCard(String sessionId, String requestId) =>
+      _pendingCardReveal.reveal(sessionId, requestId);
+
   void _syncOpenFileTabs() {
     _fileViewerStore.syncOpenPaths(
       _rightPanelController.tabs
@@ -298,6 +304,13 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     _rightPanelController.openFile(path);
   }
 
+  /// Stops one background task through the same request the tool row's x
+  /// sends; the tab never writes a terminal state itself.
+  void _cancelBackgroundTask(String toolCallId) {
+    if (!mounted) return;
+    unawaited(context.read<ConversationInputCubit>().cancelToolCall(toolCallId: toolCallId));
+  }
+
   @override
   void initState() {
     super.initState();
@@ -307,47 +320,13 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     final fileSource = WorkspaceFileContentSource(context.read<ConversationCacheRepository>());
     _filesTreeController = FilesTreeController(source: fileSource);
     _fileViewerStore = FileViewerStore(source: fileSource);
-    _rightPanelTabRegistry = RightPanelTabRegistry()
-      ..register(
-        RightPanelTabKind.conversationDetails,
-        builder: (context, tab) => const ConversationDetailsConnector(),
-        label: (context, tab) => AppLocalizations.of(context)!.rightPanelDetailsTabTitle,
-        menu: const RightPanelTabMenuEntry(
-          icon: Symbols.info,
-          tab: RightPanelTab.conversationDetails(),
-        ),
-      )
-      ..register(
-        RightPanelTabKind.files,
-        builder: (context, tab) => Builder(
-          builder: (context) {
-            final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
-            final device = context.select<DeviceCubit, DeviceConfig?>(
-              (cubit) => switch (cubit.state) {
-                DeviceActive(:final agents) => agents.where((agent) => agent.id == session?.deviceId).firstOrNull,
-                _ => null,
-              },
-            );
-            return FilesTab(
-              treeController: _filesTreeController,
-              fileStore: _fileViewerStore,
-              panel: _rightPanelController,
-              device: device,
-              sessionId: session?.id,
-              workspaceId: session?.groupWorkspaceId,
-              workspaceRootPath: session?.workspacePath,
-              tab: tab,
-            );
-          },
-        ),
-        label: (context, tab) => tab.filePath != null
-            ? fileTabLabel(tab.filePath!)
-            : AppLocalizations.of(context)!.rightPanelFilesTabTitle,
-        menu: const RightPanelTabMenuEntry(
-          icon: Symbols.folder,
-          tab: RightPanelTab.files(),
-        ),
-      );
+    _rightPanelTabRegistry = composeRightPanelTabRegistry(
+      controller: _rightPanelController,
+      filesTreeController: _filesTreeController,
+      fileViewerStore: _fileViewerStore,
+      onCancelBackgroundTask: _cancelBackgroundTask,
+      onOpenPendingCard: _openPendingCard,
+    );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -373,6 +352,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     if (_ownsRightPanelController) _rightPanelController.dispose();
     _filesTreeController.dispose();
     _fileViewerStore.dispose();
+    _pendingCardReveal.dispose();
     super.dispose();
   }
 
@@ -726,6 +706,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                         isMobile: !isDesktop,
                         rightPanelController: _rightPanelController,
                         onOpenFile: _openFileInRightPanel,
+                        pendingCardReveal: _pendingCardReveal,
                       ),
                 );
                 return SchedulesChromeScope(
@@ -766,9 +747,11 @@ class _MainContent extends StatelessWidget {
   final bool isMobile;
   final RightPanelController? rightPanelController;
   final ValueChanged<String>? onOpenFile;
+  final PendingCardRevealController pendingCardReveal;
 
   const _MainContent({
     required this.isMobile,
+    required this.pendingCardReveal,
     this.rightPanelController,
     this.onOpenFile,
   });
@@ -789,11 +772,22 @@ class _MainContent extends StatelessWidget {
                   selectedSession: sessionState.selectedSession,
                   agentSessions: sessionState.agentSessions,
                 );
+                // The tool row of a background task is the remaining entry
+                // point; it reads the presented Agent's capability here and
+                // the plus menu reads the same capability through its
+                // registry entry.
+                final backgroundTasksAvailable = context.select<DeviceCapabilitiesCubit, bool>(
+                  (cubit) => cubit.state
+                      .getForAgent(presentedSession?.deviceId ?? '')
+                      .backgroundCapableTools
+                      .isNotEmpty,
+                );
                 final mainContent = _buildChat(
                   context,
                   presentedDeviceId: presentedSession?.deviceId,
                   messagesState: messagesState,
                   visualState: visualState,
+                  backgroundTasksAvailable: backgroundTasksAvailable,
                 );
 
                 final conversation = Stack(
@@ -890,6 +884,7 @@ class _MainContent extends StatelessWidget {
     required String? presentedDeviceId,
     required SessionMessagesState messagesState,
     required ConversationVisualState visualState,
+    required bool backgroundTasksAvailable,
   }) {
     final inputCubit = context.read<ConversationInputCubit>();
     final messagesCubit = context.read<SessionMessagesCubit>();
@@ -922,12 +917,15 @@ class _MainContent extends StatelessWidget {
 
     final conversation = MarkdownRenderScope(
       scopeKey: markdownScopeKey,
-      child: BrainActivityView(
+      child: BackgroundToolControlsHost(
+        deviceId: presentedDeviceId,
+        child: BrainActivityView(
         key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
         messagesStream: null,
         initialMessages: messagesState.messages,
         sessionId: sessionId,
         composerSessionId: composerSessionId,
+        pendingCardReveal: pendingCardReveal,
         viewImageMediaLoader: mediaLoaders.viewImage,
         userAttachmentMediaLoader: mediaLoaders.attachment,
         attachmentCapability: () => context.read<DeviceCapabilitiesCubit>().state.getForAgent(presentedDeviceId ?? ''),
@@ -968,9 +966,13 @@ class _MainContent extends StatelessWidget {
           await inputCubit.stop();
         },
       ),
+      ),
     );
     return RightPanelOpenIntent(
       openFile: rightPanelController == null ? null : onOpenFile,
+      openBackgroundTasks: rightPanelController == null || !backgroundTasksAvailable
+          ? null
+          : () => rightPanelController!.open(const RightPanelTab.backgroundTasks()),
       child: conversation,
     );
   }

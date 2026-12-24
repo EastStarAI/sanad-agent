@@ -27,6 +27,7 @@ import 'package:sanad_agent/engine/request_dump_retention.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/search/search_projection_backfill.dart';
+import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/elicitation_notification_identity.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
@@ -151,6 +152,10 @@ Future<void> main(List<String> args) async {
   print('Starting Gateway Manager...');
   await gatewayManager.start();
   _installEndpointRecordCleanup();
+  // Task 741 - the second entries of a previous daemon's background tasks are
+  // handed to the delivery owner only after the transports serve, and the
+  // delivery round (a model turn) is never awaited by startup.
+  unawaited(_deliverBackgroundResultsSafely());
   unawaited(_recoverPendingTitlesSafely(getIt<TitleService>()));
 
   print(
@@ -231,6 +236,7 @@ void _installEndpointRecordCleanup() {
     cleanup: () async {
       await SearchProjectionBackfill.stopAll();
       await LocalGatewayEndpointRecord.removeOwnedOnExit();
+      flushBackgroundToolTerminalWritesOnExit();
     },
   ).install();
 }
@@ -302,6 +308,20 @@ Future<void> runWorkspaceSettingsMigrationSafely({Logger? logger}) async {
   } catch (error, stack) {
     (logger ?? Logger('DaemonStartup')).warning(
       'Workspace settings migration did not run; the read path retries it.',
+      error,
+      stack,
+    );
+  }
+}
+
+Future<void> _deliverBackgroundResultsSafely() async {
+  final logger = Logger('DaemonStartup');
+  if (!getIt.isRegistered<BackgroundTaskRestartReconciler>()) return;
+  try {
+    await getIt<BackgroundTaskRestartReconciler>().deliverSettled();
+  } catch (error, stack) {
+    logger.warning(
+      'Failed to hand background results to delivery; the records stay terminal and are retried on the next start.',
       error,
       stack,
     );

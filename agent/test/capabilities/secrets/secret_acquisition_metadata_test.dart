@@ -88,6 +88,12 @@ void main() {
       );
 
       final prepared = acquisition.prepare(body);
+      expect(
+        prepared.decision[SecretAcquisition.outcomeKey],
+        'not_saved',
+        reason: 'nothing is stored until the vault write commits',
+      );
+      expect(prepared.decision[SecretAcquisition.namesKey], isNull);
       await prepared.commit();
 
       expect(store.values['custom:DEMO_DB_PASSWORD'], canary);
@@ -194,7 +200,11 @@ void main() {
         isEmpty,
         reason: 'metadata is never written for a refused value',
       );
-      expect(SecretAcquisition.resultFor(prepared.decision).isError, isTrue);
+      final result = SecretAcquisition.resultFor(prepared.decision);
+      expect(result.isError, isTrue);
+      expect(result.text, contains('The secret was not saved'));
+      expect(result.text, contains('Ask the user to provide it again.'));
+      expect(result.text, isNot(contains(canary)));
     });
 
     test('without a metadata owner the value is still stored', () async {

@@ -64,6 +64,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_query_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
@@ -122,6 +123,7 @@ class _GateTool extends BaseTool {
 class _ScriptedAdapter implements LLMAdapter {
   final List<String> lastUserByCall = [];
   final List<List<String>> userMessagesByCall = [];
+  final List<List<ToolSchema>?> toolsByCall = [];
   final List<List<Message>> providerRequests = [];
   void Function(int call, List<Message> history)? onGenerate;
   int calls = 0;
@@ -152,6 +154,9 @@ class _ScriptedAdapter implements LLMAdapter {
   }) async {
     calls++;
     providerRequests.add(List<Message>.unmodifiable(history));
+    toolsByCall.add(
+      tools == null ? null : List<ToolSchema>.unmodifiable(tools),
+    );
     onGenerate?.call(calls, history);
     userMessagesByCall.add([
       for (final message in history)
@@ -2141,6 +2146,162 @@ model_capabilities:
           )
           .toList(growable: false);
       expect(persistedFinalAnswers, hasLength(1));
+    },
+  );
+
+  test(
+    'marked queued request promoted to steer keeps its own marker on send now',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-marked-queue', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+
+      await orchestrator.handleEvent(
+        GatewayEvent(
+          sessionId: sessionId,
+          platformId: 'cli_client',
+          type: 'think',
+          message: Message(
+            role: MessageRole.user,
+            content: 'Marked queued prompt',
+          ),
+          runId: 'req-marked-queued',
+          turnRequest: AgentTurnRequest(
+            sessionId: sessionId,
+            message: 'Marked queued prompt',
+            providerInstanceId: providerId,
+            model: modelId,
+            requestId: 'req-marked-queued',
+            deliveryIntent: MessageDeliveryIntent.queue,
+            metadata: {runCommandTurnMetadataKey: true},
+          ),
+          metadata: {
+            'command': 'think',
+            'payload': {
+              'session_id': sessionId,
+              'request_id': 'req-marked-queued',
+              'message': 'Marked queued prompt',
+              'delivery_intent': 'queue',
+              'session_metadata': {runCommandTurnMetadataKey: true},
+            },
+          },
+        ),
+      );
+      await waitFor(
+        () => runtime.workItems.findByRequestId(
+              sessionId,
+              'req-marked-queued',
+            ) !=
+            null,
+        reason: 'marked queued work item persisted',
+      );
+
+      await orchestrator.handleEvent(
+        GatewayEvent(
+          sessionId: sessionId,
+          platformId: 'cli_client',
+          type: 'steer',
+          message: Message(
+            role: MessageRole.user,
+            content: 'Marked queued prompt',
+          ),
+          runId: 'cmd-promote-marked',
+          turnRequest: AgentTurnRequest(
+            sessionId: sessionId,
+            message: 'Marked queued prompt',
+            providerInstanceId: providerId,
+            model: modelId,
+            requestId: 'req-marked-queued',
+          ),
+          metadata: const {
+            'command': 'steer',
+            'payload': {
+              'session_id': 's-send-now',
+              'request_id': 'req-marked-queued',
+              'message': 'Marked queued prompt',
+              'command_request_id': 'cmd-promote-marked',
+            },
+          },
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-marked-queued') != null &&
+            canonical('session.queued_message_steer_result').any(
+              (payload) => payload['outcome'] == 'promoted',
+            ),
+        reason: 'marked queued request promoted to steer',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-marked-queued',
+      )!;
+      expect(pending.runCommandTurn, isTrue);
+
+      final restarted = PersistedRuntimeStateRepository.fromState(
+        state,
+        attachmentStore: attachmentStore,
+      );
+      expect(
+        restarted.pendingInputs
+            .find(sessionId, 'req-marked-queued')!
+            .runCommandTurn,
+        isTrue,
+        reason: 'pending steer keeps its own marker across restart',
+      );
+
+      final sendNow = orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-send-marked',
+          )
+          .timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            adapter.userMessagesByCall.isNotEmpty &&
+            adapter.userMessagesByCall.last.contains('Marked queued prompt') &&
+            !orchestrator.isSessionBusy(sessionId) &&
+            runtime.findActiveWorkItem(sessionId) == null,
+        reason: 'marked promoted turn completed',
+      );
+      await sendNow;
+      await rootTurn.timeout(const Duration(seconds: 5));
+
+      final freshTools = adapter.toolsByCall.last!;
+      final freshAsk = freshTools.singleWhere(
+        (schema) => schema.name == 'system_ask_user',
+      );
+      final freshProperties =
+          freshAsk.parameters['properties'] as Map<String, dynamic>;
+      expect(freshProperties.keys, isNot(contains('background')));
+      expect(freshProperties.keys, isNot(contains('background_after_ms')));
+      expect(freshProperties.keys, contains('timeout_ms'));
+      expect(
+        freshTools.map((schema) => schema.name),
+        isNot(contains('background_task')),
+      );
+
+      await orchestrator.handleEvent(
+        think('req-unmarked-app', message: 'Unmarked app turn'),
+      );
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.last == 'Unmarked app turn' &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'unmarked app turn completed',
+      );
+      final appTools = adapter.toolsByCall.last!;
+      final appAsk = appTools.singleWhere(
+        (schema) => schema.name == 'system_ask_user',
+      );
+      final appProperties =
+          appAsk.parameters['properties'] as Map<String, dynamic>;
+      expect(appProperties.keys, contains('background'));
+      expect(appProperties.keys, contains('background_after_ms'));
+      expect(appProperties.keys, contains('timeout_ms'));
+      expect(appTools.map((schema) => schema.name), contains('background_task'));
     },
   );
 

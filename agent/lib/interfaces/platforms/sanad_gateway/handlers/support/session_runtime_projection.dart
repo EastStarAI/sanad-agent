@@ -76,31 +76,29 @@ class SessionRuntimeProjection {
     );
   }
 
-  Map<String, dynamic>? pendingPermissionRequest(String sessionId) {
-    // A live elicitation is held in memory by the runtime bridge before any
-    // checkpoint is written; the checkpoint is the fallback for a request
-    // recorded durably by an earlier turn.
-    return runtimeBridge?.pendingPermissionRequestForSession(sessionId) ??
-        sessionManager
-            .listSuspendedCheckpoints(status: 'awaiting_permission')
-            .where((checkpoint) => checkpoint.sessionId == sessionId)
-            .map((checkpoint) => checkpoint.permissionPayload)
-            .firstOrNull;
-  }
-
-  /// Complete deduplicated list of open request ids for [sessionId], combining
-  /// live in-memory bridge waiters and durable `awaiting_permission` checkpoints.
-  List<String> pendingPermissionRequestIds(String sessionId) {
-    final ids = <String>{
-      ...?runtimeBridge?.pendingPermissionRequestIdsForSession(sessionId),
-      for (final checkpoint in sessionManager.listSuspendedCheckpoints(
-        status: 'awaiting_permission',
-      ))
-        if (checkpoint.sessionId == sessionId &&
-            checkpoint.requestId.isNotEmpty)
-          checkpoint.requestId,
-    };
-    return ids.toList(growable: false);
+  /// Every open waiting payload for [sessionId]: live in-memory bridge waiters
+  /// first, then durable `awaiting_permission` checkpoints, deduplicated by
+  /// request id. One authoritative read carries every card a fresh Client
+  /// must render and answer.
+  List<Map<String, dynamic>> pendingPermissionRequests(String sessionId) {
+    final byId = <String, Map<String, dynamic>>{};
+    for (final payload
+        in runtimeBridge?.pendingPermissionRequestPayloadsForSession(
+              sessionId,
+            ) ??
+            const <Map<String, dynamic>>[]) {
+      final requestId = payload['request_id']?.toString() ?? '';
+      if (requestId.isNotEmpty) byId[requestId] = payload;
+    }
+    for (final checkpoint in sessionManager.listSuspendedCheckpoints(
+      status: 'awaiting_permission',
+    )) {
+      if (checkpoint.sessionId != sessionId || checkpoint.requestId.isEmpty) {
+        continue;
+      }
+      byId.putIfAbsent(checkpoint.requestId, () => checkpoint.permissionPayload);
+    }
+    return byId.values.toList(growable: false);
   }
 
   SessionExecutionSnapshot executionSnapshot(String sessionId) {

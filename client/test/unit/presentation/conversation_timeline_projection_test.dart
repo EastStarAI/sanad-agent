@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 
 void main() {
@@ -371,6 +373,210 @@ void main() {
       );
       expect(resolveConversationIsRtl([userEn]), isFalse);
     });
+
+    test('projects one background call and its later machine entry as two distinct items', () {
+      final first = _tool(
+        'tool_call-bg',
+        'shell_execute',
+        toolCallId: 'call-bg',
+        output: 'Still running in the background as task task-bg.',
+        metadata: {
+          'background': {
+            'state': 'running',
+            'task_id': 'task-bg',
+            'moved_at': '2026-12-23T10:00:30.000Z',
+          },
+        },
+      );
+      final second = CanonicalEvent(
+        id: 'background:task-bg',
+        kind: EventKind.userMessage,
+        status: EventStatus.done,
+        text: 'Background task task-bg finished.',
+        toolCallId: 'call-bg',
+        timestamp: DateTime.utc(2026, 12, 23, 10, 1),
+        metadata: {
+          'message_id': 'background:task-bg',
+          'origin_kind': 'background_result',
+          'background_task_id': 'task-bg',
+          'background_task_status': 'done',
+        },
+      );
+      final foreground = _tool('tool_call-fg', 'file_read', toolCallId: 'call-fg');
+
+      final items = projectConversationTimeline([first, second, foreground]);
+      expect(items, hasLength(3));
+      expect(items[0].isToolGroup, isFalse);
+      expect(items[0].id, 'tool_call-bg');
+      expect(items[1].isToolGroup, isFalse);
+      expect(items[1].id, 'background:task-bg');
+      expect(items[2].isToolGroup, isFalse);
+      expect(items[2].id, 'tool_call-fg');
+      expect(items[0].id, isNot(items[1].id));
+
+      final sibling = _tool(
+        'tool_call-2',
+        'file_edit',
+        toolCallId: 'call-2',
+        input: const {'path': 'lib/a.dart'},
+      );
+      final grouped = projectConversationTimeline([first, sibling, second]);
+      expect(grouped, hasLength(2));
+      expect(grouped[0].isToolGroup, isTrue);
+      expect(grouped[0].events, [first, sibling]);
+      expect(
+        grouped[0].toolSummary!.toolCounts.values.fold<int>(0, (sum, v) => sum + v),
+        2,
+      );
+      expect(
+        grouped[0].toolSummary!.headerMetrics.fold<int>(0, (sum, m) => sum + m.value),
+        2,
+      );
+      expect(grouped[1].isToolGroup, isFalse);
+      expect(grouped[1].id, 'background:task-bg');
+    });
+
+    test('machine background result never overrides Arabic RTL detection or turn start', () {
+      final userAr = CanonicalEvent(
+        id: 'user-ar',
+        kind: EventKind.userMessage,
+        text: 'شغّل الأمر في الخلفية',
+        timestamp: DateTime.utc(2026, 12, 23, 10),
+      );
+      final runningTool = _tool(
+        'tool_call-fg',
+        'file_read',
+        status: EventStatus.running,
+        input: {'description': 'Reading config'},
+      );
+      final machineEntry = CanonicalEvent(
+        id: 'background:task-1',
+        kind: EventKind.userMessage,
+        text: 'Background task task-1 finished.',
+        timestamp: DateTime.utc(2026, 12, 23, 10, 1),
+        metadata: {
+          'message_id': 'background:task-1',
+          'origin_kind': 'background_result',
+          'background_task_id': 'task-1',
+          'background_task_status': 'done',
+        },
+      );
+
+      expect(resolveConversationIsRtl([userAr, machineEntry]), isTrue);
+      expect(resolveLatestToolDescription([userAr, runningTool, machineEntry]), 'Reading config');
+    });
+
+    test('UnifiedDeviceMapper maps live and reloaded background appearances identically', () {
+      final mapper = UnifiedDeviceMapper();
+      final liveEvents = <CanonicalEvent>[
+        mapper.mapLiveEvent({
+          'event': 'tool_use',
+          'payload': {
+            'session_id': 's1',
+            'tool_call_id': 'call-bg',
+            'tool': 'shell_execute',
+            'input': {'command': 'sleep 5'},
+            'status': 'running',
+            'timestamp': '2026-12-23T10:00:00.000Z',
+          },
+        })!,
+        mapper.mapLiveEvent({
+          'event': 'tool_result',
+          'payload': {
+            'session_id': 's1',
+            'tool_call_id': 'call-bg',
+            'tool': 'shell_execute',
+            'output': 'Still running in the background as task task-bg.',
+            'status': 'done',
+            'isError': false,
+            'timestamp': '2026-12-23T10:00:30.000Z',
+            'background': {
+              'state': 'running',
+              'task_id': 'task-bg',
+              'moved_at': '2026-12-23T10:00:30.000Z',
+            },
+          },
+        })!,
+        mapper.mapLiveEvent({
+          'event': 'user_message',
+          'payload': {
+            'session_id': 's1',
+            'content': 'Background task task-bg finished.',
+            'timestamp': '2026-12-23T10:01:00.000Z',
+            'metadata': {
+              'message_id': 'background:task-bg',
+              'origin_kind': 'background_result',
+              'background_task_id': 'task-bg',
+              'background_task_status': 'done',
+            },
+          },
+        })!,
+      ];
+
+      final reloadedEvents = mapper.mapHistory([
+        {
+          'id': 'hist-1',
+          'event_id': 'hist-1',
+          'session_id': 's1',
+          'type': 'tool_use',
+          'tool_call_id': 'call-bg',
+          'tool': 'shell_execute',
+          'input': {'command': 'sleep 5'},
+          'status': 'done',
+          'created_at': '2026-12-23T10:00:00.000Z',
+        },
+        {
+          'id': 'hist-2',
+          'event_id': 'hist-2',
+          'session_id': 's1',
+          'type': 'tool_result',
+          'tool_call_id': 'call-bg',
+          'tool': 'shell_execute',
+          'output': 'Still running in the background as task task-bg.',
+          'status': 'done',
+          'isError': false,
+          'background': {
+            'state': 'delivered',
+            'task_id': 'task-bg',
+            'moved_at': '2026-12-23T10:00:30.000Z',
+          },
+          'created_at': '2026-12-23T10:00:30.000Z',
+        },
+        {
+          'id': 'hist-3',
+          'event_id': 'hist-3',
+          'session_id': 's1',
+          'type': 'user_message',
+          'content': 'Background task task-bg finished.',
+          'created_at': '2026-12-23T10:01:00.000Z',
+          'metadata': {
+            'message_id': 'background:task-bg',
+            'origin_kind': 'background_result',
+            'background_task_id': 'task-bg',
+            'background_task_status': 'done',
+          },
+        },
+      ]);
+
+      final liveFolded = CanonicalTimelineReconciler.fold(liveEvents);
+      final reloadedFolded = CanonicalTimelineReconciler.fold(reloadedEvents);
+      final merged = CanonicalTimelineReconciler.mergeAuthoritativeSlice(liveFolded, reloadedFolded);
+
+      for (final timeline in [liveFolded, reloadedFolded, merged]) {
+        final items = projectConversationTimeline(timeline);
+        expect(items, hasLength(2));
+        expect(items[0].id, 'tool_call-bg');
+        expect(items[0].event.kind, EventKind.toolCall);
+        expect(items[0].event.background?.taskId, 'task-bg');
+        expect(items[0].event.background?.movedAt, DateTime.utc(2026, 12, 23, 10, 0, 30));
+
+        expect(items[1].id, 'background:task-bg');
+        expect(items[1].event.kind, EventKind.informational);
+        expect(items[1].event.isBackgroundResult, isTrue);
+        expect(items[1].event.backgroundTaskId, 'task-bg');
+        expect(items[1].event.backgroundTaskStatus, 'done');
+      }
+    });
   });
 }
 
@@ -381,10 +587,13 @@ CanonicalEvent _tool(
   Map<String, dynamic>? input,
   Object? output,
   String? runId,
+  String? toolCallId,
+  Map<String, dynamic>? metadata,
 }) {
   return CanonicalEvent(
     id: id,
     runId: runId,
+    toolCallId: toolCallId,
     kind: EventKind.toolCall,
     status: status,
     tool: {
@@ -392,6 +601,7 @@ CanonicalEvent _tool(
       if (input != null) 'input': input,
       if (output != null) 'output': output,
     },
+    metadata: metadata,
     timestamp: DateTime.utc(2026, 8, 14),
   );
 }

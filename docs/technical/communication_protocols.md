@@ -433,6 +433,7 @@ requires transport-derived device-owner authority, and a Client-created schedule
 - **Event: `capabilities` (Backend → Client)**
   - Returns device capabilities (e.g. supported plugins, tools, file browsing).
   - `stream_sequence_v1` advertises that assistant deltas carry `stream_seq` and that the daemon answers `session.stream_state`. It is additive: a consumer that never reads it keeps arrival order, and an older Agent simply omits the key.
+  - `background_tools_v1` (`{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_request_secret"]}`) advertises the tools that accept `tool_background_request` and `tool_cancel_request` (§4.7). An older Agent omits it; a Client that sees no list shows no background control.
   - `agent_version` is the running Agent release version (for example `1.0.28`), additive inside the nested `capabilities` object and independent of the `bridge_version` protocol sentinel. Older Agents omit it; Clients treat absence as unknown and never substitute the Client version.
   - Must remain safe on first run with zero configured providers or zero legacy data. This event is not allowed to depend on default-provider resolution or live LLM adapter creation.
   - Provider model catalogs are not part of `capabilities`; they are queried through provider-runtime commands such as `model.snapshot` and `model.refresh`.
@@ -493,6 +494,7 @@ requires transport-derived device-owner authority, and a Client-created schedule
     - `tool_use`: Details of the tool being called.
     - `execute_tool`: Requests local agent command line / browser execution.
     - `tool_result`: The output of a tool run.
+    - `background_result`: The machine-origin second entry of a finished background task (see the Background Tools wire contract).
     - `final_answer`: The final response text.
     - `session_title`: Updates the session's chat title.
     - `workspace.policy_changed`: Emitted when a workspace permission policy changes (payload: `{ "workspace_id": "id", "permissionMode": "default" | "full_access" }`).
@@ -1373,6 +1375,79 @@ The release is decision-theoretic, not heuristic, on the identity it has:
 
 ---
 
+### 4.7. Background tool commands and state
+
+A tool call that can take time may outlive its turn: the Agent keeps running it in
+the background, the model continues in the same turn, and the result arrives
+later as a second entry. This subsection is the wire contract; the runtime
+behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
+
+- **Additive only.** `protocolVersion` stays `v1`. The two commands below are new
+  command names, and the state rides in one new key inside the existing open tool
+  payload. An older Agent ignores an unknown command (no exception, no state
+  change), and an older Client ignores the key and renders the tool event exactly
+  as before.
+- **Capability `background_tools_v1` (Agent → Client, inside `capabilities`):**
+  `{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_request_secret"]}`.
+  `tools` lists the tools that accept the two commands. An older Agent omits the key; a Client that sees no
+  list shows no background control and sends no request.
+- **Command: `tool_background_request` (Client → Agent)**
+  - Payload: `{"request_id": "uuid", "session_id": "uuid", "tool_call_id": "call-id"}`.
+  - Moves one still-running call to the background now instead of waiting for
+    the Agent's own move time.
+  - No dedicated result event: the authoritative answer is the existing tool
+    event of that call, which then carries the `background` block. An unknown,
+    terminal, or non-movable call id changes nothing.
+- **Command: `tool_cancel_request` (Client → Agent)**
+  - Payload: the same as above.
+  - Cancels exactly one live call, foreground or background, without stopping
+    the turn or any other tool.
+  - No dedicated result event: the call's existing tool event reports the
+    terminal `cancelled` status. An unknown or terminal call id changes nothing.
+- **Event block: `background` (Agent → Client, inside a `tool_result` payload):**
+  ```json
+  {"state": "running", "task_id": "uuid", "moved_at": "...", "deadline_at": "..."}
+  ```
+  - `state` is the durable task status: `running`, `awaiting_user`, `done`,
+    `error`, `cancelled`, `timedOut`, `interrupted`, `delivered`.
+  - `task_id` is the globally unique task id; the first entry the model reads
+    names the same id.
+  - `moved_at` and `deadline_at` are optional ISO-8601 instants.
+  - The event type and its terminal `status` keep their existing meaning: the
+    block is metadata and no new status value is introduced.
+  - The same block rides on the first `tool_result` row of `session_history`,
+    projected from the durable `background_tool_tasks` row of that call (never
+    copied into message metadata), so a reload, a reconnect and a second device
+    see the task's state, id, move and deadline. A finished task keeps its tool
+    name from that row instead of a bare task id.
+  - Live, a moved call whose `tool_call_id` has a pending suspended request is
+    read as `awaiting_user` even while the block still says `running`: the
+    Client already holds the card, so no new Agent event is needed.
+  - A terminal `state` (anything but `running` or `awaiting_user`) means the
+    call is no longer controllable: the first row keeps its place and text but
+    loses its stop control, live exactly as after a reload.
+- **Event: `background_result` (Agent → Client, one per finished background
+  task):** the second appearance, published once the machine entry's history row
+  is committed. It travels on the same canonical event channel as a
+  conversation's other events, never through a plugin hook.
+  ```json
+  {"content": "...", "status": "done", "timestamp": "...",
+   "message_id": "background:<taskId>", "history_status": "active",
+   "replay_eligible": false, "origin_kind": "background_result",
+   "background_task_id": "uuid", "background_task_status": "done",
+   "metadata": {"message_id": "background:<taskId>", "origin_kind": "background_result", "...": "..."}}
+  ```
+  - `message_id` and `background_task_status` are the same identity and the
+    same durable status token the `get_session_history` row carries, so a live
+    arrival, a reload, a reconnect, and a second device fold into exactly one
+    entry (`background_task_status` uses the enum spelling, for example
+    `timedOut`).
+  - It is a machine-origin entry, never a `user_message`: a reader that does
+    not know the event type ignores it, so an older Client shows no user bubble
+    and does not break.
+  - A running turn takes it after its safe point; an idle conversation is woken
+    by the same event.
+
 ## 5. Runtime-Owned Suspension Flow (Permissions & Ask User)
 
 When the agent requires confirmation or additional information, it suspends execution and requests user feedback.
@@ -1406,13 +1481,13 @@ sequenceDiagram
 ```
 
 ### 5.1. Suspension Lifecycle
-1. **Trigger:** The daemon emits one canonical `tool_permission_request` for either a permission decision or `system_ask_user`; all eligible copies preserve the same `event_id`, `request_id`, `session_id`, and payload.
+1. **Trigger:** The daemon emits one canonical `tool_permission_request` for either a permission decision or `system_ask_user`; all eligible copies preserve the same `event_id`, `request_id`, `session_id`, and payload. The payload names the suspended `tool_call_id` (also for a secret request), so a Client can join the pending card to that call's background task without another request.
 2. **Delivery policy:** A run whose captured origin belongs to `sanad_client` uses `DeliveryPolicy.platformFamily(sanad_client)`. An external platform family remains `origin` scoped.
 3. **UI interception:** Each Sanad Client updates the matching session attention store. Only the active matching session blocks its composer and renders the inline controls; background sessions update their sidebar state without replacing the open card.
 4. **Response transport:** Permission decisions, denial comments, and ask-user answers use `device_command(command=tool_permission_response)` with explicit `device_id`, raw `request_id`, and `session_id`. The client does not clear the request optimistically. An ask-user `answer` stays one free-form string on this envelope; its producer/consumer contract is specified in [Clarification Answer Payload](clarification_answer_payload.md).
-5. **First-writer-wins:** The daemon removes an in-memory waiter before completing it. Restart-restored checkpoints use one conditional SQLite claim from `awaiting_permission` to `resuming` or `denied`, so only one response can resume or execute the tool.
-6. **Authoritative clear:** After a successful claim the daemon emits `tool_permission_resolved` with `outcome=resolved`; a late response emits the same event with `outcome=already_resolved`. Sanad Client clears/disables the matching request only from this event, complete `pending_permission_request_ids` reconciliation, or a later terminal lifecycle event (`stopped`, `final_answer`, `error`). A normal `final_answer` without a `request_id` clears the session's pending requests even on older Agents; its message `id` does not identify a permission request. A `tool_result` carries no permission `request_id` and never clears pending requests for the session. Before any `tool_permission_resolved` event is observed from the connected Agent (an older or unknown peer), a `tool_result` while pending requests exist triggers one coalesced `get_session_history` (`reconcileTail`) refresh rather than clearing cards locally. If another `tool_result` arrives while that refresh is in flight and the reply does not clear the session's pending requests (and no `tool_permission_resolved` arrived), the Client runs exactly one bounded follow-up retry after that reply; the common burst whose first reply settles the request stays a single request. Once `tool_permission_resolved` is observed, subsequent `tool_result` events issue no refresh on that connection. The Client forgets this observation and any pending retry intent on socket disconnect or Agent re-announcement so a reconnect to an older peer enables the fallback again.
-7. **Hydration:** History exposes only unresolved checkpoints. A resolved checkpoint cannot be revived by reconnect or stale history. Tail `session_history` responses include the additive `pending_permission_request_ids` list merging live bridge waiters and durable `awaiting_permission` checkpoints (deduplicated). Clients reconcile every suspended request kind (permission, clarification, secret, and elicitation) against `pending_permission_request_ids` when present as a complete valid list of non-empty strings, while preserving live arrivals and honoring live clears (targeted resolutions and terminal `stopped`/`final_answer`/`error` clears) that occurred after the read started so an older `session_history` or `sessions_list` reply can neither drop a live request nor revive a cleared card; a legacy singleton `pending_permission_request` (without `pending_permission_request_ids`) is never treated as exhaustive and never evicts other cards. Older Clients ignore the additive field. An older Agent that exposes neither `tool_permission_resolved` nor `pending_permission_request_ids` cannot identify which specific request closed while another request stays open, so the Client keeps the card until the Agent reports `pending_permission_request: null` or a clearing terminal event.
+5. **First-writer-wins:** The daemon removes an in-memory waiter before completing it. Live and restart-restored checkpoints use one conditional SQLite claim from `awaiting_permission` to `decision_ready` that stores the sanitized `resolved_decision` in the same write, so only one response can consume the wait and a crash immediately after the claim resumes that stored decision once. A secret request's sanitized claim starts as `not_saved` and is updated to `stored` only after its vault write succeeds; a crash or vault failure in between resumes a `not_confirmed`/`failed` result that tells the model the secret could not be confirmed as saved and can be asked again, never a value. A later allowed permission marks `executing_tool` before its side effect; no current writer produces `approved` or `denied`, and startup retires legacy rows in those statuses before recovery reads them. Saving a real tool result and deleting its answered checkpoint commit in one SQLite transaction, and startup removes any checkpoint whose result is already in history before resuming anything.
+6. **Authoritative clear:** After a successful claim the daemon emits `tool_permission_resolved` with `outcome=resolved`; a late response emits the same event with `outcome=already_resolved`. Sanad Client clears/disables the matching request only from this event, complete `pending_permission_request_ids` reconciliation, or a later terminal lifecycle event (`stopped`, `final_answer`, `error`). A `stopped` event that keeps the cards of background-owned calls carries their ids as `kept_request_ids`: the Client clears every other pending card of the session and keeps exactly the named ones, while an absent field keeps the previous clear-all behavior. A normal `final_answer` without a `request_id` clears the session's pending requests even on older Agents; its message `id` does not identify a permission request. A `tool_result` carries no permission `request_id` and never clears pending requests for the session. Before any `tool_permission_resolved` event is observed from the connected Agent (an older or unknown peer), a `tool_result` while pending requests exist triggers one coalesced `get_session_history` (`reconcileTail`) refresh rather than clearing cards locally. If another `tool_result` arrives while that refresh is in flight and the reply does not clear the session's pending requests (and no `tool_permission_resolved` arrived), the Client runs exactly one bounded follow-up retry after that reply; the common burst whose first reply settles the request stays a single request. Once `tool_permission_resolved` is observed, subsequent `tool_result` events issue no refresh on that connection. The Client forgets this observation and any pending retry intent on socket disconnect or Agent re-announcement so a reconnect to an older peer enables the fallback again.
+7. **Hydration:** History exposes only unresolved checkpoints. A resolved checkpoint cannot be revived by reconnect or stale history. Tail `session_history` responses include the additive `pending_permission_request_ids` list merging live bridge waiters and durable `awaiting_permission` checkpoints (deduplicated). Clients reconcile every suspended request kind (permission, clarification, secret, and elicitation) against `pending_permission_request_ids` when present as a complete valid list of non-empty strings, while preserving live arrivals and honoring live clears (targeted resolutions and terminal `stopped`/`final_answer`/`error` clears) that occurred after the read started so an older `session_history` or `sessions_list` reply can neither drop a live request nor revive a cleared card; a legacy singleton `pending_permission_request` (without `pending_permission_request_ids`) is never treated as exhaustive and never evicts other cards. Older Clients ignore the additive field. Tail history and session status also carry `pending_permission_requests`, the complete list of waiting payloads (live bridge waiters first, then durable checkpoints, deduplicated by request id): a Client that knows it renders every card from that list, while the singleton stays for older Clients and remains the fallback when an older Agent sends no list. An older Agent that exposes neither `tool_permission_resolved` nor `pending_permission_request_ids` cannot identify which specific request closed while another request stays open, so the Client keeps the card until the Agent reports `pending_permission_request: null` or a clearing terminal event.
 8. **Restart classification:** An unresolved checkpoint covering every executing tool call restores the session as `waiting`, without an `Execution interrupted` notice or a synthetic cancelled tool result.
 9. **Durable resume:** A restart-restored response claims the work item as `resuming`; terminal delivery occurs only after the original run/generation owner commits the item as `completed`.
 10. **Notice reconciliation:** Startup removes runtime notices that have no active non-terminal work owner. A restoration exception never attaches recovery notices to completed or cancelled historical sessions.
@@ -1518,7 +1593,7 @@ Canonical conversation events carry ownership and presentation identities indepe
 
 A model step begins before each LLM invocation. Deltas merge only within that step; a later invocation after a tool or steer creates a new step. Tool use/result merge only when their `tool_call_id` matches. A final answer replaces only the running projection for its own `model_step_id` and preserves earlier completed thoughts. In a parallel tool group, a finished non-media call publishes its live completion event after its own checkpoint write without waiting for slower siblings, while durable history rows still land in original call order when the batch commits.
 
-`tool_use` also carries the `model_step_id` that produced the call and closes that thought projection as completed. An active-run `stopped` event carries `run_id + model_step_id`; the client removes only that unfinished projection. Recovery-only Stop may omit `model_step_id` and must preserve every stored thought because it has no active model projection to cancel.
+`tool_use` also carries the `model_step_id` that produced the call and closes that thought projection as completed. An active-run `stopped` event carries `run_id + model_step_id`, plus `kept_request_ids` when it keeps the cards of background-owned calls; the client removes only that unfinished projection. Recovery-only Stop may omit `model_step_id` and must preserve every stored thought because it has no active model projection to cancel.
 
 A terminal `tool_result` is published only after its durable owner transaction
 commits. In addition to `completed`, `failed`, and explicit user `cancelled`, a
@@ -1788,10 +1863,21 @@ records the keys the Client has not authored yet.
 4. **Escalation.** After 90 seconds the timer sends one dispatch with
    `step: "escalation"` and `target: { scope: "account" }`, including the origin.
    A second escalation for the same ask never happens.
-5. **Cancellation.** Resolution or a terminal session state (`idle` or
-   `stopping`) cancels the timer and sends `notification.withdraw`. Nothing is
-   dispatched after a resolution, even if a late creation arrives for the same
-   ask.
+5. **Cancellation.** Resolution, or a request ending by cancel, timeout, or
+   conversation deletion, cancels the timer and sends `notification.withdraw`
+   once. A terminal session state (`idle` or `stopping`) withdraws only asks
+   whose request is no longer open: a question, permission, or secret moved to
+   the background keeps its durable `awaiting_permission` checkpoint, so turn
+   end, Stop of the turn, or a new turn neither cancels its timer nor withdraws
+   its notification, and the 90-second escalation still arrives once. Its own
+   answer, cancel, timeout, or conversation deletion withdraws it, including
+   after an Agent restart where the request is restored from its checkpoint;
+   that withdrawal uses the request's real kind (`user_question` for a question
+   or secret, `permission_request` for a permission). A database error while
+   looking up whether a request is still open logs one line and keeps that ask
+   instead of breaking the snapshot listener.
+   Nothing is dispatched after a resolution, even if a late creation arrives
+   for the same ask.
 
 "Provably attached" means the instance holds local membership in the Agent, or
 it appears in a **fresh** `cloud_delivery_interest` recipient set. A stale,
@@ -1919,6 +2005,11 @@ transport for a device it cannot reach.
 - Ignore an instruction whose `protocol` or `version` is unknown.
 - Drop a `notification.withdraw` whose identity is not currently shown, and never
   re-raise a notification after it.
+- A `stopped` event that carries non-empty `kept_request_ids` does not end those
+  asks on the Client: keep the named pending asks and their notifications (do
+  not record the session as terminal), and withdraw only a non-kept ask by its
+  request id. A `stopped` event without the field, or with an empty list, keeps
+  the previous whole-session clear.
 - Match a withdrawal by the ask's `event_id` (falling back to `request_id` only
   when both sides carry no event id): a newer ask of the same session and kind
   has a different identity and must survive. A withdrawal that arrives first or

@@ -473,15 +473,15 @@ class SessionRepository {
     const savepoint = 'sanad_delete_session';
     _db.execute('SAVEPOINT $savepoint');
     try {
-      SuspendedCheckpointRepository(
-        _state,
-      ).deleteSuspendedCheckpointsForSession(sessionId);
       _db.execute(
         'UPDATE sessions SET parent_session_id = NULL '
         'WHERE parent_session_id = ?',
         [sessionId],
       );
       _db.execute('DELETE FROM sessions WHERE session_id = ?', [sessionId]);
+      // Checkpoints have no foreign key to the session, so they are removed
+      // explicitly in the same savepoint: none may outlive its session.
+      SuspendedCheckpointRepository.deleteAllForSession(_db, sessionId);
       _db.execute('RELEASE SAVEPOINT $savepoint');
     } catch (_) {
       // SQLite may already have rolled the whole transaction back (for example
