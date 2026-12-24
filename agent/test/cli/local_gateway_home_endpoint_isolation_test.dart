@@ -7,6 +7,8 @@ import 'package:test/test.dart';
 import 'package:http/http.dart' as http;
 import 'package:sanad_agent/cli/client/local_gateway_client_connector.dart';
 import 'package:sanad_agent/cli/discovery/local_gateway_discovery.dart';
+import 'package:sanad_agent/cli/workspace/workspace_cli_service.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
@@ -1201,5 +1203,78 @@ void main() {
 
       expect(sanadHomeIdentity(link.path), sanadHomeIdentity(real.path));
     });
+  });
+
+  group('Workspace service Home selection', () {
+    Future<({HttpServer server, List<int> healthRequests})> startGateway(
+      Directory owner,
+    ) async {
+      final requests = <int>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        if (request.uri.path == '/health') {
+          requests.add(0);
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write(healthBody(owner));
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+        await request.response.close();
+      });
+      return (server: server, healthRequests: requests);
+    }
+
+    test(
+      'create uses its named Home record instead of the active Home record',
+      () async {
+        if ((Platform.environment['SANAD_HOME'] ?? '').trim().isNotEmpty) {
+          markTestSkipped(
+            'needs no inherited SANAD_HOME so the active Home is the only '
+            'fallback discovery could take',
+          );
+          return;
+        }
+        final named = Directory(p.join(root.path, 'named-home'))..createSync();
+        final active = Directory(p.join(root.path, 'active-home'))
+          ..createSync();
+        for (final dir in [named, active]) {
+          writeOwnerOnly(
+            p.join(dir.path, LocalGatewayCredentials.relativePath),
+            '${p.basename(dir.path)}-token',
+          );
+        }
+        final namedGateway = await startGateway(named);
+        final activeGateway = await startGateway(active);
+        addTearDown(() async {
+          await namedGateway.server.close(force: true);
+          await activeGateway.server.close(force: true);
+        });
+        writeRecord(named, port: namedGateway.server.port);
+        writeRecord(active, port: activeGateway.server.port);
+        // The process-wide active Home differs from the Home the caller names.
+        setSanadHomeOverride(active.path);
+
+        final watch = Stopwatch()..start();
+        final service = await WorkspaceCliService.create(
+          sanadHome: named.path,
+        );
+        watch.stop();
+
+        expect(service.sanadHome, named.path);
+        expect(
+          namedGateway.healthRequests.length,
+          1,
+          reason: 'the named Home record is the only endpoint create probes',
+        );
+        expect(
+          activeGateway.healthRequests,
+          isEmpty,
+          reason: 'a named Home must never attach to another Home\'s Agent',
+        );
+        expect(watch.elapsed, lessThan(const Duration(seconds: 3)));
+      },
+    );
   });
 }

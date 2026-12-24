@@ -109,7 +109,9 @@ class WorkspaceCliService {
     }
 
     try {
-      final strategy = StandaloneFallbackStrategy();
+      final strategy = StandaloneFallbackStrategy(
+        discovery: LocalGatewayDiscovery(sanadHomeOverride: effectiveHome),
+      );
       final verified = await strategy.resolveDiscovery(
         urlOverride: gatewayUrl,
         intent: GatewayDiscoveryIntent.startupAttach,
