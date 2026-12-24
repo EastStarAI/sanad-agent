@@ -14,6 +14,10 @@ class CompactionSchema {
 
   static const String table = 'session_compaction_operations';
 
+  /// Value of `fork_copy_verified` for a fork copy that is known sound: it was
+  /// created correctly or the startup repair proved it.
+  static const int forkCopyVerified = 1;
+
   /// The status column's CHECK constraint, whatever its legacy spacing.
   static final RegExp _statusCheck = RegExp(
     r'status\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*status\s+IN\s*\(([^)]*)\)',
@@ -137,6 +141,13 @@ class CompactionSchema {
     safeAddColumn(
       db,
       'ALTER TABLE session_compaction_operations ADD COLUMN superseded_by_turn_id TEXT',
+    );
+    // Task 813: a compaction copied into a forked conversation was created
+    // correctly or proved sound. The startup repair skips a marked copy, so it
+    // is never re-checked and never cancelled when the original is gone.
+    safeAddColumn(
+      db,
+      'ALTER TABLE session_compaction_operations ADD COLUMN fork_copy_verified INTEGER NOT NULL DEFAULT 0 CHECK (fork_copy_verified IN (0, 1))',
     );
 
     _widenStatusCheck(db);
