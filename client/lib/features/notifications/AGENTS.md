@@ -78,17 +78,30 @@ This contract applies to `client/lib/features/notifications/`.
   `event_id` dedupe against the socket copy apply unchanged), and an interaction
   requires an authenticated session and goes through the existing action router.
   A terminated Client renders from the payload alone and answers nothing until
-  the replayed ask state arrives. On both phones, the interaction path waits on
-  `GatewayConnectionCubit` bootstrap readiness and uses its fresh device
-  snapshot, matches the payload's explicit `device_id` against exactly one
-  inventory row (no hardware-identifier fallback; no match opens only the app),
-  verifies session membership strictly against that origin device (refreshing
-  via `ConversationRepository.refreshSessions` on a cache miss), rechecks
-  account/session generation and expiry, and runs drained and live taps through
-  one serial lane so acknowledgement order equals tap order; the pending
-  snapshot reserves that lane first, so a live tap arriving while it is read is
-  handled after the drained taps, and each tap keeps the account generation,
-  origin device, and request id it arrived with. Android launcher
+  the replayed ask state arrives. On both phones, an open tap still waits on
+  `GatewayConnectionCubit` bootstrap readiness, matches its explicit `device_id`
+  against exactly one inventory row, verifies session membership strictly
+  against that origin device (refreshing via
+  `ConversationRepository.refreshSessions` on a cache miss), and rechecks
+  account/session generation and expiry. An Allow or Deny decision is instead
+  decided by the ask itself: the Agent's replayed pending ask must carry the
+  notification's exact session and request id, its own device scope routes the
+  response, and the device inventory never gates it on either iPhone or Android.
+  The ask wait is bounded (`MobilePushService.askWaitTimeout`, 15 s) from the
+  interaction's real arrival, so cold-start queue/bootstrap time is inside the
+  bound; when it ends without the ask, the ask's conversation opens instead of
+  losing the decision, and a proven-resolved or expired ask stays stale. A
+  pressed decision is recorded before waiting or sending in the bounded
+  app-private `notifications_push_pending_decisions` store (presentation payload,
+  action id, account user id) and kept until the Agent confirms the ask ended
+  (replay resolution, authoritative answered snapshot, or a newer ask replacing
+  it); it is delivered at most once per run, including once at the next start
+  when the exact ask is still pending, and is dropped on sign-out, account
+  switch, expiry, or an ended ask. Drained and live interactions share one serial
+  lane so acknowledgement order equals tap order; the pending snapshot reserves
+  that lane first, so a live tap arriving while it is read is handled after the
+  drained taps, and each tap keeps the account generation, origin device, and
+  request id it arrived with. Android launcher
   intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
   is present (keeping local-only intents unchanged), pass only `sanad_envelope`
   with `action_id = "open"` (ignored when Firebase is unconfigured), and hold

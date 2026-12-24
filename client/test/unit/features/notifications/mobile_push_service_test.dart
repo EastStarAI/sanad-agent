@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
@@ -14,6 +15,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/notifications/application/mobile_push_service.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
+import 'package:sanad_client/features/notifications/data/pending_notification_decision_store.dart';
 import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_token.dart';
@@ -150,6 +152,30 @@ class _FakeTransport implements MobilePushTransport {
   Future<void> dispose() async {}
 }
 
+class _FakeDecisionStore implements PendingNotificationDecisionStore {
+  final List<PendingNotificationDecision> records = <PendingNotificationDecision>[];
+
+  @override
+  Future<List<PendingNotificationDecision>> read() async =>
+      List<PendingNotificationDecision>.from(records);
+
+  @override
+  Future<void> write(PendingNotificationDecision decision) async {
+    records.removeWhere(
+      (item) => item.sessionId == decision.sessionId && item.requestId == decision.requestId,
+    );
+    records.add(decision);
+  }
+
+  @override
+  Future<void> remove({required String sessionId, required String requestId}) async {
+    records.removeWhere((item) => item.sessionId == sessionId && item.requestId == requestId);
+  }
+
+  @override
+  Future<void> clear() async => records.clear();
+}
+
 final NotificationCopy _copy = NotificationCopy(
   title: 'Fallback title',
   body: 'Fallback body',
@@ -211,6 +237,24 @@ Map<String, dynamic> _request({String eventType = 'tool_permission_request', Str
       'scope': 'once',
     },
   };
+}
+
+PendingNotificationDecision _storedDecision({
+  String sessionId = 's1',
+  String requestId = 'r1',
+  String deviceId = 'cloud-1',
+  String actionId = 'allow_once',
+  String? accountId = 'user-a',
+}) {
+  return PendingNotificationDecision(
+    sessionId: sessionId,
+    requestId: requestId,
+    deviceId: deviceId,
+    actionId: actionId,
+    accountId: accountId,
+    payload: NotificationPayload.fromEvent(_notification(requestId: requestId))!
+        .toPresentationPayload(),
+  );
 }
 
 /// Drives a real conversation store through the socket command/event path so
@@ -370,6 +414,7 @@ void main() {
 
     final router = NotificationActionRouter(
       readPendingAsk: asks.pendingFor,
+      askRegistry: asks,
       openSession: (payload) async => opened.add(payload.sessionId),
       respondToAsk: (request, intent, payload) async {
         responded.add(request);
@@ -419,6 +464,58 @@ void main() {
     await service.dispose();
     await notifications.dispose();
   });
+
+  NotificationActionRouter buildRouter({Duration waitTimeout = Duration.zero}) {
+    return NotificationActionRouter(
+      readPendingAsk: asks.pendingFor,
+      askRegistry: asks,
+      waitTimeout: waitTimeout,
+      openSession: (payload) async => opened.add(payload.sessionId),
+      respondToAsk: (request, intent, payload) async {
+        responded.add(request);
+        respondedIntents.add(intent);
+      },
+      clock: () => now,
+    );
+  }
+
+  MobilePushService buildDecisionService({
+    NotificationAskRegistry? registry,
+    PendingNotificationDecisionStore? store,
+    String? Function()? readAccountId,
+    Duration waitTimeout = Duration.zero,
+    PushInventoryReader? awaitReady,
+    PushSessionOpener? openPushSession,
+  }) {
+    return MobilePushService(
+      transport: transport,
+      notifications: notifications,
+      actionRouter: buildRouter(waitTimeout: waitTimeout),
+      readPresence: () => presence,
+      isAppInForeground: () => false,
+      isAuthenticated: () => authenticated,
+      readSessionKey: () => authenticated ? 'user-a:1' : null,
+      readAccountId: readAccountId ?? () => authenticated ? 'user-a' : null,
+      openPushSession: openPushSession,
+      awaitReady: awaitReady ??
+          () async => <DeviceConfig>[
+                DeviceConfig(
+                  id: 'agent-1',
+                  name: 'Remote',
+                  hardwareId: 'hw-1',
+                  metadata: const <String, dynamic>{'cloud_device_id': 'cloud-1'},
+                ),
+              ],
+      isAskResolvedByReplay: (ask) => (registry ?? asks).isProvenResolved(
+        sessionId: ask.sessionId,
+        deviceId: ask.deviceId,
+        requestId: ask.requestId,
+      ),
+      askRegistry: registry ?? asks,
+      pendingDecisionStore: store,
+      clock: () => now,
+    );
+  }
 
   group('MobilePushService display', () {
     test('the exact session on screen raises no banner', () async {
@@ -503,6 +600,7 @@ void main() {
         notifications: notifications,
         actionRouter: NotificationActionRouter(
           readPendingAsk: asks.pendingFor,
+          askRegistry: asks,
           openSession: (payload) async => opened.add(payload.sessionId),
           respondToAsk: (request, intent, payload) async {
             responded.add(request);
@@ -548,20 +646,29 @@ void main() {
           actionId: 'deny',
         ),
       );
+      asks.observe(<String, dynamic>{
+        ..._request(requestId: 'r-c'),
+        'device_id': 'dev-b',
+        'hardware_id': 'hw-b',
+      });
       final crossAgent = await dualService.handleInteraction(
         _push(
-          <String, dynamic>{..._notification(requestId: 'r-b'), 'device_id': 'dev-a', 'hardware_id': 'hw-a'},
+          <String, dynamic>{..._notification(requestId: 'r-c'), 'device_id': 'dev-a', 'hardware_id': 'hw-a'},
           actionId: 'allow_once',
         ),
       );
 
       expect(outcomeA, NotificationActionOutcome.responded);
       expect(outcomeB, NotificationActionOutcome.responded);
-      expect(crossAgent, NotificationActionOutcome.stale);
-      expect(responded.map((r) => r.requestId), <String>['r-a', 'r-b']);
+      // The ask itself is the decision authority: the notification names
+      // request r-c, so it answers r-c on its own Agent even when the payload
+      // metadata names another device.
+      expect(crossAgent, NotificationActionOutcome.responded);
+      expect(responded.map((r) => r.requestId), <String>['r-a', 'r-b', 'r-c']);
       expect(respondedIntents, <NotificationActionIntent>[
         NotificationActionIntent.allowOnce,
         NotificationActionIntent.deny,
+        NotificationActionIntent.allowOnce,
       ]);
     });
 
@@ -587,13 +694,14 @@ void main() {
       expect(responded, isEmpty);
     });
 
-    test('an approval for an unknown ask fails closed', () async {
+    test('an approval with no pending ask opens the conversation instead of being lost', () async {
       final outcome = await service.handleInteraction(
         _push(_notification(), actionId: 'allow_once'),
       );
 
-      expect(outcome, NotificationActionOutcome.stale);
+      expect(outcome, NotificationActionOutcome.opened);
       expect(responded, isEmpty);
+      expect(opened, <String>['s1']);
     });
 
     test('an interaction with an expired ask is stale even when the ask is pending', () async {
@@ -1076,45 +1184,41 @@ void main() {
       await boundService.dispose();
     });
 
-    test('a decision requires the registered origin device, like an open', () async {
+    test('a decision is decided by the pending ask, not the device inventory', () async {
       asks.observe(_request());
-      final decisionService = MobilePushService(
-        transport: transport,
-        notifications: notifications,
-        actionRouter: NotificationActionRouter(
-          readPendingAsk: asks.pendingFor,
-          openSession: (payload) async => opened.add(payload.sessionId),
-          respondToAsk: (request, intent, payload) async {
-            responded.add(request);
-            respondedIntents.add(intent);
-          },
-          clock: () => now,
-        ),
-        readPresence: () => NotificationPresence.none,
-        isAppInForeground: () => false,
-        isAuthenticated: () => true,
-        awaitReady: () async => <DeviceConfig>[
-          DeviceConfig(
-            id: 'agent-1',
-            name: 'Remote',
-            hardwareId: 'hw-1',
-            metadata: const <String, dynamic>{'cloud_device_id': 'cloud-1'},
-          ),
-        ],
-        clock: () => now,
+      final decisionService = buildDecisionService(
+        awaitReady: () async => <DeviceConfig>[],
       );
 
-      final registered = await decisionService.handleInteraction(
-        _push(<String, dynamic>{..._notification(), 'device_id': 'cloud-1'}, actionId: 'allow_once'),
+      asks.observe(_request(requestId: 'r1'));
+      final stored = await decisionService.handleInteraction(
+        _push(<String, dynamic>{..._notification(requestId: 'r1'), 'device_id': 'cloud-1'}, actionId: 'allow_once'),
       );
-      // A hardware identifier is not the registered identity.
+      // The payload metadata does not match the inventory; the ask still
+      // decides because its request id is the pending ask.
+      asks.observe(_request(requestId: 'r2'));
       final hardware = await decisionService.handleInteraction(
-        _push(<String, dynamic>{..._notification(), 'device_id': 'hw-1'}, actionId: 'allow_once'),
+        _push(<String, dynamic>{..._notification(requestId: 'r2'), 'device_id': 'hw-1'}, actionId: 'allow_once'),
       );
+      // A drained interaction from a closed-app launch travels the same path.
+      asks.observe(_request(requestId: 'r-drained'));
+      transport.pendingInteractions = <MobilePushMessage>[
+        _push(
+          <String, dynamic>{..._notification(requestId: 'r-drained'), 'device_id': 'hw-1'},
+          actionId: 'deny',
+          tapId: 'tap-drained',
+        ),
+      ];
+      await decisionService.start();
 
-      expect(registered, NotificationActionOutcome.responded);
-      expect(hardware, NotificationActionOutcome.dropped);
-      expect(responded, hasLength(1));
+      expect(stored, NotificationActionOutcome.responded);
+      expect(hardware, NotificationActionOutcome.responded);
+      expect(responded.map((request) => request.requestId), <String>['r1', 'r2', 'r-drained']);
+      expect(respondedIntents, <NotificationActionIntent>[
+        NotificationActionIntent.allowOnce,
+        NotificationActionIntent.allowOnce,
+        NotificationActionIntent.deny,
+      ]);
       await decisionService.dispose();
     });
 
@@ -1238,6 +1342,189 @@ void main() {
       expect(outcome, NotificationActionOutcome.opened);
       expect(opened, <String>['remote-s1']);
       await snapshotService.dispose();
+    });
+  });
+
+  group('MobilePushService closed-app decisions', () {
+    test('an ask arriving after more than 8 s is still answered within the bound', () {
+      fakeAsync((async) {
+        now = DateTime.utc(2026, 1, 1, 12);
+        final decisionService = buildDecisionService(
+          waitTimeout: const Duration(seconds: 15),
+        );
+        NotificationActionOutcome? outcome;
+        unawaited(
+          decisionService
+              .handleInteraction(_push(_notification(requestId: 'r-late'), actionId: 'allow_once'))
+              .then((value) => outcome = value),
+        );
+        async.flushMicrotasks();
+        expect(outcome, isNull);
+
+        now = now.add(const Duration(seconds: 9));
+        async.elapse(const Duration(seconds: 9));
+        asks.observe(_request(requestId: 'r-late'));
+        async.flushMicrotasks();
+
+        expect(outcome, NotificationActionOutcome.responded);
+        expect(responded.single.requestId, 'r-late');
+        unawaited(decisionService.dispose());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('when the bound ends without the ask the ask conversation opens', () {
+      fakeAsync((async) {
+        now = DateTime.utc(2026, 1, 1, 12);
+        final decisionService = buildDecisionService(
+          waitTimeout: const Duration(seconds: 15),
+        );
+        NotificationActionOutcome? outcome;
+        unawaited(
+          decisionService
+              .handleInteraction(_push(_notification(requestId: 'r-missing'), actionId: 'deny'))
+              .then((value) => outcome = value),
+        );
+        async.flushMicrotasks();
+        expect(outcome, isNull);
+        expect(opened, isEmpty);
+
+        now = now.add(const Duration(seconds: 15));
+        async.elapse(const Duration(seconds: 15));
+        async.flushMicrotasks();
+
+        expect(outcome, NotificationActionOutcome.opened);
+        expect(opened, <String>['s1']);
+        expect(responded, isEmpty);
+        unawaited(decisionService.dispose());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('the bound counts from the interaction real arrival, including queue time', () {
+      fakeAsync((async) {
+        now = DateTime.utc(2026, 1, 1, 12);
+        final gate = Completer<void>();
+        final decisionService = buildDecisionService(
+          waitTimeout: const Duration(seconds: 15),
+          openPushSession: (payload, inventory, isStillValid) async {
+            if (payload.sessionId == 'hold') await gate.future;
+            return true;
+          },
+        );
+        unawaited(decisionService.start());
+        async.flushMicrotasks();
+
+        transport.interactionController.add(
+          _push(_notification(eventId: 'e-hold', sessionId: 'hold'), actionId: 'open', tapId: 'tap-hold'),
+        );
+        async.flushMicrotasks();
+        transport.interactionController.add(
+          _push(_notification(eventId: 'e-late', requestId: 'r1'), actionId: 'allow_once', tapId: 'tap-late'),
+        );
+        async.flushMicrotasks();
+
+        now = now.add(const Duration(seconds: 10));
+        async.elapse(const Duration(seconds: 10));
+        gate.complete();
+        async.flushMicrotasks();
+        expect(opened, isEmpty);
+
+        now = now.add(const Duration(seconds: 5));
+        async.elapse(const Duration(seconds: 5));
+        async.flushMicrotasks();
+        expect(opened, <String>['s1']);
+
+        now = now.add(const Duration(seconds: 1));
+        async.elapse(const Duration(seconds: 1));
+        asks.observe(_request(requestId: 'r1'));
+        async.flushMicrotasks();
+        expect(responded, isEmpty);
+        unawaited(decisionService.dispose());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('a pressed decision survives closing, is delivered once at the next start, and drops on Agent confirmation', () async {
+      final store = _FakeDecisionStore();
+      asks.observe(_request(requestId: 'r1'));
+
+      final first = buildDecisionService(store: store);
+      final firstOutcome = await first.handleInteraction(
+        _push(_notification(requestId: 'r1'), actionId: 'allow_once'),
+      );
+      expect(firstOutcome, NotificationActionOutcome.responded);
+      expect(store.records, hasLength(1));
+      expect(store.records.single.requestId, 'r1');
+      await first.dispose();
+
+      responded.clear();
+      respondedIntents.clear();
+      final second = buildDecisionService(store: store);
+      await second.start();
+      expect(responded.map((request) => request.requestId), <String>['r1']);
+      await second.restorePendingDecisions();
+      expect(responded, hasLength(1));
+
+      asks.observe(_request(eventType: 'tool_permission_resolved', requestId: 'r1'));
+      await second.reconcileDeliveredAsks();
+      expect(store.records, isEmpty);
+      await second.dispose();
+
+      responded.clear();
+      final third = buildDecisionService(store: store);
+      await third.start();
+      expect(responded, isEmpty);
+      await third.dispose();
+    });
+
+    test('a stored decision is dropped when the account switched or is signed out', () async {
+      final store = _FakeDecisionStore();
+      store.records.add(_storedDecision(accountId: 'user-a'));
+      asks.observe(_request(requestId: 'r1'));
+
+      final switched = buildDecisionService(store: store, readAccountId: () => 'user-b');
+      await switched.restorePendingDecisions();
+      expect(responded, isEmpty);
+      expect(store.records, isEmpty);
+      await switched.dispose();
+
+      store.records.add(_storedDecision(accountId: 'user-a'));
+      authenticated = false;
+      final signedOut = buildDecisionService(store: store);
+      await signedOut.restorePendingDecisions();
+      expect(responded, isEmpty);
+      expect(store.records, isEmpty);
+      await signedOut.dispose();
+    });
+
+    test('a decision is never applied to a newer ask of the same session', () async {
+      asks.observe(_request(requestId: 'r-old'));
+      asks.observe(_request(requestId: 'r-new'));
+      final decisionService = buildDecisionService();
+
+      final outcome = await decisionService.handleInteraction(
+        _push(_notification(requestId: 'r-old'), actionId: 'allow_once'),
+      );
+
+      expect(outcome, NotificationActionOutcome.opened);
+      expect(responded, isEmpty);
+      expect(opened, <String>['s1']);
+      await decisionService.dispose();
+    });
+
+    test('a stored decision for an ended ask drops instead of applying to a newer ask', () async {
+      final store = _FakeDecisionStore();
+      store.records.add(_storedDecision(requestId: 'r-old'));
+      asks.observe(_request(requestId: 'r-new'));
+      final decisionService = buildDecisionService(store: store);
+
+      await decisionService.restorePendingDecisions();
+
+      expect(responded, isEmpty);
+      expect(opened, isEmpty);
+      expect(store.records, isEmpty);
+      await decisionService.dispose();
     });
   });
 

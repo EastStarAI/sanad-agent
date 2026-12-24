@@ -12,6 +12,15 @@ import 'package:sanad_client/features/conversations/domain/models/device_suspend
 /// event stream delivered, refreshed by the same replayed events a reconnect
 /// re-delivers, so a late action can be rejected without asking a screen that
 /// is not there.
+class PendingAskMatch {
+  const PendingAskMatch({required this.request, required this.deviceId});
+
+  final DeviceSuspendedRequest request;
+
+  /// The registered device scope the ask event named.
+  final String deviceId;
+}
+
 class NotificationAskRegistry {
   NotificationAskRegistry({this.maxEntries = 128});
 
@@ -21,6 +30,49 @@ class NotificationAskRegistry {
   final LinkedHashMap<String, DeviceSuspendedRequest> _asks = LinkedHashMap();
   final LinkedHashMap<String, bool> _resolved = LinkedHashMap();
   final LinkedHashMap<String, bool> _terminalSessions = LinkedHashMap();
+  final Set<void Function()> _listeners = <void Function()>{};
+
+  /// Registers [listener] to run after any ask state change.
+  void addListener(void Function() listener) => _listeners.add(listener);
+
+  void removeListener(void Function() listener) => _listeners.remove(listener);
+
+  void _notify() {
+    for (final listener in List<void Function()>.of(_listeners)) {
+      listener();
+    }
+  }
+
+  /// The pending ask whose session and request id match, with its device scope.
+  ///
+  /// An exact device scope wins; more than one remaining match is ambiguous and
+  /// yields `null` rather than answering an ask the notification did not name.
+  PendingAskMatch? findPending({
+    required String sessionId,
+    required String requestId,
+    String? deviceId,
+  }) {
+    final session = sessionId.trim();
+    final request = requestId.trim();
+    if (session.isEmpty || request.isEmpty) return null;
+    final exactDevice = deviceId?.trim() ?? '';
+    PendingAskMatch? exact;
+    PendingAskMatch? single;
+    var matches = 0;
+    _asks.forEach((key, ask) {
+      if (ask.requestId != request) return;
+      final separator = key.indexOf('\u0000');
+      final askDevice = separator < 0 ? '' : key.substring(0, separator);
+      final askSession = separator < 0 ? key : key.substring(separator + 1);
+      if (askSession != session) return;
+      final match = PendingAskMatch(request: ask, deviceId: askDevice);
+      matches++;
+      single = match;
+      if (exactDevice.isNotEmpty && askDevice == exactDevice) exact = match;
+    });
+    if (exact != null) return exact;
+    return matches == 1 ? single : null;
+  }
 
   /// Events that name a pending ask.
   static const String requestEvent = 'tool_permission_request';
@@ -75,6 +127,7 @@ class NotificationAskRegistry {
       while (_asks.length > maxEntries) {
         _asks.remove(_asks.keys.first);
       }
+      _notify();
       return null;
     }
 
@@ -86,10 +139,17 @@ class NotificationAskRegistry {
         _recordBounded(_resolved, _resolvedKey(deviceId, sessionId, requestId));
       }
       final current = _asks[scopeKey];
-      if (current == null) return null;
+      if (current == null) {
+        if (requestId != null && requestId.isNotEmpty) _notify();
+        return null;
+      }
       // An id-less resolved event cannot prove it matches the current ask.
-      if (requestId == null || requestId != current.requestId) return null;
+      if (requestId == null || requestId != current.requestId) {
+        if (requestId != null && requestId.isNotEmpty) _notify();
+        return null;
+      }
       _asks.remove(scopeKey);
+      _notify();
       return sessionId;
     }
 
@@ -108,10 +168,13 @@ class NotificationAskRegistry {
           _resolved,
           _resolvedKey(deviceId, sessionId, current.requestId),
         );
+        _notify();
         return sessionId;
       }
       _recordBounded(_terminalSessions, scopeKey);
-      return _asks.remove(scopeKey) == null ? null : sessionId;
+      final removed = _asks.remove(scopeKey) == null ? null : sessionId;
+      _notify();
+      return removed;
     }
 
     return null;
@@ -147,9 +210,11 @@ class NotificationAskRegistry {
   }
 
   void clear() {
+    final hadAny = _asks.isNotEmpty || _resolved.isNotEmpty || _terminalSessions.isNotEmpty;
     _asks.clear();
     _resolved.clear();
     _terminalSessions.clear();
+    if (hadAny) _notify();
   }
 
   int get size => _asks.length;

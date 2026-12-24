@@ -29,6 +29,7 @@ import 'package:sanad_client/features/notifications/application/notification_ses
 import 'package:sanad_client/features/notifications/application/mobile_push_service.dart';
 import 'package:sanad_client/features/notifications/application/mobile_push_token_registrar.dart';
 import 'package:sanad_client/features/notifications/application/web_push_subscription_service.dart';
+import 'package:sanad_client/features/notifications/data/pending_notification_decision_store.dart';
 import 'package:sanad_client/features/notifications/data/mobile_push_pending_revocation_store.dart';
 import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
@@ -140,6 +141,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     );
     _actionRouter = NotificationActionRouter(
       readPendingAsk: _askRegistry.pendingFor,
+      askRegistry: _askRegistry,
+      waitTimeout: AppPlatform.isMobile ? MobilePushService.askWaitTimeout : Duration.zero,
       openSession: _opener.open,
       respondToAsk: _respondToAsk,
     );
@@ -251,6 +254,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       pendingRevocations: getIt<MobilePushPendingRevocationStore>(),
     )..start();
     _pushRegistrar = registrar;
+    final preferences = getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
     _mobilePushService = MobilePushService(
       transport: transport,
       notifications: _service!,
@@ -260,6 +264,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       isAuthenticated: () => mounted && context.read<AuthCubit>().state is AuthAuthenticated,
       isAuthPending: _isAuthPending,
       readSessionKey: _readSessionKey,
+      readAccountId: _readAccountId,
       openPushSession: _openPushSession,
       awaitReady: _awaitAuthoritativeState,
       isAskResolvedByReplay: (ask) => _askRegistry.isProvenResolved(
@@ -268,6 +273,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
         requestId: ask.requestId,
       ),
       resolveDeliveredAsk: _resolveDeliveredAsk,
+      askRegistry: _askRegistry,
+      pendingDecisionStore: preferences == null
+          ? null
+          : PreferencesPendingNotificationDecisionStore(preferences),
     );
     unawaited(_startAndReconcileMobilePush());
     _listenToPendingState();
@@ -455,6 +464,12 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     return '${state.userId}:$_authGeneration';
   }
 
+  String? _readAccountId() {
+    if (!mounted) return null;
+    final state = context.read<AuthCubit>().state;
+    return state is AuthAuthenticated ? state.userId : null;
+  }
+
   Future<bool> _openPushSession(
     NotificationPayload payload,
     List<DeviceConfig>? inventory,
@@ -619,6 +634,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
         if (_lastAuthUserId != null && _lastAuthUserId != state.userId) {
           _askRegistry.clear();
           _service?.clearSeenAskEventIds();
+          unawaited(_mobilePushService?.clearPendingDecisions());
         }
         _authGeneration++;
       }
@@ -626,6 +642,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       _lastAccessToken = state.accessToken;
       if (_authenticated) return;
       _authenticated = true;
+      unawaited(_mobilePushService?.restorePendingDecisions());
       unawaited(_webPush?.synchronize());
       if (_adapter.isSupported) {
         unawaited(_promptMobilePermissionIfEligible(context.read<NotificationSettingsCubit>()));
@@ -638,6 +655,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     _lastAuthUserId = null;
     _askRegistry.clear();
     _service?.clearSeenAskEventIds();
+    unawaited(_mobilePushService?.clearPendingDecisions());
     final accessToken = _lastAccessToken;
     _lastAccessToken = null;
     unawaited(_webPush?.revokeForLogout(accessToken: accessToken));
@@ -751,9 +769,14 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     NotificationActionIntent intent,
     NotificationPayload payload,
   ) async {
+    final askDeviceId = _askRegistry.findPending(
+      sessionId: request.sessionId,
+      requestId: request.requestId,
+      deviceId: payload.deviceId,
+    )?.deviceId;
     final agent = _opener.resolveAgent(
       sessionId: request.sessionId,
-      deviceId: payload.deviceId,
+      deviceId: (askDeviceId != null && askDeviceId.isNotEmpty) ? askDeviceId : payload.deviceId,
       hardwareId: payload.hardwareId,
     );
     if (agent == null) {

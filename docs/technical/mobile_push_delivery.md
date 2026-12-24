@@ -332,13 +332,28 @@ data-only message. It carries only matching identity (`sanad_instruction`,
 Every action resolves the ask through the existing `tool_permission_response`
 command; no new authorization path exists for mobile.
 
-- **Allow once**, **Allow for this session**, and **Deny** are offered only when
-  the ask is still pending in this Client and the request identity matches.
+- **Allow once**, **Allow for this session**, and **Deny** are decided by the ask
+  itself as the Agent returns it: the replayed pending ask must match the
+  notification's exact session and request id, and its own device scope routes
+  the answer to the Agent that raised it. On both iPhone and Android the device
+  inventory never decides a decision (open taps still resolve their registered
+  origin through the fresh snapshot and cached session index).
+- The wait for the Agent's replayed ask is bounded to 15 s (`askWaitTimeout`)
+  counted from the interaction's real arrival, so cold-start queue and bootstrap
+  time are inside the bound. If the bound ends without the ask, the ask's
+  conversation opens and the user answers there; a proven-resolved or expired
+  ask stays stale. A decision is never applied to a newer ask of the same
+  session.
+- A pressed decision is recorded before waiting or sending in the bounded
+  app-private `notifications_push_pending_decisions` store (presentation payload,
+  action id, account user id) and kept until the Agent confirms the ask ended
+  (replay resolution, authoritative answered snapshot, or a newer ask replacing
+  it). It is delivered at most once per run, including once at the next start
+  when the exact ask is still pending, and is dropped on sign-out, account
+  switch, expiry, or an ended ask.
 - **Open** (the ordinary click) navigates to the session and request.
-- A late escalation for an already resolved ask is dropped, as is any interaction
-  whose ask is unknown, expired, or names a different request. Nothing is
-  answered optimistically, and no Client state is mutated by the response: the
-  in-app prompt clears from the Agent's resolved event.
+- Nothing is answered optimistically, and no Client state is mutated by the
+  response: the in-app prompt clears from the Agent's resolved event.
 
 ## Platform prerequisites and ownership
 

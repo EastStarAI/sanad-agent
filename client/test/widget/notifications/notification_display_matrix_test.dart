@@ -532,6 +532,7 @@ void main() {
       final responded = <String>[];
       final router = NotificationActionRouter(
         readPendingAsk: asks.pendingFor,
+        askRegistry: asks,
         openSession: (payload) async {},
         respondToAsk: (request, intent, payload) async {
           responded.add('${payload.deviceId}|${request.sessionId}|${request.requestId}|${intent.name}');
@@ -617,12 +618,13 @@ void main() {
       await desktop.handleEvent(dispatch('evt-b', 'dev-b', 'hw-b', 'r-b'));
       final presentedB = adapter.shown.last;
 
-      // Cross-device payload (dev-a naming dev-b's request) must fail closed.
-      final wrong = await router.handle(
-        NotificationPayload.fromEvent(dispatch('evt-x', 'dev-a', 'hw-a', 'r-b'))!,
+      // A decision for an ask that is not pending answers nothing and opens
+      // the conversation instead of being silently lost.
+      final unknown = await router.handle(
+        NotificationPayload.fromEvent(dispatch('evt-x', 'dev-a', 'hw-a', 'r-unknown'))!,
         NotificationAction.allowOnceId,
       );
-      expect(wrong, NotificationActionOutcome.stale);
+      expect(unknown, NotificationActionOutcome.opened);
 
       adapter.onResponse!(
         NotificationPlatformResponse(payload: presentedA.payload, actionId: NotificationAction.allowOnceId),

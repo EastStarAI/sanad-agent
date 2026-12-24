@@ -110,21 +110,23 @@ void main() {
       expect(recorder.responses.single.intent, NotificationActionIntent.deny);
     });
 
-    test('fails closed when no ask is pending any more', () async {
+    test('opens the conversation instead of losing an approval with no pending ask', () async {
       final recorder = _Recorder()..pending = null;
 
       final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
 
-      expect(outcome, NotificationActionOutcome.stale);
+      expect(outcome, NotificationActionOutcome.opened);
+      expect(recorder.opened.single.sessionId, 's1');
       expect(recorder.responses, isEmpty);
     });
 
-    test('fails closed when the pending ask is a different request', () async {
+    test('never answers a different pending ask and opens the conversation instead', () async {
       final recorder = _Recorder()..pending = _request(requestId: 'r2');
 
       final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
 
-      expect(outcome, NotificationActionOutcome.stale);
+      expect(outcome, NotificationActionOutcome.opened);
+      expect(recorder.opened.single.sessionId, 's1');
       expect(recorder.responses, isEmpty);
     });
 
