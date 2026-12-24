@@ -100,11 +100,18 @@ class SessionSendAdmissionCoordinator {
       if (duplicate != null) return duplicate;
       final owner = store?.findActiveWorkItem(sessionId);
       final notice = store?.findNotice(sessionId);
-      if (_replacement.canSettle(
-        sessionId: sessionId,
-        owner: owner,
-        noticeStatus: notice?.status,
-      )) {
+      // Only an ordinary (auto) message replaces a waiting retry. An explicit
+      // queue or scheduled dispatch keeps today's queue-behind-the-wait
+      // behavior, so its wait is never settled or woken by this Send.
+      final waitingKeepsWait =
+          owner?.state == SessionWorkState.waiting &&
+          request.deliveryIntent != MessageDeliveryIntent.auto;
+      if (!waitingKeepsWait &&
+          _replacement.canSettle(
+            sessionId: sessionId,
+            owner: owner,
+            noticeStatus: notice?.status,
+          )) {
         final settled = await _replacement.settle(
           sessionId: sessionId,
           event: event,
@@ -126,9 +133,11 @@ class SessionSendAdmissionCoordinator {
             event: event,
             requestId: request.requestId,
             code: 'replacement_refused',
-            message:
-                'The parked request changed before the new message could be '
-                'accepted. Nothing was queued; resend the message.',
+            message: owner.state == SessionWorkState.waiting
+                ? 'The waiting retry changed before the new message could be '
+                      'accepted. Nothing was queued; resend the message.'
+                : 'The parked request changed before the new message could be '
+                      'accepted. Nothing was queued; resend the message.',
           );
           return const QueuedSendAdmission.refused();
         }

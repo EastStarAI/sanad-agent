@@ -83,6 +83,27 @@ code: the countdown, rollback and crash-image tests failed. Delivery is one loca
 commit for plan, code, tests and docs (card brief), so G0's separate pre-code
 commit did not happen; the plan file was written before any code.
 
+## Round 2 (review 873)
+
+- [x] Only an ordinary `auto` message settles a waiting retry; an explicit
+      `queue` intent or scheduled dispatch keeps queue-behind-the-wait. Test:
+      `a scheduled or explicitly queued message keeps the countdown` (red on
+      round-1 code, green now).
+- [x] The replacement is admitted at the FIFO head, ahead of messages queued
+      before the failure, which follow in their order; a parked blocked
+      replacement keeps O2a. Test: `the replacement starts ahead of messages
+      queued before it` (red on round-1 code, green now).
+- [x] Waiting-case refusal copy, plus direct usage-window and attachment tests.
+- [ ] Pending-steer draft recovery on the replacement: BLOCKED. The same owner
+      (`StopDraftRecoveryCapture` / `PendingInputRepository.saveStopOutcome`)
+      can recover the row and its files, but the Client applies a `user_stop`
+      recovery only when it retained the `recovery_owner_token` from its own
+      Stop, and only `daemon_restart` outcomes are claim-based. A Send-triggered
+      recovery would be ignored (and the Client store drops the queued-message
+      projection on any recovery event), so a real fix needs a Client-consumable
+      reason/path - the second path the brief says to stop on. No schema change
+      is needed.
+
 ## Acceptance criteria
 
 - [ ] Cancelling the waiting request and saving the new message happen together

@@ -317,22 +317,48 @@ void main() {
     }
   });
 
-  AgentTurnRequest request(String sessionId, String requestId, String message) =>
+  AgentTurnRequest request(
+    String sessionId,
+    String requestId,
+    String message, {
+    MessageDeliveryIntent deliveryIntent = MessageDeliveryIntent.auto,
+    Map<String, dynamic> metadata = const {},
+  }) =>
       AgentTurnRequest(
         sessionId: sessionId,
         message: message,
         providerInstanceId: providerId,
         model: modelId,
         requestId: requestId,
+        deliveryIntent: deliveryIntent,
+        metadata: metadata,
       );
 
-  GatewayEvent think(String sessionId, String requestId, String message) =>
+  GatewayEvent think(
+    String sessionId,
+    String requestId,
+    String message, {
+    MessageDeliveryIntent deliveryIntent = MessageDeliveryIntent.auto,
+    List<String> attachmentIds = const [],
+  }) =>
       GatewayEvent(
         sessionId: sessionId,
         platformId: 'client',
         message: Message(role: MessageRole.user, content: message),
+        metadata: {
+          if (attachmentIds.isNotEmpty)
+            'payload': {'attachment_ids': attachmentIds},
+        },
         runId: requestId,
-        turnRequest: request(sessionId, requestId, message),
+        turnRequest: request(
+          sessionId,
+          requestId,
+          message,
+          deliveryIntent: deliveryIntent,
+          metadata: {
+            if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
+          },
+        ),
       );
 
   Future<void> createSession(String sessionId) => orchestrator.handleEvent(
@@ -505,7 +531,10 @@ void main() {
 
   /// Seeds the durable image a restart leaves behind for a rate-limit wait:
   /// one waiting owner and its throttling notice.
-  Future<void> seedWaitingRateLimitOwner(String sessionId) async {
+  Future<void> seedWaitingRateLimitOwner(
+    String sessionId, {
+    String? waitKind,
+  }) async {
     sessions.saveSessionHistory(sessionId, [
       Message(
         role: MessageRole.user,
@@ -536,6 +565,7 @@ void main() {
           .add(const Duration(minutes: 1))
           .toIso8601String(),
       actions: const ['stop', 'changeProvider'],
+      waitKind: waitKind,
     );
   }
 
@@ -1758,6 +1788,85 @@ void main() {
     );
   });
 
+  test('a scheduled or explicitly queued message keeps the countdown',
+      () async {
+    const sessionId = 's-254-queued-keeps-wait';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    final retryTimer = await parkInRetryWait(sessionId, timers);
+
+    await orchestrator.handleEvent(
+      think(
+        sessionId,
+        'req-q',
+        'scheduled',
+        deliveryIntent: MessageDeliveryIntent.queue,
+      ),
+    );
+
+    expect(retryTimer.isActive, isTrue, reason: 'the countdown survives');
+    expect(
+      recovery.activeNotice(sessionId)?.status,
+      RuntimeNoticeStatus.waiting,
+    );
+    expect(
+      runtime.findActiveWorkItem(sessionId)?.state,
+      SessionWorkState.waiting,
+      reason: 'a queued send never settles the waiting request',
+    );
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-q')?.state,
+      SessionWorkState.queued,
+    );
+    expect(adapter.calls, 1, reason: 'the waiting request did not run');
+
+    // The countdown then resumes the old request and the queued message
+    // follows it, exactly as before.
+    clock.advance(retryTimer.duration);
+    retryTimer.fire();
+    await waitFor(() => adapter.calls == 3, reason: 'the wait resumed');
+    expect(userContents(adapter.histories[1]).last, 'first');
+    expect(userContents(adapter.histories[2]).last, 'scheduled');
+  });
+
+  test('the replacement starts ahead of messages queued before it', () async {
+    const sessionId = 's-254-ahead-of-queue';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    await parkInRetryWait(sessionId, timers);
+
+    await orchestrator.handleEvent(
+      think(
+        sessionId,
+        'req-q',
+        'prequeued',
+        deliveryIntent: MessageDeliveryIntent.queue,
+      ),
+    );
+    expect(
+      orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+      ['req-q'],
+    );
+
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await waitFor(() => adapter.calls == 3, reason: 'both turns ran');
+    expect(
+      userContents(adapter.histories[1]).last,
+      'second',
+      reason: 'the replacement is admitted ahead of prequeued work',
+    );
+    expect(
+      userContents(adapter.histories[2]).last,
+      'prequeued',
+      reason: 'the older queued message follows in its own FIFO order',
+    );
+    expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+  });
+
   test('a Stop at the same moment as the replacement stops both', () async {
     const sessionId = 's-254-stop-race';
     final clock = _FakeClock();
@@ -1943,6 +2052,89 @@ void main() {
       SessionWorkState.completed,
       reason: 'the throttled request was not replaced',
     );
+  });
+
+  test('a usage-limit wait never replaces its request', () async {
+    const sessionId = 's-254-usage-limit';
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    await seedWaitingRateLimitOwner(
+      sessionId,
+      waitKind: RuntimeNotice.waitKindUsageWindowReset,
+    );
+    await reopen();
+    adapter.failFirstCall = false;
+
+    expect(
+      recovery.activeNotice(sessionId)?.waitKind,
+      RuntimeNotice.waitKindUsageWindowReset,
+      reason: 'the usage-window hold is the condition under test',
+    );
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await terminalFor('req-2');
+    expect(adapter.histories.map(userContents).toList(), [
+      ['first'],
+      ['first', 'second'],
+    ], reason: 'the held request resumes first, then the message follows');
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-1')?.state,
+      SessionWorkState.completed,
+      reason: 'a usage-window wait is never settled by a new message',
+    );
+  });
+
+  test('a new message carrying files keeps them on the replacement row',
+      () async {
+    const sessionId = 's-254-files';
+    const attachmentIds = ['att-1', 'att-2'];
+    final clock = _FakeClock();
+    final timers = <_RecordingTimer>[];
+    await bootWithClock(clock, timers);
+    await createSession(sessionId);
+    await parkInRetryWait(sessionId, timers);
+
+    // A storage fault stops the drain right after the settlement commits, so
+    // the carrying row can be inspected before its turn claims the files.
+    state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+    state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+    state.db.execute('''
+      CREATE TRIGGER fail_claim
+      BEFORE UPDATE ON session_work_items
+      WHEN NEW.state = 'running' AND OLD.state = 'queued'
+        AND (SELECT COUNT(*) FROM claim_fault) > 0
+      BEGIN
+        SELECT RAISE(ABORT, 'claim blocked');
+      END;
+    ''');
+    await orchestrator.handleEvent(
+      think(
+        sessionId,
+        'req-2',
+        'second',
+        attachmentIds: attachmentIds,
+      ),
+    );
+    state.db.execute('DELETE FROM claim_fault');
+
+    final carrying = runtime.workItems.findByRequestId(sessionId, 'req-2');
+    expect(carrying?.state, SessionWorkState.queued);
+    expect(
+      carrying?.payload['eventMetadata']?['payload']?['attachment_ids'],
+      attachmentIds,
+      reason: 'the queued row carries the admitted files',
+    );
+    expect(
+      orchestrator
+          .getQueuedEvents(sessionId)
+          .single
+          .turnRequest
+          ?.metadata['attachment_ids'],
+      attachmentIds,
+      reason: 'the in-memory replacement turn keeps the same ordered files',
+    );
+    expect(adapter.calls, 1, reason: 'the waiting request did not run');
   });
 }
 

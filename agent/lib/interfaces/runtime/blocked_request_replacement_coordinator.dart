@@ -129,6 +129,10 @@ class BlockedRequestReplacementCoordinator {
     if (store == null) return false;
     final activeRun = _turnExecutor.getActiveRun(sessionId);
     final ownerRunId = owner.continuationMetadata['owner_run_id']?.toString();
+    // A waiting-retry replacement starts ahead of older queued FIFO work. A
+    // parked blocked request keeps O2a: messages queued before the failure run
+    // first.
+    final aheadOfQueue = owner.state == SessionWorkState.waiting;
     final prepared = _stopCoordinator.prepareOwnerToolTerminals(
       sessionId,
       owner,
@@ -194,6 +198,9 @@ class BlockedRequestReplacementCoordinator {
           SessionWorkState.queued,
           trace: trace,
           transaction: tx,
+          // The replacement starts at once, ahead of messages queued before
+          // the failure; those follow in their own FIFO order.
+          aheadOfQueue: aheadOfQueue,
         );
         return (
           queued: queued!,
@@ -246,6 +253,7 @@ class BlockedRequestReplacementCoordinator {
       request,
       workItemId: commit.queued.workItemId,
       trace: trace,
+      aheadOfQueue: aheadOfQueue,
     );
     BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
     return true;
