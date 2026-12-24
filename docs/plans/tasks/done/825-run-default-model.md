@@ -100,6 +100,7 @@ no selection and no safe default it fails with a plain error instead of guessing
 - [x] Owning documentation updated in the same commit.
 - [x] Plan numbers and done gates checks pass; task moved to `docs/plans/tasks/done/`.
 - [x] Commit locally only: no push, no PR, no tracker, no attribution lines.
+- [x] 837 follow-up: attached-run fixtures seed one configured provider/model through `agent/tool/configured_route_home.dart`, so an empty Home no longer fails them for the wrong reason.
 
 ## Timing
 
