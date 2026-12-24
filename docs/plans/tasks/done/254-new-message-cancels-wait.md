@@ -46,7 +46,8 @@ concurrent Stop can run two turns or lose the message.
 
 ### G0 — Task file
 
-- [ ] Write this task file and commit it before any code.
+- Note: this task file was committed together with the first code (34d446152),
+  not before it.
 
 ### G1 — Red tests
 
@@ -94,8 +95,8 @@ commit did not happen; the plan file was written before any code.
       replacement keeps O2a. Test: `the replacement starts ahead of messages
       queued before it` (red on round-1 code, green now).
 - [x] Waiting-case refusal copy, plus direct usage-window and attachment tests.
-- [ ] Pending-steer draft recovery on the replacement: BLOCKED (superseded by
-      Round 3: the owner chose no recovery). The same owner
+- Dropped: pending-steer draft recovery on the replacement (superseded by
+      Round 3: the earlier message stays visible with Send now). The same owner
       (`StopDraftRecoveryCapture` / `PendingInputRepository.saveStopOutcome`)
       can recover the row and its files, but the Client applies a `user_stop`
       recovery only when it retained the `recovery_owner_token` from its own
@@ -132,8 +133,8 @@ Evidence: `blocked_request_replacement_test.dart` 34 passed / 2.5s;
 80 passed / 3.7s; `test/guards` 43 passed / 11.8s; `fvm dart analyze` clean.
 
 ## Acceptance criteria
-- [ ] Cancelling the waiting request and saving the new message happen together
-      or not at all, crash-safe.
+- [x] Cancelling the waiting request and saving the new message happen together
+      or not at all, crash-safe (rollback and crash-image tests of G1).
 - [x] If the countdown ends exactly when the message arrives, exactly one runs
       and no old answer appears after the new one started.
 - [x] A Stop at the same moment stops both.
