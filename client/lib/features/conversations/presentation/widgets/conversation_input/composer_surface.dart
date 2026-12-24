@@ -48,8 +48,15 @@ class ComposerSurface extends StatelessWidget {
   final Color? borderColor;
 
   /// The composer's fill, optionally tinted for a revealed card.
-  static Color fill(ColorScheme scheme, {bool highlighted = false}) {
-    final base = scheme.surface.withValues(alpha: fillAlpha);
+  ///
+  /// [translucent] follows the composer's own surface: when its blur is off
+  /// the surface is solid, and a card that shares the material stays solid too.
+  static Color fill(
+    ColorScheme scheme, {
+    bool highlighted = false,
+    bool translucent = true,
+  }) {
+    final base = translucent ? scheme.surface.withValues(alpha: fillAlpha) : scheme.surface;
     if (!highlighted) return base;
     return Color.alphaBlend(
       scheme.primary.withValues(alpha: highlightAlpha),
@@ -62,7 +69,7 @@ class ComposerSurface extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final surface = Container(
       decoration: BoxDecoration(
-        color: color ?? (translucent ? fill(scheme) : scheme.surface),
+        color: color ?? fill(scheme, translucent: translucent),
         borderRadius: radius,
         border: Border.all(
           color: borderColor ?? scheme.outline.withValues(alpha: outlineAlpha),

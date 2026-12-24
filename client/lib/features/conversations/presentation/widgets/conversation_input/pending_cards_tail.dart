@@ -42,6 +42,7 @@ class PendingCardsTail extends StatefulWidget {
     required this.reveal,
     this.onRevealCard,
     required this.onLayoutChanged,
+    this.translucent = true,
   });
 
   /// Keys the cards themselves so the conversation can measure the tail.
@@ -50,6 +51,10 @@ class PendingCardsTail extends StatefulWidget {
   final PendingCardRevealController? reveal;
   final ValueChanged<BuildContext>? onRevealCard;
   final VoidCallback onLayoutChanged;
+
+  /// Whether the cards share the composer's translucent fill; false when the
+  /// composer's own blur is off and its surface is solid.
+  final bool translucent;
 
   @override
   State<PendingCardsTail> createState() => _PendingCardsTailState();
@@ -109,6 +114,7 @@ class _PendingCardsTailState extends State<PendingCardsTail> {
               highlightedRequestId: _highlightedRequestId,
               revealRevision: _appliedRevision,
               onRevealCard: widget.onRevealCard,
+              translucent: widget.translucent,
             ),
           ),
         ),

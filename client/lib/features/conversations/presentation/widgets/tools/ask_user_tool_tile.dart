@@ -23,9 +23,14 @@ typedef _ClarificationAnswer = ({String question, String answer});
 class AskUserToolTile extends StatelessWidget {
   final CanonicalEvent event;
 
+  /// The tool output of a paired machine-origin second entry, shown as the
+  /// answer when the first entry itself still carries only the move notice.
+  final String? backgroundResultOutput;
+
   const AskUserToolTile({
     super.key,
     required this.event,
+    this.backgroundResultOutput,
   });
 
   @override
@@ -72,7 +77,8 @@ class AskUserToolTile extends StatelessWidget {
         ? background.withoutModelNotice(rawOutput)
         : rawOutput;
 
-    final pairs = _answerPairs(output);
+    final ownPairs = _answerPairs(output);
+    final pairs = ownPairs.isNotEmpty ? ownPairs : _answerPairs(backgroundResultOutput);
     if (pairs.isNotEmpty) return _buildAnswerPairs(context, pairs);
 
     if (background.isAwaitingUser) {
@@ -117,7 +123,7 @@ class AskUserToolTile extends StatelessWidget {
       );
     }
     if (background.isFinished) {
-      final answer = _answerText(output);
+      final answer = _answerText(output) ?? _answerText(backgroundResultOutput);
       if (answer != null) {
         return _buildTextAnswer(context, question: question, answer: answer);
       }

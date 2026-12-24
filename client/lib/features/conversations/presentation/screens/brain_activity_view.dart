@@ -36,6 +36,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/conversat
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/manual_scroll_anchor_tracker.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_expansion_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchors.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_scroll_metrics_tracker.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_visible_anchor.dart';
@@ -97,6 +98,10 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   final ViewImageMediaLoader? viewImageMediaLoader;
   final UserAttachmentMediaLoader? userAttachmentMediaLoader;
 
+  /// Whether the composer uses its translucent blur surface; false keeps both
+  /// the composer and the waiting cards solid.
+  final bool showComposerBlur;
+
   const BrainActivityView({
     super.key,
     this.messagesStream,
@@ -128,6 +133,7 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.attachmentCapability,
     this.viewImageMediaLoader,
     this.userAttachmentMediaLoader,
+    this.showComposerBlur = true,
   });
 
   @override
@@ -164,9 +170,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   List<CanonicalEvent> _messages = [];
   List<ConversationTimelineItem> _timelineItems = [];
   StreamSubscription<List<CanonicalEvent>>? _messagesSubscription;
-  final Set<String> _expandedEventIds = {};
-  final Set<String> _explicitlyInteractedEventIds = {};
-  final Set<String> _explicitlyInteractedToolGroupIds = {};
+  final TimelineExpansionState _expansion = TimelineExpansionState();
   late final ValueNotifier<DateTime> _clockNotifier = ValueNotifier<DateTime>(DateTime.now());
   Timer? _clockTimer;
   final Set<String> _pendingEntranceEventIds = {};
@@ -254,6 +258,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     reveal: widget.pendingCardReveal,
     onRevealCard: _reveal.revealCardInView,
     onLayoutChanged: _reveal.scheduleFollowAfterFrame,
+    translucent: widget.showComposerBlur,
   );
 
   RenderBox? get _latestTailBox {
@@ -506,35 +511,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _clockTimer?.cancel();
       _clockTimer = null;
     }
-  }
-
-  bool _isEventExpanded(CanonicalEvent event) =>
-      _expandedEventIds.contains(event.id) ||
-      (!_explicitlyInteractedEventIds.contains(event.id) && event.isMediaToolEvent);
-
-  bool _isToolGroupExpanded(ConversationTimelineItem item) {
-    final id = _toolGroupExpansionId(item);
-    if (_explicitlyInteractedToolGroupIds.contains(id)) {
-      return _expandedEventIds.contains(id);
-    }
-    if (item.events.any((event) => event.isMediaToolEvent)) return true;
-    final firstEventId = item.events.firstOrNull?.id;
-    if (firstEventId != null) {
-      return _expandedEventIds.contains(firstEventId);
-    }
-    return false;
-  }
-
-  void _onToolGroupToggleExpanded(ConversationTimelineItem item, bool expanded) {
-    setState(() {
-      final id = _toolGroupExpansionId(item);
-      _explicitlyInteractedToolGroupIds.add(id);
-      if (expanded) {
-        _expandedEventIds.add(id);
-      } else {
-        _expandedEventIds.remove(id);
-      }
-    });
   }
 
   // ── Scroll helpers ───────────────────────────────────────────────────────
@@ -1261,6 +1237,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
                                 onSendMessage: _handleSendMessage,
                                 onStop: widget.onStop == null ? null : _handleStopRequested,
                                 sessionId: widget.composerSessionId ?? widget.sessionId,
+                                showBlur: widget.showComposerBlur,
                               ),
                             ],
                           ),
@@ -1297,31 +1274,28 @@ class _BrainActivityViewState extends State<BrainActivityView>
             ? ToolGroupTile(
                 key: ValueKey('tool-group:${item.id}'),
                 item: item,
-                isExpanded: _isToolGroupExpanded(item),
-                onToggleExpanded: (expanded) => _onToolGroupToggleExpanded(item, expanded),
+                isExpanded: _expansion.isToolGroupExpanded(item),
+                onToggleExpanded: (expanded) => setState(() => _expansion.toggleToolGroup(item, expanded)),
                 expandedChildEventIds: {
                   for (final event in item.events)
-                    if (_isEventExpanded(event)) event.id,
+                    if (_expansion.isEventExpanded(event)) event.id,
                 },
                 viewImageMediaLoader: widget.viewImageMediaLoader,
                 userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
-                onChildToggleExpanded: (eventId, expanded) {
-                  _explicitlyInteractedEventIds.add(eventId);
-                  if (expanded) {
-                    _expandedEventIds.add(eventId);
-                  } else {
-                    _expandedEventIds.remove(eventId);
-                  }
-                },
+                onChildToggleExpanded: _expansion.toggleEvent,
               )
-            : _buildEventTile(item.event),
+            : _buildEventTile(
+                item.event,
+                backgroundResultOutput: item.backgroundResultOutput,
+              ),
       ),
     );
   }
 
-  String _toolGroupExpansionId(ConversationTimelineItem item) => 'tool-group:${item.id}';
-
-  Widget _buildEventTile(CanonicalEvent event) {
+  Widget _buildEventTile(
+    CanonicalEvent event, {
+    String? backgroundResultOutput,
+  }) {
     final failedLatestRoot =
         event.isFailedTurn &&
         failedTurnRootIsLatest(
@@ -1342,21 +1316,15 @@ class _BrainActivityViewState extends State<BrainActivityView>
       builder: (context, waitingIndicator) => EventTile(
         key: ValueKey(event.id),
         event: event,
+        backgroundResultOutput: backgroundResultOutput,
         streamRevealBypassed: _reveal.isAssistantStreamBypassed(event),
         onStreamedRevealLayout: _reveal.handleStreamedRevealLayout,
         sessionId: widget.sessionId,
         viewImageMediaLoader: widget.viewImageMediaLoader,
         userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
         waitingIndicator: waitingIndicator,
-        isExpanded: _isEventExpanded(event),
-        onToggleExpanded: (expanded) {
-          _explicitlyInteractedEventIds.add(event.id);
-          if (expanded) {
-            _expandedEventIds.add(event.id);
-          } else {
-            _expandedEventIds.remove(event.id);
-          }
-        },
+        isExpanded: _expansion.isEventExpanded(event),
+        onToggleExpanded: (expanded) => _expansion.toggleEvent(event.id, expanded),
         onCancelPendingSteer: (requestId) =>
             context.read<ConversationInputCubit>().cancelPendingSteer(requestId: requestId),
         isCancellingPendingSteer:
