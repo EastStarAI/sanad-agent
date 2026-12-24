@@ -53,6 +53,8 @@ Localize every visible title, label, and fallback value in `PermissionRequestPre
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 6.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-802-permission-title-l10n] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 11.0 | 0.5 | unclassified | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 20m vs 19m wall; lines 90 vs 668; weight 1 vs -; review rounds 1
