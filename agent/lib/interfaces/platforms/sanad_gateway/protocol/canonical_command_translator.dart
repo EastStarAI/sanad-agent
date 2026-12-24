@@ -128,9 +128,6 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.sessionRuntimeRetry,
     CanonicalEventTypes.sessionRuntimeStop,
     CanonicalEventTypes.sessionRuntimeContinueWithProvider,
-    // Plan 252: background move and per-call cancel.
-    CanonicalEventTypes.toolBackgroundRequest,
-    CanonicalEventTypes.toolCancelRequest,
   };
 
   /// Device-directed commands whose event payload also carries the envelope's

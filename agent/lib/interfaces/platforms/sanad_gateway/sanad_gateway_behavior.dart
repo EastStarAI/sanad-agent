@@ -22,6 +22,14 @@ mixin SanadGatewayBehavior {
   static bool isReadOnlyProbeCommand(String commandName) =>
       readOnlyProbeCommands.contains(commandName);
 
+  /// The two background tool requests the runtime bridge owns: a move and a
+  /// per-call cancel. They are routed before the general protocol bridge, so
+  /// [CanonicalCommandTranslator] does not admit them.
+  static const Set<String> backgroundToolCommands = <String>{
+    CanonicalEventTypes.toolBackgroundRequest,
+    CanonicalEventTypes.toolCancelRequest,
+  };
+
   Logger get logger;
   SanadProtocolBridge get protocolBridge;
 
@@ -149,8 +157,7 @@ mixin SanadGatewayBehavior {
     }
     // Plan 252: the two background tool requests are session commands the
     // runtime bridge owns, so they never reach the general protocol bridge.
-    if (commandName == CanonicalEventTypes.toolBackgroundRequest ||
-        commandName == CanonicalEventTypes.toolCancelRequest) {
+    if (backgroundToolCommands.contains(commandName)) {
       return runtimeBridge.handleProtocolEvent(
         CanonicalEvent(
           type: commandName,
