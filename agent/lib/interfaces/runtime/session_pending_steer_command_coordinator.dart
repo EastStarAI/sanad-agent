@@ -43,7 +43,16 @@ class SessionPendingSteerCommandCoordinator {
       () async {
         final activeRun = _turnExecutor.getActiveRun(sessionId);
         final store = _persistedState();
-        final capture = activeRun == null || store == null
+        // A stopped session has no live run, but its waiting row still owns
+        // its own run/generation identity; Delete must not require a turn.
+        final target = store?.pendingInputs.find(sessionId, targetRequestId);
+        final ownerRunId = activeRun?.runId ?? target?.runId;
+        final ownerGeneration = activeRun?.generation ?? target?.generation;
+        final capture =
+            store == null ||
+                target == null ||
+                ownerRunId == null ||
+                ownerGeneration == null
             ? const PendingSteerDeleteCapture(
                 mutation: PendingSteerMutation(
                   PendingSteerCancelOutcome.notFound,
@@ -55,8 +64,8 @@ class SessionPendingSteerCommandCoordinator {
                 sessionId: sessionId,
                 targetRequestId: targetRequestId,
                 commandRequestId: commandRequestId,
-                runId: activeRun.runId,
-                generation: activeRun.generation,
+                runId: ownerRunId,
+                generation: ownerGeneration,
                 recoveryOwnerToken: recoveryOwnerToken,
               );
         final mutation = capture.mutation;
