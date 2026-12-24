@@ -48,7 +48,13 @@ title), and that title runs concurrently with the turn and is never awaited by
 it. The refresher shares the in-flight guard and attempt budget with
 `TitleService.recoverPendingTitles`, which skips only live-owned `running` or
 `resuming` work. `SessionRecoveryRestorer` reconstructs queued,
-waiting, blocked, and interrupted work after daemon startup. Shared request and
+waiting, blocked, and interrupted work after daemon startup. Tools, runtime
+context, project instructions, and root skills resolve one execution target
+through `ExecutionTargetResolver` (`execution_root`, `exec_root:` identity,
+registered workspace, then the session's persisted `execution_root` /
+`workspace_path` fallback), so a resumed row without a nested root still gives
+the prompt and tools the same root and an explicit execution root is never
+replaced by the no-workspace context. Shared request and
 route helpers remain stateless so collaborators do not depend back on the
 orchestrator.
 

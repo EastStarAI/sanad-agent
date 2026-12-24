@@ -13,6 +13,7 @@ import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/provider_thinking/openai_thinking_wire_codec.dart';
 import 'llm_request_options.dart';
+import 'tool_call_decoder.dart';
 import 'tool_call_leak.dart';
 import 'tool_result_wire_codec.dart';
 import 'user_attachment_wire_discloser.dart';
@@ -96,9 +97,7 @@ class CodexResponsesCodec {
 
   static Object? _canonical(Object? value) {
     if (value is Map) {
-      final sorted = SplayTreeMap<String, Object?>(
-        (a, b) => a.compareTo(b),
-      );
+      final sorted = SplayTreeMap<String, Object?>((a, b) => a.compareTo(b));
       for (final entry in value.entries) {
         sorted[entry.key.toString()] = _canonical(entry.value);
       }
@@ -111,9 +110,8 @@ class CodexResponsesCodec {
   static List<Map<String, dynamic>> _nameSortedTools(
     List<Map<String, dynamic>> tools,
   ) {
-    final sorted = [...tools]..sort(
-      (a, b) => _toolSortName(a).compareTo(_toolSortName(b)),
-    );
+    final sorted = [...tools]
+      ..sort((a, b) => _toolSortName(a).compareTo(_toolSortName(b)));
     return sorted;
   }
 
@@ -369,7 +367,7 @@ class CodexResponsesCodec {
           }.contains(itemStatus)) {
             continue;
           }
-          toolCalls.add(_functionCall(item, toolCalls.length));
+          toolCalls.add(_functionCall(item));
         case 'custom_tool_call':
           if (const {
             'queued',
@@ -378,7 +376,7 @@ class CodexResponsesCodec {
           }.contains(itemStatus)) {
             continue;
           }
-          toolCalls.add(_customToolCall(item, toolCalls.length));
+          toolCalls.add(_customToolCall(item));
       }
     }
 
@@ -388,9 +386,7 @@ class CodexResponsesCodec {
       if (fallback is String) content = fallback.trim();
     }
     final leakedToolCall =
-        content.isNotEmpty &&
-        toolCalls.isEmpty &&
-        ToolCallLeak.isLeak(content);
+        content.isNotEmpty && toolCalls.isEmpty && ToolCallLeak.isLeak(content);
     if (leakedToolCall) content = '';
 
     final thought = thoughtParts
@@ -499,10 +495,7 @@ class CodexResponsesCodec {
                 preloaded: preloadedAttachments,
               );
           if (prepared != null) {
-            content.add({
-              'type': 'input_image',
-              'image_url': prepared.dataUri,
-            });
+            content.add({'type': 'input_image', 'image_url': prepared.dataUri});
           }
         }
         input.add({'role': 'user', 'content': content});
@@ -662,7 +655,7 @@ class CodexResponsesCodec {
     return body;
   }
 
-  ToolCall _functionCall(Map<String, dynamic> item, int index) {
+  ToolCall _functionCall(Map<String, dynamic> item) {
     final name = item['name']?.toString().trim() ?? '';
     if (name.isEmpty) {
       throw const FormatException('Responses function_call is missing name.');
@@ -670,16 +663,14 @@ class CodexResponsesCodec {
     final argumentsText = item['arguments'] is String
         ? item['arguments'] as String
         : jsonEncode(item['arguments'] ?? const <String, dynamic>{});
-    final arguments = _decodeObject(argumentsText);
-    if (arguments == null) {
-      throw FormatException('Malformed arguments for Responses tool $name.');
-    }
+    final decoded = ToolCallDecoder.decode(argumentsText, toolName: name);
     final itemId = item['id']?.toString().trim();
-    final callId = _callId(item['call_id'], name, argumentsText, index, itemId);
+    final callId = _callId(item['call_id'], itemId);
     return ToolCall(
       id: callId,
       name: name,
-      arguments: arguments,
+      arguments: decoded.arguments,
+      argumentParseError: decoded.parseError,
       providerState: itemId?.isNotEmpty == true
           ? LLMProviderState(
               namespace: providerStateNamespace,
@@ -690,7 +681,7 @@ class CodexResponsesCodec {
     );
   }
 
-  ToolCall _customToolCall(Map<String, dynamic> item, int index) {
+  ToolCall _customToolCall(Map<String, dynamic> item) {
     final name = item['name']?.toString().trim() ?? '';
     if (name.isEmpty) {
       throw const FormatException(
@@ -701,7 +692,7 @@ class CodexResponsesCodec {
     final inputText = input is String ? input : jsonEncode(input ?? '');
     final arguments = _decodeObject(inputText) ?? {'input': inputText};
     final itemId = item['id']?.toString().trim();
-    final callId = _callId(item['call_id'], name, inputText, index, itemId);
+    final callId = _callId(item['call_id'], itemId);
     return ToolCall(
       id: callId,
       name: name,
@@ -716,28 +707,15 @@ class CodexResponsesCodec {
     );
   }
 
-  String _callId(
-    dynamic rawCallId,
-    String name,
-    String arguments,
-    int index,
-    String? itemId,
-  ) {
+  String _callId(dynamic rawCallId, String? itemId) {
     final callId = rawCallId?.toString().trim();
     if (callId?.isNotEmpty == true) return callId!;
     if (itemId?.startsWith('fc_') == true && itemId!.length > 3) {
       return 'call_${itemId.substring(3)}';
     }
-    return 'call_${_fnv1a('$name:$arguments:$index')}';
-  }
-
-  static String _fnv1a(String value) {
-    var hash = 0xcbf29ce484222325;
-    for (final byte in utf8.encode(value)) {
-      hash ^= byte;
-      hash = (hash * 0x100000001b3) & 0xffffffffffffffff;
-    }
-    return hash.toRadixString(16).padLeft(16, '0').substring(0, 12);
+    // No provider id: a conversation-unique fallback keeps two identical
+    // id-less calls from collapsing into one history result.
+    return ToolCallDecoder.idOrFallback(null);
   }
 
   static Map<String, dynamic>? _normalizeUsage(dynamic raw) {
