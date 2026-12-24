@@ -125,12 +125,33 @@ class _Callbacks implements ToolExecutionCallbacks {
 }
 
 class _CaptureSubRunner extends Fake implements AgentRunner {
+  _CaptureSubRunner(this.sessionId, this.onSend);
+
+  @override
+  final String sessionId;
   @override
   final ToolsRegistry registry = ToolsRegistry();
   final List<String> systemMessages = [];
+  final Future<void> Function(_CaptureSubRunner runner) onSend;
+  RunCancellationScope? attachedScope;
+  bool sawAttachedScope = false;
+  RunCancellationState? scopeStateAfterSend;
 
   @override
   void addSystemMessage(String content) => systemMessages.add(content);
+
+  @override
+  void attachCancellationScope(RunCancellationScope scope) {
+    attachedScope = scope;
+  }
+
+  @override
+  void detachCancellationScope(RunCancellationScope scope) {
+    if (identical(attachedScope, scope)) attachedScope = null;
+  }
+
+  @override
+  RunCancellationScope? get cancellationScope => attachedScope;
 
   @override
   Future<Message> sendMessage(
@@ -141,8 +162,13 @@ class _CaptureSubRunner extends Fake implements AgentRunner {
     String? model,
     String? thinkingMode,
     DateTime? receivedAt,
-  }) async =>
-      Message(role: MessageRole.assistant, content: 'sub done: $userContent');
+  }) async {
+    final scope = attachedScope;
+    sawAttachedScope = scope != null;
+    await onSend(this);
+    scopeStateAfterSend = scope?.state;
+    return Message(role: MessageRole.assistant, content: 'sub done: $userContent');
+  }
 }
 
 void main() {
@@ -692,52 +718,175 @@ void main() {
     expect(restoredRegistry.getSpec('background_task'), isNotNull);
   });
 
-  test('delegate_task sub-runner disables background tools', () async {
-    late _CaptureSubRunner captured;
-    getIt.registerFactoryParam<AgentRunner, String?, void>((session, _) {
-      captured = _CaptureSubRunner();
-      return captured;
-    });
+  test(
+    'ordinary turn schemas expose background, background_after_ms and timeout_ms',
+    () async {
+      final registry = ToolsRegistry();
+      final tools = await catalog.buildTools(
+        registry: registry,
+        request: turnRequest(runCommand: false, requestId: 'req-ordinary-schema'),
+      );
+      registry.registerTools(tools);
 
-    final result = await DelegateTaskTool().executeResult({
-      'task': 'check background policy',
-      'role': 'Worker',
-    });
+      for (final name in [
+        'shell_execute',
+        'system_ask_user',
+        'system_request_secret',
+      ]) {
+        final schema = registry.payloadSchemas.singleWhere(
+          (candidate) => candidate.name == name,
+        );
+        final properties =
+            schema.parameters['properties'] as Map<String, dynamic>;
+        expect(
+          properties.keys,
+          contains(BackgroundCallArguments.background),
+          reason: '$name is missing background on an ordinary turn',
+        );
+        expect(
+          properties.keys,
+          contains(BackgroundCallArguments.backgroundAfterMs),
+          reason: '$name is missing background_after_ms on an ordinary turn',
+        );
+        expect(
+          properties.keys,
+          contains(BackgroundCallArguments.timeoutMs),
+          reason: '$name is missing timeout_ms on an ordinary turn',
+        );
+      }
+    },
+  );
 
-    expect(result.isError, isFalse);
-    expect(captured.registry.backgroundToolsAllowed, isFalse);
-    final gate = Completer<ToolExecutionResult>();
-    final tool = _SlowCapableTool('sub_slow', run: (_) => gate.future);
-    captured.registry.registerTool(tool);
-    final properties =
-        captured.registry.getSpec('sub_slow')!.inputSchema['properties']
-            as Map<String, dynamic>;
-    expect(properties.keys, isNot(contains('background')));
-    expect(properties.keys, isNot(contains('background_after_ms')));
-    expect(properties.keys, contains('timeout_ms'));
+  test(
+    'delegate_task sub-runner runs its production sub-turn with an attached run scope',
+    () async {
+      late _CaptureSubRunner captured;
+      late _Callbacks callbacks;
+      final timeoutEvents = <Map<String, dynamic>>[];
+      getIt.registerFactoryParam<AgentRunner, String?, void>((session, _) {
+        captured = _CaptureSubRunner(sessionId, (runner) async {
+          final registry = runner.registry;
+          expect(registry.backgroundToolsAllowed, isFalse);
+          final tool = _SlowCapableTool(
+            'sub_args',
+            run: (_) async {
+              await Future<void>.delayed(const Duration(milliseconds: 70));
+              return ToolExecutionResult.text('sub foreground result');
+            },
+          );
+          registry.registerTool(tool);
+          final properties = registry
+              .getSpec('sub_args')!
+              .inputSchema['properties'] as Map<String, dynamic>;
+          expect(properties.keys, isNot(contains('background')));
+          expect(properties.keys, isNot(contains('background_after_ms')));
+          expect(properties.keys, contains('timeout_ms'));
 
-    final callbacks = _Callbacks();
-    final execution = coordinatorFor(captured.registry).executeToolCalls(
-      [
-        ToolCall(
-          id: 'call-sub-slow',
-          name: 'sub_slow',
-          arguments: const {'cmd': 'work'},
-        ),
-      ],
-      parallel: false,
-      callbacks: callbacks,
-      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-sub'),
-      cancellationScope: runScope(),
-    );
+          final coordinator = coordinatorFor(registry);
+          await coordinator.executeToolCalls(
+            [
+              ToolCall(
+                id: 'call-sub-args',
+                name: 'sub_args',
+                arguments: const {
+                  'cmd': 'work',
+                  'background': true,
+                  'background_after_ms': 1000,
+                  'timeout_ms': 500,
+                },
+              ),
+            ],
+            parallel: false,
+            callbacks: callbacks,
+            ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-sub'),
+            cancellationScope: runner.cancellationScope,
+          );
 
-    await Future<void>.delayed(const Duration(milliseconds: 90));
-    expect(background.requestMove(sessionId, 'call-sub-slow'), isFalse);
-    expect(persisted.backgroundTasks.findTasksForSession(sessionId), isEmpty);
+          final timeoutGate = Completer<ToolExecutionResult>();
+          final timeoutTool = _SlowCapableTool(
+            'sub_timeout',
+            run: (context) {
+              context.cancellationScope!.register('process', () async {
+                if (!timeoutGate.isCompleted) {
+                  timeoutGate.complete(
+                    ToolExecutionResult.text(
+                      'Command timed out.',
+                      isError: true,
+                      errorCode: ToolResultErrorCode.timedOut,
+                    ),
+                  );
+                }
+              });
+              return timeoutGate.future;
+            },
+          );
+          registry.registerTool(timeoutTool);
+          await coordinator
+              .executeToolCalls(
+                [
+                  ToolCall(
+                    id: 'call-sub-timeout',
+                    name: 'sub_timeout',
+                    arguments: const {'cmd': 'hang', 'timeout_ms': 50},
+                  ),
+                ],
+                parallel: false,
+                callbacks: _Callbacks(),
+                ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-timeout'),
+                cancellationScope: runner.cancellationScope,
+                onToolEvent:
+                    ({
+                      required String toolName,
+                      String? input,
+                      String? output,
+                      dynamic media,
+                      required bool isError,
+                      required bool isStart,
+                      String? toolRunId,
+                      DateTime? startedAt,
+                      DateTime? terminalAt,
+                      int? runtimeMs,
+                      String? errorCode,
+                      Map<String, dynamic>? background,
+                    }) async {
+                      timeoutEvents.add({
+                        'is_start': isStart,
+                        'error_code': errorCode,
+                        'background': background,
+                      });
+                    },
+              )
+              .timeout(const Duration(seconds: 2));
+        });
+        return captured;
+      });
 
-    gate.complete(ToolExecutionResult.text('sub foreground result'));
-    await execution;
-    expect(callbacks.results['call-sub-slow'], 'sub foreground result');
-    expect(persisted.backgroundTasks.findTasksForSession(sessionId), isEmpty);
-  });
+      callbacks = _Callbacks();
+      final result = await DelegateTaskTool().executeResult({
+        'task': 'check background policy',
+        'role': 'Worker',
+      });
+
+      expect(result.isError, isFalse);
+      expect(captured.sawAttachedScope, isTrue);
+      expect(captured.attachedScope, isNull);
+      expect(captured.registry.backgroundToolsAllowed, isFalse);
+      final argsResult = callbacks.results['call-sub-args']!;
+      expect(
+        argsResult,
+        contains('background is not available in this turn; ignored.'),
+      );
+      expect(
+        argsResult,
+        contains('background_after_ms is not available in this turn; ignored.'),
+      );
+      expect(argsResult, endsWith('sub foreground result'));
+      final doneEvent = timeoutEvents.singleWhere(
+        (event) => event['is_start'] == false,
+      );
+      expect(doneEvent['error_code'], 'timed_out');
+      expect(doneEvent['background'], isNull);
+      expect(persisted.backgroundTasks.findTasksForSession(sessionId), isEmpty);
+    },
+  );
 }

@@ -86,8 +86,10 @@ message.
     sub-runner never moves calls to the background by argument, timer, or move
     request, and omits `background`, `background_after_ms`, and
     `background_task` from its tool schemas while keeping `timeout_ms`. The
-    marker is per-turn only, survives queueing and restarts, and leaves later
-    owner turns in the same conversation with the full feature.
+    marker is per-turn only, survives queueing, promoted steers, Send now and
+    restarts, and leaves later owner turns in the same conversation with the
+    full feature.
+    Before this branch the model was never offered `background`, `background_after_ms` or `timeout_ms`: parent runner and compaction callers projected raw tool schemas instead of resolved spec schemas.
 
 ## 4. Shared background rule
 

@@ -200,7 +200,9 @@ receive a later background result.
   same conversation keeps the full feature.
 - `LocalRuntimeCatalog.buildTools` applies `turnAllowsBackgroundTools(request.metadata)`
   to `ToolsRegistry.applyBackgroundToolsAllowed`; `DelegateTaskTool` sets it to
-  `false` on its sub-runner's registry.
+  `false` on its sub-runner's registry and attaches a `RunCancellationScope`
+  around `subAgent.sendMessage`, so the production sub-turn arms `timeout_ms`
+  deadlines and prepends ignored-argument notes.
 - `ToolsRegistry.backgroundToolsAllowed` is the single decision shared by tool
   projection (`payloadSpecs`, `payloadSchemas`, `getSpec`, `background_task`
   visibility) and execution (`ToolExecutionCoordinator` passes it to
@@ -222,5 +224,11 @@ receive a later background result.
   and `SuspendedResumeService` reads the same durable event metadata
   (`runCommandMarkerInEventMetadata`) when an answered card rebuilds its
   resumed turn request.
+- A pending steer stores its own request's marker in
+  `session_pending_steers.run_command` (including queue-to-steer promotion),
+  and a Send now promotion rebuilds durable event metadata and the fresh turn's
+  request metadata from the promoted rows' own stored markers (a batch is
+  foreground when any row is marked); an unmarked request never inherits the
+  previous or active turn's marker.
 - An older CLI that does not send `run_command` is treated as an ordinary turn
   and keeps background moves enabled until updated.

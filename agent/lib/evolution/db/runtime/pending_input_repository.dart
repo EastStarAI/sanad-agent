@@ -24,6 +24,7 @@ class PendingInputRepository {
     required DateTime receivedAt,
     String? messageId,
     List<String> attachmentIds = const [],
+    bool runCommandTurn = false,
     AgentStateTransaction? transaction,
   }) {
     PendingSteerRecord insert(AgentStateTransaction tx) {
@@ -33,8 +34,8 @@ class PendingInputRepository {
         '''
         INSERT INTO session_pending_steers (
           session_id, request_id, run_id, generation, text, received_at,
-          state, revision, updated_at, message_id, attachment_ids
-        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)
+          state, revision, updated_at, message_id, attachment_ids, run_command
+        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?, ?)
         ON CONFLICT(session_id, request_id) DO NOTHING
         ''',
         [
@@ -49,6 +50,7 @@ class PendingInputRepository {
           orderedAttachmentIds.isEmpty
               ? null
               : jsonEncode(orderedAttachmentIds),
+          runCommandTurn ? 1 : 0,
         ],
       );
       return find(sessionId, requestId, transaction: tx)!;

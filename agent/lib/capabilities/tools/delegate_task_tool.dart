@@ -1,6 +1,7 @@
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 
@@ -76,6 +77,16 @@ class DelegateTaskTool extends BaseTool {
       );
     }
 
+    // The sub-turn runs inside its own run scope so tool execution applies the
+    // sub-agent's foreground policy, including deadlines and ignored-argument
+    // notes, exactly as a top-level turn does.
+    final scope = RunCancellationScope(
+      sessionId: subAgent.sessionId,
+      runId: 'delegate_${DateTime.now().microsecondsSinceEpoch}',
+      workItemId: null,
+      generation: 0,
+    );
+    subAgent.attachCancellationScope(scope);
     try {
       final response = await subAgent.sendMessage(task);
       return ToolExecutionResult.text(
@@ -87,6 +98,9 @@ class DelegateTaskTool extends BaseTool {
         isError: true,
         errorCode: ToolResultErrorCode.executionFailed,
       );
+    } finally {
+      scope.markCompleted();
+      subAgent.detachCancellationScope(scope);
     }
   }
 }

@@ -85,6 +85,7 @@ class SessionExecutionStateCoordinator {
     required String text,
     required DateTime receivedAt,
     List<String> attachmentIds = const [],
+    bool runCommandTurn = false,
   }) => promoteQueuedWorkItemToPendingSteer(
     state: _state,
     workItems: _workItems,
@@ -98,6 +99,7 @@ class SessionExecutionStateCoordinator {
     text: text,
     receivedAt: receivedAt,
     attachmentIds: attachmentIds,
+    runCommandTurn: runCommandTurn,
   );
 
   QueueMutationResult deleteQueuedMessage({

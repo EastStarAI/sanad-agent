@@ -218,6 +218,12 @@ class RuntimeWorkSchema {
       db,
       'ALTER TABLE session_pending_steers ADD COLUMN attachment_ids TEXT',
     );
+    // Task 805: the request's own foreground-only marker survives until a
+    // Send now promotion turns this pending steer into a fresh turn.
+    safeAddColumn(
+      db,
+      'ALTER TABLE session_pending_steers ADD COLUMN run_command INTEGER NOT NULL DEFAULT 0',
+    );
     db.execute('''
       CREATE INDEX IF NOT EXISTS idx_session_pending_steers_message
       ON session_pending_steers(session_id, message_id);

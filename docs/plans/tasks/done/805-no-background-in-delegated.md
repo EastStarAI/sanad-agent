@@ -55,14 +55,15 @@ arguments with the usual note if the model sends them anyway. Ordinary turns
 - [x] Trace CLI -> gateway/standalone -> queue -> restart recovery -> catalog -> registry -> coordinator -> `ToolBackgroundRegistry`.
 
 ### G1 — Failing-first tests
-- [x] Add failing-first tests covering delegated call past move limit, ignored `background: true`, schemas in both turn kinds, restart and queue marker preservation, `delegate_task` sub-runner, and ordinary conversation still moving.
+- [x] Add failing-first tests covering delegated call past move limit, ignored `background: true`, schemas in both turn kinds, restart and queue marker preservation, `delegate_task` production sub-turn through its own attached run scope, ordinary turn schema keys, queued-to-steer promotion and Send now marker survival, an unmarked app turn, and ordinary conversation still moving.
 
 ### G2 — Implementation
 - [x] Add `turnAllowsBackgroundTools` beside `runCommandTurnMetadataKey`.
 - [x] Gate `background`, `background_after_ms`, `toolDescriptionSuffix`, and `background_task` from `ToolsRegistry.backgroundToolsAllowed`, and expose `payloadSchemas` from `payloadSpecs`.
 - [x] Keep `timeout_ms` working while `allowMove: false` in `ToolBackgroundRegistry.runOrMove`.
 - [x] Pass `registry.backgroundToolsAllowed` from `ToolExecutionCoordinator` (minimal diff) and restore `runCommandTurnMetadataKey` in `SessionRecoveryRestorer._reconstructTurnRequest` (minimal diff) through the shared `runCommandMarkerInEventMetadata`; `SuspendedResumeService` reads the same durable marker for an answered card.
-- [x] Set `subAgent.registry.applyBackgroundToolsAllowed(false)` in `DelegateTaskTool.executeResult`.
+- [x] Set `subAgent.registry.applyBackgroundToolsAllowed(false)` in `DelegateTaskTool.executeResult` and attach a `RunCancellationScope` around `subAgent.sendMessage`.
+- [x] Store each pending steer's own `run_command` marker in `session_pending_steers`, read queued work metadata on queue-to-steer promotion, and restore the marker into Send now durable event metadata and fresh-turn request metadata.
 
 ### G3 — Documentation and Verification
 - [x] Update `docs/technical/background_tools_runtime.md` and `docs/plans/252-background-tools.md`.
@@ -75,6 +76,8 @@ arguments with the usual note if the model sends them anyway. Ordinary turns
 - [x] Given an ordinary turn, tool schemas include `background`, `background_after_ms`, `timeout_ms`, and `background_task`; given a delegated turn, tool schemas omit `background`, `background_after_ms`, and `background_task` (keeping `timeout_ms`).
 - [x] Given a `sanad run` turn followed by an owner turn in the same session, the marker belongs only to the turn and the owner turn gets full background support.
 - [x] Given a queued `sanad run` turn or a daemon restart, the reconstructed turn request retains `runCommandTurnMetadataKey: true`.
+- [x] Given a marked queued request promoted to steer and sent as a fresh turn via Send now, the turn keeps its own marker; an unmarked app message in the same conversation stays unmarked.
+- [x] Given `delegate_task`, its production sub-turn runs with an attached run scope so `timeout_ms` deadlines and ignored-argument notes apply while background moves stay disabled.
 - [x] Given an ordinary conversation turn, a call past the move limit still moves to the background.
 
 ## Definition of Done
