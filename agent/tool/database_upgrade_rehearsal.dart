@@ -342,14 +342,22 @@ _CopyTarget _prepareCopyTarget(_Arguments args) {
 /// connection with `SQLITE_READONLY` (code 8), while read-only mode alone
 /// already forbids every write.
 ///
-/// SQLite opens a WAL-mode database lazily: a source with no `-shm` (for
-/// example a cleanly closed `state.db` copied alone) opens read-only and only
-/// fails on its first read with `SQLITE_CANTOPEN`. That case retries through
-/// an immutable read-only URI, which is exact only when no non-empty `-wal` or
-/// hot `-journal` is present and so never drops uncheckpointed writes.
+/// A read-only open of a WAL-mode database still needs its `-shm`. When none
+/// exists (a cleanly closed `state.db`), the usual SQLite build creates `-wal`
+/// and `-shm` beside the source and leaves them there, while the macOS system
+/// build refuses with `SQLITE_CANTOPEN`. Such a source is therefore read
+/// through an immutable read-only URI, which touches nothing beside it. That
+/// is exact only when no non-empty `-wal` or hot `-journal` is present, so
+/// uncheckpointed writes are never dropped. A source with a `-shm`, such as a
+/// live one, keeps the normal open.
 void _copyDatabaseReadOnly(String sourcePath, String copyPath) {
   if (_pathExists(copyPath)) {
     throw StateError('refusing to overwrite existing target: $copyPath');
+  }
+  if (!_pathExists('$sourcePath-shm') &&
+      !_hasUncheckpointedSidecar(sourcePath)) {
+    _vacuumInto(sourcePath, copyPath, immutable: true);
+    return;
   }
   try {
     _vacuumInto(sourcePath, copyPath, immutable: false);
@@ -373,9 +381,9 @@ void _vacuumInto(
   final source = immutable
       ? sqlite3.open(
           Uri.file(sourcePath)
-              .replace(queryParameters: const <String, String>{
-                'immutable': '1',
-              })
+              .replace(
+                queryParameters: const <String, String>{'immutable': '1'},
+              )
               .toString(),
           mode: OpenMode.readOnly,
           uri: true,
