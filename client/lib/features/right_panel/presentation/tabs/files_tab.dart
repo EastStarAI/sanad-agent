@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:material_symbols_icons/symbols.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/presentation/widgets/app_progress_indicator.dart';
 import '../../../../l10n/app_localizations.dart';
@@ -16,6 +16,7 @@ import '../../domain/workspace_file_source.dart';
 import '../right_panel_controller.dart';
 import '../right_panel_widths.dart';
 import '../widgets/file_tree_row.dart';
+import '../widgets/right_panel_files_header.dart';
 import '../widgets/right_panel_resize_handle.dart';
 import '../widgets/right_panel_sheet.dart';
 import 'file_viewer_tab.dart';
@@ -38,6 +39,7 @@ class FilesTreeController extends ChangeNotifier {
   double scrollOffset = 0;
 
   bool get hasWorkspace => _device != null && _workspaceId != null;
+  bool get hasExpandedFolders => _expandedPaths.isNotEmpty;
   bool isExpanded(String path) => _expandedPaths.contains(path);
   bool isLoading(String path) => _loadingPaths.contains(path);
   Object? errorFor(String path) => _errors[path];
@@ -99,6 +101,13 @@ class FilesTreeController extends ChangeNotifier {
     }
   }
 
+  /// Collapses every open folder without disturbing the search text or cache.
+  void collapseAll() {
+    if (_expandedPaths.isEmpty) return;
+    _expandedPaths.clear();
+    _notify();
+  }
+
   void retry(String path) {
     if (!hasWorkspace || _loadingPaths.contains(path)) return;
     unawaited(_load(path));
@@ -155,7 +164,6 @@ class FilesTab extends StatefulWidget {
     required this.sessionId,
     required this.workspaceId,
     required this.tab,
-    required this.onClose,
   });
 
   final FilesTreeController treeController;
@@ -165,7 +173,6 @@ class FilesTab extends StatefulWidget {
   final String? sessionId;
   final String? workspaceId;
   final RightPanelTab tab;
-  final VoidCallback onClose;
 
   @override
   State<FilesTab> createState() => _FilesTabState();
@@ -173,6 +180,7 @@ class FilesTab extends StatefulWidget {
 
 class _FilesTabState extends State<FilesTab> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode(debugLabel: 'right_panel_files_search');
   String _query = '';
   ScrollController? _scrollController;
   bool _isSheet = false;
@@ -213,6 +221,7 @@ class _FilesTabState extends State<FilesTab> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     _scrollController?.dispose();
     super.dispose();
   }
@@ -230,6 +239,12 @@ class _FilesTabState extends State<FilesTab> {
   void _clearQuery() {
     _searchController.clear();
     setState(() => _query = '');
+  }
+
+  void _refreshFileAndTree() {
+    final path = widget.tab.filePath;
+    if (path != null) widget.fileStore.refresh(path);
+    widget.treeController.refresh();
   }
 
   List<_TreeNode> _visibleNodes(String parentKey, int depth) {
@@ -270,16 +285,27 @@ class _FilesTabState extends State<FilesTab> {
     return nodes;
   }
 
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent && event.character == '?' && !_searchFocusNode.hasFocus) {
+      _searchFocusNode.requestFocus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([widget.treeController, widget.panel]),
-      builder: (context, _) => LayoutBuilder(
-        builder: (context, constraints) {
-          final narrow =
-              RightPanelSheet.isInSheet(context) || constraints.maxWidth < RightPanelFileTreeWidths.twoPaneMinimum;
-          return narrow ? _buildNarrow(context) : _buildWide(context, constraints.maxWidth);
-        },
+    return Focus(
+      onKeyEvent: _handleKeyEvent,
+      child: AnimatedBuilder(
+        animation: Listenable.merge([widget.treeController, widget.panel]),
+        builder: (context, _) => LayoutBuilder(
+          builder: (context, constraints) {
+            final narrow =
+                RightPanelSheet.isInSheet(context) || constraints.maxWidth < RightPanelFileTreeWidths.twoPaneMinimum;
+            return narrow ? _buildNarrow(context) : _buildWide(context, constraints.maxWidth);
+          },
+        ),
       ),
     );
   }
@@ -287,43 +313,64 @@ class _FilesTabState extends State<FilesTab> {
   Widget _buildWide(BuildContext context, double maxWidth) {
     final path = widget.tab.filePath;
     final showTree = widget.panel.treeVisible;
+    final tree = widget.treeController;
     final maxTreeWidth = math.max(
       RightPanelFileTreeWidths.minimum,
       maxWidth - (showTree ? RightPanelResizeHandle.width : 0),
     );
     final treeWidth = widget.panel.treeWidth.clamp(RightPanelFileTreeWidths.minimum, maxTreeWidth).toDouble();
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Column(
       children: [
-        Expanded(
-          key: const Key('right_panel_file_pane'),
-          child: path == null
-              ? _buildEmptyFilePane(context)
-              : FileViewerTab(
-                  store: widget.fileStore,
-                  device: widget.device,
-                  sessionId: widget.sessionId,
-                  workspaceId: widget.workspaceId,
-                  path: path,
-                  onClose: widget.onClose,
-                  leading: _treeToggleButton(context, narrow: false, showTree: showTree),
-                ),
+        FilesHeaderBar(
+          path: path,
+          showCopy: true,
+          showCollapseAll: true,
+          showTreeToggle: true,
+          treeVisible: showTree,
+          canCopy: path != null,
+          canCollapseAll: tree.hasExpandedFolders,
+          onCollapseAll: tree.collapseAll,
+          onRefresh: _refreshFileAndTree,
+          onToggleTree: () => widget.panel.setTreeVisible(!showTree),
+          minTarget: 32,
+          height: 36,
+          isSheet: false,
         ),
-        if (showTree)
-          RightPanelResizeHandle(
-            semanticsKey: const Key('right_panel_tree_resize_handle'),
-            semanticsLabel: AppLocalizations.of(context)!.rightPanelFilesTreeResizeLabel,
-            value: treeWidth,
-            minValue: RightPanelFileTreeWidths.minimum,
-            maxValue: maxTreeWidth,
-            onChanged: widget.panel.setTreeWidth,
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                key: const Key('right_panel_file_pane'),
+                child: path == null
+                    ? _buildEmptyFilePane(context)
+                    : FileViewerTab(
+                        store: widget.fileStore,
+                        device: widget.device,
+                        sessionId: widget.sessionId,
+                        workspaceId: widget.workspaceId,
+                        path: path,
+                      ),
+              ),
+              if (showTree)
+                RightPanelResizeHandle(
+                  semanticsKey: const Key('right_panel_tree_resize_handle'),
+                  semanticsLabel: AppLocalizations.of(context)!.rightPanelFilesTreeResizeLabel,
+                  showIdleDivider: true,
+                  value: treeWidth,
+                  minValue: RightPanelFileTreeWidths.minimum,
+                  maxValue: maxTreeWidth,
+                  onChanged: widget.panel.setTreeWidth,
+                ),
+              if (showTree)
+                SizedBox(
+                  key: const Key('right_panel_tree_pane'),
+                  width: treeWidth,
+                  child: _buildTreePane(context, path: path),
+                ),
+            ],
           ),
-        if (showTree)
-          SizedBox(
-            key: const Key('right_panel_tree_pane'),
-            width: treeWidth,
-            child: _buildTreePane(context, path: path, showHint: false),
-          ),
+        ),
       ],
     );
   }
@@ -331,45 +378,57 @@ class _FilesTabState extends State<FilesTab> {
   Widget _buildNarrow(BuildContext context) {
     final theme = Theme.of(context);
     final path = widget.tab.filePath;
+    final tree = widget.treeController;
+    final minTarget = _isSheet ? RightPanelSheet.minTargetSize : 36.0;
+    final headerHeight = _isSheet ? RightPanelSheet.minTargetSize : 36.0;
     if (path != null && widget.panel.compactFileOpen) {
-      return FileViewerTab(
-        store: widget.fileStore,
-        device: widget.device,
-        sessionId: widget.sessionId,
-        workspaceId: widget.workspaceId,
-        path: path,
-        onClose: widget.onClose,
-        leading: _treeToggleButton(context, narrow: true, showTree: true),
+      return Column(
+        children: [
+          FilesHeaderBar(
+            path: path,
+            onBack: () => widget.panel.setCompactFileOpen(false),
+            showCopy: true,
+            showCollapseAll: false,
+            showTreeToggle: false,
+            canCopy: true,
+            onCollapseAll: tree.collapseAll,
+            onRefresh: _refreshFileAndTree,
+            minTarget: minTarget,
+            height: headerHeight,
+            isSheet: _isSheet,
+          ),
+          Expanded(
+            child: FileViewerTab(
+              store: widget.fileStore,
+              device: widget.device,
+              sessionId: widget.sessionId,
+              workspaceId: widget.workspaceId,
+              path: path,
+            ),
+          ),
+        ],
       );
     }
-    return ColoredBox(
-      color: theme.colorScheme.surface,
-      child: _buildTreePane(context, path: path, showHint: path == null),
-    );
-  }
-
-  Widget _treeToggleButton(BuildContext context, {required bool narrow, required bool showTree}) {
-    final l10n = AppLocalizations.of(context)!;
-    final minTarget = RightPanelSheet.isInSheet(context) ? RightPanelSheet.minTargetSize : 32.0;
-    final constraints = BoxConstraints(minWidth: minTarget, minHeight: minTarget);
-    final density = RightPanelSheet.isInSheet(context) ? VisualDensity.standard : VisualDensity.compact;
-    if (narrow) {
-      return IconButton(
-        key: const Key('right_panel_files_tree_toggle_btn'),
-        tooltip: l10n.rightPanelFilesBackToTreeTooltip,
-        onPressed: () => widget.panel.setCompactFileOpen(false),
-        icon: const Icon(Symbols.arrow_back_rounded, size: 18),
-        constraints: constraints,
-        visualDensity: density,
-      );
-    }
-    return IconButton(
-      key: const Key('right_panel_files_tree_toggle_btn'),
-      tooltip: showTree ? l10n.rightPanelFilesHideTreeTooltip : l10n.rightPanelFilesShowTreeTooltip,
-      onPressed: () => widget.panel.setTreeVisible(!widget.panel.treeVisible),
-      icon: const Icon(Symbols.view_sidebar, size: 18),
-      constraints: constraints,
-      visualDensity: density,
+    return Column(
+      children: [
+        FilesHeaderBar(
+          showCopy: false,
+          showCollapseAll: true,
+          showTreeToggle: false,
+          canCollapseAll: tree.hasExpandedFolders,
+          onCollapseAll: tree.collapseAll,
+          onRefresh: _refreshFileAndTree,
+          minTarget: minTarget,
+          height: headerHeight,
+          isSheet: _isSheet,
+        ),
+        Expanded(
+          child: ColoredBox(
+            color: theme.colorScheme.surface,
+            child: _buildTreePane(context, path: path),
+          ),
+        ),
+      ],
     );
   }
 
@@ -377,42 +436,21 @@ class _FilesTabState extends State<FilesTab> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Column(
+    return Center(
       key: const Key('right_panel_files_empty_pane'),
-      children: [
-        Container(
-          padding: const EdgeInsetsDirectional.only(start: 4, end: 4, top: 4, bottom: 4),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: scheme.outline.withValues(alpha: 0.16))),
-          ),
-          child: Row(
-            children: [
-              _treeToggleButton(context, narrow: false, showTree: widget.panel.treeVisible),
-            ],
-          ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          l10n.rightPanelFilesSelectFileHint,
+          key: const Key('right_panel_files_hint'),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
         ),
-        Expanded(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                l10n.rightPanelFilesSelectFileHint,
-                key: const Key('right_panel_files_hint'),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
-  Widget _buildTreePane(
-    BuildContext context, {
-    required String? path,
-    required bool showHint,
-  }) {
+  Widget _buildTreePane(BuildContext context, {required String? path}) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final controller = widget.treeController;
@@ -428,57 +466,18 @@ class _FilesTabState extends State<FilesTab> {
         return Column(
           children: [
             Padding(
-              padding: const EdgeInsetsDirectional.only(start: 8, end: 8, top: 6, bottom: 2),
+              padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 8, 4),
               child: AppSearchField(
                 textFieldKey: const Key('right_panel_files_search_field'),
                 clearButtonKey: const Key('right_panel_files_search_clear'),
                 controller: _searchController,
+                focusNode: _searchFocusNode,
                 query: _query,
                 hintText: l10n.rightPanelFilesSearchHint,
                 onChanged: _setQuery,
                 onClear: _clearQuery,
               ),
             ),
-            if (controller.hasWorkspace && !short)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
-                child: Row(
-                  children: [
-                    if (controller.snapshotFor('') case final root?)
-                      Expanded(
-                        child: Text(
-                          root.rootPath,
-                          textDirection: TextDirection.ltr,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                        ),
-                      )
-                    else
-                      const Spacer(),
-                    IconButton(
-                      key: const Key('right_panel_files_refresh_btn'),
-                      tooltip: l10n.rightPanelFilesRefreshTooltip,
-                      onPressed: controller.isLoading('') ? null : controller.refresh,
-                      icon: const Icon(Symbols.refresh, size: 18),
-                      constraints: BoxConstraints(
-                        minWidth: _isSheet ? RightPanelSheet.minTargetSize : 32.0,
-                        minHeight: _isSheet ? RightPanelSheet.minTargetSize : 32.0,
-                      ),
-                      visualDensity: _isSheet ? VisualDensity.standard : VisualDensity.compact,
-                    ),
-                  ],
-                ),
-              ),
-            if (showHint && !short)
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 12, 4),
-                child: Text(
-                  l10n.rightPanelFilesSelectFileHint,
-                  key: const Key('right_panel_files_hint'),
-                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                ),
-              ),
             Expanded(
               child: _buildTreeBody(
                 context,
@@ -487,7 +486,7 @@ class _FilesTabState extends State<FilesTab> {
                 openPath: path,
               ),
             ),
-            if (controller.anyTruncated)
+            if (controller.anyTruncated && !short)
               Padding(
                 key: const Key('right_panel_files_truncated'),
                 padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),

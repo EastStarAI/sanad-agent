@@ -318,7 +318,6 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
               sessionId: session?.id,
               workspaceId: session?.groupWorkspaceId,
               tab: tab,
-              onClose: () => _rightPanelController.close(tab),
             );
           },
         ),

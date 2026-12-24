@@ -170,6 +170,25 @@ void main() {
       expect(controller.activeTab, RightPanelTab.file('lib/b.dart'));
     });
 
+    test('a tree tap fronts a file tab held by another Files tab instead of duplicating it', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      controller.open(const RightPanelTab.files());
+      controller.openFile('lib/a.dart');
+      controller.openFile('lib/b.dart');
+      controller.open(const RightPanelTab.files());
+      expect(controller.activeTab, const RightPanelTab.files());
+
+      controller.openFileInActiveTab('lib/a.dart');
+      expect(controller.tabs, [
+        const RightPanelTab.files(),
+        RightPanelTab.file('lib/a.dart'),
+        RightPanelTab.file('lib/b.dart'),
+      ]);
+      expect(controller.activeTab, RightPanelTab.file('lib/a.dart'));
+      expect(controller.compactFileOpen, isTrue);
+    });
+
     test('a tree tap replaces the active Files tab in place, including its open file', () {
       final controller = RightPanelController();
       addTearDown(controller.dispose);

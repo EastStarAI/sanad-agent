@@ -551,7 +551,6 @@ void main() {
           sessionId: 's1',
           workspaceId: 'ws-1',
           tab: tab,
-          onClose: () => panel.close(tab),
         ),
         label: (context, tab) => tab.filePath ?? 'Files',
       )

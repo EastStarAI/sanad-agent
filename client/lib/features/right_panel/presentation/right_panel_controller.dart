@@ -175,11 +175,20 @@ class RightPanelController extends ChangeNotifier {
     open(existing ?? RightPanelTab.file(path));
   }
 
-  /// Opens a file tapped in the tree inside the active Files tab instead of
-  /// adding a tab: the same tab now shows that file.
+  /// Opens a file tapped in the tree. A Files tab already showing that file
+  /// is fronted (never duplicated); otherwise the active Files tab replaces
+  /// its file in place.
   void openFileInActiveTab(String path) {
     final active = _activeTab;
     final next = RightPanelTab.file(path);
+    final existing = _tabs.where((tab) => tab.filePath == path).firstOrNull;
+    if (existing != null) {
+      _activeTab = existing;
+      _isOpen = true;
+      _compactFileOpen = true;
+      notifyListeners();
+      return;
+    }
     if (active == null || active.kind != RightPanelTabKind.files) {
       open(next);
       return;

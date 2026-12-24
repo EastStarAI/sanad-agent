@@ -21,6 +21,10 @@ class RightPanelResizeHandle extends StatefulWidget {
   /// Semantics label and value format; the tree column reuse the same drag,
   /// keyboard, and semantics behavior with its own wording and key.
   final String? semanticsLabel;
+
+  /// Paints a thin divider while the handle is idle, so the boundary between
+  /// the file and the tree stays visible without hover or focus.
+  final bool showIdleDivider;
   final String Function(BuildContext context, int width)? widthLabel;
   final Key? semanticsKey;
 
@@ -33,6 +37,7 @@ class RightPanelResizeHandle extends StatefulWidget {
     this.semanticsLabel,
     this.widthLabel,
     this.semanticsKey,
+    this.showIdleDivider = false,
   });
 
   @override
@@ -128,10 +133,14 @@ class _RightPanelResizeHandleState extends State<RightPanelResizeHandle> {
                 child: AnimatedContainer(
                   key: const Key('right_panel_resize_divider'),
                   duration: const Duration(milliseconds: 120),
-                  width: _active ? 2 : 0,
-                  height: 32,
+                  width: _active ? 2 : (widget.showIdleDivider ? 1 : 0),
+                  height: widget.showIdleDivider ? double.infinity : 32,
                   decoration: BoxDecoration(
-                    color: _active ? theme.colorScheme.primary : theme.colorScheme.outline,
+                    color: _active
+                        ? theme.colorScheme.primary
+                        : widget.showIdleDivider
+                        ? theme.colorScheme.outline.withValues(alpha: 0.35)
+                        : theme.colorScheme.outline,
                     borderRadius: BorderRadius.circular(1),
                   ),
                 ),

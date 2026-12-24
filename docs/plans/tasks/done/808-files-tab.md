@@ -31,25 +31,32 @@ and the three follow-up repairs recorded by review 804.
   so reopening the same file fronts its tab). `filePath` resolves the file
   from the kind/id pair. Legacy tree-only and per-file tab identities open as
   the unified kind with their file path preserved.
-- **Wide layout.** The file pane takes the remaining width and the tree holds
-  its own resizable column at the logical end (right in LTR, left in RTL).
-  The tree has a search field above it, name-only rows with `FileExtensionIcon`
-  and folder glyphs, a resize handle with a 140 px floor and no own ceiling
-  (the panel width is the ceiling), a hide/show toggle in the file header,
-  and the tree is hidden or shown without losing the open file. The open file
-  header title is the file name from the shared icon library and icon; the
-  tab strip uses the base name plus the same library icon, and a tree-only
-  tab uses the localized Files title.
-- **One tab, one file.** A tree tap replaces the active Files tab in place
-  (`openFileInActiveTab`) and never adds a tab. Opening a file from a
-  conversation adds a new Files tab for it or fronts the existing file tab
-  for that exact path (`openFile`).
-- **Narrow and phone.** At panel width below 360 px, or inside the sheet, the
-  Files tab is one column: the tree first (with the short select-file hint
-  when no file is open), and a file opens over the tree; the header back
-  button returns to the tree and keeps the file in the tab. The docked and
-  sheet tab bodies are keyed by tab kind so changing the file inside one
-  Files tab stabilizes the tab state.
+- **Wide layout (round 2).** One shared header bar sits above both columns:
+  the LTR workspace-relative path at the logical start (dim folders, bright
+  basename, folders ellipsize first), and at the end copy path (disabled with
+  no file), a thin divider, collapse all (disabled with nothing open, keeps
+  the search), an active-filled list-icon tree show/hide toggle, and refresh.
+  The file pane takes the remaining width and the tree holds its own
+  resizable column at the logical end (right in LTR, left in RTL), separated
+  by a visible thin resize divider with a 140 px floor and no own ceiling (the
+  panel width is the ceiling). The rounded filled `AppSearchField` is the
+  first thing in the tree column, with no root-path row; folder rows show only
+  a mirrored chevron and name, file rows only `FileExtensionIcon` and name,
+  both aligned beside their icon in RTL. The viewer has no header, close X,
+  or refresh; the tab strip owns the single close X and the title/icon, and a
+  tree-only tab uses the localized Files title.
+- **One tab, one file.** A tree tap fronts an existing file tab for that path
+  when another Files tab holds it, otherwise replaces the active Files tab in
+  place (`openFileInActiveTab`), and never duplicates a tab. Opening a file
+  from a conversation adds a new Files tab for it or fronts the existing file
+  tab for that exact path (`openFile`).
+- **Narrow and phone (round 2).** At panel width below 360 px, or inside the
+  sheet, the Files tab is one column: the narrow tree bar carries collapse all
+  and refresh above the search and tree rows; a file opens over the tree with
+  a narrow file bar carrying back, the LTR path, copy, and refresh; back
+  returns to the tree and keeps the file in the tab. The docked and sheet tab
+  bodies are keyed by tab kind so changing the file inside one Files tab
+  stabilizes the tab state.
 - **Session state.** Tree width (default 180, minimum 140), tree visibility
   (default true) and compact file-over-tree state live on the session-scoped
   `RightPanelController` beside panel width: they survive tab and conversation
@@ -91,12 +98,15 @@ and the three follow-up repairs recorded by review 804.
 ### G2 - Wide Files tab
 
 - [x] Rewrite `FilesTab` as the combined file-pane + tree column with the tree
-  at the logical end, resize handle (140 minimum), hide/show toggle, tree-only
-  hint, and `AppSearchField` search above tree rows.
-- [x] Name-only tree rows with `FileExtensionIcon`; tab strip shows the file
-  base name and library icon with the localized Files title for tree-only.
-- [x] Thread `WorkspaceFileSource` through tree and viewer, and update
-  `FileViewerTab` to accept the leading toggle control.
+  at the logical end, shared header bar (round 2), visible thin resize divider
+  (140 minimum), active list-icon toggle, hint-only empty pane, and rounded
+  filled `AppSearchField` search first above tree rows.
+- [x] Name-only tree rows with mirrored chevrons and `FileExtensionIcon`
+  aligned beside names in RTL; tab strip shows the file base name and library
+  icon with the localized Files title for tree-only.
+- [x] Thread `WorkspaceFileSource` through tree and viewer; `FileViewerTab`
+  carries no header, toggle, refresh, or close X, and the shared header owns
+  copy path, collapse all, tree toggle, refresh, and the narrow back control.
 
 ### G3 - Narrow and phone behavior
 
@@ -128,16 +138,54 @@ and the three follow-up repairs recorded by review 804.
 - [x] Archive this task to `docs/plans/tasks/done/808-files-tab.md`, run plan
   checks, and commit locally only.
 
+### G6 - Round 2 review 808 repair
+
+- [x] Blocking 1: one shared Files header bar above both wide columns (and
+  narrow views), with LTR relative path, dim folders, bright basename, folders
+  ellipsized first, and arrow-key/LTR text safety.
+- [x] Blocking 2: copy path (feedback + disabled with no file), thin divider,
+  collapse all (disabled with nothing open, keeps search), active-filled
+  list-icon tree toggle, and refresh in logical order with localized Arabic and
+  English tooltips and 48 px phone targets; refresh updates file and tree.
+- [x] Blocking 3: tree toggle moved out of the viewer header and empty-pane
+  strip into the shared bar end; narrow tree and file bars carry only their
+  named controls.
+- [x] Blocking 4: viewer header, close X, and refresh removed; only the tab
+  strip close X remains.
+- [x] Blocking 5: root-path row removed; rounded filled search first in the
+  tree column; folder rows chevron+name only; file rows type-icon+name aligned
+  beside the icon in RTL; collapsed chevron points left in RTL.
+- [x] After-merge repair: a tree tap on a file another Files tab already holds
+  fronts that tab instead of duplicating it; search hint now reads "Filter, or
+  ? to search…" with `?` focusing the search field.
+- **Blocked point 6 (workspace-wide search):** searching files inside folders
+  never opened remains blocked. The Client exposes only slash-command search
+  and the Agent-owned `search_glob` model tool; there is no Client-accessible
+  workspace file search gateway command, and adding one or walking the whole
+  tree would violate the no-new-command/no-whole-tree-walk constraint. Search
+  therefore continues to filter loaded snapshots only and the limitation is
+  documented in `client/AGENTS.md` and Plan 308.
+- [x] Tests for blocking points 1–5 and the after-merge fixes in LTR and RTL,
+  including the RTL icon-to-name gap measurement for tree and search-result
+  rows, controller fronting coverage, and fresh-surface tests; proof PNGs
+  inspected outside the repository (wide-en, wide-ar, wide-tree-hidden,
+  phone-tree, phone-file).
+
 ## Acceptance criteria
 
-- [x] Given the Files tab on a wide panel, when it is LTR or RTL, then the
-  file and tree share the panel with the tree at the logical end (physical
-  right in LTR, physical left in RTL), a search field above the tree, name-only
-  rows using `FileExtensionIcon`, and a resize handle that clamps at 140.
-- [x] Given a tree-only Files tab, when it opens, then it shows the tree and a
-  short localized select-file hint; when a file is tapped, then the same tab
-  shows that file beside the tree and the tab title becomes the file base name
-  with its library icon.
+- [x] Given the Files tab on a wide panel, when it is LTR or RTL, then one
+  shared header bar spans both columns with the LTR relative path (dim folders,
+  bright basename, folders elided first) and copy, divider, collapse, active
+  list-icon tree toggle, and refresh at the end; the file and tree share the
+  panel with the tree at the logical end (physical right in LTR, physical left
+  in RTL), a visible thin divider between them, rounded filled search first in
+  the tree column, chevron+name folder rows and type-icon+name file rows
+  aligned beside their icon in RTL, and a resize handle that clamps at 140.
+- [x] Given a tree-only Files tab, when it opens wide, then the file pane shows
+  only a short localized select-file hint with no toggle strip; when a file is
+  tapped, then the same tab shows that file beside the tree, the tab title
+  becomes the file base name with its library icon, and the tab strip owns the
+  single close X.
 - [x] Given a file open in the conversation, when it opens from the
   conversation, then a new Files tab opens for it or an existing tab for the
   same path is fronted; when the tree is tapped, then only the active Files
@@ -175,19 +223,34 @@ and the three follow-up repairs recorded by review 804.
 
 ## Verification
 
-- `fvm flutter gen-l10n` (client): generated localizations for the seven new
-  en/ar files tree keys.
-- `fvm flutter analyze` (client): No issues found (run in 8.8s).
-- `sanad-dev test -- test/unit/right_panel test/widget/right_panel
-  test/widget/file_tool_open_panel_test.dart
-  test/widget/conversation_app_bar_test.dart
-  test/widget/home_keyboard_dismiss_wiring_test.dart
-  test/features/provider_setup/widgets/provider_picker_view_test.dart`:
-  162 tests passed in 43s (runner wall 52.1s, queue wait 6.3s).
-- `sanad-dev test -- test/guards` (client): 32 guard tests passed in 7s
-  (runner wall 14.3s, queue wait 0.1s).
-- `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb`,
-  `ruby scripts/ci/check_done_gates.rb main`: passed from the root.
+- Round 1: `fvm flutter gen-l10n` (client): generated localizations for the
+  seven new en/ar files tree keys; `fvm flutter analyze` clean; 162 focused
+  tests in 43s; 32 client guard tests in 7s; plan checks passed.
+- Round 2 l10n: `fvm flutter gen-l10n` clean after adding
+  `rightPanelFilesCopyPathTooltip`, `rightPanelFilesCollapseAllTooltip`, and
+  updating refresh/search-hint copy in both locales.
+- Round 2 analyzer: `fvm flutter analyze` (client) — No issues found (7.2s).
+- Round 2 focused tests:
+  `sanad-dev test -- test/widget/right_panel/files_tab_test.dart
+  test/widget/right_panel/files_tab_review_test.dart
+  test/widget/right_panel/file_viewer_tab_test.dart
+  test/widget/right_panel/right_panel_sheet_test.dart
+  test/unit/right_panel/right_panel_controller_test.dart
+  test/unit/right_panel/right_panel_widths_test.dart
+  test/widget/file_tool_open_panel_test.dart test/guards` — 125 tests passed,
+  test duration 19.018s (runner wall 254.3s, queue wait 232.6s); LTR+RTL
+  regression tests cover all repaired review points, the RTL icon-to-name gap
+  for tree and search results, and tree-tap fronting.
+- Round 2 proof pictures (outside repository, inspected against s_37):
+  `wide-en`, `wide-ar`, `wide-tree-hidden`, `phone-tree`, `phone-file` rendered
+  with the dark app theme, bundled Cairo family, Material Symbols, and real
+  code; transient proof test and temporary mono font assets were removed from
+  the tree before commit. The phone `Files` tab label in the picture came from
+  the proof harness registry label, not product copy (production uses the
+  localized `rightPanelFilesTabTitle`).
+- Round 2 plan checks: `LC_ALL=en_US.UTF-8 ruby
+  scripts/ci/check_plan_numbers.rb` and `ruby scripts/ci/check_done_gates.rb
+  main` passed from the repository root.
 
 ## Timing
 

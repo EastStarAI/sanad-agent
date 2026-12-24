@@ -16,6 +16,7 @@ class AppSearchField extends StatelessWidget {
     required this.onClear,
     this.textFieldKey,
     this.clearButtonKey,
+    this.focusNode,
   });
 
   final TextEditingController controller;
@@ -25,40 +26,44 @@ class AppSearchField extends StatelessWidget {
   final VoidCallback onClear;
   final Key? textFieldKey;
   final Key? clearButtonKey;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide(
-        color: theme.colorScheme.onSurface.withValues(alpha: 0.12),
-      ),
+      borderRadius: BorderRadius.circular(10),
+      borderSide: BorderSide.none,
     );
     return TextField(
       cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
       key: textFieldKey,
       controller: controller,
+      focusNode: focusNode,
       onChanged: onChanged,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         hintText: hintText,
         isDense: true,
-        prefixIcon: const Icon(Icons.search, size: 20),
+        prefixIcon: const Icon(Icons.search, size: 18),
+        prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
         suffixIcon: query.isNotEmpty
             ? IconButton(
                 key: clearButtonKey,
                 tooltip: l10n.clearSearch,
                 icon: const Icon(Icons.close, size: 18),
                 onPressed: onClear,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               )
             : null,
         filled: true,
-        fillColor: theme.colorScheme.onSurface.withValues(alpha: 0.03),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        fillColor: theme.colorScheme.onSurface.withValues(alpha: 0.06),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         border: border,
         enabledBorder: border,
+        focusedBorder: border,
       ),
     );
   }

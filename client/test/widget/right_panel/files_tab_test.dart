@@ -97,7 +97,6 @@ void main() {
                 sessionId: 's1',
                 workspaceId: workspaceId,
                 tab: filesTab,
-                onClose: () {},
               );
             },
           ),
@@ -391,7 +390,6 @@ void main() {
           sessionId: 's1',
           workspaceId: 'ws-1',
           tab: tab,
-          onClose: () => panel.close(tab),
         ),
         label: (context, tab) => tab.filePath == null ? 'Files' : fileTabLabel(tab.filePath!),
       );
@@ -462,8 +460,9 @@ void main() {
     final l10n = AppLocalizations.of(tester.element(find.byType(FilesTab)))!;
     expect(find.byKey(const Key('right_panel_files_tree_pane')), findsOneWidget);
     expect(find.byKey(const Key('right_panel_file_pane')), findsNothing);
+    expect(find.byKey(const Key('right_panel_files_search_field')), findsOneWidget);
     expect(find.byKey(const Key('right_panel_files_empty_pane')), findsNothing);
-    expect(find.text(l10n.rightPanelFilesSelectFileHint), findsOneWidget);
+    expect(find.text(l10n.rightPanelFilesSelectFileHint), findsNothing);
 
     await tester.tap(find.text('a.dart'));
     await tester.pumpAndSettle();
@@ -471,7 +470,7 @@ void main() {
     expect(find.byKey(const Key('right_panel_files_tree_pane')), findsNothing);
     expect(panel.tabs, [RightPanelTab.file('a.dart')]);
 
-    await tester.tap(find.byKey(const Key('right_panel_files_tree_toggle_btn')));
+    await tester.tap(find.byKey(const Key('right_panel_files_back_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_files_tree_pane')), findsOneWidget);
     expect(find.byType(FileViewerTab), findsNothing);
@@ -493,7 +492,6 @@ void main() {
           sessionId: 's1',
           workspaceId: 'ws-1',
           tab: tab,
-          onClose: () => panel.close(tab),
         ),
         label: (context, tab) => tab.filePath ?? 'Files',
       );
@@ -523,7 +521,7 @@ void main() {
     expect(find.byType(FileViewerTab), findsOneWidget);
     expect(find.byKey(const Key('right_panel_files_tree_pane')), findsNothing);
 
-    await tester.tap(find.byKey(const Key('right_panel_files_tree_toggle_btn')));
+    await tester.tap(find.byKey(const Key('right_panel_files_back_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_files_tree_pane')), findsOneWidget);
     expect(find.byType(FileViewerTab), findsNothing);
@@ -562,7 +560,6 @@ void main() {
           sessionId: 's1',
           workspaceId: 'ws-1',
           tab: tab,
-          onClose: () => panel.close(tab),
         ),
         label: (context, tab) => tab.filePath ?? 'Files',
       );
@@ -607,7 +604,7 @@ void main() {
     expect(find.byType(FileViewerTab), findsOneWidget);
 
     // Back to the tree keeps the same file tab; the tree state survives.
-    await tester.tap(find.byKey(const Key('right_panel_files_tree_toggle_btn')));
+    await tester.tap(find.byKey(const Key('right_panel_files_back_btn')));
     await tester.pumpAndSettle();
     expect(controller.isExpanded('/repo/dir'), isTrue);
     expect(controller.scrollOffset, savedScroll);
@@ -648,7 +645,6 @@ void main() {
           sessionId: 's1',
           workspaceId: 'ws-1',
           tab: tab,
-          onClose: () => panel.close(tab),
         ),
         label: (context, tab) => tab.filePath ?? 'Files',
       );
@@ -680,7 +676,8 @@ void main() {
     expect(nameText.overflow, TextOverflow.ellipsis);
     expect(nameText.maxLines, 1);
     expect(nameText.textDirection, TextDirection.ltr);
-    expect(tester.widget<Text>(find.text('/repo')).textDirection, TextDirection.ltr);
+    expect(nameText.textAlign, TextAlign.right, reason: 'RTL names hug the mirrored chevron side');
+    expect(find.text('/repo'), findsNothing, reason: 'no root-path row above the tree');
 
     final flips = tester.widgetList<Transform>(
       find.descendant(of: find.byKey(const ValueKey('right_panel_tree_row_src')), matching: find.byType(Transform)),

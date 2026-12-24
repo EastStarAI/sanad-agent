@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
@@ -296,8 +295,6 @@ class FileViewerTab extends StatefulWidget {
     required this.sessionId,
     required this.workspaceId,
     required this.path,
-    required this.onClose,
-    this.leading,
   });
 
   final FileViewerStore store;
@@ -305,11 +302,6 @@ class FileViewerTab extends StatefulWidget {
   final String? sessionId;
   final String? workspaceId;
   final String path;
-  final VoidCallback onClose;
-
-  /// Optional control before the file icon: the tree toggle or, in a narrow
-  /// panel, the back control to the tree.
-  final Widget? leading;
 
   @override
   State<FileViewerTab> createState() => _FileViewerTabState();
@@ -394,9 +386,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final isSheet = _isSheet;
-    final sheetController = isSheet ? PrimaryScrollController.maybeOf(context) : null;
-    final minTarget = isSheet ? RightPanelSheet.minTargetSize : 32.0;
+    final sheetController = _isSheet ? PrimaryScrollController.maybeOf(context) : null;
     final name = fileTabLabel(widget.path);
 
     return AnimatedBuilder(
@@ -410,7 +400,6 @@ class _FileViewerTabState extends State<FileViewerTab> {
         }
         return Column(
           children: [
-            _buildHeader(entry, name, l10n, theme, minTarget, isSheet),
             if (entry.status == FileViewerStatus.content && entry.redacted)
               Padding(
                 key: const Key('right_panel_file_redacted'),
@@ -442,70 +431,6 @@ class _FileViewerTabState extends State<FileViewerTab> {
           ],
         );
       },
-    );
-  }
-
-  Widget _buildHeader(
-    FileViewerEntry entry,
-    String name,
-    AppLocalizations l10n,
-    ThemeData theme,
-    double minTarget,
-    bool isSheet,
-  ) {
-    final scheme = theme.colorScheme;
-    final buttonConstraints = BoxConstraints(minWidth: minTarget, minHeight: minTarget);
-    final density = isSheet ? VisualDensity.standard : VisualDensity.compact;
-    return Container(
-      padding: const EdgeInsetsDirectional.only(start: 12, end: 4, top: 4, bottom: 4),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: scheme.outline.withValues(alpha: 0.16))),
-      ),
-      child: Row(
-        children: [
-          if (widget.leading != null) widget.leading!,
-          FileExtensionIcon(fileName: name, size: 16),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  textDirection: TextDirection.ltr,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  sanitizeFileDisplay(widget.path),
-                  key: const Key('right_panel_file_header_path'),
-                  textDirection: TextDirection.ltr,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.mono(textStyle: theme.textTheme.labelSmall, color: scheme.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            key: const Key('right_panel_file_refresh_btn'),
-            tooltip: l10n.rightPanelFileRefreshTooltip,
-            onPressed: entry.status == FileViewerStatus.loading ? null : () => widget.store.refresh(widget.path),
-            icon: const Icon(Symbols.refresh, size: 18),
-            constraints: buttonConstraints,
-            visualDensity: density,
-          ),
-          IconButton(
-            key: const Key('right_panel_file_close_btn'),
-            tooltip: l10n.rightPanelCloseTabTooltip,
-            onPressed: widget.onClose,
-            icon: const Icon(Symbols.close, size: 18),
-            constraints: buttonConstraints,
-            visualDensity: density,
-          ),
-        ],
-      ),
     );
   }
 

@@ -62,17 +62,14 @@ class FileTreeRow extends StatelessWidget {
                             color: scheme.onSurfaceVariant,
                           ),
                         )
-                      : null,
+                      : FileExtensionIcon(fileName: entry.name, size: 16),
                 ),
-                if (entry.isDirectory)
-                  Icon(isExpanded ? Symbols.folder_open : Symbols.folder, size: 16, color: scheme.onSurfaceVariant)
-                else
-                  FileExtensionIcon(fileName: entry.name, size: 16),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     entry.name,
                     textDirection: TextDirection.ltr,
+                    textAlign: isRtl ? TextAlign.right : TextAlign.left,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall,

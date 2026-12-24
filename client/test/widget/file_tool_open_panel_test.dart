@@ -108,7 +108,6 @@ void main() {
                       sessionId: 's1',
                       workspaceId: 'ws-1',
                       tab: const RightPanelTab.files(),
-                      onClose: () {},
                     ),
                   ),
                   Expanded(
