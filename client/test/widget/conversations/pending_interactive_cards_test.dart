@@ -190,6 +190,7 @@ void main() {
     bool activityEligible = false,
     ValueChanged<String>? onSendMessage,
     PendingCardRevealController? pendingCardReveal,
+    bool showComposerBlur = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -223,6 +224,7 @@ void main() {
         followLatestOnOpen: followLatestOnOpen,
         activityEligible: activityEligible,
         pendingCardReveal: pendingCardReveal,
+        showComposerBlur: showComposerBlur,
         initialViewportAnchorEventId: initialViewportAnchorEventId,
         onViewportAnchorChanged: onViewportAnchorChanged,
         onLoadAnchoredHistory: onLoadAnchoredHistory,
@@ -393,6 +395,102 @@ void main() {
       ),
   ];
 
+  List<CanonicalEvent> veryLongMessages() => [
+    for (var i = 0; i < 240; i++)
+      CanonicalEvent(
+        id: 'lm-$i',
+        kind: i.isEven ? EventKind.userMessage : EventKind.finalAnswer,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 12, 22, 10, 0, i),
+        sessionId: 'session-1',
+        text: i < 20 ? 'Short $i' : 'Paragraph $i ' * 30,
+      ),
+  ];
+
+  testWidgets('a reveal after a waiting card arrives at the unbuilt end of a long timeline mounts and shows it', (
+    tester,
+  ) async {
+    final reveal = PendingCardRevealController();
+    addTearDown(reveal.dispose);
+    await pumpView(
+      tester,
+      initialMessages: veryLongMessages(),
+      size: const Size(800, 600),
+      pendingCardReveal: reveal,
+    );
+    await tester.pumpAndSettle();
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
+    scroll.jumpTo(scroll.position.minScrollExtent);
+    await tester.pumpAndSettle();
+    final req = permissionRequest(id: 'perm-late');
+    await tester.runAsync(() async {
+      final shown = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.isNotEmpty);
+      sessionMessagesCubit.emitState(
+        SessionMessagesState(
+          activeSessionId: 'session-1',
+          messages: veryLongMessages(),
+          nextMessageProviderId: 'p1',
+          nextMessageModel: 'm1',
+          pendingSuspendedRequest: req,
+          pendingSuspendedRequests: [req],
+        ),
+      );
+      await shown;
+    });
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('pending_card:perm-late'));
+    expect(card, findsNothing, reason: 'the late waiting card is not built while reading far above');
+
+    reveal.reveal('session-1', 'perm-late');
+    await tester.pumpAndSettle();
+
+    expect(card, findsOneWidget);
+    final rect = tester.getRect(card);
+    final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
+    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(rect.bottom, lessThanOrEqualTo(composerTop));
+    expect(scroll.offset, moreOrLessEquals(scroll.position.maxScrollExtent, epsilon: 1));
+  });
+
+  for (final (name, locale, size) in [
+    ('wide LTR', const Locale('en'), const Size(1280, 800)),
+    ('wide RTL', const Locale('ar'), const Size(1280, 800)),
+    ('narrow LTR', const Locale('en'), const Size(390, 844)),
+    ('narrow RTL', const Locale('ar'), const Size(390, 844)),
+  ]) {
+    testWidgets('a reveal in a long timeline ($name) brings the whole waiting card above the composer', (tester) async {
+      final reveal = PendingCardRevealController();
+      addTearDown(reveal.dispose);
+      await pumpView(
+        tester,
+        locale: locale,
+        initialMessages: veryLongMessages(),
+        pending: [permissionRequest(id: 'perm-long')],
+        size: size,
+        pendingCardReveal: reveal,
+      );
+      await tester.pumpAndSettle();
+      final card = find.byKey(const ValueKey('pending_card:perm-long'));
+      final scroll = tester
+          .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+          .controller!;
+      scroll.jumpTo(scroll.position.minScrollExtent);
+      await tester.pumpAndSettle();
+      expect(card, findsNothing, reason: 'the tail is outside the built range before the reveal');
+
+      reveal.reveal('session-1', 'perm-long');
+      await tester.pumpAndSettle();
+
+      expect(card, findsOneWidget);
+      final rect = tester.getRect(card);
+      final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(composerTop));
+    });
+  }
+
   testWidgets('scrolls away with messages and comes back at the end', (tester) async {
     final many = longMessages();
     await pumpView(
@@ -486,6 +584,40 @@ void main() {
     final composerSurface = find.byKey(const Key('composer_surface'));
     expect(composerSurface, findsOneWidget);
     expect(surfaceDecoration(tester, composerSurface).color, cardFill);
+  });
+
+  testWidgets('with the composer blur off the waiting card surface stays solid too', (
+    tester,
+  ) async {
+    final reveal = PendingCardRevealController();
+    addTearDown(reveal.dispose);
+    await pumpView(
+      tester,
+      initialMessages: sampleMessages,
+      pending: [permissionRequest(id: 'perm-solid')],
+      pendingCardReveal: reveal,
+      showComposerBlur: false,
+    );
+    await tester.pump();
+
+    final card = find.byKey(const ValueKey('pending_card:perm-solid'));
+    final composerSurface = find.byKey(const Key('composer_surface'));
+    final scheme = Theme.of(tester.element(card)).colorScheme;
+    expect(surfaceDecoration(tester, composerSurface).color, scheme.surface);
+    expect(surfaceDecoration(tester, card).color, scheme.surface);
+    expect(surfaceDecoration(tester, card).color!.a, 1.0);
+
+    // A revealed card keeps its highlight and stays solid with the composer.
+    reveal.reveal('session-1', 'perm-solid');
+    await tester.pumpAndSettle();
+    final highlighted = surfaceDecoration(tester, card);
+    final composited = Color.alphaBlend(
+      scheme.primary.withValues(alpha: ComposerSurface.highlightAlpha),
+      scheme.surface,
+    );
+    expect(highlighted.color, composited);
+    expect(highlighted.color!.a, 1.0);
+    expect((highlighted.border! as Border).top.color, scheme.primary);
   });
 
   testWidgets('a reveal requested while the tail is unmounted reaches exactly its card', (tester) async {

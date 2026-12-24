@@ -204,16 +204,19 @@ without a follow-up snapshot.
 
 The Background tasks tab rows of a waiting task lead back to that card: the
 row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
-session and request id of the card, the conversation scrolls to the tail when
-the lazy tail is unmounted, and the mounted tail highlights that card once per
-reveal request and reveals it through `StreamRevealTimelineController` using
-viewport reveal offsets (valid even for offstage keep-alive cards) so a card
-that fits shows completely above the composer and a card taller than the visible
-band aligns to its top; on the phone sheet the tab dismisses the sheet
-first. The intent stays in the controller until a destination mounts and
-consumes it, so a request made while the tail is offscreen is not lost, and a
-stale intent never fires in another conversation. A row whose card the Client
-does not hold still expands its details instead. When an explicit
+session and request id of the card, the conversation retries jumping to the
+lazy tail across bounded frames until the tail mounts, and the mounted tail
+highlights that card once per reveal request and reveals it through
+`StreamRevealTimelineController` from its laid-out position and the timeline's
+known composer inset, so a card that fits shows completely above the composer
+and a card taller than the visible band aligns to its top; bounded post-frame
+recomputation keeps that target correct while a jump lays out the lazy tail or
+a kept-alive card, and the reveal ends tail follow and queued frames like a
+user scroll away. On the phone sheet the tab dismisses the sheet first. The
+intent stays in the controller until a destination mounts and consumes it, so a
+request made while the tail is offscreen is not lost, and a stale intent never
+fires in another conversation. A row whose card the Client does not hold still
+expands its details instead. When an explicit
 `tool_permission_resolved` ends a waiting card, `PendingCardLifecycle` asks
 `ConversationState.resumeAwaitingBackgroundRow` to move that call's
 `awaiting_user` row back to `running` immediately (mirroring
@@ -235,14 +238,24 @@ awaiting secret or permission row renders its localized waiting line in place
 of the tool body; and a cancelled, timed out or interrupted task renders its
 localized outcome. A parsed answer always wins over the state, so the row shows
 the real answer live and after a reload, and an older row without the block
-keeps the neutral fallback instead of a new guess.
+keeps the neutral fallback instead of a new guess. A moved question's live or
+restored answer may arrive in the paired machine-origin `background_result`
+entry stamped with the same task id: the Client pairs the two entries by that
+task id, shows the paired entry's `Output:` section in the question row once,
+and hides the duplicate result row for a moved question while keeping other
+background result rows (such as `shell_execute`) visible. Structured output on
+that entry remains a future Agent field; until then the Client reads the
+pinned `Output:` section.
 
 The pending cards share the composer's material through `ComposerSurface`,
 which owns the fill opacity, outline alpha, radius and blur radius once. Cards
 inside the scrolling timeline take the same translucent fill without the
 backdrop filter: a filtered layer there captures its backdrop on every frame it
 repaints. A revealed card blends its highlight over that fill and keeps the
-primary outline.
+primary outline. When the composer's blur is off, `BrainActivityView` uses the
+same `showComposerBlur` state for both the composer and the pending tail so both
+surfaces stay solid, and a revealed card blends its highlight over that solid
+fill.
 
 A tool row's x cancels only live work: it renders while the call runs or its
 background task still waits (running or awaiting the user), and never on a

@@ -80,6 +80,10 @@ class EventTile extends StatefulWidget {
   /// timeline follow logic.
   final VoidCallback? onStreamedRevealLayout;
 
+  /// The tool output of the machine-origin second entry paired with a moved
+  /// question, so its row shows the answer once.
+  final String? backgroundResultOutput;
+
   const EventTile({
     super.key,
     required this.event,
@@ -115,6 +119,7 @@ class EventTile extends StatefulWidget {
     this.onDismissEditAttachmentError,
     this.streamRevealBypassed = true,
     this.onStreamedRevealLayout,
+    this.backgroundResultOutput,
   });
 
   @override
@@ -908,7 +913,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       case 'Fetch':
         return WebToolTile(event: widget.event);
       case 'Ask':
-        return AskUserToolTile(event: widget.event);
+        return AskUserToolTile(
+          event: widget.event,
+          backgroundResultOutput: widget.backgroundResultOutput,
+        );
       case 'Skill Load':
         return SkillLoadToolTile(event: widget.event);
       // todo : Memory presentation remains suspended until its UI is fixed.
