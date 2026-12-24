@@ -42,10 +42,14 @@ class PlatformRuntimeBridge {
   PlatformRuntimeBridge({
     SecretAcquisition? secretAcquisition,
     NotificationDispatcher? notifications,
+    SuspendedCheckpointStore? checkpointStore,
     ToolBackgroundRegistry? backgroundTasks,
     BackgroundCardAnswerCoordinator? backgroundCardAnswers,
   }) : _secretAcquisitionProvided = secretAcquisition,
-       _notifications = PermissionNotificationBridge(notifications),
+       _notifications = PermissionNotificationBridge(
+         notifications,
+         checkpointStore: checkpointStore,
+       ),
        _backgroundDispatcher = ToolBackgroundCommandDispatcher(backgroundTasks),
        _backgroundCardAnswers =
            backgroundCardAnswers ?? BackgroundCardAnswerCoordinator();
@@ -388,13 +392,15 @@ class PlatformRuntimeBridge {
       origin: origin,
       eventId: eventId,
     );
-    _notifications.askCreated(
-      pending: pending,
-      eventId: eventId,
-      origin: origin,
-    );
-
     try {
+      // The identity is durable before the ask is announced, so a shown
+      // notification can always be withdrawn after a restart; a failed store
+      // keeps the ask usable but announces nothing.
+      await _notifications.askCreated(
+        pending: pending,
+        eventId: eventId,
+        origin: origin,
+      );
       final future = completer.future;
       final remaining = timeout == null ? null : timeout - clock.elapsed;
       final decision = enforceTimeout && remaining != null
@@ -437,6 +443,7 @@ class PlatformRuntimeBridge {
       rethrow;
     } finally {
       _pendingPermissionRequests.remove(requestId);
+      await _notifications.askEnded(pending);
     }
   }
 
