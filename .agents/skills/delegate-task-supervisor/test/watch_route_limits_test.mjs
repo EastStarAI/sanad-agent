@@ -44,6 +44,14 @@ if (args[0] === 'providers' && args[1] === 'usage') {
   record();
   const mode = fs.readFileSync(path.join(dir, 'usage-mode'), 'utf8').trim();
   if (mode === 'hang') { setTimeout(() => {}, 30000); return; }
+  if (mode === 'stubborn') {
+    process.on('SIGTERM', () => {});
+    require('child_process').spawn(process.execPath, [
+      '-e', 'process.on("SIGTERM", () => {}); setTimeout(() => {}, 15000);',
+    ], { stdio: 'inherit' });
+    setTimeout(() => {}, 15000);
+    return;
+  }
   if (mode === 'notice') {
     process.stderr.write('notice: account limits follow\\n');
     process.stdout.write('notice: usage' + String.fromCharCode(10));
@@ -348,6 +356,46 @@ test('an agy task prints its model and limits unknown without any call', () => {
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /  ROUTE  gemini-3-pro on agy  limits unknown/);
     assert.deepEqual(fx.calls(), [], 'no command was called for an agy task');
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('a usage command that ignores SIGTERM and leaves a descendant on its pipes cannot keep watch --once alive', async () => {
+  const fx = createFixture('delegate-watch-route-stubborn-');
+  try {
+    fx.setUsageMode('stubborn');
+    fx.setProviders({ providers: [] });
+    const runDir = writeRun(fx.root, {
+      tasks: { 'task-a': { status: 'completed' } },
+      events: [transition(fx.root, 1, 'task-a', 'running', 'completed')],
+      specTasks: [specTask(fx, join(fx.root, 'run'), 'task-a', {
+        provider: MISSING_PROVIDER_ID,
+        model: 'deepseek-v4.1-flash',
+      })],
+    });
+    const startedAt = Date.now();
+    const child = spawn(process.execPath, [
+      SUPERVISOR, 'watch', '--run', runDir, '--cursor', join(fx.root, 'cursor.json'), '--once',
+    ], { env: fx.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    let deadlineHandle = null;
+    const exit = await Promise.race([
+      new Promise((resolvePromise) => child.once('close', (status) => resolvePromise(status))),
+      new Promise((resolvePromise) => {
+        deadlineHandle = setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch {}
+          resolvePromise('timeout');
+        }, 12_000);
+      }),
+    ]);
+    clearTimeout(deadlineHandle);
+    const totalMs = Date.now() - startedAt;
+    assert.equal(exit, 0, `watch --once exited with ${exit} after ${totalMs}ms: ${stdout}`);
+    assert.ok(totalMs < 9_000, `watch --once must end at the 5 s bound, took ${totalMs}ms`);
+    assert.match(stdout, /  ROUTE  deepseek-v4\.1-flash on abcdef12  limits unknown/, stdout);
   } finally {
     fx.cleanup();
   }

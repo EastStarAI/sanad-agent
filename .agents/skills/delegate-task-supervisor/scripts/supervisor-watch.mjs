@@ -455,10 +455,14 @@ function runBoundedRead(invocation, specTask) {
       resolvePromise({ stdout, stderr });
     };
     const timer = setTimeout(() => {
-      try { child.kill('SIGTERM'); } catch {}
+      // A wrapper like fvm can leave the real process alive on these pipes, so
+      // kill hard and release them: a late read must never keep watch alive.
+      try { child.kill('SIGKILL'); } catch {}
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       finish();
     }, LIMITS_TIMEOUT_MS);
-    if (typeof timer.unref === 'function') timer.unref();
+    timer.unref();
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (chunk) => { stdout += chunk; });
