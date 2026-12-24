@@ -15,7 +15,7 @@ Load every skill your brief lists. For the external skills (`ponytail`, the `gra
 2. Inspect the complete diff against the target branch, including renamed and generated files. Confirm the branch has a common ancestor with `main`.
 3. Read the nearest `AGENTS.md` for every changed area and verify that owning `docs/` pages changed when behavior or design changed.
 4. Review correctness, regressions, error handling, security/privacy, secret exposure, cross-platform behavior, agent/client protocol parity, dependencies, release impact, and rollback; flag a new competing path (asking the user, notifications, storage, and similar) that lacks the task file's written reason.
-5. Verify focused tests and analyzers, then inspect the stable `All required checks pass` result. A skipped affected lane, fork secret access, or hidden failure is blocking. Use the bounded `pr-checks` monitor (`scripts/workflow_guards`) instead of fragile shell parsing for long check waits.
+5. Verify focused tests and analyzers, then inspect the stable `All required checks pass` result. A skipped affected lane, fork secret access, or hidden failure is blocking. A native iOS, macOS or Android change (Swift, Objective-C, Kotlin, Java, Gradle, plist, Podfile, CMake, or C++ under `client/<platform>/` or a `client/third_party/*` plugin) is not approved without the writer's compile evidence for that platform, or the reviewer builds it; Windows and Linux native files are not covered yet. Use the bounded `pr-checks` monitor (`scripts/workflow_guards`) instead of fragile shell parsing for long check waits.
 6. Map paths to protected labels:
    - `.github/`, governance, and the label manifest: `maintainer-reviewed`;
    - authentication, credentials, or security boundaries: `security-reviewed`;
@@ -24,6 +24,10 @@ Load every skill your brief lists. For the external skills (`ponytail`, the `gra
 8. Confirm the pull request also carries its mandatory non-protected labels: exactly one `type/*` and at least one `comp/*`, plus `platform/*` only when the change is platform-specific and a `size/*` entry when the size is material. Apply or request the missing labels, and report an unlabeled or misclassified pull request as a finding instead of reviewing around it. A green `All required checks pass` never proves these labels exist, because the protected-label job checks protected labels only.
 9. Review dependency and lockfile diffs explicitly.
 10. Treat the task file's size estimate as a signal: report a large deviation and review over-building, never fail a change on size alone, and never conflate the estimate with the `size/*` label.
+
+## Database Upgrade Rehearsal
+
+A diff that touches database schema or a migration under `agent/lib/evolution/db` is not approved until `cd agent && fvm dart run tool/database_upgrade_rehearsal.dart <old-database-path>` ran on a real old database, or its report says the rehearsal is still owed.
 
 ## Changed Tests Axis
 

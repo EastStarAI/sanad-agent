@@ -9,6 +9,10 @@ This contract applies to `agent/lib/evolution/db/`.
 - `schema/schema_migration_support.dart` is the one owner of `safeAddColumn`, `tableExists`, `columnExists`, `isBusyOrLocked`, and `runTableRebuild`. A schema module must not grow its own column-existence probe or foreign-key-off rebuild transaction, and lock contention must never be swallowed as an already-applied migration.
 - No module introduces `PRAGMA user_version`, reorders the migration sequence, or rebuilds a table outside its owning migration (decision A3).
 
+## Upgrade Rehearsal
+- Before any change to schema DDL or an in-place migration, rehearse the upgrade on a copy of a real old `state.db`: from `agent/`, run `fvm dart run tool/database_upgrade_rehearsal.dart <old-database-path>` (full contract in `docs/technical/agent_database_schema.md` §11). It copies with `VACUUM INTO` from a read-only connection, opens the copy twice through `AgentStateDatabase.externalFile`, and prints opened/refused with both durations plus every table's before/after row counts with differences marked.
+- A schema or migration change is not approved until that rehearsal ran on a real old database or the report says it is still owed. The source is never written, an existing target is refused, the private copy folder is mode `0700` under `TMPDIR` and is deleted unless `--keep`, and no row content may ever be printed or pasted into a report.
+
 ## Connection Ownership
 - Use one shared `AgentStateDatabase` connection for sessions, provider metadata, runtime work, notices, pending input, route transitions, and maintenance timestamps.
 - Repositories receive the shared connection; they must not open independent handles to the same state database.
