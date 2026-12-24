@@ -34,6 +34,7 @@ import '../support/isolated_sanad_test_home.dart';
 class RecordingRuntimeContextBuilder extends RuntimeContextBuilder {
   String? lastWorkspacePath;
   String? lastWorkspaceName;
+  int buildWithoutWorkspaceCalls = 0;
 
   RecordingRuntimeContextBuilder();
 
@@ -50,6 +51,7 @@ class RecordingRuntimeContextBuilder extends RuntimeContextBuilder {
 
   @override
   String buildWithoutWorkspace() {
+    buildWithoutWorkspaceCalls++;
     return 'No workspace context';
   }
 }
@@ -671,6 +673,7 @@ void main() {
             contextBuilder.lastWorkspaceName,
             equals(p.basename(executionRootDir.path)),
           );
+          expect(contextBuilder.buildWithoutWorkspaceCalls, equals(0));
 
           // Verify that tools registered on the agent runner targeted the execution_root
           final shellTools = mockAgentRunner.registry.allTools

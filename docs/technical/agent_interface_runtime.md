@@ -48,7 +48,12 @@ title), and that title runs concurrently with the turn and is never awaited by
 it. The refresher shares the in-flight guard and attempt budget with
 `TitleService.recoverPendingTitles`, which skips only live-owned `running` or
 `resuming` work. `SessionRecoveryRestorer` reconstructs queued,
-waiting, blocked, and interrupted work after daemon startup. Shared request and
+waiting, blocked, and interrupted work after daemon startup. A reconstructed
+turn request restores the stored `payload.session_metadata` flattened into its
+metadata exactly as live ingress does, so the resumed system prompt, project
+instructions, root skills, and tools keep the same execution root and workspace
+as the live request; an explicit execution root is never replaced by the
+no-workspace context. Shared request and
 route helpers remain stateless so collaborators do not depend back on the
 orchestrator.
 

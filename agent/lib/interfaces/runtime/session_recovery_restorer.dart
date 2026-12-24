@@ -818,10 +818,20 @@ class SessionRecoveryRestorer {
         (commandPayload is Map
             ? commandPayload[CommandAuthority.payloadKey]
             : null);
-    final restoredMetadata = Map<String, dynamic>.from(eventMetadata)
-      // The promoted-batch marker is daemon-owned: stored metadata alone
-      // never arms a runner.
-      ..remove(compactionCancelPromotedKey);
+    // Live ingress flattens `payload.session_metadata` into turn metadata;
+    // restore the same shape so the resumed root and workspace survive.
+    final sessionMetadata = commandPayload is Map
+        ? commandPayload['session_metadata']
+        : null;
+    final restoredMetadata = Map<String, dynamic>.from(eventMetadata);
+    if (sessionMetadata is Map) {
+      restoredMetadata.addAll(
+        sessionMetadata.map((key, value) => MapEntry(key.toString(), value)),
+      );
+    }
+    // The promoted-batch marker is daemon-owned: stored metadata alone
+    // never arms a runner.
+    restoredMetadata.remove(compactionCancelPromotedKey);
     if (promotedContinuation) {
       restoredMetadata[compactionCancelPromotedKey] = true;
     }
