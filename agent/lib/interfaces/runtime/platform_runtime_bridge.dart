@@ -12,7 +12,6 @@ import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
-import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_session_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/runtime_event_channel.dart';
@@ -21,6 +20,7 @@ import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
 import 'background_card_answer_coordinator.dart';
 import 'live_permission_admission.dart';
+import 'permission_notification_bridge.dart';
 import 'pending_permission_entry.dart';
 import 'permission_decision_validation.dart';
 import 'resolved_permission_store.dart';
@@ -45,7 +45,7 @@ class PlatformRuntimeBridge {
     ToolBackgroundRegistry? backgroundTasks,
     BackgroundCardAnswerCoordinator? backgroundCardAnswers,
   }) : _secretAcquisitionProvided = secretAcquisition,
-       _notifications = notifications,
+       _notifications = PermissionNotificationBridge(notifications),
        _backgroundDispatcher = ToolBackgroundCommandDispatcher(backgroundTasks),
        _backgroundCardAnswers =
            backgroundCardAnswers ?? BackgroundCardAnswerCoordinator();
@@ -62,12 +62,13 @@ class PlatformRuntimeBridge {
   /// Owns the answer of a preserved card whose call moved to the background.
   final BackgroundCardAnswerCoordinator _backgroundCardAnswers;
 
-  /// The Agent's notification owner.
+  /// Connects this bridge to the Agent's notification dispatcher.
   ///
-  /// Optional so a host that runs the bridge without notifications (unit
-  /// tests, an embedded runtime) keeps working: an absent dispatcher means the
-  /// bridge decides nothing about notifying, exactly as before plan 174.
-  final NotificationDispatcher? _notifications;
+  /// Optional at construction so a host that runs the bridge without
+  /// notifications (unit tests, an embedded runtime) keeps working: an absent
+  /// dispatcher means this bridge decides nothing about notifying, exactly as
+  /// before plan 174.
+  final PermissionNotificationBridge _notifications;
   late final SecretAcquisition _secretAcquisition =
       _secretAcquisitionProvided ?? SecretAcquisition();
 
@@ -387,7 +388,11 @@ class PlatformRuntimeBridge {
       origin: origin,
       eventId: eventId,
     );
-    _notifyAskCreated(pending: pending, eventId: eventId, origin: origin);
+    _notifications.askCreated(
+      pending: pending,
+      eventId: eventId,
+      origin: origin,
+    );
 
     try {
       final future = completer.future;
@@ -406,6 +411,7 @@ class PlatformRuntimeBridge {
           outcome: 'cancelled',
           delivery: delivery,
           origin: origin,
+          toolName: pending.toolName,
         );
       } else if (decision['cancelled'] != true) {
         await _emitPermissionResolution(
@@ -414,6 +420,7 @@ class PlatformRuntimeBridge {
           outcome: 'resolved',
           delivery: delivery,
           origin: origin,
+          toolName: pending.toolName,
         );
       }
       return decision;
@@ -425,6 +432,7 @@ class PlatformRuntimeBridge {
         outcome: 'timed_out',
         delivery: delivery,
         origin: origin,
+        toolName: pending.toolName,
       );
       rethrow;
     } finally {
@@ -465,6 +473,7 @@ class PlatformRuntimeBridge {
         outcome: outcome,
         delivery: _deliveryForOrigin(origin, requestId: requestId),
         origin: origin,
+        toolName: pending.toolName,
       ),
     );
     pending.completer.complete({
@@ -804,6 +813,9 @@ class PlatformRuntimeBridge {
           emitter: emitter,
           sessionId: sessionId,
           requestId: requestId,
+          // A restored request keeps only its checkpoint's tool name, so the
+          // withdrawal names the kind that request notified as.
+          toolName: suspendedCheckpoint?.toolName,
           decision: prepared?.decision ?? event.payload,
           // A card whose call moved is authorized by its durable background
           // record; every other card keeps the work-item route.
@@ -853,6 +865,7 @@ class PlatformRuntimeBridge {
     required SessionResponseEmitter emitter,
     required String sessionId,
     required String requestId,
+    required String? toolName,
     required Map<String, dynamic> decision,
     required BackgroundToolTaskRecord? backgroundRecord,
     Future<void> Function()? beforeClaimAnnounced,
@@ -884,6 +897,7 @@ class PlatformRuntimeBridge {
             outcome: 'resolved',
             delivery: delivery,
             origin: origin,
+            toolName: toolName,
           );
         },
       );
@@ -902,6 +916,7 @@ class PlatformRuntimeBridge {
           outcome: 'already_resolved',
           delivery: delivery,
           origin: origin,
+          toolName: toolName,
         );
         return;
       }
@@ -937,6 +952,7 @@ class PlatformRuntimeBridge {
     required String outcome,
     required DeliveryPolicy delivery,
     required OriginContext? origin,
+    String? toolName,
   }) async {
     try {
       await _events.emit(
@@ -957,40 +973,13 @@ class PlatformRuntimeBridge {
       // retired the ask, so it withdraws nothing twice. Withdrawal must not
       // depend on the resolution event reaching its transport: a failed emit
       // must never leave the escalation timer armed after an answer.
-      _notifications?.onAskResolved(
+      _notifications.askResolved(
         sessionId: sessionId,
         requestId: requestId,
-        reason: outcome == 'already_resolved'
-            ? NotificationWithdrawReason.alreadyResolved
-            : NotificationWithdrawReason.resolved,
+        outcome: outcome,
+        toolName: toolName,
       );
     }
-  }
-
-  /// Hands one live suspension to the notification owner.
-  ///
-  /// The ask is reduced to the excerpt a notification may carry; the full
-  /// suspension payload never leaves this method.
-  void _notifyAskCreated({
-    required PendingPermissionEntry pending,
-    required String eventId,
-    required OriginContext? origin,
-  }) {
-    final notifications = _notifications;
-    if (notifications == null) return;
-    final isUserInput = pending.isUserQuestion || pending.isSecretRequest;
-    notifications.onAskCreated(
-      ask: NotificationAsk.fromSuspension(
-        sessionId: pending.sessionId,
-        requestId: pending.requestId,
-        eventId: eventId,
-        kind: isUserInput
-            ? NotificationKind.userQuestion
-            : NotificationKind.permissionRequest,
-        payload: pending.payload,
-      ),
-      origin: origin,
-    );
   }
 
   String _nextRequestId(String prefix) {

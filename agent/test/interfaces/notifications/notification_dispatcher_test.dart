@@ -1,4 +1,5 @@
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
@@ -389,6 +390,41 @@ void main() {
         );
         expect(harness.timers.started[0].cancelled, isTrue);
         expect(harness.dispatcher.pendingCount, 1);
+      },
+    );
+
+    test(
+      'a failing open-request lookup keeps the ask instead of breaking the listener',
+      () {
+        final records = <LogRecord>[];
+        final root = Logger.root;
+        final previousLevel = root.level;
+        root.level = Level.WARNING;
+        final subscription = root.onRecord.listen(records.add);
+        addTearDown(() {
+          subscription.cancel();
+          root.level = previousLevel;
+        });
+        final harness = _Harness(
+          isRequestOpen: (_, _) => throw StateError('database closed'),
+        );
+        harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+
+        harness.dispatcher.onSessionTerminal('session-1');
+
+        expect(harness.withdrawals, isEmpty);
+        expect(harness.dispatcher.pendingCount, 1);
+        expect(harness.timers.started.single.cancelled, isFalse);
+        expect(
+          records
+              .where(
+                (record) =>
+                    record.loggerName == 'NotificationDispatcher' &&
+                    record.level >= Level.WARNING,
+              )
+              .toList(),
+          hasLength(1),
+        );
       },
     );
 
