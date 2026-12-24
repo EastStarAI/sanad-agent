@@ -4,8 +4,11 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_readiness_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_repository.dart';
+
+import 'home_route_selection.dart';
 
 /// Resolved provider and model identities ready for gateway transmission.
 class ResolvedModelProvider {
@@ -125,6 +128,7 @@ class ModelProviderResolver {
 
       // 1. Resolve Target Provider
       ProviderInstance? targetProvider;
+      String? homeSelectedModel;
       if (requestedProvider != null && requestedProvider.trim().isNotEmpty) {
         final query = requestedProvider.trim().toLowerCase();
         for (final inst in instances) {
@@ -157,7 +161,7 @@ class ModelProviderResolver {
           );
         }
       } else {
-        // Fallback to active session provider or system default
+        // Fallback to active session provider or the Home's selected route.
         if (activeSessionProviderId != null) {
           for (final inst in instances) {
             if (inst.id == activeSessionProviderId) {
@@ -166,27 +170,65 @@ class ModelProviderResolver {
             }
           }
         }
-        targetProvider ??= instances.firstWhere(
-          (i) => i.isDefault,
-          orElse: () => instances.first,
-        );
+        if (targetProvider == null) {
+          final home = HomeRouteSelection.resolve(repository: repo);
+          if (home.isResolved) {
+            targetProvider = home.provider!;
+            homeSelectedModel = home.model;
+          } else if (allowFallback) {
+            return ModelProviderResolutionResult.success(
+              ResolvedModelProvider(
+                providerId: activeSessionProviderId?.trim().isNotEmpty == true
+                    ? activeSessionProviderId!.trim()
+                    : 'default',
+                providerName: activeSessionProviderId?.trim().isNotEmpty == true
+                    ? activeSessionProviderId!.trim()
+                    : 'default',
+                modelName: activeSessionModel?.trim().isNotEmpty == true
+                    ? activeSessionModel!.trim()
+                    : 'default',
+              ),
+            );
+          } else {
+            return ModelProviderResolutionResult.failure(
+              errorMessage: home.error,
+              hintMessage:
+                  'Select a provider and model in Sanad, run "sanad setup", '
+                  'or pass --provider/--model.',
+            );
+          }
+        }
       }
 
       // 2. Resolve Target Model
       final trimmedModel = requestedModel?.trim();
       if (trimmedModel == null || trimmedModel.isEmpty) {
+        final sessionModel = activeSessionModel?.trim();
         final effectiveModel =
-            (activeSessionModel != null &&
-                activeSessionModel.trim().isNotEmpty &&
-                _isModelAvailable(
-                  targetProvider,
-                  activeSessionModel.trim(),
-                  repo,
-                ))
-            ? activeSessionModel.trim()
-            : (targetProvider.defaultModel ??
-                  _getFirstAvailableModel(targetProvider, repo) ??
-                  'default');
+            (sessionModel != null &&
+                sessionModel.isNotEmpty &&
+                _isModelAvailable(targetProvider, sessionModel, repo))
+            ? sessionModel
+            : (homeSelectedModel ??
+                  ProviderReadinessService.selectedModelOf(targetProvider));
+
+        if (effectiveModel == null) {
+          if (!allowFallback) {
+            return ModelProviderResolutionResult.failure(
+              errorMessage:
+                  'No model is selected for provider "${targetProvider.displayName}".',
+              hintMessage:
+                  'Select a model in Sanad, run "sanad setup", or pass --model.',
+            );
+          }
+          return ModelProviderResolutionResult.success(
+            ResolvedModelProvider(
+              providerId: targetProvider.id,
+              providerName: targetProvider.displayName,
+              modelName: 'default',
+            ),
+          );
+        }
 
         return ModelProviderResolutionResult.success(
           ResolvedModelProvider(
@@ -370,31 +412,5 @@ class ModelProviderResolver {
     }
 
     return false;
-  }
-
-  String? _getFirstAvailableModel(
-    ProviderInstance instance,
-    ProviderInstanceRepository repo,
-  ) {
-    if (instance.defaultModel != null && instance.defaultModel!.isNotEmpty) {
-      return instance.defaultModel;
-    }
-
-    final cache =
-        repo.readModelCache(instance.id, 'models') ??
-        repo.readModelCache(instance.id, 'all') ??
-        repo.readModelCache(instance.id, 'default');
-
-    if (cache != null && cache['models'] is List) {
-      final list = cache['models'] as List;
-      if (list.isNotEmpty) {
-        final first = list.first;
-        if (first is Map) {
-          return (first['value'] ?? first['id'] ?? first['name'])?.toString();
-        }
-        return first.toString();
-      }
-    }
-    return null;
   }
 }

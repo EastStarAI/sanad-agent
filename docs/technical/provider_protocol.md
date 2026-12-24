@@ -487,6 +487,15 @@ default is set — the runtime throws a clear error instead. A missing or delete
 default never silently routes a request through an unrelated account (Plan 29
 §3.10, criterion 13/24).
 
+The CLI's implicit route (`sanad run`/REPL without `--provider`/`--model`) reads
+that same authority through `HomeRouteSelection`: the Home's saved selection
+(`ACTIVE_PROVIDER` plus the provider's model key or `LLM_MODEL`) when it names
+exactly one configured instance, otherwise the default instance's selected model
+(`ProviderReadinessService.selectedModelOf`). A missing selection or model is a
+plain error naming it, never the first provider row or the first cached model;
+`--provider`/`--model` still win per dimension, and an absent `--thinking-mode`
+keeps the route's own default descriptor.
+
 ### Route image capability evidence
 
 `RouteCapabilityResolver` resolves one model route's image-input capability in

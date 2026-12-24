@@ -67,6 +67,16 @@ class ProviderReadinessService {
     return _repo.findDefault();
   }
 
+  /// The model selected for [instance] in this Home: its stored default model,
+  /// never the first entry of a cached model list.
+  ///
+  /// This is the one source a new conversation's model comes from; the CLI's
+  /// implicit route reads it through the same owner instead of guessing.
+  static String? selectedModelOf(ProviderInstance instance) {
+    final model = instance.defaultModel?.trim();
+    return (model == null || model.isEmpty) ? null : model;
+  }
+
   /// Storage-only readiness: checks for a default or any instance with
   /// a resolved model and basic credential check.
   ProviderReadiness setupStatus() {
@@ -78,8 +88,8 @@ class ProviderReadinessService {
         reason: 'No provider instance is configured.',
       );
     }
-    final model = defaultInst.defaultModel;
-    if (model == null || model.trim().isEmpty) {
+    final model = selectedModelOf(defaultInst);
+    if (model == null) {
       return ProviderReadiness(
         hasProvider: true,
         runtimeReady: false,

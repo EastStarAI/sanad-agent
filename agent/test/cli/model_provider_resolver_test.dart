@@ -1,5 +1,6 @@
 import 'package:sanad_agent/cli/models/model_provider_resolver.dart';
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/provider_runtime/env_file_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -93,6 +94,158 @@ void main() {
         expect(res.resolved!.modelName, equals('deepseek-v4-flash'));
       },
     );
+
+    ProviderInstance instance({
+      required String id,
+      required String templateId,
+      required String displayName,
+      String? defaultModel,
+      bool isDefault = false,
+    }) => ProviderInstance(
+      id: id,
+      templateId: templateId,
+      displayName: displayName,
+      protocol: 'openai',
+      authMethod: 'api_key',
+      defaultModel: defaultModel,
+      status: 'active',
+      isDefault: isDefault,
+      configRevision: 1,
+      credentialRevision: 1,
+      requestsPerMinute: 60,
+      allowAutoFailover: false,
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+
+    ProviderInstanceRepository repoWith({
+      required ProviderInstance provider,
+      List<String> cachedModels = const [],
+    }) {
+      final local = ProviderInstanceRepository.inMemory();
+      local.createInstance(provider);
+      if (cachedModels.isNotEmpty) {
+        local.upsertModelCache(
+          instanceId: provider.id,
+          cacheKey: 'models',
+          models: [
+            for (final value in cachedModels) {'value': value, 'label': value},
+          ],
+          fetchedAt: DateTime.now(),
+          source: 'test',
+          configRevision: 1,
+          credentialRevision: 1,
+        );
+      }
+      return local;
+    }
+
+    test('uses the Home selection, not the first cached model', () async {
+      // The reported incident: the Home selected deepseek-v4.1-flash, the
+      // instance stored no default model, and the CLI dispatched the first
+      // cached entry instead (deepseek-v4-flash-vision-exp -> HTTP 400).
+      await EnvFileService().upsert({
+        'ACTIVE_PROVIDER': 'opencode-go',
+        'LLM_MODEL': 'deepseek-v4.1-flash',
+      });
+      final local = repoWith(
+        provider: instance(
+          id: 'prov-opencode-1',
+          templateId: 'opencode-go',
+          displayName: 'OpenCode Go',
+          isDefault: true,
+        ),
+        cachedModels: ['deepseek-v4-flash-vision-exp', 'deepseek-v4.1-flash'],
+      );
+
+      final res = ModelProviderResolver(repositoryOverride: local).resolve();
+
+      expect(res.isSuccess, isTrue);
+      expect(res.resolved!.providerId, equals('prov-opencode-1'));
+      expect(res.resolved!.modelName, equals('deepseek-v4.1-flash'));
+    });
+
+    test('fails plainly when no selection and no default model exist', () {
+      final local = repoWith(
+        provider: instance(
+          id: 'prov-opencode-1',
+          templateId: 'opencode-go',
+          displayName: 'OpenCode Go',
+          isDefault: true,
+        ),
+        cachedModels: ['deepseek-v4-flash-vision-exp'],
+      );
+
+      final res = ModelProviderResolver(repositoryOverride: local).resolve();
+
+      expect(res.isSuccess, isFalse);
+      expect(res.errorMessage, contains('No model'));
+    });
+
+    test('fails plainly instead of using the first instance', () {
+      final local = repoWith(
+        provider: instance(
+          id: 'prov-chatgpt-1',
+          templateId: 'openai-codex',
+          displayName: 'ChatGPT',
+          defaultModel: 'gpt-5.6-sol',
+        ),
+        cachedModels: ['gpt-5.6-sol'],
+      );
+
+      final res = ModelProviderResolver(repositoryOverride: local).resolve();
+
+      expect(res.isSuccess, isFalse);
+      expect(res.errorMessage, contains('No default provider instance'));
+    });
+
+    test('fails naming a Home selection whose provider is gone', () async {
+      await EnvFileService().upsert({
+        'ACTIVE_PROVIDER': 'removed-provider',
+        'LLM_MODEL': 'gone-model',
+      });
+      final local = repoWith(
+        provider: instance(
+          id: 'prov-opencode-1',
+          templateId: 'opencode-go',
+          displayName: 'OpenCode Go',
+          defaultModel: 'deepseek-v4.1-flash',
+          isDefault: true,
+        ),
+        cachedModels: ['deepseek-v4.1-flash'],
+      );
+
+      final res = ModelProviderResolver(repositoryOverride: local).resolve();
+
+      expect(res.isSuccess, isFalse);
+      expect(res.errorMessage, contains('removed-provider'));
+    });
+
+    test('explicit flags win over the Home selection', () async {
+      await EnvFileService().upsert({
+        'ACTIVE_PROVIDER': 'opencode-go',
+        'LLM_MODEL': 'deepseek-v4.1-flash',
+      });
+      final local = repoWith(
+        provider: instance(
+          id: 'prov-opencode-1',
+          templateId: 'opencode-go',
+          displayName: 'OpenCode Go',
+          defaultModel: 'deepseek-v4.1-flash',
+          isDefault: true,
+        ),
+        cachedModels: ['deepseek-v4.1-flash', 'deepseek-v4-flash'],
+      );
+
+      final res = ModelProviderResolver(repositoryOverride: local).resolve(
+        requestedProvider: 'OpenCode Go',
+        requestedModel: 'deepseek-v4-flash',
+      );
+
+      expect(res.isSuccess, isTrue);
+      expect(res.resolved!.providerId, equals('prov-opencode-1'));
+      expect(res.resolved!.modelName, equals('deepseek-v4-flash'));
+    });
 
     test('resolves provider by human-friendly name (case-insensitive)', () {
       final resolver = ModelProviderResolver(repositoryOverride: repo);
