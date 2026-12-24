@@ -562,7 +562,7 @@ void main() {
     };
 
     final repository = ConversationCacheRepository(cache: ConversationCacheStore(), transport: transport);
-    final fileSource = RepositoryWorkspaceFileSource(repository);
+    final fileSource = WorkspaceFileContentSource(repository);
     final filesController = FilesTreeController(source: fileSource);
     final fileStore = FileViewerStore(source: fileSource);
     final panel = RightPanelController();

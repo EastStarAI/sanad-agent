@@ -12,6 +12,7 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/execution
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_card_lifecycle.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_suspended_request_registry.dart';
+import 'package:sanad_client/features/conversations/domain/stores/refused_turn_retention.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_steer_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
@@ -97,13 +98,8 @@ class DeviceConversationStore {
   final LinkedHashMap<String, _RetainedSessionHistory> _retainedSessionHistories =
       LinkedHashMap<String, _RetainedSessionHistory>();
 
-  /// The latest typed refusal (`final_answer.error_code`) of each session.
-  ///
-  /// A turn refused before it starts persists no durable history, so the
-  /// refusal can only be delivered live. It is retained until the conversation
-  /// moves on with an accepted user message, so an authoritative history swap
-  /// cannot silently drop the user's only record of the send.
-  final Map<String, CanonicalEvent> _refusedTurnsBySession = {};
+  /// The live-only typed refusals each session retains in its timeline.
+  final RefusedTurnRetention _refusedTurns = RefusedTurnRetention();
 
   DeviceConversationStore({
     ThinkingStreamMode thinkingStreamMode = ThinkingStreamMode.auto,
@@ -470,7 +466,7 @@ class DeviceConversationStore {
         _emitQueuedMessages();
       }
       _conversation.apply(event);
-      _trackRefusedTurn(event);
+      _refusedTurns.track(event);
       if (event.isBackgroundResult) _endSettledTaskCards(event);
       if (event.kind == EventKind.userMessage) _pendingSteerProjection.reconcileCurrentPendingSteerProjections();
       _pendingSteerProjection.moveCurrentPendingSteersToTail();
@@ -487,44 +483,6 @@ class DeviceConversationStore {
     if (!_pendingCards.clearSettledTask(sessionId, taskId, _conversation.events)) return;
     _emitPendingSuspended();
     _emitAttention();
-  }
-
-  /// A typed refusal is retained because no durable history will ever carry it:
-  /// the turn was rejected before the root message was persisted. An accepted
-  /// user message supersedes it, because the conversation has moved on.
-  void _trackRefusedTurn(CanonicalEvent event) {
-    final sessionId = event.sessionId;
-    if (sessionId == null || sessionId.isEmpty) return;
-    if (event.kind == EventKind.finalAnswer &&
-        event.metadata?['error_code']?.toString().isNotEmpty == true) {
-      _refusedTurnsBySession[sessionId] = event;
-      return;
-    }
-    if (event.kind == EventKind.userMessage) {
-      _refusedTurnsBySession.remove(sessionId);
-    }
-  }
-
-  /// Re-append the retained refusal of [sessionId] when the hydrated history
-  /// does not already represent the same request.
-  List<CanonicalEvent> _withRetainedRefusal(
-    List<CanonicalEvent> events,
-    String? sessionId,
-  ) {
-    if (sessionId == null) return events;
-    final retained = _refusedTurnsBySession[sessionId];
-    if (retained == null) return events;
-    final requestId = retained.requestId;
-    final represented = events.any(
-      (event) =>
-          event.id == retained.id ||
-          (requestId != null && event.requestId == requestId),
-    );
-    if (represented) {
-      _refusedTurnsBySession.remove(sessionId);
-      return events;
-    }
-    return [...events, retained];
   }
 
   /// Projects a pending-steer lifecycle row into the timeline.
@@ -595,7 +553,7 @@ class DeviceConversationStore {
     int? displayedHistoryGeneration,
   }) {
     _conversation.setHistory(
-      _withRetainedRefusal(events, _currentSessionId),
+      _refusedTurns.withRetainedRefusal(events, _currentSessionId),
     );
     _streamGate.adoptBaseline(sessionId: _currentSessionId, events: events);
     _pendingSteerProjection.reconcileCurrentPendingSteerProjections();

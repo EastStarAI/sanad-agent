@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:test/test.dart';
 
+import '../../tool/configured_route_home.dart';
 import '../../tool/fake_local_gateway.dart';
 
 /// Deadline for one compiled-CLI gateway command. The defect this guards is a
@@ -353,6 +354,8 @@ void main() {
       () async {
         final out = StringBuffer();
         final err = StringBuffer();
+        // The CLI resolves its route from this Home before dispatch.
+        seedConfiguredRoute(stateHome.path);
         final runner = OneshotRunner(
           // The in-process runtime is the only path that opens the vault. A
           // gateway run must never reach it.

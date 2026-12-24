@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/domain/models/message_delive
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
+import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
@@ -27,6 +28,7 @@ import 'package:sanad_client/features/devices/domain/device_preferences_reposito
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:logging/logging.dart';
 
+import 'session_history_paging_coordinator.dart';
 import 'session_intervention_coordinator.dart';
 import 'session_message_submission_coordinator.dart';
 import 'session_messages_state.dart';
@@ -50,6 +52,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   late final SessionRouteContextCoordinator _routeContext;
   late final SessionInterventionCoordinator _interventionCoordinator;
   late final SessionResumeRefreshCoordinator _resumeRefreshCoordinator;
+  late final SessionHistoryPagingCoordinator _historyPaging;
   late final SessionMessageSubmissionCoordinator _submissionCoordinator;
   StreamSubscription? _agentStateSubscription;
   StreamSubscription<DeviceConversationCacheSnapshot>? _cacheSubscription;
@@ -128,6 +131,15 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       getAgent: () => _currentAgent, getState: () => state, emit: emit, getIsClosed: () => isClosed,
       scheduleDelayedLoading: _scheduleDelayedLoading, cancelDelayedLoading: () => _delayedLoadingTimer?.cancel(),
       getNavigationGeneration: () => _requestGeneration);
+    _historyPaging = SessionHistoryPagingCoordinator(
+      conversationRepository: conversationRepository,
+      getAgent: () => _currentAgent,
+      getState: () => state,
+      emit: emit,
+      getIsClosed: () => isClosed,
+      getNavigationGeneration: () => _requestGeneration,
+      logger: _logger,
+    );
     _submissionCoordinator = SessionMessageSubmissionCoordinator(
       conversationRepository: conversationRepository,
       sessionCubit: sessionCubit,
@@ -379,104 +391,9 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     unawaited(_loadHistoryForAtomicSwap(agent, sessionId, generation));
   }
 
-  Future<void> loadOlderHistory() async {
-    final agent = _currentAgent;
-    final sessionId = state.activeSessionId;
-    if (agent == null ||
-        sessionId == null ||
-        state.isOlderHistoryLoading ||
-        !state.hasOlderHistory ||
-        state.requestedSessionId != null ||
-        state.isHistoryLoading) {
-      return;
-    }
-    final generation = _requestGeneration;
-    emit(
-      state.copyWith(
-        isOlderHistoryLoading: true,
-        clearOlderHistoryError: true,
-      ),
-    );
-    try {
-      await conversationRepository.loadOlderSessionHistory(agent, sessionId);
-      if (isClosed || generation != _requestGeneration || state.activeSessionId != sessionId) {
-        return;
-      }
-      emit(
-        state.copyWith(
-          messages: conversationRepository.currentMessages(agent),
-          hasOlderHistory: conversationRepository.historyHasMore(agent),
-          hasNewerHistory: conversationRepository.historyHasNewer(agent),
-          isOlderHistoryLoading: false,
-          clearOlderHistoryError: true,
-          isNewerHistoryLoading: false,
-          clearNewerHistoryError: true,
-        ),
-      );
-    } catch (error, stackTrace) {
-      if (isClosed || generation != _requestGeneration) return;
-      _logger.warning(
-        'Older history load failed device_id=${agent.id} '
-        'session_id=$sessionId error_type=${error.runtimeType}',
-        error,
-        stackTrace,
-      );
-      emit(
-        state.copyWith(
-          isOlderHistoryLoading: false,
-          olderHistoryError: 'Could not load earlier messages.',
-        ),
-      );
-    }
-  }
+  Future<void> loadOlderHistory() => _historyPaging.loadOlderHistory();
 
-  Future<void> loadNewerHistory() async {
-    final agent = _currentAgent;
-    final sessionId = state.activeSessionId;
-    if (agent == null ||
-        sessionId == null ||
-        state.isNewerHistoryLoading ||
-        !state.hasNewerHistory ||
-        state.requestedSessionId != null ||
-        state.isHistoryLoading) {
-      return;
-    }
-    final generation = _requestGeneration;
-    emit(
-      state.copyWith(
-        isNewerHistoryLoading: true,
-        clearNewerHistoryError: true,
-      ),
-    );
-    try {
-      await conversationRepository.loadNewerSessionHistory(agent, sessionId);
-      if (isClosed || generation != _requestGeneration || state.activeSessionId != sessionId) {
-        return;
-      }
-      emit(
-        state.copyWith(
-          messages: conversationRepository.currentMessages(agent),
-          hasNewerHistory: conversationRepository.historyHasNewer(agent),
-          isNewerHistoryLoading: false,
-          clearNewerHistoryError: true,
-        ),
-      );
-    } catch (error, stackTrace) {
-      if (isClosed || generation != _requestGeneration) return;
-      _logger.warning(
-        'Newer history load failed device_id=${agent.id} '
-        'session_id=$sessionId error_type=${error.runtimeType}',
-        error,
-        stackTrace,
-      );
-      emit(
-        state.copyWith(
-          isNewerHistoryLoading: false,
-          newerHistoryError: 'Could not load later messages.',
-        ),
-      );
-    }
-  }
+  Future<void> loadNewerHistory() => _historyPaging.loadNewerHistory();
 
   void requestHistoryAnchor({
     required String deviceId,
@@ -889,6 +806,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     );
   }
 
+  /// Consumes the draft a first send started from for [sessionId], if any.
+  ConversationDestination? takeFirstTurnDraft(String sessionId) => _submissionCoordinator.takeFirstTurnDraft(sessionId);
   /// Sends [text], creating the session first when none is active. Delegates to
   /// the submission coordinator, which owns eager session creation, attachment
   /// admission/dispatch, thinking-mode application, and the acceptance marker.

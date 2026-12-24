@@ -162,6 +162,7 @@ class FilesTab extends StatefulWidget {
     required this.device,
     required this.sessionId,
     required this.workspaceId,
+    this.workspaceRootPath,
     required this.tab,
   });
 
@@ -171,6 +172,9 @@ class FilesTab extends StatefulWidget {
   final DeviceConfig? device;
   final String? sessionId;
   final String? workspaceId;
+
+  /// The Agent-reported workspace root path for the direct disk read.
+  final String? workspaceRootPath;
   final RightPanelTab tab;
 
   @override
@@ -242,6 +246,15 @@ class _FilesTabState extends State<FilesTab> {
     final path = widget.tab.filePath;
     if (path != null) widget.fileStore.refresh(path);
     widget.treeController.refresh();
+  }
+
+  /// The canonical root the Agent's tree reported, or the session's workspace
+  /// path while the tree is still loading.
+  String? _viewerWorkspaceRootPath() {
+    final treeRoot = widget.treeController.snapshotFor('')?.rootPath.trim() ?? '';
+    if (treeRoot.isNotEmpty) return treeRoot;
+    final sessionRoot = widget.workspaceRootPath?.trim() ?? '';
+    return sessionRoot.isEmpty ? null : sessionRoot;
   }
 
   List<_TreeNode> _visibleNodes(String parentKey, int depth) {
@@ -335,6 +348,7 @@ class _FilesTabState extends State<FilesTab> {
                         device: widget.device,
                         sessionId: widget.sessionId,
                         workspaceId: widget.workspaceId,
+                        workspaceRootPath: _viewerWorkspaceRootPath(),
                         path: path,
                       ),
               ),
@@ -389,6 +403,7 @@ class _FilesTabState extends State<FilesTab> {
               device: widget.device,
               sessionId: widget.sessionId,
               workspaceId: widget.workspaceId,
+              workspaceRootPath: _viewerWorkspaceRootPath(),
               path: path,
             ),
           ),
