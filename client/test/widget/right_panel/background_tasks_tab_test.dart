@@ -265,6 +265,77 @@ void main() {
     expect(cancelled, ['call-a']);
   });
 
+  testWidgets('the stop follows the conversation device through its cloud alias', (tester) async {
+    final source = _NoFilesSource();
+    final device = DeviceConfig(
+      id: 'hw-1',
+      hardwareId: 'hw-1',
+      name: 'Mac',
+      metadata: const {'cloud_device_id': 'cloud-1'},
+      isOnline: true,
+    );
+    final deviceCubit = _StubDeviceCubit(device);
+    final sessionCubit = _StubSessionCubit(
+      Session(
+        id: 'session-1',
+        title: 'Session',
+        deviceId: 'cloud-1',
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    final messagesCubit = _StubMessagesCubit([
+      movedCall(taskId: 'task-a', toolCallId: 'call-a'),
+    ]);
+    addTearDown(() async {
+      await deviceCubit.close();
+      await sessionCubit.close();
+      await messagesCubit.close();
+    });
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    final composition = composeRightPanelTabRegistry(
+      controller: controller,
+      filesTreeController: FilesTreeController(source: source),
+      fileViewerStore: FileViewerStore(source: source),
+      onCancelBackgroundTask: cancelled.add,
+      onOpenPendingCard: (_, _) {},
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MultiBlocProvider(
+          providers: [
+            BlocProvider<SessionCubit>.value(value: sessionCubit),
+            BlocProvider<DeviceCubit>.value(value: deviceCubit),
+            BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+          ],
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => composition.build(
+                context,
+                const RightPanelTab.backgroundTasks(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final stop = tester.widget<IconButton>(
+      find.byKey(const Key('background_task_stop_task-a')),
+    );
+    expect(stop.onPressed, isNotNull, reason: 'the merged row represents the cloud id');
+    expect(stop.tooltip, 'Stop this task');
+    await tester.tap(find.byKey(const Key('background_task_stop_task-a')));
+    await tester.pump();
+    expect(cancelled, ['call-a']);
+  });
+
   testWidgets('tapping a task shows its tool, times, status and the result when finished', (tester) async {
     final movedAt = DateTime.utc(2026, 1, 1, 12, 1);
     final finishedAt = DateTime.utc(2026, 1, 1, 12, 5);
