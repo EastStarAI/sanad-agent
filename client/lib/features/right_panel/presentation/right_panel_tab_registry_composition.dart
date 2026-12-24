@@ -56,6 +56,7 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
             device: device,
             sessionId: session?.id,
             workspaceId: session?.groupWorkspaceId,
+            workspaceRootPath: session?.workspacePath,
             tab: tab,
           );
         },

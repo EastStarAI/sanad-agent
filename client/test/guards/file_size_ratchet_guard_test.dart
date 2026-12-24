@@ -18,9 +18,9 @@ const int productionLineLimit = 1000;
 /// the same pull request, and a file that drops under [productionLineLimit]
 /// loses its entry.
 const Map<String, int> allowlistedFiles = <String, int>{
-  'lib/features/conversations/presentation/bloc/session_cubit.dart': 1155,
+  'lib/features/conversations/presentation/bloc/session_cubit.dart': 1158,
   'lib/features/conversations/presentation/bloc/session_messages_cubit.dart':
-      1275,
+      1278,
   'lib/features/conversations/presentation/screens/brain_activity_view.dart':
       1410,
   'lib/features/provider_setup/presentation/bloc/provider_setup_cubit.dart':

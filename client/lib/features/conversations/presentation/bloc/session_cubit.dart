@@ -6,6 +6,7 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/core/interfaces/socket_service.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
+import 'package:sanad_client/core/navigation/conversation_route_ownership.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
@@ -581,10 +582,12 @@ class SessionCubit extends Cubit<SessionState> {
   /// must route with it rather than building a New Conversation location from
   /// their own workspace guess; otherwise the same surface exists as two typed
   /// destinations and reconciling them adds a spurious history step.
-  Future<ConversationDestination> startNewChat(DeviceConfig agent, {String? workspaceId}) async {
+  Future<ConversationDestination?> startNewChat(DeviceConfig agent, {String? workspaceId, RouteOwner? owns}) async {
     final activeAgent = agentCubit.state is DeviceActive ? (agentCubit.state as DeviceActive).activeAgent : null;
     if (activeAgent?.id != agent.id) {
       await agentCubit.switchAgent(agent);
+      // The switch may outlive the route that asked for it.
+      if (owns != null && !owns()) return null;
     }
 
     final cacheRepository = conversationCacheRepository;

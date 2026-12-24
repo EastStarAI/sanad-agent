@@ -36,7 +36,7 @@ class NotificationPresentationRequest extends Equatable {
     this.iosCategoryId,
     this.tag,
     this.iosIdentifier,
-    this.iosEnvelope,
+    this.nativeEnvelope,
   });
 
   /// Stable id derived from the collapse key; the platform replaces the banner
@@ -85,8 +85,9 @@ class NotificationPresentationRequest extends Equatable {
   /// The iOS notification identifier shared with the relay's `apns-collapse-id`.
   final String? iosIdentifier;
 
-  /// Canonical envelope JSON stored in the native iOS copy's `userInfo`.
-  final String? iosEnvelope;
+  /// The canonical envelope JSON a native ask copy stores, on iOS in its
+  /// `userInfo` and on Android in its tap intents.
+  final String? nativeEnvelope;
 
   @override
   List<Object?> get props => [
@@ -103,7 +104,7 @@ class NotificationPresentationRequest extends Equatable {
     iosCategoryId,
     tag,
     iosIdentifier,
-    iosEnvelope,
+    nativeEnvelope,
   ];
 }
 

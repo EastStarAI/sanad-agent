@@ -144,9 +144,12 @@ This contract applies to `client/lib/features/notifications/`.
   carry `sanad_local_ask = "1"` so `willPresent` keeps one presentation across
   resume instead of re-emitting a consumed event id, and plugin fallback ask
   taps convert `userInfo["payload"]` into a canonical `sanad_envelope` so
-  cold-start taps travel the single replay FIFO. Shared Android `(tag, id)`
-  identity remains a separate follow-up card; tray read-back already covers
-  Android's opened-from-icon row. Desktop delivery stays unchanged.
+  cold-start taps travel the single replay FIFO. On Android the native bridge
+  posts the same copy under the relay's `(tag, 0)` identity
+  (`SanadAskCopyCore`/`SanadPushBridge.postAskCopy`) with the ask's own
+  `PendingIntent` request codes; its taps and Allow/Deny buttons re-enter the
+  existing interaction FIFO as `sanad_local_ask` intents with the canonical
+  envelope and action id. Desktop delivery stays unchanged.
 
 ## Presentation and Platform
 - `NotificationPlatformAdapter` is the only platform boundary. The native
@@ -156,9 +159,11 @@ This contract applies to `client/lib/features/notifications/`.
   transport.
 - Android channel importance is fixed at creation, so the adapter creates every
   channel at high importance at initialization and never recreates one lower.
-  Android posts and cancels local notifications by their numeric `request.id`
-  without a tray tag or shared id `0`, because `flutter_local_notifications`
-  keys tap/action `PendingIntent`s by numeric id.
+  The Client's ask copy is posted by the native bridge under the relay's tray
+  identity `(session:kind@request_id, 0)`, with one `PendingIntent` request code
+  per ask and action; `flutter_local_notifications` keys those intents by
+  numeric tray id, so it remains only the fallback for a copy without a tag or
+  a refused native post.
 - iOS fixes a notification's buttons in the registered category, so the categories
   are registered at initialization with the payload contract's action set. Every
   iOS approval action requires the phone to be unlocked

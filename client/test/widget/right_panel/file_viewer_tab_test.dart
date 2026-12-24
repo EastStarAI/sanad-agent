@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -60,7 +62,7 @@ void main() {
   setUp(() {
     transport = _QueuedFileTransport();
     repository = ConversationCacheRepository(cache: ConversationCacheStore(), transport: transport);
-    store = FileViewerStore(source: RepositoryWorkspaceFileSource(repository));
+    store = FileViewerStore(source: WorkspaceFileContentSource(repository));
   });
 
   tearDown(() => store.dispose());
@@ -731,4 +733,83 @@ void main() {
     final horizPosAfter = tester.state<ScrollableState>(horizScrollable).position;
     expect(horizPosAfter.pixels, 120);
   });
+
+  testWidgets('a local image state renders the bytes and a larger image shows the clear message', (tester) async {
+    final png = Uint8List.fromList(const <int>[
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, //
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, //
+      0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, //
+      0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, //
+      0x42, 0x60, 0x82,
+    ]);
+    transport.workspaceFileReadResult = WorkspaceFileContent(
+      state: WorkspaceFileReadState.image,
+      path: 'logo.png',
+      size: png.length,
+      imageBytes: png,
+    );
+    await pumpViewer(tester, path: 'logo.png');
+    await tester.pumpAndSettle();
+
+    final image = tester.widget<Image>(find.byKey(const Key('right_panel_file_image_bytes')));
+    expect(image.image, isA<MemoryImage>());
+    expect((image.image as MemoryImage).bytes, png);
+    expect(find.byKey(const Key('right_panel_file_binary')), findsNothing);
+
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.tooLarge,
+      path: 'huge.png',
+      size: 6 * 1024 * 1024,
+    );
+    await pumpViewer(tester, path: 'huge.png');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_file_too_large')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_file_image')), findsNothing);
+  });
+
+  test('the viewer binds and forwards the Agent-reported workspace root to the source', () async {
+    final capturing = _CapturingFileSource();
+    final viewer = FileViewerStore(source: capturing);
+    addTearDown(viewer.dispose);
+    expect(
+      viewer.bind(device: device, sessionId: 's1', workspaceId: 'ws-1', workspaceRootPath: '/tmp/ws'),
+      isTrue,
+    );
+    viewer.ensureLoaded('notes.txt');
+    await pumpEventQueue();
+    expect(capturing.roots, ['/tmp/ws']);
+    expect(viewer.entryFor('notes.txt').status, FileViewerStatus.content);
+  });
+}
+
+class _CapturingFileSource implements WorkspaceFileSource {
+  final List<String?> roots = <String?>[];
+
+  @override
+  Future<WorkspaceTreeSnapshot> browseWorkspaceTree(
+    DeviceConfig device, {
+    String? workspaceId,
+    String? path,
+  }) async => const WorkspaceTreeSnapshot(workspaceId: '', rootPath: '', path: '', entries: [], truncated: false);
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    DeviceConfig device,
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+    String? workspaceRootPath,
+  }) async {
+    roots.add(workspaceRootPath);
+    return WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: path,
+      content: 'ok',
+      size: 2,
+      revision: 'r1',
+    );
+  }
 }

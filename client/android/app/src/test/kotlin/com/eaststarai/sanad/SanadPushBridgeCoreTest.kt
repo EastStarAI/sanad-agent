@@ -235,8 +235,10 @@ class SanadPushBridgeCoreTest {
 
     @Test
     fun locallyPresentedAskIsListedByItsTaggedHandle() {
-        // flutter_local_notifications posts with a numeric id, never 0; the tag
-        // is what the native bridge reads back and what a withdrawal cancels.
+        // A locally presented ask is listed by its tagged handle whatever id it
+        // was posted with: the shared relay id 0 for the native copy, or a
+        // numeric id for the plugin fallback. The tag is what a withdrawal
+        // cancels.
         val tag = SanadPushBridgeCore.notificationTag("sess-1", "permission_request", "req-1")!!
         val handle = SanadPushBridgeCore.deliveredHandle(tag, 4711)
 
