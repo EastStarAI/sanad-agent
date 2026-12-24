@@ -23,6 +23,9 @@ class BackgroundTasksTabHost extends StatefulWidget {
   /// Closes the sheet presentation before the card is revealed.
   final VoidCallback? onDismissSheet;
 
+  /// Whether the Agent that owns the conversation is reachable.
+  final bool online;
+
   /// The projection owner of this tab; a test supplies its own to count
   /// projections. Production leaves it null and the host owns a fresh one.
   @visibleForTesting
@@ -33,6 +36,7 @@ class BackgroundTasksTabHost extends StatefulWidget {
     this.onCancelTask,
     this.onOpenCard,
     this.onDismissSheet,
+    this.online = true,
     this.projection,
   });
 
@@ -56,6 +60,7 @@ class _BackgroundTasksTabHostState extends State<BackgroundTasksTabHost> {
         onCancelTask: widget.onCancelTask,
         onOpenCard: widget.onOpenCard,
         onDismissSheet: widget.onDismissSheet,
+        online: widget.online,
       ),
     );
   }
