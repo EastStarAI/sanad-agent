@@ -787,31 +787,50 @@ void main() {
       },
     );
 
-    test(
-      'a default Home without a record probes an accepting port patiently',
-      () async {
-        // An accepting port does not refuse the first request: it delays the
-        // answer beyond the speculative bound. A refused closed port would have
-        // thrown a SocketException instead.
-        client.delays['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
-            const Duration(milliseconds: 450);
-        client.endpoints['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
-            healthBody(home);
+    for (final intent in GatewayDiscoveryIntent.values) {
+      test(
+        'a default Home without a record gives a timing-out port one 300 ms '
+        'request for $intent',
+        () async {
+          // Without a live record, an accepting default port keeps the old
+          // speculative policy: one 300 ms request, never the patient retry,
+          // even when the caller is the initial startup attach.
+          client.delays['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+              const Duration(milliseconds: 450);
+          client.endpoints['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+              healthBody(home);
+          final diagnostics = StringBuffer();
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: home.path,
+            environment: const {},
+            homeSelected: false,
+            clientFactory: () => client,
+            diagnostics: diagnostics,
+          );
 
-        final stopwatch = Stopwatch()..start();
-        final result = await discoveryFor(home, selectedFlag: false).discover(
-          intent: GatewayDiscoveryIntent.startupAttach,
-        );
-        stopwatch.stop();
+          final stopwatch = Stopwatch()..start();
+          final result = await discovery.discover(intent: intent);
+          stopwatch.stop();
 
-        expect(result.isDaemonRunning, isTrue);
-        expect(result.port, LocalGatewayDiscovery.defaultPort);
-        expect(client.requests.map((uri) => uri.port), [
-          LocalGatewayDiscovery.defaultPort,
-        ]);
-        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
-      },
-    );
+          expect(result.isDaemonRunning, isFalse);
+          expect(result.port, LocalGatewayDiscovery.defaultPort);
+          expect(diagnostics.toString(), isEmpty);
+          expect(
+            client.requests
+                .where(
+                  (uri) => uri.port == LocalGatewayDiscovery.defaultPort,
+                )
+                .length,
+            1,
+          );
+          expect(
+            stopwatch.elapsed,
+            greaterThanOrEqualTo(const Duration(milliseconds: 250)),
+          );
+          expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+        },
+      );
+    }
 
     test(
       'a default Home with no owner and a closed port answers at once',
@@ -852,6 +871,7 @@ void main() {
         final deadPort = 58311;
         writeRecord(home, port: deadPort);
         final diagnostics = StringBuffer();
+        final probedPorts = <int>[];
         var elapsed = Duration.zero;
         var attempts = 0;
         final discovery = LocalGatewayDiscovery(
@@ -876,6 +896,7 @@ void main() {
                 required String token,
                 required Duration timeout,
               }) async {
+                probedPorts.add(port);
                 if (port != deadPort) return HealthProbe.noAnswer;
                 attempts++;
                 elapsed += timeout;
@@ -888,6 +909,8 @@ void main() {
         );
 
         expect(result.isDaemonRunning, isFalse);
+        expect(result.port, LocalGatewayDiscovery.defaultPort);
+        expect(result.healthData, isNull);
         expect(
           diagnostics.toString(),
           contains('daemon busy; retrying health probe (attempt 2).'),
@@ -895,12 +918,72 @@ void main() {
         // One bounded retry sequence, never a second one for the remaining
         // candidates.
         expect(attempts, 4);
+        expect(probedPorts, everyElement(deadPort));
         expect(
           elapsed,
           greaterThanOrEqualTo(const Duration(milliseconds: 300)),
         );
         expect(elapsed, lessThanOrEqualTo(const Duration(milliseconds: 400)));
-        expect(client.requests, isNotEmpty);
+        expect(
+          client.requests,
+          isEmpty,
+          reason:
+              'a timed-out live record stops discovery before the default '
+              'port and the worktree scan',
+        );
+      },
+    );
+
+    test(
+      'a live record that refuses keeps the default-port and scan path',
+      () async {
+        final deadPort = 58311;
+        writeRecord(home, port: deadPort);
+        client.delays['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+            const Duration(milliseconds: 450);
+        client.endpoints['127.0.0.1:${LocalGatewayDiscovery.defaultPort}'] =
+            healthBody(home);
+        final diagnostics = StringBuffer();
+
+        final stopwatch = Stopwatch()..start();
+        final result = await LocalGatewayDiscovery(
+          sanadHomeOverride: home.path,
+          environment: const {},
+          homeSelected: false,
+          clientFactory: () => client,
+          diagnostics: diagnostics,
+        ).discover(intent: GatewayDiscoveryIntent.startupAttach);
+        stopwatch.stop();
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(diagnostics.toString(), isEmpty);
+        expect(
+          client.requests.where((uri) => uri.port == deadPort).length,
+          1,
+        );
+        expect(
+          client.requests
+              .where(
+                (uri) => uri.port == LocalGatewayDiscovery.defaultPort,
+              )
+              .length,
+          1,
+        );
+        expect(
+          client.requests
+              .where(
+                (uri) =>
+                    uri.port == LocalGatewayDiscovery.defaultPort + 1,
+              )
+              .length,
+          1,
+          reason: 'a non-timeout record failure still scans the worktree range',
+        );
+        expect(
+          stopwatch.elapsed,
+          greaterThanOrEqualTo(const Duration(milliseconds: 250)),
+        );
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
       },
     );
   });

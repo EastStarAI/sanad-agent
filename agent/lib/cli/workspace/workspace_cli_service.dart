@@ -110,16 +110,14 @@ class WorkspaceCliService {
 
     try {
       final strategy = StandaloneFallbackStrategy();
-      final mode = await strategy.resolveMode(
-        forceStandalone: forceStandalone,
+      final verified = await strategy.resolveDiscovery(
         urlOverride: gatewayUrl,
         intent: GatewayDiscoveryIntent.startupAttach,
       );
 
-      if (mode == CliRuntimeMode.gateway) {
-        final client = await LocalGatewayClientConnector.discoverAndConnect(
-          urlOverride: gatewayUrl,
-          sanadHomeOverride: effectiveHome,
+      if (verified != null) {
+        final client = await LocalGatewayClientConnector.connectVerified(
+          verified,
         );
         return WorkspaceCliService(
           gatewayClient: client,

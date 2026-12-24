@@ -12,52 +12,63 @@ estimate_rationale: "S by one shared discovery owner plus caller intent and focu
 
 ## Goal
 
-When the Sanad Home has a recorded runtime owner or its port accepts a connection, the first CLI discovery uses the existing patient targeted probe so a healthy Agent whose event loop is busy for 1–4 s is attached to instead of being reported as missing (`Could not confirm a healthy Sanad daemon for this Sanad Home; an in-process runtime cannot take over a Home owned by another runtime.`, exit 78). A Home with no recorded owner and a closed port still answers at once.
+When the Sanad Home has a live runtime endpoint record for this Home, the first CLI discovery uses the existing patient targeted probe so a healthy Agent whose event loop is busy for 1–4 s is attached to instead of being reported as missing (`Could not confirm a healthy Sanad daemon for this Sanad Home; an in-process runtime cannot take over a Home owned by another runtime.`, exit 78). Without a live record, the default port and worktree scan keep the speculative `300 ms` single-request policy, so an accepting port alone is never a reason to wait and a Home with no owner and a closed port still answers at once. `sanad workspace` reuses its verified discovery result instead of probing `/health` twice.
 
 ## Locked decisions and scope
 
 1. **Root cause.** `LocalGatewayDiscovery.discover()` used the speculative `300 ms` probe for default-Home step 5 and the port scan; only an explicit target, an inherited URL/port, and a selected-Home runtime record called `probeTargeted`. The owner's normal `sanad run` has no `--home`/`SANAD_HOME`, so a busy daemon's `/health` exceeded 300 ms → `HealthProbe.timeout` → `isDaemonRunning: false` → `StandaloneFallbackStrategy.resolveDiscovery` returned null → `StandaloneCliTurnClient.start()` conflicted with the daemon's `.runtime-owner.lock` → `OneshotRunner` printed the exit-78 message.
-2. **One shared fix in `agent/lib/cli/discovery/local_gateway_discovery.dart`.** For the default Home, first probe its own `.local_gateway_endpoint.json` when it is owner-only, matches this Home, and its owner process is alive, using the existing `probeTargeted` policy. Otherwise probe the default port `58085` with `probeTargeted` instead of the speculative `probeHealth`. Refusals remain definitive (`HealthProbe.noAnswer` is never retried), so a Home with no owner and a closed port answers at once. The `58086`–`58185` scan keeps the speculative bound. No new timeout constant or policy is introduced; `probeTimeout` still forces one request per targeted probe.
-3. **`startupAttach` reaches every first discovery, not just `sanad run`.** `LocalGatewayClientConnector.discoverAndConnect` (owner of first discovery for `sanad session …`, `sanad providers usage`, workspace gateway client, and `sanad chat`) and `WorkspaceCliService.create` select `GatewayDiscoveryIntent.startupAttach`. `sanad doctor` keeps its explicit `500 ms` single probe; reconnect and `ForcedStandaloneOwnershipGuard` keep `singleProbe`. This checkout has no `sanad stats` command.
-4. **No new policy or waits.** Budget stays `2 s` per attempt, `15 s` total, `250 ms` retry delay; only `/health` request timeouts are retried. A closed loopback port refuses immediately, so no-owner/closed-port runs do not wait.
+2. **One shared fix in `agent/lib/cli/discovery/local_gateway_discovery.dart`.** Only a live record of this Home (`.local_gateway_endpoint.json`, owner-only, matching `home_id`, and naming an alive owner process) receives the existing patient `probeTargeted` policy (`2 s` per attempt, `15 s` monotonic total under `startupAttach`, `250 ms` retry gap). Without a live record, the default port `58085` and the `58086`–`58185` scan keep exactly the old speculative policy: `speculativeProbeTimeout = 300 ms`, one request, for every caller, including `GatewayDiscoveryIntent.startupAttach`. An explicit `probeTimeout` still overrides the deadline and forces targeting to one request. If the live record's endpoint times out through its patient budget, discovery stops there and returns the existing not-confirmed result (`isDaemonRunning: false`, default host/port, `healthData: null`) without probing the default port or scanning, because this Home's Agent is at that address and nowhere else. Any other record failure (refused/`noAnswer`, another Home, authentication refusal) continues with the default-port and scan path unchanged. The `2 s`/`15 s` bounds stay far below the WebSocket connect timeout, and refusals remain definitive and are never retried.
+3. **`startupAttach` reaches every first discovery, not just `sanad run`.** `LocalGatewayClientConnector.discoverAndConnect` (owner of first discovery for `sanad session …`, `sanad providers usage`, `sanad chat`, and the interactive REPL) selects `GatewayDiscoveryIntent.startupAttach`; `WorkspaceCliService.create` calls `StandaloneFallbackStrategy.resolveDiscovery(..., intent: startupAttach)` and carries that verified result directly into `LocalGatewayClientConnector.connectVerified`, so workspace does not discover twice. `sanad doctor` keeps its explicit `500 ms` single probe; reconnect and `ForcedStandaloneOwnershipGuard` keep `singleProbe`. This checkout has no `sanad stats` command.
+4. **No new policy or waits.** Budget stays `2 s` per attempt, `15 s` total, `250 ms` retry delay; only `/health` request timeouts of targeted probes are retried. A no-record default port and the scan never retry, and a closed loopback port refuses immediately.
 5. **Tests first.** Red tests must fail on the unmodified discovery and then pass. Real waits stay under 3 s or use an injected clock/budget. No runtime or daemon is started; no command touches `~/.sanad` or an existing Test Home.
 
 ## Gates
 
 ### G0 — Task record and investigation
 - [x] Create this task file with weight 3, the root cause, and the caller inventory.
-- [x] Inventory every CLI command that goes through the shared first discovery.
+- [x] Inventory every CLI command that goes through the shared first discovery and the workspace caller that reused discovery.
 
-Evidence: `OneshotRunner` is the initial `sanad run` attach; `GatewayCommandBase` subclasses use `LocalGatewayClientConnector.discoverAndConnect` (including `sanad session …`, `sanad providers usage`, `sanad chat` and the interactive REPL); `WorkspaceCliService.create` resolves workspace mode. `sanad doctor` passes its explicit `500 ms` probe; the forced-standalone ownership pre-check keeps `GatewayDiscoveryIntent.singleProbe`. This checkout has no `sanad stats` command.
+Evidence: `OneshotRunner` is the initial `sanad run` attach; `GatewayCommandBase` subclasses use `LocalGatewayClientConnector.discoverAndConnect` (including `sanad session …`, `sanad providers usage`, `sanad chat` and the interactive REPL); `WorkspaceCliService.create` resolves workspace mode and now reuses its verified result. `sanad doctor` passes its explicit `500 ms` probe; the forced-standalone ownership pre-check keeps `GatewayDiscoveryIntent.singleProbe`. This checkout has no `sanad stats` command.
 
 ### G1 — Red tests
-- [x] Add default-Home tests proving the unmodified discovery fails: slow recorded endpoint, accepting default port with no record, closed port with no owner, dead listener with a live recorded owner, and a single-probe caller.
+- [x] Add default-Home tests proving the unmodified discovery fails: slow recorded endpoint, no-record timing-out default port for both discovery intents, closed port with no owner, live record whose endpoint never answers, live record that refuses, and the busy compiled-CLI attach test.
 - [x] Add a real compiled-CLI `sanad run` test using a temporary `HOME` (no `SANAD_HOME`), a temporary default Home endpoint record, and a busy gateway answering after 2–3 s.
+- [x] Add a compiled-CLI `sanad workspace list` test proving one `/health` probe before connect.
 - [x] Run the new tests before the production change and record the red output.
 
-Evidence: added in `agent/test/cli/local_gateway_home_endpoint_isolation_test.dart`: `a recorded owner makes the first default-Home probe patient` (single-probe caller), `a default Home attaches to a recorded endpoint that answers after 2-3 s`, `a default Home without a record probes an accepting port patiently`, `a default Home with no owner and a closed port answers at once`, and `a dead recorded listener fails within the startup budget`. Added in `agent/test/cli/run_command_test.dart`: `a default Home sanad run attaches when the daemon answers after 2-3 s`.
+Evidence: tests live in `agent/test/cli/local_gateway_home_endpoint_isolation_test.dart`: `a recorded owner makes the first default-Home probe patient` (single-probe caller), `a default Home attaches to a recorded endpoint that answers after 2-3 s`, `a default Home without a record gives a timing-out port one 300 ms request for GatewayDiscoveryIntent.singleProbe`, `a default Home without a record gives a timing-out port one 300 ms request for GatewayDiscoveryIntent.startupAttach`, `a default Home with no owner and a closed port answers at once`, `a dead recorded listener fails within the startup budget`, and `a live record that refuses keeps the default-port and scan path`. In `agent/test/cli/run_command_test.dart`: `a default Home sanad run attaches when the daemon answers after 2-3 s` and `workspace list probes a healthy gateway once before connecting`.
 
-Red before the production change: the first, second, third, and fifth isolation tests failed because the unmodified default-Home branch ignored the recorded endpoint and used the `300 ms` speculative probe (`result.isDaemonRunning` was false; the dead-record diagnostics were empty instead of `daemon busy; retrying health probe (attempt 2).`). The no-owner closed-port test passed before and after as the no-added-wait guard. The compiled CLI test exited `78` with `Error: Could not confirm a healthy Sanad daemon for this Sanad Home; an in-process runtime cannot take over a Home owned by another runtime.`
+Round-2 red before the repair (HEAD `bdd865efdf7d52fbdf95f6f3044515a8063cebb1`), 5 failures, exit 1, duration=17861 ms, queue wait=96 ms, log `1798077030739-13680-6c8a6.log`:
+- `a default Home without a record gives a timing-out port one 300 ms request for GatewayDiscoveryIntent.singleProbe`: expected `isDaemonRunning` false, actual true (HEAD used the patient targeted probe without a record).
+- `a default Home without a record gives a timing-out port one 300 ms request for GatewayDiscoveryIntent.startupAttach`: expected false, actual true.
+- `a dead recorded listener fails within the startup budget`: expected no further `client.requests`, actual `[58085, 58086, …]` (HEAD probed the default port and started scanning after the record timed out).
+- `a live record that refuses keeps the default-port and scan path`: expected false, actual true (HEAD gave the default port a fresh patient probe instead of the old speculative path).
+- `workspace list probes a healthy gateway once before connecting`: expected 1 `/health` request, actual 2 (HEAD discovered twice).
+
+Round-1 red before the original fix: the recorded-owner, busy recorded endpoint, accepting default port, and dead-listener isolation tests failed because the unmodified default-Home branch ignored the recorded endpoint and used the `300 ms` speculative probe; the compiled CLI test exited `78` with `Error: Could not confirm a healthy Sanad daemon for this Sanad Home; an in-process runtime cannot take over a Home owned by another runtime.`
 
 ### G2 — Shared discovery fix
-- [x] Route the default Home's live runtime record and default-port probe through `probeTargeted` without changing the speculative scan or the explicit `probeTimeout` override.
-- [x] Select `GatewayDiscoveryIntent.startupAttach` for `LocalGatewayClientConnector.discoverAndConnect` and `WorkspaceCliService.create`.
+- [x] Route only the default Home's live runtime record through `probeTargeted`; keep the no-record default port, the speculative scan, and the explicit `probeTimeout` override unchanged.
+- [x] Stop discovery immediately when a live recorded endpoint times out, returning the existing not-confirmed result with no further probes.
+- [x] Keep the old default-port and scan path after a non-timeout live-record failure.
+- [x] Select `GatewayDiscoveryIntent.startupAttach` for `LocalGatewayClientConnector.discoverAndConnect` and `WorkspaceCliService.create`, and reuse the verified result in `WorkspaceCliService.create` through `connectVerified`.
 - [x] Keep `local_gateway_discovery.dart` under the 1000-line limit and do not grow allowlisted `oneshot_runner.dart`.
 
-Evidence: `agent/lib/cli/discovery/local_gateway_discovery.dart` default-Home step 5 reads its own live endpoint record and probes it through `probeTargeted`, then probes default port `58085` through `probeTargeted` unless the recorded probe already exhausted the startup budget; the `58086`–`58185` scan remains speculative. `agent/lib/cli/client/local_gateway_client_connector.dart` and `agent/lib/cli/workspace/workspace_cli_service.dart` select `startupAttach`. Line counts: `local_gateway_discovery.dart` 928 lines; `oneshot_runner.dart` unchanged at 1450 lines.
+Evidence: `agent/lib/cli/discovery/local_gateway_discovery.dart` default-Home step 5 probes its own live record through `probeTargeted`; a timeout there returns `notConfirmedResult()` immediately; otherwise port `58085` uses `probeHealth(..., timeout: speculativeProbe)` and the scan stays speculative. `agent/lib/cli/client/local_gateway_client_connector.dart` and `agent/lib/cli/workspace/workspace_cli_service.dart` select `startupAttach`; workspace calls `resolveDiscovery` then `connectVerified` with no second probe. Line counts: `local_gateway_discovery.dart` 932 lines, `workspace_cli_service.dart` 294 lines; `oneshot_runner.dart` unchanged at 1450 lines.
 
 ### G3 — Docs and guards
 - [x] Update `docs/technical/sanad_cli_architecture.md` discovery contract.
 - [x] Update `docs/agent_engine/sanad_delegate_relay.md` probe policy.
-- [x] Update the owning AGENTS discovery statement if it is made stale.
+- [x] Update the owning `agent/AGENTS.md` discovery statement.
+- [x] Update `docs/llms.txt` and this archived task record.
 - [x] Run the focused tests, `fvm dart analyze` in `agent/`, and `agent/test/guards`.
 
 Evidence:
-- `agent/test/cli/local_gateway_home_endpoint_isolation_test.dart` + `agent/test/cli/run_command_test.dart`: 87 passed, exit 0, duration=11702ms, queue wait=77ms (latest combined run; log `1798075074517-93363-80d4.log`).
-- `agent/test/cli/local_gateway_cli_client_test.dart` + `session_command_test.dart` + `workspace_command_test.dart` + `repl_session_test.dart`: 286 passed, exit 0, duration=13455ms, queue wait=80ms (log `1798075239934-96396-acc43.log`).
-- `agent/test/guards`: 43 passed, exit 0, duration=13262ms, queue wait=71ms (log `1798075099931-93694-7dc1f.log`); explicit `agent/test/guards/oneshot_standalone_probe_contract_guard.dart`: 1 passed, exit 0, duration=1299ms, queue wait=76ms (log `1798075115840-95380-ca79a.log`).
+- `agent/test/cli/local_gateway_home_endpoint_isolation_test.dart` + `agent/test/cli/run_command_test.dart`: 90 passed, exit 0, duration=19529 ms, queue wait=6285 ms (log `1798077152721-20597-77a16.log`).
+- `agent/test/cli/local_gateway_cli_client_test.dart` + `session_command_test.dart` + `workspace_command_test.dart` + `repl_session_test.dart`: 286 passed, exit 0, duration=12399 ms, queue wait=80 ms (log `1798077194522-22344-b955f.log`).
+- `agent/test/guards`: 43 passed, exit 0, duration=12551 ms, queue wait=76 ms (log `1798077221622-22711-60955.log`); explicit `agent/test/guards/oneshot_standalone_probe_contract_guard.dart`: 1 passed, exit 0, duration=2879 ms, queue wait=85 ms (log `1798077243105-24769-ec42b.log`).
 - `fvm dart analyze` in `agent/`: `No issues found!`, exit 0.
-- Documentation updated in `docs/technical/sanad_cli_architecture.md`, `docs/agent_engine/sanad_delegate_relay.md`, and `agent/AGENTS.md`.
+- Documentation updated in `docs/technical/sanad_cli_architecture.md`, `docs/agent_engine/sanad_delegate_relay.md`, `agent/AGENTS.md`, `docs/llms.txt`, and this task file.
 
 ### G4 — Verification, archive and local commit
 - [x] Run the landing checks with `LC_ALL=en_US.UTF-8`: `ruby scripts/ci/check_plan_numbers.rb` and `ruby scripts/ci/check_done_gates.rb main`.
@@ -69,13 +80,15 @@ Evidence: landing commands run from the repository root with `LC_ALL=en_US.UTF-8
 
 ## Acceptance Criteria
 
-- [x] A default-Home recorded endpoint whose listener answers after 2–3 s attaches; the compiled real `sanad run` with a temporary `HOME` exits 0 and prints the gateway answer. (Isolation test and compiled CLI test pass.)
-- [x] A default Home with no record whose port accepts the connection but answers slower than 300 ms uses the patient targeted probe and attaches. (`a default Home without a record probes an accepting port patiently`.)
+- [x] A default-Home live recorded endpoint whose listener answers after 2–3 s attaches; the compiled real `sanad run` with a temporary `HOME` and held ownership lease exits 0 and prints the gateway answer. (`a default Home attaches to a recorded endpoint that answers after 2-3 s`, `a default Home sanad run attaches when the daemon answers after 2-3 s`; 90-test suite passes.)
+- [x] A default Home with no live record and a port that times out makes exactly one request with the speculative `300 ms` deadline, for both `singleProbe` and `startupAttach`, returns not running, and prints no retry diagnostic. (`a default Home without a record gives a timing-out port one 300 ms request for …`; two tests pass.)
 - [x] A default Home with no owner and a closed port returns not running at once, with no retry diagnostic and no added wait. (`a default Home with no owner and a closed port answers at once`; one request, empty diagnostics, under 500 ms.)
-- [x] A default Home with a dead listener named by a live recorded owner fails within the startup budget (no unbounded wait and no second budget). (`a dead recorded listener fails within the startup budget`; injected budget, four attempts, at most 400 ms.)
-- [x] Other first-discovery callers share the patient policy (`sanad session …`, `sanad providers usage`, workspace, `sanad chat`); `sanad doctor` keeps its explicit `500 ms` override; reconnect and forced-standalone keep `singleProbe`. (`LocalGatewayClientConnector.discoverAndConnect` and `WorkspaceCliService.create` pass `startupAttach`; existing single-probe guards pass.)
-- [x] Focused tests pass with recorded durations, `fvm dart analyze` in `agent/` is clean, and `agent/test/guards` passes.
-- [x] Discovery documentation states that a default Home with a recorded owner or an accepting port uses the patient targeted probe while a no-owner/closed-port Home answers at once.
+- [x] A live recorded endpoint that never answers finishes within the injected startup budget, returns the existing not-confirmed result, and probes no default port or scan. (`a dead recorded listener fails within the startup budget`; four attempts at the recorded port only, 300–400 ms elapsed, `client.requests` empty, port `58085`, `healthData` null.)
+- [x] A live recorded endpoint that refuses continues with the old default-port and scan path. (`a live record that refuses keeps the default-port and scan path`; one recorded-port probe, one speculative default-port request, scan reaches `58086`, still under 1 s.)
+- [x] `sanad workspace` probes `/health` once: its verified result is reused through `connectVerified`. (Compiled `sanad workspace list` test sees 1 `/health` request; workspace unit/consumer suites pass.)
+- [x] Other first-discovery callers share `startupAttach` (`sanad session …`, `sanad providers usage`, workspace, `sanad chat`); `sanad doctor` keeps its explicit `500 ms` override; reconnect and forced-standalone keep `singleProbe`. (`LocalGatewayClientConnector.discoverAndConnect` and `WorkspaceCliService.create` pass `startupAttach`; existing single-probe guards pass.)
+- [x] Focused tests pass with recorded durations, `fvm dart analyze` in `agent/` is clean, and `agent/test/guards` passes. (See G3 evidence.)
+- [x] Discovery documentation states that only a live default-Home record gets the patient targeted probe; without one, the default port and scan keep the speculative `300 ms` single-request policy; a timed-out live record stops discovery; other record failures keep the old path; workspace reuses its verified result.
 - [x] Task file lives at `docs/plans/tasks/done/787-busy-agent-run.md`, `docs/llms.txt` lists it, and the landing scripts pass.
 
 ## Definition of Done
@@ -94,4 +107,4 @@ Evidence: landing commands run from the repository root with `LC_ALL=en_US.UTF-8
 |---|---|---:|---:|---|---|
 | writer | subq-savant-1.5 (terminal) | - | - | - | route terminal-only; single local session |
 
-Estimate vs actual: time 60m vs not separately timed; lines 220 vs 485 changed (583 with this task record and its index line); weight 3 vs -; review rounds 0
+Estimate vs actual: time 60m vs not separately timed; lines 220 vs 305 code/test lines changed (422 with docs and task record); weight 3 vs -; review rounds 2

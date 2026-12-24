@@ -2571,6 +2571,92 @@ void main() {
     );
 
     test(
+      'workspace list probes a healthy gateway once before connecting',
+      () async {
+        final root = Directory(
+          Directory.systemTemp
+              .createTempSync('sanad-cli-workspace-discovery-')
+              .resolveSymbolicLinksSync(),
+        );
+        final userHome = Directory(p.join(root.path, 'user-home'))
+          ..createSync();
+        final defaultHome = Directory(p.join(userHome.path, '.sanad'))
+          ..createSync();
+        final stateHome = Directory(p.join(root.path, 'state'))..createSync();
+        final artifactDirectory = await Directory.systemTemp.createTemp(
+          'sanad-cli-workspace-discovery-artifact-',
+        );
+        final cli = CompiledAgentCli(artifactDirectory);
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var healthRequests = 0;
+        server.listen((request) async {
+          if (request.uri.path == '/health') {
+            healthRequests++;
+            request.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(
+                jsonEncode({
+                  'status': 'ok',
+                  'home_id': sanadHomeIdentity(defaultHome.path),
+                }),
+              );
+          } else {
+            request.response.statusCode = HttpStatus.notFound;
+          }
+          await request.response.close();
+        });
+        try {
+          await cli.kernel();
+          _writeOwnerOnly(
+            p.join(defaultHome.path, LocalGatewayCredentials.relativePath),
+            'home-token',
+          );
+
+          final result = await cli.runWithEnvironment(
+            [
+              'workspace',
+              'list',
+              '--json',
+              '--gateway-url',
+              'http://127.0.0.1:${server.port}',
+            ],
+            environment: {
+              if (Platform.environment['PATH'] != null)
+                'PATH': Platform.environment['PATH']!,
+              'HOME': userHome.path,
+              if (Platform.isWindows) 'USERPROFILE': userHome.path,
+              'SANAD_STATE_HOME': stateHome.path,
+            },
+            budget: const Duration(seconds: 30),
+          );
+
+          expect(
+            result.exitCode,
+            0,
+            reason: '${result.stdout}\n${result.stderr}',
+          );
+          expect(
+            healthRequests,
+            1,
+            reason:
+                'workspace reuses the verified discovery result instead of '
+                'probing /health twice',
+          );
+        } finally {
+          await server.close(force: true);
+          if (artifactDirectory.existsSync()) {
+            artifactDirectory.deleteSync(recursive: true);
+          }
+          if (root.existsSync()) {
+            root.deleteSync(recursive: true);
+          }
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+
+    test(
       'reports an accurate cause when a fallback standalone runtime cannot take over an owned Home',
       () async {
         final home = await Directory.systemTemp.createTemp(

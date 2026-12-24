@@ -474,9 +474,11 @@ class LocalGatewayDiscovery {
   ///    that record; a Home without a live record fails closed instead of
   ///    probing the default port or scanning,
   /// 4. `LOCAL_GATEWAY_PORT` (default Home only),
-  /// 5. when no Home is selected, that Home's own live runtime record, then
-  ///    the default port (both with the targeted probe policy), and finally
-  ///    the worktree port range with the speculative bound; every candidate
+  /// 5. when no Home is selected, that Home's own live runtime record with
+  ///    the targeted probe policy; without one, the default port and the
+  ///    worktree port range keep the speculative single-request bound. If the
+  ///    live record's endpoint times out, discovery stops there with the
+  ///    not-confirmed result and probes no further candidate. Every candidate
   ///    must prove the resolved Home identity.
   ///
   /// Every step that produces a healthy answer must prove the resolved Home
@@ -495,15 +497,16 @@ class LocalGatewayDiscovery {
   ///
   /// [probeTimeout] overrides the deadline of every probe and keeps targeted
   /// probes single-attempt. When omitted, probes of an explicitly targeted
-  /// endpoint, a default Home with a live runtime record, and the default port
-  /// use [targetedProbeTimeout], while the worktree port scan uses
-  /// [speculativeProbeTimeout]. A closed default port refuses immediately and
-  /// is never retried, so a Home with no owner and no listener answers at once.
+  /// endpoint and of a live runtime record (selected Home or default Home) use
+  /// [targetedProbeTimeout], while the default port without a live record uses
+  /// [speculativeProbeTimeout] with one request for every caller, as does the
+  /// worktree port scan. A closed port refuses immediately and is never
+  /// retried, so a Home with no owner and no listener answers at once.
   ///
   /// [intent] selects the retry policy for targeted probes: [singleProbe]
   /// keeps one request, while [startupAttach] retries only a timed-out probe
-  /// inside [startupAttachBudget]. The default Home's live endpoint record and
-  /// default port both use this policy.
+  /// inside [startupAttachBudget]. The default Home's live endpoint record uses
+  /// this policy; the default port and scan without a live record never do.
   Future<GatewayDiscoveryResult> discover({
     String? urlOverride,
     int? portOverride,
@@ -731,10 +734,20 @@ class LocalGatewayDiscovery {
       );
     }
 
+    GatewayDiscoveryResult notConfirmedResult() => GatewayDiscoveryResult(
+      gatewayWsUri: Uri.parse('ws://$defaultHost:$defaultPort/gateway'),
+      gatewayHttpUri: Uri.parse('http://$defaultHost:$defaultPort'),
+      token: token,
+      isDaemonRunning: false,
+      port: defaultPort,
+      host: defaultHost,
+      healthData: null,
+    );
+
     // 5. A default Home can still be owned: its daemon publishes the same
-    //    runtime endpoint record. When the record belongs to this Home and
-    //    names a live owner, probe it first with the targeted policy so a busy
-    //    Agent is not mistaken for an absent one.
+    //    runtime endpoint record. Only a live record of this Home earns the
+    //    targeted probe; without one, the default port and scan keep the old
+    //    speculative single-request policy.
     final recorded = LocalGatewayEndpointRecord.tryRead(homePath: resolvedHome);
     final recordedEndpoint =
         recorded != null &&
@@ -742,7 +755,6 @@ class LocalGatewayDiscovery {
             recorded.ownerProcessIsAlive
         ? recorded
         : null;
-    var patientBudgetExhausted = false;
     if (recordedEndpoint != null) {
       final recordHealth = await probeTargeted(
         recordedEndpoint.host,
@@ -769,21 +781,21 @@ class LocalGatewayDiscovery {
           healthData: recordHealth.body,
         );
       }
-      patientBudgetExhausted = recordHealth.timedOut;
+      if (recordHealth.timedOut) {
+        // This Home's live Agent is at the recorded address and nowhere else,
+        // so the budget is spent and no further candidate is probed.
+        return notConfirmedResult();
+      }
     }
 
-    // 5b. Probe default port 58085 with the targeted policy. An accepting port
-    //     gets the patient deadline; a closed port refuses immediately and is
-    //     never retried, so a Home with no owner and a closed port still
-    //     answers at once. The answering daemon must prove the active Home.
-    final defaultHealth = patientBudgetExhausted
-        ? await probeHealth(
-            host: defaultHost,
-            port: defaultPort,
-            token: token,
-            timeout: speculativeProbe,
-          )
-        : await probeTargeted(defaultHost, defaultPort);
+    // 5b. Probe default port 58085 with the old speculative single-request
+    //     policy. The answering daemon must prove the active Home.
+    final defaultHealth = await probeHealth(
+      host: defaultHost,
+      port: defaultPort,
+      token: token,
+      timeout: speculativeProbe,
+    );
 
     if (_servesHome(
       defaultHealth,
@@ -849,15 +861,7 @@ class LocalGatewayDiscovery {
     }
 
     // 7. Default fallback result when daemon is not currently active
-    return GatewayDiscoveryResult(
-      gatewayWsUri: Uri.parse('ws://$defaultHost:$defaultPort/gateway'),
-      gatewayHttpUri: Uri.parse('http://$defaultHost:$defaultPort'),
-      token: token,
-      isDaemonRunning: false,
-      port: defaultPort,
-      host: defaultHost,
-      healthData: null,
-    );
+    return notConfirmedResult();
   }
 
   /// Whether [probe] is a healthy answer from the daemon that serves
