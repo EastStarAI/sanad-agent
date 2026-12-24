@@ -69,6 +69,8 @@ Add the owner-approved Discussion card type beside Decision as a second card typ
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 13.9 | 1.3 | unclassified | route terminal-only |
+| reviewer r1 [review-786-discussion-cards] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.4 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 25m vs 22.4m wall; lines 120 vs 171; weight 1 vs -; review rounds 1
