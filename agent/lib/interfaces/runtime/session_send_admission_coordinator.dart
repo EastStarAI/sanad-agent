@@ -100,12 +100,19 @@ class SessionSendAdmissionCoordinator {
       if (duplicate != null) return duplicate;
       final owner = store?.findActiveWorkItem(sessionId);
       final notice = store?.findNotice(sessionId);
-      if (_replacement.canSettle(
-        sessionId: sessionId,
-        owner: owner,
-        noticeStatus: notice?.status,
-      )) {
-        final settled = _replacement.settle(
+      // Only an ordinary (auto) message replaces a waiting retry. An explicit
+      // queue or scheduled dispatch keeps today's queue-behind-the-wait
+      // behavior, so its wait is never settled or woken by this Send.
+      final waitingKeepsWait =
+          owner?.state == SessionWorkState.waiting &&
+          request.deliveryIntent != MessageDeliveryIntent.auto;
+      if (!waitingKeepsWait &&
+          _replacement.canSettle(
+            sessionId: sessionId,
+            owner: owner,
+            noticeStatus: notice?.status,
+          )) {
+        final settled = await _replacement.settle(
           sessionId: sessionId,
           event: event,
           request: request,
@@ -117,16 +124,23 @@ class SessionSendAdmissionCoordinator {
           publishAccepted(admission);
           return admission;
         }
-        // Request-correlated refusal: nothing was queued, no stopped event.
-        _outcomePublisher.steerRejected(
-          event: event,
-          requestId: request.requestId,
-          code: 'replacement_refused',
-          message:
-              'The parked request changed before the new message could be '
-              'accepted. Nothing was queued; resend the message.',
-        );
-        return const QueuedSendAdmission.refused();
+        // The countdown won the chain and the old request already resumed: the
+        // message is queued, never lost, and runs after it. A parked request
+        // that changed under the Send is a request-correlated refusal instead.
+        if (owner.state != SessionWorkState.waiting ||
+            _replacement.waitingRetryIntact(sessionId)) {
+          _outcomePublisher.steerRejected(
+            event: event,
+            requestId: request.requestId,
+            code: 'replacement_refused',
+            message: owner.state == SessionWorkState.waiting
+                ? 'The waiting retry changed before the new message could be '
+                      'accepted. Nothing was queued; resend the message.'
+                : 'The parked request changed before the new message could be '
+                      'accepted. Nothing was queued; resend the message.',
+          );
+          return const QueuedSendAdmission.refused();
+        }
       }
       // Stop or Retry won the chain and left no parked owner: ordinary
       // admission still runs here so the accepted message starts or hands off

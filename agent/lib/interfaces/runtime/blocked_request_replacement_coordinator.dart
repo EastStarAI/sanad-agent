@@ -3,6 +3,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
+import 'package:sanad_agent/engine/runtime/transient_retry_ladder.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
@@ -59,41 +60,79 @@ class BlockedRequestReplacementCoordinator {
        _getRecovery = getRecovery,
        _resumeInFlight = resumeInFlight;
 
-  /// Whether this Send may settle the parked owner. Pure re-read: the
+  /// Whether this Send may settle the session's owner. Pure re-read: the
   /// settlement transaction re-verifies the exact durable fences.
+  ///
+  /// Two owners are settleable. A parked blocked/fatal request has a suspended
+  /// run and no live run. A ladder-owned automatic-retry wait
+  /// ([TransientRetryLadder.budgetFor]) may have its own live run; usage-window
+  /// and rate-limit waits are excluded, so they keep wake-and-resume.
   bool canSettle({
     required String sessionId,
     SessionWorkItem? owner,
     String? noticeStatus,
   }) {
     if (owner == null || noticeStatus == null) return false;
+    if (_resumeInFlight(sessionId)) return false;
+    final active = _getRecovery()?.activeNotice(sessionId);
+    if (owner.state == SessionWorkState.waiting) {
+      if (noticeStatus != RuntimeNoticeStatus.waiting.name) return false;
+      if (active == null || active.status != RuntimeNoticeStatus.waiting) {
+        return false;
+      }
+      if (active.waitKind == RuntimeNotice.waitKindUsageWindowReset) {
+        return false;
+      }
+      if (active.retryAttempt == null ||
+          TransientRetryLadder.budgetFor(active.reason) == null) {
+        return false;
+      }
+      final activeRun = _turnExecutor.getActiveRun(sessionId);
+      return activeRun == null || activeRun.runId == active.runId;
+    }
     if (!_suspendedEvents.containsKey(sessionId)) return false;
     if (_turnExecutor.getActiveRun(sessionId) != null) return false;
-    if (_resumeInFlight(sessionId)) return false;
     if (noticeStatus != RuntimeNoticeStatus.blocked.name &&
         noticeStatus != RuntimeNoticeStatus.fatal.name) {
       return false;
     }
-    final active = _getRecovery()?.activeNotice(sessionId);
     return active == null ||
         active.status == RuntimeNoticeStatus.blocked ||
         active.status == RuntimeNoticeStatus.fatal;
   }
 
-  /// Durably replaces the parked owner with [event]'s queued row.
+  /// Whether a refused settlement left the same ladder wait in place.
+  ///
+  /// A rolled-back transaction changes nothing, so the Send must be refused
+  /// instead of waking the wait it could not replace. When the countdown won,
+  /// the owner already moved on and the message is queued instead.
+  bool waitingRetryIntact(String sessionId) {
+    final owner = _getPersistedState()?.findActiveWorkItem(sessionId);
+    return owner?.state == SessionWorkState.waiting &&
+        _getRecovery()?.activeNotice(sessionId)?.status ==
+            RuntimeNoticeStatus.waiting;
+  }
+
+  /// Durably replaces the session's owner with [event]'s queued row.
   ///
   /// Returns false, changing nothing, when the durable state no longer matches
-  /// the parked owner this Send read or when a required tool terminal cannot
-  /// be committed.
-  bool settle({
+  /// the owner this Send read or when a required tool terminal cannot be
+  /// committed. A waiting owner's live run is stopped only after the commit.
+  Future<bool> settle({
     required String sessionId,
     required GatewayEvent event,
     required AgentTurnRequest request,
     required SessionWorkItem owner,
     TurnStageTrace? trace,
-  }) {
+  }) async {
     final store = _getPersistedState();
     if (store == null) return false;
+    final activeRun = _turnExecutor.getActiveRun(sessionId);
+    final ownerRunId = owner.continuationMetadata['owner_run_id']?.toString();
+    // A waiting-retry replacement starts ahead of older queued FIFO work. A
+    // parked blocked request keeps O2a: messages queued before the failure run
+    // first.
+    final aheadOfQueue = owner.state == SessionWorkState.waiting;
     final prepared = _stopCoordinator.prepareOwnerToolTerminals(
       sessionId,
       owner,
@@ -105,7 +144,9 @@ class BlockedRequestReplacementCoordinator {
           owner.workItemId,
           transaction: tx,
         );
-        if (ownerRow == null || ownerRow.state != SessionWorkState.blocked) {
+        if (ownerRow == null ||
+            (ownerRow.state != SessionWorkState.blocked &&
+                ownerRow.state != SessionWorkState.waiting)) {
           return null;
         }
         final metadata = ownerRow.continuationMetadata;
@@ -159,6 +200,9 @@ class BlockedRequestReplacementCoordinator {
           SessionWorkState.queued,
           trace: trace,
           transaction: tx,
+          // The replacement starts at once, ahead of messages queued before
+          // the failure; those follow in their own FIFO order.
+          aheadOfQueue: aheadOfQueue,
         );
         return (
           queued: queued!,
@@ -188,6 +232,13 @@ class BlockedRequestReplacementCoordinator {
       // The clear is already durable: this publishes memory and the event.
       recovery.clear(sessionId, reasonOverride: 'stopped', persist: false);
     }
+    // A live waiting run exits on the cleared, aborted wait; stopping it here
+    // keeps a late wake from parking the session the new message now owns.
+    if (activeRun != null &&
+        ownerRunId != null &&
+        activeRun.runId == ownerRunId) {
+      await _stopCoordinator.stopRunForReplacement(sessionId, activeRun);
+    }
     for (final record in ToolTerminalizationService.committedRecords(
       prepared,
       commit.committedToolCallIds,
@@ -208,6 +259,7 @@ class BlockedRequestReplacementCoordinator {
       request,
       workItemId: commit.queued.workItemId,
       trace: trace,
+      aheadOfQueue: aheadOfQueue,
     );
     BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
     return true;

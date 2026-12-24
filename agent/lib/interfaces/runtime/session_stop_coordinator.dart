@@ -413,6 +413,21 @@ class SessionStopCoordinator {
     );
   }
 
+  /// Stops one live run that a replacement already cancelled durably.
+  ///
+  /// The settlement committed first (the owner row cancelled, its notice
+  /// cleared with reason `stopped`), so a late wake exits instead of parking.
+  /// This only invalidates the run and awaits its bounded unwind; draining the
+  /// replacement is the caller's.
+  Future<void> stopRunForReplacement(
+    String sessionId,
+    ActiveRun activeRun,
+  ) async {
+    final stopFuture = activeRun.requestStop();
+    _releaseInFlightProjection(sessionId, activeRun: activeRun);
+    await _awaitRunStop(sessionId, stopFuture);
+  }
+
   Future<void> _awaitRunStop(String sessionId, Future<void> stopFuture) async {
     try {
       await stopFuture.timeout(runStopCleanupTimeout);

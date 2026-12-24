@@ -332,6 +332,22 @@ parks with its buttons. A runner with no durable work item, run and generation
 ownership (a delegated tool run) parks at once instead of waiting a ladder it
 cannot claim.
 
+A new message sent during a ladder-governed wait replaces it instead of queueing
+behind it: `BlockedRequestReplacementCoordinator` commits one transaction that
+cancels the waiting request, deletes its notice and continuation checkpoint, and
+enqueues the new message at the FIFO head, then stops the live waiting run and
+drains the queue, so the replacement starts ahead of messages queued before the
+failure (they follow in their own order) and the old request can never answer
+after the new turn starts. Only an ordinary (`auto`) message does this: an
+explicit `queue` intent or scheduled dispatch keeps queueing behind the wait,
+and a parked blocked request keeps O2a (prequeued messages first). Usage-window
+and rate-limit holds are excluded and keep wake-and-resume, and a rolled-back
+settlement refuses the Send rather than waking the wait it could not replace.
+The countdown and the message race on the same durable owner: the countdown's
+claim moves waiting to resuming first and the message then queues behind it,
+while a message that settles first leaves the resumed claim nothing to start,
+so exactly one turn runs first.
+
 The notice's `retry_attempt`/`retry_budget` count the automatic retries received
 (the first request is not a retry), and a restored waiting notice keeps its
 `resume_at` and counters so a restart continues the bound instead of restarting
