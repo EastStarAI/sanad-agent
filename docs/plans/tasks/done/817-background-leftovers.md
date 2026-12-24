@@ -146,5 +146,7 @@ not invented.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal) | 17.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-817-background-leftovers] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 9.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 28.3m wall; lines 160 vs 362; weight 3 vs -; review rounds 1
