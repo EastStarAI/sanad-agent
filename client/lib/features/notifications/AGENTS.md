@@ -102,8 +102,10 @@ This contract applies to `client/lib/features/notifications/`.
   decided by the ask itself: the pending ask from either source must carry the
   notification's exact session and request id, its own device scope routes the
   response, and the device inventory never gates it on either iPhone or Android.
-  While a decision waits, the ask's own session is read through the existing
-  history command once the connection is ready.
+  While a decision waits, the ask's own session is read once the connection is
+  ready through the non-activating `get_session_history` query (smallest page),
+  whose reply feeds the registry on the socket streams without activating or
+  storing that session in the open conversation.
   The ask wait is bounded (`MobilePushService.askWaitTimeout`, 15 s) from the
   moment the app takes the press (draining the native queue at start or
   receiving the live interaction), not from a native press timestamp; a

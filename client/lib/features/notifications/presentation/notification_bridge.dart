@@ -484,9 +484,9 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
 
   /// Reads the session a waiting mobile decision names once its Agent is ready.
   ///
-  /// Startup may load another conversation, so the ask's own session is read
-  /// through the same history command path; its `session_history` reply feeds
-  /// the ask registry and wakes the waiting router.
+  /// The query leaves the shared conversation store untouched, so an ask in
+  /// another session never activates or replaces the open conversation. Its
+  /// `session_history` reply feeds the ask registry and wakes the waiting router.
   Future<void> _readAskSession(NotificationPayload payload) async {
     final inventory = await _awaitAuthoritativeState();
     if (!mounted || inventory == null) return;
@@ -506,7 +506,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     );
     if (agent == null) return;
     try {
-      await _conversations.loadSessionHistory(agent, payload.sessionId);
+      await _conversations.querySessionHistory(agent, payload.sessionId);
     } catch (error) {
       _logger.fine('could not read the ask session for a notification decision: $error');
     }

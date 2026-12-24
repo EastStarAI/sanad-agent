@@ -356,10 +356,21 @@ Map<String, dynamic> _snapshotAsk({required String sessionId, required String re
       'tool': <String, dynamic>{'name': 'shell_execute'},
     };
 
+Map<String, dynamic> _historyRow(String sessionId, String content) => <String, dynamic>{
+  'id': 'row-$sessionId',
+  'event_id': 'row-$sessionId',
+  'sender': 'user',
+  'type': 'user_message',
+  'content': content,
+  'created_at': '2026-01-01T00:00:00Z',
+  'session_id': sessionId,
+};
+
 Map<String, dynamic> _historyReply({
   required String sessionId,
   required String requestId,
   List<Map<String, dynamic>> pending = const <Map<String, dynamic>>[],
+  List<Map<String, dynamic>> messages = const <Map<String, dynamic>>[],
   String deviceId = 'cloud-1',
 }) => <String, dynamic>{
   'device_id': deviceId,
@@ -372,7 +383,7 @@ Map<String, dynamic> _historyReply({
   'payload': <String, dynamic>{
     'request_id': requestId,
     'session_id': sessionId,
-    'messages': const <Map<String, dynamic>>[],
+    'messages': messages,
     'execution_snapshot': <String, dynamic>{
       'session_id': sessionId,
       'state': 'blocked',
@@ -399,10 +410,17 @@ class _ColdStartSnapshotHarness {
     );
     gateway = SocketConversationCommandGateway(config: device, controller: socket);
     store = DeviceConversationStore();
+    final mapper = UnifiedDeviceMapper();
     commands = ConversationCommands(
       gateway: gateway,
       conversationStore: store,
-      mapper: UnifiedDeviceMapper(),
+      mapper: mapper,
+    );
+    handler = ConversationEventHandler(
+      device: device,
+      gateway: gateway,
+      conversationStore: store,
+      mapper: mapper,
     );
     asks = NotificationAskRegistry();
     transport = _FakeTransport();
@@ -423,7 +441,7 @@ class _ColdStartSnapshotHarness {
       prepareAskSession: readAskSessionOnWait
           ? (payload) async {
               if (await ready() == null) return;
-              await commands.loadSessionHistory(payload.sessionId);
+              await commands.querySessionHistory(payload.sessionId);
             }
           : null,
       clock: () => now,
@@ -465,6 +483,7 @@ class _ColdStartSnapshotHarness {
   late final SocketConversationCommandGateway gateway;
   late final DeviceConversationStore store;
   late final ConversationCommands commands;
+  late final ConversationEventHandler handler;
   late final NotificationAskRegistry asks;
   late final _FakeTransport transport;
   late final _FakeAdapter adapter;
@@ -495,9 +514,15 @@ class _ColdStartSnapshotHarness {
     required String sessionId,
     required String requestId,
     List<Map<String, dynamic>> pending = const <Map<String, dynamic>>[],
+    List<Map<String, dynamic>> messages = const <Map<String, dynamic>>[],
   }) {
     socket.debugEmitEvent(
-      _historyReply(sessionId: sessionId, requestId: requestId, pending: pending),
+      _historyReply(
+        sessionId: sessionId,
+        requestId: requestId,
+        pending: pending,
+        messages: messages,
+      ),
       route: true,
     );
   }
@@ -505,6 +530,7 @@ class _ColdStartSnapshotHarness {
   Future<void> dispose() async {
     await mobile.dispose();
     await notifications.dispose();
+    handler.dispose();
     gateway.dispose();
     store.dispose();
     socket.dispose();
@@ -2021,7 +2047,7 @@ void main() {
       });
     }
 
-    test('the ask in a session other than the loaded one is read and answered', () {
+    test('A loaded: a decision for B leaves A timeline and sends once', () {
       fakeAsync((async) {
         final harness = _ColdStartSnapshotHarness(readAskSessionOnWait: true);
         harness.readinessGate = Completer<void>();
@@ -2031,8 +2057,16 @@ void main() {
         unawaited(harness.commands.loadSessionHistory('s-loaded'));
         final launch = harness.historyCommands().single;
         final launchRequestId = (launch['payload'] as Map<String, dynamic>)['request_id'] as String;
-        harness.emitHistory(sessionId: 's-loaded', requestId: launchRequestId);
+        harness.emitHistory(
+          sessionId: 's-loaded',
+          requestId: launchRequestId,
+          messages: <Map<String, dynamic>>[_historyRow('s-loaded', 'Loaded conversation')],
+        );
         async.flushMicrotasks();
+        expect(harness.store.currentSessionId, 's-loaded');
+        expect(harness.store.currentMessages.map((event) => event.text).toList(), <String>[
+          'Loaded conversation',
+        ]);
         harness.socket.clearCaptured();
 
         NotificationActionOutcome? outcome;
@@ -2057,10 +2091,12 @@ void main() {
         final read = harness.historyCommands().single;
         final readPayload = read['payload'] as Map<String, dynamic>;
         expect(readPayload['session_id'], 's-ask');
+        expect(readPayload['limit'], 1);
         final readRequestId = readPayload['request_id'] as String;
         harness.emitHistory(
           sessionId: 's-ask',
           requestId: readRequestId,
+          messages: <Map<String, dynamic>>[_historyRow('s-ask', 'Ask conversation')],
           pending: <Map<String, dynamic>>[_snapshotAsk(sessionId: 's-ask', requestId: 'r-ask')],
         );
         async.flushMicrotasks();
@@ -2070,6 +2106,81 @@ void main() {
         expect(harness.responded.single.requestId, 'r-ask');
         expect(harness.responded.single.intent, NotificationActionIntent.allowOnce);
         expect(harness.transport.ackedTapIds, <String>['tap-ask']);
+        expect(harness.store.currentSessionId, 's-loaded');
+        expect(harness.store.currentMessages.map((event) => event.text).toList(), <String>[
+          'Loaded conversation',
+        ]);
+        unawaited(harness.dispose());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('A still loading: a decision for B leaves A loading and sends once', () {
+      fakeAsync((async) {
+        final harness = _ColdStartSnapshotHarness(readAskSessionOnWait: true);
+        unawaited(harness.start());
+        async.flushMicrotasks();
+
+        var aCompleted = false;
+        unawaited(
+          harness.commands.loadSessionHistory('s-loading').then((_) => aCompleted = true),
+        );
+        final launch = harness.historyCommands().single;
+        final launchRequestId = (launch['payload'] as Map<String, dynamic>)['request_id'] as String;
+        async.flushMicrotasks();
+        expect(harness.store.currentSessionId, 's-loading');
+        expect(harness.store.currentMessages, isEmpty);
+        expect(aCompleted, isFalse);
+        harness.socket.clearCaptured();
+
+        NotificationActionOutcome? outcome;
+        unawaited(
+          harness.mobile
+              .handleInteraction(
+                _push(
+                  _notification(sessionId: 's-ask', requestId: 'r-ask'),
+                  actionId: 'allow_once',
+                  tapId: 'tap-ask',
+                ),
+              )
+              .then((value) => outcome = value),
+        );
+        async.flushMicrotasks();
+        expect(outcome, isNull);
+        expect(harness.historyCommands(), hasLength(1));
+        final read = harness.historyCommands().single;
+        final readPayload = read['payload'] as Map<String, dynamic>;
+        expect(readPayload['session_id'], 's-ask');
+        expect(readPayload['limit'], 1);
+        final readRequestId = readPayload['request_id'] as String;
+        harness.emitHistory(
+          sessionId: 's-ask',
+          requestId: readRequestId,
+          messages: <Map<String, dynamic>>[_historyRow('s-ask', 'Ask conversation')],
+          pending: <Map<String, dynamic>>[_snapshotAsk(sessionId: 's-ask', requestId: 'r-ask')],
+        );
+        async.flushMicrotasks();
+
+        expect(outcome, NotificationActionOutcome.responded);
+        expect(harness.responded, hasLength(1));
+        expect(harness.responded.single.requestId, 'r-ask');
+        expect(harness.transport.ackedTapIds, <String>['tap-ask']);
+        expect(aCompleted, isFalse);
+        expect(harness.store.currentSessionId, 's-loading');
+        expect(harness.store.currentMessages, isEmpty);
+
+        harness.emitHistory(
+          sessionId: 's-loading',
+          requestId: launchRequestId,
+          messages: <Map<String, dynamic>>[_historyRow('s-loading', 'Loading conversation')],
+        );
+        async.flushMicrotasks();
+        expect(aCompleted, isTrue);
+        expect(harness.responded, hasLength(1));
+        expect(harness.store.currentSessionId, 's-loading');
+        expect(harness.store.currentMessages.map((event) => event.text).toList(), <String>[
+          'Loading conversation',
+        ]);
         unawaited(harness.dispose());
         async.flushMicrotasks();
       });

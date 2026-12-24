@@ -35,7 +35,8 @@ pending on the Agent and the user answers it in the conversation.
    and legacy singleton) and exposes change listeners plus an exact lookup by
    session, request id, and the ask's own device scope; while a mobile decision
    waits, its own session is read once the connection is ready through the
-   existing history command.
+   non-activating `get_session_history` query (smallest page), leaving the open
+   conversation and store untouched.
 2. `NotificationActionRouter` decides a decision from that ask, not the device
    inventory: an exact pending request answers through the ask's own device;
    proven resolved or expired stays stale; no ask by the bound opens the

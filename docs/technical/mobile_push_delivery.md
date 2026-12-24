@@ -337,8 +337,10 @@ command; no new authorization path exists for mobile.
   cold-start `session_history` reply (`pending_permission_requests` or legacy
   `pending_permission_request`) must match the notification's exact session and
   request id, and its own device scope routes the answer to the Agent that raised
-  it. While a decision waits, the ask's own session is read through the existing
-  history command once the connection is ready. On both iPhone and Android the
+  it. While a decision waits, the ask's own session is read once the connection
+  is ready through the non-activating `get_session_history` query (smallest
+  page), whose reply feeds the ask registry on the socket streams without
+  activating or replacing the open conversation. On both iPhone and Android the
   device inventory never decides a decision (open taps still resolve their
   registered origin through the fresh snapshot and cached session index).
 - The wait for the Agent's replayed ask is bounded to 15 s (`askWaitTimeout`)
