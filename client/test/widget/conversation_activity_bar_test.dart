@@ -131,6 +131,42 @@ void main() {
     expect(find.text('One two three four five six seven...'), findsOneWidget);
   });
 
+  testWidgets('keeps the indicator beside the activity and shows it alone when idle', (tester) async {
+    const indicator = Text('indicator', key: Key('test_waiting_indicator'));
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ConversationActivityBar(waitingIndicator: indicator),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const Key('conversation_activity_progress')), findsOneWidget);
+    expect(find.byKey(const Key('conversation_activity_text')), findsOneWidget);
+    expect(find.byKey(const Key('test_waiting_indicator')), findsOneWidget);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ConversationActivityBar(
+            showActivity: false,
+            waitingIndicator: indicator,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const Key('conversation_activity_progress')), findsNothing);
+    expect(find.byKey(const Key('conversation_activity_text')), findsNothing);
+    expect(find.byKey(const Key('conversation_activity_elapsed')), findsNothing);
+    expect(find.byKey(const Key('test_waiting_indicator')), findsOneWidget);
+  });
+
   test('formatElapsed keeps seconds visible across seconds, minutes, and hours', () {
     expect(ConversationActivityBar.formatElapsed(const Duration(seconds: 1)), '1s');
     expect(ConversationActivityBar.formatElapsed(const Duration(minutes: 1, seconds: 1)), '1m 1s');

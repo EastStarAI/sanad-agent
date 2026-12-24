@@ -3633,6 +3633,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
     DeviceSuspendedRequest request, {
     required bool allow,
     String? scope,
+    String? decision,
     String? comment,
     String? answer,
     Map<String, String>? secretValues,

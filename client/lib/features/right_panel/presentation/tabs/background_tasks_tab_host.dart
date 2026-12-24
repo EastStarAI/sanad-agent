@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 
@@ -17,6 +18,9 @@ class BackgroundTasksTabHost extends StatefulWidget {
   /// Cancels one task by the tool call id its row already targets.
   final ValueChanged<String>? onCancelTask;
 
+  /// Skips one waiting request without answering it.
+  final ValueChanged<DeviceSuspendedRequest>? onSkipRequest;
+
   /// Reveals the waiting card of one task in the conversation.
   final void Function(String sessionId, String requestId)? onOpenCard;
 
@@ -31,6 +35,7 @@ class BackgroundTasksTabHost extends StatefulWidget {
   const BackgroundTasksTabHost({
     super.key,
     this.onCancelTask,
+    this.onSkipRequest,
     this.onOpenCard,
     this.onDismissSheet,
     this.projection,
@@ -50,10 +55,12 @@ class _BackgroundTasksTabHostState extends State<BackgroundTasksTabHost> {
       selector: (state) => _projection.viewFor(
         state.messages,
         pendingRequests: state.effectivePendingSuspendedRequests,
+        sessionId: state.activeSessionId,
       ),
       builder: (context, view) => BackgroundTasksTab(
         view: view,
         onCancelTask: widget.onCancelTask,
+        onSkipRequest: widget.onSkipRequest,
         onOpenCard: widget.onOpenCard,
         onDismissSheet: widget.onDismissSheet,
       ),

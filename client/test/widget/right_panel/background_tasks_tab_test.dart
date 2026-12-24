@@ -76,11 +76,37 @@ DeviceSuspendedRequest pendingAskUser(String toolCallId) =>
       },
     });
 
+/// A waiting request of each kind the conversation can show.
+DeviceSuspendedRequest waitingRequest(String id, {String tool = 'shell_execute'}) =>
+    DeviceSuspendedRequest.fromJson({
+      'request_id': id,
+      'session_id': 'session-1',
+      'tool_name': tool,
+      'permission_class': 'shell_execution',
+      'scope': 'once',
+      'tool_input': tool == 'system_ask_user'
+          ? {
+              'questions': [
+                {'question': 'Which mode?', 'options': ['Fast', 'Safe']},
+              ],
+            }
+          : tool == DeviceSuspendedRequest.secretRequestToolName
+          ? {
+              'reason': 'Need a token',
+              'fields': [
+                {'name': 'TOKEN', 'label': 'API Token', 'masked': true, 'required': true},
+              ],
+            }
+          : {'command': 'rm -rf build'},
+      'tool': {'name': tool, 'display_name': tool},
+    });
+
 void main() {
   late RightPanelController panel;
   late RightPanelTabRegistry registry;
   late List<String> cancelled;
   late List<String> openedCards;
+  late List<String> skipped;
   late List<String> order;
   var currentEvents = const <CanonicalEvent>[];
   var currentPending = const <DeviceSuspendedRequest>[];
@@ -89,6 +115,7 @@ void main() {
     panel = RightPanelController();
     cancelled = <String>[];
     openedCards = <String>[];
+    skipped = <String>[];
     order = <String>[];
     registry = RightPanelTabRegistry()
       ..register(
@@ -99,6 +126,7 @@ void main() {
             pendingRequests: currentPending,
           ),
           onCancelTask: cancelled.add,
+          onSkipRequest: (request) => skipped.add(request.requestId),
           onOpenCard: (sessionId, requestId) {
             order.add('open:$requestId');
             openedCards.add('$sessionId:$requestId');
@@ -114,7 +142,7 @@ void main() {
 
   Future<void> pumpSheet(
     WidgetTester tester, {
-    required List<CanonicalEvent> events,
+    List<CanonicalEvent> events = const [],
     List<DeviceSuspendedRequest> pending = const [],
     Locale locale = const Locale('en'),
     TextDirection direction = TextDirection.ltr,
@@ -141,25 +169,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('lists each task once with its state and stops exactly one', (tester) async {
+  testWidgets('lists each live task once with its state and stops exactly one', (tester) async {
     await pumpSheet(
       tester,
       events: [
         movedCall(taskId: 'task-a', toolCallId: 'call-a', at: DateTime.utc(2026, 1, 1, 12, 1)),
         movedCall(taskId: 'task-b', toolCallId: 'call-b', at: DateTime.utc(2026, 1, 1, 12, 2)),
-        resultEntry(taskId: 'task-b', status: 'done'),
       ],
     );
 
     expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
     expect(find.byKey(const Key('background_task_task-b')), findsOneWidget);
     expect(find.byKey(const Key('background_task_state_task-a')), findsOneWidget);
-    expect(find.text('Running'), findsOneWidget);
-    expect(find.text('Finished'), findsOneWidget);
+    expect(find.text('Running'), findsNWidgets(2));
 
-    // Only the live task offers a stop, and it is a stop glyph, not an x.
+    // A live task offers a stop glyph, not an x.
     expect(find.byKey(const Key('background_task_stop_task-a')), findsOneWidget);
-    expect(find.byKey(const Key('background_task_stop_task-b')), findsNothing);
+    expect(find.byKey(const Key('background_task_stop_task-b')), findsOneWidget);
     final stopIcon = tester.widget<Icon>(
       find.descendant(
         of: find.byKey(const Key('background_task_stop_task-a')),
@@ -174,15 +200,11 @@ void main() {
     expect(cancelled, ['call-a']);
   });
 
-  testWidgets('tapping a task shows its tool, times, status and the result when finished', (tester) async {
+  testWidgets('tapping a live task shows its tool, move time and status', (tester) async {
     final movedAt = DateTime.utc(2026, 1, 1, 12, 1);
-    final finishedAt = DateTime.utc(2026, 1, 1, 12, 5);
     await pumpSheet(
       tester,
-      events: [
-        movedCall(taskId: 'task-a', toolCallId: 'call-a', at: movedAt),
-        resultEntry(taskId: 'task-a', status: 'done', at: finishedAt),
-      ],
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a', at: movedAt)],
     );
 
     expect(find.byKey(const Key('background_task_details_task-a')), findsNothing);
@@ -194,17 +216,16 @@ void main() {
     expect(find.byKey(const Key('background_task_tool_task-a')), findsOneWidget);
     expect(find.text('shell_execute'), findsWidgets);
     expect(find.byKey(const Key('background_task_moved_task-a')), findsOneWidget);
-    expect(find.byKey(const Key('background_task_finished_task-a')), findsOneWidget);
     expect(find.byKey(const Key('background_task_status_task-a')), findsOneWidget);
-    expect(find.byKey(const Key('background_task_result_task-a')), findsOneWidget);
-    expect(find.textContaining('hello world'), findsOneWidget);
+    expect(find.byKey(const Key('background_task_finished_task-a')), findsNothing);
+    expect(find.byKey(const Key('background_task_result_task-a')), findsNothing);
 
     await tester.tap(find.byKey(const Key('background_task_task-a')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('background_task_details_task-a')), findsNothing);
   });
 
-  testWidgets('the list updates live and a finished task stays', (tester) async {
+  testWidgets('the list updates live and a finished task leaves it', (tester) async {
     final events = [movedCall(taskId: 'task-a', toolCallId: 'call-a')];
     await pumpSheet(tester, events: events);
 
@@ -222,56 +243,144 @@ void main() {
       resultEntry(taskId: 'task-a', status: 'cancelled'),
     ];
     await pumpSheet(tester, events: finished);
-    expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
-    expect(find.byKey(const Key('background_task_stop_task-a')), findsNothing);
-    expect(find.text('Cancelled'), findsOneWidget);
+    expect(
+      find.byKey(const Key('background_task_task-a')),
+      findsNothing,
+      reason: 'a finished task stays in the conversation, not in this list',
+    );
+    expect(find.byKey(const Key('background_task_task-b')), findsOneWidget);
   });
 
-  testWidgets('a task waiting for the user says Waiting for you, live and after reload', (tester) async {
+  testWidgets('a moved call with a waiting card leaves the running section', (tester) async {
     final moved = movedCall(taskId: 'task-a', toolCallId: 'call-a');
 
     // Live: the durable block still says running, but the Client holds the
-    // pending card for that call, so the task is waiting.
+    // pending card for that call, so the call is listed as waiting instead.
     await pumpSheet(
       tester,
       events: [moved],
       pending: [pendingAskUser('call-a')],
     );
-    expect(find.text('Waiting for you'), findsOneWidget);
-    expect(find.text('Running'), findsNothing);
+    expect(find.byKey(const Key('waiting_request_req-1')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_task-a')), findsNothing);
 
-    // Reload: the durable row is the source, and no pending card survives.
-    await pumpSheet(
-      tester,
-      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a', state: 'awaiting_user')],
-    );
-    expect(find.text('Waiting for you'), findsOneWidget);
-    expect(find.text('Running'), findsNothing);
-
-    // A call with no pending card and no awaiting row is running again.
+    // No card: the call is running again.
     await pumpSheet(tester, events: [moved]);
-    expect(find.text('Running'), findsOneWidget);
-    expect(find.text('Waiting for you'), findsNothing);
+    expect(find.byKey(const Key('waiting_request_req-1')), findsNothing);
+    expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
   });
 
-  testWidgets('the row of a waiting task opens its card and closes the sheet first', (tester) async {
+  testWidgets('the row of a waiting request opens its card and closes the sheet first', (tester) async {
+    await pumpSheet(
+      tester,
+      pending: [waitingRequest('req-wait')],
+    );
+
+    await tester.tap(find.byKey(const Key('waiting_request_req-wait')));
+    await tester.pump();
+
+    expect(openedCards, ['session-1:req-wait']);
+    expect(order, ['dismiss', 'open:req-wait'], reason: 'the sheet closes before the card is revealed');
+  });
+
+  testWidgets('the waiting section comes first with every waiting kind', (tester) async {
     await pumpSheet(
       tester,
       events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
-      pending: [pendingAskUser('call-a')],
+      pending: [
+        waitingRequest('req-permission'),
+        waitingRequest('req-question', tool: 'system_ask_user'),
+        waitingRequest('req-secret', tool: DeviceSuspendedRequest.secretRequestToolName),
+      ],
     );
 
-    await tester.tap(find.byKey(const Key('background_task_task-a')));
-    await tester.pump();
+    expect(find.byKey(const Key('background_tasks_waiting_section')), findsOneWidget);
+    expect(find.byKey(const Key('background_tasks_running_section')), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byKey(const Key('background_tasks_waiting_section'))).dy,
+      lessThan(tester.getTopLeft(find.byKey(const Key('background_tasks_running_section'))).dy),
+    );
+    for (final id in ['req-permission', 'req-question', 'req-secret']) {
+      expect(find.byKey(Key('waiting_request_$id')), findsOneWidget, reason: id);
+    }
+    expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
+  });
 
-    expect(openedCards, ['session-1:req-1']);
-    expect(order, ['dismiss', 'open:req-1'], reason: 'the sheet closes before the card is revealed');
+  testWidgets('Skip all with one request sends it without a confirmation', (tester) async {
+    await pumpSheet(tester, pending: [waitingRequest('req-1')]);
+
+    await tester.tap(find.byKey(const Key('background_tasks_skip_all')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('background_tasks_skip_all_dialog')), findsNothing);
+    expect(skipped, ['req-1']);
+  });
+
+  testWidgets('Skip all above one asks first and then skips every request', (tester) async {
+    await pumpSheet(
+      tester,
+      pending: [waitingRequest('req-1'), waitingRequest('req-2')],
+    );
+
+    await tester.tap(find.byKey(const Key('background_tasks_skip_all')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('background_tasks_skip_all_dialog')), findsOneWidget);
+    expect(skipped, isEmpty);
+
+    await tester.tap(find.byKey(const Key('background_tasks_skip_all_confirm')));
+    await tester.pumpAndSettle();
+
+    expect(skipped, ['req-1', 'req-2']);
+  });
+
+  testWidgets('Skip all can be cancelled from its confirmation', (tester) async {
+    await pumpSheet(
+      tester,
+      pending: [waitingRequest('req-1'), waitingRequest('req-2')],
+    );
+
+    await tester.tap(find.byKey(const Key('background_tasks_skip_all')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(skipped, isEmpty);
+  });
+
+  testWidgets('Stop all with one task stops it without a confirmation', (tester) async {
+    await pumpSheet(tester, events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')]);
+
+    await tester.tap(find.byKey(const Key('background_tasks_stop_all')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('background_tasks_stop_all_dialog')), findsNothing);
+    expect(cancelled, ['call-a']);
+  });
+
+  testWidgets('Stop all above one asks first and then stops every live call', (tester) async {
+    await pumpSheet(
+      tester,
+      events: [
+        movedCall(taskId: 'task-a', toolCallId: 'call-a'),
+        movedCall(taskId: 'task-b', toolCallId: 'call-b', at: DateTime.utc(2026, 1, 1, 12, 2)),
+      ],
+    );
+
+    await tester.tap(find.byKey(const Key('background_tasks_stop_all')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('background_tasks_stop_all_dialog')), findsOneWidget);
+    expect(cancelled, isEmpty);
+
+    await tester.tap(find.byKey(const Key('background_tasks_stop_all_confirm')));
+    await tester.pumpAndSettle();
+
+    expect(cancelled, ['call-a', 'call-b']);
   });
 
   testWidgets('a row with no waiting card still expands its details', (tester) async {
     await pumpSheet(
       tester,
-      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a', state: 'awaiting_user')],
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
     );
 
     await tester.tap(find.byKey(const Key('background_task_task-a')));
@@ -283,18 +392,14 @@ void main() {
 
   testWidgets('360-wide Arabic RTL sheet keeps touch targets and never overflows', (tester) async {
     const liveId = 'task-live-0123456789abcdefghijklmnop';
-    const doneId = 'task-done-0123456789abcdefghijklmnop';
+    const secondId = 'task-two-0123456789abcdefghijklmnop';
     await pumpSheet(
       tester,
       events: [
         movedCall(taskId: liveId, toolCallId: 'call-live'),
-        movedCall(taskId: doneId, toolCallId: 'call-done', at: DateTime.utc(2026, 1, 1, 12, 1)),
-        resultEntry(
-          taskId: doneId,
-          status: 'timedOut',
-          text: 'Background task $doneId timed out.\nOutput:\n${'line of output\n' * 30}',
-        ),
+        movedCall(taskId: secondId, toolCallId: 'call-two', at: DateTime.utc(2026, 1, 1, 12, 1)),
       ],
+      pending: [waitingRequest('req-ar')],
       locale: const Locale('ar'),
       direction: TextDirection.rtl,
       size: const Size(360, 800),
@@ -305,13 +410,15 @@ void main() {
       const Size(48, 48),
       reason: 'the stop stays a touch target in the sheet',
     );
-    expect(find.byKey(const Key('background_task_stop_$doneId')), findsNothing);
-    expect(find.text('انتهت مهلتها'), findsOneWidget);
+    expect(find.text('ينتظرك'), findsWidgets);
+    expect(find.byKey(const Key('waiting_request_req-ar')), findsOneWidget);
+    expect(find.byKey(const Key('background_tasks_skip_all')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('background_task_$doneId')));
+    await tester.tap(find.byKey(const Key('background_task_$secondId')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('background_task_details_$doneId')), findsOneWidget);
-    expect(find.byKey(const Key('background_task_result_$doneId')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_details_$secondId')), findsOneWidget);
+    expect(find.text('قيد التشغيل'), findsWidgets);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the empty state is one message', (tester) async {
@@ -320,13 +427,10 @@ void main() {
     expect(find.text('No background tasks in this conversation.'), findsOneWidget);
   });
 
-  testWidgets('360-wide Arabic RTL sheet is mirrored with the task id and result LTR', (tester) async {
+  testWidgets('360-wide Arabic RTL sheet is mirrored with the task id LTR', (tester) async {
     await pumpSheet(
       tester,
-      events: [
-        movedCall(taskId: 'task-a', toolCallId: 'call-a'),
-        resultEntry(taskId: 'task-a', status: 'done'),
-      ],
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
       locale: const Locale('ar'),
       direction: TextDirection.rtl,
       size: const Size(360, 800),
@@ -338,7 +442,6 @@ void main() {
       TextDirection.rtl,
     );
     expect(find.text('المهام في الخلفية'), findsOneWidget);
-    expect(find.text('انتهت'), findsOneWidget);
 
     final idText = find.byKey(const Key('background_task_id_task-a'));
     expect(idText, findsOneWidget);
@@ -350,8 +453,6 @@ void main() {
 
     await tester.tap(find.byKey(const Key('background_task_task-a')));
     await tester.pumpAndSettle();
-    final result = find.byKey(const Key('background_task_result_task-a'));
-    expect(result, findsOneWidget);
-    expect(Directionality.of(tester.element(result)), TextDirection.ltr);
+    expect(find.byKey(const Key('background_task_details_task-a')), findsOneWidget);
   });
 }

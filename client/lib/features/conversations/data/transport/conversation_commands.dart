@@ -905,6 +905,7 @@ class ConversationCommands {
     DeviceSuspendedRequest request, {
     required bool allow,
     String? scope,
+    String? decision,
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
@@ -920,6 +921,9 @@ class ConversationCommands {
         'request_id': request.requestId,
         'allowed': allow,
         'scope': scope ?? request.scope,
+        // A skip is an explicit refusal: the Agent words it differently from a
+        // plain deny while never running the tool.
+        if (decision != null) 'decision': decision,
         if (comment != null && comment.trim().isNotEmpty) 'comment': comment.trim(),
         if (answer != null && answer.trim().isNotEmpty) 'answer': answer.trim(),
         // Secret values are sent exactly as typed and only in this field;

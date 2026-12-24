@@ -621,6 +621,73 @@ void main() {
     });
   }
 
+  List<CanonicalEvent> farUpCallMessages() => [
+    CanonicalEvent(
+      id: 'u-start',
+      kind: EventKind.userMessage,
+      status: EventStatus.done,
+      timestamp: DateTime.utc(2026, 12, 22, 9),
+      sessionId: 'session-1',
+      text: 'Start',
+    ),
+    CanonicalEvent(
+      id: 'tool-far',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      timestamp: DateTime.utc(2026, 12, 22, 9, 0, 1),
+      sessionId: 'session-1',
+      toolCallId: 'call-far',
+      tool: const {'name': 'shell_execute', 'output': 'ok'},
+    ),
+    for (var i = 0; i < 160; i++)
+      CanonicalEvent(
+        id: 'filler-$i',
+        kind: i.isEven ? EventKind.userMessage : EventKind.finalAnswer,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 12, 22, 9, 1).add(Duration(seconds: i)),
+        sessionId: 'session-1',
+        text: 'Filler $i ' * 6,
+      ),
+    CanonicalEvent(
+      id: 'u-last',
+      kind: EventKind.userMessage,
+      status: EventStatus.done,
+      timestamp: DateTime.utc(2026, 12, 22, 10),
+      sessionId: 'session-1',
+      text: 'Last',
+    ),
+  ];
+
+  testWidgets('a waiting row far above the open anchor mounts its card on reveal', (tester) async {
+    final reveal = PendingCardRevealController();
+    addTearDown(reveal.dispose);
+    await pumpView(
+      tester,
+      initialMessages: farUpCallMessages(),
+      pending: [permissionRequest(id: 'perm-far', toolCallId: 'call-far')],
+      size: const Size(800, 600),
+      pendingCardReveal: reveal,
+    );
+    await tester.pumpAndSettle();
+
+    final card = find.byKey(const ValueKey('pending_card:perm-far'));
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(card, findsNothing, reason: 'the far-up row is outside the built range');
+
+    reveal.reveal('session-1', 'perm-far');
+    await tester.pumpAndSettle();
+
+    expect(card, findsOneWidget);
+    final rect = tester.getRect(card);
+    final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
+    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(rect.bottom, lessThanOrEqualTo(composerTop));
+  });
+
   testWidgets('scrolls away with messages and comes back at the end', (tester) async {
     final many = longMessages();
     await pumpView(

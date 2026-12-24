@@ -230,19 +230,21 @@ without a follow-up snapshot.
 
 The Background tasks tab rows of a waiting task lead back to that card: the
 row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
-session and request id of the card, the conversation retries jumping toward the
-card's timeline row across bounded frames until that row mounts, and the mounted
-row highlights that card once per reveal request and reveals it through
-`StreamRevealTimelineController` from its laid-out position and the timeline's
-known composer inset, so a card that fits shows completely above the composer
-and a card taller than the visible band aligns to its top; bounded post-frame
-recomputation keeps that target correct while a jump lays out the lazy row or
-a kept-alive card, and the reveal ends tail follow and queued frames like a
-user scroll away. On the phone sheet the tab dismisses the sheet first. The
-intent stays in the controller until a destination mounts and consumes it, so a
-request made while the tail is offscreen is not lost, and a stale intent never
-fires in another conversation. A row whose card the Client does not hold still
-expands its details instead. When an explicit
+session and request id of the card, the conversation seeks by timeline item
+index (`StreamRevealTimelineController.seekToItemIndex`) - bisecting the known
+scroll extent by item index, guided by the view's built index range, until the
+card's row is built and mounted however far above the open anchor it sits - and
+the mounted row highlights that card once per reveal request and reveals it
+through `StreamRevealTimelineController` from its laid-out position and the
+timeline's known composer inset, so a card that fits shows completely above the
+composer and a card taller than the visible band aligns to its top; bounded
+post-frame recomputation keeps that target correct while a seek lays out newly
+built rows or a kept-alive card, and the reveal ends tail follow and queued
+frames like a user scroll away. On the phone sheet the tab dismisses the sheet
+first. The intent stays in the controller until a destination mounts and
+consumes it, so a request made while the tail is offscreen is not lost, and a
+stale intent never fires in another conversation. A row whose card the Client
+does not hold still expands its details instead. When an explicit
 `tool_permission_resolved` ends a waiting card, `PendingCardLifecycle` asks
 `ConversationState.resumeAwaitingBackgroundRow` to move that call's
 `awaiting_user` row back to `running` immediately (mirroring
@@ -254,8 +256,26 @@ task id - never another task's, even when ordinary precedence accepts the event
 ordinary tool-call precedence is unchanged. The tab projects
 through `BackgroundTasksProjection`, which gates the per-task work on a cheap
 change signal: the background-relevant events compared by identity plus the
-awaiting calls of the pending cards, so a streamed text delta re-projects
+session's waiting list compared by value, so a streamed text delta re-projects
 nothing while both live transitions update the row immediately.
+
+The tab renders one list in two sections. "Waiting for you" holds every
+effective pending request - question, permission, or secret - whether or not
+its task moved to the background, and a task with a waiting card appears only
+there. "Running in the background" holds live background tasks that have no
+waiting card. Each waiting row is a compact link to the card, never a second
+card instance, so a card keeps its drafts, keys, and local state; each running
+row expands its details or stops its task. Skip all sends `allowed: false` with
+`decision: 'skip'` through the same suspended-request path as a single skip and
+never runs a skipped permission's command; Stop all cancels every running task.
+Both ask for confirmation only when their count is above one. A finished task
+leaves both sections and stays in the conversation.
+
+The same `BackgroundTasksProjection` instance feeds the status indicator the
+activity bar shows beside the elapsed timer: it names only non-zero counts
+("N running in the background", "M waiting for you"), keeps the bar visible
+while the Agent is idle, and opens this tab. There is one waiting list and one
+store for the tab, the indicator, and the timeline cards.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An

@@ -537,6 +537,7 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
     DeviceSuspendedRequest request, {
     required bool allow,
     String? scope,
+    String? decision,
     String? comment,
     String? answer,
     Map<String, String>? secretValues,

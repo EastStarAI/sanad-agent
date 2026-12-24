@@ -189,7 +189,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Waiting for you'), findsOneWidget);
+    expect(find.byKey(const Key('waiting_request_req-1')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_task-w')), findsNothing);
     expect(projection.projectionCount, 1);
 
     // Streamed text delta projects nothing.
@@ -237,7 +238,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Finished'), findsOneWidget);
+    expect(
+      find.byKey(const Key('background_task_task-w')),
+      findsNothing,
+      reason: 'a finished task leaves the list and stays in the conversation',
+    );
     expect(projection.projectionCount, 3);
   });
 }

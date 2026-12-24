@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
-import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -13,45 +12,33 @@ import 'package:sanad_client/core/navigation/conversation_route_ownership.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
-import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
-import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
-import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
-import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
-import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_app_bar.dart';
-import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
-import 'package:sanad_client/features/conversations/data/repositories/conversation_media_loader_resolver.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
-import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
-import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
-import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_search_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
-import 'package:sanad_client/features/home/presentation/widgets/history_transition_overlay.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_dismiss_host.dart';
+import 'package:sanad_client/features/home/presentation/widgets/home_main_content.dart';
 import 'package:sanad_client/features/home/presentation/widgets/provider_setup_gate.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
-import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_tab_registry_composition.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
@@ -286,8 +273,22 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   /// One reveal intent from the Background tasks tab to the conversation.
   final PendingCardRevealController _pendingCardReveal = PendingCardRevealController();
 
+  /// The one projection of the waiting list and the indicator: the tab host
+  /// and the status bar read the same cached view.
+  final BackgroundTasksProjection _backgroundTasksProjection = BackgroundTasksProjection();
+
   void _openPendingCard(String sessionId, String requestId) =>
       _pendingCardReveal.reveal(sessionId, requestId);
+
+  /// Skips one waiting request through the same conversation cubit its card
+  /// uses; the Agent never runs a skipped permission's command.
+  void _skipWaitingRequest(DeviceSuspendedRequest request) {
+    unawaited(
+      context.read<ConversationInputCubit>().skipPendingSuspendedRequest(
+        request: request,
+      ),
+    );
+  }
 
   void _syncOpenFileTabs() {
     _fileViewerStore.syncOpenPaths(
@@ -325,7 +326,9 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       filesTreeController: _filesTreeController,
       fileViewerStore: _fileViewerStore,
       onCancelBackgroundTask: _cancelBackgroundTask,
+      onSkipWaitingRequest: _skipWaitingRequest,
       onOpenPendingCard: _openPendingCard,
+      backgroundTasksProjection: _backgroundTasksProjection,
     );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -702,11 +705,12 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                   rightPanelTabRegistry: _rightPanelTabRegistry,
                   child:
                       deviceContent ??
-                      _MainContent(
+                      HomeMainContent(
                         isMobile: !isDesktop,
                         rightPanelController: _rightPanelController,
                         onOpenFile: _openFileInRightPanel,
                         pendingCardReveal: _pendingCardReveal,
+                        backgroundTasksProjection: _backgroundTasksProjection,
                       ),
                 );
                 return SchedulesChromeScope(
@@ -737,243 +741,6 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
         ),
       ), // end BlocListener<DeviceCubit>
       ), // end ConversationSearchShortcut
-    );
-  }
-}
-
-// ─── Main content ─────────────────────────────────────────────────────────────
-
-class _MainContent extends StatelessWidget {
-  final bool isMobile;
-  final RightPanelController? rightPanelController;
-  final ValueChanged<String>? onOpenFile;
-  final PendingCardRevealController pendingCardReveal;
-
-  const _MainContent({
-    required this.isMobile,
-    required this.pendingCardReveal,
-    this.rightPanelController,
-    this.onOpenFile,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return BlocBuilder<DeviceCubit, DeviceState>(
-      builder: (context, deviceState) {
-        return BlocBuilder<SessionMessagesCubit, SessionMessagesState>(
-          builder: (context, messagesState) {
-            return BlocBuilder<SessionCubit, SessionState>(
-              builder: (context, sessionState) {
-                final visualState = messagesState.visualState;
-                final activeDevice = deviceState is DeviceActive ? deviceState.activeAgent : null;
-                final presentedSession = _resolvePresentedSession(
-                  activeSessionId: messagesState.activeSessionId,
-                  requestedSessionId: messagesState.requestedSessionId,
-                  selectedSession: sessionState.selectedSession,
-                  agentSessions: sessionState.agentSessions,
-                );
-                // The tool row of a background task is the remaining entry
-                // point; it reads the presented Agent's capability here and
-                // the plus menu reads the same capability through its
-                // registry entry.
-                final backgroundTasksAvailable = context.select<DeviceCapabilitiesCubit, bool>(
-                  (cubit) => cubit.state
-                      .getForAgent(presentedSession?.deviceId ?? '')
-                      .backgroundCapableTools
-                      .isNotEmpty,
-                );
-                final mainContent = _buildChat(
-                  context,
-                  presentedDeviceId: presentedSession?.deviceId,
-                  messagesState: messagesState,
-                  visualState: visualState,
-                  backgroundTasksAvailable: backgroundTasksAvailable,
-                );
-
-                final conversation = Stack(
-                  children: [
-                    Positioned.fill(child: mainContent),
-                    if (visualState.showAppBar)
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        child: ConversationAppBar(
-                          key: ValueKey('app_bar_${presentedSession?.id ?? 'pending'}'),
-                          sessionTitle: presentedSession?.title,
-                          workspace: _workspaceFromSession(presentedSession),
-                          device: activeDevice,
-                          isMobile: isMobile,
-                          onMenuPressed: isMobile ? () => Scaffold.of(context).openDrawer() : null,
-                        ),
-                      ),
-                  ],
-                );
-                return Stack(
-                  children: [
-                    Positioned.fill(child: conversation),
-                    if (messagesState.showDelayedLoading || messagesState.historyLoadError != null)
-                      HistoryTransitionOverlay(
-                        error: messagesState.historyLoadError,
-                        onRetry: messagesState.historyLoadError == null
-                            ? null
-                            : context.read<SessionMessagesCubit>().retryHistoryLoad,
-                      ),
-                  ],
-                );
-              },
-            );
-          },
-        );
-      },
-    );
-  }
-
-  DeviceWorkspace? _workspaceFromSession(Session? session) {
-    if (session == null) return null;
-    final workspaceId = session.workspaceId?.trim();
-    final execRoot =
-        session.metadata?['execution_root']?.toString().trim() ??
-        (session.workspacePath?.trim().isNotEmpty == true ? session.workspacePath!.trim() : null);
-
-    if (workspaceId == null || workspaceId.isEmpty) {
-      if (execRoot != null && execRoot.isNotEmpty) {
-        final folderName = execRoot.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).lastOrNull ?? 'Workspace';
-        return DeviceWorkspace(
-          id: execRootWorkspaceId(execRoot),
-          name: folderName,
-          path: execRoot,
-          trustState: 'untrusted',
-        );
-      }
-      return null;
-    }
-
-    final folderName = session.workspaceName?.trim().isNotEmpty == true
-        ? session.workspaceName!.trim()
-        : (execRoot != null && execRoot.isNotEmpty
-              ? execRoot.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).lastOrNull ?? 'Workspace'
-              : workspaceId);
-
-    return DeviceWorkspace(
-      id: workspaceId,
-      name: folderName,
-      path: session.workspacePath ?? (execRoot ?? ''),
-      trustState: session.workspaceTrustState ?? 'untrusted',
-    );
-  }
-
-  Session? _resolvePresentedSession({
-    required String? activeSessionId,
-    String? requestedSessionId,
-    required Session? selectedSession,
-    required Map<String, List<Session>> agentSessions,
-  }) {
-    final targetId = activeSessionId ?? requestedSessionId ?? selectedSession?.id;
-    if (targetId == null) return null;
-    if (selectedSession?.id == targetId) return selectedSession;
-    for (final sessions in agentSessions.values) {
-      final match = sessions.where((s) => s.id == targetId).firstOrNull;
-      if (match != null) return match;
-    }
-    return selectedSession;
-  }
-
-  Widget _buildChat(
-    BuildContext context, {
-    required String? presentedDeviceId,
-    required SessionMessagesState messagesState,
-    required ConversationVisualState visualState,
-    required bool backgroundTasksAvailable,
-  }) {
-    final inputCubit = context.read<ConversationInputCubit>();
-    final messagesCubit = context.read<SessionMessagesCubit>();
-    final cacheRepository = context.read<ConversationCacheRepository>();
-    final sessionId = messagesState.activeSessionId;
-    final composerSessionId = messagesState.requestedSessionId ?? sessionId;
-    final viewportAnchorEventId = presentedDeviceId == null || sessionId == null
-        ? null
-        : cacheRepository.sessionViewportAnchor(presentedDeviceId, sessionId);
-    final hasActiveWork = messagesState.executionSnapshot?.hasActiveWork ?? messagesState.isProcessing;
-    final activityEligible =
-        messagesState.error == null &&
-        messagesState.attentionState?.visualState == SessionAttentionVisualState.runningOrResuming;
-    final mediaLoaders = getIt<ConversationMediaLoaderResolver>().resolve(
-      presentedDeviceId,
-    );
-    final supportsPendingSteerSendNow = context.select<DeviceCapabilitiesCubit, bool>(
-      (cubit) => cubit.state.getForAgent(presentedDeviceId ?? '').supportsPendingSteerSendNow,
-    );
-
-    final authOwnershipEpoch = context.select<AuthCubit?, String>((auth) {
-      if (auth == null) return 'anonymous';
-      final ownership = auth.ownershipGeneration;
-      final state = auth.state;
-      return state is AuthAuthenticated ? 'user:${state.userId}:$ownership' : 'anonymous:$ownership';
-    });
-    final markdownScopeKey =
-        '${presentedDeviceId ?? ''}|${sessionId ?? ''}|'
-        '${messagesState.historyOpenRevision}|$authOwnershipEpoch';
-
-    final conversation = MarkdownRenderScope(
-      scopeKey: markdownScopeKey,
-      child: BackgroundToolControlsHost(
-        deviceId: presentedDeviceId,
-        child: BrainActivityView(
-        key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
-        messagesStream: null,
-        initialMessages: messagesState.messages,
-        sessionId: sessionId,
-        composerSessionId: composerSessionId,
-        pendingCardReveal: pendingCardReveal,
-        viewImageMediaLoader: mediaLoaders.viewImage,
-        userAttachmentMediaLoader: mediaLoaders.attachment,
-        attachmentCapability: () => context.read<DeviceCapabilitiesCubit>().state.getForAgent(presentedDeviceId ?? ''),
-        initialViewportAnchorEventId: viewportAnchorEventId,
-        followLatestOnOpen: hasActiveWork,
-        activityEligible: activityEligible,
-        executionSnapshot: messagesState.executionSnapshot,
-        onViewportAnchorChanged: presentedDeviceId == null || sessionId == null
-            ? null
-            : (eventId) => cacheRepository.recordSessionViewportAnchor(
-                presentedDeviceId,
-                sessionId,
-                eventId,
-              ),
-        visualState: visualState,
-        pendingSteerCancellationRequestIds: messagesState.pendingSteerCancellationRequestIds,
-        pendingSteerSendNowInFlightMessageIds: messagesState.pendingSteerSendNowInFlightMessageIds,
-        supportsPendingSteerSendNow: supportsPendingSteerSendNow,
-        hasOlderHistory: messagesState.hasOlderHistory,
-        isOlderHistoryLoading: messagesState.isOlderHistoryLoading,
-        olderHistoryError: messagesState.olderHistoryError,
-        onLoadOlderHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
-            ? null
-            : messagesCubit.loadOlderHistory,
-        hasNewerHistory: messagesState.hasNewerHistory,
-        isNewerHistoryLoading: messagesState.isNewerHistoryLoading,
-        newerHistoryError: messagesState.newerHistoryError,
-        onLoadNewerHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
-            ? null
-            : messagesCubit.loadNewerHistory,
-        onLoadAnchoredHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
-            ? null
-            : messagesCubit.loadAnchoredHistory,
-        onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) async {
-          await inputCubit.sendMessage(text, intent: intent, sendStamp: sendStamp);
-        },
-        onStop: () async {
-          await inputCubit.stop();
-        },
-      ),
-      ),
-    );
-    return RightPanelOpenIntent(
-      openFile: rightPanelController == null ? null : onOpenFile,
-      openBackgroundTasks: rightPanelController == null || !backgroundTasksAvailable
-          ? null
-          : () => rightPanelController!.open(const RightPanelTab.backgroundTasks()),
-      child: conversation,
     );
   }
 }

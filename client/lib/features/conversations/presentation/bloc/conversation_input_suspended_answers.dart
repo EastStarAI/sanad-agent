@@ -43,6 +43,23 @@ mixin ConversationInputSuspendedAnswers on Cubit<ConversationInputState> {
     }
   }
 
+  /// Skips one waiting request without answering it: an explicit refusal for
+  /// every kind, so a permission never runs its command and a question or
+  /// secret ends unanswered. The Agent words the skip from `decision`.
+  Future<void> skipPendingSuspendedRequest({
+    required DeviceSuspendedRequest request,
+  }) async {
+    try {
+      await messagesCubit.respondToSuspendedRequest(
+        request,
+        allow: false,
+        decision: 'skip',
+      );
+    } catch (e) {
+      emit(state.copyWith(error: e.toString()));
+    }
+  }
+
   /// Sends secret values for a `system_request_secret` form. The values go
   /// only into the response command and are never kept in Client state.
   Future<void> submitSecretRequest({

@@ -5,7 +5,6 @@ import 'package:sanad_client/features/devices/domain/stores/device_capabilities_
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
-import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
@@ -123,7 +122,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       nextMessageProviderByAgentId: _nextMessageProviderByAgentId,
       nextMessageModelByAgentId: _nextMessageModelByAgentId,
       nextMessageThinkingByAgentId: _nextMessageThinkingByAgentId,
-      selectedWorkspaceForAgent: _selectedWorkspaceForAgent,
+      selectedWorkspaceForAgent: _workspaceCoordinator.selectedWorkspaceForAgent,
       getSupportsPendingSteerSendNow: () => capabilitiesStore?.getForAgent(_currentAgent?.id ?? '').supportsPendingSteerSendNow ?? false,
       getSupportsBackgroundTools: () => capabilitiesStore?.getForAgent(_currentAgent?.id ?? '').backgroundCapableTools.isNotEmpty ?? false,
     );
@@ -147,8 +146,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       getState: () => state,
       emit: emit,
       nextMessageThinkingByAgentId: _nextMessageThinkingByAgentId,
-      selectedWorkspaceForAgent: _selectedWorkspaceForAgent,
-      requiresWorkspace: _requiresWorkspace,
+      selectedWorkspaceForAgent: _workspaceCoordinator.selectedWorkspaceForAgent,
+      requiresWorkspace: _workspaceCoordinator.requiresWorkspace,
       effectiveProviderFor: _effectiveProviderFor,
       effectiveModelFor: _effectiveModelFor,
       freshSessionIdsAwaitingFirstTurn: _freshSessionIdsAwaitingFirstTurn,
@@ -214,8 +213,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       final routeChangedForActiveSession =
           (nextSessionId != null && _routeContext.syncConfirmedRouteFromSession(selectedSession)) ||
           adoptedDeferredThinking;
-      final currentWorkspace = _currentAgent == null ? null : _selectedWorkspaceForAgent(_currentAgent!);
-      final newPermissionMode = _permissionModeForWorkspace(currentWorkspace);
+      final currentWorkspace = _currentAgent == null ? null : _workspaceCoordinator.selectedWorkspaceForAgent(_currentAgent!);
+      final newPermissionMode = _workspaceCoordinator.permissionModeForWorkspace(currentWorkspace);
       final permissionChanged = state.permissionMode != newPermissionMode;
       final workspaceChanged = state.selectedWorkspace?.id != currentWorkspace?.id;
       if (routeChangedForActiveSession || permissionChanged || workspaceChanged) {
@@ -252,10 +251,10 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           nextMessageThinkingMode: currentAgent == null ? null : _nextMessageThinkingByAgentId[currentAgent.id],
           clearNextMessageThinkingMode: currentAgent == null && state.nextMessageThinkingMode != null,
           availableWorkspaces: _workspacesForAgent(currentAgent?.id),
-          selectedWorkspace: currentAgent == null ? null : _selectedWorkspaceForAgent(currentAgent),
+          selectedWorkspace: currentAgent == null ? null : _workspaceCoordinator.selectedWorkspaceForAgent(currentAgent),
           clearSelectedWorkspace: currentAgent == null,
           isLoadingWorkspaces: _isLoadingWorkspaces(currentAgent?.id),
-          requiresWorkspace: currentAgent != null && _requiresWorkspace(currentAgent),
+          requiresWorkspace: currentAgent != null && _workspaceCoordinator.requiresWorkspace(currentAgent),
           clearPendingSuspendedRequest: true,
           clearRuntimeNotice: true,
           clearExecutionSnapshot: true,
@@ -274,7 +273,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       return;
     }
 
-    if (!_sessionMatchesAgent(selectedSession, _currentAgent)) {
+    if (!SessionWorkspaceCoordinator.sessionMatchesAgent(selectedSession, _currentAgent)) {
       _scheduleDelayedLoading(nextSessionId);
       emit(
         state.copyWith(
@@ -289,7 +288,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
 
     final agent = _currentAgent;
     if (agent != null) {
-      final sessionWorkspace = _workspaceFromSession(selectedSession);
+      final sessionWorkspace = _workspaceCoordinator.workspaceFromSession(selectedSession);
       _workspaceCoordinator.setSessionWorkspace(
         agent,
         sessionWorkspace,
@@ -319,13 +318,13 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           nextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id],
           clearNextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id] == null,
           availableWorkspaces: _workspacesForAgent(agent.id),
-          selectedWorkspace: _selectedWorkspaceForAgent(agent),
-          clearSelectedWorkspace: _selectedWorkspaceForAgent(agent) == null,
+          selectedWorkspace: _workspaceCoordinator.selectedWorkspaceForAgent(agent),
+          clearSelectedWorkspace: _workspaceCoordinator.selectedWorkspaceForAgent(agent) == null,
           isLoadingWorkspaces: _isLoadingWorkspaces(agent.id),
-          requiresWorkspace: _requiresWorkspace(agent),
-          permissionMode: _permissionModeForWorkspace(_selectedWorkspaceForAgent(agent)),
-          isLoadingPermissionMode: _isLoadingPermissionModeForWorkspace(
-            _selectedWorkspaceForAgent(agent),
+          requiresWorkspace: _workspaceCoordinator.requiresWorkspace(agent),
+          permissionMode: _workspaceCoordinator.permissionModeForWorkspace(_workspaceCoordinator.selectedWorkspaceForAgent(agent)),
+          isLoadingPermissionMode: _workspaceCoordinator.isLoadingPermissionModeForWorkspace(
+            _workspaceCoordinator.selectedWorkspaceForAgent(agent),
           ),
           pendingSuspendedRequest: attention?.pendingSuspendedRequest,
           pendingSuspendedRequests: attention?.pendingSuspendedRequests ?? const [],
@@ -356,8 +355,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           isHistoryLoading: true,
           showDelayedLoading: false,
           clearHistoryLoadError: true,
-          selectedWorkspace: _selectedWorkspaceForAgent(agent),
-          clearSelectedWorkspace: _selectedWorkspaceForAgent(agent) == null,
+          selectedWorkspace: _workspaceCoordinator.selectedWorkspaceForAgent(agent),
+          clearSelectedWorkspace: _workspaceCoordinator.selectedWorkspaceForAgent(agent) == null,
         ),
       );
 
@@ -527,13 +526,13 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           nextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id],
           clearNextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id] == null,
           availableWorkspaces: _workspacesForAgent(agent.id),
-          selectedWorkspace: _selectedWorkspaceForAgent(agent),
-          clearSelectedWorkspace: _selectedWorkspaceForAgent(agent) == null,
+          selectedWorkspace: _workspaceCoordinator.selectedWorkspaceForAgent(agent),
+          clearSelectedWorkspace: _workspaceCoordinator.selectedWorkspaceForAgent(agent) == null,
           isLoadingWorkspaces: _isLoadingWorkspaces(agent.id),
-          requiresWorkspace: _requiresWorkspace(agent),
-          permissionMode: _permissionModeForWorkspace(_selectedWorkspaceForAgent(agent)),
-          isLoadingPermissionMode: _isLoadingPermissionModeForWorkspace(
-            _selectedWorkspaceForAgent(agent),
+          requiresWorkspace: _workspaceCoordinator.requiresWorkspace(agent),
+          permissionMode: _workspaceCoordinator.permissionModeForWorkspace(_workspaceCoordinator.selectedWorkspaceForAgent(agent)),
+          isLoadingPermissionMode: _workspaceCoordinator.isLoadingPermissionModeForWorkspace(
+            _workspaceCoordinator.selectedWorkspaceForAgent(agent),
           ),
           pendingSuspendedRequest: attention?.pendingSuspendedRequest,
           pendingSuspendedRequests: attention?.pendingSuspendedRequests ?? const [],
@@ -585,11 +584,11 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     _currentAgent = agent;
 
     if (agent != null) {
-      unawaited(_ensureWorkspacesForAgent(agent));
+      unawaited(_workspaceCoordinator.ensureWorkspacesForAgent(agent));
       final selectedSession = sessionCubit.state.selectedSession;
       final shouldLoadSelectedSession =
-          selectedSession?.id == _selectedSessionId && _sessionMatchesAgent(selectedSession, agent);
-      final sessionWorkspace = shouldLoadSelectedSession ? _workspaceFromSession(selectedSession) : null;
+          selectedSession?.id == _selectedSessionId && SessionWorkspaceCoordinator.sessionMatchesAgent(selectedSession, agent);
+      final sessionWorkspace = shouldLoadSelectedSession ? _workspaceCoordinator.workspaceFromSession(selectedSession) : null;
       // Only a resolved session workspace replaces the agent's selection here;
       // without one the current (possibly manual) selection is kept.
       if (sessionWorkspace != null) {
@@ -671,12 +670,12 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
                 pendingNextMessageModel: _pendingModelForSession(_selectedSessionId),
                 nextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id],
                 availableWorkspaces: _workspacesForAgent(agent.id),
-                selectedWorkspace: _selectedWorkspaceForAgent(agent),
-                clearSelectedWorkspace: _selectedWorkspaceForAgent(agent) == null,
+                selectedWorkspace: _workspaceCoordinator.selectedWorkspaceForAgent(agent),
+                clearSelectedWorkspace: _workspaceCoordinator.selectedWorkspaceForAgent(agent) == null,
                 isLoadingWorkspaces: _isLoadingWorkspaces(agent.id),
-                requiresWorkspace: _requiresWorkspace(agent),
-                permissionMode: _permissionModeForWorkspace(_selectedWorkspaceForAgent(agent)),
-                isLoadingPermissionMode: _isLoadingPermissionModeForWorkspace(_selectedWorkspaceForAgent(agent)),
+                requiresWorkspace: _workspaceCoordinator.requiresWorkspace(agent),
+                permissionMode: _workspaceCoordinator.permissionModeForWorkspace(_workspaceCoordinator.selectedWorkspaceForAgent(agent)),
+                isLoadingPermissionMode: _workspaceCoordinator.isLoadingPermissionModeForWorkspace(_workspaceCoordinator.selectedWorkspaceForAgent(agent)),
                 pendingSuspendedRequest: initialAttention?.pendingSuspendedRequest,
                 pendingSuspendedRequests: initialAttention?.pendingSuspendedRequests ?? const [],
                 clearPendingSuspendedRequest: initialAttention?.pendingSuspendedRequest == null,
@@ -719,11 +718,11 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
             pendingNextMessageModel: _pendingModelForSession(activeSessionId),
             nextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id],
             availableWorkspaces: _workspacesForAgent(agent.id),
-            selectedWorkspace: _selectedWorkspaceForAgent(agent),
+            selectedWorkspace: _workspaceCoordinator.selectedWorkspaceForAgent(agent),
             isLoadingWorkspaces: _isLoadingWorkspaces(agent.id),
-            requiresWorkspace: _requiresWorkspace(agent),
-            permissionMode: _permissionModeForWorkspace(_selectedWorkspaceForAgent(agent)),
-            isLoadingPermissionMode: _isLoadingPermissionModeForWorkspace(_selectedWorkspaceForAgent(agent)),
+            requiresWorkspace: _workspaceCoordinator.requiresWorkspace(agent),
+            permissionMode: _workspaceCoordinator.permissionModeForWorkspace(_workspaceCoordinator.selectedWorkspaceForAgent(agent)),
+            isLoadingPermissionMode: _workspaceCoordinator.isLoadingPermissionModeForWorkspace(_workspaceCoordinator.selectedWorkspaceForAgent(agent)),
             pendingSuspendedRequest: attention?.pendingSuspendedRequest,
             pendingSuspendedRequests: attention?.pendingSuspendedRequests ?? const [],
             clearPendingSuspendedRequest: attention?.pendingSuspendedRequest == null,
@@ -762,7 +761,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
 
   bool _selectedSessionBelongsToCurrentClient() {
     final selectedSession = sessionCubit.state.selectedSession;
-    return selectedSession?.id == _selectedSessionId && _sessionMatchesAgent(selectedSession, _currentAgent);
+    return selectedSession?.id == _selectedSessionId && SessionWorkspaceCoordinator.sessionMatchesAgent(selectedSession, _currentAgent);
   }
 
   String? _resolvedActiveSessionId() {
@@ -894,6 +893,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     DeviceSuspendedRequest request, {
     required bool allow,
     String? scope,
+    String? decision,
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
@@ -904,6 +904,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         request,
         allow: allow,
         scope: scope,
+        decision: decision,
         comment: comment,
         answer: answer,
         secretValues: secretValues,
@@ -1175,12 +1176,12 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         nextMessageThinkingMode: agent == null ? null : _nextMessageThinkingByAgentId[agent.id],
         clearNextMessageThinkingMode: agent == null || _nextMessageThinkingByAgentId[agent.id] == null,
         availableWorkspaces: _workspacesForAgent(agent?.id),
-        selectedWorkspace: agent == null ? null : _selectedWorkspaceForAgent(agent),
+        selectedWorkspace: agent == null ? null : _workspaceCoordinator.selectedWorkspaceForAgent(agent),
         isLoadingWorkspaces: _isLoadingWorkspaces(agent?.id),
-        requiresWorkspace: agent != null && _requiresWorkspace(agent),
-        permissionMode: _permissionModeForWorkspace(agent == null ? null : _selectedWorkspaceForAgent(agent)),
-        isLoadingPermissionMode: _isLoadingPermissionModeForWorkspace(
-          agent == null ? null : _selectedWorkspaceForAgent(agent),
+        requiresWorkspace: agent != null && _workspaceCoordinator.requiresWorkspace(agent),
+        permissionMode: _workspaceCoordinator.permissionModeForWorkspace(agent == null ? null : _workspaceCoordinator.selectedWorkspaceForAgent(agent)),
+        isLoadingPermissionMode: _workspaceCoordinator.isLoadingPermissionModeForWorkspace(
+          agent == null ? null : _workspaceCoordinator.selectedWorkspaceForAgent(agent),
         ),
         pendingSuspendedRequest: attention?.pendingSuspendedRequest,
         pendingSuspendedRequests: attention?.pendingSuspendedRequests ?? const [],
@@ -1237,29 +1238,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         description: description,
       );
 
-  Future<void> _ensureWorkspacesForAgent(DeviceConfig agent, {bool force = false}) =>
-      _workspaceCoordinator.ensureWorkspacesForAgent(agent, force: force);
-
   Future<WorkspacePolicyChangeFailure?> setWorkspacePermissionMode(WorkspacePermissionMode permissionMode) =>
       _workspaceCoordinator.setWorkspacePermissionMode(permissionMode);
-
-  bool _sessionMatchesAgent(Session? session, DeviceConfig? agent) =>
-      SessionWorkspaceCoordinator.sessionMatchesAgent(session, agent);
-
-  DeviceWorkspace? _selectedWorkspaceForAgent(DeviceConfig agent) =>
-      _workspaceCoordinator.selectedWorkspaceForAgent(agent);
-
-  DeviceWorkspace? _workspaceFromSession(Session? session) =>
-      _workspaceCoordinator.workspaceFromSession(session);
-
-  bool _requiresWorkspace(DeviceConfig agent) =>
-      _workspaceCoordinator.requiresWorkspace(agent);
-
-  WorkspacePermissionMode _permissionModeForWorkspace(DeviceWorkspace? workspace) =>
-      _workspaceCoordinator.permissionModeForWorkspace(workspace);
-
-  bool _isLoadingPermissionModeForWorkspace(DeviceWorkspace? workspace) =>
-      _workspaceCoordinator.isLoadingPermissionModeForWorkspace(workspace);
 
   @override
   Future<void> close() async {

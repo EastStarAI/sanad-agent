@@ -702,6 +702,7 @@ class SocketConversationRepository
     DeviceSuspendedRequest request, {
     required bool allow,
     String? scope,
+    String? decision,
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
@@ -712,6 +713,7 @@ class SocketConversationRepository
       request,
       allow: allow,
       scope: scope,
+      decision: decision,
       comment: comment,
       answer: answer,
       secretValues: secretValues,

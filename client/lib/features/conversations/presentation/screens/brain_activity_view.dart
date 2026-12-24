@@ -13,7 +13,7 @@ import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.da
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_status_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/completion_paint_observer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
@@ -38,6 +38,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/conversat
 import 'package:sanad_client/features/conversations/presentation/utils/manual_scroll_anchor_tracker.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/pending_cards_timeline.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/pending_card_reveal_controller.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_clock.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_expansion_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchors.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_scroll_metrics_tracker.dart';
@@ -77,6 +78,10 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   final bool activityEligible;
   @override
   final SessionExecutionSnapshot? executionSnapshot;
+
+  /// The waiting/background entry point shown in the status bar; it keeps the
+  /// bar visible while the Agent is idle.
+  final Widget? waitingIndicator;
   final Set<String> pendingSteerCancellationRequestIds;
   final Set<String> pendingSteerSendNowInFlightMessageIds;
   final bool supportsPendingSteerSendNow;
@@ -120,6 +125,7 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.visualState = ConversationVisualState.newConversation,
     this.activityEligible = false,
     this.executionSnapshot,
+    this.waitingIndicator,
     this.pendingSteerCancellationRequestIds = const {},
     this.pendingSteerSendNowInFlightMessageIds = const {},
     this.supportsPendingSteerSendNow = false,
@@ -179,8 +185,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   List<ConversationTimelineItem> _timelineItems = [];
   StreamSubscription<List<CanonicalEvent>>? _messagesSubscription;
   final TimelineExpansionState _expansion = TimelineExpansionState();
-  late final ValueNotifier<DateTime> _clockNotifier = ValueNotifier<DateTime>(DateTime.now());
-  Timer? _clockTimer;
+  late final TimelineClock _clock = TimelineClock();
   final Set<String> _pendingEntranceEventIds = {};
 
   late final InlineTurnEditController _inlineEditor;
@@ -278,8 +283,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   void dispose() {
     widget.pendingCardReveal?.removeListener(_onPendingCardReveal);
     WidgetsBinding.instance.removeObserver(this);
-    _clockTimer?.cancel();
-    _clockNotifier.dispose();
+    _clock.dispose();
     unawaited(_messagesSubscription?.cancel());
     _inlineEditor.dispose();
     _scrollController.dispose();
@@ -290,13 +294,30 @@ class _BrainActivityViewState extends State<BrainActivityView>
     final itemId = _pendingCards.reveal(widget.pendingCardReveal, widget.sessionId, _timelineItems);
     if (itemId == null) return;
     setState(() {});
-    // Mounts a lazy row by moving toward the tail; the row's own listener then
-    // reveals the highlighted card through the bounded layout path.
-    _reveal.revealPendingCard(
-      widget.pendingCardReveal?.intent,
-      widget.sessionId,
-      _eventViewportKeys.putIfAbsent(itemId, () => GlobalKey()),
+    final index = _timelineItems.indexWhere((item) => item.id == itemId);
+    if (index < 0) return;
+    // The highlighted card reveals itself once its row builds; a row far from
+    // the viewport is first mounted by seeking the scroll by item index.
+    _reveal.seekToItemIndex(
+      targetIndex: index,
+      itemCount: _timelineItems.length,
+      isItemMounted: (itemIndex) =>
+          _eventViewportKeys[_timelineItems[itemIndex].id]?.currentContext != null,
+      builtIndexRange: _builtTimelineIndexRange,
+      onMounted: () {},
     );
+  }
+
+  /// The first and last built timeline item, or null when none is laid out.
+  ({int min, int max})? _builtTimelineIndexRange() {
+    int? min;
+    int? max;
+    for (var index = 0; index < _timelineItems.length; index++) {
+      if (_eventViewportKeys[_timelineItems[index].id]?.currentContext == null) continue;
+      min ??= index;
+      max = index;
+    }
+    return min == null ? null : (min: min, max: max!);
   }
 
   void _onRevealCard(BuildContext cardContext) {
@@ -559,18 +580,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
       widget.activityEligible && widget.sessionId != null && widget.sessionId == widget.composerSessionId;
 
   void _syncClockTimer() {
-    final hasRunningWork = _activityEligible || _messages.any((m) => m.status == EventStatus.running);
-    if (hasRunningWork) {
-      if (_clockTimer == null || !_clockTimer!.isActive) {
-        _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-          if (!mounted) return;
-          _clockNotifier.value = DateTime.now();
-        });
-      }
-    } else {
-      _clockTimer?.cancel();
-      _clockTimer = null;
-    }
+    _clock.sync(
+      hasRunningWork: _activityEligible || _messages.any((m) => m.status == EventStatus.running),
+    );
   }
 
   // ── Scroll helpers ───────────────────────────────────────────────────────
@@ -1133,7 +1145,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
 
     _syncInitialPendingCards();
     return ConversationClockScope(
-      clock: _clockNotifier,
+      clock: _clock.notifier,
       child: Container(
         color: Colors.transparent,
         padding: ConversationTimelineGeometry.outerPadding,
@@ -1231,28 +1243,13 @@ class _BrainActivityViewState extends State<BrainActivityView>
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (_activityEligible)
-                                SizedBox(
-                                  height: 38,
-                                  child: OverflowBox(
-                                    minHeight: 52,
-                                    maxHeight: 52,
-                                    alignment: Alignment.topCenter,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                                      child: ConversationActivityBar(
-                                        key: const Key('fixed_conversation_activity_bar'),
-                                        clock: _clockNotifier,
-                                        activity: resolveCurrentActivity(
-                                          _messages,
-                                          activityEligible: _activityEligible,
-                                        ),
-                                        latestDescription: resolveLatestToolDescription(_messages),
-                                        executionSnapshot: widget.executionSnapshot,
-                                        isRtl: resolveConversationIsRtl(_messages),
-                                      ),
-                                    ),
-                                  ),
+                              if (_activityEligible || widget.waitingIndicator != null)
+                                ConversationStatusBar(
+                                  clock: _clock.notifier,
+                                  messages: _messages,
+                                  activityEligible: _activityEligible,
+                                  executionSnapshot: widget.executionSnapshot,
+                                  waitingIndicator: widget.waitingIndicator,
                                 ),
                               ConversationInputPanel(
                                 onSendMessage: _handleSendMessage,

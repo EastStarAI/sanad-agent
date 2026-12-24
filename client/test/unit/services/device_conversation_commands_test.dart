@@ -2921,6 +2921,38 @@ void main() {
     expect(store.currentPendingSuspendedRequest, isNotNull);
   });
 
+  test('a skipped request sends allowed false with decision skip', () async {
+    store.activateSession('session-1');
+    const request = DeviceSuspendedRequest(
+      requestId: 'permission-2',
+      sessionId: 'session-1',
+      toolName: 'shell_execute',
+      permissionClass: 'shell_execution',
+      scope: 'once',
+      workspaceId: 'workspace-1',
+      workspaceName: 'desktop-agent',
+      workspacePath: '/repo',
+      toolInput: {'command': 'rm -rf build'},
+      tool: {'name': 'shell_execute'},
+    );
+
+    await commands.respondToSuspendedRequest(
+      request,
+      allow: false,
+      decision: 'skip',
+    );
+
+    final emitted = socket.capturedCommands.last;
+    expect(emitted['command'], 'tool_permission_response');
+    expect(emitted['payload'], {
+      'session_id': 'session-1',
+      'request_id': 'permission-2',
+      'allowed': false,
+      'scope': 'once',
+      'decision': 'skip',
+    });
+  });
+
   test('a secret response carries secret_values untrimmed and never an answer', () async {
     store.activateSession('session-1');
     const request = DeviceSuspendedRequest(
