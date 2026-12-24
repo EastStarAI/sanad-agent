@@ -4196,6 +4196,45 @@ model_capabilities:
   );
 
   test(
+    'Stop during preflight cancels the whole turn without another dispatch',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      sessions.db.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'goal: stop preflight'),
+        for (var i = 0; i < 60; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+      ]);
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-stop-preflight', message: 'Use gate tool'),
+      );
+      await harness.entered.future.timeout(const Duration(seconds: 10));
+      final callsAtStop = adapter.calls;
+
+      final stop = orchestrator.requestStop(sessionId);
+      harness.release.complete();
+      await stop.timeout(const Duration(seconds: 10));
+      await rootTurn.timeout(const Duration(seconds: 10));
+
+      expect(harness.statuses, contains(CompactionStatus.cancelled));
+      expect(
+        adapter.calls,
+        callsAtStop,
+        reason: 'Stop prevents every further provider dispatch',
+      );
+      expect(adapter.lastUserByCall, isNot(contains('Use gate tool')));
+      expect(
+        runtime.executionSnapshots.getSnapshot(sessionId).state,
+        SessionExecutionState.idle,
+      );
+      expect(runtime.findActiveWorkItem(sessionId), isNull);
+    },
+  );
+
+  test(
     'a steer sent during a normal preflight compaction enters the next request once',
     () async {
       final harness = installGatedCompaction(

@@ -13,7 +13,7 @@ A missing Required row stops `tracker` mode: use its fallback, or stay in `local
 | An API with per-user keys of limited scope | D36 (the tracker CLI is built on it) | `tracker` mode cannot start; run `local` mode. |
 | Signed outgoing webhooks for card created or updated, comment, and attachment | D7, D38 | An unsigned webhook counts as missing: `local` mode, or one catch-up read on wake (D7, D42). |
 | Custom statuses with free transitions | D2 | Keep the status in one single-list field with the same values and free movement. |
-| A Decision card type | D9 | Tag a normal card as a decision and link it as the blocker. |
+| A Decision card type and a Discussion card type | D9 | Tag a normal card as a decision or discussion and link it as the blocker. |
 | Custom fields of type number, single list, multi list, and boolean | D4, D8, D44, D47 | Record the value in a tag or in the card description and read it from there. |
 | Tags compared case-insensitively | D5 | Normalize case in the CLI before every compare and write. |
 | Subtasks and a blocking relation | D10 | Link parent and children in the description and record the blocker as a tag or link. |
@@ -45,7 +45,7 @@ Required:
 - [ ] Can agents reach it through an API with per-user keys of limited scope?
 - [ ] Does it send signed webhooks for card created or updated, comment, and attachment?
 - [ ] Can statuses be defined freely and changed in any order?
-- [ ] Is there a dedicated card type for a decision?
+- [ ] Is there a dedicated card type for a decision and a discussion?
 - [ ] Does it have number, single-list, multi-list, and boolean fields?
 - [ ] Are tags compared case-insensitively?
 - [ ] Does it have subtasks and a blocking relation?

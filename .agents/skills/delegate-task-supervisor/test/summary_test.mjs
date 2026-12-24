@@ -10,6 +10,7 @@ import {
   buildWatchSummaries,
   buildWatchSummary,
   condenseSummaryOutput,
+  formatNowLine,
   formatRoute,
   parseSizeCaps,
 } from '../scripts/supervisor-summary.mjs';
@@ -287,4 +288,75 @@ test('buildWatchSummaries resolves the daemon per event Home and endpoint', () =
   assert.equal(daemonOf(summaries[3]), '?', 'an unmatched endpoint is unknown');
   assert.equal(daemonOf(summaries[4]), '?', 'an ambiguous Home without an endpoint is unknown');
   assert.equal(daemonOf(summaries[5]), '?', 'a run-level event has no runtime identity');
+});
+
+test('formatNowLine lists stopped tasks first, keeps them out of running, and counts only working tasks', () => {
+  const root = mkdtempSync(join(tmpdir(), 'delegate-summary-now-'));
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(join(runDir, 'tasks.json'), JSON.stringify({ tasks: [] }), 'utf8');
+  const nowMs = Date.parse('2026-12-24T10:24:28.000Z');
+  const clockFile = join(root, 'clock.txt');
+  writeFileSync(clockFile, `${nowMs}\n`, 'utf8');
+  const previousClock = process.env.SANAD_SUPERVISOR_TEST_CLOCK_FILE;
+  process.env.SANAD_SUPERVISOR_TEST_CLOCK_FILE = clockFile;
+  try {
+    const line = formatNowLine({
+      runDirs: [runDir],
+      manifests: [{
+        active: 5,
+        maxConcurrency: 7,
+        tasks: {
+          'live-work': { id: 'live-work', status: 'running', stateSince: '2026-12-24T10:19:28.000Z' },
+          'live-follow': { id: 'live-follow', status: 'following', stateSince: '2026-12-24T10:14:28.000Z' },
+          'stopped-block': { id: 'stopped-block', status: 'blocked', cause: 'invalid_request', stateSince: '2026-12-24T10:00:00.000Z' },
+          'stopped-input': { id: 'stopped-input', status: 'needs_input', stateSince: '2026-12-24T10:14:28.000Z' },
+          'stopped-perm': { id: 'stopped-perm', status: 'needs_permission', stateSince: '2026-12-24T10:22:28.000Z' },
+          'queued-1': { id: 'queued-1', status: 'queued' },
+          'done-1': { id: 'done-1', status: 'completed' },
+        },
+      }],
+      options: {},
+      cache: {},
+    });
+    assert.match(line, /^now: STOPPED, needs you: /);
+    assert.ok(line.includes('stopped-block (invalid_request, 24m 28s)'), line);
+    assert.ok(line.includes('stopped-input (needs_input, 10m 0s)'), line);
+    assert.ok(line.includes('stopped-perm (needs_permission, 2m 0s)'), line);
+    assert.ok(line.includes('  seats 2/7 queued=1  '), line);
+    assert.ok(line.includes('running: live-work (5m 0s), live-follow (10m 0s)'), line);
+    const runningPart = line.split('running: ')[1];
+    assert.doesNotMatch(runningPart, /stopped-/);
+
+    const onlyStopped = formatNowLine({
+      runDirs: [runDir],
+      manifests: [{
+        active: 1,
+        maxConcurrency: 2,
+        tasks: {
+          'stopped-only': { id: 'stopped-only', status: 'blocked', cause: 'invalid_request', stateSince: '2026-12-24T10:00:00.000Z' },
+        },
+      }],
+      options: {},
+      cache: {},
+    });
+    assert.match(onlyStopped, /^now: STOPPED, needs you: stopped-only \(invalid_request, 24m 28s\)  seats 0\/2 queued=0  running: none/);
+
+    const noneStopped = formatNowLine({
+      runDirs: [runDir],
+      manifests: [{
+        active: 1,
+        maxConcurrency: 2,
+        tasks: {
+          'live-work': { id: 'live-work', status: 'running', stateSince: '2026-12-24T10:23:28.000Z' },
+        },
+      }],
+      options: {},
+      cache: {},
+    });
+    assert.match(noneStopped, /^now: seats 1\/2 queued=0  running: live-work \(1m 0s\)/);
+  } finally {
+    if (previousClock == null) delete process.env.SANAD_SUPERVISOR_TEST_CLOCK_FILE;
+    else process.env.SANAD_SUPERVISOR_TEST_CLOCK_FILE = previousClock;
+  }
 });

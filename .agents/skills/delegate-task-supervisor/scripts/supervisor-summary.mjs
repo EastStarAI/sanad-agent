@@ -13,7 +13,9 @@ import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'nod
 import { basename, join, resolve } from 'node:path';
 
 import { codeStaleness } from './supervisor-provenance.mjs';
-import { runPaths } from './supervisor-core.mjs';
+import { formatDuration, parseIsoMillis, runPaths, startAfterVerdict } from './supervisor-core.mjs';
+import { STOPPED_STATUSES, TERMINAL_STATUSES } from './supervisor-events.mjs';
+import { clockNowMs } from './supervisor-test-clock.mjs';
 
 const SUMMARY_COMMAND_TIMEOUT_MS = 10_000;
 const GIT_TIMEOUT_MS = 2_000;
@@ -89,7 +91,7 @@ export function behindOriginMain(cwd, commit) {
   return Number.isInteger(behind) && behind >= 0 ? behind : null;
 }
 
-function readTasks(runDir) {
+export function readTasks(runDir) {
   try {
     const doc = JSON.parse(readFileSync(runPaths(runDir).tasks, 'utf8'));
     return Array.isArray(doc?.tasks) ? doc.tasks : [];
@@ -98,7 +100,7 @@ function readTasks(runDir) {
   }
 }
 
-function taskArg(args, flag) {
+export function taskArg(args, flag) {
   if (!Array.isArray(args)) return null;
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index];
@@ -452,6 +454,66 @@ function formatSummaryLine(shared, daemonBehind) {
   if (shared.disk) parts.push(`disk ${shared.disk}`);
   if (shared.caps) parts.push(`caps ${shared.caps}`);
   return parts.join('  ');
+}
+
+export function stoppedTask(task, manifest, now) {
+  const retryScheduled = (state) => state?.status === 'blocked' && parseIsoMillis(state.nextRetryAt) > now;
+  if (task.cancellationRequested || retryScheduled(task)) return null;
+  if (task.status === 'queued' && task.startAfter) {
+    const { reason } = startAfterVerdict(manifest, task.startAfter);
+    if (!reason) return null;
+    const prerequisite = manifest.tasks[task.startAfter];
+    if (retryScheduled(prerequisite)) return null;
+    const since = Math.max(parseIsoMillis(task.queuedAt) ?? 0,
+      parseIsoMillis(prerequisite?.finishedAt ?? prerequisite?.blockedAt) ?? 0);
+    return { reason: `start_after_unmet: ${reason}`, since: since || null, action: 'cancel, or resolve the prerequisite' };
+  }
+  if (task.status !== 'held' && !STOPPED_STATUSES.has(task.status)) return null;
+  return {
+    reason: task.cause ?? task.daemonRetryReason ?? task.status,
+    since: parseIsoMillis(task.stateSince) ?? parseIsoMillis(task.blockedAt) ?? parseIsoMillis(task.startedAt),
+    action: task.status === 'held' ? 'enqueue, or cancel' : 'continue, or cancel and dispatch again',
+  };
+}
+
+/** The closing line of a grouped batch; unknown or current versions stay quiet. */
+export function formatNowLine({ runDirs, manifests, options, cache = {} }) {
+  const shared = buildSharedSummary({ runDirs, manifests, options, cache });
+  const now = clockNowMs();
+  const stopped = [];
+  const running = [];
+  let max = 0;
+  let queued = 0;
+  for (const manifest of manifests) {
+    if (!manifest || typeof manifest !== 'object') continue;
+    if (Number.isInteger(manifest.maxConcurrency)) max += manifest.maxConcurrency;
+    for (const task of Object.values(manifest.tasks ?? {})) {
+      if (!task || TERMINAL_STATUSES.has(task.status)) continue;
+      const stop = stoppedTask(task, manifest, now);
+      if (stop) {
+        const { reason, since } = stop;
+        stopped.push(`${task.id} (${since == null ? reason : `${reason}, ${formatDuration(Math.max(0, now - since))}`})`);
+        continue;
+      }
+      if (task.status === 'queued') { queued += 1; continue; }
+      if (task.status === 'held') continue;
+      const since = parseIsoMillis(task.stateSince) ?? parseIsoMillis(task.startedAt);
+      running.push(since == null ? task.id : `${task.id} (${formatDuration(Math.max(0, now - since))})`);
+    }
+  }
+  const parts = [];
+  if (stopped.length) parts.push(`STOPPED, needs you: ${stopped.join(', ')}`);
+  parts.push(`seats ${running.length}/${max} queued=${queued}`);
+  if (shared.situation) parts.push(shared.situation);
+  parts.push(`running: ${running.length ? running.join(', ') : 'none'}`);
+  const firstTask = runDirs.flatMap((runDir) => readTasks(runDir)).find((task) => Array.isArray(task?.args) && task.args.length) ?? null;
+  const daemon = daemonBehindForEvent({ eventTask: firstTask, daemonCache: new Map() });
+  const behind = [];
+  if (Number(shared.cli) > 0) behind.push(`cli=${shared.cli}`);
+  if (Number(daemon) > 0) behind.push(`daemon=${daemon}`);
+  if (Number(shared.sup) > 0) behind.push(`sup=${shared.sup}`);
+  if (behind.length) parts.push(`behind ${behind.join(' ')}`);
+  return `now: ${parts.join('  ')}`;
 }
 
 /**

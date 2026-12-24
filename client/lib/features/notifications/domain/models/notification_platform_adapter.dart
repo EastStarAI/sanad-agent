@@ -34,6 +34,9 @@ class NotificationPresentationRequest extends Equatable {
     this.threadId,
     this.androidChannelId,
     this.iosCategoryId,
+    this.tag,
+    this.iosIdentifier,
+    this.nativeEnvelope,
   });
 
   /// Stable id derived from the collapse key; the platform replaces the banner
@@ -72,20 +75,37 @@ class NotificationPresentationRequest extends Equatable {
   /// The iOS category that fixes the buttons for this notification.
   final String? iosCategoryId;
 
+  /// The Android tray identity for an ask, or `null` for anything else.
+  ///
+  /// It is the same tag the relay posts a pushed ask under, so a withdrawal
+  /// can find a locally presented ask by ask identity instead of by the shared
+  /// `session:kind` prefix. Other platforms ignore it.
+  final String? tag;
+
+  /// The iOS notification identifier shared with the relay's `apns-collapse-id`.
+  final String? iosIdentifier;
+
+  /// The canonical envelope JSON a native ask copy stores, on iOS in its
+  /// `userInfo` and on Android in its tap intents.
+  final String? nativeEnvelope;
+
   @override
   List<Object?> get props => [
-        id,
-        title,
-        body,
-        urgency,
-        payload,
-        actions,
-        offersApprovalActions,
-        openActionLabel,
-        threadId,
-        androidChannelId,
-        iosCategoryId,
-      ];
+    id,
+    title,
+    body,
+    urgency,
+    payload,
+    actions,
+    offersApprovalActions,
+    openActionLabel,
+    threadId,
+    androidChannelId,
+    iosCategoryId,
+    tag,
+    iosIdentifier,
+    nativeEnvelope,
+  ];
 }
 
 /// A user interaction reported by the platform.
@@ -106,9 +126,61 @@ class NotificationPlatformResponse {
   final Map<String, String> data;
 }
 
-typedef NotificationPlatformResponseCallback = void Function(
-  NotificationPlatformResponse response,
-);
+typedef NotificationPlatformResponseCallback =
+    void Function(
+      NotificationPlatformResponse response,
+    );
+
+/// What happened to a native ask-copy presentation request.
+enum NotificationAskCopyOutcome {
+  /// The copy was accepted by the operating system.
+  posted,
+
+  /// A matching removal/withdrawal cancelled this presentation.
+  cancelled,
+
+  /// A newer post sharing the same identifier superseded this one.
+  superseded,
+
+  /// The native call failed or timed out; caller may fall back if still owned.
+  failed,
+}
+
+/// Exact identity of one native ask copy for removal.
+class NotificationAskCopyIdentity extends Equatable {
+  const NotificationAskCopyIdentity({
+    required this.sessionId,
+    this.kind = '',
+    this.eventId = '',
+    this.requestId = '',
+    this.deviceId = '',
+    this.allowWholeSession = false,
+  });
+
+  final String sessionId;
+  final String kind;
+  final String eventId;
+  final String requestId;
+  final String deviceId;
+
+  /// True only for terminal session events (`stopped`) that carry no ask id.
+  final bool allowWholeSession;
+
+  @override
+  List<Object?> get props => [sessionId, kind, eventId, requestId, deviceId, allowWholeSession];
+}
+
+/// A platform adapter that can present and remove ask copies natively under the
+/// relay's shared notification identity.
+abstract class NativeAskCopyPresenter {
+  /// Presents one ask copy natively, or returns `null` when not applicable.
+  Future<NotificationAskCopyOutcome?> presentAskCopy(
+    NotificationPresentationRequest request,
+  );
+
+  /// Removes matching native ask copies by exact identity.
+  Future<void> removeAskCopies(NotificationAskCopyIdentity identity);
+}
 
 /// The one local notification path the desktop Client uses.
 ///
@@ -137,8 +209,7 @@ abstract class NotificationPlatformAdapter {
   /// fixed when the channel is created.
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   });
 
@@ -161,7 +232,9 @@ abstract class NotificationPlatformAdapter {
 
   /// Removes a presented notification. A platform without package identity may
   /// not be able to do this; the implementation reports whether it happened.
-  Future<bool> cancel(int notificationId);
+  /// [tag] is the Android tray identity the notification was posted with, when
+  /// the platform uses one.
+  Future<bool> cancel(int notificationId, {String? tag});
 
   /// Opens the OS notification settings for this app, returning whether the
   /// pane could be opened. Only used after a refusal, where the OS offers no

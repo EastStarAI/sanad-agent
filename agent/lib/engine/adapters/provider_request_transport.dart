@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../runtime/run_cancellation_scope.dart';
 import 'llm_request_options.dart';
+import 'provider_payload_decode_exception.dart';
 import 'provider_request_cancelled_exception.dart';
 import 'provider_watchdog_config.dart';
 
@@ -129,10 +130,18 @@ class ProviderRequestTransport {
     String operation = 'generateStream',
   }) {
     throwIfCancelled(operation: operation);
-    return _watchByteStream(
-      byteStream,
-      operation: operation,
-    ).transform(utf8.decoder).transform(const LineSplitter());
+    return utf8.decoder
+        .bind(_watchByteStream(byteStream, operation: operation))
+        .handleError((Object error, StackTrace stack) {
+          // Tag only the decoder boundary: truncated or non-UTF-8 provider
+          // bytes are provider failures, while upstream and local errors keep
+          // their own type.
+          if (error is FormatException) {
+            throw ProviderPayloadDecodeException(error);
+          }
+          Error.throwWithStackTrace(error, stack);
+        })
+        .transform(const LineSplitter());
   }
 
   Future<void> dispose({

@@ -4,7 +4,6 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:sanad_agent/core/agent_runtime_service.dart';
-import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/llm_request_dumper.dart';
 
@@ -12,7 +11,9 @@ import '../models/compaction_operation_codec.dart';
 import '../models/compaction_operation_record.dart';
 import '../models/compaction_usage_reconciliation.dart';
 import 'agent_state_database.dart';
+import 'compaction_message_anchor_locator.dart';
 import 'compaction_pre_call_attribution_reader.dart';
+import 'schema/compaction_schema.dart';
 import 'session_history_revision_repository.dart';
 import 'session_projection_revision_repository.dart';
 
@@ -866,7 +867,11 @@ class CompactionBoundaryRepository {
           tailEnd == null) {
         continue;
       }
-      final childAnchor = _messageAnchor(_state.db, childSessionId, tailEnd);
+      final childAnchor = CompactionMessageAnchorLocator.locate(
+        _state.db,
+        childSessionId,
+        tailEnd,
+      );
       _state.db.execute(
         '''
         INSERT INTO session_compaction_operations (
@@ -886,8 +891,9 @@ class CompactionBoundaryRepository {
           summarization_output_tokens, summarization_reasoning_tokens,
           summarization_attempts,
           internal_summary_json, failure_reason,
-          failure_detail_json, started_at, completed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          failure_detail_json, started_at, completed_at,
+          fork_copy_verified
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''',
         [
           const Uuid().v4(),
@@ -929,6 +935,7 @@ class CompactionBoundaryRepository {
           row['failure_detail_json'],
           row['started_at'],
           row['completed_at'],
+          CompactionSchema.forkCopyVerified,
         ],
       );
       copied++;
@@ -979,36 +986,7 @@ class CompactionBoundaryRepository {
     AgentStateTransaction tx,
     String sessionId,
     int targetRowId,
-  ) => _messageAnchor(tx.db, sessionId, targetRowId);
-
-  ({String fingerprint, int occurrence})? _messageAnchor(
-    Database db,
-    String sessionId,
-    int targetRowId,
-  ) {
-    final rows = db.select(
-      'SELECT id, data FROM messages WHERE session_id = ? AND id <= ? ORDER BY id ASC',
-      [sessionId, targetRowId],
-    );
-    final targetRows = rows.where((row) => row['id'] == targetRowId);
-    if (targetRows.isEmpty) return null;
-    final targetMessage = Message.fromJson(
-      jsonDecode(targetRows.first['data'] as String) as Map<String, dynamic>,
-    );
-    final targetFingerprint = CompactionMessageAnchor.fingerprint(
-      targetMessage,
-    );
-    var occurrence = 0;
-    for (final row in rows) {
-      final message = Message.fromJson(
-        jsonDecode(row['data'] as String) as Map<String, dynamic>,
-      );
-      final fingerprint = CompactionMessageAnchor.fingerprint(message);
-      if (fingerprint == targetFingerprint) occurrence++;
-    }
-    if (occurrence == 0) return null;
-    return (fingerprint: targetFingerprint, occurrence: occurrence);
-  }
+  ) => CompactionMessageAnchorLocator.locate(tx.db, sessionId, targetRowId);
 
   bool _rangesResolve(CompactionCandidate candidate, Set<int> rowIds) {
     for (final range in [candidate.sourceRange, candidate.retainedTailRange]) {

@@ -157,6 +157,15 @@ class SocketConversationRepository
   ) => _clientFor(agent).currentAttentionStates;
 
   @override
+  void invalidatePendingSnapshots(DeviceConfig agent) {
+    final registry = _clientRegistry;
+    final client = registry is ConversationClientLookupSource
+        ? (registry as ConversationClientLookupSource).existingConversationClientForAgentId(agent.id)
+        : null;
+    client?.invalidatePendingSnapshots();
+  }
+
+  @override
   Map<String, SessionRouteSnapshot> currentRouteSnapshots(DeviceConfig agent) =>
       _clientFor(agent).currentRouteSnapshots;
 
@@ -488,12 +497,14 @@ class SocketConversationRepository
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) {
     return _clientFor(agent).updateSessionPreferences(
       sessionId: sessionId,
       providerId: providerId,
       model: model,
       thinkingMode: thinkingMode,
+      notificationsEnabled: notificationsEnabled,
     );
   }
 

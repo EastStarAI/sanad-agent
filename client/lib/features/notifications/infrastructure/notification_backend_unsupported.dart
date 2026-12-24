@@ -26,18 +26,15 @@ class UnsupportedNotificationAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {}
 
   @override
-  Future<NotificationPermissionStatus> checkPermission() async =>
-      NotificationPermissionStatus.unsupported;
+  Future<NotificationPermissionStatus> checkPermission() async => NotificationPermissionStatus.unsupported;
 
   @override
-  Future<NotificationPermissionStatus> requestPermission() async =>
-      NotificationPermissionStatus.unsupported;
+  Future<NotificationPermissionStatus> requestPermission() async => NotificationPermissionStatus.unsupported;
 
   @override
   Future<NotificationPlatformResponse?> readLaunchResponse() async => null;
@@ -46,7 +43,7 @@ class UnsupportedNotificationAdapter implements NotificationPlatformAdapter {
   Future<void> show(NotificationPresentationRequest request) async {}
 
   @override
-  Future<bool> cancel(int notificationId) async => false;
+  Future<bool> cancel(int notificationId, {String? tag}) async => false;
 
   @override
   Future<bool> openSystemSettings() async => false;
@@ -56,7 +53,7 @@ class UnsupportedNotificationAdapter implements NotificationPlatformAdapter {
 }
 
 NotificationPlatformBundle createNotificationBundle() => NotificationPlatformBundle(
-      adapter: const UnsupportedNotificationAdapter(),
-      webPush: const UnsupportedWebPushClient(),
-      dispose: () async {},
-    );
+  adapter: const UnsupportedNotificationAdapter(),
+  webPush: const UnsupportedWebPushClient(),
+  dispose: () async {},
+);

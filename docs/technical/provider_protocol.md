@@ -487,6 +487,16 @@ default is set — the runtime throws a clear error instead. A missing or delete
 default never silently routes a request through an unrelated account (Plan 29
 §3.10, criterion 13/24).
 
+The CLI's implicit route (`sanad run`/REPL without `--provider`/`--model`) reads
+that same authority through `ProviderReadinessService.newConversationRoute`: the
+default instance and its selected model. `.env` (`ACTIVE_PROVIDER`/`LLM_MODEL`)
+never overrides it, and a missing instance or model is a plain error naming it,
+never the first provider row or the first cached model. A lone `--provider`
+keeps that provider and takes its selected model; a lone `--model` keeps the
+default instance and validates the model on it. `--thinking-mode` is the only
+thinking override: its absence keeps the route's provider default, the same
+value an untouched app conversation sends.
+
 ### Route image capability evidence
 
 `RouteCapabilityResolver` resolves one model route's image-input capability in
@@ -620,6 +630,33 @@ network notice; it does not reinterpret the failure as a rate limit. A
 Responses stream `error` event is raised as the same `LlmHttpException` an HTTP
 failure uses (status 200, the structured event as body), so stream errors reach
 the same classifier and notice copy instead of a second error parser.
+
+A tool call whose `arguments` are not a JSON object is not a provider failure.
+Every adapter decodes through one owner and keeps the call with empty
+arguments and a parse error that names the tool only, never the raw text
+(which can hold secrets): Chat and Responses text arguments, Anthropic
+`input` and streamed `partial_json`, Ollama `arguments`, and Gemini Live voice
+`args`. A tool_use start block that already carries `input` seeds the call's
+arguments, while a start-block input that is not a JSON object or a
+`partial_json` delta that is not a string keeps the call as malformed instead
+of letting it execute as an empty, valid one; a tool_use with neither is a
+genuine no-arguments call. The tool layer answers it with an `invalid_input`
+error result before
+any permission request or execution, publishes one terminal error event for it,
+runs the other calls of the batch normally, and the same turn continues; replay
+to the provider encodes the arguments as `{}`. Empty argument text means "no
+arguments" only where the protocol says so: OpenAI Chat Completions
+`arguments: ""` and the Anthropic streamed `partial_json` empty buffer. A
+missing/null structured value (`input`, `args`) is also no arguments, while
+Responses requires `{}` and treats empty text as malformed. A local
+`FormatException` from our own code is never classified as a provider reason
+nor shown as the provider's words. A provider answer that cannot be decoded
+(HTTP 200 HTML, truncated body, broken SSE line, or bytes that are not valid
+UTF-8) is raised as `ProviderPayloadDecodeException` and keeps the
+classification and retry it had
+before: only an exception raised by our own code is a local failure, and a real
+transport failure (socket, timeout, connection closed) keeps its text
+classification too.
 
 ### Chat Completions reasoning continuity
 
@@ -956,12 +993,16 @@ a string error type; numeric codes are not a separate field. An HTML error page
 is markup, not copy: a non-JSON body that starts with `<` yields no message, so
 the notice falls back to the generic sentence (no HTML stripping). A transient
 envelope (`server_error`, `internal_error`, `upstream_error`,
-`overloaded_error`, `model_unavailable`, or unavailable-style message text)
-classifies as `provider_unavailable` in the generic 400, 5xx, and no-status
-arms. Auth, billing, content policy, context overflow, rate limits, and true
-model-not-found keep precedence (`401 + server_error` stays `auth`), and any
-5xx that matches no sharper body class falls back to `provider_unavailable`
-rather than `unknown`.
+`overloaded_error`, or unavailable-style message text) classifies as
+`provider_unavailable` in the generic 400, 5xx, and no-status arms, except
+that a `model_unavailable` error type or a provider message stating
+`"model is unavailable"` / `"model unavailable"` (not merely echoing the phrase)
+classifies as `model_unavailable` (distinct from
+`model_not_found`, which remains unchanged). Auth, billing, content policy,
+context overflow, rate limits, and true model-not-found keep precedence
+(`401 + server_error` stays `auth`, and `400` auth/billing/policy/overflow
+bodies keep their own classes), and any 5xx that matches no sharper body class
+falls back to `provider_unavailable` rather than `unknown`.
 
 The recovery notice body is the provider's own sanitized message; the generic
 app sentence is used only when the provider sent none, and no
@@ -970,8 +1011,12 @@ its one-line hint from the reason instead of receiving a hint field.
 
 - `rate_limit` (429 account/key): waiting + retryable + allows failover.
 - `upstream_rate_limit` (aggregator hit limit): does not exhaust the current credential; prefers failover.
-- `overloaded` (503/overload): waiting + retryable, does **not** mark the account consumed; failover allowed.
+- `overloaded` (503/overload): waiting + retryable, does **not** mark the account consumed; failover allowed, offering `stop`, `retry`, and `change_provider`.
 - `provider_unavailable` (transient provider body or bare 5xx): waiting + retryable + allows failover, offering `stop`, `retry`, and `change_provider`.
+- `model_unavailable`: waiting + retryable + allows failover; gets one automatic
+  retry after failover candidates are exhausted. Restarting during that wait
+  does not grant another retry. A repeated failure parks `blocked`, with Change
+  model or provider first on the Client and Retry still available.
 - `billing` (402/insufficient credits): blocked, **not** retried on the same instance; failover allowed.
 - `auth` (401/403): blocked with `open_provider_settings`.
 - `network_error`: up to two bounded automatic retries before the first stream
@@ -997,7 +1042,7 @@ agent searches for a qualified candidate:
 
 Failover-eligible reasons are `overloaded`, `timeout`, `network_error`,
 `provider_unavailable`, `invalid_request`, `billing`, `rate_limit`,
-`upstream_rate_limit`, and `model_not_found`. Auth, TLS, context
+`upstream_rate_limit`, `model_not_found`, and `model_unavailable`. Auth, TLS, context
 overflow/payload too large, content policy, tool/local runtime, storage full,
 and unknown are denied. Failover runs at most once per failed instance per
 turn, before the stream starts, and keeps the exact requested model id. The

@@ -21,6 +21,24 @@ class UiDriverSpawnedProcess implements UiDriverChildProcess {
   void kill() => killUiDriverProcessTree(_process.pid);
 }
 
+/// Waits for [child] and kills it once [wallTimeout] elapses.
+Future<int> awaitUiDriverChild(
+  UiDriverChildProcess child, {
+  required Duration wallTimeout,
+}) async {
+  var killed = false;
+  final code = await child.exitCode.timeout(
+    wallTimeout,
+    onTimeout: () {
+      killed = true;
+      child.kill();
+      return uiDriverTimeoutExitCode;
+    },
+  );
+  if (killed) return uiDriverTimeoutExitCode;
+  return code;
+}
+
 /// Environment variable that carries the cold artifact build cost to the
 /// driver CLI, so the first JSON result can report `build_ms`.
 const String uiDriverBuildMsEnvVar = 'SANAD_DEV_UI_BUILD_MS';

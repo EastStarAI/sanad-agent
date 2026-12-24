@@ -147,4 +147,5 @@ class ToolOutputGuard {
 
   static String _marker(int originalChars, int omittedChars) =>
       '\n\n... [TOOL OUTPUT TRUNCATED: omitted $omittedChars of $originalChars characters] ...\n\n';
+
 }

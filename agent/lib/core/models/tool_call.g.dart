@@ -10,6 +10,7 @@ ToolCall _$ToolCallFromJson(Map<String, dynamic> json) => ToolCall(
   id: json['id'] as String,
   name: json['name'] as String,
   arguments: json['arguments'] as Map<String, dynamic>,
+  argumentParseError: json['argumentParseError'] as String?,
   providerState: json['providerState'] == null
       ? null
       : LLMProviderState.fromJson(
@@ -21,5 +22,6 @@ Map<String, dynamic> _$ToolCallToJson(ToolCall instance) => <String, dynamic>{
   'id': instance.id,
   'name': instance.name,
   'arguments': instance.arguments,
+  'argumentParseError': instance.argumentParseError,
   'providerState': instance.providerState?.toJson(),
 };

@@ -34,6 +34,7 @@ import '../support/isolated_sanad_test_home.dart';
 class RecordingRuntimeContextBuilder extends RuntimeContextBuilder {
   String? lastWorkspacePath;
   String? lastWorkspaceName;
+  int buildWithoutWorkspaceCalls = 0;
 
   RecordingRuntimeContextBuilder();
 
@@ -50,6 +51,7 @@ class RecordingRuntimeContextBuilder extends RuntimeContextBuilder {
 
   @override
   String buildWithoutWorkspace() {
+    buildWithoutWorkspaceCalls++;
     return 'No workspace context';
   }
 }
@@ -314,6 +316,7 @@ void main() {
         'payload': {
           'session_id': 'sess-gateway-root-only',
           'message': 'hello',
+          CommandAuthority.payloadKey: 'owner',
           'session_metadata': {'execution_root': executionRootDir.path},
         },
       }, 'local_gateway');
@@ -624,6 +627,7 @@ void main() {
             'model': 'test-model',
           });
 
+          String? resumedPrompt;
           when(
             mockAgentRunner.resumeAfterToolCall(
               toolCallId: toolCallId,
@@ -637,7 +641,11 @@ void main() {
               onThoughtDelta: anyNamed('onThoughtDelta'),
               onReasoningDelta: anyNamed('onReasoningDelta'),
             ),
-          ).thenAnswer((_) => Stream.value('Resumed response'));
+          ).thenAnswer((invocation) {
+            resumedPrompt =
+                invocation.namedArguments[#runtimeSystemPrompt] as String?;
+            return Stream.value('Resumed response');
+          });
 
           // Reconstruct SuspendedResumeService anew (simulating daemon startup/reconstruction)
           final reconstructedService = SuspendedResumeService(
@@ -672,6 +680,8 @@ void main() {
             contextBuilder.lastWorkspaceName,
             equals(p.basename(executionRootDir.path)),
           );
+          expect(contextBuilder.buildWithoutWorkspaceCalls, equals(0));
+          expect(resumedPrompt, contains(executionRootDir.path));
 
           // Verify that tools registered on the agent runner targeted the execution_root
           final shellTools = mockAgentRunner.registry.allTools
@@ -679,6 +689,101 @@ void main() {
               .toList();
           expect(shellTools, isNotEmpty);
           expect(shellTools.first.workspacePath, equals(executionRootDir.path));
+          expect(
+            contextBuilder.lastWorkspacePath,
+            equals(shellTools.first.workspacePath),
+          );
+        },
+      );
+
+      test(
+        'a suspended question answered after restart names the same execution root the tools use',
+        () async {
+          const sessionId = 'session-exec-question-restart';
+          const requestId = 'req-exec-question-restart';
+          const toolCallId = 'call-exec-question-restart';
+          final now = DateTime.now().toUtc();
+
+          final checkpoint = SuspendedCheckpoint(
+            checkpointId: 'checkpoint-exec-question',
+            sessionId: sessionId,
+            requestId: requestId,
+            toolCallId: toolCallId,
+            toolName: 'system_ask_user',
+            status: 'awaiting_permission',
+            toolArguments: const {'questions': []},
+            permissionPayload: const {'questions': []},
+            createdAt: now,
+            updatedAt: now,
+          );
+
+          when(
+            mockSessionManager.getSuspendedCheckpointByRequestId(requestId),
+          ).thenReturn(checkpoint);
+          when(
+            mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId),
+          ).thenReturn(null);
+          when(
+            mockSessionManager.claimSuspendedCheckpointDecision(
+              requestId: anyNamed('requestId'),
+              status: anyNamed('status'),
+              resolvedDecision: anyNamed('resolvedDecision'),
+            ),
+          ).thenReturn(true);
+          when(mockSessionManager.getSessionMetadata(sessionId)).thenReturn({
+            'execution_root': executionRootDir.path,
+            'model': 'test-model',
+          });
+
+          String? resumedPrompt;
+          when(
+            mockAgentRunner.resumeAfterToolCall(
+              toolCallId: toolCallId,
+              toolName: 'system_ask_user',
+              arguments: const {'questions': []},
+              runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+              forcedOutput: anyNamed('forcedOutput'),
+              forcedIsError: anyNamed('forcedIsError'),
+              forcedErrorCode: anyNamed('forcedErrorCode'),
+              onToolEvent: anyNamed('onToolEvent'),
+              onThoughtDelta: anyNamed('onThoughtDelta'),
+              onReasoningDelta: anyNamed('onReasoningDelta'),
+            ),
+          ).thenAnswer((invocation) {
+            resumedPrompt =
+                invocation.namedArguments[#runtimeSystemPrompt] as String?;
+            return Stream.value('Answered response');
+          });
+
+          final reconstructedService = SuspendedResumeService(
+            checkpointStore: SuspendedCheckpointStore(
+              sessionManager: mockSessionManager,
+            ),
+            runtimeCatalog: catalog,
+            runtimeContextBuilder: contextBuilder,
+            workspaceRuntimeService: workspaceService,
+            permissionManager: permissionManager,
+            sessionManager: mockSessionManager,
+          );
+
+          final resumed = await reconstructedService.resumeFromDecision(
+            requestId: requestId,
+            decision: {'session_id': sessionId, 'answer': 'yes'},
+            emitResponse: (_) async {},
+          );
+
+          expect(resumed, isTrue);
+
+          final shellTools = mockAgentRunner.registry.allTools
+              .whereType<ShellExecuteTool>()
+              .toList();
+          expect(shellTools, isNotEmpty);
+          expect(shellTools.first.workspacePath, equals(executionRootDir.path));
+          expect(resumedPrompt, contains(shellTools.first.workspacePath));
+          expect(
+            contextBuilder.lastWorkspacePath,
+            equals(shellTools.first.workspacePath),
+          );
         },
       );
     },

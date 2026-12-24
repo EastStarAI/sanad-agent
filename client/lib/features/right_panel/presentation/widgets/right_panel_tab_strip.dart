@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 
 import '../../domain/right_panel_tab.dart';
 import '../right_panel_controller.dart';
 import '../right_panel_registry.dart';
 
 /// Compact single header row shared by the docked host and the phone sheet:
-/// the registry-driven plus menu at the start edge, horizontally scrollable
-/// tabs in the middle, and an optional fixed panel close button at the end.
+/// horizontally scrollable tabs, then the registry-driven plus menu right
+/// after the last tab, and an optional fixed panel close button at the end.
 ///
 /// Touch targets stay at least [minTargetSize] (32 in the dock, 48 in the
 /// sheet) while the visual tab pill uses [chipHeight].
@@ -67,7 +68,6 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
       height: widget.height,
       child: Row(
         children: [
-          if (menuItems.isNotEmpty) _buildAddButton(menuItems, theme, l10n),
           Expanded(
             child: tabs.isEmpty
                 ? const SizedBox.shrink()
@@ -89,6 +89,9 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
                     ),
                   ),
           ),
+          // Right after the last tab in reading order, and outside the
+          // scroller, so many tabs never push it out of reach.
+          if (menuItems.isNotEmpty) _buildAddButton(menuItems, theme, l10n),
           if (widget.onClosePanel != null)
             IconButton(
               key: widget.closeButtonKey,
@@ -153,74 +156,166 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
     required AppLocalizations l10n,
   }) {
     final key = _tabKeys.putIfAbsent(tab, GlobalKey.new);
-    final isTouch = widget.minTargetSize >= 48;
-    // Label and close button are siblings so tapping the center of a short tab
-    // always selects it while the close control keeps its own hit target.
     return Padding(
       key: key,
       padding: const EdgeInsetsDirectional.only(end: 2),
+      child: _RightPanelTabPill(
+        tab: tab,
+        isActive: isActive,
+        minTargetSize: widget.minTargetSize,
+        chipHeight: widget.chipHeight,
+        label: widget.registry.labelFor(context, tab),
+        closeTooltip: l10n.rightPanelCloseTabTooltip,
+        onTap: () => widget.controller.activate(tab),
+        onClose: () => widget.controller.close(tab),
+      ),
+    );
+  }
+}
+
+/// One tab: its visible pill and the two controls over it.
+///
+/// The pill is the only surface that paints hover and press feedback; the
+/// controls report their state and paint no ink of their own, so a tab's
+/// feedback can never spill outside the shape the user sees.
+class _RightPanelTabPill extends StatefulWidget {
+  const _RightPanelTabPill({
+    required this.tab,
+    required this.isActive,
+    required this.minTargetSize,
+    required this.chipHeight,
+    required this.label,
+    required this.closeTooltip,
+    required this.onTap,
+    required this.onClose,
+  });
+
+  final RightPanelTab tab;
+  final bool isActive;
+  final double minTargetSize;
+  final double chipHeight;
+  final String label;
+  final String closeTooltip;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+
+  @override
+  State<_RightPanelTabPill> createState() => _RightPanelTabPillState();
+}
+
+class _RightPanelTabPillState extends State<_RightPanelTabPill> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  Color _fill(ColorScheme scheme) {
+    if (widget.isActive) return scheme.surfaceContainerHighest;
+    if (_pressed) return scheme.onSurface.withValues(alpha: 0.12);
+    if (_hovered) return scheme.onSurface.withValues(alpha: 0.06);
+    return Colors.transparent;
+  }
+
+  void _setHovered(bool hovered) {
+    if (_hovered == hovered) return;
+    setState(() {
+      _hovered = hovered;
+      if (!hovered) _pressed = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isTouch = widget.minTargetSize >= 48;
+    // Label and close button are siblings so tapping the center of a short tab
+    // always selects it while the close control keeps its own hit target.
+    return MouseRegion(
+      onEnter: (_) => _setHovered(true),
+      onExit: (_) => _setHovered(false),
       child: Stack(
         alignment: Alignment.center,
         children: [
           Positioned.fill(
             child: Center(
-              child: Container(
+              child: AnimatedContainer(
+                key: Key('right_panel_tab_pill_${widget.tab.id}'),
+                duration: const Duration(milliseconds: 120),
                 height: widget.chipHeight,
                 decoration: BoxDecoration(
-                  color: isActive ? theme.colorScheme.surfaceContainerHighest : Colors.transparent,
+                  color: _fill(scheme),
                   borderRadius: BorderRadius.circular(6),
                 ),
               ),
             ),
           ),
-          Material(
-            color: Colors.transparent,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                InkWell(
-                  key: Key('right_panel_tab_${tab.id}'),
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () => widget.controller.activate(tab),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minWidth: widget.minTargetSize,
-                      minHeight: widget.minTargetSize,
-                      maxWidth: 180,
-                    ),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      widthFactor: 1,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
-                        child: Text(
-                          widget.registry.labelFor(context, tab),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: isActive ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                key: Key('right_panel_tab_${widget.tab.id}'),
+                borderRadius: BorderRadius.circular(6),
+                onTap: widget.onTap,
+                onHighlightChanged: (pressed) => setState(() => _pressed = pressed),
+                hoverColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                focusColor: Colors.transparent,
+                splashFactory: NoSplash.splashFactory,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: widget.minTargetSize,
+                    minHeight: widget.minTargetSize,
+                    maxWidth: 180,
+                  ),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    widthFactor: 1,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (widget.tab.filePath != null) ...[
+                            FileExtensionIcon(fileName: widget.label, size: 14),
+                            const SizedBox(width: 4),
+                          ],
+                          Flexible(
+                            child: Text(
+                              widget.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: widget.isActive ? scheme.onSurface : scheme.onSurfaceVariant,
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-                IconButton(
-                  key: Key('right_panel_tab_close_${tab.id}'),
-                  tooltip: l10n.rightPanelCloseTabTooltip,
-                  onPressed: () => widget.controller.close(tab),
-                  icon: const Icon(Symbols.close, size: 14),
-                  color: theme.colorScheme.onSurfaceVariant,
-                  padding: EdgeInsets.zero,
-                  constraints: BoxConstraints(
-                    minWidth: widget.minTargetSize,
-                    minHeight: widget.minTargetSize,
-                  ),
-                  style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                  visualDensity: isTouch ? VisualDensity.standard : VisualDensity.compact,
+              ),
+              IconButton(
+                key: Key('right_panel_tab_close_${widget.tab.id}'),
+                tooltip: widget.closeTooltip,
+                onPressed: widget.onClose,
+                icon: const Icon(Symbols.close, size: 14),
+                color: scheme.onSurfaceVariant,
+                padding: EdgeInsets.zero,
+                constraints: BoxConstraints(
+                  minWidth: widget.minTargetSize,
+                  minHeight: widget.minTargetSize,
                 ),
-              ],
-            ),
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  hoverColor: Colors.transparent,
+                  highlightColor: Colors.transparent,
+                  focusColor: Colors.transparent,
+                  overlayColor: Colors.transparent,
+                  splashFactory: NoSplash.splashFactory,
+                ),
+                visualDensity: isTouch ? VisualDensity.standard : VisualDensity.compact,
+              ),
+            ],
           ),
         ],
       ),

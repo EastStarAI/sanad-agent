@@ -6,8 +6,12 @@ This contract applies to `agent/lib/evolution/db/`.
 ## Schema Ownership
 - `AgentStateDatabase` owns the connection and applies the schema; the table DDL and every in-place additive migration live in exactly one module under `agent/lib/evolution/db/schema/`: `sessions_messages_schema.dart`, `attachments_schema.dart`, `scheduling_schema.dart`, `workspaces_schema.dart`, `runtime_work_schema.dart`, `provider_schema.dart`, `compaction_schema.dart`, and `maintenance_schema.dart`. Legacy workspace identity migration lives in `agent/lib/evolution/db/migrations/workspace_identity_migration.dart`.
 - `AgentStateDatabase._createSchemaAndMigrate` is the single ordered list that calls those owners. Preserve the call order and the statement order inside each module: the emitted DDL, the table order, and the row migrations must stay byte-identical, and `agent/test/evolution/agent_state_schema_snapshot_test.dart` pins the result for fresh and legacy databases.
-- `schema/schema_migration_support.dart` is the one owner of `safeAddColumn`, `tableExists`, `columnExists`, and `isBusyOrLocked`. A schema module must not grow its own column-existence probe, and lock contention must never be swallowed as an already-applied migration.
+- `schema/schema_migration_support.dart` is the one owner of `safeAddColumn`, `tableExists`, `columnExists`, `isBusyOrLocked`, and `runTableRebuild`. A schema module must not grow its own column-existence probe or foreign-key-off rebuild transaction, and lock contention must never be swallowed as an already-applied migration.
 - No module introduces `PRAGMA user_version`, reorders the migration sequence, or rebuilds a table outside its owning migration (decision A3).
+
+## Upgrade Rehearsal
+- Before any change to schema DDL or an in-place migration, rehearse the upgrade on a copy of a real old `state.db`: from `agent/`, run `fvm dart run tool/database_upgrade_rehearsal.dart <old-database-path>` (full contract in `docs/technical/agent_database_schema.md` §11). It copies with `VACUUM INTO` from a read-only connection, opens the copy twice through `AgentStateDatabase.externalFile`, and prints opened/refused with both durations plus every table's before/after row counts with differences marked.
+- A schema or migration change is not approved until that rehearsal ran on a real old database or the report says it is still owed. The source is never written, an existing target is refused, the private copy folder is mode `0700` under `TMPDIR` and is deleted unless `--keep`, and no row content may ever be printed or pasted into a report.
 
 ## Connection Ownership
 - Use one shared `AgentStateDatabase` connection for sessions, provider metadata, runtime work, notices, pending input, route transitions, and maintenance timestamps.
@@ -83,7 +87,7 @@ This contract applies to `agent/lib/evolution/db/`.
 - Session lineage (`lineage_id`, `parent_session_id`, fork target identities,
   `fork_sequence`) is independent of session lifetime. Deleting a parent
   nulls `parent_session_id` on children and never cascades to child rows.
-- A materialized fork copies every terminal compaction lifecycle event ordered inside its selected active prefix. Each child operation owns a new compaction id and ranges remapped to child message rows in the same transaction; started or post-target operations are never copied.
+- A materialized fork copies every terminal compaction lifecycle event ordered inside its selected active prefix. Each child operation owns a new compaction id and ranges remapped to child message rows in the same transaction; started or post-target operations are never copied. A copied operation is marked `fork_copy_verified` at creation; `ForkCompactionEndpointRepair` checks an unmarked copy at most once and marks it when it proves or rewrites it, so a known-sound copy is never re-checked and never superseded merely because its parent session was deleted.
 - Canonical user acceptance alone advances session-list user-message ordering.
 - Title compare-and-set, deletion, and route transitions remain atomic with their owning session data.
 

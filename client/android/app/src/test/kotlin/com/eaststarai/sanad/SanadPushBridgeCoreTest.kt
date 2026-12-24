@@ -2,6 +2,7 @@ package com.eaststarai.sanad
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -163,6 +164,88 @@ class SanadPushBridgeCoreTest {
         core.activeSinkOrQueue(token)?.success(token)
         assertEquals(1, sink2.events.size)
         assertEquals("tok-engine2", sink2.events[0]["value"])
+    }
+
+    @Test
+    fun withdrawCancelsTheTagTheDispatchUsed() {
+        val dispatchTag = SanadPushBridgeCore.notificationTag("sess-1", "permission_request", "req-1")
+        val withdrawTag = SanadPushBridgeCore.withdrawTag(
+            mapOf(
+                "session_id" to "sess-1",
+                "kind" to "permission_request",
+                "request_id" to "req-1",
+            ),
+        )
+
+        assertEquals("sess-1:permission_request@req-1", dispatchTag)
+        assertEquals(dispatchTag, withdrawTag)
+        // Another session or kind is a different notification.
+        assertEquals(
+            "sess-2:permission_request@req-1",
+            SanadPushBridgeCore.notificationTag("sess-2", "permission_request", "req-1"),
+        )
+        assertEquals(
+            "sess-1:user_question@req-1",
+            SanadPushBridgeCore.notificationTag("sess-1", "user_question", "req-1"),
+        )
+        assertNull(SanadPushBridgeCore.notificationTag(null, "permission_request", "req-1"))
+        assertNull(SanadPushBridgeCore.notificationTag("sess-1", " ", "req-1"))
+        // Without an ask identity nothing is cancelled: a shared prefix could
+        // still belong to a newer ask.
+        assertNull(SanadPushBridgeCore.withdrawTag(mapOf("session_id" to "sess-1", "kind" to "permission_request")))
+
+        assertTrue(SanadPushBridgeCore.isWithdraw(mapOf("sanad_instruction" to "withdraw")))
+        assertFalse(SanadPushBridgeCore.isWithdraw(mapOf("sanad_instruction" to "dispatch")))
+        assertFalse(SanadPushBridgeCore.isWithdraw(emptyMap()))
+    }
+
+    @Test
+    fun lateWithdrawOfAnOlderAskCannotMatchTheNewerAskTag() {
+        val first = SanadPushBridgeCore.notificationTag("sess-1", "permission_request", "req-1")!!
+        val second = SanadPushBridgeCore.notificationTag("sess-1", "permission_request", "req-2")!!
+        assertNotEquals(first, second)
+
+        val lateWithdraw = SanadPushBridgeCore.withdrawTag(
+            mapOf(
+                "session_id" to "sess-1",
+                "kind" to "permission_request",
+                // ask-1 resolved after ask-2 was already displayed
+                "request_id" to "req-1",
+            ),
+        )
+        assertEquals(first, lateWithdraw)
+        assertNotEquals(second, lateWithdraw)
+    }
+
+    @Test
+    fun deliveredHandlesRoundTripTheTrayTagAndId() {
+        val tag = SanadPushBridgeCore.notificationTag("sess-1", "permission_request", "req-1")!!
+        val handle = SanadPushBridgeCore.deliveredHandle(tag, 7)
+
+        assertEquals(tag to 7, SanadPushBridgeCore.parseDeliveredHandle(handle))
+        val identity = SanadPushBridgeCore.splitNotificationTag(tag)!!
+        assertEquals("sess-1", identity.sessionId)
+        assertEquals("permission_request", identity.kind)
+        assertEquals("req-1", identity.requestId)
+        assertNull(SanadPushBridgeCore.parseDeliveredHandle("no-separator"))
+        assertNull(SanadPushBridgeCore.parseDeliveredHandle("tag\u0000not-a-number"))
+        assertNull(SanadPushBridgeCore.splitNotificationTag("no-kind"))
+        assertNull(SanadPushBridgeCore.splitNotificationTag(":permission_request"))
+    }
+
+    @Test
+    fun locallyPresentedAskIsListedByItsTaggedHandle() {
+        // A locally presented ask is listed by its tagged handle whatever id it
+        // was posted with: the shared relay id 0 for the native copy, or a
+        // numeric id for the plugin fallback. The tag is what a withdrawal
+        // cancels.
+        val tag = SanadPushBridgeCore.notificationTag("sess-1", "permission_request", "req-1")!!
+        val handle = SanadPushBridgeCore.deliveredHandle(tag, 4711)
+
+        val parsed = SanadPushBridgeCore.parseDeliveredHandle(handle)!!
+        assertEquals(4711, parsed.second)
+        assertEquals(tag, parsed.first)
+        assertEquals("req-1", SanadPushBridgeCore.splitNotificationTag(parsed.first)!!.requestId)
     }
 
     @Test

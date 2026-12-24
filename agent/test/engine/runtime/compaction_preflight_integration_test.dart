@@ -111,6 +111,10 @@ class _FakeRuntimeService extends AgentRuntimeService {
   }
 
   @override
+  LLMAdapter adapterFor(RouteSignature signature) =>
+      turnAdapter ?? super.adapterFor(signature);
+
+  @override
   LLMAdapter adapterForTurn(
     RouteSignature signature, {
     required String sessionId,
@@ -1229,7 +1233,10 @@ compaction:
       expect(usageRunner.debugConfirmedInputUsageBaseline?.inputTokens, 83_200);
       expect(
         usageRunner.debugLastPreflightPressure?.estimatedRequestTokens,
-        83_700,
+        // 83_200 confirmed + the 500-token wire suffix + the volatile tail
+        // reserved in full, because a restored baseline cannot price its
+        // earlier tail.
+        inInclusiveRange(83_700, 84_000),
       );
       expect(
         usageRunner.debugLastPreflightPressure?.measurementKind,
@@ -1461,6 +1468,82 @@ compaction:
       );
     }
 
+    /// Seeds [sessionId] with one large user message on the generic route.
+    void seedPressureSession(String sessionId) {
+      final now = DateTime.utc(2026, 8, 31);
+      sessions.saveSession(
+        SessionState(
+          sessionId: sessionId,
+          providerId: routeProvider,
+          model: routeModel,
+          thinkingMode: 'max',
+          createdAt: now,
+          updatedAt: now,
+          lastUserMessageAt: now,
+        ),
+      );
+      sessions.replaceMessages(sessionId, [
+        Message(
+          role: MessageRole.user,
+          content: 'Keep the context.\n\n${'context ' * 26017}',
+        ),
+      ]);
+    }
+
+    /// One provider answer that confirms [inputTokens] input tokens.
+    MockClient confirmedUsageClient(int inputTokens) =>
+        MockClient((request) async {
+      final sseData = [
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"OK"},"finish_reason":null}]}',
+        '',
+        'data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":$inputTokens,"completion_tokens":3,"total_tokens":${inputTokens + 3}}}',
+        '',
+        'data: [DONE]',
+        '',
+      ].join('\n\n');
+      return http.Response(
+        sseData,
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    });
+
+    Future<void> runConfirmedTurn(AgentRunner runner) async {
+      await runner
+          .streamMessage(
+            'read the context and reply exactly OK',
+            providerId: routeProvider,
+            model: routeModel,
+          )
+          .toList();
+    }
+
+    /// Persists the last usage snapshot on the newest assistant row.
+    Future<void> persistUsage(AgentRunner runner) async {
+      final snapshot = await runner.getContextUsageSnapshot();
+      expect(snapshot?['input_tokens'], 31497);
+      runner.attachMetadataToLastAssistantMessage({
+        'provider': routeProvider,
+        'model': routeModel,
+        'context_usage': snapshot,
+      });
+    }
+
+    void appendUserTurn(String sessionId, String content) {
+      sessions.replaceMessages(sessionId, [
+        ...sessions.getMessages(sessionId),
+        Message(role: MessageRole.user, content: content),
+      ]);
+    }
+
+    /// Fills both memory profiles to their character limits (3575 CJK chars)
+    /// and refreshes the snapshot the assembler reads.
+    void fillMemory(AgentRunner runner) {
+      expect(runner.memoryStore.add('memory', '漢' * 2200)['success'], isTrue);
+      expect(runner.memoryStore.add('user', '漢' * 1375)['success'], isTrue);
+      runner.memoryStore.loadFromDisk();
+    }
+
     /// Binds the newest assistant row to a versioned wire proof in
     /// `context_usage`, mirroring what the live producer persists.
     List<Message> bindNewestAssistantRowWithProof({
@@ -1482,11 +1565,18 @@ compaction:
       return bound;
     }
 
-    /// Prepares history and computes the expected wire proof for the historical
-    /// prefix preceding the newest assistant row.
+    /// Prepares history and computes the wire proof the producer persists for
+    /// the historical prefix preceding the newest assistant row.
+    ///
+    /// The producer binds only material that survives to the next turn, so the
+    /// per-turn volatile system tail is removed before measuring exactly as
+    /// [RunnerCompactionOrchestrator] does. [bindVolatileTail] reproduces a
+    /// proof persisted before that normalization, which still includes the
+    /// tail.
     Future<String> wireProofForAssistantRow(
       AgentRunner runner, {
       String? runtimeSystemPrompt,
+      bool bindVolatileTail = false,
     }) async {
       final material = await runner.debugPrepareProviderHistory(
         runtimeSystemPrompt: runtimeSystemPrompt,
@@ -1501,7 +1591,9 @@ compaction:
       final routing = (getIt<AgentRuntimeService>() as _FakeRuntimeService)
           .resolveSignature(providerId: routeProvider, modelId: routeModel);
       final measurement = await measurer.measureInput(
-        measured,
+        bindVolatileTail
+            ? measured
+            : runner.contextAssembler.withoutVolatileTail(measured),
         tools: runner.registry.allTools.map((t) => t.schema).toList(),
         modelOverride: routeModel,
         options: runner.debugRequestOptionsForTurn(routeProvider),
@@ -1876,6 +1968,353 @@ compaction:
           sessions.getSessionRecord(sessionId)?.thinkingMode,
           'max',
           reason: 'automatic compaction must not change the stored choice',
+        );
+      },
+    );
+
+    test(
+      'card 339: a volatile memory update between turns keeps the confirmed baseline usable',
+      () async {
+        const sessionId = 'session-generic-volatile-memory';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+
+        await runConfirmedTurn(producer);
+
+        final snapshot = await producer.getContextUsageSnapshot();
+        expect(
+          RequestPressureEvaluator.isValidWireProof(
+            snapshot?['wire_proof']?.toString(),
+          ),
+          isTrue,
+          reason: 'the persisted receipt must carry a bound wire proof',
+        );
+        await persistUsage(producer);
+
+        // The memory tool writes during the turn; the next turn assembles the
+        // changed volatile tail into the same system prompt (live row-6 shape).
+        producer.memoryStore.add(
+          'user',
+          'User asked to remember code word ZEBRA42 for later.',
+        );
+
+        sessions.replaceMessages(sessionId, [
+          ...sessions.getMessages(sessionId),
+          Message(
+            role: MessageRole.user,
+            content: 'More context.\n\n${'context ' * 26005}',
+          ),
+        ]);
+
+        final restarted = openAiRunner(sessionId: sessionId, client: client);
+        await restarted.debugPrepareProviderHistory();
+
+        final pressure = restarted.debugLastPreflightPressure;
+        expect(pressure, isNotNull);
+        expect(
+          pressure!.confirmedInputTokens,
+          31497,
+          reason:
+              'a memory write changes only the volatile prompt tail; the '
+              'same-route confirmed input must stay usable',
+        );
+        expect(
+          pressure.measurementKind,
+          CompactionMeasurementKind.mixed,
+          reason:
+              'only the appended suffix is estimated on top of the confirmed '
+              'value (today the whole request falls back to estimated)',
+        );
+        expect(
+          pressure.estimatedRequestTokens,
+          lessThan(89500),
+          reason:
+              'the full wire estimate is far above the 89500 threshold '
+              '(0.25 x 358000) while the confirmed value plus the suffix is '
+              'below it',
+        );
+      },
+    );
+
+    test(
+      'card 339: live memory growth is priced into the confirmed baseline',
+      () async {
+        const sessionId = 'session-generic-volatile-growth-live';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        await runConfirmedTurn(producer);
+        expect((await producer.getContextUsageSnapshot())?['input_tokens'], 31497);
+
+        // Memory reaches the profile limits between steps of the same run.
+        fillMemory(producer);
+
+        appendUserTurn(sessionId, 'ok');
+
+        await producer.debugPrepareProviderHistory();
+
+        final pressure = producer.debugLastPreflightPressure;
+        expect(pressure, isNotNull);
+        expect(
+          pressure!.confirmedInputTokens,
+          31497,
+          reason: 'a tail change must not discard the live confirmed baseline',
+        );
+        expect(pressure.measurementKind, CompactionMeasurementKind.mixed);
+        expect(
+          pressure.estimatedRequestTokens,
+          greaterThanOrEqualTo(31497 + 3000),
+          reason:
+              '2200 + 1375 CJK characters price at 3575 wire tokens; tail '
+              'growth must be added instead of assumed unchanged',
+        );
+      },
+    );
+
+    test(
+      'card 339: a restored baseline reserves the full volatile tail',
+      () async {
+        const sessionId = 'session-generic-volatile-growth-restored';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        await runConfirmedTurn(producer);
+        await persistUsage(producer);
+
+        fillMemory(producer);
+        appendUserTurn(sessionId, 'ok');
+
+        final restarted = openAiRunner(sessionId: sessionId, client: client);
+        await restarted.debugPrepareProviderHistory();
+
+        final pressure = restarted.debugLastPreflightPressure;
+        expect(pressure, isNotNull);
+        expect(pressure!.confirmedInputTokens, 31497);
+        expect(pressure.measurementKind, CompactionMeasurementKind.mixed);
+        expect(
+          pressure.estimatedRequestTokens,
+          greaterThanOrEqualTo(31497 + 3000),
+          reason:
+              'a restored baseline cannot price the earlier tail, so the '
+              'current tail is reserved in full rather than assumed unchanged',
+        );
+      },
+    );
+
+    test(
+      'card 339: a shrinking volatile tail never lowers the confirmed baseline',
+      () async {
+        const sessionId = 'session-generic-volatile-shrink';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        expect(producer.memoryStore.add('memory', '漢' * 2200)['success'], isTrue);
+        producer.memoryStore.loadFromDisk();
+        await runConfirmedTurn(producer);
+
+        // A consolidation removes memory between turns.
+        expect(
+          producer.memoryStore.remove('memory', '漢' * 10)['success'],
+          isTrue,
+        );
+        producer.memoryStore.loadFromDisk();
+        appendUserTurn(sessionId, 'ok');
+
+        await producer.debugPrepareProviderHistory();
+
+        final pressure = producer.debugLastPreflightPressure;
+        expect(pressure, isNotNull);
+        expect(pressure!.confirmedInputTokens, 31497);
+        expect(pressure.measurementKind, CompactionMeasurementKind.mixed);
+        expect(
+          pressure.estimatedRequestTokens,
+          greaterThanOrEqualTo(31497),
+          reason: 'a negative tail difference must clamp to zero, never subtract',
+        );
+      },
+    );
+
+    test(
+      'card 339: a pre-normalization stored proof still restores with the tail reserved',
+      () async {
+        const sessionId = 'session-generic-pre-normalization-proof';
+        final runner = openAiRunner(sessionId: sessionId);
+        fillMemory(runner);
+        sessions.replaceMessages(sessionId, [
+          ...receiptHistory(
+            confirmedMetadata: confirmedMetadata(contextUsageInput: 40_000),
+          ),
+          Message(role: MessageRole.tool, content: 'trailing tool output'),
+          Message(role: MessageRole.user, content: 'continue the review'),
+        ]);
+        final proof = await wireProofForAssistantRow(
+          runner,
+          bindVolatileTail: true,
+        );
+        sessions.replaceMessages(
+          sessionId,
+          bindNewestAssistantRowWithProof(
+            history: sessions.getMessages(sessionId),
+            wireProof: proof,
+          ),
+        );
+
+        final restarted = openAiRunner(sessionId: sessionId);
+        await restarted.debugPrepareProviderHistory();
+
+        expect(
+          restarted.debugConfirmedInputUsageBaseline?.inputTokens,
+          40_000,
+          reason:
+              'a proof persisted before the normalization still verifies '
+              'against the exact material and stays usable',
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.confirmedInputTokens,
+          40_000,
+        );
+        expect(
+          restarted.debugLastPreflightPressure?.estimatedRequestTokens,
+          greaterThanOrEqualTo(40_000 + 3575),
+          reason:
+              'the earlier tail cost is unknown for an old proof, so the '
+              'current tail is reserved in full',
+        );
+      },
+    );
+
+    test(
+      'card 814: manual compaction uses the confirmed input of the last request',
+      () async {
+        const sessionId = 'session-814-manual';
+        seedPressureSession(sessionId);
+        final client = confirmedUsageClient(31497);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        await runConfirmedTurn(producer);
+        await persistUsage(producer);
+        appendUserTurn(sessionId, 'More context.\n\n${'context ' * 4000}');
+
+        final summarizer = _CapturingProviderSummarizer();
+        getIt.registerSingleton<CompactionCoordinator>(
+          CompactionCoordinator(
+            engine: ContextCompactionEngine(summarizer: summarizer),
+            boundaries: boundaries,
+            activation: CompactionActivationService(
+              boundaries: boundaries,
+              projectionRevisions: getIt<SessionProjectionRevisionRepository>(),
+            ),
+            projectionBuilder: getIt<ModelProjectionBuilder>(),
+            runtime: getIt<AgentRuntimeService>(),
+          ),
+        );
+        getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
+        getIt.registerSingleton<SessionManager>(sessionManager);
+        final manualRunner = openAiRunner(sessionId: sessionId, client: client);
+        getIt.registerFactoryParam<AgentRunner, String, void>(
+          (_, _) => manualRunner,
+        );
+
+        final reply = await SessionRunOrchestrator().handleCompactCommand(
+          sessionId: sessionId,
+          requestId: 'req-814-manual',
+        );
+        expect(reply['outcome'], 'accepted', reason: '$reply');
+        bool hasTerminal() => boundaries
+            .listLifecycleForSession(sessionId)
+            .any((row) => row.status != CompactionStatus.started);
+        for (var i = 0; i < 400 && !hasTerminal(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        final row = boundaries.listLifecycleForSession(sessionId).single;
+        expect(
+          row.status,
+          CompactionStatus.completed,
+          reason: '${row.failureReason}:${row.failureStage}:${row.failureCause}',
+        );
+        final metrics = row.metrics!;
+        expect(
+          metrics.beforeMeasurementKind,
+          CompactionMeasurementKind.mixed,
+          reason: 'the confirmed 31497 input must stay the request base',
+        );
+        expect(
+          metrics.estimatedRequestTokensBefore,
+          greaterThanOrEqualTo(31497),
+        );
+        expect(
+          metrics.estimatedRequestTokensBefore,
+          lessThan(50000),
+          reason: 'today the engine falls back to the raw full estimate',
+        );
+        expect(row.diagnostics?.decisionSnapshot?['proven_receipts'], 1);
+      },
+    );
+
+    test(
+      'card 814: automatic compaction uses the confirmed input of the last request',
+      () async {
+        const sessionId = 'session-814-auto';
+        final summarizer = _CapturingProviderSummarizer();
+        getIt.registerSingleton<CompactionCoordinator>(
+          CompactionCoordinator(
+            engine: ContextCompactionEngine(summarizer: summarizer),
+            boundaries: boundaries,
+            activation: CompactionActivationService(
+              boundaries: boundaries,
+              projectionRevisions: getIt<SessionProjectionRevisionRepository>(),
+            ),
+            projectionBuilder: getIt<ModelProjectionBuilder>(),
+            runtime: getIt<AgentRuntimeService>(),
+          ),
+        );
+        final client = confirmedUsageClient(371839);
+        openAiRunner(sessionId: sessionId, client: client);
+        sessions.replaceMessages(sessionId, [
+          for (var turn = 0; turn < 6; turn++) ...[
+            Message(
+              role: MessageRole.user,
+              content: 'earlier ask $turn ${'q' * 400}',
+            ),
+            Message(
+              role: MessageRole.assistant,
+              content: 'earlier answer $turn ${'a' * 400}',
+            ),
+          ],
+        ]);
+        final producer = openAiRunner(sessionId: sessionId, client: client);
+        await producer
+            .streamMessage(
+              'continue the review',
+              providerId: routeProvider,
+              model: routeModel,
+            )
+            .toList();
+        producer.attachMetadataToLastAssistantMessage({
+          'provider': routeProvider,
+          'model': routeModel,
+          'context_usage': (await producer.getContextUsageSnapshot())!,
+        });
+
+        final restarted = openAiRunner(sessionId: sessionId, client: client);
+        await restarted.debugPrepareProviderHistory();
+
+        final row = boundaries.listLifecycleForSession(sessionId).single;
+        expect(
+          row.status,
+          CompactionStatus.completed,
+          reason: '${row.failureReason}:${row.failureStage}:${row.failureCause}',
+        );
+        expect(
+          row.metrics!.beforeMeasurementKind,
+          CompactionMeasurementKind.mixed,
+        );
+        expect(
+          row.diagnostics!.decisionSnapshot!['proven_receipts'],
+          greaterThan(0),
+          reason:
+              'today the engine measures the raw system prefix and cannot '
+              'prove the volatile-free persisted receipt',
         );
       },
     );

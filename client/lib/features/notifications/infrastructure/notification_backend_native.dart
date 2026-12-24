@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:logging/logging.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_notification_catalog.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_kind.dart';
@@ -47,12 +48,12 @@ import 'package:url_launcher/url_launcher.dart';
 ///   includes a notification that arrives while the app is terminated, so the
 ///   categories are registered here with the same action set the payload
 ///   contract defines.
-class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
+class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, NativeAskCopyPresenter {
   FlutterLocalNotificationsAdapter({
     FlutterLocalNotificationsPlugin? plugin,
     TargetPlatform? platform,
-  })  : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
-        _platform = platform;
+  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+       _platform = platform;
 
   final FlutterLocalNotificationsPlugin _plugin;
   final TargetPlatform? _platform;
@@ -79,8 +80,11 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   static const String androidIconName = '@mipmap/ic_launcher';
 
   /// The runner's channel; accessibility already answers on it.
-  static const MethodChannel _permissionsChannel =
-      MethodChannel('com.eaststarai.sanad/permissions');
+  static const MethodChannel _permissionsChannel = MethodChannel('com.eaststarai.sanad/permissions');
+
+  /// The mobile push bridge channel owning the shared ask identity on iOS and
+  /// Android.
+  static const MethodChannel _pushMethodsChannel = MethodChannel('com.eaststarai.sanad/mobilePush');
 
   NotificationPlatformResponseCallback? _onResponse;
   String? _lastFailure;
@@ -108,8 +112,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {
     if (!isSupported) return;
@@ -149,8 +152,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   /// succeeds.
   @visibleForTesting
   static InitializationSettings buildSettings({
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
   }) {
     return InitializationSettings(
       macOS: DarwinInitializationSettings(
@@ -243,8 +245,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   /// decision and is never overridden.
   Future<void> _createAndroidChannels() async {
     if (!AppPlatform.isAndroid) return;
-    final implementation =
-        _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    final implementation = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     if (implementation == null) return;
     for (final channel in MobileNotificationCatalog.channels) {
       final label = _channelLabels[channel.id];
@@ -331,8 +332,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
       );
     }
     if (AppPlatform.isLinux) {
-      final implementation =
-          _plugin.resolvePlatformSpecificImplementation<LinuxFlutterLocalNotificationsPlugin>();
+      final implementation = _plugin.resolvePlatformSpecificImplementation<LinuxFlutterLocalNotificationsPlugin>();
       if (implementation == null) return NotificationPermissionStatus.unsupported;
       try {
         // A Linux session without a notification daemon cannot present
@@ -354,31 +354,24 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
     if (authorization != null) return authorization;
     try {
       if (_isAndroid) {
-        final implementation =
-            _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+        final implementation = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
         if (implementation == null) return NotificationPermissionStatus.unsupported;
         final enabled = await implementation.areNotificationsEnabled();
         if (enabled == null) return NotificationPermissionStatus.unknown;
-        return enabled
-            ? NotificationPermissionStatus.granted
-            : NotificationPermissionStatus.denied;
+        return enabled ? NotificationPermissionStatus.granted : NotificationPermissionStatus.denied;
       }
       final NotificationsEnabledOptions? options;
       if (_isIOS) {
-        final implementation =
-            _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+        final implementation = _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
         if (implementation == null) return NotificationPermissionStatus.unsupported;
         options = await implementation.checkPermissions();
       } else {
-        final implementation =
-            _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
+        final implementation = _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
         if (implementation == null) return NotificationPermissionStatus.unsupported;
         options = await implementation.checkPermissions();
       }
       if (options == null) return NotificationPermissionStatus.unknown;
-      return options.isEnabled
-          ? NotificationPermissionStatus.granted
-          : NotificationPermissionStatus.denied;
+      return options.isEnabled ? NotificationPermissionStatus.granted : NotificationPermissionStatus.denied;
     } catch (error) {
       _lastFailure = error.toString();
       return NotificationPermissionStatus.unavailable;
@@ -411,8 +404,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   Future<NotificationPermissionStatus> requestPermission() async {
     if (!isSupported) return NotificationPermissionStatus.unsupported;
     if (_isAndroid) {
-      final implementation =
-          _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      final implementation = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
       if (implementation == null) return NotificationPermissionStatus.unsupported;
       try {
         // Android 13 and later ask at runtime; earlier releases answer here
@@ -428,8 +420,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
       }
     }
     if (_isIOS) {
-      final implementation =
-          _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+      final implementation = _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
       if (implementation == null) return NotificationPermissionStatus.unsupported;
       try {
         final granted = await implementation.requestPermissions(
@@ -437,17 +428,14 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
           sound: true,
           badge: false,
         );
-        return granted == true
-            ? NotificationPermissionStatus.granted
-            : NotificationPermissionStatus.denied;
+        return granted == true ? NotificationPermissionStatus.granted : NotificationPermissionStatus.denied;
       } catch (error) {
         _lastFailure = error.toString();
         return NotificationPermissionStatus.unavailable;
       }
     }
     if (!_isMacOS) return checkPermission();
-    final implementation =
-        _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
+    final implementation = _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
     if (implementation == null) return NotificationPermissionStatus.unsupported;
     try {
       final granted = await implementation.requestPermissions(
@@ -455,12 +443,104 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
         sound: true,
         badge: false,
       );
-      return granted == true
-          ? NotificationPermissionStatus.granted
-          : NotificationPermissionStatus.denied;
+      return granted == true ? NotificationPermissionStatus.granted : NotificationPermissionStatus.denied;
     } catch (error) {
       _lastFailure = error.toString();
       return NotificationPermissionStatus.unavailable;
+    }
+  }
+
+  @override
+  Future<NotificationAskCopyOutcome?> presentAskCopy(
+    NotificationPresentationRequest request,
+  ) async {
+    if (_isAndroid) return _presentAndroidAskCopy(request);
+    final identifier = request.iosIdentifier;
+    final envelope = request.nativeEnvelope;
+    if (!_isIOS || identifier == null || envelope == null) return null;
+    try {
+      final answer = await _pushMethodsChannel.invokeMethod<String>(
+        'postAskCopy',
+        <String, Object?>{
+          'identifier': identifier,
+          'title': request.title,
+          'body': request.body,
+          'category': request.iosCategoryId,
+          'thread': request.threadId,
+          'sound': request.urgency.isInterruptive,
+          'envelope': envelope,
+        },
+      );
+      return switch (answer) {
+        'posted' => NotificationAskCopyOutcome.posted,
+        'cancelled' => NotificationAskCopyOutcome.cancelled,
+        'superseded' => NotificationAskCopyOutcome.superseded,
+        _ => NotificationAskCopyOutcome.failed,
+      };
+    } catch (error) {
+      _lastFailure = error.toString();
+      _logger.fine('native ask copy failed: $error');
+      return NotificationAskCopyOutcome.failed;
+    }
+  }
+
+  /// Posts the Client's copy of an ask under the identity the relay's copy has.
+  ///
+  /// `flutter_local_notifications` keys tap and action intents by numeric tray
+  /// id, so it cannot post a second copy under the relay's id `0` without
+  /// retargeting every ask's intents. The bridge builds the copy instead and
+  /// returns `posted` or `failed`; a build without the method (or a refused
+  /// post) falls back to the plugin presentation.
+  Future<NotificationAskCopyOutcome?> _presentAndroidAskCopy(
+    NotificationPresentationRequest request,
+  ) async {
+    final tag = request.tag;
+    final envelope = request.nativeEnvelope;
+    if (tag == null || envelope == null) return null;
+    try {
+      final answer = await _pushMethodsChannel.invokeMethod<String>(
+        'postAskCopy',
+        <String, Object?>{
+          'tag': tag,
+          'title': request.title,
+          'body': request.body,
+          'channel_id': request.androidChannelId,
+          'group': request.threadId,
+          'sound': request.urgency.isInterruptive,
+          'actions': <Map<String, String>>[
+            for (final action in request.actions)
+              <String, String>{'id': action.id, 'label': action.label},
+          ],
+          'envelope': envelope,
+        },
+      );
+      return answer == 'posted'
+          ? NotificationAskCopyOutcome.posted
+          : NotificationAskCopyOutcome.failed;
+    } on MissingPluginException {
+      return null;
+    } catch (error) {
+      _lastFailure = error.toString();
+      _logger.fine('native Android ask copy failed: $error');
+      return NotificationAskCopyOutcome.failed;
+    }
+  }
+
+  @override
+  Future<void> removeAskCopies(NotificationAskCopyIdentity identity) async {
+    if (!_isIOS) return;
+    try {
+      await _pushMethodsChannel.invokeMethod<void>('removeAskCopies', <String, Object?>{
+        'session_id': identity.sessionId,
+        'kind': identity.kind,
+        'event_id': identity.eventId,
+        'request_id': identity.requestId,
+        'device_id': identity.deviceId,
+        'allow_whole_session': identity.allowWholeSession,
+      });
+    } catch (error) {
+      _lastFailure = error.toString();
+      _logger.fine('could not remove native ask copies: $error');
     }
   }
 
@@ -503,8 +583,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
             // class comment); any action offered here would have to open the
             // session, so no button is presented at all.
             for (final action in request.actions)
-              if (supportsApprovalActions)
-                WindowsAction(content: action.label, arguments: action.id),
+              if (supportsApprovalActions) WindowsAction(content: action.label, arguments: action.id),
           ],
         ),
       ),
@@ -525,8 +604,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
       icon: ThemeLinuxIcon(linuxIconName),
       defaultActionName: request.openActionLabel,
       actions: <LinuxNotificationAction>[
-        for (final action in request.actions)
-          LinuxNotificationAction(key: action.id, label: action.label),
+        for (final action in request.actions) LinuxNotificationAction(key: action.id, label: action.label),
       ],
     );
   }
@@ -550,6 +628,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
       autoCancel: true,
       category: AndroidNotificationCategory.message,
       groupKey: request.threadId,
+      tag: request.tag,
       actions: <AndroidNotificationAction>[
         for (final action in request.actions)
           AndroidNotificationAction(
@@ -566,17 +645,24 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
     return switch (urgency) {
       NotificationUrgency.low => LinuxNotificationUrgency.low,
       NotificationUrgency.normal => LinuxNotificationUrgency.normal,
-      NotificationUrgency.high ||
-      NotificationUrgency.critical =>
-        LinuxNotificationUrgency.critical,
+      NotificationUrgency.high || NotificationUrgency.critical => LinuxNotificationUrgency.critical,
     };
   }
 
   @override
-  Future<bool> cancel(int notificationId) async {
+  Future<bool> cancel(int notificationId, {String? tag}) async {
     if (!isSupported || !_initialized) return false;
     try {
-      await _plugin.cancel(id: notificationId);
+      if (_isAndroid && tag != null) {
+        // Both copies of an ask share tray id 0; a plugin fallback copy keeps
+        // its numeric id. Retiring both by the same tag covers either one.
+        await _plugin.cancel(id: DeliveredPushAsk.trayId, tag: tag);
+        if (notificationId != DeliveredPushAsk.trayId) {
+          await _plugin.cancel(id: notificationId, tag: tag);
+        }
+        return true;
+      }
+      await _plugin.cancel(id: notificationId, tag: tag);
       return true;
     } catch (error) {
       _lastFailure = error.toString();
@@ -597,8 +683,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
       }
     }
     if (!AppPlatform.isMacOS) return false;
-    final implementation =
-        _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
+    final implementation = _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
     if (implementation == null) return false;
     try {
       return await implementation.openAppNotificationSettings() ?? false;
@@ -618,7 +703,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
 /// A native build pairs its OS adapter with an inert web push client: desktop
 /// and mobile never register a browser endpoint.
 NotificationPlatformBundle createNotificationBundle() => NotificationPlatformBundle(
-      adapter: FlutterLocalNotificationsAdapter(),
-      webPush: const UnsupportedWebPushClient(),
-      dispose: () async {},
-    );
+  adapter: FlutterLocalNotificationsAdapter(),
+  webPush: const UnsupportedWebPushClient(),
+  dispose: () async {},
+);

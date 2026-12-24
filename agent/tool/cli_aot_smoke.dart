@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:sanad_agent/core/auth/secret_vault_policy.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 
+import 'configured_route_home.dart';
 import 'fake_local_gateway.dart';
 
 const _cleanupAttempts = 20;
@@ -122,6 +123,9 @@ Future<void> _verifyGatewayCommands({
   final stateHome = Directory('${root.path}/gateway-state');
   await home.create(recursive: true);
   await stateHome.create(recursive: true);
+  // The attaching run resolves its route from this Home before dispatch; an
+  // explicit --home also owns runtime state outside E2E mode.
+  seedConfiguredRoute(home.path);
   // A throwaway token, never the developer's or a client's credential. The CLI
   // requires the token file to be owner-only, exactly as the desktop Client and
   // sanad-dev do.

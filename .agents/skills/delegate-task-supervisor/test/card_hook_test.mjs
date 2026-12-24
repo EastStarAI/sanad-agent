@@ -37,6 +37,15 @@ function fixture(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
+function isolatedEnv(root) {
+  const config = join(root, 'config');
+  mkdirSync(join(config, 'delegate-task-supervisor'), { recursive: true });
+  const env = { ...process.env, XDG_CONFIG_HOME: config, APPDATA: config };
+  delete env.SANAD_STATE_HOME;
+  delete env.SANAD_HOME;
+  return env;
+}
+
 function runNode(script, args, env = process.env) {
   return execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', env });
 }
@@ -555,7 +564,7 @@ test('a worker run with no cards leaves an existing running-card file untouched'
 
 test('a hook that cannot start is one actionable line naming the card', async (t) => {
   const root = fixture('delegate-card-hook-spawn-test-');
-  const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
+  const env = isolatedEnv(root);
   const implementer = writeImplementer(root, 300);
   const spec = writeTaskSpec(root, { cards: [9], role: 'writer', implementer });
   const runDir = join(root, 'run');
@@ -598,7 +607,7 @@ test('watch stays quiet on success and prints one actionable line per failed car
     { seq: 3, taskId: 't2', kind: 'card_hook', to: 'card_hook', at, lines: ['card 7: failed offline'], failed: ['card 7: failed offline'] },
   ];
   writeFileSync(join(runDir, 'events.jsonl'), records.map((record) => JSON.stringify(record)).join('\n') + '\n', 'utf8');
-  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json']);
+  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json'], isolatedEnv(root));
   const entries = output.split('\n').filter(Boolean).map((line) => JSON.parse(line));
   assert.equal(entries.length, 1);
   assert.equal(entries[0].cardHookLine, 'card 7: failed offline');
@@ -636,7 +645,7 @@ test('watch names every card when a hook fails without a failed line', () => {
       exitCode: 1, timedOut: false, lines: [longReason], failed: [longReason] },
   ];
   writeFileSync(join(runDir, 'events.jsonl'), records.map((record) => JSON.stringify(record)).join('\n') + '\n', 'utf8');
-  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json']);
+  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json'], isolatedEnv(root));
   const entries = output.split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const lines = entries.map((entry) => entry.cardHookLine);
   assert.equal(entries.every((entry) => entry.actionable === true), true);
@@ -725,7 +734,7 @@ test('a card hook that fails twice then succeeds emits first failure and final s
     status: 'running', closed: false, seq: 2, maxConcurrency: 1, active: 1, tasks: {},
   }), 'utf8');
   writeFileSync(join(runDir, 'events.jsonl'), records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
-  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json']);
+  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json'], isolatedEnv(root));
   const entries = output.split('\n').filter(Boolean).map((line) => JSON.parse(line));
   assert.equal(entries.length, 2);
   assert.equal(entries[0].cardHookLine, 'card 5: failed timeout');
@@ -781,7 +790,7 @@ test('a card hook that always fails stops after bounded retries and emits first 
     status: 'running', closed: false, seq: 2, maxConcurrency: 1, active: 1, tasks: {},
   }), 'utf8');
   writeFileSync(join(runDir, 'events.jsonl'), records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
-  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json']);
+  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json'], isolatedEnv(root));
   const entries = output.split('\n').filter(Boolean).map((line) => JSON.parse(line));
   assert.equal(entries.length, 2);
   assert.equal(entries[0].cardHookLine, 'card 7: failed timeout');
@@ -978,7 +987,7 @@ test('overtaken cards are omitted from stale first-failure and given-up reports 
     status: 'running', closed: false, seq: 2, maxConcurrency: 1, active: 1, tasks: {},
   }), 'utf8');
   writeFileSync(join(runDir, 'events.jsonl'), records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
-  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json']);
+  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json'], isolatedEnv(root));
   const watched = output.split('\n').filter(Boolean).map((line) => JSON.parse(line));
   assert.equal(watched.length, 2);
   assert.equal(watched[0].cardHookLine, 'card 3: failed a');

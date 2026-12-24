@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:sanad_agent/cli/cli.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -9,6 +10,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/sanad_home/runtime_ownership.dart';
+import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_repository.dart';
@@ -16,7 +18,10 @@ import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 import 'package:test/test.dart';
+import '../../tool/configured_route_home.dart';
+import '../support/compiled_agent_cli.dart';
 import '../support/isolated_sanad_test_home.dart';
 
 /// In-memory mock WebSocket implementing the minimal interface required by LocalGatewayCliClient.
@@ -447,6 +452,87 @@ void main() {
 
       expect(await runFuture, 0);
     });
+
+    test(
+      'dispatches the catalog-only route default thinking when unflagged',
+      () async {
+        const catalogModel = 'catalog-only-review-model';
+        await SanadHomeBootstrap.identity().writeConfigText(
+          'models_dev_cache.json',
+          jsonEncode({
+            'opencode-go': {
+              'models': {
+                catalogModel: {
+                  'reasoning': true,
+                  'reasoning_options': [
+                    {
+                      'type': 'effort',
+                      'values': ['low', 'high'],
+                      'default': 'high',
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        final db = AgentStateDatabase.atPath(getSanadStateHome());
+        try {
+          ProviderInstanceRepository(db).createInstance(
+            ProviderInstance(
+              id: 'route-provider',
+              templateId: 'opencode-go',
+              displayName: 'Route Provider',
+              protocol: ProviderProtocol.openaiCompatible,
+              authMethod: ProviderAuthMethod.apiKey,
+              defaultModel: catalogModel,
+              status: InstanceStatus.ready,
+              isDefault: true,
+              configRevision: 1,
+              credentialRevision: 1,
+              createdAt: DateTime.now(),
+              updatedAt: DateTime.now(),
+            ),
+          );
+        } finally {
+          db.dispose();
+        }
+
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Use the route default',
+        ]);
+        await mockSocket.waitForSentMessages();
+        final sentEnvelope =
+            jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+        final payload = sentEnvelope['payload'] as Map<String, dynamic>;
+        expect(payload['model'], catalogModel);
+        expect(payload['provider_instance_id'], 'route-provider');
+        expect(payload['thinking_mode'], 'high');
+
+        final sessionId = payload['session_id'] as String;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'session_id': sessionId,
+              'payload': {'text': 'Done'},
+            },
+          }),
+        );
+
+        expect(await runFuture, 0);
+      },
+    );
 
     test('supports one-shot execution via top-level -p flag', () async {
       final runner = SanadCommandRunner(
@@ -2366,6 +2452,7 @@ void main() {
             '${home.path}/${LocalGatewayCredentials.relativePath}',
             'home-token',
           );
+          seedConfiguredRoute(getSanadStateHome());
 
           final runner = OneshotRunner(
             stdinReader: () async => null,
@@ -2421,6 +2508,7 @@ void main() {
             '${home.path}/${LocalGatewayCredentials.relativePath}',
             'home-token',
           );
+          seedConfiguredRoute(getSanadStateHome());
 
           final runner = OneshotRunner(
             stdinReader: () async => null,
@@ -2466,6 +2554,191 @@ void main() {
           await home.delete(recursive: true);
         }
       },
+    );
+
+    test(
+      'a default Home sanad run attaches when the daemon answers after 2-3 s',
+      () async {
+        // The owner's normal `sanad run` has no --home/SANAD_HOME: run the
+        // real CLI with a temporary HOME so discovery sees the default Home.
+        // The live endpoint record is the recorded owner; its first probe must
+        // be the patient targeted one, so a busy daemon is not mistaken for an
+        // absent one and the run attaches instead of exiting 78.
+        final root = Directory(
+          Directory.systemTemp
+              .createTempSync('sanad-cli-default-home-busy-')
+              .resolveSymbolicLinksSync(),
+        );
+        final userHome = Directory(p.join(root.path, 'user-home'))
+          ..createSync();
+        final defaultHome = Directory(p.join(userHome.path, '.sanad'))
+          ..createSync();
+        final stateHome = Directory(p.join(root.path, 'state'))..createSync();
+        final artifactDirectory = await Directory.systemTemp.createTemp(
+          'sanad-cli-default-home-busy-artifact-',
+        );
+        final cli = CompiledAgentCli(artifactDirectory);
+        final gateway = await DelayedHealthyGateway.start(
+          homeId: sanadHomeIdentity(defaultHome.path),
+          healthDelay: Duration.zero,
+          holdFirstHealthReplyUntilRetry: true,
+        );
+        SanadHomeFileLockLease? ownerLease;
+        try {
+          await cli.kernel();
+          seedConfiguredRoute(stateHome.path);
+          _writeOwnerOnly(
+            p.join(defaultHome.path, LocalGatewayCredentials.relativePath),
+            'home-token',
+          );
+          _writeOwnerOnly(
+            p.join(
+              defaultHome.path,
+              LocalGatewayEndpointRecord.relativePath,
+            ),
+            jsonEncode({
+              'schema': LocalGatewayEndpointRecord.schemaVersion,
+              'home_id': sanadHomeIdentity(defaultHome.path),
+              'host': '127.0.0.1',
+              'port': gateway.server.port,
+              'pid': pid,
+            }),
+          );
+          // Hold the state-root ownership lease a running daemon holds. A
+          // discovery that wrongly treats the busy daemon as absent then
+          // reaches the standalone factory and exits 78 instead of starting
+          // an in-process runtime.
+          ownerLease = await SanadHomeBootstrap.atRoot(stateHome.path)
+              .acquireFileLock(
+                SanadRuntimeOwnership.lockRelativePath,
+                timeout: const Duration(seconds: 5),
+              );
+
+          final result = await cli.runWithEnvironment(
+            [
+              'run',
+              '--no-stdin',
+              '--execution-root',
+              root.path,
+              'attach to the busy daemon',
+            ],
+            environment: {
+              if (Platform.environment['PATH'] != null)
+                'PATH': Platform.environment['PATH']!,
+              'HOME': userHome.path,
+              if (Platform.isWindows) 'USERPROFILE': userHome.path,
+              'SANAD_STATE_HOME': stateHome.path,
+            },
+            budget: const Duration(seconds: 30),
+          );
+
+          expect(
+            result.exitCode,
+            0,
+            reason: '${result.stdout}\n${result.stderr}',
+          );
+          expect(result.stdout.toString(), contains('attached gateway answer'));
+          expect(gateway.healthRequests, 2);
+          expect(gateway.socketConnections, 1);
+          expect(gateway.socketToken, 'home-token');
+        } finally {
+          await ownerLease?.release();
+          await gateway.close();
+          if (artifactDirectory.existsSync()) {
+            artifactDirectory.deleteSync(recursive: true);
+          }
+          if (root.existsSync()) {
+            root.deleteSync(recursive: true);
+          }
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+
+    test(
+      'workspace list probes a healthy gateway once before connecting',
+      () async {
+        final root = Directory(
+          Directory.systemTemp
+              .createTempSync('sanad-cli-workspace-discovery-')
+              .resolveSymbolicLinksSync(),
+        );
+        final userHome = Directory(p.join(root.path, 'user-home'))
+          ..createSync();
+        final defaultHome = Directory(p.join(userHome.path, '.sanad'))
+          ..createSync();
+        final stateHome = Directory(p.join(root.path, 'state'))..createSync();
+        final artifactDirectory = await Directory.systemTemp.createTemp(
+          'sanad-cli-workspace-discovery-artifact-',
+        );
+        final cli = CompiledAgentCli(artifactDirectory);
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var healthRequests = 0;
+        server.listen((request) async {
+          if (request.uri.path == '/health') {
+            healthRequests++;
+            request.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(
+                jsonEncode({
+                  'status': 'ok',
+                  'home_id': sanadHomeIdentity(defaultHome.path),
+                }),
+              );
+          } else {
+            request.response.statusCode = HttpStatus.notFound;
+          }
+          await request.response.close();
+        });
+        try {
+          await cli.kernel();
+          _writeOwnerOnly(
+            p.join(defaultHome.path, LocalGatewayCredentials.relativePath),
+            'home-token',
+          );
+
+          final result = await cli.runWithEnvironment(
+            [
+              'workspace',
+              'list',
+              '--json',
+              '--gateway-url',
+              'http://127.0.0.1:${server.port}',
+            ],
+            environment: {
+              if (Platform.environment['PATH'] != null)
+                'PATH': Platform.environment['PATH']!,
+              'HOME': userHome.path,
+              if (Platform.isWindows) 'USERPROFILE': userHome.path,
+              'SANAD_STATE_HOME': stateHome.path,
+            },
+            budget: const Duration(seconds: 30),
+          );
+
+          expect(
+            result.exitCode,
+            0,
+            reason: '${result.stdout}\n${result.stderr}',
+          );
+          expect(
+            healthRequests,
+            1,
+            reason:
+                'workspace reuses the verified discovery result instead of '
+                'probing /health twice',
+          );
+        } finally {
+          await server.close(force: true);
+          if (artifactDirectory.existsSync()) {
+            artifactDirectory.deleteSync(recursive: true);
+          }
+          if (root.existsSync()) {
+            root.deleteSync(recursive: true);
+          }
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
     );
 
     test(

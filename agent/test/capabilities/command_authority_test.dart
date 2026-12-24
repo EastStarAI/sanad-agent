@@ -1,10 +1,12 @@
 import 'package:logging/logging.dart';
+import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_gateway_behavior.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/canonical_to_agent.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/session_metadata_resolver.dart';
 import 'package:test/test.dart';
 
 class _Ingress with SanadGatewayBehavior {
@@ -131,6 +133,95 @@ void main() {
       expect(metadata, isNot(contains('compaction_cancel_promoted')));
     });
 
+    test('an unstamped turn cannot choose a workspace root', () {
+      final forged = p.absolute('message-chosen-root');
+      final event = CanonicalToAgent.translate({
+        'command': 'think',
+        'payload': {
+          'session_id': 's1',
+          'message': 'hi',
+          'workspace_id': forged,
+          'session_metadata': {
+            'execution_root': forged,
+            'workspace_path': forged,
+            'workspace_id': 'exec_root:$forged',
+          },
+        },
+      }, 'test');
+      final request = event!.turnRequest!;
+      expect(request.workspaceId, isNull);
+      expect(request.executionRoot, isNull);
+      expect(request.effectiveWorkspaceId, isNull);
+      expect(const SessionMetadataResolver().resolveWorkspaceId(event), isNull);
+    });
+
+    test('an unstamped turn loses a client-supplied workspace map', () {
+      final metadata = _thinkMetadata({
+        'session_metadata': {
+          'workspace': {
+            'id': 'forged-workspace-id',
+            'path': p.absolute('forged-workspace'),
+          },
+        },
+      });
+      expect(metadata, isNot(contains('workspace')));
+    });
+
+    test('a differently typed workspace_id cannot target the turn', () {
+      final forged = p.absolute('typed-root');
+      final metadata = _thinkMetadata({
+        'session_metadata': {
+          'workspace_id': {'path': forged},
+        },
+      });
+      expect(metadata, isNot(contains('workspace_id')));
+      final event = CanonicalToAgent.translate({
+        'command': 'think',
+        'payload': {
+          'session_id': 's1',
+          'message': 'hi',
+          'workspace_id': ['exec_root:$forged'],
+        },
+      }, 'test');
+      expect(event!.turnRequest!.workspaceId, isNull);
+      expect(event.turnRequest!.effectiveWorkspaceId, isNull);
+    });
+
+    test('an owner turn keeps its execution root targeting', () {
+      final root = p.absolute('owner-chosen-root');
+      final event = CanonicalToAgent.translate({
+        'command': 'think',
+        'payload': {
+          'session_id': 's1',
+          'message': 'hi',
+          CommandAuthority.payloadKey: 'owner',
+          'session_metadata': {
+            'execution_root': root,
+            'workspace_path': root,
+            'workspace_id': 'exec_root:$root',
+          },
+        },
+      }, 'test');
+      final request = event!.turnRequest!;
+      expect(request.executionRoot, root);
+      expect(request.effectiveWorkspaceId, 'exec_root:$root');
+    });
+
+    test('an owner turn resolves its explicit workspace path', () {
+      final root = p.absolute('owner-workspace-root');
+      final event = CanonicalToAgent.translate({
+        'command': 'think',
+        'payload': {
+          'session_id': 's1',
+          'message': 'hi',
+          CommandAuthority.payloadKey: 'owner',
+          'workspace_id': root,
+        },
+      }, 'test');
+      expect(event!.turnRequest!.workspaceId, root);
+      expect(const SessionMetadataResolver().resolveWorkspaceId(event), root);
+    });
+
     test('steer applies the same rule', () {
       final event = CanonicalToAgent.translate({
         'command': 'steer',
@@ -161,12 +252,26 @@ void main() {
       });
     });
 
-    test('stampTurnMetadata strips approval keys for a remote zone', () {
-      final stamped = CommandAuthority.stampTurnMetadata({
-        'allow_all_tools': true,
-        CommandAuthority.payloadKey: 'owner',
-      }, CommandAuthority.unverified);
-      expect(stamped, {CommandAuthority.payloadKey: 'unverified'});
-    });
+    test(
+      'stampTurnMetadata strips approval and raw root keys for a remote zone',
+      () {
+        final raw = p.absolute('raw-root');
+        final stamped = CommandAuthority.stampTurnMetadata({
+          'allow_all_tools': true,
+          'execution_root': raw,
+          'workspace_path': raw,
+          'workspace_id': raw,
+          'workspace': {'id': 'forged-workspace-id', 'path': raw},
+          CommandAuthority.payloadKey: 'owner',
+        }, CommandAuthority.unverified);
+        expect(stamped, {CommandAuthority.payloadKey: 'unverified'});
+        final owner = CommandAuthority.stampTurnMetadata({
+          'workspace': {'id': 'ws-1', 'path': raw},
+          CommandAuthority.payloadKey: 'owner',
+        }, CommandAuthority.owner);
+        expect(owner['workspace'], isA<Map>());
+        expect(owner[CommandAuthority.payloadKey], 'owner');
+      },
+    );
   });
 }

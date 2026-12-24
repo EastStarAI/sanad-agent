@@ -1,16 +1,23 @@
 package com.eaststarai.sanad
 
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.security.SecureRandom
 
 /**
  * Pure-Kotlin state and engine-binding rules for [SanadPushBridge].
@@ -141,7 +148,114 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any>(
 
     companion object {
         const val tapIdKey = "tap_id"
+
+        /** Marks the silent provider message that removes a delivered notification. */
+        const val instructionKey = "sanad_instruction"
+        const val withdrawInstruction = "withdraw"
+
         private const val defaultMaxPendingTaps = 16
+
+        /** Separates the ask identity from the `session:kind` replacement prefix. */
+        private const val askSeparator = '@'
+
+        fun isWithdraw(data: Map<String, String>): Boolean =
+            data[instructionKey] == withdrawInstruction
+
+        /** One ask's tray identity: the replacement prefix plus its request id. */
+        data class AskIdentity(
+            val sessionId: String,
+            val kind: String,
+            val requestId: String,
+        )
+
+        /**
+         * The tray tag one ask's notification is posted with.
+         *
+         * `session:kind` stays the prefix so every step of one ask replaces the
+         * previous one, and the request id names the exact ask so a late
+         * withdrawal cannot match a newer ask of the same session and kind.
+         * Both the relay (system notification) and the Client (local
+         * presentation) post with this tag, so the native bridge can list and
+         * remove either one.
+         */
+        fun notificationTag(sessionId: String?, kind: String?, requestId: String? = null): String? {
+            val session = sessionId?.trim().orEmpty()
+            val kindValue = kind?.trim().orEmpty()
+            if (session.isEmpty() || kindValue.isEmpty()) return null
+            val base = "$session:$kindValue"
+            val ask = requestId?.trim().orEmpty()
+            return if (ask.isEmpty()) base else "$base$askSeparator$ask"
+        }
+
+        /**
+         * The tag a withdrawal may cancel, or `null` when it names no ask.
+         *
+         * Without a request id the withdrawal cannot prove which ask it means,
+         * so it cancels nothing instead of the whole `session:kind` prefix.
+         */
+        fun withdrawTag(data: Map<String, String>): String? {
+            if (data["request_id"]?.trim().isNullOrEmpty()) return null
+            return notificationTag(data["session_id"], data["kind"], data["request_id"])
+        }
+
+        private const val handleSeparator = "\u0000"
+
+        /** Opaque platform handle for one delivered tray entry. */
+        fun deliveredHandle(tag: String, id: Int): String = "$tag$handleSeparator$id"
+
+        fun parseDeliveredHandle(handle: String): Pair<String, Int>? {
+            val index = handle.lastIndexOf(handleSeparator)
+            if (index <= 0 || index == handle.length - 1) return null
+            val id = handle.substring(index + 1).toIntOrNull() ?: return null
+            return handle.substring(0, index) to id
+        }
+
+        /**
+         * Delivered tray entries that carry a Sanad ask identity.
+         *
+         * Both a relay dispatch (posted by the system with `android.notification.tag`)
+         * and a locally presented ask (posted by the Client under the same tag,
+         * natively with id 0 or by the plugin fallback with a numeric id) are
+         * listed; the handle keeps the exact tag and id so removal cancels the
+         * entry it read.
+         */
+        fun deliveredAsks(context: Context): List<Map<String, String>> {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return emptyList()
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return emptyList()
+            return manager.activeNotifications.mapNotNull { entry ->
+                val tag = entry.tag ?: return@mapNotNull null
+                val identity = splitNotificationTag(tag) ?: return@mapNotNull null
+                mapOf(
+                    "handle" to deliveredHandle(tag, entry.id),
+                    "session_id" to identity.sessionId,
+                    "kind" to identity.kind,
+                    "request_id" to identity.requestId,
+                )
+            }
+        }
+
+        fun removeDeliveredAsks(context: Context, handles: List<String>) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            for (handle in handles) {
+                val target = parseDeliveredHandle(handle) ?: continue
+                manager.cancel(target.first, target.second)
+            }
+        }
+
+        /** Splits the `session:kind@request_id` tag an ask was posted with. */
+        fun splitNotificationTag(tag: String): AskIdentity? {
+            val askIndex = tag.lastIndexOf(askSeparator)
+            val prefix = if (askIndex >= 0) tag.substring(0, askIndex) else tag
+            val requestId = if (askIndex >= 0) tag.substring(askIndex + 1).trim() else ""
+            val index = prefix.lastIndexOf(':')
+            if (index <= 0 || index == prefix.length - 1) return null
+            val session = prefix.substring(0, index).trim()
+            val kind = prefix.substring(index + 1).trim()
+            if (session.isEmpty() || kind.isEmpty()) return null
+            return AskIdentity(session, kind, requestId)
+        }
 
         val pluginNotificationActions = setOf(
             "SELECT_NOTIFICATION",
@@ -201,6 +315,12 @@ class SanadPushBridge private constructor(private val appContext: Context) {
         private const val logTag = "SanadPushBridge"
         private const val extraPushHandled = "com.eaststarai.sanad.PUSH_HANDLED"
 
+        /** The channel a copy keeps when Dart names none; created at startup. */
+        private const val defaultAskChannelId = "sanad_default_high"
+
+        private const val bridgePrefsName = "sanad_push_bridge"
+        private const val askSecretKey = "ask_copy_secret_v1"
+
         @Volatile
         private var instance: SanadPushBridge? = null
 
@@ -234,18 +354,45 @@ class SanadPushBridge private constructor(private val appContext: Context) {
 
         /**
          * Forwards a push notification tap delivered to [MainActivity] (background
-         * `onNewIntent` or terminated launch in `configureFlutterEngine`).
+         * `onNewIntent` or terminated launch in `configureFlutterEngine`), and
+         * the Client's own ask-copy taps.
          *
          * Limit: [MainActivity] is exported as the launcher, so another app can
-         * send a forged intent with `sanad_envelope`. Only that extra is passed
-         * on, `action_id` is forced to `"open"`, and unconfigured builds without
-         * Firebase ignore it entirely; Dart ignores unknown sessions and taps
-         * while signed out.
+         * send a forged intent with `sanad_envelope` and the local ask flag. A
+         * local ask-copy intent is taken only when it also carries this install's
+         * private secret; a missing or wrong secret takes no action and at most
+         * reaches the push path's plain `open`, which is additionally gated on
+         * Firebase being configured and ignored when signed out.
          */
         fun handleIntent(intent: Intent?) {
             val bridge = instance ?: return
             if (intent == null) return
             val extras = intent.extras ?: return
+            if (intent.getBooleanExtra(SanadAskCopyCore.localExtra, false)) {
+                if (intent.getBooleanExtra(extraPushHandled, false)) return
+                val expected = bridge.askSecret()
+                val token = extras.getString(SanadAskCopyCore.secretExtra)
+                if (SanadAskCopyCore.secretMatches(expected, token)) {
+                    val actionId = extras.getString(SanadAskCopyCore.actionExtra)
+                    val interaction = SanadAskCopyCore.localInteraction(
+                        actionId = actionId,
+                        envelope = extras.getString(envelopeExtraKey),
+                        token = token,
+                        expectedToken = expected,
+                    ) ?: return
+                    SanadAskCopyCore.actionCancelTag(
+                        actionId = actionId,
+                        tag = extras.getString(SanadAskCopyCore.tagExtra),
+                        token = token,
+                        expectedToken = expected,
+                    )?.let(bridge::cancelAskCopy)
+                    intent.putExtra(extraPushHandled, true)
+                    onInteraction(mapOf(envelopeExtraKey to interaction.first), actionId = interaction.second)
+                    return
+                }
+                // Forged or secret-less local intent: take no action; at most
+                // the push path's plain open below.
+            }
             val envelope = SanadPushBridgeCore.extractPushEnvelope(
                 isFirebaseConfigured = bridge.isFirebaseConfigured(),
                 alreadyHandled = intent.getBooleanExtra(extraPushHandled, false),
@@ -262,6 +409,34 @@ class SanadPushBridge private constructor(private val appContext: Context) {
         fun onToken(token: String, provider: String = "fcm") {
             val bridge = instance ?: return
             bridge.emitMessage(bridge.locked { core.recordToken(token, provider) })
+        }
+
+        /**
+         * Cancels the delivered notification one silent withdrawal names.
+         *
+         * Runs without an engine: a data message can start the process in the
+         * background. The target tag carries the ask's request id, so a late
+         * withdrawal of an older ask never matches the newer ask displayed for
+         * the same session and kind. Every active entry with that exact tag is
+         * cancelled, which covers a system-posted dispatch (id 0), the Client's
+         * native copy of it (also id 0), and a plugin fallback copy (numeric id);
+         * a withdrawal that arrives first or twice simply finds nothing.
+         */
+        fun handleWithdraw(context: Context, data: Map<String, String>) {
+            val target = SanadPushBridgeCore.withdrawTag(data) ?: return
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                manager.cancel(target, SanadAskCopyCore.trayId)
+                return
+            }
+            val entries = manager.activeNotifications.mapNotNull { entry ->
+                val tag = entry.tag ?: return@mapNotNull null
+                tag to entry.id
+            }
+            for ((tag, id) in SanadAskCopyCore.entriesForTag(entries, target)) {
+                manager.cancel(tag, id)
+            }
         }
 
         /** Publishes a notification that arrived while the process was alive. */
@@ -287,6 +462,38 @@ class SanadPushBridge private constructor(private val appContext: Context) {
     private val lock = Any()
     private val core = SanadPushBridgeCore<FlutterEngine, EventChannel.EventSink>()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var cachedAskSecret: String? = null
+
+    /**
+     * The per-install secret the ask copy's own `PendingIntent`s carry.
+     *
+     * Generated once with [SecureRandom] and kept in app-private storage;
+     * never logged. The comparison happens in [SanadAskCopyCore.secretMatches].
+     */
+    private fun askSecret(): String {
+        cachedAskSecret?.let { return it }
+        synchronized(this) {
+            cachedAskSecret?.let { return it }
+            val prefs = appContext.getSharedPreferences(bridgePrefsName, Context.MODE_PRIVATE)
+            val stored = prefs.getString(askSecretKey, null)?.takeIf { it.isNotEmpty() }
+            val secret = stored ?: Base64.encodeToString(
+                ByteArray(32).also { SecureRandom().nextBytes(it) },
+                Base64.NO_WRAP,
+            ).also { prefs.edit().putString(askSecretKey, it).commit() }
+            cachedAskSecret = secret
+            return secret
+        }
+    }
+
+    private fun cancelAskCopy(tag: String) {
+        try {
+            NotificationManagerCompat.from(appContext).cancel(tag, SanadAskCopyCore.trayId)
+        } catch (error: SecurityException) {
+            Log.w(logTag, "ask copy cancel refused: ${error.javaClass.simpleName}")
+        }
+    }
 
     private fun <T> locked(block: SanadPushBridge.() -> T): T = synchronized(lock) { block() }
 
@@ -371,6 +578,18 @@ class SanadPushBridge private constructor(private val appContext: Context) {
                 result.success(null)
             }
 
+            "deliveredAsks" -> result.success(
+                SanadPushBridgeCore.deliveredAsks(appContext)
+            )
+
+            "postAskCopy" -> result.success(postAskCopy(call))
+
+            "removeDeliveredAsks" -> {
+                val handles = call.argument<List<String>>("handles") ?: emptyList()
+                SanadPushBridgeCore.removeDeliveredAsks(appContext, handles)
+                result.success(null)
+            }
+
             else -> result.notImplemented()
         }
     }
@@ -380,5 +599,77 @@ class SanadPushBridge private constructor(private val appContext: Context) {
             val sink = locked { core.activeSinkOrQueue(message) } ?: return@post
             sink.success(message)
         }
+    }
+
+    /**
+     * Posts the Client's own copy of an ask under the identity the relay's copy
+     * already has: `(tag = session:kind@request_id, id = 0)`.
+     *
+     * Every ask and action gets its own `PendingIntent` request code derived
+     * from that identity, so a tap or an Allow/Deny press always names the ask
+     * it was shown for. Each intent also carries the per-install secret, so
+     * only intents this app made can name an action; a press cancels its own
+     * `(tag, 0)` entry at once. The copy is `onlyAlertOnce`, so replacing an
+     * existing entry never raises a second alert. Returns `posted` or `failed`;
+     * a failure lets Dart fall back to the plugin presentation.
+     */
+    private fun postAskCopy(call: MethodCall): String {
+        val values = (call.arguments as? Map<*, *>)?.entries
+            ?.associate { it.key?.toString().orEmpty() to it.value }
+            ?: emptyMap()
+        val copy = SanadAskCopyCore.parse(values) ?: return "failed"
+        val builder = NotificationCompat.Builder(appContext, copy.channelId ?: defaultAskChannelId)
+            .setSmallIcon(askSmallIcon())
+            .setContentTitle(copy.title)
+            .setContentText(copy.body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(askPendingIntent(copy, actionId = null))
+        copy.group?.let(builder::setGroup)
+        if (copy.sound) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+        for (action in copy.actions) {
+            builder.addAction(0, action.label, askPendingIntent(copy, action.id))
+        }
+        return try {
+            NotificationManagerCompat.from(appContext)
+                .notify(copy.tag, SanadAskCopyCore.trayId, builder.build())
+            "posted"
+        } catch (error: SecurityException) {
+            Log.w(logTag, "ask copy refused: ${error.javaClass.simpleName}")
+            "failed"
+        }
+    }
+
+    private fun askPendingIntent(copy: AskCopy, actionId: String?): PendingIntent {
+        val intent = Intent(appContext, MainActivity::class.java).apply {
+            action = if (actionId == null) SanadAskCopyCore.openIntentAction else SanadAskCopyCore.actionIntentAction
+            putExtra(envelopeExtraKey, copy.envelope)
+            putExtra(SanadAskCopyCore.localExtra, true)
+            putExtra(SanadAskCopyCore.secretExtra, askSecret())
+            putExtra(SanadAskCopyCore.tagExtra, copy.tag)
+            if (actionId != null) putExtra(SanadAskCopyCore.actionExtra, actionId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        var flags = PendingIntent.FLAG_UPDATE_CURRENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags = flags or PendingIntent.FLAG_IMMUTABLE
+        }
+        return PendingIntent.getActivity(
+            appContext,
+            SanadAskCopyCore.requestCode(copy.tag, actionId),
+            intent,
+            flags,
+        )
+    }
+
+    private fun askSmallIcon(): Int {
+        val resources = appContext.resources
+        for (type in listOf("mipmap", "drawable")) {
+            val id = resources.getIdentifier("ic_launcher", type, appContext.packageName)
+            if (id != 0) return id
+        }
+        return android.R.drawable.ic_dialog_info
     }
 }

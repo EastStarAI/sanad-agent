@@ -81,20 +81,26 @@ class SessionMetadataResolver {
 
   /// Extracts the workspace ID from an inbound event or fallback.
   String? resolveWorkspaceId(GatewayEvent event, {String? fallback}) {
-    final directWorkspaceId = event.turnRequest?.workspaceId?.trim();
+    final turnRequest = event.turnRequest;
+    final directWorkspaceId = turnRequest?.workspaceId?.trim();
     if (directWorkspaceId != null && directWorkspaceId.isNotEmpty) {
       return directWorkspaceId;
     }
 
-    final payload = event.metadata['payload'];
-    final payloadMap = payload is Map<String, dynamic>
-        ? payload
-        : payload is Map
-        ? Map<String, dynamic>.from(payload)
-        : const <String, dynamic>{};
-    final payloadWorkspaceId = payloadMap['workspace_id']?.toString().trim();
-    if (payloadWorkspaceId != null && payloadWorkspaceId.isNotEmpty) {
-      return payloadWorkspaceId;
+    // A typed request is authoritative: a raw path its translation stripped
+    // for a non-owner turn must not come back from the untranslated payload.
+    // Only events reconstructed without a typed request read their payload.
+    if (turnRequest == null) {
+      final payload = event.metadata['payload'];
+      final payloadMap = payload is Map<String, dynamic>
+          ? payload
+          : payload is Map
+          ? Map<String, dynamic>.from(payload)
+          : const <String, dynamic>{};
+      final payloadWorkspaceId = payloadMap['workspace_id']?.toString().trim();
+      if (payloadWorkspaceId != null && payloadWorkspaceId.isNotEmpty) {
+        return payloadWorkspaceId;
+      }
     }
 
     final normalizedFallback = fallback?.trim();

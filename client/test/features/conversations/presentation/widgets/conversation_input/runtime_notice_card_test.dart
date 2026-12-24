@@ -496,6 +496,10 @@ void main() {
       ),
       'invalid_request': ('Invalid request', (l) => l.runtimeTitleInvalidRequest),
       'model_not_found': ('Model not found', (l) => l.runtimeTitleModelNotFound),
+      'model_unavailable': (
+        'Model unavailable',
+        (l) => l.runtimeTitleModelUnavailable,
+      ),
       'content_policy_blocked': (
         'Blocked by content policy',
         (l) => l.runtimeTitleContentPolicy,
@@ -733,6 +737,37 @@ void main() {
     );
   });
 
+  testWidgets('a parked turn never promises another automatic attempt', (
+    tester,
+  ) async {
+    final en = lookupAppLocalizations(const Locale('en'));
+    for (final (reason, hint) in [
+      ('overloaded', en.runtimeHintOverloaded),
+      ('rate_limit', en.runtimeHintRateLimit),
+      ('upstream_rate_limit', en.runtimeHintRateLimit),
+    ]) {
+      for (final (status, shown) in [
+        ('waiting', findsOneWidget),
+        ('blocked', findsNothing),
+      ]) {
+        final notice = RuntimeNotice.fromJson({
+          'session_id': 'session-1',
+          'status': status,
+          'reason': reason,
+          'title': 'Busy',
+          'message': 'Busy.',
+          'provider_message': 'Busy.',
+          'retry_attempt': 5,
+          'retry_budget': 5,
+        });
+        await tester.pumpWidget(host(notice, locale: const Locale('en')));
+        await tester.pump();
+
+        expect(find.text(hint), shown, reason: '$reason while $status');
+      }
+    }
+  });
+
   testWidgets('a compaction-owned wait renders the existing Stop and Change provider actions', (
     tester,
   ) async {
@@ -779,5 +814,215 @@ void main() {
 
     expect(find.text('Stop'), findsNothing);
     expect(find.text('Change Provider'), findsNothing);
+  });
+
+  testWidgets(
+    'model_unavailable shows title, hint, countdown 1 of 1, then Change first',
+    (tester) async {
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        final l10n = lookupAppLocalizations(locale);
+        await tester.pumpWidget(
+          host(
+            RuntimeNotice(
+              sessionId: 'session-1',
+              requestId: 'req-1',
+              status: 'waiting',
+              reason: 'model_unavailable',
+              title: 'OpenCodeGo Model unavailable',
+              message:
+                  'Upstream request failed: Model is unavailable.\n\nRetrying automatically in 2s (attempt 1 of 1).',
+              providerMessage: 'Upstream request failed: Model is unavailable.',
+              providerDisplayName: 'OpenCodeGo',
+              resumeAt: DateTime.now().add(const Duration(seconds: 2)),
+              retryAttempt: 1,
+              retryBudget: 1,
+              actions: const ['stop', 'change_provider'],
+            ),
+            locale: locale,
+            onStop: () {},
+            onChangeProvider: () {},
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.text(
+            l10n.runtimeTitleWithProvider(
+              'OpenCodeGo',
+              l10n.runtimeTitleModelUnavailable,
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Upstream request failed: Model is unavailable.'),
+          findsOneWidget,
+        );
+        expect(find.text(l10n.runtimeHintModelUnavailable), findsOneWidget);
+        expect(find.text(l10n.runtimeRetryAttemptLast(1, 1)), findsOneWidget);
+
+        var retries = 0;
+        var providerChanges = 0;
+        await tester.pumpWidget(
+          host(
+            const RuntimeNotice(
+              sessionId: 'session-1',
+              requestId: 'req-1',
+              status: 'blocked',
+              reason: 'model_unavailable',
+              title: 'OpenCodeGo Model unavailable',
+              message: 'Fallback notice message',
+              providerMessage: 'Upstream request failed: Model is unavailable.',
+              providerDisplayName: 'OpenCodeGo',
+              retryAttempt: 1,
+              retryBudget: 1,
+              actions: ['stop', 'change_provider', 'retry'],
+            ),
+            locale: locale,
+            onStop: () {},
+            onRetry: () => retries++,
+            onChangeProvider: () => providerChanges++,
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.text('Upstream request failed: Model is unavailable.'),
+          findsOneWidget,
+        );
+        expect(find.text('Fallback notice message'), findsNothing);
+        final change = find.byKey(const Key('runtime_notice_change_provider'));
+        final retry = find.byKey(const Key('runtime_notice_retry'));
+        expect(find.text(l10n.changeModelOrProvider), findsOneWidget);
+        final chipOrder = tester
+            .widgetList<OutlinedButton>(find.byType(OutlinedButton))
+            .map((button) => button.key)
+            .toList();
+        expect(chipOrder, [
+          const Key('runtime_notice_change_provider'),
+          const Key('runtime_notice_stop'),
+          const Key('runtime_notice_retry'),
+        ]);
+        expect(
+          tester.getCenter(change).dx,
+          locale.languageCode == 'ar'
+              ? greaterThan(tester.getCenter(retry).dx)
+              : lessThan(tester.getCenter(retry).dx),
+        );
+        await tester.tap(change);
+        await tester.tap(retry);
+        expect(providerChanges, 1);
+        expect(retries, 1);
+      }
+    },
+  );
+
+  testWidgets(
+    'an older Client receiving an unknown token still shows a sensible card',
+    (tester) async {
+      // Simulates an older Client that does not recognize the new reason token.
+      await tester.pumpWidget(
+        host(
+          RuntimeNotice.fromJson({
+            'session_id': 'session-1',
+            'request_id': 'req-1',
+            'status': 'blocked',
+            'reason': 'future_model_unavailable_token',
+            'title': 'OpenCodeGo Model unavailable',
+            'message': 'Upstream request failed: Model is unavailable.',
+            'provider_message': 'Upstream request failed: Model is unavailable.',
+            'retry_attempt': 1,
+            'retry_budget': 1,
+            'actions': ['stop', 'change_provider', 'retry'],
+          }),
+          locale: const Locale('ar'),
+          onStop: () {},
+          onRetry: () {},
+          onChangeProvider: () {},
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('OpenCodeGo Model unavailable'), findsOneWidget);
+      expect(
+        find.text('Upstream request failed: Model is unavailable.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('runtime_notice_hint')), findsNothing);
+      expect(find.byKey(const Key('runtime_notice_change_provider')), findsOneWidget);
+      expect(find.byKey(const Key('runtime_notice_retry')), findsOneWidget);
+      expect(find.byKey(const Key('runtime_notice_stop')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a newer Client receiving an older Agent token shows a sensible card',
+    (tester) async {
+      // Simulates an older Agent that still emits provider_unavailable for a
+      // "Model is unavailable." body.
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      await tester.pumpWidget(
+        host(
+          RuntimeNotice.fromJson({
+            'session_id': 'session-1',
+            'request_id': 'req-1',
+            'status': 'blocked',
+            'reason': 'provider_unavailable',
+            'title': 'OpenCodeGo Provider unavailable',
+            'message': 'Upstream request failed: Model is unavailable.',
+            'provider_message': 'Upstream request failed: Model is unavailable.',
+            'provider_display_name': 'OpenCodeGo',
+            'retry_attempt': 5,
+            'retry_budget': 5,
+            'actions': ['stop', 'retry', 'change_provider'],
+          }),
+          onStop: () {},
+          onRetry: () {},
+          onChangeProvider: () {},
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.text('OpenCodeGo Provider unavailable'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Upstream request failed: Model is unavailable.'),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.runtimeHintProviderUnavailable), findsOneWidget);
+      expect(find.byKey(const Key('runtime_notice_change_provider')), findsOneWidget);
+      expect(find.byKey(const Key('runtime_notice_retry')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('overloaded card offers Change Provider when advertised', (
+    tester,
+  ) async {
+    var changed = 0;
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          requestId: 'req-1',
+          status: 'blocked',
+          reason: 'overloaded',
+          title: 'Provider overloaded',
+          providerMessage: 'The server is overloaded.',
+          actions: ['stop', 'change_provider', 'retry'],
+        ),
+        onStop: () {},
+        onRetry: () {},
+        onChangeProvider: () => changed++,
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('runtime_notice_change_provider')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('runtime_notice_change_provider')));
+    expect(changed, 1);
   });
 }

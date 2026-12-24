@@ -101,6 +101,15 @@ void main() {
       );
     });
 
+    test('a malformed contract does not enable repair', () {
+      for (final declaration in [{}, {'version': '1'}, {'version': true}]) {
+        final capability = Capability.fromJson({
+          'stream_sequence_v1': declaration,
+        });
+        expect(capability.supportsStreamSequence, isFalse, reason: '$declaration');
+      }
+    });
+
     test('an unknown future version is not a negotiation failure', () {
       expect(
         Capability.fromJson(const <String, dynamic>{

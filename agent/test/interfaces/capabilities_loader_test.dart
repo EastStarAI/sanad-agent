@@ -44,6 +44,15 @@ void main() {
     );
   });
 
+  test('AgentCapabilities advertises session_notifications_v1', () {
+    final capabilities = AgentCapabilities(displayName: 'Sanad Agent');
+
+    expect(
+      capabilities.toJson()['capabilities']['session_notifications_v1'],
+      isTrue,
+    );
+  });
+
   test('AgentCapabilities serializes agent_version inside nested capabilities', () {
     final capabilities = AgentCapabilities(
       displayName: 'Sanad Agent',

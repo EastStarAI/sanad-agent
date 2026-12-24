@@ -249,4 +249,69 @@ void main() {
       }
     });
   });
+
+  group('subtree text extraction', () {
+    testWidgets('returns every owned text once with an explicit per-text cap', (
+      tester,
+    ) async {
+      final controller = TextEditingController(text: 'inspectable-field');
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              key: const ValueKey('file_tree_row'),
+              children: [
+                const Text('Short'),
+                const Text('\uE000'),
+                Text.rich(const TextSpan(text: 'BetaRichLong')),
+                TextField(controller: controller),
+                const Text('ABCDEFGHIJ'),
+                const SizedBox.shrink(),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final texts = collectInspectableSubtreeTexts(
+        tester.element(find.byKey(const ValueKey('file_tree_row'))),
+        maxLength: 5,
+      );
+
+      expect(texts.map((entry) => entry.text), [
+        'Short',
+        'BetaR',
+        'inspe',
+        'ABCDE',
+      ]);
+      expect(texts.map((entry) => entry.truncated), [
+        false,
+        true,
+        true,
+        true,
+      ]);
+      expect(texts.map((entry) => entry.length), [5, 12, 17, 10]);
+    });
+
+    testWidgets('rejects lengths outside the bounded range', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: Text('x'))),
+      );
+      final root = tester.element(find.byType(Text));
+      expect(defaultSubtreeTextMaxLength, 200);
+      expect(maxSubtreeTextMaxLength, 10000);
+      expect(
+        () => collectInspectableSubtreeTexts(root, maxLength: 0),
+        throwsArgumentError,
+      );
+      expect(
+        () => collectInspectableSubtreeTexts(
+          root,
+          maxLength: maxSubtreeTextMaxLength + 1,
+        ),
+        throwsArgumentError,
+      );
+    });
+  });
 }

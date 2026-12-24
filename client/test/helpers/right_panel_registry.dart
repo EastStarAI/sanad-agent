@@ -27,17 +27,12 @@ RightPanelTabRegistry buildTestRightPanelRegistry() {
     )
     ..register(
       RightPanelTabKind.files,
-      builder: (context, tab) => const Text('files body'),
-      label: (context, tab) => 'Files',
+      builder: (context, tab) => Text(tab.filePath == null ? 'files body' : 'file body ${tab.filePath}'),
+      label: (context, tab) => tab.filePath ?? 'Files',
       menu: const RightPanelTabMenuEntry(
         icon: Symbols.folder,
         tab: RightPanelTab.files(),
       ),
-    )
-    ..register(
-      RightPanelTabKind.file,
-      builder: (context, tab) => Text('file body ${tab.id}'),
-      label: (context, tab) => tab.id,
     )
     ..register(
       RightPanelTabKind.backgroundTasks,

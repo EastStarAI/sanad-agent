@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:test/test.dart';
 import 'package:mockito/mockito.dart';
+import 'package:path/path.dart' as p;
 import 'package:mockito/annotations.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
@@ -32,6 +33,7 @@ import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
+import 'package:sanad_agent/capabilities/tools/system/shell_execute_tool.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
@@ -7617,6 +7619,565 @@ Use the review skill.''',
       },
     );
   });
+
+  group('Execution-root restart recovery', () {
+    late Directory execRoot;
+    late String execRootPath;
+    late _SpyRuntimeContextBuilder contextBuilder;
+
+    setUp(() {
+      execRoot = Directory(p.join(tempDir.path, 'exec-root'))..createSync();
+      File(
+        p.join(execRoot.path, 'AGENTS.md'),
+      ).writeAsStringSync('Execution root instructions.');
+      execRootPath = execRoot.resolveSymbolicLinksSync();
+      contextBuilder = _SpyRuntimeContextBuilder();
+      getIt.registerSingleton<LocalRuntimeOrchestrator>(
+        LocalRuntimeOrchestrator(
+          getIt<LocalWorkspaceRuntimeService>(),
+          getIt<LocalRuntimeCatalog>(),
+          runtimeContextBuilder: contextBuilder,
+        ),
+      );
+    });
+
+    ({AgentStateDatabase stateDb, PersistedRuntimeStateRepository repo})
+    installPersistedState() {
+      final stateDb = AgentStateDatabase.inMemory();
+      final repo = PersistedRuntimeStateRepository(stateDb.db);
+      getIt.registerSingleton<AgentStateDatabase>(stateDb);
+      getIt.registerSingleton<PersistedRuntimeStateRepository>(repo);
+      final recoveryService = RuntimeRecoveryService(
+        MockProviderInstanceRepository(),
+        ProviderRateLimiter(),
+      )..attachPersistedState(repo);
+      getIt.registerSingleton<RuntimeRecoveryService>(recoveryService);
+      addTearDown(() {
+        getIt.unregister<AgentStateDatabase>();
+        getIt.unregister<PersistedRuntimeStateRepository>();
+        getIt.unregister<RuntimeRecoveryService>();
+        stateDb.dispose();
+      });
+      return (stateDb: stateDb, repo: repo);
+    }
+
+    Map<String, dynamic> storedThinkEventMetadata({
+      required String sessionId,
+      required String message,
+      required String requestId,
+      required Map<String, dynamic> sessionMetadata,
+    }) => {
+      'command': 'think',
+      'payload': {
+        'session_id': sessionId,
+        'message': message,
+        'request_id': requestId,
+        'session_metadata': sessionMetadata,
+      },
+    };
+
+    void insertSession(AgentStateDatabase stateDb, String sessionId) {
+      stateDb.db.execute(
+        "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+        "VALUES ('$sessionId', 'gpt-4o', '2026-12-24', '2026-12-24')",
+      );
+    }
+
+    void stubSessionRoot(String sessionId) {
+      when(mockSessionManager.getSessionMetadata(sessionId)).thenReturn({
+        'execution_root': execRootPath,
+        'workspace_id': 'exec_root:$execRootPath',
+      });
+    }
+
+    String? currentShellRoot() {
+      final shellTools = mockAgentRunner.registry.allTools
+          .whereType<ShellExecuteTool>()
+          .toList();
+      return shellTools.isEmpty ? null : shellTools.first.workspacePath;
+    }
+
+    test(
+      'a resumed turn keeps its execution root in the system prompt',
+      () async {
+        final state = installPersistedState();
+        const sessionId = 'session-exec-root-restart';
+        const requestId = 'req-exec-root-restart';
+        final now = DateTime.now();
+        insertSession(state.stateDb, sessionId);
+        stubSessionRoot(sessionId);
+        state.repo.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-exec-root-restart',
+            sessionId: sessionId,
+            requestId: requestId,
+            sequence: 0,
+            state: SessionWorkState.running,
+            attempt: 0,
+            payload: {
+              'message': 'continue the task',
+              'runId': 'run-exec-root-restart',
+              'eventMetadata': storedThinkEventMetadata(
+                sessionId: sessionId,
+                message: 'continue the task',
+                requestId: requestId,
+                sessionMetadata: {
+                  'execution_root': execRootPath,
+                  'workspace_id': 'exec_root:$execRootPath',
+                },
+              ),
+            },
+            continuationMetadata: const {
+              'owner_run_id': 'run-exec-root-restart',
+              'owner_generation': 1,
+              'checkpoint_kind': 'initial_model_request',
+              'resume_history_length': 1,
+            },
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        final prompts = <String?>[];
+        final toolRoots = <String?>[];
+        when(
+          mockAgentRunner.resumeStream(
+            requestId: anyNamed('requestId'),
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((invocation) {
+          prompts.add(
+            invocation.namedArguments[#runtimeSystemPrompt] as String?,
+          );
+          toolRoots.add(currentShellRoot());
+          return Stream.value('resumed answer');
+        });
+
+        final orchestrator = SessionRunOrchestrator();
+        await orchestrator.restorePersistedState();
+        await _awaitUntil(() => prompts.isNotEmpty);
+
+        expect(prompts, hasLength(1));
+        expect(toolRoots.single, execRootPath);
+        expect(prompts.single, contains('Working directory: ${toolRoots.single}'));
+        expect(prompts.single, contains('Execution root instructions.'));
+        expect(prompts.single, isNot(contains('No workspace is attached')));
+        expect(contextBuilder.lastWorkspacePath, toolRoots.single);
+        expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
+      },
+    );
+
+    test(
+      'a provider wait woken after restart keeps its execution root',
+      () async {
+        final state = installPersistedState();
+        const sessionId = 'session-exec-root-wait';
+        const requestId = 'req-exec-root-wait';
+        const runId = 'run-exec-root-wait';
+        final now = DateTime.now();
+        insertSession(state.stateDb, sessionId);
+        stubSessionRoot(sessionId);
+        state.repo.upsertNotice(
+          sessionId: sessionId,
+          requestId: requestId,
+          runId: runId,
+          status: 'waiting',
+          reason: 'rateLimit',
+          title: 'Rate limited',
+          message: 'waiting',
+          providerInstanceId: 'prov-exec-root',
+          resumeAt: now
+              .subtract(const Duration(seconds: 1))
+              .toUtc()
+              .toIso8601String(),
+          actions: ['stop', 'changeProvider'],
+        );
+        state.repo.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-exec-root-wait',
+            sessionId: sessionId,
+            requestId: requestId,
+            sequence: 0,
+            state: SessionWorkState.waiting,
+            attempt: 0,
+            payload: {
+              'message': 'continue the waiting task',
+              'runId': runId,
+              'eventMetadata': storedThinkEventMetadata(
+                sessionId: sessionId,
+                message: 'continue the waiting task',
+                requestId: requestId,
+                sessionMetadata: {
+                  'execution_root': execRootPath,
+                  'workspace_id': 'exec_root:$execRootPath',
+                },
+              ),
+            },
+            continuationMetadata: const {
+              'owner_run_id': runId,
+              'owner_generation': 1,
+            },
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        final prompts = <String?>[];
+        final toolRoots = <String?>[];
+        when(
+          mockAgentRunner.resumeStream(
+            requestId: anyNamed('requestId'),
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((invocation) {
+          prompts.add(
+            invocation.namedArguments[#runtimeSystemPrompt] as String?,
+          );
+          toolRoots.add(currentShellRoot());
+          return Stream.value('resumed answer');
+        });
+
+        final orchestrator = SessionRunOrchestrator();
+        await orchestrator.restorePersistedState();
+        await _awaitUntil(() => prompts.isNotEmpty);
+
+        expect(toolRoots.single, execRootPath);
+        expect(prompts.single, contains('Working directory: ${toolRoots.single}'));
+        expect(contextBuilder.lastWorkspacePath, toolRoots.single);
+        expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
+      },
+    );
+
+    test(
+      'a queued message promoted after restart keeps its execution root',
+      () async {
+        final state = installPersistedState();
+        const sessionId = 'session-exec-root-queue';
+        const requestId = 'req-exec-root-queue';
+        final now = DateTime.now();
+        insertSession(state.stateDb, sessionId);
+        stubSessionRoot(sessionId);
+        state.repo.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-exec-root-queue',
+            sessionId: sessionId,
+            requestId: requestId,
+            sequence: 0,
+            state: SessionWorkState.queued,
+            attempt: 0,
+            payload: {
+              'message': 'run the queued task',
+              'runId': 'run-exec-root-queue',
+              'eventMetadata': storedThinkEventMetadata(
+                sessionId: sessionId,
+                message: 'run the queued task',
+                requestId: requestId,
+                sessionMetadata: {
+                  'execution_root': execRootPath,
+                  'workspace_id': 'exec_root:$execRootPath',
+                },
+              ),
+            },
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        final prompts = <String?>[];
+        final toolRoots = <String?>[];
+        when(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((invocation) {
+          prompts.add(
+            invocation.namedArguments[#runtimeSystemPrompt] as String?,
+          );
+          toolRoots.add(currentShellRoot());
+          return Stream.value('queued answer');
+        });
+
+        final orchestrator = SessionRunOrchestrator();
+        await orchestrator.restorePersistedState();
+        await _awaitUntil(() => prompts.isNotEmpty);
+
+        expect(toolRoots.single, execRootPath);
+        expect(prompts.single, contains('Working directory: ${toolRoots.single}'));
+        expect(contextBuilder.lastWorkspacePath, toolRoots.single);
+        expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
+      },
+    );
+
+    test(
+      'a Send Now row restored without a nested root uses the session root for prompt and tools',
+      () async {
+        final state = installPersistedState();
+        const sessionId = 'session-send-now-root';
+        const requestId = 'req-send-now-root';
+        final now = DateTime.now();
+        insertSession(state.stateDb, sessionId);
+        stubSessionRoot(sessionId);
+        state.repo.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-send-now-root',
+            sessionId: sessionId,
+            requestId: requestId,
+            sequence: 0,
+            state: SessionWorkState.queued,
+            attempt: 0,
+            payload: {
+              'message': 'run the send now task',
+              'thinkingMode': null,
+              'eventMetadata': {
+                'root_precommitted': true,
+                'command': 'think',
+                'payload': {
+                  'request_id': requestId,
+                  'session_id': sessionId,
+                  'message': 'run the send now task',
+                  'received_at': now.toUtc().toIso8601String(),
+                  'input_kind': 'root_turn',
+                  'message_id': 'message-send-now-root',
+                  'turn_id': 'turn-send-now-root',
+                },
+              },
+            },
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        final prompts = <String?>[];
+        final toolRoots = <String?>[];
+        when(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((invocation) {
+          prompts.add(
+            invocation.namedArguments[#runtimeSystemPrompt] as String?,
+          );
+          toolRoots.add(currentShellRoot());
+          return Stream.value('send now answer');
+        });
+
+        final orchestrator = SessionRunOrchestrator();
+        await orchestrator.restorePersistedState();
+        await _awaitUntil(() => prompts.isNotEmpty);
+
+        expect(toolRoots.single, execRootPath);
+        expect(prompts.single, contains('Working directory: ${toolRoots.single}'));
+        expect(contextBuilder.lastWorkspacePath, toolRoots.single);
+        expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
+      },
+    );
+
+    test('a normal workspace session still resolves its workspace', () async {
+      final state = installPersistedState();
+      const sessionId = 'session-registered-workspace';
+      const requestId = 'req-registered-workspace';
+      final workspaceService = LocalWorkspaceRuntimeService(
+        sanadHomePath: tempDir.path,
+        currentWorkingDirectory: tempDir.path,
+        sessionDb: SessionDB.fromState(state.stateDb),
+      );
+      final workspace = await workspaceService.createWorkspace(
+        path: p.join(tempDir.path, 'registered-workspace'),
+      );
+      final workspaceId = workspace['id'] as String;
+      final workspacePath = Directory(
+        workspace['path'] as String,
+      ).resolveSymbolicLinksSync();
+      final catalog = LocalRuntimeCatalog(
+        workspaceRuntimeService: workspaceService,
+        mcpRuntimeManager: _NoopMcpRuntimeManager(),
+      );
+      getIt.registerSingleton<LocalRuntimeCatalog>(catalog);
+      getIt.registerSingleton<LocalRuntimeOrchestrator>(
+        LocalRuntimeOrchestrator(
+          workspaceService,
+          catalog,
+          runtimeContextBuilder: contextBuilder,
+        ),
+      );
+      final now = DateTime.now();
+      insertSession(state.stateDb, sessionId);
+      state.repo.insertWorkItem(
+        SessionWorkItem(
+          workItemId: 'work-registered-workspace',
+          sessionId: sessionId,
+          requestId: requestId,
+          sequence: 0,
+          state: SessionWorkState.queued,
+          attempt: 0,
+          workspaceId: workspaceId,
+          payload: {
+            'message': 'run in workspace',
+            'runId': 'run-registered-workspace',
+            'eventMetadata': storedThinkEventMetadata(
+              sessionId: sessionId,
+              message: 'run in workspace',
+              requestId: requestId,
+              sessionMetadata: {
+                'workspace_id': workspaceId,
+                'workspace_path': workspacePath,
+              },
+            ),
+          },
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      final prompts = <String?>[];
+      final toolRoots = <String?>[];
+      when(
+        mockAgentRunner.streamMessage(
+          any,
+          runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+          providerId: anyNamed('providerId'),
+          model: anyNamed('model'),
+          thinkingMode: anyNamed('thinkingMode'),
+          receivedAt: anyNamed('receivedAt'),
+          onToolEvent: anyNamed('onToolEvent'),
+          onSteerContinuation: anyNamed('onSteerContinuation'),
+          onThoughtDelta: anyNamed('onThoughtDelta'),
+          onReasoningDelta: anyNamed('onReasoningDelta'),
+        ),
+      ).thenAnswer((invocation) {
+        prompts.add(invocation.namedArguments[#runtimeSystemPrompt] as String?);
+        toolRoots.add(currentShellRoot());
+        return Stream.value('workspace answer');
+      });
+
+      final orchestrator = SessionRunOrchestrator();
+      await orchestrator.restorePersistedState();
+      await _awaitUntil(() => prompts.isNotEmpty);
+
+      expect(prompts.single, contains('Working directory: $workspacePath'));
+      expect(toolRoots.single, workspacePath);
+      expect(contextBuilder.lastWorkspacePath, toolRoots.single);
+      expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
+    });
+
+    test('a session with no workspace stays without one', () async {
+      final state = installPersistedState();
+      const sessionId = 'session-no-workspace';
+      const requestId = 'req-no-workspace';
+      final now = DateTime.now();
+      insertSession(state.stateDb, sessionId);
+      state.repo.insertWorkItem(
+        SessionWorkItem(
+          workItemId: 'work-no-workspace',
+          sessionId: sessionId,
+          requestId: requestId,
+          sequence: 0,
+          state: SessionWorkState.queued,
+          attempt: 0,
+          payload: {
+            'message': 'run without workspace',
+            'runId': 'run-no-workspace',
+            'eventMetadata': storedThinkEventMetadata(
+              sessionId: sessionId,
+              message: 'run without workspace',
+              requestId: requestId,
+              sessionMetadata: const {},
+            ),
+          },
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      final prompts = <String?>[];
+      final toolRoots = <String?>[];
+      when(
+        mockAgentRunner.streamMessage(
+          any,
+          runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+          providerId: anyNamed('providerId'),
+          model: anyNamed('model'),
+          thinkingMode: anyNamed('thinkingMode'),
+          receivedAt: anyNamed('receivedAt'),
+          onToolEvent: anyNamed('onToolEvent'),
+          onSteerContinuation: anyNamed('onSteerContinuation'),
+          onThoughtDelta: anyNamed('onThoughtDelta'),
+          onReasoningDelta: anyNamed('onReasoningDelta'),
+        ),
+      ).thenAnswer((invocation) {
+        prompts.add(invocation.namedArguments[#runtimeSystemPrompt] as String?);
+        toolRoots.add(currentShellRoot());
+        return Stream.value('no-workspace answer');
+      });
+
+      final orchestrator = SessionRunOrchestrator();
+      await orchestrator.restorePersistedState();
+      await _awaitUntil(() => prompts.isNotEmpty);
+
+      expect(prompts.single, contains('No workspace is attached'));
+      expect(toolRoots.single, isNull);
+      expect(contextBuilder.buildWithoutWorkspaceCalls, 1);
+    });
+  });
+}
+
+class _SpyRuntimeContextBuilder extends RuntimeContextBuilder {
+  int buildWithoutWorkspaceCalls = 0;
+  String? lastWorkspacePath;
+
+  _SpyRuntimeContextBuilder();
+
+  @override
+  Future<String?> build({
+    required String workspacePath,
+    String? workspaceName,
+    ToolsRegistry? registry,
+  }) {
+    lastWorkspacePath = workspacePath;
+    return super.build(
+      workspacePath: workspacePath,
+      workspaceName: workspaceName,
+      registry: registry,
+    );
+  }
+
+  @override
+  String buildWithoutWorkspace() {
+    buildWithoutWorkspaceCalls++;
+    return super.buildWithoutWorkspace();
+  }
 }
 
 class _NoopMcpRuntimeManager extends McpRuntimeManager {

@@ -3,17 +3,22 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
-import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_toggle_button.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 
 import '../../helpers/fake_conversation_repository.dart';
 
@@ -33,38 +38,67 @@ void main() {
 
   late FakeConversationRepository transport;
   late ConversationCacheRepository repository;
+  late WorkspaceFileContentSource source;
   late FilesTreeController controller;
+  late FileViewerStore fileStore;
+  late RightPanelController panel;
 
   setUp(() {
     transport = FakeConversationRepository();
+    transport.workspaceFileReadResult = const WorkspaceFileContent(
+      state: WorkspaceFileReadState.content,
+      path: 'a.dart',
+      content: 'void main() {}',
+      size: 14,
+      revision: 'r1',
+    );
     repository = ConversationCacheRepository(cache: ConversationCacheStore(), transport: transport);
-    controller = FilesTreeController(repository: repository);
+    source = WorkspaceFileContentSource(repository);
+    controller = FilesTreeController(source: source);
+    fileStore = FileViewerStore(source: source);
+    panel = RightPanelController();
   });
 
-  tearDown(() => controller.dispose());
+  tearDown(() {
+    panel.dispose();
+    fileStore.dispose();
+    controller.dispose();
+  });
 
   Future<void> pumpTab(
     WidgetTester tester, {
     String? workspaceId = 'ws-1',
     DeviceConfig? activeDevice,
-    ValueChanged<String>? onOpenFile,
     Locale locale = const Locale('en'),
-    Size size = const Size(380, 600),
+    Size size = const Size(800, 600),
+    RightPanelTab tab = const RightPanelTab.files(),
+    bool openPanel = true,
   }) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
+    if (openPanel) panel.open(tab);
     await tester.pumpWidget(
       MaterialApp(
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
-          body: FilesTab(
-            controller: controller,
-            device: activeDevice ?? device,
-            workspaceId: workspaceId,
-            onOpenFile: onOpenFile ?? (_) {},
+          body: AnimatedBuilder(
+            animation: panel,
+            builder: (context, _) {
+              final active = panel.activeTab;
+              final filesTab = active != null && active.kind == RightPanelTabKind.files ? active : tab;
+              return FilesTab(
+                treeController: controller,
+                fileStore: fileStore,
+                panel: panel,
+                device: activeDevice ?? device,
+                sessionId: 's1',
+                workspaceId: workspaceId,
+                tab: filesTab,
+              );
+            },
           ),
         ),
       ),
@@ -72,7 +106,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('renders directories and files with size/mtime and lazy-loads expanded folders scoped', (tester) async {
+  testWidgets('tree rows show names and file icons only, and lazy-load expanded folders scoped', (tester) async {
     transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async {
       return switch (path) {
         null => snapshot('/repo', [
@@ -116,8 +150,9 @@ void main() {
     expect(find.text('lib'), findsOneWidget);
     expect(find.text('docs'), findsOneWidget);
     expect(find.text('README.md'), findsOneWidget);
-    expect(find.textContaining('2.0 KB'), findsOneWidget);
-    expect(find.text('main.dart'), findsNothing);
+    expect(find.byType(FileExtensionIcon), findsOneWidget, reason: 'the tree uses the shared icon library');
+    expect(find.textContaining('KB'), findsNothing, reason: 'rows are name-only');
+    expect(find.textContaining('Jun'), findsNothing, reason: 'rows carry no mtime');
     expect(transport.browseWorkspaceTreeRequests, [
       {'device_id': 'd1', 'workspace_id': 'ws-1', 'path': null},
     ]);
@@ -241,17 +276,15 @@ void main() {
     );
   });
 
-  testWidgets('the app bar action opens Files beside Details with Details active', (tester) async {
-    final panel = RightPanelController();
-    addTearDown(panel.dispose);
+  testWidgets('the window toggle opens Files beside Details with Details active', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(body: RightPanelAppBarAction(controller: panel)),
+        home: Scaffold(body: RightPanelToggleButton(controller: panel)),
       ),
     );
-    await tester.tap(find.byKey(const Key('right_panel_open_btn')));
+    await tester.tap(find.byKey(const Key('right_panel_toggle_btn')));
     await tester.pump();
 
     expect(panel.tabs, [const RightPanelTab.conversationDetails(), const RightPanelTab.files()]);
@@ -287,7 +320,217 @@ void main() {
     expect(transport.browseWorkspaceTreeRequests, hasLength(3));
   });
 
-  testWidgets('file tap opens one tab, second tap activates, dismiss/rotate keep expansion and scroll', (tester) async {
+  testWidgets('wide tab shows the file pane and the tree at the logical end with search above and hint when empty', (
+    tester,
+  ) async {
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+      const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
+      const WorkspaceTreeEntry(name: 'guide.md', path: '/repo/guide.md', relativePath: 'guide.md', isDirectory: false),
+    ]);
+
+    await pumpTab(tester);
+    final l10n = AppLocalizations.of(tester.element(find.byType(FilesTab)))!;
+
+    final fileRect = tester.getRect(find.byKey(const Key('right_panel_file_pane')));
+    final treeRect = tester.getRect(find.byKey(const Key('right_panel_tree_pane')));
+    expect(treeRect.left, greaterThanOrEqualTo(fileRect.right), reason: 'LTR tree is at the logical end (right)');
+    expect(find.byKey(const Key('right_panel_files_empty_pane')), findsOneWidget);
+    expect(find.text(l10n.rightPanelFilesSelectFileHint), findsOneWidget);
+    expect(
+      tester.getRect(find.byKey(const Key('right_panel_files_search_field'))).bottom,
+      lessThanOrEqualTo(tester.getRect(find.text('a.dart')).top),
+      reason: 'search sits above the tree rows',
+    );
+
+    await tester.enterText(find.byKey(const Key('right_panel_files_search_field')), 'guide');
+    await tester.pump();
+    expect(find.text('guide.md'), findsOneWidget);
+    expect(find.text('a.dart'), findsNothing);
+
+    await tester.enterText(find.byKey(const Key('right_panel_files_search_field')), 'missing');
+    await tester.pump();
+    expect(find.byKey(const Key('right_panel_files_no_matches')), findsOneWidget);
+    expect(find.text(l10n.rightPanelFilesNoMatches), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('right_panel_files_search_clear')));
+    await tester.pump();
+    expect(find.text('a.dart'), findsOneWidget);
+    expect(find.text('guide.md'), findsOneWidget);
+  });
+
+  testWidgets('RTL mirrors the two panes while keeping logical order and localized text', (tester) async {
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+      const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
+    ]);
+
+    await pumpTab(tester, locale: const Locale('ar'));
+    final l10n = AppLocalizations.of(tester.element(find.byType(FilesTab)))!;
+    final fileRect = tester.getRect(find.byKey(const Key('right_panel_file_pane')));
+    final treeRect = tester.getRect(find.byKey(const Key('right_panel_tree_pane')));
+    expect(treeRect.right, lessThanOrEqualTo(fileRect.left), reason: 'RTL tree is at the logical end (left)');
+    expect(find.text(l10n.rightPanelFilesSearchHint), findsOneWidget);
+    expect(find.text(l10n.rightPanelFilesSelectFileHint), findsOneWidget);
+    expect(find.text(l10n.rightPanelFilesTabTitle), findsNothing, reason: 'the tab is tree-only with a hint, not a body title');
+  });
+
+  testWidgets('tapping a tree file opens it in the same tab, titles the tab by name with its icon, and keep one tab', (
+    tester,
+  ) async {
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+      const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
+    ]);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.files,
+        builder: (context, tab) => FilesTab(
+          treeController: controller,
+          fileStore: fileStore,
+          panel: panel,
+          device: device,
+          sessionId: 's1',
+          workspaceId: 'ws-1',
+          tab: tab,
+        ),
+        label: (context, tab) => tab.filePath == null ? 'Files' : fileTabLabel(tab.filePath!),
+      );
+    panel.open(const RightPanelTab.files());
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(800, 600);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SizedBox(
+            height: 600,
+            width: 800,
+            child: RightPanelHost(controller: panel, registry: registry, width: 800),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.descendant(of: find.byKey(const Key('right_panel_tab_files')), matching: find.text('Files')), findsOneWidget);
+    await tester.tap(find.text('a.dart'));
+    await tester.pumpAndSettle();
+
+    expect(panel.tabs, [RightPanelTab.file('a.dart')], reason: 'the same tab now holds the file');
+    expect(panel.activeTab, RightPanelTab.file('a.dart'));
+    expect(find.byKey(const Key('right_panel_tab_a.dart')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('right_panel_tab_a.dart')), matching: find.text('a.dart')), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const Key('right_panel_tab_a.dart')), matching: find.byType(FileExtensionIcon)),
+      findsOneWidget,
+      reason: 'the file tab shows the library icon beside the name',
+    );
+    expect(find.byType(FileViewerTab), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_files_empty_pane')), findsNothing);
+
+    // Hiding and showing the tree keeps the file open.
+    await tester.tap(find.byKey(const Key('right_panel_files_tree_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_tree_pane')), findsNothing);
+    expect(find.byType(FileViewerTab), findsOneWidget);
+    await tester.tap(find.byKey(const Key('right_panel_files_tree_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_tree_pane')), findsOneWidget);
+  });
+
+  testWidgets('tree width drags to the 140 minimum and never below it', (tester) async {
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+      const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
+    ]);
+    await pumpTab(tester);
+    expect(panel.treeWidth, 180);
+
+    await tester.drag(find.byKey(const Key('right_panel_tree_resize_handle')), const Offset(400, 0));
+    await tester.pumpAndSettle();
+    expect(panel.treeWidth, 140);
+    expect(tester.getSize(find.byKey(const Key('right_panel_tree_pane'))).width, 140);
+  });
+
+  testWidgets('narrow panel is single column tree-first until a file opens over it, and back returns', (tester) async {
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+      const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
+    ]);
+    await pumpTab(tester, size: const Size(359, 600));
+    final l10n = AppLocalizations.of(tester.element(find.byType(FilesTab)))!;
+    expect(find.byKey(const Key('right_panel_files_tree_pane')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_file_pane')), findsNothing);
+    expect(find.byKey(const Key('right_panel_files_search_field')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_files_empty_pane')), findsNothing);
+    expect(find.text(l10n.rightPanelFilesSelectFileHint), findsNothing);
+
+    await tester.tap(find.text('a.dart'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FileViewerTab), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_files_tree_pane')), findsNothing);
+    expect(panel.tabs, [RightPanelTab.file('a.dart')]);
+
+    await tester.tap(find.byKey(const Key('right_panel_files_back_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_files_tree_pane')), findsOneWidget);
+    expect(find.byType(FileViewerTab), findsNothing);
+    expect(panel.tabs, [RightPanelTab.file('a.dart')], reason: 'returning to the tree keeps the file in the tab');
+  });
+
+  testWidgets('phone sheet is tree-first, opens a file over the tree, and back returns to the tree', (tester) async {
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+      const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
+    ]);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.files,
+        builder: (context, tab) => FilesTab(
+          treeController: controller,
+          fileStore: fileStore,
+          panel: panel,
+          device: device,
+          sessionId: 's1',
+          workspaceId: 'ws-1',
+          tab: tab,
+        ),
+        label: (context, tab) => tab.filePath ?? 'Files',
+      );
+    panel.open(const RightPanelTab.files());
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: RightPanelSheetHost(
+          controller: panel,
+          registry: registry,
+          enabled: true,
+          child: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('right_panel_files_tree_pane')), findsOneWidget);
+    expect(find.text('a.dart'), findsOneWidget);
+    await tester.tap(find.text('a.dart'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FileViewerTab), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_files_tree_pane')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('right_panel_files_back_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_files_tree_pane')), findsOneWidget);
+    expect(find.byType(FileViewerTab), findsNothing);
+    expect(panel.tabs, [RightPanelTab.file('a.dart')]);
+  });
+
+  testWidgets('file tap in the sheet replaces the open file in the same Files tab and preserves tree scroll', (
+    tester,
+  ) async {
     transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async {
       if (path == '/repo/dir') {
         return snapshot('/repo/dir', [
@@ -306,28 +549,19 @@ void main() {
         const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
       ]);
     };
-
-    final panel = RightPanelController();
-    addTearDown(panel.dispose);
-    final opened = <String>[];
     final registry = RightPanelTabRegistry()
       ..register(
         RightPanelTabKind.files,
         builder: (context, tab) => FilesTab(
-          controller: controller,
+          treeController: controller,
+          fileStore: fileStore,
+          panel: panel,
           device: device,
+          sessionId: 's1',
           workspaceId: 'ws-1',
-          onOpenFile: (path) {
-            opened.add(path);
-            panel.open(RightPanelTab.file(path));
-          },
+          tab: tab,
         ),
-        label: (context, tab) => 'Files',
-      )
-      ..register(
-        RightPanelTabKind.file,
-        builder: (context, tab) => Text('viewer ${tab.id}'),
-        label: (context, tab) => tab.id,
+        label: (context, tab) => tab.filePath ?? 'Files',
       );
     panel.open(const RightPanelTab.files());
 
@@ -350,8 +584,6 @@ void main() {
 
     await tester.tap(find.text('dir'));
     await tester.pumpAndSettle();
-    expect(opened, isEmpty, reason: 'directory tap never opens a file tab');
-
     await tester.drag(find.byType(ListView), const Offset(0, -320));
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView), const Offset(0, -240));
@@ -359,36 +591,32 @@ void main() {
     final savedScroll = controller.scrollOffset;
     expect(savedScroll, greaterThan(0));
 
-    panel.dismiss();
-    await tester.pumpAndSettle();
-    tester.view.physicalSize = const Size(844, 390);
-    panel.open(const RightPanelTab.files());
-    await tester.pumpAndSettle();
-
-    expect(controller.isExpanded('/repo/dir'), isTrue);
-    expect(controller.scrollOffset, savedScroll);
-    expect(tester.widget<ListView>(find.byType(ListView)).controller!.offset, savedScroll);
-    expect(transport.browseWorkspaceTreeRequests, hasLength(2), reason: 'no re-fetch on dismiss/rotate');
-
     final listRect = tester.getRect(find.byType(ListView));
-    final visibleFileFinder = find.textContaining('file_').evaluate().firstWhere((element) {
+    final visibleFileElement = find.textContaining('file_').evaluate().firstWhere((element) {
       final rect = tester.getRect(find.byElementPredicate((e) => e == element));
       return rect.top >= listRect.top && rect.bottom <= listRect.bottom;
     });
-    final visibleFile = (visibleFileFinder.widget as Text).data!;
+    final visibleFile = (visibleFileElement.widget as Text).data!;
     final expectedPath = 'dir/$visibleFile';
     await tester.tap(find.text(visibleFile));
     await tester.pumpAndSettle();
-    expect(opened, [expectedPath]);
-    expect(panel.tabs.where((t) => t.kind == RightPanelTabKind.file), hasLength(1));
-    expect(panel.activeTab, RightPanelTab.file(expectedPath));
+    expect(panel.tabs, [RightPanelTab.file(expectedPath)]);
+    expect(find.byType(FileViewerTab), findsOneWidget);
 
-    panel.activate(const RightPanelTab.files());
+    // Back to the tree keeps the same file tab; the tree state survives.
+    await tester.tap(find.byKey(const Key('right_panel_files_back_btn')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(visibleFile));
+    expect(controller.isExpanded('/repo/dir'), isTrue);
+    expect(controller.scrollOffset, savedScroll);
+    expect(panel.tabs, [RightPanelTab.file(expectedPath)]);
+
+    panel.dismiss();
     await tester.pumpAndSettle();
-    expect(panel.tabs.where((t) => t.kind == RightPanelTabKind.file), hasLength(1));
-    expect(panel.activeTab, RightPanelTab.file(expectedPath));
+    tester.view.physicalSize = const Size(844, 390);
+    panel.open(RightPanelTab.file(expectedPath));
+    await tester.pumpAndSettle();
+    expect(controller.isExpanded('/repo/dir'), isTrue);
+    expect(transport.browseWorkspaceTreeRequests, hasLength(2), reason: 'no re-fetch on dismiss/rotate');
   });
 
   testWidgets('at 390x844 Arabic RTL sheet uses 48 px rows, mirrored chevrons, ellipsized names, and LTR paths', (
@@ -406,19 +634,21 @@ void main() {
       ),
     ]);
 
-    final panel = RightPanelController()..open(const RightPanelTab.files());
-    addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
         RightPanelTabKind.files,
         builder: (context, tab) => FilesTab(
-          controller: controller,
+          treeController: controller,
+          fileStore: fileStore,
+          panel: panel,
           device: device,
+          sessionId: 's1',
           workspaceId: 'ws-1',
-          onOpenFile: (_) {},
+          tab: tab,
         ),
-        label: (context, tab) => AppLocalizations.of(context)!.rightPanelFilesTabTitle,
+        label: (context, tab) => tab.filePath ?? 'Files',
       );
+    panel.open(const RightPanelTab.files());
 
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(390, 844);
@@ -446,11 +676,20 @@ void main() {
     expect(nameText.overflow, TextOverflow.ellipsis);
     expect(nameText.maxLines, 1);
     expect(nameText.textDirection, TextDirection.ltr);
-    expect(tester.widget<Text>(find.text('/repo')).textDirection, TextDirection.ltr);
+    expect(nameText.textAlign, TextAlign.right, reason: 'RTL names hug the mirrored chevron side');
+    expect(find.text('/repo'), findsNothing, reason: 'no root-path row above the tree');
 
+    final folderIcon = tester.widget<Icon>(
+      find.descendant(of: find.byKey(const ValueKey('right_panel_tree_row_src')), matching: find.byType(Icon)),
+    );
+    expect(folderIcon.icon!.matchTextDirection, isTrue, reason: 'collapsed chevron points left in RTL');
     final flips = tester.widgetList<Transform>(
       find.descendant(of: find.byKey(const ValueKey('right_panel_tree_row_src')), matching: find.byType(Transform)),
     );
-    expect(flips.any((t) => t.transform.storage[0] < 0), isTrue, reason: 'collapsed chevron mirrors in RTL');
+    expect(
+      flips.where((t) => t.transform.storage[0] < 0).length,
+      1,
+      reason: 'the chevron is mirrored once by its own Icon, never flipped back',
+    );
   });
 }

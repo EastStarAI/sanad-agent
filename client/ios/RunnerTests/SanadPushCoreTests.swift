@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 
 #if canImport(Runner)
@@ -152,6 +153,141 @@ final class SanadPushCoreTests: XCTestCase {
         XCTAssertEqual(completions, ["first"])
     }
 
+    func testWithdrawIdentityComesFromTheFlatRelayPayload() {
+        let withdraw = SanadPushIdentity.withdraw(fromUserInfo: [
+            "sanad_instruction": "withdraw",
+            "session_id": "s1",
+            "kind": "permission_request",
+            "event_id": "ask-1",
+            "request_id": "req-1",
+        ])
+
+        XCTAssertEqual(
+            withdraw,
+            SanadPushAskIdentity(
+                sessionId: "s1",
+                kind: "permission_request",
+                eventId: "ask-1",
+                requestId: "req-1"
+            )
+        )
+        // An ordinary dispatch or an incomplete identity is not a withdrawal.
+        XCTAssertNil(SanadPushIdentity.withdraw(fromUserInfo: ["session_id": "s1"]))
+        XCTAssertNil(
+            SanadPushIdentity.withdraw(fromUserInfo: [
+                "sanad_instruction": "withdraw",
+                "session_id": "s1",
+            ])
+        )
+    }
+
+    func testDeliveredIdentityIsReadFromEitherStoredShape() {
+        let envelope = #"""
+        {"payload":{"session_id":"s1","notification":{"event_id":"ask-1","request_id":"req-1","kind":"user_question"}}}
+        """#
+        let presented = #"""
+        {"event_id":"ask-1","kind":"user_question","session_id":"s1","request_id":"req-1"}
+        """#
+        let expected = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "user_question",
+            eventId: "ask-1",
+            requestId: "req-1"
+        )
+
+        XCTAssertEqual(SanadPushIdentity.ask(fromUserInfo: ["sanad_envelope": envelope]), expected)
+        XCTAssertEqual(SanadPushIdentity.ask(fromUserInfo: ["payload": presented]), expected)
+        XCTAssertNil(SanadPushIdentity.ask(fromUserInfo: ["sanad_envelope": "not json"]))
+    }
+
+    func testWithdrawalRemovesOnlyItsOwnAsk() {
+        let withdraw = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "ask-1",
+            requestId: "req-1"
+        )
+
+        XCTAssertTrue(SanadPushIdentity.matches(withdraw: withdraw, delivered: withdraw))
+        // A newer ask of the same session and kind survives.
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: withdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "ask-2",
+                    requestId: "req-2"
+                )
+            )
+        )
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: withdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s2",
+                    kind: "permission_request",
+                    eventId: "ask-1",
+                    requestId: "req-1"
+                )
+            )
+        )
+        // A delivered copy with no event id is kept when the withdrawal has one:
+        // nothing proves they are the same ask.
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: withdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "",
+                    requestId: ""
+                )
+            )
+        )
+        // With no event id on either side, the request id decides.
+        let anonymousWithdraw = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "",
+            requestId: "req-1"
+        )
+        XCTAssertTrue(
+            SanadPushIdentity.matches(
+                withdraw: anonymousWithdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "",
+                    requestId: "req-1"
+                )
+            )
+        )
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: anonymousWithdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "",
+                    requestId: "req-2"
+                )
+            )
+        )
+        // A request-id-specific withdrawal must not match an unidentified delivered copy.
+        XCTAssertFalse(
+            SanadPushIdentity.matches(
+                withdraw: anonymousWithdraw,
+                delivered: SanadPushAskIdentity(
+                    sessionId: "s1",
+                    kind: "permission_request",
+                    eventId: "",
+                    requestId: ""
+                )
+            )
+        )
+    }
+
     func testForwardedPresentationOptionsAreDeliveredUnchanged() {
         var delivered: [String]?
         SanadCallback.forward(
@@ -163,5 +299,335 @@ final class SanadPushCoreTests: XCTestCase {
         )
 
         XCTAssertEqual(delivered, ["banner", "sound"])
+    }
+
+    func testWithdrawalRemovesItsAskBeforeAnswering() {
+        let notifications = FakeDeliveredNotifications()
+        let own = #"{"session_id":"s1","kind":"permission_request","event_id":"ask-1","request_id":"req-1"}"#
+        let newer = #"{"session_id":"s1","kind":"permission_request","event_id":"ask-2","request_id":"req-2"}"#
+        notifications.reads = [
+            [
+                (handle: "newer", userInfo: ["payload": newer]),
+                (handle: "own", userInfo: ["payload": own]),
+            ],
+            [],
+        ]
+        let withdraw = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "ask-1",
+            requestId: "req-1"
+        )
+        var answers: [Bool] = []
+        var removedWhenAnswered: [[String]] = []
+
+        SanadPushWithdrawal.remove(withdraw, from: notifications) { removed in
+            removedWhenAnswered = notifications.removed
+            answers.append(removed)
+        }
+
+        XCTAssertEqual(answers, [true])
+        XCTAssertEqual(notifications.removed, [["own"]])
+        // The answer comes from the read after the removal, never from remove.
+        XCTAssertEqual(removedWhenAnswered, [["own"]])
+        XCTAssertEqual(notifications.readCount, 2)
+    }
+
+    func testWithdrawalWithNothingDeliveredAnswersWithoutRemoving() {
+        let notifications = FakeDeliveredNotifications()
+        let withdraw = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "ask-1",
+            requestId: "req-1"
+        )
+        var answers: [Bool] = []
+
+        SanadPushWithdrawal.remove(withdraw, from: notifications) { answers.append($0) }
+
+        XCTAssertEqual(answers, [false])
+        XCTAssertTrue(notifications.removed.isEmpty)
+        XCTAssertEqual(notifications.readCount, 1)
+    }
+
+    func testAskCopyLanePostsAndCancelsQueuedMatchingAskWithoutTouchingWrongKind() {
+        let store = FakeAskCopyStore()
+        let lane = SanadAskCopyLane(store: store, timeout: 5.0)
+        let ask1 = SanadAskCopyIdentity(
+            identifier: "s1:permission_request",
+            ask: SanadPushAskIdentity(
+                sessionId: "s1",
+                kind: "permission_request",
+                eventId: "ask-1",
+                requestId: "req-1",
+                deviceId: "dev-a"
+            )
+        )
+        var postOutcome: SanadAskCopyOutcome?
+        lane.post(ask1, content: "body") { postOutcome = $0 }
+        XCTAssertEqual(store.pendingAdds.count, 1)
+
+        // A queued removal for a different kind must NOT cancel this post.
+        var wrongKindOutcome: SanadAskCopyOutcome?
+        lane.remove(
+            sessionId: "s1",
+            kinds: ["user_question"],
+            eventId: "ask-1",
+            requestId: "req-1"
+        ) { wrongKindOutcome = $0 }
+
+        // A queued removal for the matching kind and event DOES cancel it.
+        var matchingOutcome: SanadAskCopyOutcome?
+        lane.remove(
+            sessionId: "s1",
+            kinds: ["permission_request"],
+            eventId: "ask-1",
+            requestId: "req-1"
+        ) { matchingOutcome = $0 }
+
+        let ask1Delivered = (
+            handle: "s1:permission_request",
+            userInfo: ["sanad_envelope": #"{"device_id":"dev-a","payload":{"session_id":"s1","notification":{"kind":"permission_request","event_id":"ask-1","request_id":"req-1"}}}"#]
+        )
+        store.completeNextAdd(true)
+        store.completeNextRead([ask1Delivered])
+        store.completeNextRead([ask1Delivered])
+        store.completeNextRead([])
+
+        XCTAssertEqual(postOutcome, .cancelled)
+        XCTAssertEqual(wrongKindOutcome, .absent)
+        XCTAssertEqual(matchingOutcome, .removed)
+        XCTAssertEqual(store.removed, [["s1:permission_request"]])
+    }
+
+    func testAskCopyLanePostDoesNotCancelWhenNewerPostIsAheadOfRemoval() {
+        let store = FakeAskCopyStore()
+        let lane = SanadAskCopyLane(store: store, timeout: 5.0)
+        let ask1 = SanadAskCopyIdentity(
+            identifier: "s1:permission_request",
+            ask: SanadPushAskIdentity(
+                sessionId: "s1",
+                kind: "permission_request",
+                eventId: "ask-1",
+                requestId: "req-1"
+            )
+        )
+        let ask2 = SanadAskCopyIdentity(
+            identifier: "s1:permission_request",
+            ask: SanadPushAskIdentity(
+                sessionId: "s1",
+                kind: "permission_request",
+                eventId: "ask-2",
+                requestId: "req-2"
+            )
+        )
+        var outcomes: [String] = []
+        lane.post(ask1, content: "first") { outcomes.append("1:\($0.rawValue)") }
+        lane.post(ask2, content: "second") { outcomes.append("2:\($0.rawValue)") }
+        lane.remove(
+            sessionId: "s1",
+            kinds: ["permission_request"],
+            eventId: "ask-1",
+            requestId: "req-1"
+        ) { outcomes.append("rm:\($0.rawValue)") }
+
+        store.completeNextAdd(true)
+        store.completeNextAdd(true)
+        store.completeNextRead([
+            (
+                handle: "s1:permission_request",
+                userInfo: ["sanad_envelope": #"{"payload":{"session_id":"s1","notification":{"kind":"permission_request","event_id":"ask-2","request_id":"req-2"}}}"#]
+            ),
+        ])
+
+        XCTAssertEqual(outcomes, ["1:superseded", "2:posted", "rm:absent"])
+        XCTAssertTrue(store.removed.isEmpty)
+    }
+
+    func testAskCopyLaneSilentWithdrawalWaitsForInFlightPost() {
+        let store = FakeAskCopyStore()
+        let lane = SanadAskCopyLane(store: store, timeout: 5.0)
+        let ask1 = SanadAskCopyIdentity(
+            identifier: "s1:permission_request",
+            ask: SanadPushAskIdentity(
+                sessionId: "s1",
+                kind: "permission_request",
+                eventId: "ask-1",
+                requestId: "req-1"
+            )
+        )
+        let withdraw = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "ask-1",
+            requestId: "req-1"
+        )
+        var postOutcome: SanadAskCopyOutcome?
+        var withdrawAnswers: [Bool] = []
+
+        lane.post(ask1, content: "body") { postOutcome = $0 }
+        lane.withdraw(withdraw) { withdrawAnswers.append($0) }
+
+        // Withdrawal must NOT answer false before the in-flight post settles.
+        XCTAssertTrue(withdrawAnswers.isEmpty)
+
+        store.completeNextAdd(true)
+        store.completeNextRead([
+            (
+                handle: "s1:permission_request",
+                userInfo: ["sanad_envelope": #"{"payload":{"session_id":"s1","notification":{"kind":"permission_request","event_id":"ask-1","request_id":"req-1"}}}"#]
+            ),
+        ])
+        store.completeNextRead([])
+
+        XCTAssertEqual(postOutcome, .cancelled)
+        XCTAssertEqual(withdrawAnswers, [true])
+        XCTAssertEqual(store.removed.first, ["s1:permission_request"])
+    }
+
+    func testAskCopyLaneBoundsStalledAddAndWithdrawalCallbacksAndReconcilesLateAdd() {
+        let store = FakeAskCopyStore()
+        let scheduler = ManualTimeoutScheduler()
+        let lane = SanadAskCopyLane(
+            store: store,
+            timeout: 1.0,
+            scheduleTimeout: scheduler.schedule
+        )
+        let ask1 = SanadAskCopyIdentity(
+            identifier: "s1:permission_request",
+            ask: SanadPushAskIdentity(
+                sessionId: "s1",
+                kind: "permission_request",
+                eventId: "ask-1",
+                requestId: "req-1"
+            )
+        )
+        var firstOutcomes: [SanadAskCopyOutcome] = []
+        var withdrawAnswers: [Bool] = []
+
+        lane.post(ask1, content: "body") { firstOutcomes.append($0) }
+        lane.withdraw(ask1.ask) { withdrawAnswers.append($0) }
+
+        // Stall the add callback; timeout answers .failed once and advances to withdraw.
+        scheduler.fireNext()
+        XCTAssertEqual(firstOutcomes, [.failed])
+        XCTAssertEqual(store.pendingReads.count, 1)
+
+        // Stall the withdraw read too; timeout answers false once.
+        scheduler.fireNext()
+        XCTAssertEqual(withdrawAnswers, [false])
+
+        // Now the late add finally finishes with success: reconcile queues a fresh read and removes exact match.
+        store.completeNextAdd(true)
+        XCTAssertEqual(store.pendingReads.count, 2)
+        // Complete the stalled withdraw read (must be ignored), then the reconcile read.
+        store.completeNextRead([])
+        store.completeNextRead([
+            (
+                handle: "s1:permission_request",
+                userInfo: ["sanad_envelope": #"{"payload":{"session_id":"s1","notification":{"kind":"permission_request","event_id":"ask-1","request_id":"req-1"}}}"#]
+            ),
+        ])
+        XCTAssertEqual(firstOutcomes, [.failed])
+        XCTAssertEqual(withdrawAnswers, [false])
+        XCTAssertEqual(store.removed, [["s1:permission_request"]])
+    }
+
+    func testDeviceIdPreventsCrossAgentMatch() {
+        let agentA = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "ask-1",
+            requestId: "req-1",
+            deviceId: "dev-a"
+        )
+        let agentB = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "permission_request",
+            eventId: "ask-1",
+            requestId: "req-1",
+            deviceId: "dev-b"
+        )
+        XCTAssertFalse(SanadPushIdentity.matches(withdraw: agentA, delivered: agentB))
+        XCTAssertTrue(SanadPushIdentity.matches(withdraw: agentA, delivered: agentA))
+    }
+
+    func testEnvelopeFromPresentationPayloadConvertsAskOnly() {
+        let askPayload = #"{"v":1,"event_id":"evt-9","kind":"permission_request","urgency":"high","session_id":"s1","request_id":"req-9","device_id":"dev-1","title":"Approve","body":"Run ls","expires_at":"2026-01-01T13:00:00Z","actions":[{"id":"allow_once"}]}"#
+        let converted = SanadPushIdentity.envelopeFromPresentationPayload(["payload": askPayload])
+        XCTAssertNotNil(converted)
+        let identity = SanadPushIdentity.ask(fromUserInfo: ["sanad_envelope": converted ?? ""])
+        XCTAssertEqual(
+            identity,
+            SanadPushAskIdentity(
+                sessionId: "s1",
+                kind: "permission_request",
+                eventId: "evt-9",
+                requestId: "req-9",
+                deviceId: "dev-1"
+            )
+        )
+
+        let resultPayload = #"{"v":1,"event_id":"evt-10","kind":"completed","session_id":"s1"}"#
+        XCTAssertNil(SanadPushIdentity.envelopeFromPresentationPayload(["payload": resultPayload]))
+        XCTAssertNil(SanadPushIdentity.envelopeFromPresentationPayload(["payload": "not json"]))
+    }
+}
+
+/// Delivered notifications with a recorded order of reads and removals.
+private final class FakeDeliveredNotifications: SanadDeliveredNotifications {
+    var reads: [[(handle: String, userInfo: [String: String])]] = []
+    private(set) var removed: [[String]] = []
+    private(set) var readCount = 0
+
+    func delivered(_ body: @escaping ([(handle: String, userInfo: [String: String])]) -> Void) {
+        readCount += 1
+        body(reads.isEmpty ? [] : reads.removeFirst())
+    }
+
+    func remove(handles: [String]) {
+        removed.append(handles)
+    }
+}
+
+private final class ManualTimeoutScheduler {
+    private var callbacks: [() -> Void] = []
+
+    func schedule(_ delay: TimeInterval, _ work: @escaping () -> Void) {
+        callbacks.append(work)
+    }
+
+    func fireNext() {
+        guard !callbacks.isEmpty else { return }
+        callbacks.removeFirst()()
+    }
+}
+
+private final class FakeAskCopyStore: SanadAskCopyStore {
+    typealias Content = String
+    var pendingReads: [([(handle: String, userInfo: [String: String])]) -> Void] = []
+    var pendingAdds: [(identifier: String, content: String, completion: (Bool) -> Void)] = []
+    private(set) var removed: [[String]] = []
+
+    func delivered(_ body: @escaping ([(handle: String, userInfo: [String: String])]) -> Void) {
+        pendingReads.append(body)
+    }
+
+    func add(identifier: String, content: String, completion: @escaping (Bool) -> Void) {
+        pendingAdds.append((identifier, content, completion))
+    }
+
+    func remove(handles: [String]) {
+        removed.append(handles)
+    }
+
+    func completeNextAdd(_ ok: Bool) {
+        let entry = pendingAdds.removeFirst()
+        entry.completion(ok)
+    }
+
+    func completeNextRead(_ entries: [(handle: String, userInfo: [String: String])]) {
+        let body = pendingReads.removeFirst()
+        body(entries)
     }
 }

@@ -6,9 +6,11 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_kind.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_payload.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
 import 'package:sanad_client/features/notifications/domain/services/mobile_foreground_policy.dart';
@@ -24,11 +26,18 @@ typedef PushInventoryReader = Future<List<DeviceConfig>?> Function();
 ///
 /// [inventory] is the bootstrap snapshot, or `null` when it could not be read.
 /// [isStillValid] is re-checked by the opener immediately before navigating.
-typedef PushSessionOpener = Future<bool> Function(
-  NotificationPayload payload,
-  List<DeviceConfig>? inventory,
-  bool Function() isStillValid,
-);
+typedef PushSessionOpener =
+    Future<bool> Function(
+      NotificationPayload payload,
+      List<DeviceConfig>? inventory,
+      bool Function() isStillValid,
+    );
+
+/// What the loaded authoritative state proves about one delivered ask copy.
+enum DeliveredAskState { unknown, pending, answered }
+
+/// Resolves one delivered ask against its own device's loaded state.
+typedef DeliveredAskStateResolver = DeliveredAskState Function(DeliveredPushAsk ask);
 
 /// Turns a push wake-up into the same visible outcome the socket produces.
 ///
@@ -53,19 +62,25 @@ class MobilePushService {
     PushSessionOpener? openPushSession,
     PushInventoryReader? awaitReady,
     Duration? readinessTimeout,
+    bool Function(DeliveredPushAsk ask)? isAskResolvedByReplay,
+    DeliveredAskStateResolver? resolveDeliveredAsk,
+    Duration? deliveredReadTimeout,
     DateTime Function()? clock,
-  })  : _transport = transport,
-        _notifications = notifications,
-        _actionRouter = actionRouter,
-        _readPresence = readPresence,
-        _isAppInForeground = isAppInForeground,
-        _isAuthenticated = isAuthenticated ?? _notAuthenticated,
-        _isAuthPending = isAuthPending ?? _notPending,
-        _readSessionKey = readSessionKey,
-        _openPushSession = openPushSession,
-        _awaitReady = awaitReady,
-        _readinessTimeout = readinessTimeout,
-        _clock = clock ?? DateTime.now;
+  }) : _transport = transport,
+       _notifications = notifications,
+       _actionRouter = actionRouter,
+       _readPresence = readPresence,
+       _isAppInForeground = isAppInForeground,
+       _isAuthenticated = isAuthenticated ?? _notAuthenticated,
+       _isAuthPending = isAuthPending ?? _notPending,
+       _readSessionKey = readSessionKey,
+       _openPushSession = openPushSession,
+       _awaitReady = awaitReady,
+       _readinessTimeout = readinessTimeout,
+       _isAskResolvedByReplay = isAskResolvedByReplay,
+       _resolveDeliveredAsk = resolveDeliveredAsk,
+       _deliveredReadTimeout = deliveredReadTimeout ?? const Duration(milliseconds: 400),
+       _clock = clock ?? DateTime.now;
 
   static bool _notAuthenticated() => false;
   static bool _notPending() => false;
@@ -125,6 +140,32 @@ class MobilePushService {
     return matches.length == 1 ? matches.single : null;
   }
 
+  /// Projects one delivered ask copy against its own device's loaded open asks.
+  ///
+  /// The copy is answered only when its device is connected, its session is
+  /// known, a complete pending snapshot arrived, and that snapshot does not
+  /// hold the copy's request id. A waiting or blocked execution keeps the copy
+  /// even before the complete pending list arrives.
+  static DeliveredAskState askState({
+    required DeliveredPushAsk delivered,
+    required bool sessionKnown,
+    required Iterable<String> pendingRequestIds,
+    bool pendingStateKnown = true,
+    bool awaitingAsk = false,
+    bool deviceConnected = true,
+  }) {
+    if (!deviceConnected || !sessionKnown) return DeliveredAskState.unknown;
+    if (awaitingAsk) return DeliveredAskState.pending;
+    if (!pendingStateKnown) return DeliveredAskState.unknown;
+    final pending = <String>{
+      for (final id in pendingRequestIds)
+        if (id.trim().isNotEmpty) id.trim(),
+    };
+    if (pending.isEmpty) return DeliveredAskState.answered;
+    if (delivered.requestId.isEmpty) return DeliveredAskState.pending;
+    return pending.contains(delivered.requestId) ? DeliveredAskState.pending : DeliveredAskState.answered;
+  }
+
   final MobilePushTransport _transport;
   final NotificationService _notifications;
   final NotificationActionRouter _actionRouter;
@@ -143,6 +184,9 @@ class MobilePushService {
   final PushInventoryReader? _awaitReady;
 
   final Duration? _readinessTimeout;
+  final bool Function(DeliveredPushAsk ask)? _isAskResolvedByReplay;
+  final DeliveredAskStateResolver? _resolveDeliveredAsk;
+  final Duration _deliveredReadTimeout;
   final DateTime Function() _clock;
 
   static final Logger _logger = Logger('notifications.push.service');
@@ -163,10 +207,12 @@ class MobilePushService {
   Future<void> start() async {
     if (_started || _disposed || !_transport.isSupported) return;
     _started = true;
-    _subscriptions.add(_transport.displays.listen(
-      (message) => unawaited(handleDisplay(message)),
-      onError: (Object error) => _logger.warning('push display stream error', error),
-    ));
+    _subscriptions.add(
+      _transport.displays.listen(
+        (message) => unawaited(handleDisplay(message)),
+        onError: (Object error) => _logger.warning('push display stream error', error),
+      ),
+    );
     // The pending snapshot reserves the lane before any live tap can enter it,
     // so a tap that arrives while the snapshot is still being read is handled
     // after the drained taps and acknowledgements follow the order the user
@@ -179,10 +225,12 @@ class MobilePushService {
         await _handleArrival(_arrivalFor(message, accountKey: pendingAccountKey));
       }
     });
-    _subscriptions.add(_transport.interactions.listen(
-      (message) => unawaited(_enqueueInteraction(message)),
-      onError: (Object error) => _logger.warning('push interaction stream error', error),
-    ));
+    _subscriptions.add(
+      _transport.interactions.listen(
+        (message) => unawaited(_enqueueInteraction(message)),
+        onError: (Object error) => _logger.warning('push interaction stream error', error),
+      ),
+    );
     await pendingBatch;
   }
 
@@ -224,6 +272,12 @@ class MobilePushService {
   /// build understands or it outlived its own expiry.
   Future<MobileForegroundDecision?> handleDisplay(MobilePushMessage message) async {
     if (_disposed) return null;
+    if (message.isWithdraw) {
+      // The native bridge already removed the delivered notification; a
+      // withdrawal must never be raised as a banner here.
+      _logger.fine('ignored a withdrawal push in the display pipeline');
+      return null;
+    }
     final payload = message.payload;
     if (payload == null) {
       _logger.fine('dropped an unreadable push message');
@@ -275,8 +329,7 @@ class MobilePushService {
     if (_disposed) return null;
     final message = arrival.message;
     final tapId = message.tapId;
-    if (tapId != null &&
-        (_inFlightTapIds.contains(tapId) || _completedTapIds.contains(tapId))) {
+    if (tapId != null && (_inFlightTapIds.contains(tapId) || _completedTapIds.contains(tapId))) {
       return null;
     }
     if (tapId != null) _inFlightTapIds.add(tapId);
@@ -316,8 +369,7 @@ class MobilePushService {
       }
 
       final readyAccountKey = _readSessionKey?.call();
-      final intent =
-          NotificationAction.intentForWireId(message.actionId) ?? NotificationActionIntent.open;
+      final intent = NotificationAction.intentForWireId(message.actionId) ?? NotificationActionIntent.open;
       // A decision without a request id cannot name the ask it answers, so it
       // may only open the conversation.
       final isDecision = intent != NotificationActionIntent.open && arrival.requestId != null;
@@ -334,9 +386,7 @@ class MobilePushService {
           if (_disposed) return null;
           outcome = opened
               ? NotificationActionOutcome.opened
-              : (payload.isExpiredAt(_clock())
-                  ? NotificationActionOutcome.stale
-                  : NotificationActionOutcome.dropped);
+              : (payload.isExpiredAt(_clock()) ? NotificationActionOutcome.stale : NotificationActionOutcome.dropped);
         } else {
           outcome = await _actionRouter.handle(payload, message.actionId);
           if (_disposed) return null;
@@ -362,6 +412,78 @@ class MobilePushService {
     } finally {
       if (tapId != null) _inFlightTapIds.remove(tapId);
     }
+  }
+
+  /// Reconciles delivered ask notifications against authoritative state on open
+  /// or resume.
+  ///
+  /// An ask is removed only when its own replay proved resolution (or terminal
+  /// session end), or when its own connected device's loaded authoritative
+  /// pending snapshot does not hold its request id. Opening a conversation
+  /// alone, an offline device, a missing or stale snapshot, a still-open ask,
+  /// a newer ask, tray read failure/timeout, or an account switch removes
+  /// nothing.
+  Future<void> reconcileDeliveredAsks() async {
+    if (_disposed || !_transport.isSupported || !_isAuthenticated()) return;
+    final capturedAccountKey = _readSessionKey?.call();
+    if (capturedAccountKey == null) return;
+    final inventory = await _awaitAuthoritativeState();
+    if (inventory == null || _disposed || !_isAuthenticated()) return;
+    if (_readSessionKey?.call() != capturedAccountKey) return;
+    final List<DeliveredPushAsk> delivered;
+    try {
+      delivered = await _transport.deliveredAsks().timeout(_deliveredReadTimeout);
+    } catch (error) {
+      _logger.fine('delivered asks read failed during reconcile: $error');
+      return;
+    }
+    if (_disposed || !_isAuthenticated()) return;
+    if (_readSessionKey?.call() != capturedAccountKey) return;
+    final resolved = _isAskResolvedByReplay;
+    final resolveAsk = _resolveDeliveredAsk;
+    if (resolved == null && resolveAsk == null) return;
+    final matching = <DeliveredPushAsk>[
+      for (final ask in delivered)
+        if ((NotificationKind.fromWire(ask.kind)?.isAsk ?? false) &&
+            ((resolved?.call(ask) ?? false) || resolveAsk?.call(ask) == DeliveredAskState.answered))
+          ask,
+    ];
+    if (matching.isEmpty) return;
+    await _transport.removeDeliveredAsks(matching);
+  }
+
+  /// Removes delivered ask copies matching an explicit withdrawal or resolved
+  /// event, including copies painted while the app was closed.
+  Future<void> removeMatchingDeliveredAsks({
+    required String sessionId,
+    String? kind,
+    String? eventId,
+    String? requestId,
+    String? deviceId,
+    bool allowWholeSession = false,
+  }) async {
+    if (_disposed || !_transport.isSupported) return;
+    final List<DeliveredPushAsk> delivered;
+    try {
+      delivered = await _transport.deliveredAsks().timeout(_deliveredReadTimeout);
+    } catch (error) {
+      _logger.fine('delivered asks read failed during withdrawal: $error');
+      return;
+    }
+    if (_disposed) return;
+    final matching = <DeliveredPushAsk>[
+      for (final ask in delivered)
+        if (ask.sessionId == sessionId &&
+            (NotificationKind.fromWire(ask.kind)?.isAsk ?? false) &&
+            (kind == null || kind.isEmpty || ask.kind == kind) &&
+            (deviceId == null || deviceId.isEmpty || ask.deviceId.isEmpty || ask.deviceId == deviceId) &&
+            ((eventId != null && eventId.isNotEmpty)
+                ? ask.eventId == eventId
+                : (requestId != null && requestId.isNotEmpty ? ask.requestId == requestId : allowWholeSession)))
+          ask,
+    ];
+    if (matching.isEmpty) return;
+    await _transport.removeDeliveredAsks(matching);
   }
 
   Future<void> _ackIfActive(String? tapId) async {

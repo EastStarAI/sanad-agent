@@ -5,6 +5,7 @@ This contract applies to `agent/lib/capabilities/runtime/`.
 
 ## Per-Turn Assembly
 - Build workspace-bound, MCP-bound, skill, web, and explicit platform tool context for every turn.
+- `ExecutionTargetResolver` is the single resolution of a turn's execution target (`execution_root`, `exec_root:` identity, registered workspace path, then the session's persisted `execution_root`/`workspace_path` fallback). `LocalRuntimeCatalog` tools and `LocalRuntimeOrchestrator.buildRuntimeContext` both call it, so tools and the prompt, project instructions, and root skills always name the same root; readers must not resolve a second target of their own.
 - `LocalRuntimeCatalog` remains the single per-turn assembler and the only place a turn's tool list is composed; it delegates each tool family to exactly one builder in `capabilities/runtime/tool_builders/` (`workspace_file_tools`, `web_tools`, `ask_user_tool`, `view_image_tool`, `secret_tools`, `platform_tool_specs`). Builders return tool instances to the catalog and never register themselves, cache a turn, or become a second registry.
 - The catalog appends the deferred-tool discovery bridges after the connector specs it defers, because the search description is read when the bridge registers.
 - Tool names and JSON schemas are model-visible: a change to either is a contract change, and `test/capabilities/tool_schema_snapshot_test.dart` must move with it.

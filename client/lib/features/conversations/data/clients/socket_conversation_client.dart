@@ -141,6 +141,9 @@ class SocketConversationClient
   Map<String, SessionAttentionState> get currentAttentionStates => _store.currentAttentionStates;
 
   @override
+  void invalidatePendingSnapshots() => _store.invalidatePendingSnapshots();
+
+  @override
   Map<String, SessionRouteSnapshot> get currentRouteSnapshots => _store.currentRouteSnapshots;
 
   DeviceConversationStoreSnapshot get storeSnapshot => _store.snapshot;
@@ -439,12 +442,14 @@ class SocketConversationClient
     String? providerId,
     String? model,
     String? thinkingMode,
+    bool? notificationsEnabled,
   }) {
     return _commands!.updateSessionPreferences(
       sessionId: sessionId,
       providerId: providerId,
       model: model,
       thinkingMode: thinkingMode,
+      notificationsEnabled: notificationsEnabled,
     );
   }
 

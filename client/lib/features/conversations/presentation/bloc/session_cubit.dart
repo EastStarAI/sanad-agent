@@ -6,6 +6,7 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/core/interfaces/socket_service.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
+import 'package:sanad_client/core/navigation/conversation_route_ownership.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
@@ -17,6 +18,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_route_
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'refused_acceptance_release.dart';
+import 'session_projection.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
@@ -44,7 +46,16 @@ class SessionCubit extends Cubit<SessionState> {
   final Map<String, StreamSubscription> _sessionCreatedSubscriptions = {};
   final Map<String, StreamSubscription> _processingSubscriptions = {};
   final Map<String, StreamSubscription> _attentionSubscriptions = {};
+  /// Per-conversation notification switch bookkeeping, shared with the
+  /// switch coordinator in the messages cubit.
+  final Map<String, SessionNotificationSwitchState> notificationSwitches = {};
   final Map<String, StreamSubscription> _routeSubscriptions = {};
+  late final SessionProjection _projection = SessionProjection(
+    getState: () => state,
+    emit: emit,
+    conversationCacheRepository: conversationCacheRepository,
+    notificationSwitches: notificationSwitches,
+  );
   late final bool _ownsProcessingStore;
   StreamSubscription? _agentStateSubscription;
   StreamSubscription<DeviceConversationCacheSnapshot>? _cacheSubscription;
@@ -438,65 +449,23 @@ class SessionCubit extends Cubit<SessionState> {
     String? providerId,
     String? model,
     String? thinkingMode,
-  }) {
-    final selected = state.selectedSession;
-    final normalizedProvider = providerId?.trim();
-    final effectiveProvider = (normalizedProvider == null || normalizedProvider.isEmpty) ? null : normalizedProvider;
-    final normalizedModel = model?.trim();
-    final effectiveModel = (normalizedModel == null || normalizedModel.isEmpty) ? null : normalizedModel;
-    final normalizedThinking = thinkingMode?.trim();
-    final effectiveThinking = (normalizedThinking == null || normalizedThinking.isEmpty) ? null : normalizedThinking;
-    final hasThinkingKey = thinkingMode != null;
+  }) => _projection.applyRoutePreferences(
+    sessionId,
+    providerId: providerId,
+    model: model,
+    thinkingMode: thinkingMode,
+  );
 
-    String? foundDeviceId = selected?.id == sessionId ? selected?.deviceId : null;
-    if (foundDeviceId == null) {
-      for (final entry in state.agentSessions.entries) {
-        if (entry.value.any((s) => s.id == sessionId)) {
-          foundDeviceId = entry.key;
-          break;
-        }
-      }
-    }
+  /// Applies a raw `notifications_enabled` metadata value to [sessionId].
+  ///
+  /// A null [rawValue] removes the key, restoring the unset default. Returns
+  /// the Agent-confirmed value, which a refused request restores exactly;
+  /// [confirm] records [rawValue] as that confirmed value.
+  Object? applySessionNotificationsEnabled(String sessionId, Object? rawValue, {bool confirm = false}) =>
+      _projection.applyNotificationsEnabled(sessionId, rawValue, confirm: confirm);
 
-    Session updateSession(Session s) {
-      return s.copyWith(
-        modelProvider: effectiveProvider ?? s.modelProvider,
-        model: effectiveModel ?? s.model,
-        thinkingMode: hasThinkingKey ? effectiveThinking : s.thinkingMode,
-        clearThinkingMode: hasThinkingKey && effectiveThinking == null,
-      );
-    }
-
-    if (conversationCacheRepository != null && foundDeviceId != null) {
-      final list = conversationCacheRepository!.sessionsForDevice(foundDeviceId);
-      final index = list.indexWhere((s) => s.id == sessionId);
-      if (index != -1) {
-        final updated = updateSession(list[index]);
-        conversationCacheRepository!.applySessionUpdated(foundDeviceId, updated);
-        if (selected?.id == sessionId) {
-          emit(state.copyWith(selectedSession: updated));
-        }
-        return;
-      }
-    }
-
-    final sessionsByAgent = {
-      for (final entry in state.agentSessions.entries)
-        entry.key: [
-          for (final session in entry.value)
-            if (session.id == sessionId) updateSession(session) else session,
-        ],
-    };
-    final updatedSelected = selected?.id == sessionId ? updateSession(selected!) : selected;
-    emit(state.copyWith(selectedSession: updatedSelected, agentSessions: sessionsByAgent));
-  }
-
-  void applyThinkingMode(String sessionId, String? thinkingMode) {
-    applySessionRoutePreferences(
-      sessionId,
-      thinkingMode: thinkingMode ?? '',
-    );
-  }
+  void applyThinkingMode(String sessionId, String? thinkingMode) =>
+      _projection.applyThinkingMode(sessionId, thinkingMode);
 
   void transferNewConversationDraftToSession(
     String deviceId,
@@ -613,10 +582,12 @@ class SessionCubit extends Cubit<SessionState> {
   /// must route with it rather than building a New Conversation location from
   /// their own workspace guess; otherwise the same surface exists as two typed
   /// destinations and reconciling them adds a spurious history step.
-  Future<ConversationDestination> startNewChat(DeviceConfig agent, {String? workspaceId}) async {
+  Future<ConversationDestination?> startNewChat(DeviceConfig agent, {String? workspaceId, RouteOwner? owns}) async {
     final activeAgent = agentCubit.state is DeviceActive ? (agentCubit.state as DeviceActive).activeAgent : null;
     if (activeAgent?.id != agent.id) {
       await agentCubit.switchAgent(agent);
+      // The switch may outlive the route that asked for it.
+      if (owns != null && !owns()) return null;
     }
 
     final cacheRepository = conversationCacheRepository;
@@ -879,6 +850,10 @@ class SessionCubit extends Cubit<SessionState> {
   }
 
   Session _applySessionUpdatePayload(Session existing, Map<String, dynamic> payload) {
+    final metadata = payload['metadata'];
+    if (metadata is Map && metadata.containsKey('notifications_enabled')) {
+      notificationSwitches[existing.id]?..confirmed = metadata['notifications_enabled']..hasConfirmed = true;
+    }
     final title = payload['title'] as String?;
     final model = payload['model'] as String?;
     final modelProvider =

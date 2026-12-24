@@ -12,6 +12,7 @@ import '../../core/sanad_home/sanad_home_bootstrap.dart';
 import '../../core/sanad_home/test_runtime_isolation.dart';
 import '../models/session_search.dart';
 import 'busy_retry_policy.dart';
+import 'migrations/fork_compaction_endpoint_repair.dart';
 import 'migrations/workspace_identity_migration.dart';
 import 'schema/attachments_schema.dart';
 import 'schema/compaction_schema.dart';
@@ -350,6 +351,10 @@ class AgentStateDatabase {
     // reason. Its tables are additive and empty on first open; the progressive
     // backfill fills them after the database is serving, never during startup.
     SearchProjectionSchema.apply(db);
+    // Task 748: data-only repair of compaction endpoints cloned by forks that
+    // predate the row-id map fix. Appended last like every new migration; it
+    // reads existing tables only and writes no schema.
+    ForkCompactionEndpointRepair.apply(db);
   }
 
   /// Forwarder kept for the migration suites that migrate a bare legacy

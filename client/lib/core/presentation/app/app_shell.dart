@@ -16,6 +16,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_capabilit
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/core/presentation/widgets/app_background_wrapper.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/responsive_window_wrapper.dart';
@@ -58,6 +59,12 @@ class _AppShellState extends State<AppShell> {
       listeners: [
         BlocListener<DeviceCubit, DeviceState>(
           listener: (context, deviceState) {
+            final agents = deviceState.authoritativeAgents;
+            if (agents != null) {
+              // A device that left the authoritative inventory takes its panel
+              // state with it; a pending or failed fetch never does.
+              context.read<RightPanelController>().retainDevices(agents.map((agent) => agent.id));
+            }
             if (deviceState is DeviceActive) {
               final activeAgent = deviceState.activeAgent;
               final capsState = context.read<DeviceCapabilitiesCubit>().state;
@@ -105,10 +112,11 @@ class _AppShellState extends State<AppShell> {
             final previousUserId = _authenticatedUserId;
             _authenticatedUserId = userId;
             if (previousUserId == null || previousUserId == userId) return;
-            // Navigation history describes one authenticated identity's own
-            // conversations. Sign-out or a different account must not inherit
-            // destinations that no longer belong to the current identity.
+            // Navigation history and panel state describe one authenticated
+            // identity's own conversations. Sign-out or a different account
+            // must not inherit them.
             getIt<ConversationHistoryController>().clear();
+            context.read<RightPanelController>().clear();
           },
         ),
       ],

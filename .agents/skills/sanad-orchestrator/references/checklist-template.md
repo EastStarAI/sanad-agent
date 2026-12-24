@@ -3,11 +3,11 @@ cards-per-status: 15   # tracker mode only (D40)
 
 # Orchestrator checklist
 
-> Generic rules: `sanad-orchestrator` §7. Archive: `archive/`.
+> Generic rules: `sanad-orchestrator` (`references/setup-modes-machines.md`). Archive: `archive/`.
 
 ## Configuration tables
 
-_Change rules: `sanad-orchestrator` §4._
+_Change rules: `sanad-orchestrator` (`references/delegation-and-briefs.md` "Roles table")._
 
 ### Roles
 
@@ -15,7 +15,7 @@ _Change rules: `sanad-orchestrator` §4._
 |---|---|---|---|---|---|
 | Study | `graphify`; `ponytail`; `sanad-reference-grounding` | read-only in the repository: no tracked file, commit or pull request; may write only its out-dir, the ignored evidence store and the tools root (D53) | `sanad` | `<provider-id>` / `<model>` | max |
 | Writer | `graphify`; `ponytail`; `sanad-agentic-developer`; `sanad-pull-request-lifecycle` | own worktree; commit; open a pull request; no merge | `sanad` | `<provider-id>` / `<model>` | max |
-| Reviewer | `graphify`; `ponytail`; `sanad-pull-request-review` | read; a `review:` repair commit only for a weight-1/2 finding (small, clear, low-risk) under `sanad-pull-request-review` (D56) | `sanad` | `<provider-id>` / `<model>` | medium |
+| Reviewer | `graphify`; `ponytail`; `sanad-pull-request-review` | read; repairs a weight-1/2 blocking set itself (`review:` commit, small, clear, low-risk) under `sanad-pull-request-review` (D56) | `sanad` | `<provider-id>` / `<model>` | medium |
 | Merge | `sanad-pull-request-lifecycle`; `sanad-repository-maintainer` | update the branch, resolve conflicts, run the landing sequence (`sanad-pull-request-lifecycle`), which removes the plan worktree | `sanad` | `<provider-id>` / `<model>` | max |
 | Planner | `sanad-agentic-developer`; `sanad-planner` | shape cards and decisions on the tracker (in `local` mode the local work items); set rank; comment and badge; never execute, touch a branch, or run an agent | `sanad` | `<provider-id>` / `<model>` | max |
 | Coordinator | `delegate-task-supervisor`; `sanad-agentic-developer`; `sanad-delegate`; `sanad-orchestrator`; `sanad-planner`; `sanad-pull-request-lifecycle`; `sanad-repository-maintainer` | small simple edits; clean task→plan merges; task worktree cleanup; delegate the rest; never do task work | `sanad` | `<provider-id>` / `<model>` | max |
@@ -147,6 +147,6 @@ force`, `Queue`, `Finished` — and the items folder index, with task detail in 
 
 `tracker` mode drops those work sections and the items folder (the card is canonical). Its work
 state is not stored in the checklist: the tracker view is transient, capped by `cards-per-status`
-(D40). Mode rules: `sanad-orchestrator` §7.
+(D40). Mode rules: `sanad-orchestrator` (`references/setup-modes-machines.md`).
 
-Owner commands around compaction: `sanad-orchestrator` §7.
+Owner commands around compaction: `sanad-orchestrator` (`references/setup-modes-machines.md`).

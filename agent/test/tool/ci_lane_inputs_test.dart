@@ -32,7 +32,7 @@ import 'package:yaml/yaml.dart';
 const String _repositoryRoot = '..';
 
 /// Lanes the classifier consumes, in addition to the special `all` lane.
-const Set<String> _lanes = <String>{'native-stt', 'sanad-dev'};
+const Set<String> _lanes = <String>{'native-stt', 'sanad-dev', 'agent-e2e'};
 
 /// Patterns whose absence would narrow classification for a change that can
 /// affect every lane. They are asserted, not derived, because the point is that

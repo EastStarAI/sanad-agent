@@ -94,6 +94,7 @@ class Capability {
   final int attachmentMaxTotalBytesPerMessage;
   final bool supportsUpdateSessionName;
   final bool supportsDeleteSession;
+  final bool supportsSessionNotifications;
   final bool supportsSlashCommands;
   final bool supportsWorkspaces;
   final bool workspaceRequired;
@@ -148,6 +149,7 @@ class Capability {
     this.attachmentMaxTotalBytesPerMessage = 0,
     this.supportsUpdateSessionName = false,
     this.supportsDeleteSession = false,
+    this.supportsSessionNotifications = false,
     this.supportsSlashCommands = false,
     this.supportsWorkspaces = false,
     this.workspaceRequired = false,
@@ -173,80 +175,77 @@ class Capability {
   });
 
   factory Capability.fromJson(Map<String, dynamic> json) {
-    final caps = json['capabilities'] as Map<String, dynamic>? ?? json;
-    final attachmentMedia = caps['attachment_media_v1'];
-    final attachmentContract = attachmentMedia is Map
-        ? Map<String, dynamic>.from(attachmentMedia)
-        : const <String, dynamic>{};
+    final caps = _mapField(json['capabilities']) ?? json;
+    final dictationRelay = _mapField(caps['dictation_relay_v1']);
+    final attachmentContract =
+        _mapField(caps['attachment_media_v1']) ?? const <String, dynamic>{};
     final attachmentVersion = attachmentContract['version'];
     final explicitAttachmentSupport = caps['supports_attachments'];
     final supportsAttachmentMedia = explicitAttachmentSupport is bool
         ? explicitAttachmentSupport
         : attachmentVersion == 1 && attachmentContract['ordered_references'] == true;
     final maxFileBytes = supportsAttachmentMedia
-        ? (attachmentContract['max_file_bytes'] as num?)?.toInt() ?? defaultAttachmentMaxFileBytes
+        ? _intField(attachmentContract['max_file_bytes']) ?? defaultAttachmentMaxFileBytes
         : 0;
     final maxFilesPerMessage = supportsAttachmentMedia
-        ? (attachmentContract['max_files_per_message'] as num?)?.toInt() ?? defaultAttachmentMaxFilesPerMessage
+        ? _intField(attachmentContract['max_files_per_message']) ?? defaultAttachmentMaxFilesPerMessage
         : 0;
     final maxTotalBytesPerMessage = supportsAttachmentMedia
-        ? (attachmentContract['max_total_bytes_per_message'] as num?)?.toInt() ??
+        ? _intField(attachmentContract['max_total_bytes_per_message']) ??
               defaultAttachmentMaxTotalBytesPerMessage
         : 0;
-    final appearanceMap = json['appearance'] is Map
-        ? Map<String, dynamic>.from(json['appearance'] as Map)
-        : (caps['appearance'] is Map ? Map<String, dynamic>.from(caps['appearance'] as Map) : null);
+    final appearanceMap =
+        _mapField(json['appearance']) ?? _mapField(caps['appearance']);
 
     return Capability(
-      supportsModelChange: caps['supports_model_change'] ?? false,
-      supportsThinkingModeChange: caps['supports_thinking_mode_change'] ?? false,
-      supportsVoiceMessage: caps['supports_voice_message'] ?? false,
-      supportsVoiceCall: caps['supports_voice_call'] ?? false,
-      supportsDictation: caps['supports_dictation'] ?? false,
+      supportsModelChange: _boolField(caps['supports_model_change']),
+      supportsThinkingModeChange: _boolField(caps['supports_thinking_mode_change']),
+      supportsVoiceMessage: _boolField(caps['supports_voice_message']),
+      supportsVoiceCall: _boolField(caps['supports_voice_call']),
+      supportsDictation: _boolField(caps['supports_dictation']),
       dictationUnavailableReason:
-          caps['dictation_unavailable_reason'] as String?,
+          _stringField(caps['dictation_unavailable_reason']),
       dictationRelayVersion: _parseDictationRelayVersion(
-        caps['dictation_relay_v1'],
+        dictationRelay,
       ),
       dictationRelayMaxFrameBytes: _parseDictationRelayMaxFrameBytes(
-        caps['dictation_relay_v1'],
+        dictationRelay,
       ),
       dictationRelayMaxSessionBytes: _parseDictationRelayMaxSessionBytes(
-        caps['dictation_relay_v1'],
+        dictationRelay,
       ),
       dictationRelayMaxSessionSeconds: _parseDictationRelayMaxSessionSeconds(
-        caps['dictation_relay_v1'],
+        dictationRelay,
       ),
       supportsVoiceOrigin: caps['voice_origin_v1'] == true,
       supportsPendingSteerSendNow: caps['pending_steer_send_now_v1'] == true,
       backgroundCapableTools: _parseBackgroundCapableTools(
         caps['background_tools_v1'],
       ),
-      supportsStreamSequence: _parseStreamSequence(caps['stream_sequence_v1']),
-      supportsWorkspaceFileRead: _parseWorkspaceFileRead(
-        caps['workspace_file_read_v1'],
-      ),
-      supportsStop: caps['supports_stop'] ?? false,
-      supportsWorkplace: caps['supports_workplace'] ?? false,
+      supportsStreamSequence: _boolOrVersionedMap(caps['stream_sequence_v1']),
+      supportsWorkspaceFileRead: _boolOrVersionedMap(caps['workspace_file_read_v1']),
+      supportsStop: _boolField(caps['supports_stop']),
+      supportsWorkplace: _boolField(caps['supports_workplace']),
       supportsAttachments: supportsAttachmentMedia,
       attachmentMaxFileBytes: maxFileBytes,
       attachmentMaxFilesPerMessage: maxFilesPerMessage,
       attachmentMaxTotalBytesPerMessage: maxTotalBytesPerMessage,
-      supportsUpdateSessionName: caps['supports_update_session_name'] ?? false,
-      supportsDeleteSession: caps['supports_delete_session'] ?? false,
-      supportsSlashCommands: caps['supports_slash_commands'] ?? false,
-      supportsWorkspaces: caps['supports_workspaces'] ?? false,
-      workspaceRequired: caps['workspace_required'] ?? false,
+      supportsUpdateSessionName: _boolField(caps['supports_update_session_name']),
+      supportsDeleteSession: _boolField(caps['supports_delete_session']),
+      supportsSessionNotifications: caps['session_notifications_v1'] == true,
+      supportsSlashCommands: _boolField(caps['supports_slash_commands']),
+      supportsWorkspaces: _boolField(caps['supports_workspaces']),
+      workspaceRequired: _boolField(caps['workspace_required']),
       workspaceScope: _parseWorkspaceScope(caps['workspace_scope']),
-      supportsWorkspaceSelection: caps['supports_workspace_selection'] ?? false,
-      supportsLocalToolRuntime: caps['supports_local_tool_runtime'] ?? false,
-      supportsToolPermissions: caps['supports_tool_permissions'] ?? false,
-      supportsToolApprovals: caps['supports_tool_approvals'] ?? false,
-      permissionModes: List<String>.from(caps['permission_modes'] ?? []),
-      permissionCategories: List<String>.from(caps['permission_categories'] ?? []),
-      approvalScopes: List<String>.from(caps['approval_scopes'] ?? []),
+      supportsWorkspaceSelection: _boolField(caps['supports_workspace_selection']),
+      supportsLocalToolRuntime: _boolField(caps['supports_local_tool_runtime']),
+      supportsToolPermissions: _boolField(caps['supports_tool_permissions']),
+      supportsToolApprovals: _boolField(caps['supports_tool_approvals']),
+      permissionModes: _stringListField(caps['permission_modes']),
+      permissionCategories: _stringListField(caps['permission_categories']),
+      approvalScopes: _stringListField(caps['approval_scopes']),
       localToolRuntimeScope: _parseLocalToolRuntimeScope(caps['local_tool_runtime_scope']),
-      toolProtocolVersion: caps['tool_protocol_version']?.toString(),
+      toolProtocolVersion: _stringField(caps['tool_protocol_version']),
       modelSelectionScope: _parseScope(caps['model_selection_scope']),
       thinkingModeScope: _parseScope(caps['thinking_mode_scope']),
       thinkingStreamMode: _parseThinkingStreamMode(caps['thinking_stream_mode']),
@@ -255,10 +254,8 @@ class Capability {
         source: _parseThinkingModeSource(caps['thinking_mode_source']),
         rawList: caps['thinking_modes_list'],
       ),
-      workplacesList: List<String>.from(caps['workplaces_list'] ?? []),
-      slashCommandsList: (caps['slash_commands_list'] as List? ?? [])
-          .map((e) => SlashCommand.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      workplacesList: _stringListField(caps['workplaces_list']),
+      slashCommandsList: _listField(caps['slash_commands_list'], _slashCommand),
       appearance: appearanceMap,
       agentVersion: _parseAgentVersion(
         caps['agent_version'] ?? json['agent_version'],
@@ -299,6 +296,7 @@ class Capability {
         other.attachmentMaxTotalBytesPerMessage == attachmentMaxTotalBytesPerMessage &&
         other.supportsUpdateSessionName == supportsUpdateSessionName &&
         other.supportsDeleteSession == supportsDeleteSession &&
+        other.supportsSessionNotifications == supportsSessionNotifications &&
         other.supportsSlashCommands == supportsSlashCommands &&
         other.supportsWorkspaces == supportsWorkspaces &&
         other.workspaceRequired == workspaceRequired &&
@@ -347,6 +345,7 @@ class Capability {
     attachmentMaxTotalBytesPerMessage,
     supportsUpdateSessionName,
     supportsDeleteSession,
+    supportsSessionNotifications,
     supportsSlashCommands,
     supportsWorkspaces,
     workspaceRequired,
@@ -373,12 +372,10 @@ class Capability {
   /// Reads `background_tools_v1.tools`: a malformed or missing block is an
   /// unsupported Agent, never an exception.
   static Set<String> _parseBackgroundCapableTools(dynamic raw) {
-    if (raw is! Map) return const {};
-    final tools = raw['tools'];
-    if (tools is! List) return const {};
+    final tools = _mapField(raw)?['tools'];
     return {
-      for (final tool in tools)
-        if (tool.toString().trim().isNotEmpty) tool.toString(),
+      for (final tool in _stringListField(tools))
+        if (tool.trim().isNotEmpty) tool,
     };
   }
 
@@ -404,9 +401,8 @@ class Capability {
   /// resolve to null, so the hosted channel is treated as unavailable instead of
   /// negotiated. Malformed recognized capability is rejected at the producer
   /// boundary; the Client still refuses defensively.
-  static int? _parseDictationRelayVersion(dynamic raw) {
-    if (raw is! Map) return null;
-    final version = raw['version'];
+  static int? _parseDictationRelayVersion(Map<String, dynamic>? raw) {
+    final version = raw?['version'];
     if (version is int && version == dictationRelayVersion1) return version;
     if (version == '$dictationRelayVersion1') return dictationRelayVersion1;
     return null;
@@ -416,8 +412,8 @@ class Capability {
   ///
   /// A value of the wrong type is a malformed advertisement, not an exception:
   /// capability parsing must never throw on input another device chose.
-  static int _parseDictationRelayMaxFrameBytes(dynamic raw) {
-    final value = raw is Map ? raw['max_frame_bytes'] : null;
+  static int _parseDictationRelayMaxFrameBytes(Map<String, dynamic>? raw) {
+    final value = raw?['max_frame_bytes'];
     // Only an integer is a declared bound: a fractional or textual value
     // is malformed, and truncating it would invent a bound nobody sent.
     final declared = value is int ? value : null;
@@ -430,8 +426,8 @@ class Capability {
   }
 
   /// The declared session byte bound, clamped to the contract maximum.
-  static int _parseDictationRelayMaxSessionBytes(dynamic raw) {
-    final value = raw is Map ? raw['max_session_bytes'] : null;
+  static int _parseDictationRelayMaxSessionBytes(Map<String, dynamic>? raw) {
+    final value = raw?['max_session_bytes'];
     // Only an integer is a declared bound: a fractional or textual value
     // is malformed, and truncating it would invent a bound nobody sent.
     final declared = value is int ? value : null;
@@ -444,8 +440,8 @@ class Capability {
   }
 
   /// The declared session duration bound, clamped to the contract maximum.
-  static int _parseDictationRelayMaxSessionSeconds(dynamic raw) {
-    final value = raw is Map ? raw['max_session_seconds'] : null;
+  static int _parseDictationRelayMaxSessionSeconds(Map<String, dynamic>? raw) {
+    final value = raw?['max_session_seconds'];
     // Only an integer is a declared bound: a fractional or textual value
     // is malformed, and truncating it would invent a bound nobody sent.
     final declared = value is int ? value : null;
@@ -494,7 +490,42 @@ class Capability {
     if (source == ThinkingModeSource.model) {
       return const [];
     }
-    return List<String>.from(rawList ?? []);
+    return _stringListField(rawList);
+  }
+
+  // One tolerance rule per JSON shape: a wrong-typed capability is read as
+  // absent (granting nothing), never as an exception, because another Agent
+  // version chose the payload.
+
+  static bool _boolField(dynamic raw) => raw == true;
+
+  static String? _stringField(dynamic raw) => raw is String ? raw : null;
+
+  static int? _intField(dynamic raw) =>
+      raw is num && raw.isFinite ? raw.toInt() : null;
+
+  static Map<String, dynamic>? _mapField(dynamic raw) {
+    if (raw is! Map) return null;
+    return {
+      for (final entry in raw.entries)
+        if (entry.key is String) entry.key as String: entry.value,
+    };
+  }
+
+  static List<T> _listField<T>(dynamic raw, T? Function(dynamic) read) =>
+      raw is List ? raw.map(read).whereType<T>().toList() : <T>[];
+
+  static List<String> _stringListField(dynamic raw) =>
+      _listField(raw, _stringField);
+
+  static SlashCommand? _slashCommand(dynamic raw) {
+    final entry = _mapField(raw);
+    final command = _stringField(entry?['command']);
+    if (command == null) return null;
+    return SlashCommand(
+      command: command,
+      description: _stringField(entry?['description']) ?? '',
+    );
   }
 
   /// Whether thinking options must come from the active model snapshot.
@@ -526,34 +557,12 @@ class Capability {
   /// Older Agents omit the key; empty or whitespace values are treated as
   /// absent so the UI can fall through to its localized unknown state.
   static String? _parseAgentVersion(dynamic raw) {
-    if (raw == null) return null;
-    final value = raw.toString().trim();
+    if (raw is! String) return null;
+    final value = raw.trim();
     return value.isEmpty ? null : value;
   }
 
-  /// Reads the `stream_sequence_v1` declaration.
-  ///
-  /// Only the presence of an orderly contract is consumed; the declared
-  /// counter name and repair command are documentation for a human reader. An
-  /// unknown future version is still a declaration, because ordering decisions
-  /// follow the ordinals actually present on deltas rather than this flag.
-  static bool _parseStreamSequence(dynamic raw) {
-    if (raw == true) return true;
-    if (raw is! Map) return false;
-    final version = raw['version'];
-    if (version is num) return version.toInt() >= 1;
-    return true;
-  }
-
-  /// Reads the `workspace_file_read_v1` declaration.
-  ///
-  /// `true` or a map with version at least 1 advertises the command. Anything
-  /// else is unsupported: an old Agent silently ignores it and the Client must
-  /// never assume support from a version number.
-  static bool _parseWorkspaceFileRead(dynamic raw) {
-    if (raw == true) return true;
-    if (raw is! Map) return false;
-    final version = raw['version'];
-    return version is num && version.toInt() >= 1;
-  }
+  /// The legacy `true` flag or an explicit, versioned capability block.
+  static bool _boolOrVersionedMap(dynamic raw) =>
+      _boolField(raw) || (_intField(_mapField(raw)?['version']) ?? 0) >= 1;
 }

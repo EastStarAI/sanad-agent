@@ -32,6 +32,7 @@ import {
 } from './supervisor-core.mjs';
 import { dueReminders } from './supervisor-reminders.mjs';
 import { configRoot } from './supervisor-registry.mjs';
+import { guardCursor } from './supervisor-watch-config.mjs';
 import { clockNowMs } from './supervisor-test-clock.mjs';
 
 export const PRESENCE_VERSION = 'delegate-presence.v1';
@@ -223,8 +224,11 @@ function guardAlarmLine({ absentMs, limitMs, cursor }) {
 
 export function guardCommand(options) {
   if (options.runs?.length) fail('guard does not take --run; give its coordinator cursor with --cursor <file>');
-  if (!options.cursor) fail('guard requires --cursor <file>');
-  const cursor = resolve(options.cursor);
+  // The same machine-local config the watch reads names the coordinator's
+  // cursor, so a configured guard needs no options either.
+  const cursorValue = guardCursor({ options });
+  if (!cursorValue) fail('guard requires --cursor <file> (or a watch config that names one)');
+  const cursor = resolve(cursorValue);
   const identity = coordinatorIdentity({ cursor });
   const limitMs = secondsOption(options, 'absent-sec', DEFAULT_ABSENT_MS, '--absent-sec');
   const intervalMs = Math.max(10, secondsOption(options, 'interval-sec', DEFAULT_INTERVAL_MS, '--interval-sec'));
