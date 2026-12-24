@@ -88,6 +88,17 @@ Give every phone notification one correct state matching the owner-approved tabl
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 7.1 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 7.6 | 0.0 | - | route terminal-only |
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 56.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-785-phone-notification-states] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 9.0 | 0.5 | unclassified | route terminal-only |
+| reviewer r1 [review-785-phone-notification-states-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-785-phone-notification-states-r3] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 7.3 | 0.0 | - | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 26.4 | 0.5 | unclassified | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 28.4 | 34.7 | unclassified | cause blocked; route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 120.1 | 0.0 | - | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 86.2 | 0.0 | - | route terminal-only |
+| live | unknown | 0.0 | 0.0 | - | route unknown |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 150m vs 401.2m wall; lines 420 vs 3433; weight 5 vs -; review rounds 3
