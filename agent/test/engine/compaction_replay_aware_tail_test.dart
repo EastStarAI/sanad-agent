@@ -125,6 +125,7 @@ class _Fixture {
   final List<int> providerCost;
   final int tailStartIndex;
   final _FixtureWire wire;
+  final String? volatileTail;
 
   _Fixture._(
     this.shape,
@@ -133,6 +134,7 @@ class _Fixture {
     this.providerCost,
     this.tailStartIndex,
     this.wire,
+    this.volatileTail,
   );
 
   /// Provider-attributed cost of the rows from [start] to the end.
@@ -151,11 +153,14 @@ class _Fixture {
     String receiptModel = 'replay-model',
     bool staleProof = false,
     bool withReceipts = true,
+    String? volatileTail,
   }) async {
     final wire = _FixtureWire();
     final system = Message(
       role: MessageRole.system,
-      content: _text(systemTokens),
+      content: volatileTail == null
+          ? _text(systemTokens)
+          : '${_text(systemTokens)}\n\n$volatileTail',
     );
     final rows = <Message>[
       for (var turn = 0; turn < 40; turn++) ...[
@@ -286,6 +291,7 @@ class _Fixture {
       cost,
       tailStart,
       wire,
+      volatileTail,
     );
   }
 
@@ -310,6 +316,25 @@ class _Fixture {
         thresholdRatio: 0.90,
         targetRatio: 0.10,
         wireMeter: wire.call,
+        normalizeProjection: volatileTail == null
+            ? null
+            : (messages) {
+                final suffix = '\n\n$volatileTail';
+                final first = messages.first;
+                final content = first.content;
+                if (content == null || !content.endsWith(suffix)) {
+                  return messages;
+                }
+                return [
+                  first.copyWith(
+                    content: content.substring(
+                      0,
+                      content.length - suffix.length,
+                    ),
+                  ),
+                  ...messages.skip(1),
+                ];
+              },
       );
 }
 
@@ -369,6 +394,21 @@ void main() {
         },
       );
     }
+
+    test(
+      'a pre-normalization raw proof still proves through the raw fallback',
+      () async {
+        const tail = 'Date: 2026-12-24 (zone: local)\nSession ID: replay';
+        final fixture = await _Fixture.build(_caseA, volatileTail: tail);
+        final measurement = await ContextCompactionEngine().measureRequest(
+          fixture.request(window: 600_000),
+        );
+        final cost = measurement.tailCosts![fixture.tailStartIndex]!;
+        expect(cost.tokens, _caseA.providerTail);
+        expect(measurement.tailCosts!.provenReceipts, _caseA.pairs);
+        expect(measurement.requestKind, CompactionMeasurementKind.mixed);
+      },
+    );
 
     test(
       'case B selects a tail whose provider-attributed cost fits the remainder',

@@ -57,6 +57,11 @@ class CompactionEngineRequest {
   /// route exposes one.
   final CompactionWireMeter? wireMeter;
 
+  /// Shapes a projection for provider-receipt proof comparison the way the
+  /// persisted proof was produced, without dropping the volatile tail from the
+  /// complete-request measurement (card 814).
+  final CompactionProjectionNormalizer? normalizeProjection;
+
   /// The model's output reservation from route capability (provider
   /// metadata or models.dev) and where it came from, for the pre-send fit
   /// check of the full summary pass. Settings win through
@@ -88,6 +93,7 @@ class CompactionEngineRequest {
     this.thresholdRatio = 0.90,
     this.targetRatio,
     this.wireMeter,
+    this.normalizeProjection,
     this.outputReservationTokens,
     this.outputReservationSource,
   });
@@ -223,6 +229,11 @@ class ContextCompactionEngine {
       }
     }
 
+    final normalize = request.normalizeProjection;
+    final normalized = normalize == null ? projection : normalize(projection);
+    final normalizedIsRaw = identical(normalized, projection);
+    final normalizedFull = normalizedIsRaw ? full : await meter(normalized);
+    if (normalizedFull == null) return null;
     final minimalStart = _tailSelector.minimalTailStart(
       timeline: timeline,
       previousSourceEnd: request.previousSourceRange,
@@ -239,8 +250,11 @@ class ContextCompactionEngine {
     int? nearestDelta;
     var proven = 0;
     for (var index = timeline.length - 1; index > startIndex; index--) {
+      // The persisted receipt proof binds the normalized shape, so the prefix
+      // must be measured in that same shape; the complete-request `full`
+      // measurement keeps the volatile tail (card 814).
       final prefix = await meter(
-        projection.sublist(0, offset + index - startIndex),
+        normalized.sublist(0, offset + index - startIndex),
       );
       if (prefix == null) return null;
       final receipt = ConfirmedUsageReceipt.read(
@@ -248,10 +262,28 @@ class ContextCompactionEngine {
         routeSignature: request.routeSignature,
         providerAlias: request.providerRequestOptions.providerInstanceId,
       );
-      if (receipt != null &&
+      var matchedPrefix = prefix;
+      var wireTail = normalizedFull.estimatedTokens - prefix.estimatedTokens;
+      var provenByReceipt =
+          receipt != null &&
           receipt.provenBy(prefix, request.routeSignature) &&
-          full.extendsMeasurement(prefix)) {
-        final delta = receipt.inputTokens - prefix.estimatedTokens;
+          normalizedFull.extendsMeasurement(prefix);
+      if (receipt != null && !provenByReceipt && !normalizedIsRaw) {
+        // A proof persisted before the volatile-free normalization still binds
+        // the exact raw material, as the restore path accepts it.
+        final rawPrefix = await meter(
+          projection.sublist(0, offset + index - startIndex),
+        );
+        if (rawPrefix == null) return null;
+        if (receipt.provenBy(rawPrefix, request.routeSignature) &&
+            full.extendsMeasurement(rawPrefix)) {
+          provenByReceipt = true;
+          matchedPrefix = rawPrefix;
+          wireTail = full.estimatedTokens - rawPrefix.estimatedTokens;
+        }
+      }
+      if (receipt != null && provenByReceipt) {
+        final delta = receipt.inputTokens - matchedPrefix.estimatedTokens;
         latestIndex ??= index;
         latestInput ??= receipt.inputTokens;
         latestDelta ??= delta;
@@ -260,7 +292,6 @@ class ContextCompactionEngine {
         nearestDelta = delta;
         proven++;
       }
-      final wireTail = full.estimatedTokens - prefix.estimatedTokens;
       final correction = latestDelta == null ? 0 : latestDelta - nearestDelta!;
       final tokens = wireTail + correction;
       var unproven = 0;

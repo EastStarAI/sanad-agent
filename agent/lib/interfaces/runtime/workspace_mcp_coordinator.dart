@@ -311,7 +311,7 @@ class WorkspaceMcpCoordinator {
 
     // The pool is shared by connector name: a changed configuration fences its
     // running listing, and a connector turned off here releases its session
-    // only when no workspace still resolves it.
+    // only when no scope still resolves it, workspaces or none.
     await _sessionUsage.apply(before: existing, after: server);
 
     return readMcpSnapshot(workspaceId: workspaceId);
@@ -369,9 +369,9 @@ class WorkspaceMcpCoordinator {
       workspacePath: resolvedWorkspacePath,
       document: settingsStore.encodeMcpServersDocument(servers),
     );
-    // One workspace's entry may be the only one naming this connector, but
-    // the pool is shared by name: keep the session while another workspace
-    // still resolves it.
+    // One scope's entry may be the only one naming this connector, but
+    // the pool is shared by name: keep the session while a workspace or a
+    // conversation without one still resolves it.
     await _sessionUsage.releaseIfUnused(serverName);
     await _cleanupReplacedMcpSecrets(settingsStore, removedRefs);
 

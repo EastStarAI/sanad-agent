@@ -96,9 +96,21 @@ void main() {
         'has_more': false,
         'has_newer': false,
         'displayed_history_generation': 0,
+        'execution_snapshot': {
+          'session_id': 'session-open',
+          'state': 'waiting',
+          'revision': 1,
+        },
+        'pending_permission_request_ids': const <String>['req-open'],
+        'pending_permission_request': {
+          'request_id': 'req-open',
+          'session_id': 'session-open',
+          'tool_name': 'shell_execute',
+        },
       },
     });
     await load;
+    expect(client.currentAttentionStates['session-open']?.pendingStateKnown, isTrue);
     cloudSocket.clearCaptured();
 
     List<Map<String, dynamic>> commandsNamed(String name) =>
@@ -108,6 +120,11 @@ void main() {
 
     cloudSocket.setConnected(false);
     await Future<void>.delayed(Duration.zero);
+    expect(client.currentAttentionStates['session-open']?.pendingStateKnown, isFalse);
+    expect(
+      client.currentAttentionStates['session-open']?.pendingSuspendedRequests.map((request) => request.requestId),
+      <String>['req-open'],
+    );
     cloudSocket.setConnected(true);
     await Future<void>.delayed(Duration.zero);
 
@@ -140,9 +157,21 @@ void main() {
         'has_more': false,
         'has_newer': false,
         'displayed_history_generation': 0,
+        'execution_snapshot': {
+          'session_id': 'session-open',
+          'state': 'waiting',
+          'revision': 1,
+        },
+        'pending_permission_request_ids': const <String>['req-open'],
+        'pending_permission_request': {
+          'request_id': 'req-open',
+          'session_id': 'session-open',
+          'tool_name': 'shell_execute',
+        },
       },
     });
     await Future<void>.delayed(Duration.zero);
+    expect(client.currentAttentionStates['session-open']?.pendingStateKnown, isTrue);
 
     registry.dispose();
     capabilitiesStore.dispose();

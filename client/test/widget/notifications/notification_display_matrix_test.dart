@@ -14,6 +14,7 @@ import 'package:sanad_client/features/notifications/domain/models/notification_p
 import 'package:sanad_client/features/notifications/domain/models/notification_preferences.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_urgency.dart';
+import 'package:sanad_client/features/notifications/domain/services/notification_ask_registry.dart';
 import 'package:sanad_client/features/notifications/domain/services/notification_display_policy.dart';
 import 'package:sanad_client/features/notifications/domain/services/notification_quiet_window.dart';
 
@@ -84,7 +85,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
 /// that path with their own recorder.
 NotificationActionRouter _idleActionRouter(DateTime Function() clock) {
   return NotificationActionRouter(
-    readPendingAsk: (String sessionId) => null,
+    readPendingAsk: (String sessionId, {String? deviceId}) => null,
     openSession: (payload) async {},
     respondToAsk:
         (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
@@ -483,7 +484,7 @@ void main() {
       final responses = <NotificationActionIntent>[];
       DeviceSuspendedRequest? pending;
       final router = NotificationActionRouter(
-        readPendingAsk: (sessionId) => pending?.sessionId == sessionId ? pending : null,
+        readPendingAsk: (sessionId, {deviceId}) => pending?.sessionId == sessionId ? pending : null,
         openSession: (payload) async {},
         respondToAsk: (request, intent, payload) async => responses.add(intent),
         clock: () => DateTime.utc(2026, 1, 1, 12),
@@ -525,11 +526,123 @@ void main() {
       expect(responses, <NotificationActionIntent>[NotificationActionIntent.allowOnce]);
     });
 
+    testWidgets('real device_id envelopes approve and deny the exact Agent ask on desktop', (tester) async {
+      await mount(tester);
+      final asks = NotificationAskRegistry();
+      final responded = <String>[];
+      final router = NotificationActionRouter(
+        readPendingAsk: asks.pendingFor,
+        openSession: (payload) async {},
+        respondToAsk: (request, intent, payload) async {
+          responded.add('${payload.deviceId}|${request.sessionId}|${request.requestId}|${intent.name}');
+        },
+        clock: () => now,
+      );
+      final desktop = NotificationService(
+        adapter: adapter,
+        eventStreams: const <Stream<Map<String, dynamic>>>[],
+        copyResolver: (NotificationKind kind) => _copy,
+        readPreferences: () => preferences,
+        readPermission: () => permission,
+        readPresence: () => presence,
+        askRegistry: asks,
+        actionRouter: router,
+        quietWindow: NotificationQuietWindow(duration: Duration.zero, clock: () => now),
+        clock: () => now,
+      );
+      addTearDown(desktop.dispose);
+      await desktop.start();
+
+      // Server gateway shape (server_sanad_gateway_platform.dart:934-936).
+      final serverAsk = <String, dynamic>{
+        'event': 'tool_permission_request',
+        'event_id': 'evt-req-a',
+        'session_id': 's1',
+        'request_id': 'r-a',
+        'device_id': 'dev-a',
+        'hardware_id': 'hw-a',
+        'payload': <String, dynamic>{
+          'request_id': 'r-a',
+          'session_id': 's1',
+          'tool_name': 'shell',
+          'permission_class': 'execute',
+          'scope': 'once',
+        },
+      };
+      // Local daemon shape (local_daemon_server_platform.dart:766-770).
+      final localAsk = <String, dynamic>{
+        'type': 'device_event',
+        'message_type': 'event',
+        'event': 'tool_permission_request',
+        'event_id': 'evt-req-b',
+        'session_id': 's1',
+        'request_id': 'r-b',
+        'device_id': 'dev-b',
+        'hardware_id': 'hw-b',
+        'payload': <String, dynamic>{
+          'request_id': 'r-b',
+          'session_id': 's1',
+          'tool_name': 'shell',
+          'permission_class': 'execute',
+          'scope': 'once',
+        },
+      };
+      Map<String, dynamic> dispatch(String eventId, String deviceId, String hardwareId, String requestId) =>
+          <String, dynamic>{
+            'type': 'device_event',
+            'event': 'notification.dispatch',
+            'event_id': eventId,
+            'session_id': 's1',
+            'device_id': deviceId,
+            'hardware_id': hardwareId,
+            'payload': <String, dynamic>{
+              'notification': <String, dynamic>{
+                'instruction': 'dispatch',
+                'event_id': eventId,
+                'request_id': requestId,
+                'kind': 'permission_request',
+                'urgency': 'high',
+                'title': 'Approve',
+                'body': 'Run ls',
+                'deep_link': <String, dynamic>{'session_id': 's1', 'request_id': requestId},
+                'expires_at': now.add(const Duration(minutes: 5)).toIso8601String(),
+              },
+            },
+          };
+
+      await desktop.handleEvent(serverAsk);
+      await desktop.handleEvent(localAsk);
+      await desktop.handleEvent(dispatch('evt-a', 'dev-a', 'hw-a', 'r-a'));
+      final presentedA = adapter.shown.last;
+      await desktop.handleEvent(dispatch('evt-b', 'dev-b', 'hw-b', 'r-b'));
+      final presentedB = adapter.shown.last;
+
+      // Cross-device payload (dev-a naming dev-b's request) must fail closed.
+      final wrong = await router.handle(
+        NotificationPayload.fromEvent(dispatch('evt-x', 'dev-a', 'hw-a', 'r-b'))!,
+        NotificationAction.allowOnceId,
+      );
+      expect(wrong, NotificationActionOutcome.stale);
+
+      adapter.onResponse!(
+        NotificationPlatformResponse(payload: presentedA.payload, actionId: NotificationAction.allowOnceId),
+      );
+      adapter.onResponse!(
+        NotificationPlatformResponse(payload: presentedB.payload, actionId: NotificationAction.denyId),
+      );
+      await tester.pump();
+
+      expect(responded, <String>[
+        'dev-a|s1|r-a|allowOnce',
+        'dev-b|s1|r-b|deny',
+      ]);
+    });
+
     testWidgets('an approval with no pending ask sends nothing', (tester) async {
       await mount(tester);
       final responses = <NotificationActionIntent>[];
       final router = NotificationActionRouter(
-        readPendingAsk: (sessionId) => null,
+        readPendingAsk: (sessionId, {deviceId}) => null,
         openSession: (payload) async {},
         respondToAsk: (request, intent, payload) async => responses.add(intent),
         clock: () => now,

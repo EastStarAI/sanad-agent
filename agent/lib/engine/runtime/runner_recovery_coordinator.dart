@@ -31,6 +31,7 @@ import '../adapters/provider_history_projection_exception.dart';
 import '../adapters/provider_request_cancelled_exception.dart';
 import '../adapters/provider_state_rejected_exception.dart';
 import '../adapters/rate_limited_llm_adapter.dart';
+import '../agent_context_assembler.dart';
 import '../compaction/compaction.dart';
 import '../context/context.dart';
 import 'compaction_coordinator.dart';
@@ -55,6 +56,7 @@ abstract class RunnerRecoveryHost {
   void saveHistory();
   Future<int?> getContextTokens();
   String assembleSystemPrompt();
+  AgentContextAssembler get contextAssembler;
   List<IndexedConversationMessage> compactionTimelineForSession();
   int currentProjectionRevision();
   LLMRequestOptions compactionRequestOptions(
@@ -641,6 +643,7 @@ class RunnerRecoveryCoordinator {
               targetRequestTokens: targetRequestTokens,
               thresholdRatio: policy.threshold,
               targetRatio: policy.targetRatio,
+              normalizeProjection: host.contextAssembler.withoutVolatileTail,
             );
             final outcome = await coordinator.runCompaction(
               request: request,

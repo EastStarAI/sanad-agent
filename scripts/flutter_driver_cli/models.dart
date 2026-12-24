@@ -213,6 +213,18 @@ const int hoverDefaultMs = 2000;
 /// hover-expanded affordance open in a running Client.
 const int maxHoverMs = 5000;
 
+/// Per-text cap a batch `texts` step requests when it omits `max_length`.
+const int defaultBatchTextExtractionLength = 200;
+
+/// Longest per-text length a batch `texts` step may request.
+const int maxBatchTextExtractionLength = 10000;
+
+/// Longest duration a batch `drag` step may request, in milliseconds.
+const int dragMaxDurationMs = 5000;
+
+/// Default duration a `drag` action uses, in milliseconds.
+const int dragDefaultDurationMs = 300;
+
 /// Validated `ext --args` payload or the reason it was rejected.
 typedef ExtensionArguments = ({Map<String, String>? arguments, String? error});
 
@@ -345,11 +357,12 @@ class DriverActionResult {
 
 /// Represents a single step in a declarative batch test/interaction sequence.
 class BatchStep {
-  final String action; // tap, enter_text, scroll, wait_for, screenshot, sleep, snapshot, message_bodies
+  final String action; // tap, hover, enter_text, press_key, drag, scroll, find, texts, wait_for, screenshot, sleep, snapshot, message_bodies
   final String? key;
   final String? text;
   final String? type;
   final String? within;
+  final String? query;
   final int? index;
   final double? x;
   final double? y;
@@ -389,6 +402,12 @@ class BatchStep {
   /// Turns an unchanged tree from "reported" into a step failure.
   final bool strictVerify;
 
+  /// Per-text length cap for a `texts` step.
+  final int? maxTextLength;
+
+  /// Duration of a `drag` step in milliseconds.
+  final int? durationMs;
+
   /// Requests a quiesced re-capture for a `snapshot` step.
   final bool fresh;
 
@@ -401,6 +420,7 @@ class BatchStep {
     this.text,
     this.type,
     this.within,
+    this.query,
     this.index,
     this.x,
     this.y,
@@ -422,6 +442,8 @@ class BatchStep {
     this.expectAbsent,
     this.noVerify = false,
     this.strictVerify = false,
+    this.maxTextLength,
+    this.durationMs,
     this.fresh = false,
     this.noWait = false,
   });
@@ -434,12 +456,28 @@ class BatchStep {
       throw FormatException('Invalid "$field": expected $T.');
     }
 
+    final maxTextLength =
+        read<int>('max_length') ?? read<int>('max_text_length');
+    if (maxTextLength != null &&
+        (maxTextLength < 1 || maxTextLength > maxBatchTextExtractionLength)) {
+      throw FormatException(
+        'Invalid "max_length": expected 1..$maxBatchTextExtractionLength.',
+      );
+    }
+    final durationMs = read<int>('duration_ms');
+    if (durationMs != null &&
+        (durationMs < 0 || durationMs > dragMaxDurationMs)) {
+      throw FormatException(
+        'Invalid "duration_ms": expected 0..$dragMaxDurationMs.',
+      );
+    }
     return BatchStep(
       action: read<String>('action') ?? 'snapshot',
       key: read<String>('key'),
       text: read<String>('text'),
       type: read<String>('type'),
       within: read<String>('within'),
+      query: read<String>('query'),
       index: read<num>('index')?.toInt(),
       x: read<num>('x')?.toDouble(),
       y: read<num>('y')?.toDouble(),
@@ -464,6 +502,8 @@ class BatchStep {
       strictVerify: read<bool>('verify') ?? false,
       fresh: read<bool>('fresh') ?? false,
       noWait: read<bool>('no_wait') ?? false,
+      maxTextLength: maxTextLength,
+      durationMs: durationMs,
     );
   }
 
@@ -473,6 +513,7 @@ class BatchStep {
     if (text != null) 'text': text,
     if (type != null) 'type': type,
     if (within != null) 'within': within,
+    if (query != null) 'query': query,
     if (index != null) 'index': index,
     if (x != null) 'x': x,
     if (y != null) 'y': y,
@@ -496,6 +537,8 @@ class BatchStep {
     if (strictVerify) 'verify': strictVerify,
     if (fresh) 'fresh': fresh,
     if (noWait) 'no_wait': noWait,
+    if (maxTextLength != null) 'max_length': maxTextLength,
+    if (durationMs != null) 'duration_ms': durationMs,
   };
 }
 

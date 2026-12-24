@@ -281,4 +281,118 @@ void main() {
     expect(nested, isNot(absent));
     expect(blank, absent);
   });
+
+  group('malformed capability values are ignored, never thrown', () {
+    const malformed = <Object?>[
+      'full_access',
+      7,
+      {'value': 1},
+    ];
+    const listFields = <String>[
+      'permission_modes',
+      'permission_categories',
+      'approval_scopes',
+      'thinking_modes_list',
+      'workplaces_list',
+    ];
+
+    Map<String, List<String>> readLists(Map<String, dynamic> json) {
+      final capability = Capability.fromJson(json);
+      return {
+        'permission_modes': capability.permissionModes,
+        'permission_categories': capability.permissionCategories,
+        'approval_scopes': capability.approvalScopes,
+        'thinking_modes_list': capability.thinkingModesList,
+        'workplaces_list': capability.workplacesList,
+      };
+    }
+
+    for (final field in listFields) {
+      test('$field of a wrong type reads as an empty list', () {
+        for (final value in malformed) {
+          expect(readLists({field: value})[field], isEmpty);
+        }
+      });
+
+      test('$field keeps valid neighbours and drops a wrong-typed entry', () {
+        expect(readLists({field: ['first', 7, 'second']})[field], [
+          'first',
+          'second',
+        ]);
+      });
+
+      test('$field sound list is unchanged', () {
+        expect(readLists({field: ['first', 'second']})[field], [
+          'first',
+          'second',
+        ]);
+      });
+    }
+
+    test('malformed map fields are ignored and valid neighbours are kept', () {
+      for (final field in ['appearance', 'attachment_media_v1', 'capabilities']) {
+        for (final value in malformed) {
+          expect(() => Capability.fromJson({field: value}), returnsNormally);
+        }
+      }
+      final capability = Capability.fromJson({
+        'appearance': 'dark',
+        'dictation_unavailable_reason': 5,
+        'tool_protocol_version': 2,
+        'agent_version': 3,
+        'supports_attachments': true,
+        'attachment_media_v1': {
+          'version': 1,
+          'ordered_references': true,
+          'max_file_bytes': 'huge',
+        },
+        'supports_stop': true,
+      });
+      expect(capability.appearance, isNull);
+      expect(capability.dictationUnavailableReason, isNull);
+      expect(capability.toolProtocolVersion, isNull);
+      expect(capability.agentVersion, isNull);
+      expect(
+        capability.attachmentMaxFileBytes,
+        Capability.defaultAttachmentMaxFileBytes,
+      );
+      expect(capability.supportsStop, isTrue);
+    });
+
+    test('a malformed capability flag is not offered, neighbours are kept', () {
+      final capability = Capability.fromJson({
+        'supports_stop': 'true',
+        'supports_delete_session': true,
+      });
+      expect(capability.supportsStop, isFalse);
+      expect(capability.supportsDeleteSession, isTrue);
+      for (final flag in ['supports_stop', 'supports_workspaces', 'workspace_required']) {
+        for (final value in malformed) {
+          expect(() => Capability.fromJson({flag: value}), returnsNormally);
+        }
+      }
+    });
+
+    test('malformed slash command entries are dropped', () {
+      expect(
+        Capability.fromJson({'slash_commands_list': 'help'}).slashCommandsList,
+        isEmpty,
+      );
+      final mixed = Capability.fromJson({
+        'slash_commands_list': [
+          {'command': 'help', 'description': 'Help'},
+          'bad',
+          {'command': 7, 'description': 'not a command'},
+          {'description': 'missing command'},
+          {'command': 'status', 'description': 7},
+          {'command': 'legacy'},
+        ],
+      });
+      expect(mixed.slashCommandsList, const [
+        SlashCommand(command: 'help', description: 'Help'),
+        SlashCommand(command: 'status', description: ''),
+        SlashCommand(command: 'legacy', description: ''),
+      ]);
+    });
+  });
 }

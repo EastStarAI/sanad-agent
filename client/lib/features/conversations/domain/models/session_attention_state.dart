@@ -20,21 +20,28 @@ class SessionAttentionState extends Equatable {
   final DeviceSuspendedRequest? pendingSuspendedRequest;
   final List<DeviceSuspendedRequest> pendingSuspendedRequests;
 
+  /// Whether a complete pending-ask snapshot has been reconciled for this
+  /// session. A session merely present in the session list, or holding only a
+  /// non-exhaustive legacy singleton, is not an authoritative snapshot.
+  final bool pendingStateKnown;
+
   SessionAttentionState({
     required this.sessionId,
     required this.executionSnapshot,
     required this.runtimeNotice,
     DeviceSuspendedRequest? pendingSuspendedRequest,
     List<DeviceSuspendedRequest> pendingSuspendedRequests = const [],
+    this.pendingStateKnown = false,
   }) : pendingSuspendedRequests = pendingSuspendedRequests.isNotEmpty
-           ? List.unmodifiable(pendingSuspendedRequests)
-           : (pendingSuspendedRequest != null ? List.unmodifiable([pendingSuspendedRequest]) : const []),
-       pendingSuspendedRequest = pendingSuspendedRequest ?? pendingSuspendedRequests.firstOrNull;
+             ? List.unmodifiable(pendingSuspendedRequests)
+             : (pendingSuspendedRequest != null ? List.unmodifiable([pendingSuspendedRequest]) : const []),
+         pendingSuspendedRequest = pendingSuspendedRequest ?? pendingSuspendedRequests.firstOrNull;
 
   String get attentionRevision => [
     'execution:${executionSnapshot.revision}',
     'notice:${runtimeNotice?.requestId ?? '-'}:${runtimeNotice?.status ?? '-'}',
     'permission:${pendingSuspendedRequests.isEmpty ? '-' : pendingSuspendedRequests.map((r) => r.requestId).join(',')}',
+    'pending_known:${pendingStateKnown ? 1 : 0}',
   ].join('|');
 
   SessionAttentionVisualState get visualState {
@@ -66,5 +73,6 @@ class SessionAttentionState extends Equatable {
     runtimeNotice,
     pendingSuspendedRequest,
     pendingSuspendedRequests,
+    pendingStateKnown,
   ];
 }

@@ -254,6 +254,7 @@ class CompactionCoordinator {
       thresholdRatio: request.thresholdRatio,
       targetRatio: request.targetRatio,
       wireMeter: request.wireMeter ?? _wireMeterFor(request),
+      normalizeProjection: request.normalizeProjection,
       outputReservationTokens:
           request.outputReservationTokens ?? reservation?.$1,
       outputReservationSource:

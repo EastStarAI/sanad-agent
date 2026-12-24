@@ -13,6 +13,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_errors.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
+import 'package:sanad_agent/engine/agent_context_assembler.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/context.dart';
@@ -81,6 +82,8 @@ class _RecordingSeedRunner implements AgentRunner {
   final String sessionId;
   @override
   final ToolsRegistry registry = ToolsRegistry();
+  @override
+  final AgentContextAssembler contextAssembler = AgentContextAssembler();
   String? seedRuntimeSystemPrompt;
   List<String>? seedToolNames;
 
@@ -173,6 +176,9 @@ class _MockRunnerWithSeed implements AgentRunner {
 
   /// The active-run scope an automatic or overflow compaction would borrow.
   final RunCancellationScope? borrowedScope;
+
+  @override
+  final AgentContextAssembler contextAssembler = AgentContextAssembler();
 
   @override
   Future<CompactionProviderSeed> prepareCompactionProviderSeed({
