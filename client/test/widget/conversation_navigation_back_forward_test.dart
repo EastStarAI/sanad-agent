@@ -68,7 +68,7 @@ void main() {
   late FakeSanadSocketService socket;
   late FakeDeviceRepository agentRepository;
   late FakeDeviceClientRegistry agentClientRegistry;
-  late TestDeviceCubit deviceCubit;
+  late _GatedDeviceCubit deviceCubit;
   late DeviceCapabilitiesStore capabilities;
   late DeviceConnectionCoordinator resolver;
   late _TestConversationRepository conversationRepository;
@@ -106,7 +106,7 @@ void main() {
     socket = FakeSanadSocketService()..setConnected(true);
     agentRepository = FakeDeviceRepository();
     agentClientRegistry = FakeDeviceClientRegistry();
-    deviceCubit = TestDeviceCubit(
+    deviceCubit = _GatedDeviceCubit(
       socketService: socket,
       agentRepository: agentRepository,
       agentClientRegistry: agentClientRegistry,
@@ -187,18 +187,31 @@ void main() {
     history.dispose();
   });
 
-  Future<GoRouter> pumpHome(WidgetTester tester, String initialLocation, {Size size = const Size(1400, 1000)}) async {
+  Future<GoRouter> pumpHome(
+    WidgetTester tester,
+    String initialLocation, {
+    Size size = const Size(1400, 1000),
+    void Function(GoRouter router)? onFirstFrame,
+    GatewayConnectionStatus? gatewayStatus,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
+    final gatewayCubit = _FakeGatewayConnectionCubit(gatewayStatus ?? const GatewayConnectionStatus.initial());
+    addTearDown(gatewayCubit.dispose);
     final setup = AppRouter.createRouter(
       authCubit,
+      gatewayConnectionCubit: gatewayStatus == null ? null : gatewayCubit,
       initialLocation: initialLocation,
       historyController: history,
     );
-    final gatewayCubit = _FakeGatewayConnectionCubit();
-    addTearDown(gatewayCubit.dispose);
+    // Runs at the end of the first frame, before the post-frame callbacks Home
+    // registered while building it, so a test can open another destination in
+    // the same window a real notification tap would.
+    if (onFirstFrame != null) {
+      tester.binding.addPostFrameCallback((_) => onFirstFrame(setup.router));
+    }
     await tester.pumpWidget(
       MultiRepositoryProvider(
         providers: [RepositoryProvider<SanadSocketService>.value(value: socket)],
@@ -734,6 +747,156 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('an opened destination beats the automatic restore (827)', () {
+    late ConversationDestination restored;
+    late ConversationDestination tapped;
+
+    setUp(() {
+      restored = ConversationDestination.session(deviceId: deviceA.id, sessionId: sessionA.id);
+      final tappedSession = sessionA.copyWith(id: 'session-tapped', title: 'Tapped conversation');
+      tapped = ConversationDestination.session(deviceId: deviceA.id, sessionId: tappedSession.id);
+      conversationRepository.seedSessions(deviceA, [sessionA, tappedSession]);
+      cacheStore.applySessionCreated(deviceA.id, tappedSession);
+    });
+
+    testWidgets('a normal start still restores the last conversation without a back entry', (
+      tester,
+    ) async {
+      final router = await pumpHome(
+        tester,
+        AppRoutes.splash,
+        gatewayStatus: const GatewayConnectionStatus(
+          localGateway: LocalGatewayStatus.connected,
+          sanadGateway: SanadGatewayStatus.disconnected,
+          actions: [],
+          recommendedRoute: AppRoutes.home,
+          isDesktop: true,
+        ),
+      );
+
+      expect(currentPath(router), restored.routePath);
+      expect(history.snapshot.current, restored);
+      expect(history.snapshot.backStack, isEmpty);
+    });
+
+    testWidgets('a session opened between the redirect and the restore stays current', (tester) async {
+      // The notification tap arrives in the same window as Home's scheduled
+      // restore: the router already moved, but Home has not rebuilt yet.
+      final router = await pumpHome(
+        tester,
+        AppRoutes.home,
+        onFirstFrame: (router) => router.go(tapped.routePath),
+      );
+
+      expect(currentPath(router), tapped.routePath);
+      expect(history.snapshot.current, tapped);
+      expect(history.snapshot.backStack, isEmpty);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+    });
+
+    testWidgets('an opened session leaves no entry for superseded list alignment', (tester) async {
+      final router = await pumpHome(
+        tester,
+        ConversationDestination.conversationsList(deviceId: deviceA.id).routePath,
+        onFirstFrame: (router) => router.go(tapped.routePath),
+      );
+
+      expect(currentPath(router), tapped.routePath);
+      expect(history.snapshot.current, tapped);
+      expect(history.snapshot.backStack, isEmpty);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+    });
+
+    testWidgets('a late device alignment may not clear the newly opened selection', (tester) async {
+      final gate = Completer<void>();
+      deviceCubit.switchGate = (deviceB.id, gate.future);
+      final router = await pumpHome(tester, AppRoutes.home);
+      router.go(ConversationDestination.conversationsList(deviceId: deviceB.id).routePath);
+      await tester.pumpAndSettle();
+      expect(deviceCubit.heldSwitches, greaterThan(0));
+
+      router.go(tapped.routePath);
+      await tester.pumpAndSettle();
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(currentPath(router), tapped.routePath);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+      expect(history.snapshot.current, tapped);
+    });
+
+    testWidgets('a fresh workspace New route is not promoted by cache hydration', (tester) async {
+      final draft = ConversationDestination.newConversation(deviceId: deviceA.id, workspaceId: workspace.id);
+      final router = await pumpHome(tester, draft.routePath);
+      expect(currentPath(router), draft.routePath);
+      expect(history.snapshot.current, draft);
+      expect(sessionCubitOf(tester).state.selectedSession, isNull);
+    });
+
+    for (final scenario in ['stay', 'open session', 'open other workspace']) {
+      testWidgets('first send persists its own turn when I $scenario', (tester) async {
+        final draft = ConversationDestination.newConversation(deviceId: deviceA.id, workspaceId: workspace.id);
+        final router = await pumpHome(tester, restored.routePath);
+        router.go(draft.routePath);
+        await tester.pumpAndSettle();
+        expect(currentPath(router), draft.routePath);
+        expect(history.snapshot.current, draft);
+        final gate = Completer<void>();
+        conversationRepository.beforeCreateSession = () => gate.future;
+        String? createdId;
+        final send = messagesCubitOf(tester).sendMessage('first turn', onSessionCreated: (id) => createdId = id);
+        final opened = switch (scenario) {
+          'open session' => tapped,
+          'open other workspace' => ConversationDestination.newConversation(deviceId: deviceA.id, workspaceId: 'other'),
+          _ => null,
+        };
+        if (opened != null) {
+          router.go(opened.routePath);
+          await tester.pumpAndSettle();
+          expect(currentPath(router), opened.routePath);
+          expect(messagesCubitOf(tester).state.activeSessionId, opened.sessionId);
+        }
+        gate.complete();
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(await send, isTrue);
+        expect(createdId, isNotNull);
+        expect(conversationRepository.sentMessageRequests.single['session_id'], createdId);
+        expect(conversationRepository.sentMessages.single, 'first turn');
+        final expected = opened ?? ConversationDestination.session(deviceId: deviceA.id, sessionId: createdId!);
+        expect(currentPath(router), expected.routePath);
+        expect(history.snapshot.current, expected);
+        expect(history.snapshot.backStack, opened == null ? [restored] : [restored, draft]);
+        expect(sessionCubitOf(tester).state.selectedSession?.id, expected.sessionId);
+        expect(messagesCubitOf(tester).state.activeSessionId, expected.sessionId);
+      });
+    }
+
+    testWidgets('the restore lands first and a later session open still wins', (tester) async {
+      final router = await pumpHome(tester, AppRoutes.home);
+      expect(currentPath(router), restored.routePath);
+
+      router.go(tapped.routePath);
+      await tester.pumpAndSettle();
+
+      expect(currentPath(router), tapped.routePath);
+      expect(history.snapshot.current, tapped);
+      expect(history.snapshot.backStack, [restored]);
+      expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
+      expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
+      expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+    });
+  });
 }
 
 DeviceConfig _device(String id, String name) => DeviceConfig(id: id, name: name, isOnline: true);
@@ -758,6 +921,23 @@ class _TestConversationRepository extends FakeConversationRepository {
       throw StateError('session_not_found: $sessionId');
     }
     return super.loadSessionHistory(agent, sessionId);
+  }
+}
+
+class _GatedDeviceCubit extends TestDeviceCubit {
+  _GatedDeviceCubit({required super.socketService, required super.agentRepository, required super.agentClientRegistry});
+
+  (String, Future<void>)? switchGate;
+  int heldSwitches = 0;
+
+  @override
+  Future<void> switchAgent(DeviceConfig config) async {
+    await super.switchAgent(config);
+    final gate = switchGate;
+    if (gate != null && gate.$1 == config.id) {
+      heldSwitches++;
+      await gate.$2;
+    }
   }
 }
 
@@ -831,10 +1011,12 @@ class _FakeAuthRepository implements IAuthRepository {
 /// The window status bar reads only gateway state; no probe or action is
 /// exercised by these navigation tests.
 class _FakeGatewayConnectionCubit extends Fake implements GatewayConnectionCubit {
+  _FakeGatewayConnectionCubit(this.state);
+
   final StreamController<GatewayConnectionStatus> _controller = StreamController<GatewayConnectionStatus>.broadcast();
 
   @override
-  GatewayConnectionStatus get state => const GatewayConnectionStatus.initial();
+  final GatewayConnectionStatus state;
 
   @override
   Stream<GatewayConnectionStatus> get stream => _controller.stream;
