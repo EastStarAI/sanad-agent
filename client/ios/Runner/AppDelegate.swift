@@ -478,7 +478,7 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
         sink?(message)
     }
 
-    private static func flatten(_ userInfo: [AnyHashable: Any]) -> [String: String] {
+    static func flatten(_ userInfo: [AnyHashable: Any]) -> [String: String] {
         var flat: [String: String] = [:]
         for (key, value) in userInfo {
             guard let name = key as? String else { continue }
