@@ -18,12 +18,21 @@ class RightPanelResizeHandle extends StatefulWidget {
   final double maxValue;
   final ValueChanged<double> onChanged;
 
+  /// Semantics label and value format; the tree column reuse the same drag,
+  /// keyboard, and semantics behavior with its own wording and key.
+  final String? semanticsLabel;
+  final String Function(BuildContext context, int width)? widthLabel;
+  final Key? semanticsKey;
+
   const RightPanelResizeHandle({
     super.key,
     required this.value,
     required this.minValue,
     required this.maxValue,
     required this.onChanged,
+    this.semanticsLabel,
+    this.widthLabel,
+    this.semanticsKey,
   });
 
   @override
@@ -76,17 +85,18 @@ class _RightPanelResizeHandleState extends State<RightPanelResizeHandle> {
     const step = RightPanelResizeHandle.keyboardStep;
     final increased = (widget.value + step).clamp(widget.minValue, widget.maxValue).round();
     final decreased = (widget.value - step).clamp(widget.minValue, widget.maxValue).round();
+    final widthLabel = widget.widthLabel ?? (context, width) => l10n.rightPanelResizeValue(width);
 
     return Semantics(
-      key: const Key('right_panel_resize_handle'),
+      key: widget.semanticsKey ?? const Key('right_panel_resize_handle'),
       container: true,
-      label: l10n.rightPanelResizeLabel,
+      label: widget.semanticsLabel ?? l10n.rightPanelResizeLabel,
       slider: true,
-      value: l10n.rightPanelResizeValue(widget.value.round()),
-      minValue: l10n.rightPanelResizeValue(widget.minValue.round()),
-      maxValue: l10n.rightPanelResizeValue(widget.maxValue.round()),
-      increasedValue: l10n.rightPanelResizeValue(increased),
-      decreasedValue: l10n.rightPanelResizeValue(decreased),
+      value: widthLabel(context, widget.value.round()),
+      minValue: widthLabel(context, widget.minValue.round()),
+      maxValue: widthLabel(context, widget.maxValue.round()),
+      increasedValue: widthLabel(context, increased),
+      decreasedValue: widthLabel(context, decreased),
       onIncrease: () => _commit(_current + step),
       onDecrease: () => _commit(_current - step),
       child: CallbackShortcuts(

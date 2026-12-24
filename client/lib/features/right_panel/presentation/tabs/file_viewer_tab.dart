@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
-import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/code_highlighting.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -123,9 +123,9 @@ class FileViewerEntry {
 
 /// Owns open file tab contents and scroll offsets for the active conversation.
 class FileViewerStore extends ChangeNotifier {
-  FileViewerStore({required ConversationCacheRepository repository}) : _repository = repository;
+  FileViewerStore({required WorkspaceFileSource source}) : _source = source;
 
-  final ConversationCacheRepository _repository;
+  final WorkspaceFileSource _source;
   final Map<String, FileViewerEntry> _entries = <String, FileViewerEntry>{};
   DeviceConfig? _device;
   String? _sessionId;
@@ -236,7 +236,7 @@ class FileViewerStore extends ChangeNotifier {
     }
     final entryGen = entry.generation;
     try {
-      final result = await _repository.readWorkspaceFile(
+      final result = await _source.readWorkspaceFile(
         device,
         sessionId,
         workspaceId: workspaceId,
@@ -297,6 +297,7 @@ class FileViewerTab extends StatefulWidget {
     required this.workspaceId,
     required this.path,
     required this.onClose,
+    this.leading,
   });
 
   final FileViewerStore store;
@@ -305,6 +306,10 @@ class FileViewerTab extends StatefulWidget {
   final String? workspaceId;
   final String path;
   final VoidCallback onClose;
+
+  /// Optional control before the file icon: the tree toggle or, in a narrow
+  /// panel, the back control to the tree.
+  final Widget? leading;
 
   @override
   State<FileViewerTab> createState() => _FileViewerTabState();
@@ -458,6 +463,7 @@ class _FileViewerTabState extends State<FileViewerTab> {
       ),
       child: Row(
         children: [
+          if (widget.leading != null) widget.leading!,
           FileExtensionIcon(fileName: name, size: 16),
           const SizedBox(width: 8),
           Expanded(

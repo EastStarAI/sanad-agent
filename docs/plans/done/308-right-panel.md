@@ -21,9 +21,9 @@ or background tasks (those stay in Plan 252).
 
 The panel is one surface with one controller:
 
-- Typed tabs with instance ids: kinds `conversationDetails`, `files`, `file`;
-  several of one kind; browser-like open/close/activate; one file tab per
-  workspace-relative path.
+- Typed tabs with instance ids: kinds `conversationDetails` and one unified
+  `files` kind (updated 2026-12-24); several Files tabs are allowed; browser-
+  like open/close/activate; one file tab per workspace-relative path.
 - A builder registry maps a kind to its widget, so later plans add tabs without
   touching the host.
 - One host at a time: docked at the logical end of the workspace Row while the
@@ -33,9 +33,9 @@ The panel is one surface with one controller:
   filesystem for this panel, so a phone Client connected to an Agent on another
   machine shows that Agent's workspace.
 
-Out of scope: editing, an in-panel search field, file watching, image preview,
-cross-restart persistence. The live platform matrix is the release gate of the
-plan, not a task.
+Out of scope: editing, file watching, image preview, cross-restart persistence.
+The tree filter field added by task 808 is not a separate in-panel content
+search. The live platform matrix is the release gate of the plan, not a task.
 
 ## 2. Locked decisions
 
@@ -363,3 +363,4 @@ No task exceeds weight 5. The critical path is 721 -> 722 -> 724 -> 725.
 
 2026-12-22: the owner approved the proposed look (desktop dock, phone sheet, tabs) as shown.
 2026-12-23: after trying the panel on the phone, the owner replaced the sheet sizing and header (task 760): two fixed stops (`2/3` and full height below the status bar) via `DraggableScrollableSheet`, one compact top row (`+` registry menu at start, scrollable tabs, fixed close button at end) with no "Panel" title and no back chevron, shared by the dock (36 px) and the sheet (visual chips 32–36 px, >= 48 px touch targets).
+2026-12-24: task 808 unified the Files tree and file viewer behind one `files` tab kind (cards 480 and 497, owner card 478): the open file sits beside its tree on wide panels (tree at the logical end, search above it, name-only rows with the shared file icon library, resize handle with a 140 minimum, hide/show toggle, per-session width/visibility), a tree tap opens in the same tab, a conversation file open adds/fronts a file tab, and narrow/phone layouts are one column with the tree first and the file opening over it with a back control. Review-804 repair in the same change: the app bar reserves fixed toggle clearance on phones/narrow windows, the hidden dock and the sheet's non-presenting dock build no tab body (superseding the 804 kept-mounted body claim), `RightPanelWidths.dockWidth` is gone, and a widget test guards that an opening animation frame rebuilds neither the conversation nor the tab body.

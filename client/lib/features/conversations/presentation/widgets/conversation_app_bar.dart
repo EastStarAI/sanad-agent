@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/text_util
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_header_actions.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/utils/device_ui_mapper.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_toggle_button.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -146,7 +147,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
 
     // The narrow layout mirrors with the ambient locale direction: header
     // actions (menu) sit on the leading side and titles align to start.
-    Widget content = Row(
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ConversationHeaderActions(
@@ -182,18 +183,6 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
       ],
     );
 
-    // macOS keeps its traffic lights at the physical top-left corner, so a
-    // mirrored layout has to reserve that area on its physical left side.
-    if (AppPlatform.isMacOS && isRtl) {
-      content = Padding(
-        padding: const EdgeInsets.only(
-          left: SidebarBreakpoints.macOSTrafficLightsLeadingInset,
-        ),
-        child: content,
-      );
-    }
-
-    return content;
   }
 
   /// Device and workspace context line under the session title.
@@ -289,20 +278,30 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     required bool isRtl,
     required double topInset,
   }) {
+    // The workspace fixes one panel toggle at the logical end over the app
+    // bar's top row; on phones and narrow windows the bar spans the window,
+    // so its content keeps the toggle's inset, target and gap clear.
+    final toggleReserve = isMobile
+        ? RightPanelToggleButton.edgeInset(isRtl: isRtl, isMacOS: isMacOS) +
+              RightPanelToggleButton.targetSize +
+              RightPanelToggleButton.edgeGap
+        : 0.0;
     if (isMacOS) {
+      final baseLeft = alignsWithMacOSTitleBar
+          ? 0.0
+          : (isRtl ? SidebarBreakpoints.macOSTrafficLightsLeadingInset : 16.0);
+      final baseRight = alignsWithMacOSTitleBar && isRtl ? 4.0 : 16.0;
       return EdgeInsets.only(
         top: alignsWithMacOSTitleBar ? 3 : topInset,
-        left: alignsWithMacOSTitleBar
-            ? 0
-            : (isRtl ? SidebarBreakpoints.macOSTrafficLightsLeadingInset : 16),
-        right: alignsWithMacOSTitleBar && isRtl ? 4 : 16,
+        left: isRtl && toggleReserve > baseLeft ? toggleReserve : baseLeft,
+        right: !isRtl && toggleReserve > baseRight ? toggleReserve : baseRight,
         bottom: 8,
       );
     }
     return EdgeInsetsDirectional.only(
       top: topInset,
       start: isMobile ? 4 : 16,
-      end: 16,
+      end: toggleReserve > 16 ? toggleReserve : 16,
       bottom: 8,
     );
   }

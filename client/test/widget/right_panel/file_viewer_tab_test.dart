@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/stores/conversation_c
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
+import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
@@ -59,7 +60,7 @@ void main() {
   setUp(() {
     transport = _QueuedFileTransport();
     repository = ConversationCacheRepository(cache: ConversationCacheStore(), transport: transport);
-    store = FileViewerStore(repository: repository);
+    store = FileViewerStore(source: RepositoryWorkspaceFileSource(repository));
   });
 
   tearDown(() => store.dispose());
@@ -376,9 +377,9 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
-        builder: (context, tab) => Text('body ${tab.id}'),
-        label: (context, tab) => fileTabLabel(tab.id),
+        RightPanelTabKind.files,
+        builder: (context, tab) => Text('body ${tab.filePath}'),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
     await tester.pumpWidget(
       MaterialApp(
@@ -430,16 +431,16 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
+        RightPanelTabKind.files,
         builder: (context, tab) => FileViewerTab(
           store: store,
           device: device,
           sessionId: 's1',
           workspaceId: 'ws-1',
-          path: tab.id,
+          path: tab.filePath!,
           onClose: () => panel.close(tab),
         ),
-        label: (context, tab) => fileTabLabel(tab.id),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
 
     tester.view.devicePixelRatio = 1.0;
@@ -528,16 +529,16 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
+        RightPanelTabKind.files,
         builder: (context, tab) => FileViewerTab(
           store: store,
           device: device,
           sessionId: 's1',
           workspaceId: 'ws-1',
-          path: tab.id,
+          path: tab.filePath!,
           onClose: () => panel.close(tab),
         ),
-        label: (context, tab) => fileTabLabel(tab.id),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
 
     tester.view.devicePixelRatio = 1.0;
@@ -587,16 +588,16 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
+        RightPanelTabKind.files,
         builder: (context, tab) => FileViewerTab(
           store: store,
           device: device,
           sessionId: 's1',
           workspaceId: 'ws-1',
-          path: tab.id,
+          path: tab.filePath!,
           onClose: () => panel.close(tab),
         ),
-        label: (context, tab) => fileTabLabel(tab.id),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
 
     tester.view.devicePixelRatio = 1.0;
@@ -689,16 +690,16 @@ void main() {
     addTearDown(panel.dispose);
     final registry = RightPanelTabRegistry()
       ..register(
-        RightPanelTabKind.file,
+        RightPanelTabKind.files,
         builder: (context, tab) => FileViewerTab(
           store: store,
           device: device,
           sessionId: 's1',
           workspaceId: 'ws-1',
-          path: tab.id,
+          path: tab.filePath!,
           onClose: () => panel.close(tab),
         ),
-        label: (context, tab) => fileTabLabel(tab.id),
+        label: (context, tab) => fileTabLabel(tab.filePath!),
       );
 
     tester.view.devicePixelRatio = 1.0;

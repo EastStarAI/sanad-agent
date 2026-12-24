@@ -17,12 +17,17 @@ class RightPanelHost extends StatelessWidget {
   /// The leading divider affordance, absent when the dock is not resizable.
   final Widget? resizeHandle;
 
+  /// Whether the active tab body is built. The dock clears this while closed
+  /// or while the sheet owns the presentation, so a hidden tab never loads.
+  final bool showBody;
+
   const RightPanelHost({
     super.key,
     required this.controller,
     required this.registry,
     required this.width,
     this.resizeHandle,
+    this.showBody = true,
   });
 
   static const double headerHeight = 36;
@@ -71,10 +76,10 @@ class RightPanelHost extends StatelessWidget {
                         ),
                       ),
                       Expanded(
-                        child: active == null
+                        child: active == null || !showBody
                             ? const SizedBox.shrink()
                             : KeyedSubtree(
-                                key: ValueKey('right_panel_body_${active.id}'),
+                                key: ValueKey('right_panel_body_${active.kind.name}'),
                                 child: registry.build(context, active),
                               ),
                       ),
