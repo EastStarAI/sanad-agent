@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
@@ -9,6 +8,7 @@ import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/capabilities/runtime/execution_target_resolver.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
@@ -30,11 +30,17 @@ class LocalRuntimeOrchestrator {
     this._runtimeCatalog, {
     RuntimeContextBuilder? runtimeContextBuilder,
   }) : _runtimeContextBuilder =
-           runtimeContextBuilder ?? const RuntimeContextBuilder();
+           runtimeContextBuilder ?? const RuntimeContextBuilder() {
+    _targetResolver = ExecutionTargetResolver(
+      workspaceRuntimeService: _workspaceRuntimeService,
+      pathResolver: _runtimeContextBuilder.pathResolver,
+    );
+  }
 
   final LocalWorkspaceRuntimeService _workspaceRuntimeService;
   final LocalRuntimeCatalog _runtimeCatalog;
   final RuntimeContextBuilder _runtimeContextBuilder;
+  late final ExecutionTargetResolver _targetResolver;
 
   Future<Map<String, dynamic>> buildSessionMetadata(
     AgentTurnRequest request,
@@ -323,37 +329,15 @@ class LocalRuntimeOrchestrator {
     AgentTurnRequest request, {
     ToolsRegistry? registry,
   }) async {
-    final execRoot = request.executionRoot;
-    String? workspacePath;
-    String? workspaceName;
-
-    if (execRoot != null && execRoot.isNotEmpty) {
-      workspacePath = _runtimeContextBuilder.pathResolver
-          .validateAndNormalizeExecutionRoot(execRoot);
-      workspaceName = p.basename(workspacePath!);
-    } else {
-      final workspaceId = request.effectiveWorkspaceId;
-      if (workspaceId == null || workspaceId.isEmpty) {
-        return _runtimeContextBuilder.buildWithoutWorkspace();
-      }
-
-      final workspace = await _workspaceRuntimeService.describeWorkspace(
-        workspaceId,
-      );
-      workspacePath = workspace?['path'] as String?;
-      workspaceName = workspace?['name'] as String?;
-    }
-
-    if (workspacePath == null || workspacePath.isEmpty) {
+    final target = await _targetResolver.resolve(request);
+    if (target == null || target.path.isEmpty) {
       return _runtimeContextBuilder.buildWithoutWorkspace();
     }
-
-    final runtimeContext = await _runtimeContextBuilder.build(
-      workspacePath: workspacePath,
-      workspaceName: workspaceName,
+    return _runtimeContextBuilder.build(
+      workspacePath: target.path,
+      workspaceName: target.name,
       registry: registry,
     );
-    return runtimeContext;
   }
 
   /// The claimed promoted batch continues after a cancelled compaction: only

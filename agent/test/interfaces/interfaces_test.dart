@@ -33,6 +33,7 @@ import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
+import 'package:sanad_agent/capabilities/tools/system/shell_execute_tool.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
@@ -7681,6 +7682,20 @@ Use the review skill.''',
       );
     }
 
+    void stubSessionRoot(String sessionId) {
+      when(mockSessionManager.getSessionMetadata(sessionId)).thenReturn({
+        'execution_root': execRootPath,
+        'workspace_id': 'exec_root:$execRootPath',
+      });
+    }
+
+    String? currentShellRoot() {
+      final shellTools = mockAgentRunner.registry.allTools
+          .whereType<ShellExecuteTool>()
+          .toList();
+      return shellTools.isEmpty ? null : shellTools.first.workspacePath;
+    }
+
     test(
       'a resumed turn keeps its execution root in the system prompt',
       () async {
@@ -7689,6 +7704,7 @@ Use the review skill.''',
         const requestId = 'req-exec-root-restart';
         final now = DateTime.now();
         insertSession(state.stateDb, sessionId);
+        stubSessionRoot(sessionId);
         state.repo.insertWorkItem(
           SessionWorkItem(
             workItemId: 'work-exec-root-restart',
@@ -7722,6 +7738,7 @@ Use the review skill.''',
         );
 
         final prompts = <String?>[];
+        final toolRoots = <String?>[];
         when(
           mockAgentRunner.resumeStream(
             requestId: anyNamed('requestId'),
@@ -7738,6 +7755,7 @@ Use the review skill.''',
           prompts.add(
             invocation.namedArguments[#runtimeSystemPrompt] as String?,
           );
+          toolRoots.add(currentShellRoot());
           return Stream.value('resumed answer');
         });
 
@@ -7746,9 +7764,11 @@ Use the review skill.''',
         await _awaitUntil(() => prompts.isNotEmpty);
 
         expect(prompts, hasLength(1));
-        expect(prompts.single, contains('Working directory: $execRootPath'));
+        expect(toolRoots.single, execRootPath);
+        expect(prompts.single, contains('Working directory: ${toolRoots.single}'));
         expect(prompts.single, contains('Execution root instructions.'));
         expect(prompts.single, isNot(contains('No workspace is attached')));
+        expect(contextBuilder.lastWorkspacePath, toolRoots.single);
         expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
       },
     );
@@ -7762,6 +7782,7 @@ Use the review skill.''',
         const runId = 'run-exec-root-wait';
         final now = DateTime.now();
         insertSession(state.stateDb, sessionId);
+        stubSessionRoot(sessionId);
         state.repo.upsertNotice(
           sessionId: sessionId,
           requestId: requestId,
@@ -7808,6 +7829,7 @@ Use the review skill.''',
         );
 
         final prompts = <String?>[];
+        final toolRoots = <String?>[];
         when(
           mockAgentRunner.resumeStream(
             requestId: anyNamed('requestId'),
@@ -7824,6 +7846,7 @@ Use the review skill.''',
           prompts.add(
             invocation.namedArguments[#runtimeSystemPrompt] as String?,
           );
+          toolRoots.add(currentShellRoot());
           return Stream.value('resumed answer');
         });
 
@@ -7831,7 +7854,9 @@ Use the review skill.''',
         await orchestrator.restorePersistedState();
         await _awaitUntil(() => prompts.isNotEmpty);
 
-        expect(prompts.single, contains('Working directory: $execRootPath'));
+        expect(toolRoots.single, execRootPath);
+        expect(prompts.single, contains('Working directory: ${toolRoots.single}'));
+        expect(contextBuilder.lastWorkspacePath, toolRoots.single);
         expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
       },
     );
@@ -7844,6 +7869,7 @@ Use the review skill.''',
         const requestId = 'req-exec-root-queue';
         final now = DateTime.now();
         insertSession(state.stateDb, sessionId);
+        stubSessionRoot(sessionId);
         state.repo.insertWorkItem(
           SessionWorkItem(
             workItemId: 'work-exec-root-queue',
@@ -7871,6 +7897,7 @@ Use the review skill.''',
         );
 
         final prompts = <String?>[];
+        final toolRoots = <String?>[];
         when(
           mockAgentRunner.streamMessage(
             any,
@@ -7888,6 +7915,7 @@ Use the review skill.''',
           prompts.add(
             invocation.namedArguments[#runtimeSystemPrompt] as String?,
           );
+          toolRoots.add(currentShellRoot());
           return Stream.value('queued answer');
         });
 
@@ -7895,7 +7923,82 @@ Use the review skill.''',
         await orchestrator.restorePersistedState();
         await _awaitUntil(() => prompts.isNotEmpty);
 
-        expect(prompts.single, contains('Working directory: $execRootPath'));
+        expect(toolRoots.single, execRootPath);
+        expect(prompts.single, contains('Working directory: ${toolRoots.single}'));
+        expect(contextBuilder.lastWorkspacePath, toolRoots.single);
+        expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
+      },
+    );
+
+    test(
+      'a Send Now row restored without a nested root uses the session root for prompt and tools',
+      () async {
+        final state = installPersistedState();
+        const sessionId = 'session-send-now-root';
+        const requestId = 'req-send-now-root';
+        final now = DateTime.now();
+        insertSession(state.stateDb, sessionId);
+        stubSessionRoot(sessionId);
+        state.repo.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-send-now-root',
+            sessionId: sessionId,
+            requestId: requestId,
+            sequence: 0,
+            state: SessionWorkState.queued,
+            attempt: 0,
+            payload: {
+              'message': 'run the send now task',
+              'thinkingMode': null,
+              'eventMetadata': {
+                'root_precommitted': true,
+                'command': 'think',
+                'payload': {
+                  'request_id': requestId,
+                  'session_id': sessionId,
+                  'message': 'run the send now task',
+                  'received_at': now.toUtc().toIso8601String(),
+                  'input_kind': 'root_turn',
+                  'message_id': 'message-send-now-root',
+                  'turn_id': 'turn-send-now-root',
+                },
+              },
+            },
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        final prompts = <String?>[];
+        final toolRoots = <String?>[];
+        when(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((invocation) {
+          prompts.add(
+            invocation.namedArguments[#runtimeSystemPrompt] as String?,
+          );
+          toolRoots.add(currentShellRoot());
+          return Stream.value('send now answer');
+        });
+
+        final orchestrator = SessionRunOrchestrator();
+        await orchestrator.restorePersistedState();
+        await _awaitUntil(() => prompts.isNotEmpty);
+
+        expect(toolRoots.single, execRootPath);
+        expect(prompts.single, contains('Working directory: ${toolRoots.single}'));
+        expect(contextBuilder.lastWorkspacePath, toolRoots.single);
         expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
       },
     );
@@ -7958,6 +8061,7 @@ Use the review skill.''',
       );
 
       final prompts = <String?>[];
+      final toolRoots = <String?>[];
       when(
         mockAgentRunner.streamMessage(
           any,
@@ -7973,6 +8077,7 @@ Use the review skill.''',
         ),
       ).thenAnswer((invocation) {
         prompts.add(invocation.namedArguments[#runtimeSystemPrompt] as String?);
+        toolRoots.add(currentShellRoot());
         return Stream.value('workspace answer');
       });
 
@@ -7981,6 +8086,8 @@ Use the review skill.''',
       await _awaitUntil(() => prompts.isNotEmpty);
 
       expect(prompts.single, contains('Working directory: $workspacePath'));
+      expect(toolRoots.single, workspacePath);
+      expect(contextBuilder.lastWorkspacePath, toolRoots.single);
       expect(contextBuilder.buildWithoutWorkspaceCalls, 0);
     });
 
@@ -8014,6 +8121,7 @@ Use the review skill.''',
       );
 
       final prompts = <String?>[];
+      final toolRoots = <String?>[];
       when(
         mockAgentRunner.streamMessage(
           any,
@@ -8029,6 +8137,7 @@ Use the review skill.''',
         ),
       ).thenAnswer((invocation) {
         prompts.add(invocation.namedArguments[#runtimeSystemPrompt] as String?);
+        toolRoots.add(currentShellRoot());
         return Stream.value('no-workspace answer');
       });
 
@@ -8037,6 +8146,7 @@ Use the review skill.''',
       await _awaitUntil(() => prompts.isNotEmpty);
 
       expect(prompts.single, contains('No workspace is attached'));
+      expect(toolRoots.single, isNull);
       expect(contextBuilder.buildWithoutWorkspaceCalls, 1);
     });
   });
@@ -8044,8 +8154,23 @@ Use the review skill.''',
 
 class _SpyRuntimeContextBuilder extends RuntimeContextBuilder {
   int buildWithoutWorkspaceCalls = 0;
+  String? lastWorkspacePath;
 
   _SpyRuntimeContextBuilder();
+
+  @override
+  Future<String?> build({
+    required String workspacePath,
+    String? workspaceName,
+    ToolsRegistry? registry,
+  }) {
+    lastWorkspacePath = workspacePath;
+    return super.build(
+      workspacePath: workspacePath,
+      workspaceName: workspaceName,
+      registry: registry,
+    );
+  }
 
   @override
   String buildWithoutWorkspace() {

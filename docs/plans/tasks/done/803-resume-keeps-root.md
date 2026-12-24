@@ -19,43 +19,50 @@ model never receives the false "No workspace is attached" text.
 
 ## Locked Decisions and Scope
 
-1. **One owner for the lost facts.** `SessionRecoveryRestorer._reconstructTurnRequest`
-   flattens stored `payload.session_metadata` into the turn metadata exactly as
-   live ingress (`CanonicalToAgent._turnMetadata`) does.
-2. **Shared by every storage rebuild.** The restored active/suspended turn, a
-   provider wait woken after restart, and a queued message promoted after
-   restart all use the same reconstructed request; a suspended permission or
-   question answered after restart already builds from persisted session
-   metadata and stays unchanged.
-3. **No per-reader fallbacks.** Runtime context and tool builders keep their
-   single contract; a normal workspace session and a session that truly has no
-   workspace behave as before.
-4. **Out of scope.** No runtime, no test Home, no push, no PR, no tracker.
+1. **One resolution owner.** `ExecutionTargetResolver` resolves a turn's
+   execution target once (`execution_root`, `exec_root:` identity, registered
+   workspace path, then the session's persisted `execution_root` /
+   `workspace_path` fallback). `LocalRuntimeCatalog` tools and
+   `LocalRuntimeOrchestrator.buildRuntimeContext` both call it, so tools and the
+   prompt, project instructions, and root skills always name the same root.
+2. **No metadata spread on reconstruction.** `_reconstructTurnRequest` returns
+   to the stored canonical payload shape; a restored row without a nested root
+   is right through the shared session fallback, and nested platform tools or
+   attachment ids cannot override live precedence.
+3. **Row shapes covered.** Send Now, queue promotion, provider wait, interrupted
+   request, and suspended permission/question answers each assert the prompt
+   names the same root the tools use; a normal workspace session and a session
+   that truly has no workspace stay as they are.
+4. **Out of scope: finding 2 (a deleted root when a suspended answer resumes).**
+   That pre-existing defect lives in `suspended_resume_service.dart`, which the
+   `plan/252-background-tools` branch is rewriting now; it gets its own card
+   and is not touched here.
+5. **Out of scope.** No runtime, no test Home, no push, no PR, no tracker.
 
 ## Gates
 
 ### G0 - Red tests first
-- [x] A restart-recovery test with the real stored work-item shape (`workspace_id` NULL, nested `session_metadata.execution_root`) asserts the resumed system prompt names the root and that the no-workspace text is never built.
-- [x] One test each for a provider wait woken after restart and a queued message promoted after restart; the existing suspended-decision restart test also proves no-workspace text is never built.
+- [x] Restart-recovery rows (interrupted request, provider wait, queued promotion, Send Now, suspended permission and question answers) each assert the resumed system prompt names the same root the tools use and that the no-workspace text is never built for a rooted turn.
 - [x] Normal workspace and truly no-workspace sessions keep their behavior.
 
 ### G1 - Implementation
-- [x] `_reconstructTurnRequest` flattens `payload.session_metadata` before stamping turn metadata, preserving the daemon-owned promoted marker removal.
+- [x] Shared `ExecutionTargetResolver` extracted and called from `LocalRuntimeCatalog` and `LocalRuntimeOrchestrator.buildRuntimeContext`.
+- [x] Metadata spread removed from `SessionRecoveryRestorer._reconstructTurnRequest`.
 
 ### G2 - Documentation
-- [x] Owning contracts updated: `agent/lib/interfaces/runtime/AGENTS.md` and `docs/technical/agent_interface_runtime.md`.
+- [x] Owning contracts updated: `agent/lib/capabilities/runtime/AGENTS.md`, `agent/lib/interfaces/runtime/AGENTS.md`, and `docs/technical/agent_interface_runtime.md`.
 - [x] `docs/llms.txt` updated with the archived task entry.
 
 ### G3 - Verification and delivery
 - [x] Focused tests pass with durations recorded; analyzer and `agent/test/guards` pass; landing checks pass.
-- [x] Task plan moved to `docs/plans/tasks/done/`, local commit only, report written.
+- [x] Task plan archived in `docs/plans/tasks/done/`, local commit only, report written.
 
 ## Acceptance Criteria
 - [x] Given a stored `--execution-root` work item, when the Agent restarts and resumes the turn, then the resumed system prompt contains the root working directory and root instructions and never builds the no-workspace text.
-- [x] Given a provider wait woken after restart, when the turn resumes, then the system prompt names the root.
-- [x] Given a queued message promoted after restart, when the turn starts, then the system prompt names the root.
-- [x] Given a suspended permission or question answered after restart, then the existing restored-session metadata path builds the root context and does not build the no-workspace text.
-- [x] Given a normal workspace or a genuinely workspace-less session, then its resumed prompt is unchanged.
+- [x] Given Send Now, queue promotion, provider wait, or interrupted-request rows, when they run, then the prompt names the same root the registered tools use.
+- [x] Given a suspended permission or question answered after restart, then the prompt names the same root the tools use and the no-workspace text is never built.
+- [x] Given a normal workspace or a genuinely workspace-less session, then its prompt and tools are unchanged.
+- [x] Given a restored row without a nested root, then the prompt and tools resolve the session's persisted root.
 
 ## Definition of Done
 - [x] Tests written first and observed failing before the fix; analyzer and focused tests pass.
