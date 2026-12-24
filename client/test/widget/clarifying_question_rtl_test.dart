@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/clarifying_question_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
@@ -435,6 +436,98 @@ void main() {
 
       expect(find.text('Which mode?'), findsOneWidget);
       expect(find.text('No answer provided.'), findsOneWidget);
+    });
+  });
+
+  group('an answered moved question shows its answer once from the paired result', () {
+    const question = 'Which mode?';
+    final questionInput = jsonEncode({
+      'questions': [
+        {'question': question},
+      ],
+    });
+    const moveNotice =
+        'Still running in the background as task task-1. The result will arrive '
+        'in this conversation by itself.';
+
+    CanonicalEvent moved({String state = 'done', String? output = moveNotice}) => CanonicalEvent(
+      id: 'ask-moved',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      timestamp: DateTime(2026),
+      toolCallId: 'call-1',
+      metadata: {
+        'background': {'state': state, 'task_id': 'task-1'},
+      },
+      tool: {
+        'name': 'system_ask_user',
+        'input': questionInput,
+        'output': output,
+      },
+    );
+
+    CanonicalEvent result(String answer) => CanonicalEvent(
+      id: 'background:task-1',
+      kind: EventKind.informational,
+      status: EventStatus.done,
+      timestamp: DateTime(2026, 1, 1, 0, 1),
+      text: 'Background task task-1 finished.\nTool: system_ask_user\nOutput:\n'
+          '${jsonEncode([{'question': question, 'answer': answer}])}',
+      metadata: const {
+        'origin_kind': 'background_result',
+        'background_task_id': 'task-1',
+        'background_task_status': 'done',
+      },
+    );
+
+    Future<void> pumpTimeline(WidgetTester tester, List<CanonicalEvent> events) async {
+      final items = projectConversationTimeline(events);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          home: Scaffold(
+            body: Column(
+              children: [
+                for (final item in items)
+                  EventTile(
+                    key: ValueKey(item.id),
+                    event: item.event,
+                    backgroundResultOutput: item.backgroundResultOutput,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('live: the second entry answer lands in the question row only once', (tester) async {
+      await pumpTimeline(tester, [moved(), result('Fast')]);
+
+      expect(find.text(question), findsOneWidget);
+      expect(find.text('Fast'), findsOneWidget);
+      expect(find.text('Finished'), findsNothing);
+      expect(find.text('Waiting for your answer'), findsNothing);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+      expect(find.byKey(const Key('background-result-event-task-1')), findsNothing);
+    });
+
+    testWidgets('restored: the reloaded pair shows the answer once', (tester) async {
+      await pumpTimeline(tester, [
+        moved(
+          state: 'delivered',
+          output: jsonEncode([
+            {'question': question, 'answer': 'Safe'},
+          ]),
+        ),
+        result('Safe'),
+      ]);
+
+      expect(find.text(question), findsOneWidget);
+      expect(find.text('Safe'), findsOneWidget);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+      expect(find.byKey(const Key('background-result-event-task-1')), findsNothing);
     });
   });
 }

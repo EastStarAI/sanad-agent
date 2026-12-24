@@ -23,12 +23,17 @@ class PendingInteractiveCards extends StatefulWidget {
   /// Scrolls the highlighted card into the conversation's visible band.
   final ValueChanged<BuildContext>? onRevealCard;
 
+  /// Whether the card shares the composer's translucent fill; false when the
+  /// composer's own blur is off and its surface is solid.
+  final bool translucent;
+
   const PendingInteractiveCards({
     super.key,
     required this.requests,
     this.highlightedRequestId,
     this.revealRevision = 0,
     this.onRevealCard,
+    this.translucent = true,
   });
 
   @override
@@ -93,11 +98,17 @@ class _PendingInteractiveCardsState extends State<PendingInteractiveCards>
                   margin: const EdgeInsets.only(top: 8),
                   child: ComposerSurface(
                     // The card scrolls with the conversation, so it takes the
-                    // composer's own translucent fill and leaves the backdrop
-                    // filter to surfaces that do not repaint while scrolling.
+                    // composer's own fill and leaves the backdrop filter to
+                    // surfaces that do not repaint while scrolling; a composer
+                    // without blur keeps a solid card too.
                     blur: false,
+                    translucent: widget.translucent,
                     color: highlighted
-                        ? ComposerSurface.fill(scheme, highlighted: true)
+                        ? ComposerSurface.fill(
+                            scheme,
+                            highlighted: true,
+                            translucent: widget.translucent,
+                          )
                         : null,
                     borderColor: highlighted ? scheme.primary : null,
                     child: Padding(
