@@ -1785,6 +1785,7 @@
   "backgroundTaskStateInterrupted": "قُوطعت",
   "backgroundTaskStateUnknown": "غير معروفة",
   "backgroundTaskStopTooltip": "إيقاف هذه المهمة",
+  "backgroundTaskStopOfflineTooltip": "الوكيل غير متصل. إيقاف المهام معطّل حتى يعود الاتصال.",
   "backgroundTaskToolLabel": "الأداة",
   "backgroundTaskMovedLabel": "نُقلت إلى الخلفية",
   "backgroundTaskDeadlineLabel": "الموعد النهائي",

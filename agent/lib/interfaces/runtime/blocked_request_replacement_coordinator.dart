@@ -190,7 +190,9 @@ class BlockedRequestReplacementCoordinator {
           ownerRow.workItemId,
         ], transaction: tx);
         store.deleteNotice(sessionId);
-        store.deleteSuspendedCheckpointsForSession(sessionId);
+        final keptRequestIds = store.deleteSuspendedCheckpointsForSession(
+          sessionId,
+        );
         final queued = _queueCoordinator.enqueue(
           sessionId,
           event,
@@ -206,6 +208,7 @@ class BlockedRequestReplacementCoordinator {
           queued: queued!,
           committedToolCallIds:
               terminal?.committedToolCallIds ?? const <String>[],
+          keptRequestIds: keptRequestIds,
           executionChange: store.executionState.recomputeCommittedInTransaction(
             sessionId,
             tx,
@@ -245,7 +248,10 @@ class BlockedRequestReplacementCoordinator {
         record: record,
       );
     }
-    _outcomePublisher.stopped(sessionId: sessionId);
+    _outcomePublisher.stopped(
+      sessionId: sessionId,
+      keptRequestIds: commit.keptRequestIds,
+    );
     store.executionState.publishCommittedChange(commit.executionChange);
     _queueCoordinator.rememberQueuedRun(
       sessionId,
@@ -263,5 +269,6 @@ class BlockedRequestReplacementCoordinator {
 typedef _SettlementCommit = ({
   SessionWorkItem queued,
   List<String> committedToolCallIds,
+  Set<String> keptRequestIds,
   SessionExecutionSnapshotChange executionChange,
 });
