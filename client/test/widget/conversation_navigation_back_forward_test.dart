@@ -834,6 +834,54 @@ void main() {
       expect(history.snapshot.current, tapped);
     });
 
+    testWidgets('a fresh workspace New route is not promoted by cache hydration', (tester) async {
+      final draft = ConversationDestination.newConversation(deviceId: deviceA.id, workspaceId: workspace.id);
+      final router = await pumpHome(tester, draft.routePath);
+      expect(currentPath(router), draft.routePath);
+      expect(history.snapshot.current, draft);
+      expect(sessionCubitOf(tester).state.selectedSession, isNull);
+    });
+
+    for (final scenario in ['stay', 'open session', 'open other workspace']) {
+      testWidgets('first send persists its own turn when I $scenario', (tester) async {
+        final draft = ConversationDestination.newConversation(deviceId: deviceA.id, workspaceId: workspace.id);
+        final router = await pumpHome(tester, restored.routePath);
+        router.go(draft.routePath);
+        await tester.pumpAndSettle();
+        expect(currentPath(router), draft.routePath);
+        expect(history.snapshot.current, draft);
+        final gate = Completer<void>();
+        conversationRepository.beforeCreateSession = () => gate.future;
+        String? createdId;
+        final send = messagesCubitOf(tester).sendMessage('first turn', onSessionCreated: (id) => createdId = id);
+        final opened = switch (scenario) {
+          'open session' => tapped,
+          'open other workspace' => ConversationDestination.newConversation(deviceId: deviceA.id, workspaceId: 'other'),
+          _ => null,
+        };
+        if (opened != null) {
+          router.go(opened.routePath);
+          await tester.pumpAndSettle();
+          expect(currentPath(router), opened.routePath);
+          expect(messagesCubitOf(tester).state.activeSessionId, opened.sessionId);
+        }
+        gate.complete();
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(await send, isTrue);
+        expect(createdId, isNotNull);
+        expect(conversationRepository.sentMessageRequests.single['session_id'], createdId);
+        expect(conversationRepository.sentMessages.single, 'first turn');
+        final expected = opened ?? ConversationDestination.session(deviceId: deviceA.id, sessionId: createdId!);
+        expect(currentPath(router), expected.routePath);
+        expect(history.snapshot.current, expected);
+        expect(history.snapshot.backStack, opened == null ? [restored] : [restored, draft]);
+        expect(sessionCubitOf(tester).state.selectedSession?.id, expected.sessionId);
+        expect(messagesCubitOf(tester).state.activeSessionId, expected.sessionId);
+      });
+    }
+
     testWidgets('the restore lands first and a later session open still wins', (tester) async {
       final router = await pumpHome(tester, AppRoutes.home);
       expect(currentPath(router), restored.routePath);

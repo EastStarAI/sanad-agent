@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import 'app_routes.dart';
 import 'conversation_destination.dart';
+import 'navigation_history_controller.dart';
 
 /// Reports whether the route an automatic decision was made for is still the
 /// current one.
@@ -34,4 +35,13 @@ class ConversationRouteOwnership {
         ) ==
         expected;
   }
+
+  /// Whether the typed navigation history still presents [expected].
+  ///
+  /// The submission path owns no [BuildContext]; its history is the typed
+  /// record of the destination the router was moved to.
+  static bool ownsHistory(
+    ConversationHistoryController history,
+    ConversationDestination? expected,
+  ) => history.snapshot.current == expected;
 }

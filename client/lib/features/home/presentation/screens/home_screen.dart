@@ -678,27 +678,25 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
           final session = state.selectedSession;
           final deviceId = session?.deviceId;
           if (session == null || deviceId == null || session.id.isEmpty) return;
+          // Only the first send that still owns its route may move it: the
+          // typed draft it started from is carried by the submission, never
+          // read back from the current history. Every other selection change
+          // belongs to an explicit navigation (sidebar tap, Back/Forward, deep
+          // link) that already owns the route, so it must never be overridden.
+          final draft = context
+              .read<SessionMessagesCubit>()
+              .takeFirstTurnDraft(session.id);
+          if (draft == null) return;
           final historyCtrl = getIt<ConversationHistoryController>();
-          final current = historyCtrl.snapshot.current;
-          // Only the transition that genuinely creates a conversation may move
-          // the route: the New Conversation surface that the first send
-          // consumed no longer exists, so its history entry is replaced by the
-          // session it produced. Every other selection change belongs to an
-          // explicit navigation (sidebar tap, Back/Forward, deep link) that
-          // already owns the route, so it must never be overridden here.
-          if (current == null || !current.isNewConversation || current.deviceId != deviceId) {
-            return;
-          }
           final destination = ConversationDestination.session(
             deviceId: deviceId,
             sessionId: session.id,
           );
-          if (destination == current) return;
           navTrace(
             'home.selectionListener',
-            'promote ${destTrace(current)} -> ${destTrace(destination)}',
+            'promote ${destTrace(draft)} -> ${destTrace(destination)}',
           );
-          if (_goAutomatically(destination, from: current)) {
+          if (_goAutomatically(destination, from: draft)) {
             historyCtrl.replaceCurrent(destination);
           }
         });

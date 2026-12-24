@@ -27,9 +27,12 @@ plain start still restores the last conversation with no phantom back entry.
   current typed destination with the typed destination a decision was made for
   (null means the destination-less Home route). It is consulted before
   `startNewChat`, before the history is reconciled, before an automatic route is
-  written, and again after a device switch inside `startNewChat`. No flag, no
-  delay, no second path in the notification code. A decision that no longer owns
-  the route writes nothing: no route, no selected session, no history entry.
+  written, and again after a device switch inside `startNewChat`.
+  `ConversationRouteOwnership.ownsHistory` makes the same typed comparison
+  against the navigation history for the submission path, which owns no
+  `BuildContext`. No flag, no delay, no second path in the notification code. A
+  decision that no longer owns the route writes nothing: no route, no selected
+  session, no history entry.
 - **History follows the route.** The startup restore and the first-send promotion
   reconcile the history only when the check admits them, so a conversation that
   was never shown never enters the back stack.
@@ -66,6 +69,19 @@ plain start still restores the last conversation with no phantom back entry.
 - [x] Typed destinations are compared, and the first-send promotion replaces its
   history entry only when the check admits it.
 
+### G4 - Review repair (round 3)
+
+- [x] The three round-2 review probes are in the suite as red tests first: a
+  fresh workspace New route is not promoted by cache hydration, and the first
+  send persists its own turn when I stay, open a session, or open another
+  workspace.
+- [x] The first-send promotion is driven by the typed draft destination the send
+  started from, carried by the submission, never re-read from the current
+  history; without a send there is no promotion.
+- [x] Session creation and dispatch stay unconditional, while selecting and
+  showing the created session happen only while that carried draft is still
+  current.
+
 ### G2 - Verify and deliver
 
 - [x] Reverse order covered: the restore lands first and a later session open
@@ -90,6 +106,10 @@ plain start still restores the last conversation with no phantom back entry.
   resumes, then no New Conversation or last-session entry is in the back stack.
 - [x] Given a held device switch, when another session is opened and the switch
   completes, then the URL, selection, messages and history stay on that session.
+- [x] Given a first send from a New Conversation draft, when another destination
+  is opened while the session is created, then the URL, selection, and history
+  stay on the opened destination while the message is still dispatched to its
+  own session.
 
 ## Definition of Done
 
