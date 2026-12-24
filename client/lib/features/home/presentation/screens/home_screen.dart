@@ -409,7 +409,13 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       if (!mounted) return;
       // A hosted device surface owns the content slot and the URL; conversation
       // routing must not redirect away from it.
-      if (widget.deviceContent != null) return;
+      if (widget.deviceContent != null) {
+        // Opening one is a manual route, so a notification request that no
+        // route presented yet is no longer the user's intent. The startup
+        // redirect never presents a hosted surface, so it stays protected.
+        getIt<ConversationHistoryController>().dropRequestedDestination();
+        return;
+      }
       // A destination opened meanwhile owns the surface; write nothing.
       if (!ConversationRouteOwnership.owns(context, dest)) {
         navTrace('home.applySession', 'route=${destTrace(dest)} branch=superseded');

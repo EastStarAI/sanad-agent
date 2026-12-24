@@ -363,9 +363,9 @@ location already moved, and the Home restore branch re-asserts a pending request
 instead of restoring the last conversation. The request never outlives its
 reason: requesting the destination already presented settles it at once (no
 route will move, so no presentation would settle it later), a newer
-`navigateTo` supersedes it, and `clear()` drops it with the rest of the history,
-so both sign-out and a direct account switch clear it through the existing
-auth-boundary listener.
+`navigateTo` or a manual product route (Schedules, Capabilities) supersedes it,
+and `clear()` drops it with the rest of the history, so both sign-out and a
+direct account switch clear it through the existing auth-boundary listener.
 
 Reconciling an externally applied route is implemented once, on
 `ConversationHistoryController.reconcile()`, which compares the parsed

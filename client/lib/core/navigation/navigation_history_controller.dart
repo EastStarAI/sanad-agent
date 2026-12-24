@@ -280,6 +280,13 @@ class ConversationHistoryController extends ChangeNotifier {
     _requestedDestination = null;
   }
 
+  /// Forgets the request: the router presented a route the user chose instead.
+  void dropRequestedDestination() {
+    if (_requestedDestination == null) return;
+    navTrace('nav.dropRequested', destTrace(_requestedDestination));
+    _requestedDestination = null;
+  }
+
   /// Reconcile the controller with a [destination] that GoRouter has already
   /// made current (browser pop/forward, deep link, or the first route of a
   /// session).

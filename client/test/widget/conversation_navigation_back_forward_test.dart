@@ -35,6 +35,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_capabilit
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
+import 'package:sanad_client/features/home/presentation/screens/home_screen.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
@@ -195,6 +196,7 @@ void main() {
     GatewayConnectionStatus? gatewayStatus,
     Future<String>? splashBootstrap,
     bool settle = true,
+    AppRouterBuilders builders = const AppRouterBuilders(),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -215,6 +217,7 @@ void main() {
     addTearDown(gatewayCubit.dispose);
     final setup = AppRouter.createRouter(
       authCubit,
+      builders: builders,
       gatewayConnectionCubit: gatewayStatus == null && splashBootstrap == null ? null : gatewayCubit,
       initialLocation: initialLocation,
       historyController: history,
@@ -871,6 +874,32 @@ void main() {
       expect(sessionCubitOf(tester).state.selectedSession?.id, tapped.sessionId);
       expect(messagesCubitOf(tester).state.activeSessionId, tapped.sessionId);
       expect(find.byKey(ValueKey('app_bar_${tapped.sessionId}')), findsOneWidget);
+    });
+
+    testWidgets('a manual product route after the tap drops the request (841)', (tester) async {
+      // The tap records B, then the user opens Schedules from the sidebar before
+      // Home's frame for B: a manual route means the request is no longer the
+      // user's intent, so the next Home restore must not replay it.
+      final router = await pumpHome(
+        tester,
+        restored.routePath,
+        builders: AppRouterBuilders(
+          schedulesBuilder: (context, state) => const HomeScreen(deviceContent: SizedBox.shrink()),
+        ),
+      );
+      expect(history.snapshot.current, restored);
+
+      history.requestDestination(tapped);
+      router.go(tapped.routePath);
+      router.go(AppRoutes.schedulesLocation(deviceA.id));
+      await tester.pumpAndSettle();
+      expect(history.requestedDestination, isNull);
+
+      cacheStore.recordLastDestination(restored);
+      router.go(AppRoutes.home);
+      await tester.pumpAndSettle();
+
+      expect(currentPath(router), restored.routePath);
     });
 
     testWidgets('a tap on the already-current conversation is not replayed later (841)', (tester) async {
