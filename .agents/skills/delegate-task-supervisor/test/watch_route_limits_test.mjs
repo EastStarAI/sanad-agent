@@ -225,6 +225,33 @@ test('a notice line before the JSON is ignored and a window at 80% or more names
   }
 });
 
+test('a continued task with no route flags uses the event result-file for its route and usage', () => {
+  const fx = createFixture('delegate-watch-route-continued-');
+  try {
+    fx.setUsageMode('normal');
+    fx.setProviders({ providers: [{ id: PROVIDER_ID, display_name: 'OpenCodeGo' }] });
+    fx.setUsage({ status: 'available', windows: [{ type: 'weekly', used_percent: 41 }] });
+    const resultPath = join(fx.root, 'run', 'task-a.result.json');
+    const spec = specTask(fx, join(fx.root, 'run'), 'task-a');
+    spec.args = ['continue', 'ses-1'];
+    const runDir = writeRun(fx.root, {
+      tasks: { 'task-a': { status: 'completed', result: { status: 'completed', path: resultPath } } },
+      events: [transition(fx.root, 1, 'task-a', 'running', 'completed')],
+      specTasks: [spec],
+    });
+    writeFileSync(resultPath, JSON.stringify({
+      status: 'completed', provider_instance_id: PROVIDER_ID, provider: 'opencode-go', model: 'continued-model',
+    }));
+    const result = watchOnce(fx, runDir);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(`result-file ${resultPath}`), result.stdout);
+    assert.match(result.stdout, /  ROUTE  continued-model on OpenCodeGo  limits weekly 41%/, result.stdout);
+    assert.deepEqual(fx.calls().filter((args) => args[1] === 'usage'), [['providers', 'usage', PROVIDER_ID, '--json']]);
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test('an unsupported usage response prints limits unknown and keeps the event exit code', () => {
   const fx = createFixture('delegate-watch-route-unsupported-');
   try {
