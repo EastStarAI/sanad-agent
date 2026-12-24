@@ -267,3 +267,48 @@ empty, so an ordinary stop is unchanged). The Client clears every pending card
 of the session except the named ones; without the field it clears all, as
 before. A restart after such a Stop finds the record still `awaiting_user`
 with its checkpoint, so the card remains answerable.
+
+## Delegated runs
+
+A turn started by `sanad run` completes on its first `turn_completed`, and a
+`delegate_task` sub-runner returns on its first final message, so neither can
+receive a later background result.
+
+- `sanad run` reuses its existing per-turn `run_command` metadata marker
+  (`runCommandTurnMetadataKey`). `LocalRuntimeOrchestrator.buildSessionMetadata`
+  strips it so it never persists as session metadata; a later owner turn in the
+  same conversation keeps the full feature.
+- `LocalRuntimeCatalog.buildTools` applies `turnAllowsBackgroundTools(request.metadata)`
+  to `ToolsRegistry.applyBackgroundToolsAllowed`; `DelegateTaskTool` sets it to
+  `false` on its sub-runner's registry and attaches a `RunCancellationScope`
+  around `subAgent.sendMessage`, so the production sub-turn arms `timeout_ms`
+  deadlines and prepends ignored-argument notes.
+- `ToolsRegistry.backgroundToolsAllowed` is the single decision shared by tool
+  projection (`payloadSpecs`, `payloadSchemas`, `getSpec`, `background_task`
+  visibility) and execution (`ToolExecutionCoordinator` passes it to
+  `BackgroundCallArguments.split` and `runOrMoveWhenPossible`).
+- Every provider request and compaction measurement transmits
+  `ToolsRegistry.payloadSchemas`, the resolved spec projection: an ordinary
+  turn sends every non-background-capable tool byte-identical to its raw
+  `ToolSchema` in `payloadTools` order, and carries the shared wrapper's
+  `background`, `background_after_ms`, and `timeout_ms` on every
+  background-capable tool.
+- In a delegated turn, schemas omit `background`, `background_after_ms`, the
+  background description sentence, and `background_task`, while keeping
+  `timeout_ms`. Calls never move by argument, timer, or move request; if the
+  model sends `background` or `background_after_ms`, they are stripped and
+  ignored with a note while `timeout_ms` keeps enforcing its deadline.
+- `SessionQueueCoordinator` preserves the marker on in-memory queued turns,
+  `SessionRecoveryRestorer._reconstructTurnRequest` restores it from durable
+  `payload.session_metadata` for queued and suspended turns across a restart,
+  and `SuspendedResumeService` reads the same durable event metadata
+  (`runCommandMarkerInEventMetadata`) when an answered card rebuilds its
+  resumed turn request.
+- A pending steer stores its own request's marker in
+  `session_pending_steers.run_command` (including queue-to-steer promotion),
+  and a Send now promotion rebuilds durable event metadata and the fresh turn's
+  request metadata from the promoted rows' own stored markers (a batch is
+  foreground when any row is marked); an unmarked request never inherits the
+  previous or active turn's marker.
+- An older CLI that does not send `run_command` is treated as an ordinary turn
+  and keeps background moves enabled until updated.

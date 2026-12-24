@@ -189,7 +189,7 @@ class RunnerCompactionOrchestrator {
     final wireMeasurement = measurementAdapter is WireInputUsageMeasurer
         ? await (measurementAdapter as WireInputUsageMeasurer).measureInput(
             requestMessages,
-            tools: host.registry.payloadTools.map((tool) => tool.schema).toList(),
+            tools: host.registry.payloadSchemas,
             modelOverride: modelId,
             options: host.requestOptionsForTurn(providerId),
           )
@@ -398,9 +398,7 @@ class RunnerCompactionOrchestrator {
       if (receipt == null) continue;
 
       final measuredMessages = prospectiveHistory.sublist(0, index);
-      final toolSchemas = host.registry.payloadTools
-          .map((tool) => tool.schema)
-          .toList();
+      final toolSchemas = host.registry.payloadSchemas;
 
       final measurement = await measurer.measureInput(
         measuredMessages,
@@ -487,7 +485,7 @@ class RunnerCompactionOrchestrator {
     final wireMeasurement = measurementAdapter != null
         ? await measurementAdapter.measureInput(
             prospectiveHistory,
-            tools: host.registry.payloadTools.map((tool) => tool.schema).toList(),
+            tools: host.registry.payloadSchemas,
             modelOverride: routing.model,
             options: host.requestOptionsForTurn(routing.providerId),
           )
@@ -498,9 +496,7 @@ class RunnerCompactionOrchestrator {
             ? await (turnAdapter as WireInputTokenEstimator)
                   .estimateInputTokens(
                     prospectiveHistory,
-                    tools: host.registry.payloadTools
-                        .map((tool) => tool.schema)
-                        .toList(),
+                    tools: host.registry.payloadSchemas,
                     modelOverride: routing.model,
                     options: host.requestOptionsForTurn(routing.providerId),
                   )
@@ -531,8 +527,8 @@ class RunnerCompactionOrchestrator {
         currentMeasurement: null,
       );
     }
-    final toolSchemas = host.registry.payloadTools
-        .map((tool) => tool.schema.toJson())
+    final toolSchemas = host.registry.payloadSchemas
+        .map((schema) => schema.toJson())
         .toList();
     RequestPressureSnapshot? preflightPressure;
     if (getIt.isRegistered<ContextCompactionEngine>()) {
@@ -579,9 +575,7 @@ class RunnerCompactionOrchestrator {
         runtimeContext: runtimeSystemPrompt ?? '',
         toolSchemas: toolSchemas,
         providerProjection: prospectiveHistory,
-        providerTools: host.registry.payloadTools
-            .map((tool) => tool.schema)
-            .toList(),
+        providerTools: host.registry.payloadSchemas,
         providerRequestOptions: host.compactionRequestOptions(
           routing.providerId,
           compactionId: 'auto',
@@ -702,7 +696,7 @@ class RunnerCompactionOrchestrator {
     final routing = host.turnRoute.resolveTurnRouting();
     return CompactionProviderSeed(
       projection: projection,
-      tools: host.registry.payloadTools.map((tool) => tool.schema).toList(),
+      tools: host.registry.payloadSchemas,
       options: host.requestOptionsForTurn(routing.providerId),
     );
   }

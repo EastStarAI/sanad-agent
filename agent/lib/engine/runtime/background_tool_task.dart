@@ -72,6 +72,9 @@ class BackgroundToolTask {
   /// Whether the model started this call directly in the background.
   final bool startedInBackground;
 
+  /// Whether this call may move to the background (false in delegated turns).
+  final bool allowMove;
+
   /// What the model must be told about clamped reserved arguments.
   final List<String> notes;
 
@@ -86,6 +89,7 @@ class BackgroundToolTask {
     required this.startedAt,
     this.arguments = const {},
     this.startedInBackground = false,
+    this.allowMove = true,
     this.notes = const [],
   }) : holdsQueue = !startedInBackground;
 

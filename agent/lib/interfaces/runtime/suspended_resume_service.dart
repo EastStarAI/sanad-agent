@@ -17,6 +17,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'local_workspace_runtime_service.dart';
@@ -231,9 +232,19 @@ class SuspendedResumeService {
 
     final sessionMetadata =
         _sessionManager.getSessionMetadata(checkpoint.sessionId) ?? const {};
+    // The marker belongs to the turn, not the conversation, so an answered
+    // card of a delegated turn reads it from the turn's durable work item.
+    final durableWorkItem = resumeOwner?.workItemId == null
+        ? null
+        : _persistedState?.findWorkItem(resumeOwner!.workItemId!);
     final runtimeRequest = LocalRuntimeOrchestrator.idleRequestFor(
       checkpoint.sessionId,
       sessionMetadata,
+      runCommandTurn: runCommandMarkerInEventMetadata(
+        durableWorkItem?.payload['eventMetadata'] is Map
+            ? durableWorkItem!.payload['eventMetadata'] as Map
+            : null,
+      ),
     );
     final agentRunner = getIt<AgentRunner>(param1: checkpoint.sessionId);
     SessionRunOrchestrator? orchestrator;

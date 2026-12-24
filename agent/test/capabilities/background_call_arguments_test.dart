@@ -231,5 +231,56 @@ void main() {
       expect(spec.description, original.description);
       expect(spec.execution, original.execution);
     });
+
+    test('delegated turns hide background args and companion tool in schemas',
+        () {
+      final base = _spec(
+        execution: const {
+          'target': 'local_runtime',
+          'background': true,
+          'background_after_ms': 5000,
+        },
+      );
+      final companion = _spec(name: BackgroundCallArguments.companionToolName);
+      final registry = ToolsRegistry()
+        ..registerTool(_SpecTool(base, backgroundCapable: true))
+        ..registerTool(_SpecTool(companion))
+        ..applyBackgroundToolsAllowed(false);
+
+      expect(registry.getSpec(BackgroundCallArguments.companionToolName), isNull);
+      expect(registry.getTool(BackgroundCallArguments.companionToolName), isNull);
+      expect(
+        registry.payloadSchemas.map((schema) => schema.name),
+        ['long_tool'],
+      );
+      final schema = registry.payloadSchemas.single;
+      final properties =
+          schema.parameters['properties'] as Map<String, dynamic>;
+      expect(properties.keys, isNot(contains('background')));
+      expect(properties.keys, isNot(contains('background_after_ms')));
+      expect(properties.keys, contains('timeout_ms'));
+      expect(schema.description, base.description);
+
+      final copied = registry.copy();
+      expect(copied.backgroundToolsAllowed, isFalse);
+      expect(copied.getSpec(BackgroundCallArguments.companionToolName), isNull);
+
+      final options = BackgroundCallArguments.read(
+        const {
+          'background': true,
+          'background_after_ms': 5000,
+          'timeout_ms': 2000,
+        },
+        execution: base.execution,
+        backgroundAllowed: false,
+      );
+      expect(options.startsInBackground, isFalse);
+      expect(options.hasExplicitMoveAfter, isFalse);
+      expect(options.timeout, const Duration(milliseconds: 2000));
+      expect(options.notes, [
+        'background is not available in this turn; ignored.',
+        'background_after_ms is not available in this turn; ignored.',
+      ]);
+    });
   });
 }
