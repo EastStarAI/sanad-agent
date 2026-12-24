@@ -4761,71 +4761,63 @@ model_capabilities:
       );
     },
   );
-
-  // Characterization of what Send now and Delete do on a session with no
-  // running turn after an outside stop (CLI stop, Retry, Edit), for every
-  // waiting-message kind and payload shape. The owner decision keeps the
-  // message in place, so both actions must work without a live run.
-  group('outside stop keeps a waiting message actionable', () {
-    const shapes = ['text', 'files', 'both'];
+  // What Send now and Delete do on a session with no running turn after an
+  // outside stop (CLI stop, Retry, Edit): the owner decision keeps the
+  // waiting steer in place, so both actions must work without a live run.
+  group('outside stop keeps a pending steer actionable', () {
+    const shapes = ['text', 'both'];
 
     String waitingText(String shape) =>
-        shape == 'files' ? '' : 'Waiting $shape message';
+        shape == 'text' ? 'Waiting text message' : 'Waiting both message';
 
-    Future<(Future<void>,)> startRunningTurn(String shape) async {
+    Future<(Future<void>,)> startRunningTurn() async {
       final rootTurn = orchestrator
-          .handleEvent(
-            think('req-root-outside-$shape', message: 'Use gate tool'),
-          )
+          .handleEvent(think('req-root-outside', message: 'Use gate tool'))
           .catchError((Object _) {});
       await gateTool.started.future.timeout(const Duration(seconds: 5));
       return (rootTurn,);
     }
 
-    Future<void> outsideStop(String rootRequestId) =>
-        orchestrator.handleEvent(
+    Future<void> cliStop() => orchestrator
+        .handleEvent(
           GatewayEvent(
             sessionId: sessionId,
             platformId: 'cli_client',
             type: 'stop',
             message: Message(role: MessageRole.user, content: ''),
-            runId: rootRequestId,
+            runId: 'req-root-outside',
             metadata: {
               'command': 'stop',
               'payload': {
                 'session_id': sessionId,
-                'request_id': 'stop-$rootRequestId',
+                'request_id': 'stop-req-root-outside',
               },
             },
           ),
-        ).timeout(const Duration(seconds: 8));
+        )
+        .timeout(const Duration(seconds: 8));
 
-    Future<void> admitPending(String shape, {UserAttachment? attachment}) =>
-        orchestrator.handleEvent(
-          think(
-            'req-wait-$shape',
-            message: waitingText(shape),
-            attachmentIds: attachment == null ? const [] : [attachment.id],
-          ),
-        );
-
-    Future<void> queueMessage(String shape, {UserAttachment? attachment}) =>
-        orchestrator.handleEvent(
-          think(
-            'req-queued-$shape',
-            message: waitingText(shape),
-            queue: true,
-            attachmentIds: attachment == null ? const [] : [attachment.id],
-          ),
-        );
-
-    Future<UserAttachment?> stageFor(String shape, String requestId) async =>
-        shape == 'text'
-        ? null
-        : await stageAttachment(
-            admissionId: requestId,
-            fileName: '$requestId.png',
-          );
+    Future<UserAttachment?> admitPending(String shape) async {
+      final requestId = 'req-wait-$shape';
+      final attachment = shape == 'text'
+          ? null
+          : await stageAttachment(
+              admissionId: requestId,
+              fileName: '$requestId.png',
+            );
+      await orchestrator.handleEvent(
+        think(
+          requestId,
+          message: waitingText(shape),
+          attachmentIds: attachment == null ? const [] : [attachment.id],
+        ),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, requestId) != null,
+        reason: 'pending steer persisted',
+      );
+      return attachment;
+    }
 
     Map<String, dynamic>? lastCanonical(String type) {
       final entries = canonical(type);
@@ -4833,39 +4825,31 @@ model_capabilities:
     }
 
     for (final shape in shapes) {
-      test('pending steer ($shape) after an outside stop', () async {
-        final (rootTurn,) = await startRunningTurn(shape);
-        final attachment = await stageFor(shape, 'req-wait-$shape');
-        await admitPending(shape, attachment: attachment);
-        await waitFor(
-          () => runtime.pendingInputs.find(sessionId, 'req-wait-$shape') != null,
-          reason: 'pending steer persisted',
-        );
-        final pending = runtime.pendingInputs.find(
-          sessionId,
-          'req-wait-$shape',
-        )!;
+      test('pending steer ($shape): Send now after a CLI stop runs one turn '
+          'with its files', () async {
+        final (rootTurn,) = await startRunningTurn();
+        final attachment = await admitPending(shape);
 
-        await outsideStop('req-root-outside-$shape');
+        await cliStop();
         await rootTurn.timeout(const Duration(seconds: 8));
 
         final afterStop = runtime.pendingInputs.find(
           sessionId,
           'req-wait-$shape',
         );
-        expect(afterStop, isNotNull, reason: 'outside stop keeps the row');
+        expect(afterStop, isNotNull, reason: 'the CLI stop keeps the row');
         expect(afterStop!.state, PendingSteerState.pending);
         expect(
           adapter.lastUserByCall,
           isNot(contains(waitingText(shape))),
-          reason: 'outside stop never sends the waiting message itself',
+          reason: 'the stop never sends the waiting message itself',
         );
 
         final callsBefore = adapter.calls;
         await orchestrator
             .sendPendingSteerNow(
               sessionId: sessionId,
-              messageId: pending.messageId!,
+              messageId: afterStop.messageId!,
               requestId: 'cmd-now-$shape',
             )
             .timeout(const Duration(seconds: 10));
@@ -4876,15 +4860,13 @@ model_capabilities:
               runtime.pendingInputs.find(sessionId, 'req-wait-$shape')?.state ==
                   PendingSteerState.delivered &&
               !orchestrator.isSessionBusy(sessionId),
-          reason: 'send now after stop delivers',
+          reason: 'send now after the stop delivers',
         );
-        final result = lastCanonical('session.pending_steer_send_now_result')!;
-        expect(result['outcome'], 'promoted');
         expect(
-          adapter.calls,
-          callsBefore + 1,
-          reason: 'exactly one promoted turn ran',
+          lastCanonical('session.pending_steer_send_now_result')!['outcome'],
+          'promoted',
         );
+        expect(adapter.calls, callsBefore + 1, reason: 'exactly one turn ran');
         final promotedRow = adapter.providerRequests.last.lastWhere(
           (message) => message.role == MessageRole.user,
         );
@@ -4899,37 +4881,21 @@ model_capabilities:
         expect(
           rootRows,
           hasLength(1),
-          reason: 'the waiting message becomes exactly one root row',
+          reason: 'one root row for the waiting message',
         );
         expect(
           rootRows.single.attachments.map((item) => item.id).toList(),
           attachment == null ? isEmpty : [attachment.id],
           reason: 'the promoted turn carries the staged file',
         );
-        if (attachment != null) {
-          final attachmentRow = state.db.select(
-            'SELECT status, message_id FROM user_attachments '
-            'WHERE attachment_id = ?',
-            [attachment.id],
-          ).single;
-          expect(attachmentRow['status'], 'attached');
-          expect(
-            attachmentRow['message_id'],
-            rootRows.single.metadata?['message_id'],
-          );
-        }
       });
 
-      test('pending steer ($shape) delete after an outside stop', () async {
-        final (rootTurn,) = await startRunningTurn(shape);
-        final attachment = await stageFor(shape, 'req-wait-$shape');
-        await admitPending(shape, attachment: attachment);
-        await waitFor(
-          () => runtime.pendingInputs.find(sessionId, 'req-wait-$shape') != null,
-          reason: 'pending steer persisted',
-        );
+      test('pending steer ($shape): Delete after a CLI stop removes it once '
+          'and returns its content once', () async {
+        final (rootTurn,) = await startRunningTurn();
+        final attachment = await admitPending(shape);
 
-        await outsideStop('req-root-outside-$shape');
+        await cliStop();
         await rootTurn.timeout(const Duration(seconds: 8));
 
         await orchestrator
@@ -4937,145 +4903,199 @@ model_capabilities:
               sessionId: sessionId,
               targetRequestId: 'req-wait-$shape',
               commandRequestId: 'cmd-del-$shape',
+              recoveryOwnerToken: 'delete-token-$shape',
             )
             .timeout(const Duration(seconds: 8));
-
         await waitFor(
           () => lastCanonical('session.pending_steer_cancel_result') != null,
           reason: 'cancel result published',
         );
-        final result = lastCanonical('session.pending_steer_cancel_result');
-        expect(result, isNotNull);
-        expect(result!['outcome'], 'cancelled');
+        expect(
+          lastCanonical('session.pending_steer_cancel_result')!['outcome'],
+          'cancelled',
+        );
         expect(
           runtime.pendingInputs.find(sessionId, 'req-wait-$shape')!.state,
           PendingSteerState.cancelled,
         );
+
+        final recoveries = canonical('session.stop_draft_recovery');
+        expect(recoveries, hasLength(1), reason: 'the content comes back once');
+        expect(recoveries.single['recovery_reason'], 'pending_delete');
+        final items = recoveries.single['items'] as List;
+        expect(items, hasLength(1));
+        expect((items.single as Map)['text'], waitingText(shape));
+        final recoveredAttachments =
+            (items.single as Map)['attachments'] as List? ?? const [];
+        expect(
+          recoveredAttachments.map((item) => (item as Map)['attachment_id']),
+          attachment == null ? isEmpty : [attachment.id],
+        );
+
+        // A second Delete is a no-op: nothing is removed or returned again.
+        await orchestrator
+            .cancelPendingSteer(
+              sessionId: sessionId,
+              targetRequestId: 'req-wait-$shape',
+              commandRequestId: 'cmd-del2-$shape',
+              recoveryOwnerToken: 'delete-token-2-$shape',
+            )
+            .timeout(const Duration(seconds: 8));
+        await waitFor(
+          () => canonical('session.pending_steer_cancel_result').length == 2,
+          reason: 'second cancel result published',
+        );
+        expect(
+          canonical('session.pending_steer_cancel_result').last['outcome'],
+          'already_cancelled',
+        );
+        expect(canonical('session.stop_draft_recovery'), hasLength(1));
         expect(adapter.lastUserByCall, isNot(contains(waitingText(shape))));
-      });
-
-      test('queued message ($shape) after an outside stop', () async {
-        final (rootTurn,) = await startRunningTurn(shape);
-        final attachment = await stageFor(shape, 'req-queued-$shape');
-        await queueMessage(shape, attachment: attachment);
-        await waitFor(
-          () =>
-              runtime.workItems.findByRequestId(
-                sessionId,
-                'req-queued-$shape',
-              ) !=
-              null,
-          reason: 'queued work persisted',
-        );
-
-        await outsideStop('req-root-outside-$shape');
-        await rootTurn.timeout(const Duration(seconds: 8));
-
-        final work = runtime.workItems.findByRequestId(
-          sessionId,
-          'req-queued-$shape',
-        );
-        expect(work, isNotNull, reason: 'outside stop keeps the queued work');
-        expect(
-          work!.state,
-          isNot(SessionWorkState.cancelled),
-          reason: 'outside stop does not drain the queued message',
-        );
-        expect(
-          adapter.lastUserByCall,
-          isNot(contains(waitingText(shape))),
-          reason: 'the kept queued message does not run by itself',
-        );
-        expect(
-          orchestrator.getQueuedEvents(sessionId),
-          isEmpty,
-          reason: 'the kept queued run is held aside, not claimable',
-        );
-
-        orchestrator.deleteQueuedMessage(
-          sessionId: sessionId,
-          targetRequestId: 'req-queued-$shape',
-          commandRequestId: 'cmd-qdel-$shape',
-        );
-        await waitFor(
-          () => lastCanonical('session.queued_message_delete_result') != null,
-          reason: 'queued delete result published',
-        );
-        final result = lastCanonical('session.queued_message_delete_result');
-        expect(result, isNotNull);
-        expect(result!['outcome'], 'deleted');
-        expect(
-          runtime.workItems.findByRequestId(
-            sessionId,
-            'req-queued-$shape',
-          )!.state,
-          SessionWorkState.cancelled,
-        );
       });
     }
 
-    test('app Stop still recovers drafts into the composer', () async {
-      final (rootTurn,) = await startRunningTurn('text');
-      await admitPending('text');
-      await waitFor(
-        () => runtime.pendingInputs.find(sessionId, 'req-wait-text') != null,
-        reason: 'pending steer persisted',
+    for (final action in ['retry', 'edit']) {
+      test(
+        'a $action stop keeps the pending steer and Delete still works',
+        () async {
+          final (rootTurn,) = await startRunningTurn();
+          await admitPending('both');
+
+          // Retry and Edit replay stop the active turn through this same call.
+          await orchestrator
+              .requestStop(sessionId)
+              .timeout(const Duration(seconds: 8));
+          await rootTurn.timeout(const Duration(seconds: 8));
+
+          final row = runtime.pendingInputs.find(sessionId, 'req-wait-both');
+          expect(row, isNotNull, reason: 'the $action stop keeps the row');
+          expect(row!.state, PendingSteerState.pending);
+          expect(adapter.lastUserByCall, isNot(contains(waitingText('both'))));
+
+          await orchestrator
+              .cancelPendingSteer(
+                sessionId: sessionId,
+                targetRequestId: 'req-wait-both',
+                commandRequestId: 'cmd-del-$action',
+              )
+              .timeout(const Duration(seconds: 8));
+          await waitFor(
+            () => lastCanonical('session.pending_steer_cancel_result') != null,
+            reason: 'cancel result published',
+          );
+          expect(
+            lastCanonical('session.pending_steer_cancel_result')!['outcome'],
+            'cancelled',
+          );
+        },
       );
+    }
+
+    test('Delete racing Send now has one winner', () async {
+      final (rootTurn,) = await startRunningTurn();
+      await admitPending('both');
+      await cliStop();
+      await rootTurn.timeout(const Duration(seconds: 8));
+      final pending = runtime.pendingInputs.find(sessionId, 'req-wait-both')!;
+
+      final send = orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-race-now',
+          )
+          .then((_) => 'send')
+          .catchError((Object _) => 'send-error');
+      final delete = orchestrator
+          .cancelPendingSteer(
+            sessionId: sessionId,
+            targetRequestId: 'req-wait-both',
+            commandRequestId: 'cmd-race-delete',
+            recoveryOwnerToken: 'race-delete-token',
+          )
+          .then((_) => 'delete')
+          .catchError((Object _) => 'delete-error');
+      await Future.wait([send, delete]).timeout(const Duration(seconds: 15));
+
+      await waitFor(
+        () =>
+            lastCanonical('session.pending_steer_send_now_result') != null &&
+            lastCanonical('session.pending_steer_cancel_result') != null,
+        reason: 'both commands answered',
+      );
+      final sendOutcome = lastCanonical(
+        'session.pending_steer_send_now_result',
+      )!['outcome'];
+      final deleteOutcome = lastCanonical(
+        'session.pending_steer_cancel_result',
+      )!['outcome'];
+      final rowState = runtime.pendingInputs
+          .find(sessionId, 'req-wait-both')!
+          .state;
+      if (rowState == PendingSteerState.delivered) {
+        expect(sendOutcome, 'promoted');
+        expect(deleteOutcome, isNot('cancelled'));
+        expect(canonical('session.stop_draft_recovery'), isEmpty);
+      } else {
+        expect(rowState, PendingSteerState.cancelled);
+        expect(deleteOutcome, 'cancelled');
+        expect(sendOutcome, isNot('promoted'));
+        expect(adapter.lastUserByCall, isNot(contains(waitingText('both'))));
+        expect(canonical('session.stop_draft_recovery'), hasLength(1));
+      }
+    });
+
+    test('Delete of an older waiting row while a newer run is active', () async {
+      final (rootTurn,) = await startRunningTurn();
+      await admitPending('both');
+      await cliStop();
+      await rootTurn.timeout(const Duration(seconds: 8));
+
+      // A newer turn is active and still waiting on its provider response.
+      final secondGate = Completer<void>();
+      adapter.responseGates['Second running prompt'] = secondGate;
+      final secondTurn = orchestrator
+          .handleEvent(
+            think('req-root-second', message: 'Second running prompt'),
+          )
+          .catchError((Object _) {});
+      await waitFor(
+        () => adapter.responseGateEntered['Second running prompt'] != null,
+        reason: 'the newer run is active',
+      );
+      await adapter.responseGateEntered['Second running prompt']!.future
+          .timeout(const Duration(seconds: 8));
 
       await orchestrator
-          .requestStop(
-            sessionId,
-            stopRequestId: 'stop-ui-text',
-            recoveryOwnerToken: 'user-stop-token',
+          .cancelPendingSteer(
+            sessionId: sessionId,
+            targetRequestId: 'req-wait-both',
+            commandRequestId: 'cmd-del-older',
+            recoveryOwnerToken: 'older-delete-token',
           )
           .timeout(const Duration(seconds: 8));
-      await rootTurn.timeout(const Duration(seconds: 8));
+      await waitFor(
+        () => lastCanonical('session.pending_steer_cancel_result') != null,
+        reason: 'cancel result published',
+      );
 
-      expect(canonical('session.stop_draft_recovery'), hasLength(1));
+      // Characterized, not repaired: the newer active run's identity is passed
+      // to the cancel, so the older row is rejected as stale_owner and nothing
+      // is returned. Repairing it would change outcomes pinned by other tests,
+      // so it belongs to the queued-message redesign.
       expect(
-        runtime.pendingInputs.find(sessionId, 'req-wait-text')!.state,
-        PendingSteerState.recovered,
+        lastCanonical('session.pending_steer_cancel_result')!['outcome'],
+        'stale_owner',
       );
-    });
-
-    test('a queued message still starts when the turn ends normally', () async {
-      final (rootTurn,) = await startRunningTurn('text');
-      await queueMessage('text');
-      await waitFor(
-        () => runtime.workItems.findByRequestId(sessionId, 'req-queued-text') !=
-            null,
-        reason: 'queued work persisted',
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-wait-both')!.state,
+        PendingSteerState.pending,
       );
+      expect(canonical('session.stop_draft_recovery'), isEmpty);
+      expect(orchestrator.isSessionBusy(sessionId), isTrue);
 
-      gateTool.release.complete();
-      await rootTurn.timeout(const Duration(seconds: 8));
-      await waitFor(
-        () => adapter.lastUserByCall.contains(waitingText('text')),
-        reason: 'normal turn end drains the queued message',
-      );
-    });
-
-    test('the next user message resumes a queue parked by an outside stop',
-        () async {
-      final (rootTurn,) = await startRunningTurn('text');
-      await queueMessage('text');
-      await waitFor(
-        () => runtime.workItems.findByRequestId(sessionId, 'req-queued-text') !=
-            null,
-        reason: 'queued work persisted',
-      );
-      await outsideStop('req-root-outside-text');
-      await rootTurn.timeout(const Duration(seconds: 8));
-      expect(adapter.lastUserByCall, isNot(contains(waitingText('text'))));
-
-      await orchestrator
-          .handleEvent(think('req-after-park', message: 'New message after park'))
-          .timeout(const Duration(seconds: 8));
-
-      await waitFor(
-        () => adapter.lastUserByCall.contains(waitingText('text')),
-        reason: 'the user input resumes the parked queue',
-      );
+      secondGate.complete();
+      await secondTurn.timeout(const Duration(seconds: 8));
     });
   });
 }

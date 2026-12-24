@@ -131,10 +131,6 @@ class SessionSendAdmissionCoordinator {
       // Stop or Retry won the chain and left no parked owner: ordinary
       // admission still runs here so the accepted message starts or hands off
       // the FIFO instead of escaping the chain.
-      // A queue held aside by an outside Stop resumes here: this Send is the
-      // user's decision to continue, so the waiting messages go back in FIFO
-      // order ahead of the new one.
-      _queueCoordinator.unpark(sessionId);
       final queued = _queueCoordinator.enqueue(
         sessionId,
         event,

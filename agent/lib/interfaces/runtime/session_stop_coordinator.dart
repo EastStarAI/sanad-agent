@@ -137,20 +137,11 @@ class SessionStopCoordinator {
     String? recoveryOwnerToken,
     String? stopRunId,
     bool preserveInteractiveWait = false,
-    bool? preserveWaitingMessages,
   }) {
     final existing = _stopRequests[sessionId];
     if (existing != null) {
       return existing;
     }
-    // Only the app's Stop button carries a recovery owner token and captures
-    // drafts; an outside Stop (CLI, Retry, Edit, runtime stop) keeps the
-    // waiting messages where they are. Shutdown forces the stopped event and
-    // keeps clearing the queue.
-    final preserve =
-        preserveWaitingMessages ??
-        (!forceEmitStopped &&
-            (recoveryOwnerToken == null || recoveryOwnerToken.isEmpty));
     final future = _serializeInterruption(
       sessionId,
       () => _executeStop(
@@ -160,7 +151,6 @@ class SessionStopCoordinator {
         recoveryOwnerToken: recoveryOwnerToken,
         stopRunId: stopRunId,
         preserveInteractiveWait: preserveInteractiveWait,
-        preserveWaitingMessages: preserve,
       ),
     );
     _stopRequests[sessionId] = future;
@@ -456,7 +446,6 @@ class SessionStopCoordinator {
     required String? recoveryOwnerToken,
     required String? stopRunId,
     required bool preserveInteractiveWait,
-    bool preserveWaitingMessages = false,
   }) async {
     if (preserveInteractiveWait &&
         await _tryPreserveInteractiveWait(sessionId)) {
@@ -538,14 +527,8 @@ class SessionStopCoordinator {
       getIt<RuntimeRecoveryService>().abort(sessionId, runId: activeRun?.runId);
     }
     // Clear only work that existed before the cancellation await. A new message
-    // arriving after this point is intentionally preserved. An outside Stop
-    // keeps the waiting messages and parks the queue instead: they stay visible
-    // and actionable, and nothing starts until the user's next input.
-    if (preserveWaitingMessages) {
-      _queueCoordinator.park(sessionId);
-    } else {
-      _queueCoordinator.removePendingEvents(sessionId);
-    }
+    // arriving after this point is intentionally preserved.
+    _queueCoordinator.removePendingEvents(sessionId);
     _suspendedEvents.remove(sessionId);
     // An explicit stop terminalizes the session's interactive waits, so the
     // durable checkpoints must not outlive the in-memory ones; otherwise the
@@ -622,22 +605,7 @@ class SessionStopCoordinator {
                   !capturedWorkItemIds.contains(item.workItemId),
             ) ??
         false;
-    // An outside Stop cancels only the work it ended; queued messages stay
-    // durable and parked so they are neither lost nor sent by themselves.
-    final keptQueuedWorkItemIds = preserveWaitingMessages
-        ? (persistedState
-                  ?.findQueuedWorkItems(sessionId)
-                  .map((item) => item.workItemId)
-                  .toSet() ??
-              const <String>{})
-        : const <String>{};
-    final deferredExecutionChange = keptQueuedWorkItemIds.isNotEmpty
-        ? persistedState?.cancelWorkItems(
-            sessionId,
-            capturedWorkItemIds.difference(keptQueuedWorkItemIds),
-            publishExecutionChange: false,
-          )
-        : hasNewerDurableWork
+    final deferredExecutionChange = hasNewerDurableWork
         ? persistedState?.cancelWorkItems(
             sessionId,
             capturedWorkItemIds,
@@ -686,9 +654,7 @@ class SessionStopCoordinator {
         _turnExecutor.getActiveRun(sessionId) == null) {
       _turnExecutor.removeActiveRun(sessionId);
       _busySessions.remove(sessionId);
-      if (!preserveWaitingMessages) {
-        _drainNextQueuedEvent(sessionId);
-      }
+      _drainNextQueuedEvent(sessionId);
       BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
     }
   }

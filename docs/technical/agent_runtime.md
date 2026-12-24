@@ -653,15 +653,6 @@ device-scoped recovery subscription (deduping by request id across restart),
 even while another conversation or no conversation is selected, without
 touching the current composer; `pending_delete` never clears queued messages.
 
-A Stop that is not the app's Stop button - the CLI `stop` event, turn-replay
-Retry or Edit, and `session.runtime_stop` - carries no recovery owner token, so
-it preserves the waiting messages instead of recovering them as drafts. Pending
-steers stay `pending` (with Send now and Delete still available), queued work
-items stay `queued`, and the live queued runs are held aside rather than
-claimed: the session never sends a waiting message by itself. The next Send for
-that session puts the held runs back in FIFO order ahead of the new message.
-The app's Stop button and daemon shutdown keep the capture-and-clear path above.
-
 At daemon startup, `PendingInputRepository.reconcileAfterRestart()` resolves
 every durable `pending` or `delivering` steer before ordinary runtime restore.
 A delivering record already present in saved history becomes `delivered`;
@@ -810,14 +801,14 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 | `SessionInputClassifier` | the pure admission disposition (reject `steer_only`, stale queue promotion, steer, queue, immediate) plus steerability; no state, no mutation | ~109 |
 | `SessionCommandOutcomePublisher` | command-outcome event shape only: message classification, pending-steer change, typed steer rejection, cancelled tools, `stopped`, canonical promoted/steered user rows, `*_result` outcomes and their wire naming, published through the orchestrator's single response sink | ~242 |
 | `SessionCompactAdmission` | manual `/compact` admission ordering and typed outcome, with the busy/compaction projections and the compaction-owner barrier injected as typed callbacks | ~185 |
-| `SessionQueueCoordinator` | in-memory `_pendingEvents`, runs held aside by an outside Stop, SQLite queue persistence + route overrides on queued/non-terminal work | ~163 |
+| `SessionQueueCoordinator` | in-memory `_pendingEvents`, SQLite queue persistence + route overrides on queued/non-terminal work | ~163 |
 | `SessionRecoveryRestorer` | daemon startup recovery, crash classification (re-queue vs block by `tool_replay_safety`), timer/notice rehydration, queue-only bootstrap | ~371 |
 | `SessionStartupRecoveryCoordinator` | startup orchestration around persisted-state restoration: pending stop-draft reconciliation, restorer construction, `decision_ready` reclaim scheduling, and the restore-failure fallback | ~165 |
 | `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, pre-committed root echo suppression, and starting the concurrent title on the first stream signal | 894 |
 | `PrecommittedRootDispatch` | dispatch-time partition of not-yet-dispatched pre-committed promoted roots behind already-dispatched history, clearing of the current root marker before provider context construction, and defense-in-depth reconciliation of orphaned flagged roots on later turn commits | 99 |
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |
 | `SessionTitleRefresher` | admission-time intelligent title start, in-flight guard, bounded retry, compare-and-set publication, charged-only pruned budgets, resolved-provider timeout suppression | 213 |
-| `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, preserving waiting messages on an outside Stop, preserving an interactive user-input wait across a managed daemon stop, active-turn/suspended-recovery interruption for send-now, and the shared per-session operation serialization chain used by stop, cancel, and send-now | 657 |
+| `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, preserving an interactive user-input wait across a managed daemon stop, active-turn/suspended-recovery interruption for send-now, and the shared per-session operation serialization chain used by stop, cancel, and send-now | 657 |
 | `SessionRestartCheckpointManager` | controlled-restart draining, safe checkpoint polling, interrupted provider-request cancellation | ~291 |
 | `SessionMetadataResolver` | session title, workspace association, and metadata resolution from inbound gateway events | ~128 |
 | `SessionPendingSteerCommandCoordinator` | serialized pending-steer cancel and queued-message delete side effects, runner buffer removal, and outcome publication | 97 |
