@@ -15,7 +15,7 @@ void main() {
         arguments: const ['run', 'bin/sanad_agent.dart', 'daemon'],
       );
     },
-    timeout: const Timeout(Duration(minutes: 2)),
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 
   final compiledExecutable = Platform.environment['SANAD_COMPILED_AGENT_EXE'];
@@ -30,7 +30,7 @@ void main() {
     skip: compiledExecutable == null
         ? 'Set SANAD_COMPILED_AGENT_EXE to verify a compiled binary.'
         : false,
-    timeout: const Timeout(Duration(minutes: 2)),
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 }
 
@@ -57,6 +57,11 @@ Future<void> _verifySupervisedRestart({
       workingDirectory: Directory.current.path,
       environment: {
         ...Platform.environment,
+        // The runner may itself be a managed Sanad runtime; an unmanaged
+        // launch owns no launcher lease in this temporary Home, so the
+        // supervisor must not inherit its launcher identity.
+        'SANAD_DEV_LAUNCHER_ID': '',
+        'SANAD_DEV_RUNTIME_NONCE': '',
         'SANAD_HOME': sanadHomePath,
         'SANAD_STATE_HOME': sanadStateHomePath,
         'ENABLE_LOCAL_GATEWAY': 'true',
@@ -130,7 +135,9 @@ Future<void> _waitForHealth(
   String sanadHomePath, {
   required List<String> logs,
 }) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 25));
+  // A source daemon compiles before it listens; a loaded CI runner needs well
+  // over the few seconds a workstation takes.
+  final deadline = DateTime.now().add(const Duration(seconds: 90));
   while (DateTime.now().isBefore(deadline)) {
     final client = HttpClient();
     try {

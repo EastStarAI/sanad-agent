@@ -11,6 +11,8 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_state.dar
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_toggle_button.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
@@ -72,6 +74,7 @@ void main() {
     Locale locale = const Locale('en'),
     VoidCallback? onEscape,
     Widget? child,
+    RightPanelTabRegistry? registry,
   }) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
@@ -79,7 +82,7 @@ void main() {
     final workspace = ConversationWorkspaceLayout(
       showChrome: false,
       rightPanelController: controller,
-      rightPanelTabRegistry: buildTestRightPanelRegistry(),
+      rightPanelTabRegistry: registry ?? buildTestRightPanelRegistry(),
       child: Focus(
         focusNode: focusNode,
         child: child ?? const SizedBox.expand(key: Key('conversation_content')),
@@ -160,7 +163,7 @@ void main() {
     expect(controller.isOpen, isTrue);
   });
 
-  testWidgets('drags the dock between 320 and 380', (tester) async {
+  testWidgets('drags the dock from 320 up to the conversation budget', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
     controller.open(const RightPanelTab.conversationDetails());
@@ -180,10 +183,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 320);
 
-    // Growing stops at 380 even though the pointer keeps moving.
+    // Growing has no 380 ceiling: 1040 available - 360 conversation = 680.
     await tester.drag(handle, const Offset(-300, 0));
     await tester.pumpAndSettle();
-    expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 380);
+    expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 620);
+
+    await tester.drag(handle, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byKey(const Key('right_panel_dock'))).width, 680);
+    expect(controller.width, 680);
+    expect(
+      tester.getSize(find.byKey(const Key('conversation_content'))).width,
+      greaterThanOrEqualTo(360),
+      reason: 'the panel stops at the conversation minimum, never past it',
+    );
   });
 
   testWidgets('RTL mirrors the drag delta', (tester) async {
@@ -198,6 +211,8 @@ void main() {
       direction: TextDirection.rtl,
       locale: const Locale('ar'),
     );
+    // RTL: the dock sits at the left edge, so pulling its conversation-side
+    // handle left shrinks it exactly like the LTR drag toward the conversation.
     await tester.drag(find.byKey(const Key('right_panel_resize_handle')), const Offset(-40, 0));
     await tester.pumpAndSettle();
 
@@ -353,6 +368,131 @@ void main() {
     expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
     expect(find.byKey(const Key('right_panel_resize_handle')), findsNothing);
   });
+  testWidgets('one toggle at the window end opens and closes the dock without moving', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller);
+
+    final toggle = find.byKey(const Key('right_panel_toggle_btn'));
+    expect(toggle, findsOneWidget);
+    expect(find.byKey(const Key('right_panel_open_btn')), findsNothing, reason: 'the app bar action is replaced');
+    final closedRect = tester.getRect(toggle);
+    expect(closedRect.center.dx, greaterThan(1350 / 2), reason: 'LTR window end is the right edge');
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_close_btn')), findsNothing, reason: 'the dock has no close of its own');
+    expect(tester.getRect(toggle), closedRect, reason: 'the toggle never moves between the two states');
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_dock')), findsNothing);
+    expect(tester.getRect(toggle), closedRect);
+  });
+
+  testWidgets('RTL keeps the toggle and the dock tabs clear of the macOS window buttons', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    await pumpWorkspace(
+      tester,
+      size: const Size(1350, 800),
+      controller: controller,
+      direction: TextDirection.rtl,
+      locale: const Locale('ar'),
+    );
+
+    final edgeInset = RightPanelToggleButton.edgeInset(isRtl: true, isMacOS: AppPlatform.isMacOS);
+    final toggleRect = tester.getRect(find.byKey(const Key('right_panel_toggle_btn')));
+    expect(toggleRect.left, edgeInset, reason: 'RTL window end is the physical left');
+    final stripRect = tester.getRect(find.byKey(const Key('right_panel_tab_strip')));
+    expect(
+      stripRect.left,
+      greaterThanOrEqualTo(toggleRect.right + RightPanelToggleButton.edgeGap),
+      reason: 'the tab row starts after the toggle, past the window buttons',
+    );
+  });
+
+  testWidgets('closing and reopening keeps the dock mounted instead of remounting it', (tester) async {
+    var inits = 0;
+    var disposes = 0;
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.conversationDetails,
+        builder: (context, tab) => _LifecycleProbe(
+          onInit: () => inits++,
+          onDispose: () => disposes++,
+        ),
+        label: (context, tab) => 'Details',
+      );
+
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller, registry: registry);
+    await tester.pumpAndSettle();
+    controller.open(const RightPanelTab.conversationDetails());
+    await tester.pumpAndSettle();
+    expect(inits, 1);
+
+    controller.dismiss();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_dock')), findsNothing, reason: 'a closed dock is offstage');
+    expect(disposes, 0, reason: 'closing keeps the dock mounted');
+
+    controller.open(const RightPanelTab.conversationDetails());
+    await tester.pumpAndSettle();
+    expect(inits, 1, reason: 'reopening reveals the kept dock instead of remounting it');
+    expect(disposes, 0);
+  });
+
+  testWidgets('the dock width animates with the sidebar timing instead of jumping', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller);
+    final slot = find.byKey(const Key('right_panel_dock_slot'));
+    expect(tester.getSize(slot).width, 0);
+
+    controller.open(const RightPanelTab.conversationDetails());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final halfway = tester.getSize(slot).width;
+    expect(halfway, greaterThan(0));
+    expect(halfway, lessThan(380), reason: 'the dock does not jump to its full width');
+
+    await tester.pump(
+      ConversationWorkspaceLayoutState.chromeAnimationDuration,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getSize(slot).width, 380);
+  });
+}
+
+class _LifecycleProbe extends StatefulWidget {
+  final VoidCallback onInit;
+  final VoidCallback onDispose;
+
+  const _LifecycleProbe({required this.onInit, required this.onDispose});
+
+  @override
+  State<_LifecycleProbe> createState() => _LifecycleProbeState();
+}
+
+class _LifecycleProbeState extends State<_LifecycleProbe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand(key: Key('panel_probe'));
 }
 
 class _BuildCounter extends StatelessWidget {

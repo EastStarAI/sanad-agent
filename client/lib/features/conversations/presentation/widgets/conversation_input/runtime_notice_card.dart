@@ -316,6 +316,8 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
   /// unknown or unmapped reason shows none.
   String? _reasonHint(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    // These two hints promise another automatic attempt; a parked turn has none.
+    final parked = widget.notice.isBlocked || widget.notice.isFatal;
     switch (widget.notice.reason) {
       case 'auth':
         return l10n.runtimeHintAuth;
@@ -323,9 +325,9 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
         return l10n.runtimeHintBilling;
       case 'rate_limit':
       case 'upstream_rate_limit':
-        return l10n.runtimeHintRateLimit;
+        return parked ? null : l10n.runtimeHintRateLimit;
       case 'overloaded':
-        return l10n.runtimeHintOverloaded;
+        return parked ? null : l10n.runtimeHintOverloaded;
       case 'timeout':
         return l10n.runtimeHintTimeout;
       case 'network_error':

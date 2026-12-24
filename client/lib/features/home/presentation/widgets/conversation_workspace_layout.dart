@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -20,15 +19,15 @@ import 'package:sanad_client/features/home/presentation/widgets/workspace_shortc
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_widths.dart';
-import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
-import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_resize_handle.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_dock.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_toggle_button.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+import 'package:sanad_client/shared/widgets/workspace_glass_surface.dart';
 
 class ConversationWorkspaceLayout extends StatefulWidget {
   final Widget child;
@@ -72,6 +71,11 @@ class ConversationWorkspaceLayout extends StatefulWidget {
 class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout> {
   static const double _resizeHandleWidth = 10;
 
+  /// The one timing of the workspace chrome: the pinned sidebar and the
+  /// docked right panel open, close and re-pin with it.
+  static const Duration chromeAnimationDuration = Duration(milliseconds: 250);
+  static const Curve chromeAnimationCurve = Curves.easeInOut;
+
   SidebarPreferences? _sidebarPreferences;
   double _sidebarWidth = SidebarBreakpoints.desktopWidth;
   bool _isPinned = true;
@@ -83,7 +87,6 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
   @override
   void initState() {
     super.initState();
-    widget.rightPanelController?.addListener(_onRightPanelChanged);
     _sidebarPreferences =
         widget.sidebarPreferences ??
         (getIt.isRegistered<SharedPreferences>() ? SidebarPreferences(getIt<SharedPreferences>()) : null);
@@ -98,37 +101,12 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
     }
   }
 
-  @override
-  void didUpdateWidget(covariant ConversationWorkspaceLayout oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.rightPanelController != widget.rightPanelController) {
-      oldWidget.rightPanelController?.removeListener(_onRightPanelChanged);
-      widget.rightPanelController?.addListener(_onRightPanelChanged);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.rightPanelController?.removeListener(_onRightPanelChanged);
-    super.dispose();
-  }
-
-  /// The panel's open state and tab set change the Row itself, so the layout
-  /// rebuilds on them; the panel body rebuilds through its own host.
-  void _onRightPanelChanged() {
-    if (mounted) setState(() {});
-  }
-
-  /// Docked width for [availableWidth] - the workspace width left after the
-  /// pinned sidebar and its divider - or null when the panel is closed, the
-  /// platform always presents the sheet (native Android and iOS, tablets and
-  /// landscape included), or the conversation would drop under its budget.
-  double? _dockWidthFor(double availableWidth) {
-    final controller = widget.rightPanelController;
-    if (controller == null || !controller.isOpen) return null;
-    if (AppPlatform.isMobile || !widget.showSidebar) return null;
-    return RightPanelWidths.dockWidth(availableWidth, requested: controller.width);
-  }
+  /// Whether the window can afford the docked presentation at all: a pinned
+  /// sidebar, a desktop platform and the conversation's 360 budget.
+  bool _canDock(double availableWidth) =>
+      widget.showSidebar &&
+      !AppPlatform.isMobile &&
+      RightPanelWidths.maxDockWidth(availableWidth) != null;
 
   /// Re-provides the conversation scope inside the sheet route, which is a
   /// sibling of this subtree rather than a descendant of it.
@@ -202,7 +180,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dividerColor = theme.colorScheme.outline.withValues(alpha: 0.24);
-    final duration = _isResizing ? Duration.zero : const Duration(milliseconds: 250);
+    final duration = _isResizing ? Duration.zero : chromeAnimationDuration;
     final isRtl = Directionality.of(context) == TextDirection.rtl;
 
     final permanentSidebar = AnimatedContainer(
@@ -240,6 +218,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
     );
 
     final isMacOS = AppPlatform.isMacOS;
+    final toggleEdgeInset = RightPanelToggleButton.edgeInset(isRtl: isRtl, isMacOS: isMacOS);
 
     final historyController = getIt.isRegistered<ConversationHistoryController>()
         ? getIt<ConversationHistoryController>()
@@ -263,16 +242,22 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
           return Container(
             // height: buttonRowHeight,
             padding: EdgeInsets.only(
-              left: isRtl ? 0 : (isMacOS ? 88 : 8),
-              right: isRtl ? 16 : 0,
-              top: isMacOS ? 12 : 8,
+              left: isRtl ? 0 : SidebarBreakpoints.topRowTrafficLightInset(isMacOS),
+              right: isRtl ? SidebarBreakpoints.topRowPlainInset : 0,
+              top: SidebarBreakpoints.topRowTopInset(isMacOS),
               bottom: 4,
             ),
             child: IconButtonTheme(
               data: IconButtonThemeData(
                 style: IconButton.styleFrom(
-                  minimumSize: const Size(24, 24),
-                  maximumSize: const Size(24, 24),
+                  minimumSize: const Size(
+                    SidebarBreakpoints.topRowButtonSize,
+                    SidebarBreakpoints.topRowButtonSize,
+                  ),
+                  maximumSize: const Size(
+                    SidebarBreakpoints.topRowButtonSize,
+                    SidebarBreakpoints.topRowButtonSize,
+                  ),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   padding: EdgeInsets.zero,
                 ),
@@ -287,10 +272,15 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                       _isPinned
                           ? (isRtl ? Symbols.dock_to_right : Symbols.dock_to_left)
                           : (isRtl ? Symbols.dock_to_left : Symbols.dock_to_right),
-                      size: 16,
+                      size: SidebarBreakpoints.topRowIconSize,
                       color: _isPinned ? theme.colorScheme.onSurface.withValues(alpha: 0.6) : theme.colorScheme.primary,
                     ),
-                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24, maxWidth: 24, maxHeight: 24),
+                    constraints: const BoxConstraints(
+                      minWidth: SidebarBreakpoints.topRowButtonSize,
+                      minHeight: SidebarBreakpoints.topRowButtonSize,
+                      maxWidth: SidebarBreakpoints.topRowButtonSize,
+                      maxHeight: SidebarBreakpoints.topRowButtonSize,
+                    ),
                     padding: EdgeInsets.zero,
                   ),
                   if (AppPlatform.isDesktop) ...[
@@ -305,16 +295,16 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                         onPressed: WindowManagerService.toggleCompactMode,
                         icon: Icon(
                           isCompact ? Symbols.open_in_full : Symbols.phone_iphone,
-                          size: 16,
+                          size: SidebarBreakpoints.topRowIconSize,
                           color: isCompact
                               ? theme.colorScheme.primary
                               : theme.colorScheme.onSurface.withValues(alpha: 0.6),
                         ),
                         constraints: const BoxConstraints(
-                          minWidth: 24,
-                          minHeight: 24,
-                          maxWidth: 24,
-                          maxHeight: 24,
+                          minWidth: SidebarBreakpoints.topRowButtonSize,
+                          minHeight: SidebarBreakpoints.topRowButtonSize,
+                          maxWidth: SidebarBreakpoints.topRowButtonSize,
+                          maxHeight: SidebarBreakpoints.topRowButtonSize,
                         ),
                         padding: EdgeInsets.zero,
                       ),
@@ -326,9 +316,14 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                     onPressed: hasBack ? () => navigate(historyController.goBack(), 'back') : null,
                     icon: const Icon(
                       Icons.arrow_back_rounded,
-                      size: 16,
+                      size: SidebarBreakpoints.topRowIconSize,
                     ),
-                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24, maxWidth: 24, maxHeight: 24),
+                    constraints: const BoxConstraints(
+                      minWidth: SidebarBreakpoints.topRowButtonSize,
+                      minHeight: SidebarBreakpoints.topRowButtonSize,
+                      maxWidth: SidebarBreakpoints.topRowButtonSize,
+                      maxHeight: SidebarBreakpoints.topRowButtonSize,
+                    ),
                     padding: EdgeInsets.zero,
                   ),
                   const SizedBox(width: 4),
@@ -337,9 +332,14 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                     onPressed: hasForward ? () => navigate(historyController.goForward(), 'forward') : null,
                     icon: const Icon(
                       Icons.arrow_forward_rounded,
-                      size: 16,
+                      size: SidebarBreakpoints.topRowIconSize,
                     ),
-                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24, maxWidth: 24, maxHeight: 24),
+                    constraints: const BoxConstraints(
+                      minWidth: SidebarBreakpoints.topRowButtonSize,
+                      minHeight: SidebarBreakpoints.topRowButtonSize,
+                      maxWidth: SidebarBreakpoints.topRowButtonSize,
+                      maxHeight: SidebarBreakpoints.topRowButtonSize,
+                    ),
                     padding: EdgeInsets.zero,
                   ),
                   const SizedBox(width: 8),
@@ -377,8 +377,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
           LayoutBuilder(
             builder: (context, constraints) {
               final availableWidth = constraints.maxWidth - (_isPinned ? _sidebarWidth + _resizeHandleWidth : 0.0);
-              final dockWidth = _dockWidthFor(availableWidth);
-              final maxDockWidth = RightPanelWidths.maxDockWidth(availableWidth);
+              final canDock = _canDock(availableWidth);
               final row = Row(
                 // A Row inside an RTL Directionality lays out its children from
                 // the right edge automatically, so the same child order works
@@ -394,46 +393,52 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                       child: resizeHandle,
                     ),
                   ],
-                  Expanded(child: widget.child),
-                  if (dockWidth != null)
-                    RightPanelHost(
-                      width: dockWidth,
+                  // Keyed so the conversation keeps its element when the pinned
+                  // sidebar and the dock are inserted around it at the same time.
+                  Expanded(key: const ValueKey('workspace_conversation_slot'), child: widget.child),
+                  if (widget.showSidebar && !AppPlatform.isMobile && widget.rightPanelController != null)
+                    RightPanelDock(
                       controller: widget.rightPanelController!,
                       registry: widget.rightPanelTabRegistry!,
-                      resizeHandle: RightPanelResizeHandle(
-                        value: dockWidth,
-                        minValue: RightPanelWidths.minimum,
-                        maxValue: maxDockWidth ?? RightPanelWidths.preferred,
-                        onChanged: widget.rightPanelController!.setWidth,
-                      ),
+                      availableWidth: availableWidth,
+                      duration: chromeAnimationDuration,
+                      curve: chromeAnimationCurve,
                     ),
                 ],
               );
               final controller = widget.rightPanelController;
               if (controller == null) return row;
-              // Escape is scoped to the presentation that is actually open:
-              // a docked file tab closes, and everything else (a details-only
-              // dock, the closed panel) leaves the key to navigation. The
-              // sheet owns its own Escape and dismisses itself.
-              final closeDockedFileTab = dockWidth != null && controller.canCloseActiveFileTab
-                  ? controller.closeActiveFileTab
-                  : null;
               // The sheet presentation lives over the same Row, so crossing
               // the guard swaps only the presentation and never remounts the
               // conversation subtree.
               return RightPanelSheetHost(
                 controller: controller,
                 registry: widget.rightPanelTabRegistry!,
-                enabled: dockWidth == null,
+                // The dock presents whenever the window can afford it; the
+                // sheet owns every other case (narrow windows, phones) and
+                // stays dismissed while the panel is closed.
+                enabled: !canDock,
                 sheetScope: _scopeSheetContent,
-                child: closeDockedFileTab == null
-                    ? row
-                    : CallbackShortcuts(
-                        bindings: <ShortcutActivator, VoidCallback>{
-                          const SingleActivator(LogicalKeyboardKey.escape): closeDockedFileTab,
-                        },
-                        child: row,
-                      ),
+                child: AnimatedBuilder(
+                  animation: controller,
+                  builder: (context, child) {
+                    // Escape is scoped to the presentation that is actually
+                    // open: a docked file tab closes, and everything else (a
+                    // details-only dock, the closed panel) leaves the key to
+                    // navigation. The sheet owns its own Escape.
+                    final closeDockedFileTab = canDock && controller.isOpen && controller.canCloseActiveFileTab
+                        ? controller.closeActiveFileTab
+                        : null;
+                    if (closeDockedFileTab == null) return child!;
+                    return CallbackShortcuts(
+                      bindings: <ShortcutActivator, VoidCallback>{
+                        const SingleActivator(LogicalKeyboardKey.escape): closeDockedFileTab,
+                      },
+                      child: child!,
+                    );
+                  },
+                  child: row,
+                ),
               );
             },
           ),
@@ -454,7 +459,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
           if (widget.showSidebar)
             AnimatedPositioned(
               duration: duration,
-              curve: Curves.easeInOut,
+              curve: chromeAnimationCurve,
               left: isRtl ? null : (_isPinned ? 0 : (_isHovered ? 0 : -_sidebarWidth - 10)),
               right: isRtl ? (_isPinned ? 0 : (_isHovered ? 0 : -_sidebarWidth - 10)) : null,
               top: 0,
@@ -464,21 +469,12 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                 onExit: (_) => setHovered(false),
                 child: Container(
                   margin: isMacOS ? const EdgeInsets.all(8) : EdgeInsets.zero,
-                  child: ClipRRect(
+                  child: WorkspaceGlassSurface(
                     borderRadius: BorderRadius.circular(12),
-                    child: GlassBackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.surface.withValues(alpha: 0.25),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.25)),
-                        ),
-                        child: SessionSidebar(
-                          width: _sidebarWidth - (isMacOS ? 16 : 0),
-                          showChrome: widget.showChrome,
-                        ),
-                      ),
+                    border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.25)),
+                    child: SessionSidebar(
+                      width: _sidebarWidth - (isMacOS ? 16 : 0),
+                      showChrome: widget.showChrome,
                     ),
                   ),
                 ),
@@ -497,6 +493,16 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                   child: buildButtonRow(),
                 ),
               ),
+            ),
+          // One toggle for the whole window, fixed at the logical end: it
+          // opens and closes the panel in place and never moves between the
+          // two states. It stands over both the dock's header and the app bar.
+          if (widget.rightPanelController != null)
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + (isMacOS ? 6 : 8),
+              left: isRtl ? toggleEdgeInset : null,
+              right: isRtl ? null : toggleEdgeInset,
+              child: RightPanelToggleButton(controller: widget.rightPanelController!),
             ),
         ],
       ),

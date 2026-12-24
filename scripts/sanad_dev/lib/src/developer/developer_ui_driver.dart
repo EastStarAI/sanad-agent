@@ -435,24 +435,6 @@ List<UiDriverBatchStepBudget>? readUiDriverBatchSteps(List<String> driverArgs) {
 int? uiDriverBatchStepCount(List<String> driverArgs) =>
     readUiDriverBatchSteps(driverArgs)?.length;
 
-/// Waits for [child] and kills it once [wallTimeout] elapses.
-Future<int> awaitUiDriverChild(
-  UiDriverChildProcess child, {
-  required Duration wallTimeout,
-}) async {
-  var killed = false;
-  final code = await child.exitCode.timeout(
-    wallTimeout,
-    onTimeout: () {
-      killed = true;
-      child.kill();
-      return uiDriverTimeoutExitCode;
-    },
-  );
-  if (killed) return uiDriverTimeoutExitCode;
-  return code;
-}
-
 /// Temporary report path that carries per-step batch evidence.
 String uiDriverBatchReportPath() {
   final stamp = DateTime.now().microsecondsSinceEpoch;

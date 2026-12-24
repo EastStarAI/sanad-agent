@@ -165,7 +165,7 @@ TapHoldRequest parseTapHoldMs(
 ///
 /// The marker travels in the VM Service error details so the host CLI can
 /// skip an optional step from structured data instead of message text.
-String _absentTargetError(String message) =>
+String absentTargetError(String message) =>
     json.encode({'error': message, 'target_absent': true});
 
 /// Scrolls only enclosing [Scrollable] viewports where [target] is not already
@@ -353,7 +353,7 @@ void registerEnterTextExtension() {
         if (keyedElement == null) {
           return developer.ServiceExtensionResponse.error(
             developer.ServiceExtensionResponse.extensionError,
-            _absentTargetError('Text input key not found: $targetKey'),
+            absentTargetError('Text input key not found: $targetKey'),
           );
         }
       }
@@ -377,7 +377,7 @@ void registerEnterTextExtension() {
         return developer.ServiceExtensionResponse.error(
           developer.ServiceExtensionResponse.extensionError,
           unkeyed
-              ? _absentTargetError('No focused editable text field found')
+              ? absentTargetError('No focused editable text field found')
               : json.encode({
                   'error': 'No editable text field found for key: $targetKey',
                 }),
@@ -422,6 +422,29 @@ ScrollableState? resolveScrollableForTarget(Element target) {
   return found ?? Scrollable.maybeOf(target);
 }
 
+/// Computes the scroll offset targeted by one extension request.
+///
+/// `dx`/`dy` are signed offset deltas, not drag displacements: a positive value
+/// moves toward a larger offset (down for a vertical list, right for a
+/// horizontal one).
+double resolveScrollTargetOffset({
+  required ScrollPosition position,
+  required double dx,
+  required double dy,
+  String? to,
+}) {
+  if (to == 'top') return position.minScrollExtent;
+  if (to == 'bottom') return position.maxScrollExtent;
+  final isHorizontal =
+      position.axisDirection == AxisDirection.left ||
+      position.axisDirection == AxisDirection.right;
+  final delta = isHorizontal ? dx : dy;
+  return (position.pixels + delta).clamp(
+    position.minScrollExtent,
+    position.maxScrollExtent,
+  );
+}
+
 /// Registers the scroll extension.
 void registerScrollExtension() {
   developer.registerExtension('ext.sanad_client.scroll', (
@@ -431,7 +454,7 @@ void registerScrollExtension() {
     try {
       final targetKey = parameters['key'];
       final dx = double.tryParse(parameters['dx'] ?? '0') ?? 0.0;
-      final dy = double.tryParse(parameters['dy'] ?? '-300') ?? -300.0;
+      final dy = double.tryParse(parameters['dy'] ?? '300') ?? 300.0;
       final to = parameters['to']?.toLowerCase();
       final root = WidgetsBinding.instance.rootElement;
 
@@ -461,7 +484,7 @@ void registerScrollExtension() {
         if (matchedElement == null) {
           return developer.ServiceExtensionResponse.error(
             developer.ServiceExtensionResponse.extensionError,
-            _absentTargetError('Scrollable target key not found: $targetKey'),
+            absentTargetError('Scrollable target key not found: $targetKey'),
           );
         }
         scrollableState = resolveScrollableForTarget(matchedElement!);
@@ -474,27 +497,18 @@ void registerScrollExtension() {
         return developer.ServiceExtensionResponse.error(
           developer.ServiceExtensionResponse.extensionError,
           targetKey == null
-              ? _absentTargetError('No Scrollable found')
+              ? absentTargetError('No Scrollable found')
               : json.encode({'error': 'No Scrollable found'}),
         );
       }
 
       final position = scrollableState.position;
-      double targetOffset = position.pixels;
-
-      if (to == 'top') {
-        targetOffset = position.minScrollExtent;
-      } else if (to == 'bottom') {
-        targetOffset = position.maxScrollExtent;
-      } else {
-        final isHorizontal =
-            position.axisDirection == AxisDirection.left || position.axisDirection == AxisDirection.right;
-        final delta = isHorizontal ? dx : dy;
-        targetOffset = (position.pixels - delta).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
-      }
+      final targetOffset = resolveScrollTargetOffset(
+        position: position,
+        dx: dx,
+        dy: dy,
+        to: to,
+      );
 
       final emitsUserIntent = (targetOffset - position.pixels).abs() > 0.5;
       if (emitsUserIntent) {
@@ -580,7 +594,7 @@ void registerTapExtension() {
         if (matchingElements.isEmpty) {
           return developer.ServiceExtensionResponse.error(
             developer.ServiceExtensionResponse.extensionError,
-            _absentTargetError('No matching element found for tap'),
+            absentTargetError('No matching element found for tap'),
           );
         }
 
@@ -790,7 +804,7 @@ void registerHoverExtension() {
         if (matchingElements.isEmpty) {
           return developer.ServiceExtensionResponse.error(
             developer.ServiceExtensionResponse.extensionError,
-            _absentTargetError('No matching element found to hover'),
+            absentTargetError('No matching element found to hover'),
           );
         }
         final targetIndex = int.tryParse(parameters['index'] ?? '0') ?? 0;

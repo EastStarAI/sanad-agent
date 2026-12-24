@@ -70,7 +70,7 @@ class CanonicalToAgent {
       final turnRequest = AgentTurnRequest(
         sessionId: sessionId,
         message: text,
-        workspaceId: payload['workspace_id'] as String?,
+        workspaceId: _workspaceId(payload),
         providerInstanceId: providerInstanceId,
         providerId: providerId,
         model: payload['model'] as String?,
@@ -95,7 +95,7 @@ class CanonicalToAgent {
       final turnRequest = AgentTurnRequest(
         sessionId: sessionId,
         message: text,
-        workspaceId: payload['workspace_id'] as String?,
+        workspaceId: _workspaceId(payload),
         providerInstanceId: providerInstanceId,
         providerId: providerId,
         model: payload['model'] as String?,
@@ -132,7 +132,7 @@ class CanonicalToAgent {
       final turnRequest = AgentTurnRequest(
         sessionId: sessionId,
         message: '',
-        workspaceId: payload['workspace_id'] as String?,
+        workspaceId: _workspaceId(payload),
         providerInstanceId: providerInstanceId,
         providerId: providerId,
         model: payload['model'] as String?,
@@ -152,6 +152,18 @@ class CanonicalToAgent {
 
     // Reject unknown commands instead of translating them to a fallback message
     return null;
+  }
+
+  static String? _workspaceId(Map<String, dynamic> payload) {
+    final raw = payload['workspace_id'];
+    if (raw is! String) return null;
+    final authority = CommandAuthority.fromStamped(
+      payload[CommandAuthority.payloadKey],
+    );
+    if (!authority.isOwner && CommandAuthority.isRawWorkspacePathValue(raw)) {
+      return null;
+    }
+    return raw;
   }
 
   static List<String>? _attachmentIds(Map<String, dynamic> payload) {

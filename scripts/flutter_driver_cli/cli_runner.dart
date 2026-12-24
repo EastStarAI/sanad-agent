@@ -76,6 +76,19 @@ class CliRunner {
     );
   }
 
+  /// Reports a pre-flight failure without ever polluting `--json` stdout.
+  ///
+  /// Machine callers parse stdout as exactly one JSON document; a validation
+  /// failure therefore becomes that document instead of a human `❌` line.
+  int _fail(String message, {required bool isJson}) {
+    if (isJson) {
+      _printJson({'status': 'error', 'error': message});
+    } else {
+      print('❌ $message');
+    }
+    return 1;
+  }
+
   Future<int> run() async {
     if (args.isEmpty ||
         args.first == 'help' ||
@@ -103,11 +116,8 @@ class CliRunner {
       _printUsage();
       return 0;
     }
-    if (attachError != null) {
-      print('❌ $attachError');
-      return 1;
-    }
     final isJson = _hasFlag(commandArgs, '--json');
+    if (attachError != null) return _fail(attachError, isJson: isJson);
     final explicitUrl =
         _getOption(commandArgs, '--vm-url') ?? _getOption(commandArgs, '-u');
 
@@ -162,6 +172,9 @@ class CliRunner {
           return await _handleExt(commandArgs, explicitUrl);
 
         default:
+          if (isJson) {
+            return _fail('Unknown command: "$command"', isJson: true);
+          }
           print('❌ Unknown command: "$command"');
           _printUsage();
           return 1;
@@ -301,10 +314,10 @@ class CliRunner {
     final timeoutSec = _getIntOption(cmdArgs, '--timeout', defaultVal: defaultActionTimeoutSeconds);
 
     if (key == null && text == null && type == null && query == null) {
-      print(
-        '❌ Must provide at least one filter: --key, --text, --type, or --query',
+      return _fail(
+        'Must provide at least one filter: --key, --text, --type, or --query',
+        isJson: isJson,
       );
-      return 1;
     }
 
     final controller = await _connect(
@@ -395,8 +408,10 @@ class CliRunner {
     final holdMs = holdOption == null ? null : int.tryParse(holdOption);
     if (holdOption != null &&
         (holdMs == null || holdMs < 0 || holdMs > maxTapHoldMs)) {
-      print('❌ --hold-ms must be an integer between 0 and $maxTapHoldMs');
-      return 1;
+      return _fail(
+        '--hold-ms must be an integer between 0 and $maxTapHoldMs',
+        isJson: isJson,
+      );
     }
     // `--verify` opts into strict verification: the same unchanged tree that a
     // plain tap reports becomes a failure.
@@ -409,10 +424,10 @@ class CliRunner {
         text == null &&
         type == null &&
         (targetX == null || targetY == null)) {
-      print(
-        '❌ Must provide target identifier: --key, --text, --type, or --coords x,y',
+      return _fail(
+        'Must provide target identifier: --key, --text, --type, or --coords x,y',
+        isJson: isJson,
       );
-      return 1;
     }
 
     final controller = await _connect(
@@ -478,18 +493,20 @@ class CliRunner {
     final dwellMs = msOption == null ? null : int.tryParse(msOption);
     if (msOption != null &&
         (dwellMs == null || dwellMs < 0 || dwellMs > maxHoverMs)) {
-      print('❌ --ms must be an integer between 0 and $maxHoverMs');
-      return 1;
+      return _fail(
+        '--ms must be an integer between 0 and $maxHoverMs',
+        isJson: isJson,
+      );
     }
 
     if (key == null &&
         text == null &&
         type == null &&
         (targetX == null || targetY == null)) {
-      print(
-        '❌ Must provide target identifier: --key, --text, --type, or --coords x,y',
+      return _fail(
+        'Must provide target identifier: --key, --text, --type, or --coords x,y',
+        isJson: isJson,
       );
-      return 1;
     }
 
     final timeoutSec = _getIntOption(
@@ -544,8 +561,10 @@ class CliRunner {
     bool isJson,
   ) async {
     if (rawPaths.isEmpty || rawPaths.any((path) => path.isEmpty)) {
-      print('❌ attach requires at least one --path <file>.');
-      return 1;
+      return _fail(
+        'attach requires at least one --path <file>.',
+        isJson: isJson,
+      );
     }
     final callerDir =
         Platform.environment['SANAD_DEV_CALLER_DIR'] ??
@@ -603,10 +622,10 @@ class CliRunner {
         _getOption(cmdArgs, '--text') ?? _getOption(cmdArgs, '-t');
     final positionalText = _getLeadingPositional(cmdArgs);
     if (textOption == null && positionalText == null) {
-      print(
-        '❌ Must provide text through --text or a leading positional value.',
+      return _fail(
+        'Must provide text through --text or a leading positional value.',
+        isJson: isJson,
       );
-      return 1;
     }
     final text = textOption ?? positionalText!;
     final noTapFirst = _hasFlag(cmdArgs, '--no-tap-first');
@@ -655,8 +674,10 @@ class CliRunner {
     bool isJson,
   ) async {
     final key = _getOption(cmdArgs, '--key') ?? _getOption(cmdArgs, '-k');
-    final dx = _getDoubleOption(cmdArgs, '--dx', defaultVal: 0.0);
-    var dy = _getDoubleOption(cmdArgs, '--dy', defaultVal: -300.0);
+    final rawDx = _getOption(cmdArgs, '--dx');
+    final rawDy = _getOption(cmdArgs, '--dy');
+    var dx = rawDx == null ? 0.0 : double.tryParse(rawDx) ?? 0.0;
+    var dy = rawDy == null ? 0.0 : double.tryParse(rawDy) ?? 0.0;
     final direction = _getOption(cmdArgs, '--direction')?.toLowerCase();
     final to = _getOption(cmdArgs, '--to')?.toLowerCase();
     final untilVisible = _getOption(cmdArgs, '--until-visible');
@@ -666,20 +687,43 @@ class CliRunner {
       defaultVal: defaultActionTimeoutSeconds,
     );
 
-    if (direction != null && direction != 'down' && direction != 'up') {
-      print('❌ --direction must be up or down.');
-      return 1;
+    if (direction != null &&
+        direction != 'down' &&
+        direction != 'up' &&
+        direction != 'left' &&
+        direction != 'right') {
+      return _fail(
+        '--direction must be up, down, left, or right.',
+        isJson: isJson,
+      );
     }
     if (to != null && to != 'top' && to != 'bottom') {
-      print('❌ --to must be top or bottom.');
-      return 1;
+      return _fail('--to must be top or bottom.', isJson: isJson);
     }
     if (to != null && untilVisible != null) {
-      print('❌ --to and --until-visible cannot be combined.');
-      return 1;
+      return _fail(
+        '--to and --until-visible cannot be combined.',
+        isJson: isJson,
+      );
     }
-    if (direction == 'down') dy = -300.0;
-    if (direction == 'up') dy = 300.0;
+    // Deltas are scroll offsets: positive moves toward a larger offset. With
+    // no direction and no explicit delta the command keeps its historical
+    // default of scrolling one step down.
+    if (direction == 'down') {
+      dx = 0;
+      dy = 300.0;
+    } else if (direction == 'up') {
+      dx = 0;
+      dy = -300.0;
+    } else if (direction == 'right') {
+      dx = 300.0;
+      dy = 0;
+    } else if (direction == 'left') {
+      dx = -300.0;
+      dy = 0;
+    } else if (rawDx == null && rawDy == null) {
+      dy = 300.0;
+    }
 
     final controller = await _connect(
       explicitUrl: explicitUrl,
@@ -723,8 +767,10 @@ class CliRunner {
     );
 
     if (key == null && text == null && type == null) {
-      print('❌ Must provide target identifier: --key, --text, or --type');
-      return 1;
+      return _fail(
+        'Must provide target identifier: --key, --text, or --type',
+        isJson: isJson,
+      );
     }
 
     final controller = await _connect(
@@ -816,8 +862,7 @@ class CliRunner {
       }
 
       if (!file.existsSync()) {
-        print('❌ Batch recipe file not found: $filePath');
-        return 1;
+        return _fail('Batch recipe file not found: $filePath', isJson: isJson);
       }
       content = await file.readAsString();
     } else if (rawJson != null) {
@@ -1110,7 +1155,8 @@ Commands:
                  A field whose value is not exposed is verified by an observable tree change.
 
   scroll         Scroll inside a scrollable widget or scroll until item visible
-                 Options: --key <k>, --direction <up|down>, --dx <x>, --dy <y>, --to <top|bottom>, --until-visible <target_key>, --timeout <sec>, --json
+                 Options: --key <k>, --direction <up|down|left|right>, --dx <x>, --dy <y>, --to <top|bottom>, --until-visible <target_key>, --timeout <sec>, --json
+                 --dx/--dy are scroll offsets: positive moves down (vertical) or forward (horizontal); default is one 300 px step down.
 
   wait-for       Wait for an element to appear or disappear, then report the elapsed time
                  Options: --key <k>, --text <t>, --type <type>, --absent, --no-wait, --timeout <sec>, --json
@@ -1129,8 +1175,12 @@ Commands:
   batch          Execute a sequence of actions from a JSON recipe file
                  Options: --file <path>, --json-steps '<json>', --var <name=value> (repeatable),
                           --report-file <path>, --json, --timeout <sec> (default per-step deadline)
-                 Steps: tap, hover, enter_text, press_key, scroll, wait_for, snapshot, screenshot, message_bodies, sleep.
+                 Steps: tap, hover, enter_text, press_key, drag, find, texts, scroll, wait_for, snapshot, screenshot, message_bodies, sleep.
                  press_key takes "key" (enter, escape, tab, space, backspace, arrows) and "modifiers" (shift, control, alt, meta).
+                 drag takes a selector or "x"/"y", a non-zero "dx"/"dy" in pixels, and optional "duration_ms" (default 300, max 5000).
+                 find takes "key"/"text"/"type"/"query" with optional "within"; an empty match fails with target_absent.
+                 texts takes "key" naming a row/subtree and optional "max_length" (default 200, max 10000) per text.
+                 scroll offsets are positive down/right; "dx"/"dy" default to one 300 px step down unless "dx" is given alone.
                  A step's own timeout_seconds replaces the batch --timeout for that step.
                  A step may set "optional": true to skip (instead of failing) when its target is absent.
                  A tap step accepts `hold_ms` for a long press; a hover step accepts

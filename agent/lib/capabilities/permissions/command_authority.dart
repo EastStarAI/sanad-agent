@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:path/path.dart' as p;
+import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
+
 /// Daemon-derived authority of the transport that delivered a command or turn.
 ///
 /// Authority comes from the receiving transport, never from payload content.
@@ -24,6 +27,21 @@ enum CommandAuthority {
   /// Turn metadata keys that grant or describe approval authority. Only an
   /// owner turn may carry them.
   static const turnAuthorityKeys = {'allow_all_tools', 'permission_mode'};
+
+  /// Raw filesystem targets are owner-only; a non-owner turn may only name a
+  /// registered workspace, never a path it supplies itself. A client-supplied
+  /// `workspace` map is daemon-derived metadata and carries the same path.
+  static const turnTargetKeys = {
+    'execution_root',
+    'workspace_path',
+    'workspace',
+  };
+
+  static bool isRawWorkspacePathValue(Object? value) {
+    if (value is! String) return false;
+    final trimmed = value.trim();
+    return trimmed.startsWith(execRootWorkspacePrefix) || p.isAbsolute(trimmed);
+  }
 
   static const _zoneKey = #sanadCommandAuthority;
 
@@ -74,7 +92,13 @@ enum CommandAuthority {
   ) {
     final result = Map<String, dynamic>.from(metadata)..remove(payloadKey);
     if (!authority.isOwner) {
-      result.removeWhere((key, _) => turnAuthorityKeys.contains(key));
+      result.removeWhere(
+        (key, value) =>
+            turnAuthorityKeys.contains(key) ||
+            turnTargetKeys.contains(key) ||
+            (key == 'workspace_id' &&
+                (value is! String || isRawWorkspacePathValue(value))),
+      );
     }
     result[payloadKey] = authority.value;
     return result;

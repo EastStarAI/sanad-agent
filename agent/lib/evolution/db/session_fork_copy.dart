@@ -95,6 +95,7 @@ class SessionForkCopy {
             id: _mapId(toolIds, call.id),
             name: call.name,
             arguments: Map<String, dynamic>.from(call.arguments),
+            argumentParseError: call.argumentParseError,
             providerState: call.providerState,
           ),
         )

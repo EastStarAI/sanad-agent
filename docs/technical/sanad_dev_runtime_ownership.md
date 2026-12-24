@@ -351,14 +351,18 @@ Sanad Home, Agent port, and every attached Client survive unchanged: the
 ordinary path performs no supervisor handoff, no fresh launcher, and no Client
 restart. Restarting from inside one of the daemon's own sessions is the same
 transport with the requester's session and tool-call identity attached, so the
-conversations that were running continue after the daemon returns. That origin
-cannot be proven by a blocking probe: the daemon exits only after the
-requesting tool result is durable, and the result cannot be persisted until the
-CLI returns, so a requester-bound restart reports the accepted handoff with the
-pre-restart owner pid instead of waiting on itself. The supervisor journal at
-`<home>/logs/agent-supervisor.log` and `sanad-dev status` own the replacement
-proof for that call. Only the source-switch flow emits a requester-bound
-deferred result; a plain restart has none.
+conversations that were running continue after the daemon returns. When the
+target active Home is the requester's own Home, that origin cannot be proven
+by a blocking probe: the daemon exits only after the requesting tool result is
+durable, and the result cannot be persisted until the CLI returns, so a
+same-Home requester-bound restart reports the accepted handoff with the
+pre-restart owner pid and plainly says it did not wait for the port (calls may
+be refused until the supervisor starts the replacement). The supervisor
+journal at `<home>/logs/agent-supervisor.log` and `sanad-dev status` own the
+replacement proof for that call. A tool-origin restart that targets another
+Home, such as an isolated test runtime, has no such dependency and waits for
+the replacement port like an external request. Only the source-switch flow
+emits a requester-bound deferred result; a plain restart has none.
 
 The CLI's restart transport is `POST /restart`. `force`, `permanent`, and
 `timeout_seconds` are validated before anything moves (`invalid_force`,
@@ -368,9 +372,9 @@ The CLI's restart transport is `POST /restart`. `force`, `permanent`, and
 is also the default of `sanad-dev restart agent --timeout`. After acceptance
 the CLI waits for the authenticated `/health` endpoint of the same port and
 workspace hash for at most that timeout, so a restart that never returns is
-reported instead of assumed. The one exception is a request that carries the
-Agent-tool requester identity: it returns as soon as the daemon accepts, for
-the reason above.
+reported instead of assumed. The one exception is a requester-bound request
+whose active Home matches the requester's `SANAD_HOME`, discussed above; a
+tool-origin request targeting another Home waits on that target's probe.
 
 An accepted request crosses the same all-session admission drain as a resumable
 shutdown: `beginControlledRestartDrain()` followed by
@@ -1251,7 +1255,11 @@ current Home owner (`describeStalledRestart`) instead of reporting only that not
 the lease. A Home with no readable owner record can never prove a replacement and therefore
 never reports success; that is the safe direction, and it only affects a daemon predating
 the record. The workspace hash alone is only used where adopting an unmanaged Agent is the
-point (`takeover`).
+point (`takeover`). A tool-origin restart is requester-bound only when its
+target active Home matches the requester's `SANAD_HOME`; targeting another Home
+keeps the blocking probe, and the same-Home requester-bound path prints plainly
+that it did not wait for the port, so acceptance is never mistaken for a
+listening replacement.
 
 **A refusal names the Home holder.** Refusing to restart an unmanaged runtime used to report
 the ownership classification alone, leaving ownership class as the only subject. It now also

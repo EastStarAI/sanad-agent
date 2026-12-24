@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'runtime_context.dart' show isProcessRunning;
 
+import 'path_equivalence.dart';
 import 'local_gateway_credential.dart';
 import 'startup_probe.dart';
 
@@ -121,6 +122,36 @@ class AgentRestartProbeResult {
         'owner is now ${holder == null ? 'not recorded' : holder.describe()}';
   }
 }
+
+/// Whether a tool-origin restart request is addressed at the requester's own
+/// Sanad Home and therefore must not wait for the replacement port.
+///
+/// Waiting is only circular when the requesting daemon itself owns the Home
+/// being restarted: it exits after the tool result is durable. When the command
+/// targets another Home (for example an isolated test runtime), the target
+/// daemon does not hold this result and the caller waits for its identity proof
+/// like any external request. An absent requester Home keeps the conservative
+/// same-Home assumption so an older requester cannot deadlock.
+bool isRequesterBoundRestart({
+  required String activeHome,
+  String? requesterHome,
+}) {
+  final trimmed = requesterHome?.trim() ?? '';
+  if (trimmed.isEmpty) return true;
+  return equivalentPaths(trimmed, activeHome);
+}
+
+/// Plain disclosure printed when a tool-origin restart cannot wait for the
+/// port, so the caller never mistakes acceptance for a listening replacement.
+String requesterBoundRestartNotice({
+  required int port,
+  required int? previousDaemonPid,
+}) =>
+    'Agent restart accepted for the requesting tool call '
+    '(pre-restart owner pid ${previousDaemonPid ?? 'unknown'}). '
+    'This command did not wait for a new Agent to listen on port $port: the '
+    'requesting daemon can exit only after this tool result is durable, so '
+    'calls to the port may be refused until the supervisor starts it.';
 
 /// One authenticated loopback `GET /health`, or null when nothing usable
 /// answered.

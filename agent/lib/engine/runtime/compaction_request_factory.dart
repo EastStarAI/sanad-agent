@@ -32,6 +32,7 @@ abstract final class CompactionRequestFactory {
     int? contextWindowTokens,
     ConfirmedInputUsageBaseline? confirmedInputUsage,
     double? targetRatio,
+    CompactionProjectionNormalizer? normalizeProjection,
   }) async {
     if (!getIt.isRegistered<ModelProjectionBuilder>() ||
         !getIt.isRegistered<SessionHistoryRevisionRepository>() ||
@@ -144,6 +145,7 @@ abstract final class CompactionRequestFactory {
       ),
       thresholdRatio: policy?.threshold ?? 0.90,
       targetRatio: targetRatio ?? policy?.targetRatio,
+      normalizeProjection: normalizeProjection,
     );
   }
 

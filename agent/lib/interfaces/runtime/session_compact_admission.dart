@@ -148,6 +148,8 @@ class SessionCompactAdmission {
         providerRequestOptions: providerSeed.options.copyWith(
           cancellationScope: reserved.cancellationScope,
         ),
+        normalizeProjection:
+            compactionRunner.contextAssembler.withoutVolatileTail,
       );
     } on CompactionCancelled {
       // The terminal travels on the lifecycle event only; the correlated reply
