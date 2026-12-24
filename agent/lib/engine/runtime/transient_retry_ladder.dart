@@ -26,11 +26,16 @@ class TransientRetryLadder {
     _ => false,
   };
 
+  /// Whether an automatic wake after restart counts toward this bound.
+  static bool carriesRestoredAttempt(RuntimeFailureReason reason) =>
+      isTemporary(reason) || reason == RuntimeFailureReason.modelUnavailable;
+
   /// The automatic-retry budget for [reason], or null when another owner
   /// decides it.
   static int? budgetFor(RuntimeFailureReason reason) => isTemporary(reason)
       ? delays.length
-      : reason == RuntimeFailureReason.modelNotFound
+      : reason == RuntimeFailureReason.modelNotFound ||
+            reason == RuntimeFailureReason.modelUnavailable
       ? modelUnavailableRetries
       : null;
 
