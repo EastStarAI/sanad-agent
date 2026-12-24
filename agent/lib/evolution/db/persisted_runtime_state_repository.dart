@@ -318,7 +318,9 @@ class PersistedRuntimeStateRepository {
     publishExecutionChange: publishExecutionChange,
   );
 
-  /// Deletes the durable interactive-wait checkpoints of [sessionId].
+  /// Deletes the durable interactive-wait checkpoints of [sessionId] and
+  /// returns the recoverable `request_id`s kept for unfinished background
+  /// tasks.
   ///
   /// An explicit Stop terminalizes the session's interactive waits, so a
   /// leftover `awaiting_permission` row must not outlive it: the history
@@ -326,7 +328,7 @@ class PersistedRuntimeStateRepository {
   /// session that is already stopped. A checkpoint owned by an unfinished
   /// background task is kept by the repository's own SQL, so every caller -
   /// including one that knows nothing about background tasks - gets that rule.
-  void deleteSuspendedCheckpointsForSession(String sessionId) =>
+  Set<String> deleteSuspendedCheckpointsForSession(String sessionId) =>
       _suspendedCheckpoints.deleteSuspendedCheckpointsForSession(sessionId);
 
   // ── Work Items (Gate C.1) — facade delegation ───────────────────────────

@@ -178,6 +178,33 @@ void main() {
     },
   );
 
+  test(
+    'interruptActiveTurn keeps a background card and returns its id without an await gap',
+    () async {
+      insertBackgroundTask('call-bg');
+      checkpoints.saveSuspendedCheckpoint(checkpoint('perm-bg', 'call-bg'));
+      checkpoints.saveSuspendedCheckpoint(checkpoint('perm-fg', 'call-fg'));
+      persisted.executionState.enqueueWorkItem(
+        workItemId: 'work-suspended',
+        sessionId: sessionId,
+        requestId: 'req-suspended',
+        state: SessionWorkState.waiting,
+        payload: const {'message': 'wait'},
+      );
+
+      final interruption = await coordinator.interruptActiveTurn(
+        sessionId: sessionId,
+      );
+
+      expect(interruption.keptRequestIds, unorderedEquals(['perm-bg']));
+      expect(
+        checkpoints.getSuspendedCheckpointByRequestId('perm-bg'),
+        isNotNull,
+      );
+      expect(checkpoints.getSuspendedCheckpointByRequestId('perm-fg'), isNull);
+    },
+  );
+
   test('the restart after such a Stop keeps the record and its card', () async {
     insertBackgroundTask('call-bg');
     checkpoints.saveSuspendedCheckpoint(checkpoint('perm-bg', 'call-bg'));
