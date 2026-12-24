@@ -241,6 +241,27 @@ void main() {
       expect(harness.timers.started, hasLength(2));
       expect(harness.dispatcher.pendingCount, 2);
     });
+
+    test('the origin step and the escalation keep one ask identity', () {
+      final harness = _Harness();
+      harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
+      harness.timers.fireAll();
+
+      // A Client dedupes and replaces by this identity, and the device that
+      // ignored the origin step only presents the escalation when the two match.
+      expect(
+        harness.dispatches
+            .map((dispatch) => harness.notificationOf(dispatch)['event_id'])
+            .toSet(),
+        {'evt-request-1'},
+      );
+      expect(
+        harness.dispatches
+            .map((dispatch) => harness.notificationOf(dispatch)['step'])
+            .toList(),
+        ['origin', 'escalation'],
+      );
+    });
   });
 
   group('resolution and cancellation', () {

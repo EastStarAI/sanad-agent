@@ -17,6 +17,12 @@ enum NotificationDisplayOutcome {
   /// The ask is already in front of the user; no banner, in-app state unchanged.
   suppressedOnScreen,
 
+  /// The Agent addressed this step to another Client instance of the account.
+  ///
+  /// The Client drops it before dedupe so the ask identity stays free for the
+  /// later account-wide escalation of the same ask.
+  suppressedOtherTarget,
+
   /// A socket connect just replayed parked state.
   suppressedQuietWindow,
 
