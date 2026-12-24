@@ -89,6 +89,8 @@ that returns before naming that it does not wait for the port.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 37.1 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-819-live-test-tool] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.6 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 150m vs 43.1m wall; lines 420 vs 2201; weight 5 vs -; review rounds 1
