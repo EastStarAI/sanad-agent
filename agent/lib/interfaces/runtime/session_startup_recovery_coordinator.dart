@@ -73,6 +73,9 @@ class SessionStartupRecoveryCoordinator {
        _resumeRestoredSuspendedCallback = resumeRestoredSuspendedCallback;
 
   Future<void> restorePersistedState() async {
+    // Older builds wrote post-answer `approved`/`denied` checkpoint rows.
+    // Retire them before reconciliation or recovery reads any status.
+    _getPersistedState()?.retireLegacySuspendedCheckpointStatuses();
     final restartRecoveries =
         _getPersistedState()?.pendingInputs.reconcileAfterRestart() ??
         const <Never>[];

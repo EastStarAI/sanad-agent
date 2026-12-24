@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqlite3/sqlite3.dart';
 
 import '../models/suspended_checkpoint.dart';
@@ -112,18 +114,57 @@ class SuspendedCheckpointRepository {
   bool claimSuspendedCheckpointDecision({
     required String requestId,
     required String status,
+    Map<String, dynamic>? resolvedDecision,
   }) {
+    final decisionJson = resolvedDecision == null
+        ? null
+        : jsonEncode(resolvedDecision);
     return SqliteTransaction.joinOrRun(_db, () {
       _db.execute(
         '''
         UPDATE suspended_checkpoints
-        SET status = ?, updated_at = ?
+        SET status = ?, resolved_decision = COALESCE(?, resolved_decision),
+            updated_at = ?
         WHERE request_id = ? AND status = 'awaiting_permission'
         ''',
-        [status, DateTime.now().toIso8601String(), requestId],
+        [status, decisionJson, DateTime.now().toIso8601String(), requestId],
       );
       return _db.updatedRows == 1;
     });
+  }
+
+  /// Retires checkpoint statuses older builds wrote after a live answer.
+  ///
+  /// `approved` had not proved the side effect did not start, so it becomes a
+  /// conservative started marker. `denied` never ran the tool and is safe to
+  /// resume with the one refusal decision it recorded. No recovery branch
+  /// needs to know either legacy status after this startup step.
+  static void retireLegacyDecisionStatuses(Database db) {
+    final now = DateTime.now().toUtc().toIso8601String();
+    db.execute(
+      '''
+      UPDATE suspended_checkpoints
+      SET status = 'executing_tool', updated_at = ?
+      WHERE status = 'approved'
+      ''',
+      [now],
+    );
+    db.execute(
+      '''
+      UPDATE suspended_checkpoints
+      SET status = 'decision_ready',
+          resolved_decision = COALESCE(resolved_decision, ?), updated_at = ?
+      WHERE status = 'denied'
+      ''',
+      [jsonEncode(const {'allowed': false}), now],
+    );
+  }
+
+  void retireLegacyDecisionStatusesNow() {
+    SqliteTransaction.joinOrRun(
+      _db,
+      () => retireLegacyDecisionStatuses(_db),
+    );
   }
 
   void deleteSuspendedCheckpointByRequestId(String requestId) {
@@ -131,6 +172,21 @@ class SuspendedCheckpointRepository {
       _db.execute('DELETE FROM suspended_checkpoints WHERE request_id = ?', [
         requestId,
       ]);
+    });
+  }
+
+  /// Deletes one wait only while it is still unresolved.
+  bool deleteUnresolvedSuspendedCheckpointByRequestId(String requestId) {
+    return SqliteTransaction.joinOrRun(_db, () {
+      _db.execute(
+        '''
+        DELETE FROM suspended_checkpoints
+        WHERE request_id = ? AND status = 'awaiting_permission'
+          AND resolved_decision IS NULL
+        ''',
+        [requestId],
+      );
+      return _db.updatedRows > 0;
     });
   }
 

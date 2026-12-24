@@ -208,6 +208,7 @@ class SuspendedResumeService {
       final claimed = await _checkpointStore.claimDecision(
         requestId: requestId,
         status: 'decision_ready',
+        resolvedDecision: decision,
       );
       if (!claimed) return false;
     }

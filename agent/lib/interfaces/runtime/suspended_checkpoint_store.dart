@@ -46,14 +46,32 @@ class SuspendedCheckpointStore {
   Future<bool> claimDecision({
     required String requestId,
     required String status,
+    Map<String, dynamic>? resolvedDecision,
   }) async {
     return _manager.claimSuspendedCheckpointDecision(
       requestId: requestId,
       status: status,
+      resolvedDecision: resolvedDecision,
     );
   }
 
   Future<void> deleteByRequestId(String requestId) async {
     _manager.deleteSuspendedCheckpointByRequestId(requestId);
+  }
+
+  /// Deletes a wait only while it is still unresolved; an answered wait's
+  /// decision survives until its result transaction removes the checkpoint.
+  Future<void> deleteUnresolvedByRequestId(String requestId) async {
+    final manager = _sessionManager;
+    if (manager != null) {
+      manager.deleteUnresolvedSuspendedCheckpointByRequestId(requestId);
+      return;
+    }
+    final checkpoint = await getByRequestId(requestId);
+    if (checkpoint != null &&
+        checkpoint.status == 'awaiting_permission' &&
+        checkpoint.resolvedDecision == null) {
+      await deleteByRequestId(requestId);
+    }
   }
 }

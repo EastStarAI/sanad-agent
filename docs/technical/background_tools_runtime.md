@@ -101,7 +101,11 @@ when a non-terminal `background_tool_tasks` record owns the checkpoint's call
 (matched by session and tool-call id), and consumed by
 `SuspendedResumeService.resumeBackgroundDecision`; every foreground card keeps
 the work-item route. The claim is atomic, so two devices answering produce one
-resume and the other gets `already_resolved`. The resumed call executes the
+resume and the other gets `already_resolved`. Every live or restored claim
+stores the sanitized `resolved_decision` in the same conditional
+`awaiting_permission` to `decision_ready` write; a legacy `approved` or `denied`
+row is retired at startup before this point.
+ The resumed call executes the
 tool once, appends its real tool row, and continues the turn; that same result
 event carries the task's terminal `background` block (state and task id) for
 every answer kind - question answer, secret skip, allow and deny - so the
@@ -124,8 +128,8 @@ at the next startup). No card and no checkpoint remain. If the daemon crashes
 after the durable `decision_ready` claim and before execution,
 `SessionStartupRecoveryCoordinator` reclaims the saved decision once through
 `resumePersistedBackgroundDecision` (unless the reconciler already settled the
-task from history). An approved command enters `executing_tool` under its
-claimed task id and is never replayed on a subsequent restart.
+task from history). An allowed command enters `executing_tool` under its claimed task id before its
+side effect and is never replayed on a subsequent restart.
 
 ## Ending a wait without a live task
 

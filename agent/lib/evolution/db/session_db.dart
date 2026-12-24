@@ -462,10 +462,16 @@ class SessionDB {
   bool claimSuspendedCheckpointDecision({
     required String requestId,
     required String status,
+    Map<String, dynamic>? resolvedDecision,
   }) => _suspendedCheckpointRepository.claimSuspendedCheckpointDecision(
     requestId: requestId,
     status: status,
+    resolvedDecision: resolvedDecision,
   );
+
+  bool deleteUnresolvedSuspendedCheckpointByRequestId(String requestId) =>
+      _suspendedCheckpointRepository
+          .deleteUnresolvedSuspendedCheckpointByRequestId(requestId);
 
   void deleteSuspendedCheckpointByRequestId(String requestId) =>
       _suspendedCheckpointRepository.deleteSuspendedCheckpointByRequestId(

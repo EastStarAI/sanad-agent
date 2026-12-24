@@ -4092,6 +4092,7 @@ Use the review skill.''',
           mockSessionManager.claimSuspendedCheckpointDecision(
             requestId: checkpoint.requestId,
             status: 'resuming',
+            resolvedDecision: anyNamed('resolvedDecision'),
           ),
         ).thenReturn(true);
         when(

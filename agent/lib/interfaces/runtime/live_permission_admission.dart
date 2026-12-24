@@ -26,7 +26,8 @@ class LivePermissionAdmission {
     _registry?.markAwaitingUserForCall(pending.sessionId, toolCallId);
   }
 
-  /// Claims the live wait's checkpoint row before the answer consumes it.
+  /// Claims the live wait's checkpoint row before the answer consumes it,
+  /// storing the sanitized resolved decision in the same status-checked write.
   ///
   /// The checkpoint's status-checked claim and Cancel's status-checked delete
   /// contend on the same row, so exactly one wins. A live answer that loses
@@ -34,6 +35,7 @@ class LivePermissionAdmission {
   Future<PermissionDecisionOutcome?> admitLive(
     PendingPermissionEntry pending, {
     required bool Function() isStillWaiting,
+    required Map<String, dynamic> decision,
   }) async {
     final cancelledSession = _registry?.cancelledWaitSessionFor(
       pending.requestId,
@@ -63,6 +65,7 @@ class LivePermissionAdmission {
         final claimed = await store.claimDecision(
           requestId: pending.requestId,
           status: 'decision_ready',
+          resolvedDecision: decision,
         );
         if (!claimed) {
           _logger.info(

@@ -14,7 +14,7 @@ This contract applies to `agent/lib/capabilities/permissions/`.
 ## Durable Suspension
 - Write a durable suspended checkpoint before a sensitive tool call waits for user approval.
 - Persist enough session, request, run, generation, tool-call, tool, argument, origin, and policy context to redisplay and resume safely.
-- Resolve approval with an atomic awaiting-to-resuming-or-denied transition so exactly one responder wins.
+- The live or restored response claims the checkpoint from `awaiting_permission` to `decision_ready` and stores its sanitized resolved decision in the same conditional write, so exactly one responder wins. An allowed call marks `executing_tool` before its side effect; a denial leaves the stored refusal in `decision_ready`. No current writer produces `approved` or `denied`; startup retires those legacy rows.
 - In-memory waiters are projections; restart recovery falls back to durable checkpoint ownership.
 
 ## Resume

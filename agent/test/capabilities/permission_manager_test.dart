@@ -220,7 +220,8 @@ void main() {
         expect(checkpointStore.byRequestId.values, isNotEmpty);
         expect(
           checkpointStore.byRequestId.values.single.status,
-          equals('approved'),
+          equals('executing_tool'),
+          reason: 'an allowed call marks its checkpoint before the side effect',
         );
 
         await manager.ensureAuthorized(
@@ -263,7 +264,8 @@ void main() {
         expect(bridge.requestCount, equals(1));
         expect(
           checkpointStore.byRequestId.values.single.status,
-          equals('denied'),
+          equals('awaiting_permission'),
+          reason: 'a denial never writes a post-answer status',
         );
 
         bridge.nextDecision = const {'allowed': true, 'scope': 'once'};
@@ -389,7 +391,7 @@ void main() {
           concurrentCheckpoints.byRequestId.values.map(
             (checkpoint) => checkpoint.status,
           ),
-          everyElement('approved'),
+          everyElement('executing_tool'),
         );
         await blockingBridge.close();
       },
@@ -562,18 +564,18 @@ void main() {
           },
         );
 
-        final waiting = cancellingManager.ensureAuthorized(
-          tool: shellTool,
-          arguments: {'command': 'sleep 30'},
-          context: context,
+        final expectation = expectLater(
+          cancellingManager.ensureAuthorized(
+            tool: shellTool,
+            arguments: {'command': 'sleep 30'},
+            context: context,
+          ).timeout(const Duration(seconds: 2)),
+          throwsA(isA<ToolPermissionDeniedException>()),
         );
         await cancellingBridge.started.future;
         await scope.cancel();
 
-        await expectLater(
-          waiting.timeout(const Duration(seconds: 2)),
-          throwsA(isA<ToolPermissionDeniedException>()),
-        );
+        await expectation;
         expect(cancellingBridge.cancelledRequestIds, hasLength(1));
       },
     );

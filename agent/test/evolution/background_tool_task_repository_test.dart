@@ -369,8 +369,7 @@ void main() {
       for (final status in [
         'decision_ready',
         'executing_tool',
-        'approved',
-        'denied',
+        'resuming',
       ]) {
         saveCheckpoint(
           'call-$status',

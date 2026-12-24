@@ -199,14 +199,23 @@ then changes the preserved running owner to `waiting` and republishes the same
 Ask User or permission request identity. Partial coverage never hides another
 unresolved tool in the same batch; that batch remains a restart blocker.
 
-Accepting interactive input writes the resolved decision and transitions the
-exact waiting/blocked work owner to `resuming` in one SQLite transaction. The
+Accepting interactive input claims the checkpoint row from `awaiting_permission`
+to `decision_ready` and stores the sanitized resolved decision in one
+status-checked SQLite write, live or restored. A restored claim also transitions
+the exact waiting/blocked work owner to `resuming` in that transaction. The
 continuation adopts a normal `ActiveRun`, so Stop cancels execution and blocks
 late publication while concurrent message input follows Steer. If the process
-exits before consuming the decision, startup reclaims `decision_ready` once.
-Before an approved permission can execute its external tool, the checkpoint is
-marked `executing_tool`; a later crash therefore records unknown outcome rather
-than replaying the approved side effect.
+exits before consuming the decision, startup reclaims the stored unrun decision
+once. A denied permission or question answer remains `decision_ready` with its
+stored decision; before an allowed permission can execute its external tool,
+`PermissionManager` marks `executing_tool`, so a later crash records unknown or
+interrupted outcome rather than replaying the side effect. Current checkpoints
+never write `approved`/`denied`: startup retires legacy `approved` as started
+(`executing_tool`) and legacy `denied` as a stored refusal (`decision_ready`
+with `allowed:false`) before reconciliation. Only a value-free sanitized secret
+decision enters `resolved_decision`; its vault write follows the claim, so a
+crash in that gap resumes the sanitized decision once without replaying the
+vault write and never persists a secret value.
 
 A forced timeout deliberately preserves ambiguous durable tool state for
 startup recovery. Automatic startup remains fail-closed. Any later manual
@@ -223,7 +232,7 @@ not `executing_tool`, the active work item transitions to durable `waiting`, in-
 are dropped without emitting synthetic cancellation or tool-result events, and the durable checkpoints
 survive so subsequent startup recovery restores the pending decision. Explicit user Stop requests
 (`requestStop` without `preserveInteractiveWait`) continue to terminalize interactive waits and emit
-`stopped`. Checkpoints already in `executing_tool` status (decision approved, side effect potentially
+`stopped`. Checkpoints already in `executing_tool` status (decision allowed, side effect potentially
 commenced) are not preserved and follow existing interrupted-tool recovery.
 
 ## Gateway Delivery
@@ -304,9 +313,14 @@ share this bridge. Detailed field and event schemas remain in
 
 `PlatformRuntimeBridge` converts runtime permission/platform-tool suspension
 into canonical requests and resolves responses back into pending runtime work.
-The first valid permission response claims resolution atomically. If in-memory
-waiters were lost during restart, persisted suspension state is the fallback
-owner.
+The first valid permission response claims resolution atomically. The live
+claim and the restored claim (including the fallback without persisted state)
+both store the sanitized `resolved_decision` in the same checkpoint row write
+that moves it to `decision_ready`; startup reclaim resumes that stored unrun
+decision once. If in-memory waiters were lost during restart, persisted
+suspension state is the fallback owner. A successful `InteractiveUserInput`
+answer leaves its checkpoint for the tool result transaction to delete; only a
+cancelled unanswered wait uses the status-checked unresolved delete.
 
 An unresolved suspended checkpoint that matches every currently executing tool
 call is authoritative evidence that the turn is waiting for user input.

@@ -609,15 +609,21 @@ class SessionManager {
   bool claimSuspendedCheckpointDecision({
     required String requestId,
     required String status,
+    Map<String, dynamic>? resolvedDecision,
   }) {
     return _db.claimSuspendedCheckpointDecision(
       requestId: requestId,
       status: status,
+      resolvedDecision: resolvedDecision,
     );
   }
 
   void deleteSuspendedCheckpointByRequestId(String requestId) {
     _db.deleteSuspendedCheckpointByRequestId(requestId);
+  }
+
+  bool deleteUnresolvedSuspendedCheckpointByRequestId(String requestId) {
+    return _db.deleteUnresolvedSuspendedCheckpointByRequestId(requestId);
   }
 
   void deleteSuspendedCheckpointByToolCallId(String toolCallId) {

@@ -553,17 +553,21 @@ class PlatformRuntimeBridge {
       payload,
     );
     if (failure != null) return failure;
-    final admission = await _waitAdmission.admitLive(
-      pending,
-      isStillWaiting: () => _isStillWaiting(pending),
-    );
-    if (admission != null) return admission;
-    _waitAdmission.markAnswered(pending, runsTool: false);
-    _pendingPermissionRequests.remove(pending.requestId);
+    // Prepare the value-free decision before the atomic claim so the claim
+    // itself persists what a crash recovery needs; values stay in memory
+    // until the vault write after the claim.
     final prepared = _secretAcquisition.prepare({
       ...payload,
       'session_id': pending.sessionId,
     });
+    final admission = await _waitAdmission.admitLive(
+      pending,
+      isStillWaiting: () => _isStillWaiting(pending),
+      decision: prepared.decision,
+    );
+    if (admission != null) return admission;
+    _waitAdmission.markAnswered(pending, runsTool: false);
+    _pendingPermissionRequests.remove(pending.requestId);
     // Claim the request id before the vault write so a duplicate response
     // during the write is already resolved rather than resumed again.
     _resolvedPermissions.remember(
@@ -674,6 +678,7 @@ class PlatformRuntimeBridge {
       final admission = await _waitAdmission.admitLive(
         pending,
         isStillWaiting: () => _isStillWaiting(pending),
+        decision: event.payload,
       );
       if (admission != null) return admission;
       _waitAdmission.markAnswered(

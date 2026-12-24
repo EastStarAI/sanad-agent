@@ -515,6 +515,12 @@ class PersistedRuntimeStateRepository {
       )
       .applied;
 
+  /// Retires legacy post-answer statuses before reconciliation or recovery
+  /// reads checkpoints, so no reader needs to know `approved` or `denied`.
+  void retireLegacySuspendedCheckpointStatuses() {
+    _suspendedCheckpoints.retireLegacyDecisionStatusesNow();
+  }
+
   SuspendedDecisionClaim? claimSuspendedDecision({
     required SuspendedCheckpoint checkpoint,
     Map<String, dynamic>? decision,
