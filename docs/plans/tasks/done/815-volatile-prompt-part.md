@@ -107,5 +107,7 @@ prompt sent to the provider stays byte for byte the same.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal) | 9.6 | 0.9 | unclassified | cause provider_unavailable; cause retrying; cause provider_unavailable; cause retrying; route terminal-only; unclassified 0.9m |
+| reviewer r1 [review-815-volatile-prompt-part] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 3.5 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 14.7m wall; lines 70 vs 240; weight 3 vs -; review rounds 1
