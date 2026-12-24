@@ -67,5 +67,7 @@ The `watch` `now:` line lists only working tasks under `running:` with a matchin
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 12.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-793-watch-blocked-task] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 9.0 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 22m wall; lines 220 vs 617; weight 5 vs -; review rounds 1
