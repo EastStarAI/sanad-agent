@@ -27,7 +27,7 @@ Load every skill your brief lists. For the external skills (`ponytail`, the `gra
 
 ## Database Upgrade Rehearsal
 
-A diff that touches database schema or a migration under `agent/lib/evolution/db` is not approved until `cd agent && fvm dart run tool/database_upgrade_rehearsal.dart <old-database-path>` ran on a real old database, or its report says the rehearsal is still owed. Do not block on pre-existing damage that does not hinder the new work, or require automated repair for damage isolated to a user's own database; still block regressions in fresh installs, normal use, or ordinary upgrades of healthy data, and data loss or damage introduced by the diff.
+A diff that touches database schema or a migration under `agent/lib/evolution/db` is not approved until `cd agent && fvm dart run tool/database_upgrade_rehearsal.dart <old-database-path>` ran on a real old database, or its report says the rehearsal is still owed.
 
 ## Changed Tests Axis
 
