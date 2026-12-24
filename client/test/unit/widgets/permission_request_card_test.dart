@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/permission_request_card.dart';
@@ -173,6 +174,10 @@ void main() {
       );
       expect(edit.details[1].label, 'التعديلات');
       expect(edit.details[1].value, 'تعديلان');
+      expect(
+        [0, 1, 3, 11, 100].map(ar.permissionModificationsCount),
+        ['لا توجد تعديلات', 'تعديل واحد', '3 تعديلات', '11 تعديلًا', '100 تعديل'],
+      );
       expect(edit.details[1].isLtr, isFalse);
 
       final fallback = PermissionRequestPresentation.fromRequest(
@@ -187,12 +192,15 @@ void main() {
     });
   });
 
-  final titleCases = <({
+  final titleCases =
+      <
+        ({
     String name,
     DeviceSuspendedRequest req,
     String enTitle,
     String arTitle,
-  })>[
+        })
+      >[
     (
       name: 'shell_execute',
       req: request(
@@ -227,7 +235,7 @@ void main() {
         },
       ),
       enTitle: 'Allow Sanad to write to this file?',
-      arTitle: 'هل تسمح لسند بالكتابة إلى هذا الملف؟',
+          arTitle: 'هل تسمح لسند بالكتابة في هذا الملف؟',
     ),
     (
       name: 'file_edit',
@@ -328,8 +336,16 @@ void main() {
     final shellTexts = tester.widgetList<SelectableText>(find.byType(SelectableText)).toList();
     expect(shellTexts[0].textSpan!.toPlainText(), 'git status --short');
     expect(shellTexts[0].textDirection, TextDirection.ltr);
-    expect(shellTexts[1].textDirection, isNull);
-    expect(shellTexts[1].textSpan!.toPlainText(), 'مجلد العمل: \u2066/external/project\u2069');
+    final path = tester.state<EditableTextState>(
+      find.descendant(of: find.byWidget(shellTexts[1]), matching: find.byType(EditableText)),
+    );
+    final clipboard = _recordClipboard(tester);
+    path.widget.controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: path.widget.controller.text.length,
+    );
+    path.copySelection(SelectionChangedCause.keyboard);
+    expect(clipboard, ['/external/project']);
 
     await _pumpPermissionCard(
       tester,
@@ -347,7 +363,8 @@ void main() {
     final globTexts = tester.widgetList<SelectableText>(find.byType(SelectableText)).toList();
     expect(globTexts[0].textSpan!.toPlainText(), '/external/project');
     expect(globTexts[0].textDirection, TextDirection.ltr);
-    expect(globTexts[1].textSpan!.toPlainText(), 'النمط: \u2066**/*.dart\u2069');
+    expect(globTexts[1].textSpan!.toPlainText(), '**/*.dart');
+    expect(globTexts[1].textDirection, TextDirection.ltr);
 
     await _pumpPermissionCard(
       tester,
@@ -368,6 +385,38 @@ void main() {
     expect(mcpText.textDirection, TextDirection.ltr);
   });
 
+  testWidgets('shows mixed-script command in source order and exposes bidi controls', (tester) async {
+    const command = 'echo \u0633\u0646\u062f \u202E--flag';
+    await _pumpPermissionCard(
+      tester,
+      request(toolName: 'shell_execute', toolInput: const {'command': command}),
+      const Locale('ar'),
+    );
+    final editable = tester.state<EditableTextState>(find.byType(EditableText));
+    final shown = editable.widget.controller.text;
+    expect(shown, contains(r'\u{202E}'));
+    expect(shown, isNot(contains('\u202E')));
+    final offset = shown.indexOf('\u0633');
+    double left(int i) => editable.renderEditable
+        .getBoxesForSelection(
+          TextSelection(baseOffset: i, extentOffset: i + 1),
+        )
+        .first
+        .left;
+    expect(left(offset), lessThan(left(offset + 2)));
+    final flag = shown.indexOf('--flag');
+    expect(left(flag), lessThan(left(flag + 5)));
+
+    final clipboard = _recordClipboard(tester);
+    editable.widget.focusNode.requestFocus();
+    await tester.pump();
+    editable.widget.controller.selection = TextSelection(baseOffset: 0, extentOffset: shown.length);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(clipboard, [command]);
+  });
+
   testWidgets('renders an action-specific title and labeled path', (
     tester,
   ) async {
@@ -386,6 +435,19 @@ void main() {
     expect(find.textContaining('/external/project/file.txt'), findsOneWidget);
     expect(find.textContaining('{action:'), findsNothing);
   });
+}
+
+List<String> _recordClipboard(WidgetTester tester) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  final clipboard = <String>[];
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      clipboard.add((call.arguments as Map)['text'] as String);
+    }
+    return null;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  return clipboard;
 }
 
 Future<void> _pumpPermissionCard(

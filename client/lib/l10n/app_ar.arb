@@ -1566,7 +1566,7 @@
   "allowMcpToolTitle": "هل تسمح لسند باستخدام أداة MCP هذه؟",
   "allowShellExecuteTitle": "هل تسمح لسند بتشغيل هذا الأمر؟",
   "allowFileReadTitle": "هل تسمح لسند بقراءة هذا الملف؟",
-  "allowFileWriteTitle": "هل تسمح لسند بالكتابة إلى هذا الملف؟",
+  "allowFileWriteTitle": "هل تسمح لسند بالكتابة في هذا الملف؟",
   "allowFileEditTitle": "هل تسمح لسند بتعديل هذا الملف؟",
   "allowSearchGlobTitle": "هل تسمح لسند بالبحث عن الملفات المطابقة؟",
   "allowSearchGrepTitle": "هل تسمح لسند بالبحث في هذه الملفات؟",

@@ -28,7 +28,7 @@ Localize every visible title, label, and fallback value in `PermissionRequestPre
 ### G2 — Implementation
 - [x] Add all 13 missing keys (7 titles + 6 detail labels/values) to `client/lib/l10n/app_en.arb` and `client/lib/l10n/app_ar.arb`, keeping English wording unchanged.
 - [x] Update `permission_request_presentation.dart` to resolve every visible string from `l10n` and mark commands, paths, patterns, MCP identities, and tool names as LTR.
-- [x] Render LTR details with `TextDirection.ltr` (when unlabeled) or LRI/PDI isolates in RTL (when labeled) inside `permission_request_card.dart` without changing layout.
+- [x] Render labeled LTR values in a separate selectable LTR paragraph next to the Arabic label so copied paths have no added characters. Render shell previews in source order, showing input bidi controls as escapes and copying the original selection.
 - [x] Regenerate localizations with `fvm flutter gen-l10n`.
 
 ### G3 — Verification and Delivery
@@ -40,7 +40,7 @@ Localize every visible title, label, and fallback value in `PermissionRequestPre
 ## Acceptance Criteria
 - [x] Every title kind (`shell_execute`, `file_read`, `file_write`, `file_edit`, `search_glob`, `search_grep`, MCP, and generic fallback) renders in Arabic under `Locale('ar')` and keeps its exact English wording under `Locale('en')`.
 - [x] Detail labels and fallback values (`Working directory`, `Pattern`, `Edits`, `<n> modifications`, `Value`, `None`) resolve from `AppLocalizations` with proper Arabic ICU pluralization for edit counts.
-- [x] Tool names, commands, paths, and patterns retain left-to-right direction inside Arabic RTL text without injecting bidi characters into `PermissionRequestDetail.value`.
+- [x] Tool names, commands, paths, and patterns retain left-to-right direction inside Arabic RTL text. Layout-only controls never enter the clipboard or permission payload.
 - [x] Card layout is unchanged and `pending_interactive_cards.dart` is untouched.
 - [x] No second copy of permission card titles exists in Client UI.
 

@@ -5,11 +5,13 @@ class PermissionRequestDetail {
   final String? label;
   final String value;
   final bool isLtr;
+  final bool isCommand;
 
   const PermissionRequestDetail({
     this.label,
     required this.value,
     this.isLtr = false,
+    this.isCommand = false,
   });
 }
 
@@ -52,7 +54,14 @@ class PermissionRequestPresentation {
 
     final details = <PermissionRequestDetail>[];
     if (action == 'shell_execute') {
-      _addDetail(details, null, request.toolInput['command'], l10n, isLtr: true);
+      _addDetail(
+        details,
+        null,
+        request.toolInput['command'],
+        l10n,
+        isLtr: true,
+        isCommand: true,
+      );
       _addDetail(
         details,
         l10n.permissionWorkingDirectoryLabel,
@@ -186,12 +195,18 @@ class PermissionRequestPresentation {
     Object? value,
     AppLocalizations l10n, {
     bool isLtr = false,
+    bool isCommand = false,
   }) {
     if (value == null) return;
     final formatted = _formatValue(value, l10n);
     if (formatted.isEmpty) return;
     details.add(
-      PermissionRequestDetail(label: label, value: formatted, isLtr: isLtr),
+      PermissionRequestDetail(
+        label: label,
+        value: formatted,
+        isLtr: isLtr,
+        isCommand: isCommand,
+      ),
     );
   }
 
