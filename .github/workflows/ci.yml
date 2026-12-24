@@ -675,28 +675,29 @@ jobs:
 
   # Daemon-backed end-to-end suites. No check ever ran `agent/e2e_test/`, so a
   # suite could fail on `main` unnoticed. Files are selected by directory, so a
-  # new suite cannot be forgotten; two shards keep the lane under five minutes.
-  # It runs after both shard lanes so it never competes with the ceiling stage.
+  # new suite cannot be forgotten; four shards keep the lane under five
+  # minutes now that the durable recovery suite runs too. It runs after both
+  # shard lanes so it never competes with the ceiling stage.
   # A suite that needs a real provider, a sign-in, or a live gateway skips
   # itself by default with a reason.
   agent-e2e:
-    name: Agent end-to-end (${{ matrix.shard }}/2)
+    name: Agent end-to-end (${{ matrix.shard }}/4)
     needs: [classify, agent-tests, client-tests]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.agent_e2e == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     env:
       SHARD: ${{ matrix.shard }}
-      TOTAL_SHARDS: 2
+      TOTAL_SHARDS: 4
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-fvm
-      - name: Run agent end-to-end shard ${{ matrix.shard }}/2
+      - name: Run agent end-to-end shard ${{ matrix.shard }}/4
         working-directory: agent
         run: |
           set -o pipefail

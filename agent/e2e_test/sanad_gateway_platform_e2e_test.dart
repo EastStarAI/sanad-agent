@@ -1388,7 +1388,7 @@ void main() {
     // tool_permission_request with a new request id, so the granted decision
     // never reaches a tool result. Reproduce alone with:
     //   fvm dart test e2e_test/sanad_gateway_platform_e2e_test.dart \
-    //     -N "resumes pending permission-gated"
+    //     -N "resumes pending permission-gated" --run-skipped
     skip:
         'Suspected product defect: resuming a restart-restored permission '
         'checkpoint asks for permission a second time instead of executing the '

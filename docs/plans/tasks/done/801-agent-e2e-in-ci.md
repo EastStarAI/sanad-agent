@@ -83,6 +83,24 @@ than a test defect.
 - [x] Analyzer clean; guards green; bounded output.
 - [x] Local commit, plan archived, `docs/llms.txt` updated.
 
+### G5 - Review rework (round 2)
+
+- [x] Whole-file `@Skip` removed from `durable_recovery_restart_e2e_test.dart`;
+      every case now runs.
+- [x] Each of the 12 cases run alone and classified from its first failing
+      assertion or event: all were test-side, none a product fault.
+- [x] F.2.1: the 429 retry window (30 s) is sized well above a measured
+      restart, and the history waiter holds frames for later waiters instead of
+      dropping a `final_answer`.
+- [x] F.2.2/F.2.3/F.2.12: the fake LLM answers the title generator from a fixed
+      script, so it no longer consumes a scripted turn response or shifts the
+      request counters.
+- [x] Each case passed three consecutive runs; the whole file is 12/12 in
+      176 s.
+- [x] Lane rebalanced to four shards; the worst shard measured 3:43.
+- [x] Permission repro names `--run-skipped`; the provider-picker skip states
+      the env opt-in.
+
 ## Acceptance Criteria
 
 - [x] Each of the 20 suites has a keep/manual/delete decision.

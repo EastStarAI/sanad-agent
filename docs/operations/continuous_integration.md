@@ -461,7 +461,7 @@ worst-case full-matrix concurrency capped:
 - stage 2: `agent-tests` and `client-tests`, each `max-parallel: 4`, after
   every stage-1 lane except `sensitive-review` (8 Ubuntu jobs, the ceiling);
 - stage 3: `cli-automation` `max-parallel: 2`, `native-stt`
-  `max-parallel: 1`, `client-web`, and `agent-e2e` `max-parallel: 2` (6 jobs,
+  `max-parallel: 1`, `client-web`, and `agent-e2e` `max-parallel: 4` (8 jobs,
   at most 2 macOS);
 - stage 4: `sanad-dev-platforms` `max-parallel: 1`, `client-ios-compile`, and
   `client-android-compile` (3 jobs, at most 2 macOS);
@@ -482,11 +482,12 @@ never overlaps, and pins that only the aggregate needs `sensitive-review`, that
 every lane uses `!cancelled()`, and that no job except the aggregate uses
 `always()`.
 
-The shard stage is the only stage at the ceiling, so the guard proves nothing
-can run beside it: every other CI job must be an ancestor or a descendant of
-both `agent-tests` and `client-tests`. `sensitive-review` is the single named
-exception - one job of a few seconds that starts with the analyzers and feeds
-only the aggregate, so a protected-label re-run restarts no shard.
+The test shard stage and the E2E stage both fill the eight-job ceiling, so the
+guard proves nothing can run beside a full stage: every other CI job must be
+an ancestor or a descendant of both `agent-tests` and `client-tests`.
+`sensitive-review` is the single named exception - one job of a few seconds
+that starts with the analyzers and feeds only the aggregate, so a
+protected-label re-run restarts no shard.
 
 ### Measured baseline
 
