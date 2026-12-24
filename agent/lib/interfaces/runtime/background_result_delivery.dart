@@ -96,9 +96,10 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   bool hasPendingDelivery(String sessionId) =>
       _pending[sessionId]?.isNotEmpty ?? false;
 
-  /// Schedules a kept delivery after Stop or Send now released the turn.
+  /// Schedules a kept delivery after a turn released its session (Stop, Send
+  /// now, or any turn close).
   ///
-  /// The entry queued on the discarded runner is not lost: its durable record
+  /// The entry queued on the retiring runner is not lost: its durable record
   /// is still terminal, so the retry appends it idle and wakes the session, or
   /// joins the successor turn once that has started.
   static void scheduleKeptDeliveryRetry(String sessionId) {
@@ -113,6 +114,11 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   /// Delivers every entry kept for [sessionId] that is still owed, and waits
   /// for the current delivery round to finish.
   Future<void> retry(String sessionId) async {
+    // A round already in flight can have queued the entry on a runner that is
+    // retiring, so after it settles one fresh round runs for what it left.
+    final inFlight = _inFlight[sessionId];
+    if (inFlight != null) await inFlight;
+    if (!hasPendingDelivery(sessionId)) return;
     _schedule(sessionId);
     await _inFlight[sessionId];
   }

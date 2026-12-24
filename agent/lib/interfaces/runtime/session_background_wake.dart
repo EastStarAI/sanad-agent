@@ -19,6 +19,26 @@ extension SessionBackgroundWake on SessionRunOrchestrator {
   bool hasQueuedEvents(String sessionId) =>
       _queueCoordinator.hasQueuedEvents(sessionId);
 
+  /// Release the session after a turn ended and retry any delivery the
+  /// retiring runner left pending.
+  void _notifyTurnComplete(String sessionId) {
+    if (_sendNowInFlight.contains(sessionId)) return;
+    _busySessions.remove(sessionId);
+    if (!_suspendedEvents.containsKey(sessionId)) {
+      _drainNextQueuedEvent(sessionId);
+    }
+    BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
+  }
+
+  /// Release the session after a committed failed-turn close and retry any
+  /// delivery the retiring runner left pending.
+  void _notifyTurnClosed(String sessionId) {
+    _suspendedEvents.remove(sessionId);
+    _busySessions.remove(sessionId);
+    _drainNextQueuedEvent(sessionId);
+    BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
+  }
+
   void drainNextQueuedEvent(String sessionId) =>
       _drainNextQueuedEvent(sessionId);
 

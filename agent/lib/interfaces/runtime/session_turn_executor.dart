@@ -780,9 +780,6 @@ class SessionTurnExecutor {
     } finally {
       if (activeRun != null) {
         final wasOwner = ownsRun(activeRun);
-        if (wasOwner) {
-          await onTurnComplete();
-        }
         if (identical(activeRuns[event.sessionId], activeRun)) {
           activeRuns.remove(event.sessionId);
         }
@@ -793,6 +790,12 @@ class SessionTurnExecutor {
             event.sessionId,
             activeRun.runId,
           );
+        }
+        // The close hook runs after this run leaves active ownership, so a
+        // delivery retry sees an idle session or its successor, never the
+        // retiring runner that can no longer flush its queue.
+        if (wasOwner) {
+          await onTurnComplete();
         }
       }
     }

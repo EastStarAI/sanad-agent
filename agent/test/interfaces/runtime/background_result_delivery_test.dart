@@ -215,6 +215,42 @@ void main() {
     expect(wakes, hasLength(1));
   });
 
+  test('a delivered task is never delivered again after a restart', () async {
+    insertTask('task-1');
+    delivery.onTaskSettled(
+      task('task-1'),
+      ToolExecutionResult.text('done'),
+      BackgroundToolTaskStatus.done,
+    );
+    await delivery.retry(sessionId);
+    expect(fresh.rows, hasLength(1));
+    expect(wakes, hasLength(1));
+
+    final restartedAppender = _RecordingAppender();
+    final restartedWakes = <String>[];
+    final restarted = BackgroundResultDeliveryService(
+      repository: () => persisted.backgroundTasks,
+      serializeOperation: _direct,
+      runnerFor: (_) => restartedAppender,
+      activeRunnerFor: (_) => null,
+      isSessionBusy: (_) => false,
+      isCompacting: (_) => false,
+      hasQueued: (_) => false,
+      drainQueue: (_) {},
+      startWake: (_, wakeId) async => restartedWakes.add(wakeId),
+      retryAfterCompaction: (_, _) {},
+    );
+    restarted.onTaskSettled(
+      task('task-1'),
+      ToolExecutionResult.text('done'),
+      BackgroundToolTaskStatus.done,
+    );
+    await restarted.retry(sessionId);
+
+    expect(restartedAppender.rows, isEmpty);
+    expect(restartedWakes, isEmpty);
+  });
+
   test('an entry is deferred while compacting and retried after it', () async {
     insertTask('task-1');
     compacting = true;

@@ -77,10 +77,19 @@ void main() {
       'The sibling Agent package is not prepared; run `fvm flutter pub get` '
       'in agent/ to run the joint wire test.';
 
+  /// A local Client-only checkout may skip this joint test; CI must prepare the
+  /// Agent package so a silent skip cannot hide a broken preparation step.
+  void skipMissingAgent() {
+    if (Platform.environment['CI'] == 'true') {
+      fail('$skipReason CI must not skip the joint wire test.');
+    }
+    markTestSkipped(skipReason);
+  }
+
   test('the real Client mapper decodes the real Agent background block', () {
     final events = agentWireEvents();
     if (events == null) {
-      markTestSkipped(skipReason);
+      skipMissingAgent();
       return;
     }
     final mapper = UnifiedDeviceMapper();
@@ -108,7 +117,7 @@ void main() {
   test('a real Agent history answer keeps a moved task after a reload', () {
     final events = agentWireEvents();
     if (events == null) {
-      markTestSkipped(skipReason);
+      skipMissingAgent();
       return;
     }
     final history = UnifiedDeviceMapper().mapHistory(
@@ -137,7 +146,7 @@ void main() {
   test('the real Client mapper decodes the live second entry', () {
     final events = agentWireEvents();
     if (events == null) {
-      markTestSkipped(skipReason);
+      skipMissingAgent();
       return;
     }
     final mapper = UnifiedDeviceMapper();
@@ -164,7 +173,7 @@ void main() {
   test('an old Client parser resolves the same fields with the block', () {
     final events = agentWireEvents();
     if (events == null) {
-      markTestSkipped(skipReason);
+      skipMissingAgent();
       return;
     }
     final mapper = UnifiedDeviceMapper();
@@ -181,7 +190,7 @@ void main() {
   test('the requests the Client sends are the ones the Agent accepts', () async {
     final events = agentWireEvents();
     if (events == null) {
-      markTestSkipped(skipReason);
+      skipMissingAgent();
       return;
     }
     final socket = FakeSanadSocketService()..setConnected(true);

@@ -30,7 +30,16 @@ contract as it is now, with the restart rules in one place.
 - `BackgroundResultDeliveryService` is the one owner of the second entry. It
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
-  round. The entry's message id is `background:<taskId>`. When both immediate
+  round. The entry's message id is `background:<taskId>`. When an active turn
+  settles a task after the runner's last flush check, the turn's close hook
+  (`SessionTurnExecutor` releases the run before the orchestrator's
+  `onTurnComplete`/`onTurnClosed`) retries the kept delivery once after the
+  runner leaves ownership, so the entry is appended idle and wakes the session
+  once for every end (answer, failure, parked), while Stop and Send now keep
+  their existing post-release retry. The retry waits for an in-flight round
+  and runs one fresh round for anything it left, so a settlement racing the
+  close still produces one entry and one wake; a second flush delivers
+  nothing. When both immediate
   terminal-record writes fail, the registry keeps the settled call with the
   pending record and hands it to this owner as soon as a later registry write
   persists it; the daemon-exit flush only persists, so startup reconciliation
