@@ -25,6 +25,10 @@ Load every skill your brief lists. For the external skills (`ponytail`, the `gra
 9. Review dependency and lockfile diffs explicitly.
 10. Treat the task file's size estimate as a signal: report a large deviation and review over-building, never fail a change on size alone, and never conflate the estimate with the `size/*` label.
 
+## Database Upgrade Rehearsal
+
+A diff that touches database schema or a migration under `agent/lib/evolution/db` is not approved until `cd agent && fvm dart run tool/database_upgrade_rehearsal.dart <old-database-path>` ran on a real old database, or its report says the rehearsal is still owed.
+
 ## Changed Tests Axis
 
 For every added or changed test, confirm that it protects a named defect or contract, fails for the right reason when that behavior breaks, survives refactoring of the implementation, and reads clearly without opening the implementation. Flag tautological tests (still green with the production logic deleted), mocks that assert the value they returned, test-only production exports, hooks, or flags, snapshot-as-oracle tests, tests of deprecated paths, and new files where an existing test's table case would do.

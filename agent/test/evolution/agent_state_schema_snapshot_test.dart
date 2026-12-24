@@ -35,6 +35,8 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import '../support/damaged_legacy_state_fixture.dart';
+
 const String _fixtureDirectory = 'test/evolution/fixtures/agent_state';
 
 /// Set this to `1` to rewrite the committed snapshots from the live schema.
@@ -327,6 +329,35 @@ void main() {
         reason: 'the rebuilt-from table does not survive the migration',
       );
     });
+  });
+
+  group('damaged legacy fixture', () {
+    test(
+      'a legacy database with orphan rows opens through the current migrations',
+      () {
+        final raw = sqlite3.openInMemory();
+        addTearDown(raw.dispose);
+        raw.execute(
+          File(
+            legacyFixtureSqlPath(damagedLegacyBaseFixture),
+          ).readAsStringSync(),
+        );
+        seedDamagedLegacyRows(raw);
+
+        final state = AgentStateDatabase.fromConnection(raw);
+
+        expect(
+          state.db.select('SELECT COUNT(*) AS n FROM sessions').single['n'],
+          greaterThan(0),
+        );
+      },
+      skip:
+          'Current migrations refuse this damaged legacy fixture: '
+          'SqliteException(787): while executing, FOREIGN KEY constraint '
+          'failed, constraint failed (code 787) in '
+          'AttachmentsSchema._migrateUserAttachmentsV2; migrations are out of '
+          'scope for task 782.',
+    );
   });
 
   group('pre-112 schedules migration', () {

@@ -325,6 +325,7 @@ advances the target branch (`main` by default).
 - Reject a test that stays green when the production logic it names is deleted, a mock that asserts the value it returned, test-only production exports or hooks or flags, a snapshot as the sole oracle, and tests of deprecated paths.
 - Choose the smallest sufficient boundary that can fail for the real defect.
 - Deleting or consolidating a test with recorded evidence is a valid outcome.
+- A change that touches database schema or a migration under `agent/lib/evolution/db` owes a rehearsal on a real old database (`cd agent && fvm dart run tool/database_upgrade_rehearsal.dart <old-database-path>`); when it did not run, the writer names the rehearsal as owed in the report.
 
 ## 5. Pull Request Delivery
 
