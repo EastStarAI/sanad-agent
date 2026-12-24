@@ -1530,6 +1530,7 @@
   "runtimeHintLocalRuntime": "حدث خطأ في بيئة التشغيل المحلية.",
   "runtimeHintStorageFull": "حرّر مساحة على القرص ثم أعد المحاولة.",
   "changeProvider": "تغيير المزوّد",
+  "changeModelOrProvider": "تغيير النموذج أو المزوّد",
   "deviceSelector": "منتقي الأجهزة",
   "noDevices": "لا توجد أجهزة",
   "deviceSettingsTitle": "إعدادات الجهاز",

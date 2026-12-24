@@ -958,8 +958,9 @@ the notice falls back to the generic sentence (no HTML stripping). A transient
 envelope (`server_error`, `internal_error`, `upstream_error`,
 `overloaded_error`, or unavailable-style message text) classifies as
 `provider_unavailable` in the generic 400, 5xx, and no-status arms, except
-that a `model_unavailable` error type or `"model is unavailable"` /
-`"model unavailable"` phrase classifies as `model_unavailable` (distinct from
+that a `model_unavailable` error type or a provider message stating
+`"model is unavailable"` / `"model unavailable"` (not merely echoing the phrase)
+classifies as `model_unavailable` (distinct from
 `model_not_found`, which remains unchanged). Auth, billing, content policy,
 context overflow, rate limits, and true model-not-found keep precedence
 (`401 + server_error` stays `auth`, and `400` auth/billing/policy/overflow
@@ -975,7 +976,10 @@ its one-line hint from the reason instead of receiving a hint field.
 - `upstream_rate_limit` (aggregator hit limit): does not exhaust the current credential; prefers failover.
 - `overloaded` (503/overload): waiting + retryable, does **not** mark the account consumed; failover allowed, offering `stop`, `retry`, and `change_provider`.
 - `provider_unavailable` (transient provider body or bare 5xx): waiting + retryable + allows failover, offering `stop`, `retry`, and `change_provider`.
-- `model_unavailable` (provider `model_unavailable` type or `"model is unavailable"` / `"model unavailable"` phrase): waiting + retryable + allows failover; gets one automatic retry (after failover candidates are exhausted), then parks `blocked` offering `stop`, `change_provider`, and `retry` (Client places Change model/provider first).
+- `model_unavailable`: waiting + retryable + allows failover; gets one automatic
+  retry after failover candidates are exhausted. Restarting during that wait
+  does not grant another retry. A repeated failure parks `blocked`, with Change
+  model or provider first on the Client and Retry still available.
 - `billing` (402/insufficient credits): blocked, **not** retried on the same instance; failover allowed.
 - `auth` (401/403): blocked with `open_provider_settings`.
 - `network_error`: up to two bounded automatic retries before the first stream

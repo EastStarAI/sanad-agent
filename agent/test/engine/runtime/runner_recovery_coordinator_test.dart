@@ -1645,6 +1645,7 @@ void main() {
       String? waitKind,
       required String resumeReason,
       int retryAttempt = 4,
+      int retryBudget = 5,
       Duration advance = const Duration(seconds: 40),
     }) async {
       final persisted = PersistedRuntimeStateRepository(isolatedState.db);
@@ -1659,7 +1660,7 @@ void main() {
         providerInstanceId: 'provider-1',
         resumeAt: clock.add(advance).toUtc().toIso8601String(),
         retryAttempt: retryAttempt,
-        retryBudget: 5,
+        retryBudget: retryBudget,
         waitKind: waitKind,
         actions: const ['stop'],
       );
@@ -1688,6 +1689,29 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       return coordinator;
     }
+
+    test('a restored unavailable-model retry parks on failure', () async {
+      final host = _SeedHost();
+      final through = await restoreAndWake(
+        host,
+        reason: RuntimeFailureReason.modelUnavailable,
+        resumeReason: 'auto_resume',
+        retryAttempt: 1,
+        retryBudget: 1,
+      );
+      final waits = timers.length;
+      final result = expectLater(
+        fail(host, through: through, statusCode: 400, body: 'Model is unavailable.'),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(timers.length, waits, reason: 'the restored wake spent the only retry');
+      await result;
+      final notice = isolatedRecovery.activeNotice('session-1')!;
+      expect(notice.status, RuntimeNoticeStatus.blocked);
+      expect(notice.retryAttempt, 1);
+      expect(notice.retryBudget, 1);
+    });
 
     test('a restored throttle does not seed the next throttle', () async {
       final host = _SeedHost();

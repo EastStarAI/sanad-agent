@@ -2810,6 +2810,7 @@
   "runtimeHintLocalRuntime": "The local runtime hit an error.",
   "runtimeHintStorageFull": "Free disk space, then retry.",
   "changeProvider": "Change Provider",
+  "changeModelOrProvider": "Change model or provider",
   "deviceSelector": "Device selector",
   "noDevices": "No devices",
   "deviceSettingsTitle": "Device Settings",

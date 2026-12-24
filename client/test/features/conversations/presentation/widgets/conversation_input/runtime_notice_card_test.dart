@@ -829,44 +829,60 @@ void main() {
         );
         expect(find.text(l10n.runtimeHintModelUnavailable), findsOneWidget);
         expect(find.text(l10n.runtimeRetryAttemptLast(1, 1)), findsOneWidget);
-      }
 
-      var retries = 0;
-      var providerChanges = 0;
-      await tester.pumpWidget(
-        host(
-          const RuntimeNotice(
-            sessionId: 'session-1',
-            requestId: 'req-1',
-            status: 'blocked',
-            reason: 'model_unavailable',
-            title: 'OpenCodeGo Model unavailable',
-            providerMessage: 'Upstream request failed: Model is unavailable.',
-            providerDisplayName: 'OpenCodeGo',
-            retryAttempt: 1,
-            retryBudget: 1,
-            actions: ['stop', 'change_provider', 'retry'],
+        var retries = 0;
+        var providerChanges = 0;
+        await tester.pumpWidget(
+          host(
+            const RuntimeNotice(
+              sessionId: 'session-1',
+              requestId: 'req-1',
+              status: 'blocked',
+              reason: 'model_unavailable',
+              title: 'OpenCodeGo Model unavailable',
+              message: 'Fallback notice message',
+              providerMessage: 'Upstream request failed: Model is unavailable.',
+              providerDisplayName: 'OpenCodeGo',
+              retryAttempt: 1,
+              retryBudget: 1,
+              actions: ['stop', 'change_provider', 'retry'],
+            ),
+            locale: locale,
+            onStop: () {},
+            onRetry: () => retries++,
+            onChangeProvider: () => providerChanges++,
           ),
-          onStop: () {},
-          onRetry: () => retries++,
-          onChangeProvider: () => providerChanges++,
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      final chipOrder = tester
-          .widgetList<OutlinedButton>(find.byType(OutlinedButton))
-          .map((button) => button.key)
-          .toList();
-      expect(chipOrder, [
-        const Key('runtime_notice_change_provider'),
-        const Key('runtime_notice_stop'),
-        const Key('runtime_notice_retry'),
-      ]);
-      await tester.tap(find.byKey(const Key('runtime_notice_change_provider')));
-      await tester.tap(find.byKey(const Key('runtime_notice_retry')));
-      expect(providerChanges, 1);
-      expect(retries, 1);
+        expect(
+          find.text('Upstream request failed: Model is unavailable.'),
+          findsOneWidget,
+        );
+        expect(find.text('Fallback notice message'), findsNothing);
+        final change = find.byKey(const Key('runtime_notice_change_provider'));
+        final retry = find.byKey(const Key('runtime_notice_retry'));
+        expect(find.text(l10n.changeModelOrProvider), findsOneWidget);
+        final chipOrder = tester
+            .widgetList<OutlinedButton>(find.byType(OutlinedButton))
+            .map((button) => button.key)
+            .toList();
+        expect(chipOrder, [
+          const Key('runtime_notice_change_provider'),
+          const Key('runtime_notice_stop'),
+          const Key('runtime_notice_retry'),
+        ]);
+        expect(
+          tester.getCenter(change).dx,
+          locale.languageCode == 'ar'
+              ? greaterThan(tester.getCenter(retry).dx)
+              : lessThan(tester.getCenter(retry).dx),
+        );
+        await tester.tap(change);
+        await tester.tap(retry);
+        expect(providerChanges, 1);
+        expect(retries, 1);
+      }
     },
   );
 

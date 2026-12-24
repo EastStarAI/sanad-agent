@@ -308,6 +308,32 @@ void main() {
       );
     });
 
+    test('400 classification does not mistake echoed text for a cause', () {
+      for (final body in [
+        'load balancer error',
+        'unbalanced parentheses in schema',
+        '{"error":{"message":"Invalid schema for tool get_balance"}}',
+        '{"error":{"message":"Unknown field billing_address"}}',
+        '{"error":{"type":"invalid_request_error","message":'
+            '"Unsupported model id: model unavailable"}}',
+        '{"error":{"message":"Invalid input: model is unavailable",'
+            '"param":"model_unavailable"}}',
+      ]) {
+        expect(
+          RuntimeFailureReason.classify(statusCode: 400, body: body),
+          RuntimeFailureReason.invalidRequest,
+          reason: body,
+        );
+      }
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: '{"error":{"message":"Your credit balance is too low"}}',
+        ),
+        RuntimeFailureReason.billing,
+      );
+    });
+
     test('model-unavailable is modelUnavailable, not modelNotFound or providerUnavailable', () {
       const openCodeBody =
           '{"error":{"type":"server_error","message":'

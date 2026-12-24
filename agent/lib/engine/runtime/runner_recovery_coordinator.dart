@@ -393,7 +393,7 @@ class RunnerRecoveryCoordinator {
   int? _restoredRetry;
 
   /// Seeds the first handled failure from a restored automatic retry: only an
-  /// automatic resume of a temporary ladder wait for the same route continues
+  /// automatic resume of a bounded ladder wait for the same route continues
   /// the bound, read before the resume notice replaces the saved counters.
   void seedRestoredRetry(
     RuntimeRecoveryService recovery,
@@ -408,7 +408,7 @@ class RunnerRecoveryCoordinator {
         saved.status != RuntimeNoticeStatus.waiting ||
         saved.waitKind != null ||
         saved.retryAttempt == null ||
-        !TransientRetryLadder.isTemporary(saved.reason)) {
+        !TransientRetryLadder.carriesRestoredAttempt(saved.reason)) {
       return;
     }
     final provider = host.turnRoute.resolveTurnRouting().providerId;
@@ -538,9 +538,10 @@ class RunnerRecoveryCoordinator {
       usageWindowEnvelope: usageWindowEnvelope,
     );
     // A restored automatic retry continues the saved bound: the seed applies
-    // only to a temporary ladder failure.
+    // only to a failure whose ladder carries the bound across restarts.
     final retryBase =
-        restoredAttempt != null && TransientRetryLadder.isTemporary(reason)
+        restoredAttempt != null &&
+            TransientRetryLadder.carriesRestoredAttempt(reason)
         ? (restoredAttempt > attempt ? restoredAttempt : attempt)
         : attempt;
     // Overflow compaction is automatic too: the per-run breaker opened by a

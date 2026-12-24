@@ -26,10 +26,10 @@ bodies from study 794, and reconcile `460b` and owning docs.
 
 - Additive wire token `model_unavailable` (from `RuntimeFailureReason.modelUnavailable`); no new field, no DB migration.
 - Precedence: `auth`, `billing`, `content_policy_blocked`, and `context_overflow` stay ahead of `model_unavailable`; `model_not_found` stays unchanged.
-- Budget: `TransientRetryLadder.budgetFor(modelUnavailable) == 1` (`modelUnavailableRetries`); failover runs first before retrying.
+- Budget: `TransientRetryLadder.budgetFor(modelUnavailable) == 1` (`modelUnavailableRetries`); failover runs first, and waking a restored wait spends the same single retry.
 - `overloaded` decision includes `RuntimeNoticeAction.changeProvider`.
 - Do not touch `agent/lib/engine/runtime/runner_recovery_coordinator.dart:513-514` (changed concurrently by task 796).
-- Client: localized title (`Model unavailable` / Arabic), existing `runtimeHintModelUnavailable` hint, countdown `Attempt 1 of 1 (last)`, `Change Provider` first and `Retry` kept; test unknown-token (older Client) and old-token (newer Client) compatibility.
+- Client: localized title (`Model unavailable` / Arabic), existing `runtimeHintModelUnavailable` hint, countdown `Attempt 1 of 1 (last)`, `Change model or provider` first and `Retry` kept; test unknown-token (older Client) and old-token (newer Client) compatibility.
 - Docs: mark `460b` superseded (landed in 693, 694, 695, 674, card 63, and 797; waiting countdown cancel is card 254), update `docs/technical/provider_protocol.md` and `docs/llms.txt`.
 
 ## Gates

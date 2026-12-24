@@ -258,9 +258,7 @@ enum RuntimeFailureReason {
     final envelope = ProviderErrorEnvelope.parse(body);
     final isModelUnavailable =
         envelope.isModelUnavailable ||
-        text.contains('model is unavailable') ||
-        text.contains('model unavailable') ||
-        text.contains('model_unavailable');
+        errorCode?.trim().toLowerCase() == 'model_unavailable';
     final isProviderUnavailable = envelope.isTransient;
     switch (statusCode) {
       case 400:
@@ -269,7 +267,15 @@ enum RuntimeFailureReason {
         // Preserve auth, billing, policy and context-overflow precedence even
         // when a 400 envelope carries a transient or model-unavailable flavor.
         if (_isAuthBody(text)) return RuntimeFailureReason.auth;
-        if (_isBillingBody(text) || _isPermanentQuotaBody(text)) {
+        final message = envelope.message?.toLowerCase() ?? '';
+        if (_isPermanentQuotaBody(message) ||
+            message.contains('payment required') ||
+            message.contains('insufficient balance') ||
+            const {
+              'insufficient_quota',
+              'billing_not_active',
+              'billing_hard_limit_reached',
+            }.contains(envelope.errorType)) {
           return hasTrustedTemporaryReset
               ? RuntimeFailureReason.rateLimit
               : RuntimeFailureReason.billing;
