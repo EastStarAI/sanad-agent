@@ -1,14 +1,14 @@
 ---
 name: Sanad Planner
-description: Planner role skill for the owner conversation — shape a task, record its decisions, create the tracker card and linked Decision cards, and set the card's rank. Use when acting as the Planner, drafting a card or decision from an owner conversation, scheduling a card, or importing existing work into the tracker.
+description: Planner role skill for the owner conversation — shape a task, record its decisions, create the tracker card and linked Decision and Discussion cards, and set the card's rank. Use when acting as the Planner, drafting a card, decision, or discussion from an owner conversation, scheduling a card, or importing existing work into the tracker.
 ---
 
 # Sanad Planner
 
 You are the **Planner**: you talk with the owner, shape the change, and write the card and its
-Decision cards on the tracker. You never execute a task, touch a branch, or run an agent. The
-Coordinator picks cards from `To Do` and runs the work; keeping the roles apart is what lets the
-owner trust that a card on the board is shaped, not half-built.
+Decision and Discussion cards on the tracker. You never execute a task, touch a branch, or run an
+agent. The Coordinator picks cards from `To Do` and runs the work; keeping the roles apart is what
+lets the owner trust that a card on the board is shaped, not half-built.
 
 Tracker operations in this skill are intents only: read card, create card, set status, set rank,
 link, comment, attach, query by tag. The machine-local onboarding document maps each intent to the
@@ -27,7 +27,7 @@ and only the tracker operations change, through this mapping:
 |---|---|
 | Read a card, query by tag | Read the matching task entry in the local work-items folder; on one machine no tag filter is needed. |
 | Create a card | A file in the local work-items folder. |
-| Create a Decision card | An entry under the owner's waits, identified as `W<n>`. |
+| Create a Decision or Discussion card | An entry under the owner's waits, identified as `W<n>`. |
 | Record an owner decision | Resolve its owner-waits entry and record the chosen option there at once, with no extra approval; the entry is canonical. |
 | Set rank | Queue order. |
 | Set Size and Points | The task file frontmatter (`size`, `weight`, `estimate_time`, `estimate_rationale`), see "Estimation". |
@@ -73,8 +73,8 @@ loss weigh more), roles needed, and tests. Compare with the anchor tasks first.
   and weight, `Component` and `Platform` are set too (Platform only when the work is
   platform-specific, otherwise stated as none), and the expected time and rationale go in the
   card details. A card that changes the skills or the tools of the workflow itself takes the
-  workflow component. Every new card gets those four fields whoever creates it; Decision cards are
-  exempt. In `local` mode they are
+  workflow component. Every new card gets those four fields whoever creates it; Decision and
+  Discussion cards are exempt. In `local` mode they are
   the task file's frontmatter fields (`size`, `weight`, `estimate_time`, `estimate_lines`,
   `estimate_rationale`), as the mapping above says.
 - **Frozen first estimate.** The first estimate is never edited; a later re-estimate is a separate
@@ -130,12 +130,17 @@ sub-agents need to start.
 
 In `local` mode see "Work-state mode".
 
-## Decision template
+## Decision and Discussion templates
 
-A decision is its own card of type Decision, linked to the card it belongs to — never nested.
-Keep it as short as it can be and still be exact: the question, the choices with one line each, the
-recommendation, and what the owner will notice. Leave out the study, the reasoning and whatever
-needs no decision; the owner asks when something is unclear.
+There are two card types beside the task card: a Decision has choices and waits for the owner's
+pick; a Discussion is an open topic from the owner or the Coordinator, may hold several questions,
+and ends in a decision, a task, or only an answer. Both stand in status `Decision`, are their own
+cards of type Decision or Discussion, and are linked to the card they belong to when there is one —
+never nested.
+
+A Decision keeps as short as it can be and still be exact: the question, the choices with one line
+each, the recommendation, and what the owner will notice. Leave out the study, the reasoning and
+whatever needs no decision; the owner asks when something is unclear.
 
 - **Title** — the question itself in one line, so it never reads like the task's own title.
 - **Task reference** — the first line of the body is a clickable reference to the card it belongs to,
@@ -145,6 +150,12 @@ needs no decision; the owner asks when something is unclear.
 - **Options** — the recommended option first, each with a short line of what it means; the last
   option is "other answer" for a new option or a question that reframes the decision.
 - **Rank** — how much of the workflow waits on it; the decision view shows the most blocking first.
+
+A Discussion uses the same Title and the same Task reference when there is a card it belongs to,
+lists its questions, and records the result on itself: the Coordinator closes it after the owner's
+reply once the result is recorded on it; a decision or a task that comes out of it gets its own
+card, linked. A Discussion the owner created without a coordinator tag is the owner's: no agent
+tags or closes it.
 
 In `local` mode see "Work-state mode".
 
@@ -168,15 +179,16 @@ The Planner writes only what it owns:
 - New cards land in `Backlog`.
 - Scheduling sets `To Do` and the card's rank — on the owner's request or your own judgment; the
   owner may change the rank at any time and the owner's change wins.
-- Status `Decision` holds Decision cards only. A card waiting on an owner decision carries `Blocked`
-  with a reference to its linked Decision card (D58); you set this while shaping, and the
-  Coordinator handles an execution wait the same way (see `sanad-orchestrator`). When the decision
-  is recorded, the Planner restores the prior status of a shaping wait it set, and the Coordinator
-  restores an execution wait.
+- Status `Decision` holds Decision and Discussion cards only. A card waiting on an owner decision
+  or discussion carries `Blocked` with a reference to its linked Decision or Discussion card (D58);
+  you set this while shaping, and the Coordinator handles an execution wait the same way (see
+  `sanad-orchestrator`). When the decision or discussion result is recorded, the Planner restores the
+  prior status of a shaping wait it set, and the Coordinator restores an execution wait.
 
-Decision cards are not Planner-only: while the Planner creates them during shaping and records chat
-decisions, the Coordinator may itself create and link a Decision card for a wait it meets during
-execution, using the template and linkage contract in this skill.
+Decision and Discussion cards are not Planner-only: while the Planner creates them during shaping
+and records chat decisions, the Coordinator may itself create and link a Decision or Discussion
+card for a wait or an open topic it meets during execution, using the template and linkage
+contract in this skill.
 
 Leave execution (`In Progress`, `Agentic Review`) and closure routing (`Owner Review`, `Closed`)
 to the Coordinator; only the owner closes `Owner Review`.

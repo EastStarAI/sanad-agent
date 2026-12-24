@@ -171,6 +171,7 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
     final body = widget.notice.providerMessage ?? widget.notice.message ?? '';
     final countdown = widget.notice.providerMessage == null ? null : _remaining;
     final gaveUp = _gaveUpText(context);
+    final modelUnavailable = widget.notice.reason == 'model_unavailable';
     final stopChip = widget.notice.actions.contains('stop')
         ? _ActionChip(
             actionKey: const Key('runtime_notice_stop'),
@@ -190,14 +191,15 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
             widget.notice.actions.contains('continue_with_provider')
         ? _ActionChip(
             actionKey: const Key('runtime_notice_change_provider'),
-            label: AppLocalizations.of(context)!.changeProvider,
+            label: modelUnavailable
+                ? AppLocalizations.of(context)!.changeModelOrProvider
+                : AppLocalizations.of(context)!.changeProvider,
             onPressed: widget.onChangeProvider,
           )
         : null;
-    // An unavailable model cannot recover on the same route, so the provider
-    // change leads. Retry stays: the Agent owns which actions exist and keeps
-    // Retry for every parked failure.
-    final providerChangeFirst = widget.notice.reason == 'model_not_found';
+    // Changing the route is the most useful action for a model failure.
+    final providerChangeFirst =
+        widget.notice.reason == 'model_not_found' || modelUnavailable;
     final actionChips = <Widget>[
       if (providerChangeFirst && changeProviderChip != null) changeProviderChip,
       if (stopChip != null) stopChip,
@@ -337,6 +339,7 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
       case 'invalid_request':
         return l10n.runtimeHintInvalidRequest;
       case 'model_not_found':
+      case 'model_unavailable':
         return l10n.runtimeHintModelUnavailable;
       case 'provider_unavailable':
         return l10n.runtimeHintProviderUnavailable;
@@ -369,6 +372,7 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
       'overloaded' => (l10n.runtimeTitleOverloaded, true),
       'provider_unavailable' => (l10n.runtimeTitleProviderUnavailable, true),
       'model_not_found' => (l10n.runtimeTitleModelNotFound, true),
+      'model_unavailable' => (l10n.runtimeTitleModelUnavailable, true),
       'timeout' => (l10n.runtimeTitleTimeout, false),
       'network_error' => (l10n.runtimeTitleNetwork, false),
       'tls_certificate' => (l10n.runtimeTitleTls, false),

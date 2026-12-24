@@ -74,6 +74,9 @@ jobs:
       client_analyze: ${{ steps.paths.outputs.client_analyze }}
       client_tests: ${{ steps.paths.outputs.client_tests }}
       client_web: ${{ steps.paths.outputs.client_web }}
+      client_ios: ${{ steps.paths.outputs.client_ios }}
+      client_macos: ${{ steps.paths.outputs.client_macos }}
+      client_android: ${{ steps.paths.outputs.client_android }}
       sanad_dev: ${{ steps.paths.outputs.sanad_dev }}
       docs_governance: ${{ steps.paths.outputs.docs_governance }}
       release_security: ${{ steps.paths.outputs.release_security }}
@@ -198,6 +201,22 @@ jobs:
           native_inputs=false
           sanad_dev_inputs=false
           platform_changed=false
+          client_ios=false
+          client_macos=false
+          client_android=false
+          # A native Client file selects its own platform's compile lane,
+          # including a local plugin under `client/third_party/*/<platform>/`;
+          # the Client dependency manifests select all three because every
+          # platform build resolves them. Windows and Linux have no compile lane.
+          select_client_compile_lane() {
+            case "$1" in
+              client/ios/*|client/third_party/*/ios/*) client_ios=true ;;
+              client/macos/*|client/third_party/*/macos/*) client_macos=true ;;
+              client/android/*|client/third_party/*/android/*) client_android=true ;;
+              client/pubspec.yaml|client/pubspec.lock)
+                client_ios=true; client_macos=true; client_android=true ;;
+            esac
+          }
           # `agent/test/fixtures/cli_relay_grammar.json` is Agent-owned but the
           # Client reads it as a cross-component contract, so a change to it
           # must run the Client lanes too. Add every Agent-to-Client contract
@@ -212,6 +231,7 @@ jobs:
             if match_any "$path" "${native_patterns[@]+"${native_patterns[@]}"}"; then native_inputs=true; fi
             if match_any "$path" "${sanad_dev_patterns[@]+"${sanad_dev_patterns[@]}"}"; then sanad_dev_inputs=true; fi
             if match_any "$path" "${platform_patterns[@]+"${platform_patterns[@]}"}"; then platform_changed=true; fi
+            select_client_compile_lane "$path"
           done < "$RUNNER_TEMP/changed"
           # A broken classifier must never skip validation, so every path that
           # matches nothing at all, every event without a changed-path diff
@@ -260,6 +280,7 @@ jobs:
             echo "A path that can change any lane matched (or the classifier could not decide): running every validation lane."
             agent=true; client=true; docs=true; release=true; security=true
             native_inputs=true; sanad_dev_inputs=true
+            client_ios=true; client_macos=true; client_android=true
           fi
 
           # ---- Post-merge complement run -------------------------------------
@@ -481,6 +502,11 @@ jobs:
             echo "client_analyze=$(keep_proven client-analyze "$client")"
             echo "client_tests=$(keep_proven client-tests "$client")"
             echo "client_web=$(keep_proven client-web "$client")"
+            # Not part of the post-merge proof reduction: a compile lane costs
+            # little and a skipped one would be a missing proof, not a saved job.
+            echo "client_ios=$client_ios"
+            echo "client_macos=$client_macos"
+            echo "client_android=$client_android"
             echo "sanad_dev=$(keep_proven sanad-dev "$sanad_dev_inputs")"
             echo "docs_governance=$(keep_proven docs-governance "$docs")"
             echo "release_security=$release_security"
@@ -1081,6 +1107,66 @@ jobs:
           fvm flutter pub get
           fvm flutter test --platform chrome test/web/web_startup_platform_guard_test.dart 2>&1 | tail -5
 
+  # Compile-only native lanes: a native Client change must reach a compiler, not
+  # only a review. Each lane is gated on its own classify output (its platform
+  # tree, including a `client/third_party/*/<platform>/` plugin, or the Client
+  # dependency manifests) and needs no signing identity, secret, or private
+  # file, so it also runs in a fork pull request. D30
+  # ordering keeps at most two macOS jobs running: the iOS lane shares stage 4
+  # with `sanad-dev-platforms`, the Android lane (Ubuntu) runs beside them, and
+  # the macOS lane waits for the iOS one.
+  client-ios-compile:
+    name: Compile client for iOS
+    needs: [classify, client-web]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_ios == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-fvm
+      - name: Compile the iOS app for the simulator
+        working-directory: client
+        run: |
+          fvm flutter pub get
+          fvm flutter build ios --simulator --debug
+
+  client-android-compile:
+    name: Compile client for Android
+    needs: [classify, client-web]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_android == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-fvm
+      # The native-asset build hook needs the GTK 3, X11, and Xi development
+      # packages, like the Client test lane.
+      - name: Install native-asset build dependencies
+        timeout-minutes: 8
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libgtk-3-dev libasound2-dev
+      - name: Compile the Android debug APK
+        working-directory: client
+        run: |
+          fvm flutter pub get
+          fvm flutter build apk --debug
+
+  client-macos-compile:
+    name: Compile client for macOS
+    needs: [classify, client-ios-compile]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_macos == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-fvm
+      - name: Compile the macOS app
+        working-directory: client
+        run: |
+          fvm flutter pub get
+          fvm flutter build macos --debug
+
   sanad-dev-platforms:
     name: sanad-dev bootstrap (${{ matrix.os }})
     # macOS ordering: this lane stays after the CLI matrix and native-stt so its
@@ -1190,6 +1276,7 @@ jobs:
           scripts/ci/test_workflow_fork_guards.sh
           scripts/ci/test_pr_label_check.sh
           scripts/ci/test_platform_paths.sh
+          scripts/ci/test_compile_lane_paths.sh
           scripts/ci/test_release_macos_gate.sh
           scripts/ci/test_hosting_envelope.rb
           ! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' \
@@ -1520,7 +1607,7 @@ jobs:
     # D30 envelope stage 5: run only after every CI lane (including its macOS
     # lanes) has finished, so the called suite's two macOS jobs never overlap
     # CI work. The schedule condition remains canonical-repository only.
-    needs: [sanad-dev-platforms, client-web, docs-governance, release-security]
+    needs: [sanad-dev-platforms, client-web, docs-governance, release-security, client-ios-compile, client-macos-compile, client-android-compile]
     if: github.repository == 'EastStarAI/sanad-agent' && github.event_name == 'schedule'
     permissions:
       contents: read
@@ -1592,7 +1679,7 @@ jobs:
   all-required:
     name: All required checks pass
     if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent')
-    needs: [classify, history, agent-checks, agent-tests, supervisor-skill, cli-automation, native-stt, client-analyze, client-tests, client-web, sanad-dev-platforms, docs-governance, release-security, sensitive-review, macos-full-suite]
+    needs: [classify, history, agent-checks, agent-tests, supervisor-skill, cli-automation, native-stt, client-analyze, client-tests, client-web, client-ios-compile, client-macos-compile, client-android-compile, sanad-dev-platforms, docs-governance, release-security, sensitive-review, macos-full-suite]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1607,6 +1694,9 @@ jobs:
           CLIENT_ANALYZE: ${{ needs.client-analyze.result }}
           CLIENT_TESTS: ${{ needs.client-tests.result }}
           CLIENT_WEB: ${{ needs.client-web.result }}
+          CLIENT_IOS: ${{ needs.client-ios-compile.result }}
+          CLIENT_MACOS: ${{ needs.client-macos-compile.result }}
+          CLIENT_ANDROID: ${{ needs.client-android-compile.result }}
           SANAD_DEV_PLATFORMS: ${{ needs.sanad-dev-platforms.result }}
           DOCS: ${{ needs.docs-governance.result }}
           RELEASE_SECURITY: ${{ needs.release-security.result }}
@@ -1622,12 +1712,15 @@ jobs:
             ${{ needs.classify.outputs.client_tests }} ${{ needs.classify.outputs.client_web }}
             ${{ needs.classify.outputs.sanad_dev }} ${{ needs.classify.outputs.docs_governance }}
             ${{ needs.classify.outputs.release_security }}
+            ${{ needs.classify.outputs.client_ios }} ${{ needs.classify.outputs.client_macos }}
+            ${{ needs.classify.outputs.client_android }}
         run: |
           set -euo pipefail
           test "$CLASSIFY" = success
           test "$HISTORY" = success
           results=("$AGENT_CHECKS" "$AGENT_TESTS" "$SUPERVISOR_SKILL" "$CLI_AUTOMATION" "$NATIVE_STT"
-            "$CLIENT_ANALYZE" "$CLIENT_TESTS" "$CLIENT_WEB" "$SANAD_DEV_PLATFORMS" "$DOCS" "$RELEASE_SECURITY")
+            "$CLIENT_ANALYZE" "$CLIENT_TESTS" "$CLIENT_WEB" "$SANAD_DEV_PLATFORMS" "$DOCS" "$RELEASE_SECURITY"
+            "$CLIENT_IOS" "$CLIENT_MACOS" "$CLIENT_ANDROID")
           read -r -a required <<< "$REQUIRED"
           test "${#required[@]}" -eq "${#results[@]}"
           for i in "${!results[@]}"; do

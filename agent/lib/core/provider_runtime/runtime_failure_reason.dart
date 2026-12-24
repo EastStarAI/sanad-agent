@@ -23,6 +23,7 @@ enum RuntimeFailureReason {
   payloadTooLarge,
   invalidRequest,
   modelNotFound,
+  modelUnavailable,
   contentPolicyBlocked,
   toolRuntimeError,
   localRuntimeError,
@@ -91,7 +92,11 @@ enum RuntimeFailureReason {
           retryable: true,
           allowAutoFailover: true,
           allowManualRetry: true,
-          uiActions: [RuntimeNoticeAction.stop, RuntimeNoticeAction.retry],
+          uiActions: [
+            RuntimeNoticeAction.stop,
+            RuntimeNoticeAction.retry,
+            RuntimeNoticeAction.changeProvider,
+          ],
         );
       case providerUnavailable:
         return const FailureDecision(
@@ -158,6 +163,19 @@ enum RuntimeFailureReason {
           allowAutoFailover: true,
           allowManualRetry: false,
           uiActions: [RuntimeNoticeAction.changeProvider],
+        );
+      case modelUnavailable:
+        return const FailureDecision(
+          noticeStatus: RuntimeNoticeStatus.waiting,
+          severity: RuntimeNoticeSeverity.warning,
+          retryable: true,
+          allowAutoFailover: true,
+          allowManualRetry: true,
+          uiActions: [
+            RuntimeNoticeAction.stop,
+            RuntimeNoticeAction.changeProvider,
+            RuntimeNoticeAction.retry,
+          ],
         );
       case contentPolicyBlocked:
         return const FailureDecision(
@@ -237,11 +255,31 @@ enum RuntimeFailureReason {
     // no status, or an in-stream structured error); auth, billing, policy,
     // overflow, rate-limit and true model-not-found precedence is decided
     // before it.
-    final isProviderUnavailable = ProviderErrorEnvelope.parse(body).isTransient;
+    final envelope = ProviderErrorEnvelope.parse(body);
+    final isModelUnavailable =
+        envelope.isModelUnavailable ||
+        errorCode?.trim().toLowerCase() == 'model_unavailable';
+    final isProviderUnavailable = envelope.isTransient;
     switch (statusCode) {
       case 400:
         // Some providers return 400 for an invalid/unknown model id.
         if (isModelNotFoundBody) return RuntimeFailureReason.modelNotFound;
+        // Preserve auth, billing, policy and context-overflow precedence even
+        // when a 400 envelope carries a transient or model-unavailable flavor.
+        if (_isAuthBody(text)) return RuntimeFailureReason.auth;
+        final message = envelope.message?.toLowerCase() ?? '';
+        if (_isPermanentQuotaBody(message) ||
+            message.contains('payment required') ||
+            message.contains('insufficient balance') ||
+            const {
+              'insufficient_quota',
+              'billing_not_active',
+              'billing_hard_limit_reached',
+            }.contains(envelope.errorType)) {
+          return hasTrustedTemporaryReset
+              ? RuntimeFailureReason.rateLimit
+              : RuntimeFailureReason.billing;
+        }
         // Some providers return 400 for content-policy violations.
         if (isContentPolicyBody) {
           return RuntimeFailureReason.contentPolicyBlocked;
@@ -249,6 +287,9 @@ enum RuntimeFailureReason {
         // OpenAI-compatible providers often return 400 for context overflow.
         if (text.contains('context length') || text.contains('maximum context')) {
           return RuntimeFailureReason.contextOverflow;
+        }
+        if (isModelUnavailable) {
+          return RuntimeFailureReason.modelUnavailable;
         }
         if (isProviderUnavailable) {
           return RuntimeFailureReason.providerUnavailable;
@@ -334,9 +375,7 @@ enum RuntimeFailureReason {
     if (isModelNotFoundBody) {
       return RuntimeFailureReason.modelNotFound;
     }
-    if (text.contains('invalid api key') ||
-        text.contains('incorrect api key') ||
-        text.contains('invalid_api_key')) {
+    if (_isAuthBody(text)) {
       return RuntimeFailureReason.auth;
     }
     // A local full disk is never a provider failure; it is checked before the
@@ -347,10 +386,7 @@ enum RuntimeFailureReason {
     if (_isTlsFailureBody(text)) {
       return RuntimeFailureReason.tlsCertificate;
     }
-    if (text.contains('insufficient') && text.contains('credit') ||
-        text.contains('billing') ||
-        text.contains('payment required') ||
-        text.contains('balance')) {
+    if (_isBillingBody(text)) {
       return RuntimeFailureReason.billing;
     }
     if (_isPermanentQuotaBody(text)) {
@@ -423,6 +459,9 @@ enum RuntimeFailureReason {
         text.contains('unprocessable entity')) {
       return RuntimeFailureReason.invalidRequest;
     }
+    if (isModelUnavailable) {
+      return RuntimeFailureReason.modelUnavailable;
+    }
     if (isProviderUnavailable) {
       return RuntimeFailureReason.providerUnavailable;
     }
@@ -432,6 +471,17 @@ enum RuntimeFailureReason {
     }
     return RuntimeFailureReason.unknown;
   }
+
+  static bool _isAuthBody(String text) =>
+      text.contains('invalid api key') ||
+      text.contains('incorrect api key') ||
+      text.contains('invalid_api_key');
+
+  static bool _isBillingBody(String text) =>
+      (text.contains('insufficient') && text.contains('credit')) ||
+      text.contains('billing') ||
+      text.contains('payment required') ||
+      text.contains('balance');
 
   static bool _isNetworkFailureBody(String text) {
     return text.contains('upstream connect error') ||

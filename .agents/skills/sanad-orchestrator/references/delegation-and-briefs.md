@@ -87,7 +87,7 @@ Browser agents use their own browser, check for an existing signed-in session, l
 
 | Role | Output | Done when |
 |---|---|---|
-| Planner | shaped card, linked Decision cards, rank | the card is `To Do` and every open decision is on a Decision card |
+| Planner | shaped card, linked Decision and Discussion cards, rank | the card is `To Do` and every open decision is on a Decision card |
 | Coordinator | briefs, clean task→plan merges, verification, status form | the card is routed and the plan-branch push is green |
 | Study | decision list (coordinator-closable / owner-only), root cause, draft task file | the draft exists at `<out-dir>/<id>-task.draft.md` |
 | Critic | findings on the study or design | every finding has a severity and a location |
