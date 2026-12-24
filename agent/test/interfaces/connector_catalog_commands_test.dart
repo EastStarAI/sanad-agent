@@ -556,6 +556,7 @@ WorkspaceConnectorCoordinator _pinnedConnectorCoordinator({
     getWorkspaceRecordById: (_) => null,
     resolveWorkspacePathById: (_) async => null,
     resolveWorkspacePath: (_) async => null,
+    readStoredWorkspaces: () async => const [],
     mcpRuntimeManager: McpRuntimeManager(
       settingsStore: settingsStore,
       oauthService: oauthService,

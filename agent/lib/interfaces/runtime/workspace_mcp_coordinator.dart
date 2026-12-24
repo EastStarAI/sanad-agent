@@ -5,9 +5,9 @@ import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
-import 'package:sanad_agent/capabilities/mcp/mcp_runtime_support.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_session_usage.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 
 /// Coordinates MCP configuration snapshotting, mutations, export,
@@ -22,6 +22,8 @@ class WorkspaceMcpCoordinator {
     resolveWorkspacePathById,
     required Future<String?> Function(String workspaceIdOrPath)
     resolveWorkspacePath,
+    required Future<List<Map<String, dynamic>>> Function()
+    readStoredWorkspaces,
     required McpRuntimeManager mcpRuntimeManager,
     required McpOAuthService mcpOAuthService,
   })  : _getSanadHome = getSanadHome,
@@ -29,6 +31,7 @@ class WorkspaceMcpCoordinator {
         _getWorkspaceRecordById = getWorkspaceRecordById,
         _resolveWorkspacePathById = resolveWorkspacePathById,
         _resolveWorkspacePath = resolveWorkspacePath,
+        _readStoredWorkspaces = readStoredWorkspaces,
         _mcpRuntimeManager = mcpRuntimeManager,
         _mcpOAuthService = mcpOAuthService;
 
@@ -39,9 +42,15 @@ class WorkspaceMcpCoordinator {
   final Future<String?> Function(String workspaceId) _resolveWorkspacePathById;
   final Future<String?> Function(String workspaceIdOrPath)
   _resolveWorkspacePath;
+  final Future<List<Map<String, dynamic>>> Function() _readStoredWorkspaces;
 
   final McpRuntimeManager _mcpRuntimeManager;
   final McpOAuthService _mcpOAuthService;
+  late final McpSessionUsage _sessionUsage = McpSessionUsage(
+    runtimeManager: _mcpRuntimeManager,
+    getSanadHome: () => _sanadHome,
+    readStoredWorkspaces: _readStoredWorkspaces,
+  );
   static final Logger _logger = Logger('WorkspaceMcpCoordinator');
   Future<void> _mcpMutationTail = Future<void>.value();
 
@@ -300,19 +309,10 @@ class WorkspaceMcpCoordinator {
     );
     await _cleanupReplacedMcpSecrets(settingsStore, replacedRefs);
 
-    // The listing owns no cross-workspace teardown, so the mutation that
-    // disables or removes a connector closes its own live session: otherwise a
-    // disabled stdio connector's child process would run until the daemon
-    // restarts. A changed configuration keeps the session (the pool replaces
-    // it on the next connect) but fences a listing already running for it.
-    // `forgetServer` also fences; other workspaces re-list on their next turn.
-    if (existing != null) {
-      if (existing.enabled != server.enabled) {
-        await _mcpRuntimeManager.forgetServer(server.name);
-      } else if (isMcpConnectionConfigChanged(existing, server)) {
-        _mcpRuntimeManager.fenceToolSpecs(server.name);
-      }
-    }
+    // The pool is shared by connector name: a changed configuration fences its
+    // running listing, and a connector turned off here releases its session
+    // only when no workspace still resolves it.
+    await _sessionUsage.apply(before: existing, after: server);
 
     return readMcpSnapshot(workspaceId: workspaceId);
   }
@@ -369,7 +369,10 @@ class WorkspaceMcpCoordinator {
       workspacePath: resolvedWorkspacePath,
       document: settingsStore.encodeMcpServersDocument(servers),
     );
-    await _mcpRuntimeManager.forgetServer(serverName);
+    // One workspace's entry may be the only one naming this connector, but
+    // the pool is shared by name: keep the session while another workspace
+    // still resolves it.
+    await _sessionUsage.releaseIfUnused(serverName);
     await _cleanupReplacedMcpSecrets(settingsStore, removedRefs);
 
     return readMcpSnapshot(workspaceId: workspaceId);
