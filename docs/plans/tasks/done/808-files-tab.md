@@ -257,6 +257,8 @@ and the three follow-up repairs recorded by review 804.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
-| writer | deepseek-v4.1-flash (writer) | - | - | - | filled by coordinator at landing |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 142.3 | 6.6 | resources or environment, rework round, unclassified | 2 attempts; cause retrying; route terminal-only; route terminal-only; resources or environment 0.3m; rework round 6.3m; unclassified 0.1m |
+| reviewer r1 [review-808-files-tab] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-808-files-tab-r2] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 8.2 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: pending coordinator landing record.
+Estimate vs actual: time 210m vs 157.8m wall; lines 950 vs 3037; weight 5 vs -; review rounds 2
