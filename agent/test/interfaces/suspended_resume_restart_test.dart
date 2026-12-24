@@ -2578,6 +2578,205 @@ void main() {
         skip: Platform.isWindows,
       );
     }
+
+    test(
+      'a suspended answer with a deleted execution root is refused once, '
+      'kept idle, and never resumed again after another restart',
+      () async {
+        final tempRoot = Directory.systemTemp.createTempSync(
+          'suspended-missing-root-',
+        );
+        addTearDown(() {
+          try {
+            if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+        final gone = Directory('${tempRoot.path}/deleted-root')..createSync();
+        gone.deleteSync();
+        final sessionDb = SessionDB.fromState(stateDb);
+        const cases =
+            <
+              ({
+                String label,
+                String toolName,
+                String slug,
+                Map<String, dynamic> decision,
+                bool background,
+              })
+            >[
+              (
+                label: 'permission',
+                toolName: 'shell_execute',
+                slug: 'permission',
+                decision: {'allowed': false},
+                background: false,
+              ),
+              (
+                label: 'question',
+                toolName: 'system_ask_user',
+                slug: 'question',
+                decision: {'answer': 'yes'},
+                background: false,
+              ),
+              (
+                label: 'secret',
+                toolName: SecretToolNames.request,
+                slug: 'secret',
+                decision: {'allowed': false, SecretAcquisition.outcomeKey: 'skipped'},
+                background: false,
+              ),
+              (
+                label: 'background',
+                toolName: 'system_ask_user',
+                slug: 'background',
+                decision: {'answer': 'yes'},
+                background: true,
+              ),
+            ];
+
+        for (final item in cases) {
+          final now = DateTime.now().toUtc();
+          final sessionId = 'session-missing-${item.slug}';
+          final requestId = 'req-missing-${item.slug}';
+          final toolCallId = 'call-missing-${item.slug}';
+          final workItemId = 'work-missing-${item.slug}';
+          final backgroundTaskId = 'task-missing-${item.slug}';
+          stateDb.db.execute(
+            "INSERT INTO sessions (session_id, model, created_at, updated_at) "
+            "VALUES ('$sessionId', 'gpt-4o', ?, ?)",
+            [now.toIso8601String(), now.toIso8601String()],
+          );
+          sessionDb.saveSuspendedCheckpoint(
+            SuspendedCheckpoint(
+              checkpointId: 'checkpoint-missing-${item.slug}',
+              sessionId: sessionId,
+              requestId: requestId,
+              toolCallId: toolCallId,
+              toolName: item.toolName,
+              status: 'awaiting_permission',
+              toolArguments: const {'command': 'echo never'},
+              permissionPayload: const {'command': 'echo never'},
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          if (item.background) {
+            repo.backgroundTasks.insertTask(
+              BackgroundToolTaskRecord(
+                taskId: backgroundTaskId,
+                sessionId: sessionId,
+                toolCallId: toolCallId,
+                toolName: item.toolName,
+                runId: 'run-missing-${item.slug}',
+                generation: 1,
+                status: BackgroundToolTaskStatus.awaitingUser,
+                movedAt: now,
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+          } else {
+            repo.insertWorkItem(
+              SessionWorkItem(
+                workItemId: workItemId,
+                sessionId: sessionId,
+                requestId: 'turn-missing-${item.slug}',
+                sequence: 0,
+                state: SessionWorkState.waiting,
+                attempt: 0,
+                continuationMetadata: {
+                  'owner_run_id': 'run-missing-${item.slug}',
+                  'owner_generation': 1,
+                  'currently_executing_tools': [toolCallId],
+                },
+                payload: const {
+                  'message': 'run the command',
+                  'eventMetadata': <String, dynamic>{},
+                },
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+          }
+          when(mockSessionManager.getSessionMetadata(sessionId)).thenReturn({
+            'execution_root': gone.path,
+            'model': 'mock-model',
+          });
+          when(
+            mockSessionManager.getSuspendedCheckpointByRequestId(requestId),
+          ).thenAnswer(
+            (_) => sessionDb.getSuspendedCheckpointByRequestId(requestId),
+          );
+          when(
+            mockSessionManager.deleteSuspendedCheckpointByRequestId(requestId),
+          ).thenAnswer((_) {
+            sessionDb.deleteSuspendedCheckpointByRequestId(requestId);
+          });
+
+          final checkpointStore = SuspendedCheckpointStore(
+            sessionManager: mockSessionManager,
+          );
+          final service = SuspendedResumeService(
+            checkpointStore: checkpointStore,
+            sessionManager: mockSessionManager,
+            runtimeCatalog: runtimeCatalog,
+            runtimeContextBuilder: const RuntimeContextBuilder(
+              skillRegistry: SkillRegistry(),
+            ),
+            workspaceRuntimeService: workspaceRuntimeService,
+            permissionManager: getIt<PermissionManager>(),
+            persistedState: repo,
+          );
+          final responses = <GatewayResponse>[];
+          Future<bool> answer() => item.background
+              ? service.resumeBackgroundDecision(
+                  requestId: requestId,
+                  decision: item.decision,
+                  emitResponse: (response) async => responses.add(response),
+                )
+              : service.resumeFromDecision(
+                  requestId: requestId,
+                  decision: item.decision,
+                  emitResponse: (response) async => responses.add(response),
+                );
+
+          expect(await answer(), isTrue, reason: item.label);
+          expect(responses, hasLength(1), reason: 'one refusal per answer');
+          final refusal = responses.single;
+          expect(refusal.isComplete, isTrue, reason: item.label);
+          expect(refusal.message.role, MessageRole.assistant);
+          expect(refusal.message.metadata?['error_code'], 'turn_failed');
+          expect(refusal.message.content, startsWith('Error:'));
+          expect(
+            refusal.message.content,
+            contains('Execution root directory does not exist'),
+            reason: item.label,
+          );
+          expect(
+            sessionDb.getSuspendedCheckpointByRequestId(requestId),
+            isNull,
+            reason: 'the answered checkpoint is gone for ${item.label}',
+          );
+          if (item.background) {
+            expect(
+              repo.backgroundTasks.findTask(backgroundTaskId),
+              isNull,
+              reason: 'the background record is deleted',
+            );
+          } else {
+            expect(
+              repo.findWorkItem(workItemId)?.state,
+              SessionWorkState.cancelled,
+              reason: item.label,
+            );
+            expect(repo.findActiveWorkItem(sessionId), isNull, reason: item.label);
+          }
+
+          expect(await answer(), isFalse, reason: 'settled once for ${item.label}');
+          expect(responses, hasLength(1), reason: item.label);
+        }
+      },
+    );
   });
 }
 

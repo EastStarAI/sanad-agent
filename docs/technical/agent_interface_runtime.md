@@ -362,6 +362,16 @@ ownership are removed and the durable FIFO is allowed to drain. This prevents
 an `idle` database snapshot from coexisting with admission that still queues
 new messages.
 
+A suspended answer whose execution root or registered workspace folder is gone
+is refused before adopting a run or building tools. `ExecutionTargetResolver`
+owns the root check and `LocalRuntimeOrchestrator.buildSessionMetadata` owns
+the missing registered-workspace message; the refusal emits one terminal
+assistant error (`error_code: turn_failed`) carrying that existing message,
+cancels the owned work item or deletes the background record, removes the
+checkpoint, runs no command or model request, and closes the suspended/busy
+projection so Stop, Retry, and the next turn work. The cleared claim makes a
+second resume or restart a no-op.
+
 Startup reconciles runtime notices against active non-terminal work before
 hydration. A notice with no active work owner is deleted as orphan state, and a
 global restore-failure fallback may block only sessions that still have active
