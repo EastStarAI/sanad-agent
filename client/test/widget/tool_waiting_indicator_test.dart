@@ -77,6 +77,33 @@ void main() {
       expect(find.byKey(const Key('moved_tool_waiting')), findsNothing);
       expect(find.byType(TerminalToolTile), findsOneWidget);
     });
+
+    testWidgets('a moved shell row keeps its partial output and never the notice', (
+      tester,
+    ) async {
+      await pumpMovedEvent(
+        tester,
+        toolName: 'shell_execute',
+        state: 'running',
+        expanded: true,
+        output: 'partial line\nStill running in the background as task task-1. '
+            'The result will arrive in this conversation by itself.',
+      );
+
+      expect(find.textContaining('partial line'), findsOneWidget);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+    });
+
+    testWidgets('a settled moved secret row hides the notice', (tester) async {
+      await pumpMovedEvent(
+        tester,
+        toolName: 'system_request_secret',
+        state: 'done',
+        expanded: true,
+      );
+
+      expect(find.textContaining('Still running in the background'), findsNothing);
+    });
   });
 }
 
@@ -86,6 +113,7 @@ Future<void> pumpMovedEvent(
   String state = 'awaiting_user',
   Locale locale = const Locale('en'),
   bool expanded = false,
+  String output = 'Still running in the background as task task-1.',
 }) {
   return tester.pumpWidget(
     MaterialApp(
@@ -107,7 +135,7 @@ Future<void> pumpMovedEvent(
             tool: {
               'name': toolName,
               'input': {'query': 'test'},
-              'output': 'Still running in the background as task task-1.',
+              'output': output,
             },
           ),
         ),

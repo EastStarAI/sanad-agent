@@ -396,10 +396,30 @@ void main() {
       });
     }
 
+    testWidgets('a finished moved row never shows the notice as the answer in English and Arabic', (tester) async {
+      await _pumpTile(
+        tester,
+        moved(state: 'done', input: questionInput, output: moveNotice),
+      );
+
+      expect(find.text('Which mode?'), findsOneWidget);
+      expect(find.textContaining('Still running in the background'), findsNothing);
+      expect(find.text('User Answer:'), findsNothing);
+      expect(find.text('Finished'), findsOneWidget);
+
+      await _pumpTile(
+        tester,
+        moved(state: 'delivered', input: questionInput, output: moveNotice),
+        locale: const Locale('ar'),
+      );
+
+      expect(find.textContaining('Still running in the background'), findsNothing);
+      expect(find.text('انتهت'), findsOneWidget);
+    });
+
     testWidgets('an old row without the block keeps a safe neutral line', (
       tester,
-    ) async {
-      await _pumpTile(
+    ) async {      await _pumpTile(
         tester,
         CanonicalEvent(
           id: 'event-old',

@@ -62,6 +62,18 @@ class BackgroundToolState {
   /// states it.
   bool get isTerminal => !isRunning;
 
+  /// The first entry of a moved call ends with the model-directed notice that
+  /// starts with this sentence; it is never user-facing text, so a row shows
+  /// only the partial output before it.
+  // shortcut: the notice copy is pinned by the plan appendix; if the Agent
+  // rewords it, upgrade the block with a structured first-entry flag.
+  String withoutModelNotice(String text) {
+    final marker = 'Still running in the background as task $taskId.';
+    final index = text.lastIndexOf(marker);
+    if (index < 0) return text;
+    return text.substring(0, index).trimRight();
+  }
+
   /// Parses the block, or null when it is absent or malformed. Capability
   /// parsing never throws on data another device chose.
   static BackgroundToolState? fromJson(Object? raw) {

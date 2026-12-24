@@ -67,8 +67,12 @@ class AskUserToolTile extends StatelessWidget {
   Widget _buildMoved(BuildContext context, BackgroundToolState background) {
     final l10n = AppLocalizations.of(context)!;
     final question = _questionText(event.toolInput);
+    final rawOutput = event.toolOutput;
+    final output = rawOutput is String
+        ? background.withoutModelNotice(rawOutput)
+        : rawOutput;
 
-    final pairs = _answerPairs(event.toolOutput);
+    final pairs = _answerPairs(output);
     if (pairs.isNotEmpty) return _buildAnswerPairs(context, pairs);
 
     if (background.isAwaitingUser) {
@@ -113,7 +117,7 @@ class AskUserToolTile extends StatelessWidget {
       );
     }
     if (background.isFinished) {
-      final answer = _answerText(event.toolOutput);
+      final answer = _answerText(output);
       if (answer != null) {
         return _buildTextAnswer(context, question: question, answer: answer);
       }
@@ -121,7 +125,7 @@ class AskUserToolTile extends StatelessWidget {
         context,
         question: question,
         icon: Icons.check_circle_outline_rounded,
-        line: l10n.askUserNoAnswerProvided,
+        line: l10n.backgroundTaskStateFinished,
       );
     }
     // Still running: answering resumes the task, so the row never claims to
