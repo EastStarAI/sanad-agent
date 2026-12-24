@@ -1,4 +1,5 @@
 import 'package:sanad_agent/capabilities/skills/skill_identity.dart';
+import 'package:sanad_agent/capabilities/skills/skill_load_service.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 
@@ -90,14 +91,22 @@ abstract final class SkillReminder {
     ];
     final pathsByName = <String, Set<String>>{};
     for (final skill in [...source, ...tail]) {
-      if (skill.path != null) {
-        pathsByName.putIfAbsent(skill.name, () => {}).add(skill.path!);
+      final path = skill.path;
+      if (path != null && _inSkillRoot(path)) {
+        pathsByName.putIfAbsent(skill.name, () => {}).add(path);
       }
     }
     final labels = <String>[];
     final seen = <String>{};
     final emitted = <String>{};
     for (final skill in remaining) {
+      final path = skill.path;
+      if (path != null && !_inSkillRoot(path)) {
+        // Outside a skill root the name cannot resolve; keep the path the
+        // model can read again.
+        if (seen.add(path)) labels.add(path);
+        continue;
+      }
       if (!emitted.add(skill.name)) continue;
       final paths = pathsByName[skill.name] ?? const <String>{};
       if (paths.length > 1) {
@@ -105,7 +114,10 @@ abstract final class SkillReminder {
         // whichever root skill_load resolves first, so keep each path.
         final group = {
           for (final entry in remaining)
-            if (entry.name == skill.name && entry.path != null) entry.path!,
+            if (entry.name == skill.name &&
+                entry.path != null &&
+                _inSkillRoot(entry.path!))
+              entry.path!,
         };
         for (final path in group.isEmpty ? {skill.name} : group) {
           if (seen.add(path)) labels.add(path);
@@ -133,9 +145,12 @@ abstract final class SkillReminder {
         if (call.name == 'skill_load' &&
             !(results[call.id]?.toolResult?.isError ?? false)) {
           final label = call.arguments['skill']?.toString().trim() ?? '';
-          final name = SkillIdentity.canonical(label);
-          if (name.isNotEmpty && !label.contains('\n')) {
-            add(_SkillRef(name: name, path: null));
+          if (label.isNotEmpty && !label.contains('\n')) {
+            final path = _loadSourcePath(results[call.id]);
+            final name = SkillIdentity.canonical(
+              path == null ? label : _folderName(path),
+            );
+            if (name.isNotEmpty) add(_SkillRef(name: name, path: path));
           }
         }
         for (final match in _skillPath.allMatches(call.arguments.toString())) {
@@ -154,6 +169,37 @@ abstract final class SkillReminder {
   static String _folderName(String path) {
     final folderPath = path.substring(0, path.length - '/SKILL.md'.length);
     return folderPath.substring(folderPath.lastIndexOf('/') + 1);
+  }
+
+  /// Every registry skill root ends in `skills`, `commands`, or `omc-learned`.
+  static bool _inSkillRoot(String path) {
+    final folderPath = path.substring(0, path.length - '/SKILL.md'.length);
+    final slash = folderPath.lastIndexOf('/');
+    if (slash < 0) return false;
+    final root = folderPath.substring(0, slash);
+    return root == 'skills' ||
+        root.endsWith('/skills') ||
+        root == 'commands' ||
+        root.endsWith('/commands') ||
+        root == 'omc-learned' ||
+        root.endsWith('/omc-learned');
+  }
+
+  /// The SKILL.md path a successful `skill_load` result reported loading.
+  static String? _loadSourcePath(Message? result) {
+    final text = result?.content ?? '';
+    if (!text.startsWith(SkillLoadService.sourcePrefix)) return null;
+    final path = text
+        .substring(SkillLoadService.sourcePrefix.length)
+        .split('\n')
+        .first
+        .trim();
+    if (!path.endsWith('/SKILL.md') ||
+        path.contains(r'$') ||
+        path.contains('*')) {
+      return null;
+    }
+    return path;
   }
 }
 
