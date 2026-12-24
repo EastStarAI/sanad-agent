@@ -133,6 +133,66 @@ class SuspendedCheckpointRepository {
     });
   }
 
+  /// Updates a claimed decision after its vault write succeeded; a row that is
+  /// no longer claimed stays untouched.
+  void updateResolvedDecision({
+    required String requestId,
+    required Map<String, dynamic> resolvedDecision,
+  }) {
+    SqliteTransaction.joinOrRun(_db, () {
+      _db.execute(
+        '''
+        UPDATE suspended_checkpoints
+        SET resolved_decision = ?, updated_at = ?
+        WHERE request_id = ? AND status = 'decision_ready'
+        ''',
+        [
+          jsonEncode(resolvedDecision),
+          DateTime.now().toIso8601String(),
+          requestId,
+        ],
+      );
+    });
+  }
+
+  /// Removes checkpoints whose own tool result is already in history, so a
+  /// crash between the result commit and the checkpoint delete cannot resume a
+  /// call that already finished. A background move notice or an unfinished task
+  /// is not an outcome and keeps its card.
+  static void deleteWithResultInHistory(Database db) {
+    db.execute('''
+      DELETE FROM suspended_checkpoints
+      WHERE EXISTS (
+        SELECT 1 FROM messages AS message
+        WHERE message.session_id = suspended_checkpoints.session_id
+          AND (message.history_status = 'active' OR
+               message.history_status IS NULL)
+          AND json_extract(message.data, '\$.role') = 'tool'
+          AND json_extract(message.data, '\$.toolCallId') =
+              suspended_checkpoints.tool_call_id
+          AND (
+            json_extract(message.data, '\$.metadata.background.state') IN
+              ('done', 'error', 'cancelled', 'timedOut', 'interrupted',
+               'delivered')
+            OR (
+              json_extract(message.data, '\$.metadata.background') IS NULL
+              AND instr(
+                COALESCE(json_extract(message.data, '\$.content'), ''),
+                'Still running in the background as task '
+              ) = 0
+            )
+          )
+      )
+    ''');
+  }
+
+  void deleteWithResultInHistoryNow() {
+    SqliteTransaction.joinOrRun(
+      _db,
+      () => deleteWithResultInHistory(_db),
+    );
+  }
+
   /// Retires checkpoint statuses older builds wrote after a live answer.
   ///
   /// `approved` had not proved the side effect did not start, so it becomes a
@@ -220,6 +280,26 @@ class SuspendedCheckpointRepository {
 
   void deleteSuspendedCheckpointByToolCallId(String toolCallId) {
     SqliteTransaction.joinOrRun(_db, () => deleteByToolCallId(_db, toolCallId));
+  }
+
+  /// Deletes an answered checkpoint when its real tool result is saved, even
+  /// while a background task row is still live; an unresolved wait stays.
+  static void deleteAnsweredByToolCallId(Database db, String toolCallId) {
+    db.execute(
+      '''
+      DELETE FROM suspended_checkpoints
+      WHERE tool_call_id = ?
+        AND (status <> 'awaiting_permission' OR resolved_decision IS NOT NULL)
+      ''',
+      [toolCallId],
+    );
+  }
+
+  void deleteAnsweredSuspendedCheckpointByToolCallId(String toolCallId) {
+    SqliteTransaction.joinOrRun(
+      _db,
+      () => deleteAnsweredByToolCallId(_db, toolCallId),
+    );
   }
 
   /// Deletes the checkpoint of one call in one session, whatever owns it.

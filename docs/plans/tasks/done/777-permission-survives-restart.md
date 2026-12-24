@@ -212,7 +212,9 @@ claim (3), live PermissionManager executing_tool mark (3), and legacy approved
 foreground (1) / legacy denied (2). The repair expanded the matrix to 51
 scenarios (successful live InteractiveUserInput foreground/background with
 question and secret skip/submit, restored executing moved-running, legacy
-approved moved-running) and all 51 pass.
+approved moved-running) and all 51 pass. Round 6 closed the accepted secret
+gap, added the post-vault row, and made result save plus answered-checkpoint
+delete one transaction with startup stale-row cleanup.
 
 | Durable write (status; writer) | Answer / placement | Crash right after this write (post-fix) | Verdict |
 |---|---|---|---|
@@ -221,8 +223,9 @@ approved moved-running) and all 51 pass.
 | `decision_ready`; live `LivePermissionAdmission.admitLive` claim now stores sanitized `resolved_decision` with status | allow, deny, question, secret skip, secret submit; foreground, moved while waiting, background | The conditional claim writes status and decision atomically; startup reclaim resumes the stored unrun decision once (foreground resume or background decision resume), so no dead card and nothing is left waiting; a later Cancel refuses because the decision already won; allow is not replayed after `executing_tool` | correct (repaired) |
 | `decision_ready`; restored `SuspendedDecisionClaims` / `SuspendedResumeService` claim with decision | allow, deny, question, secret skip, secret submit; foreground waiting, moved/background | Foreground `resuming` returns to `waiting` and reclaim resumes the stored decision once; background task stays owned and its decision resumes once; Cancel refuses because the decision already won; one result, no replay for deny/question/skip | correct |
 | `decision_ready`; restored fallback `store.claimDecision` when no persisted state | allow, deny, question | `claimDecision` now accepts and stores `resolved_decision` in the same conditional UPDATE as `decision_ready`; recovery resumes the stored decision once; no dead card, no unresolved wait, Cancel refuses | correct (repaired) |
-| `decision_ready`; secret-submit claim stores sanitized `stored` (`{allowed: true, secret_outcome: stored, secret_names: [...]}`) before `PreparedSecretDecision.commit` writes the vault | secret submit; foreground, moved/background | Wait survival is repaired: the claim stores only the value-free sanitized decision, and startup resumes exactly one value-free result with no replay. Left as-is for the vault write itself: a crash after the claim and before commit leaves the secret absent because a value never enters the checkpoint and recovery does not replay the vault write; foreground work completes once | correct for survival with documented vault-write limit (left as-is) |
-| `decision_ready` then result transaction delete (successful live `InteractiveUserInput.request` no longer deletes early; cancelled unanswered waits use status-checked unresolved delete) | question, secret skip/submit; foreground, moved/background | Successful live answer keeps its checkpoint with `resolved_decision` until the tool result transaction deletes it, so a crash in that gap resumes the stored answer once; only an unanswered cancelled wait removes its unresolved row; after the result transaction commits, no card/wait/result is lost | correct (repaired) |
+| `decision_ready`; live/restored secret-submit claim stores sanitized `{allowed: true, secret_outcome: not_saved}` (no names) before `PreparedSecretDecision.commit` writes the vault | secret submit; foreground, moved/background | A crash or vault failure after the claim and before the vault commit leaves `not_saved` (or `failed` on a refused write); startup resumes exactly one value-free error result saying the secret was not saved and to ask the user again; no value enters the checkpoint, database, log or result | correct (repaired) |
+| `decision_ready`; secret vault commit succeeds and updates the row to `stored` (with names) before the tool result saves | secret submit; foreground, moved/background | Live and restored paths update the claim to `stored` only after `UserSecretVault.store` succeeds; a crash after that point before the result resumes `stored` names once with the vault value present and no replay of the vault write | correct (repaired) |
+| result transaction; successful tool result save + answered checkpoint delete in one SQLite transaction (successful live `InteractiveUserInput.request` no longer deletes early; cancelled unanswered waits use status-checked unresolved delete) | question, secret skip/submit, allow, deny; foreground, moved/background | A tool result save and its answered checkpoint deletion commit together, including while a background task row is live; a crash before commit leaves neither result nor deletion, and an older crash's leftover checkpoint with its result already in history is removed at startup before reconciliation or resume and never replayed | correct (repaired) |
 | `executing_tool`; restored `SuspendedResumeService` mark before `resumeAfterToolCall` | allow; foreground, moved while waiting, moved while running | Recovery treats the call as started, never replays it, and produces one interrupted/unknown outcome through the existing path; a running background task settles interrupted and delivers one entry | correct |
 | `executing_tool`; live `PermissionManager` now marks before the allowed side effect | allow; foreground, moved while waiting, moved while running | The allowed path writes `executing_tool` after its stored decision and before `_persistDecision`/tool execution; a crash after the mark never replays the started command: foreground gets one interrupted/unknown outcome, a running background task is settled interrupted and delivered once; Cancel refuses | correct (repaired) |
 | `approved`; legacy live `PermissionManager` row now retired at startup | allow; foreground, moved while waiting, moved while running | Startup retires `approved` to `executing_tool` before reconciliation, so it is conservatively treated as started: no replay, foreground one interrupted/unknown outcome, background task settled and delivered once; the legacy row never stored a usable decision | correct (repaired conservatively; legacy decision not recoverable) |
@@ -235,24 +238,28 @@ post-answer status on denial and only marks `executing_tool` on allow;
 `InteractiveUserInput` leaves successful answers for the result transaction and
 uses status-checked `deleteUnresolvedSuspendedCheckpointByRequestId` only for a
 cancelled unanswered wait. Startup calls
-`PersistedRuntimeStateRepository.retireLegacySuspendedCheckpointStatuses`
-before both the reconciler and recovery restorer read statuses, so no recovery
-branch knows `approved`/`denied`; legacy `approved` becomes `executing_tool`
-and legacy `denied` becomes `decision_ready` with `{"allowed":false}`.
+`PersistedRuntimeStateRepository.retireLegacySuspendedCheckpointStatuses` and
+`deleteSuspendedCheckpointsWithResultInHistory` before both the reconciler and
+recovery restorer read statuses, so no recovery branch knows
+`approved`/`denied` and no checkpoint whose result is already in history is
+resumed. Legacy `approved` becomes `executing_tool` and legacy `denied`
+becomes `decision_ready` with `{"allowed":false}`. Secret-submit claims start as
+`not_saved` and update to `stored` only after the vault commit succeeds on the
+live and restored paths; a crash or vault failure in between resumes
+`not_saved`/`failed`, telling the model the secret was not saved and to ask the
+user again, and no value ever enters the checkpoint, database, log or result.
 
-Known limit left as-is (secret submit): the sanitized decision is stored in
-the same claim, never a secret value, and vault commit follows the claim. A
-crash in that gap resumes the value-free result once but cannot recover the
-vault write; values deliberately never enter the checkpoint. This preserves
-the value-free invariant and Cancel safety with the smallest repair and is
-documented in the owning runtime docs.
-
-Verification after the repair: `answer_survives_crash_test.dart` 51 scenarios
-passed (3532ms); runtime recovery/bridge focused group 94 tests passed
-(9753ms); evolution checkpoint/runtime-state group 108 tests passed (7593ms);
-capability permission/secret/input group 32 tests passed (6504ms); interface
-bridge/resume/runtime group 167 tests passed (9092ms); agent guards 43 tests
-passed (18461ms); `fvm dart analyze` clean; both root Ruby landing checks
+Verification after the r6 repair: round-6 tests were red on 317660a63
+(liveClaim/restoredClaim foreground and background secret-submit,
+liveInteractiveSuccess write probe, stale startup cleanup, 2 secret-bridge,
+2 metadata, reconciler wording, atomic runner). After repair:
+`answer_survives_crash_test.dart` 3 tests (51 scenarios + stale cleanup + move
+notice) passed in the 34-test focused runtime/secret group (4039ms);
+`agent_runner_test.dart` 85 passed (19443ms); capability permission/secret/
+input group 82 passed (6254ms); evolution checkpoint/runtime-state group 102
+passed (8463ms); interface restart/resume/background group 79 passed (7642ms);
+interface bridge focused group 48 passed (3554ms); agent guards 43 passed
+(13865ms); `fvm dart analyze` clean (6.4s); both root Ruby landing checks
 exited 0. Local commit only.
 
 ## Acceptance Criteria

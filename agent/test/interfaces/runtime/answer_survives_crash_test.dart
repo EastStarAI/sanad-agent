@@ -93,6 +93,165 @@ void main() {
       );
     },
   );
+
+  test(
+    'a stale answered checkpoint with its result in history is removed at startup',
+    () async {
+      await SanadHomeBootstrap.identity().prepare();
+      await getIt.reset();
+      getIt.allowReassignment = true;
+      SessionManager.resetForTesting();
+      final state = AgentStateDatabase.inMemory();
+      try {
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        state.db.execute('''
+          INSERT INTO sessions (session_id, model, created_at, updated_at)
+          VALUES ('$_sessionId', 'model-a', '2026-12-24', '2026-12-24')
+        ''');
+        final persisted = PersistedRuntimeStateRepository.fromState(state);
+        getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+        final sessionManager = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessionManager);
+        final scenario = _dummyScenario('shell_execute');
+        sessionManager.saveSessionHistory(_sessionId, [
+          Message(role: MessageRole.user, content: 'run the tool'),
+          Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(
+                id: _toolCallId,
+                name: 'shell_execute',
+                arguments: _toolArgumentsFor(scenario),
+              ),
+            ],
+          ),
+          Message(
+            role: MessageRole.tool,
+            toolCallId: _toolCallId,
+            content: 'hello',
+            metadata: const {'tool_call_id': _toolCallId, 'is_error': false},
+          ),
+        ]);
+        await _seedCheckpoint(
+          state,
+          status: 'decision_ready',
+          requestId: _requestId,
+          toolCallId: _toolCallId,
+          toolName: 'shell_execute',
+          arguments: _toolArgumentsFor(scenario),
+          resolvedDecision: const {'allowed': true, 'scope': 'once'},
+        );
+        await _seedWorkItem(
+          persisted,
+          state: SessionWorkState.waiting,
+          toolCallId: _toolCallId,
+        );
+
+        final recovery = await _RecoveryHarness.start(state);
+        await recovery.recover();
+
+        expect(
+          recovery.decisionResumes,
+          isEmpty,
+          reason:
+              'the result is already durable, so the stale checkpoint must '
+              'not be resumed again',
+        );
+        expect(recovery.restoredTurnIsResume, isEmpty);
+        expect(
+          _checkpointByRequest(state, _requestId),
+          isNull,
+          reason: 'a checkpoint whose result is in history is removed at startup',
+        );
+        final toolRows = recovery.sessionManager
+            .getMessages(_sessionId)
+            .where(
+              (message) =>
+                  message.role == MessageRole.tool &&
+                  message.toolCallId == _toolCallId,
+            )
+            .toList();
+        expect(toolRows, hasLength(1));
+      } finally {
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        state.dispose();
+      }
+    },
+  );
+
+  test(
+    'a waiting card survives startup when history only holds its move notice',
+    () async {
+      await SanadHomeBootstrap.identity().prepare();
+      await getIt.reset();
+      getIt.allowReassignment = true;
+      SessionManager.resetForTesting();
+      final state = AgentStateDatabase.inMemory();
+      try {
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        state.db.execute('''
+          INSERT INTO sessions (session_id, model, created_at, updated_at)
+          VALUES ('$_sessionId', 'model-a', '2026-12-24', '2026-12-24')
+        ''');
+        final persisted = PersistedRuntimeStateRepository.fromState(state);
+        getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+        final sessionManager = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessionManager);
+        final scenario = _dummyScenario('shell_execute');
+        sessionManager.saveSessionHistory(_sessionId, [
+          Message(role: MessageRole.user, content: 'run in background'),
+          Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(
+                id: _toolCallId,
+                name: 'shell_execute',
+                arguments: _toolArgumentsFor(scenario),
+              ),
+            ],
+          ),
+          Message(
+            role: MessageRole.tool,
+            toolCallId: _toolCallId,
+            content:
+                'partial\nStill running in the background as task $_taskId. '
+                'The result will arrive in this conversation by itself.',
+            metadata: const {'tool_call_id': _toolCallId, 'is_error': false},
+          ),
+        ]);
+        await _seedCheckpoint(
+          state,
+          status: 'awaiting_permission',
+          requestId: _requestId,
+          toolCallId: _toolCallId,
+          toolName: 'shell_execute',
+          arguments: _toolArgumentsFor(scenario),
+        );
+        await _seedBackgroundTask(
+          persisted,
+          toolCallId: _toolCallId,
+          toolName: 'shell_execute',
+        );
+
+        final recovery = await _RecoveryHarness.start(state);
+        await recovery.recover();
+
+        final checkpoint = _checkpointByRequest(state, _requestId);
+        expect(
+          checkpoint?.status,
+          'awaiting_permission',
+          reason: 'a move notice is not an outcome and must keep its card',
+        );
+        final task = recovery.persisted.backgroundTasks.findTask(_taskId);
+        expect(task?.status, BackgroundToolTaskStatus.awaitingUser);
+      } finally {
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        state.dispose();
+      }
+    },
+  );
 }
 
 const _sessionId = 'session-answer-crash';
@@ -347,6 +506,7 @@ Future<void> _runScenario(_Scenario scenario) async {
 
   final state = AgentStateDatabase.inMemory();
   SecretVaults? vaults;
+  _ProbingSecretStore? secretStore;
   try {
     getIt.registerSingleton<AgentStateDatabase>(state);
     state.db.execute('''
@@ -360,7 +520,8 @@ Future<void> _runScenario(_Scenario scenario) async {
     getIt.registerSingleton<SessionManager>(sessionManager);
 
     if (_needsVault(scenario)) {
-      vaults = await SecretVaults.open(store: MemoryAgentSecretStore());
+      secretStore = _ProbingSecretStore();
+      vaults = await SecretVaults.open(store: secretStore);
     }
 
     switch (scenario.phase) {
@@ -389,6 +550,7 @@ Future<void> _runScenario(_Scenario scenario) async {
           persisted,
           sessionManager,
           vaults,
+          secretStore,
         );
       case 'liveExecuting':
         await _runLiveExecuting(
@@ -404,6 +566,7 @@ Future<void> _runScenario(_Scenario scenario) async {
           state,
           persisted,
           sessionManager,
+          vaults,
         );
       case 'restoredFallbackClaim':
         await _runRestoredFallbackClaim(
@@ -525,8 +688,7 @@ Map<String, dynamic> _sanitizedDecisionFor(
       return const {
         'session_id': _sessionId,
         'allowed': true,
-        SecretAcquisition.outcomeKey: 'stored',
-        SecretAcquisition.namesKey: ['DEMO_TOKEN'],
+        SecretAcquisition.outcomeKey: 'not_saved',
       };
     }
     return const {
@@ -816,6 +978,16 @@ class _Crash implements Exception {
   final String point;
   @override
   String toString() => '_Crash($point)';
+}
+
+class _ProbingSecretStore extends MemoryAgentSecretStore {
+  void Function(String key, String value)? onWrite;
+
+  @override
+  Future<void> write(String key, String value) async {
+    onWrite?.call(key, value);
+    return super.write(key, value);
+  }
 }
 
 class _CrashStore extends SuspendedCheckpointStore {
@@ -1315,9 +1487,31 @@ class _RecoveryHarness {
     final toolName = _toolNameFor(scenario);
     expect(resume.toolName, toolName);
     if (toolName == SecretToolNames.request) {
-      final expectedOutcome = answer == 'secret_submit' ? 'stored' : 'skipped';
-      expect(resume.forcedOutput, contains('"status":"$expectedOutcome"'));
-      expect(resume.forcedIsError, isFalse);
+      final secretCommitted =
+          scenario.phase == 'liveInteractiveSuccess' ||
+          scenario.phase == 'liveInteractiveSave';
+      if (answer == 'secret_submit') {
+        if (secretCommitted) {
+          expect(resume.forcedOutput, contains('"status":"stored"'));
+          expect(resume.forcedIsError, isFalse);
+        } else {
+          expect(
+            resume.forcedOutput,
+            contains('"status":"not_saved"'),
+            reason: 'a crash before the vault write must not claim stored',
+          );
+          expect(resume.forcedOutput, contains('The secret was not saved'));
+          expect(
+            resume.forcedOutput,
+            contains('Ask the user to provide it again.'),
+          );
+          expect(resume.forcedOutput, isNot(contains('"status":"stored"')));
+          expect(resume.forcedIsError, isTrue);
+        }
+      } else {
+        expect(resume.forcedOutput, contains('"status":"skipped"'));
+        expect(resume.forcedIsError, isFalse);
+      }
       expect(executedTools, 0);
     } else if (toolName == 'system_ask_user') {
       expect(resume.forcedOutput, 'README.md');
@@ -1660,6 +1854,13 @@ Future<void> _runLiveClaim(
     expect(recovery.persisted.backgroundTasks.findTask(_taskId), isNull);
   }
   recovery.expectNoOpenWait();
+  if (tool == SecretToolNames.request && answer == 'secret_submit') {
+    expect(
+      vaults?.custom.ids,
+      isEmpty,
+      reason: 'a crash before the vault write leaves no stored value',
+    );
+  }
 }
 
 Future<void> _runLiveInteractiveSuccess(
@@ -1668,6 +1869,7 @@ Future<void> _runLiveInteractiveSuccess(
   PersistedRuntimeStateRepository persisted,
   SessionManager sessionManager,
   SecretVaults? vaults,
+  _ProbingSecretStore? secretStore,
 ) async {
   final tool = _toolNameFor(scenario);
   final answer = _effectiveAnswer(scenario);
@@ -1716,9 +1918,21 @@ Future<void> _runLiveInteractiveSuccess(
   final requestId = bridge
       .pendingPermissionRequestIdsForSession(_sessionId)
       .single;
+  if (tool == SecretToolNames.request && answer == 'secret_submit') {
+    secretStore?.onWrite = (key, value) {
+      final during = _checkpointByRequest(state, requestId);
+      expect(
+        during?.resolvedDecision?[SecretAcquisition.outcomeKey],
+        'not_saved',
+        reason: 'the claim must not say stored before the vault write',
+      );
+      expect(during?.resolvedDecision?[SecretAcquisition.namesKey], isNull);
+    };
+  }
   final outcome = await bridge.handlePermissionResponse(
     _answerEvent(requestId, answer),
   );
+  secretStore?.onWrite = null;
   expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
   final decision = await decisionFuture;
   expect(decision, isNotNull);
@@ -1734,6 +1948,14 @@ Future<void> _runLiveInteractiveSuccess(
   if (tool == SecretToolNames.request) {
     expect(jsonEncode(remaining!.resolvedDecision), isNot(contains(_secretValue)));
     if (answer == 'secret_submit') {
+      expect(
+        remaining.resolvedDecision?[SecretAcquisition.outcomeKey],
+        'stored',
+        reason: 'a successful vault commit updates the claim to stored',
+      );
+      expect(remaining.resolvedDecision?[SecretAcquisition.namesKey], [
+        'DEMO_TOKEN',
+      ]);
       expect(vaults!.custom.read('DEMO_TOKEN'), _secretValue);
     } else {
       expect(vaults!.custom.ids, isEmpty);
@@ -1840,6 +2062,7 @@ Future<void> _runRestoredClaim(
   AgentStateDatabase state,
   PersistedRuntimeStateRepository persisted,
   SessionManager sessionManager,
+  SecretVaults? vaults,
 ) async {
   final tool = _toolNameFor(scenario);
   final answer = _effectiveAnswer(scenario);
@@ -1902,7 +2125,7 @@ Future<void> _runRestoredClaim(
     expect(jsonEncode(afterClaim!.resolvedDecision), isNot(contains(_secretValue)));
   }
 
-  final recovery = await _RecoveryHarness.start(state);
+  final recovery = await _RecoveryHarness.start(state, vaults: vaults);
   await recovery.recover();
   recovery.expectExactlyOneResume(scenario, answer: answer);
   if (scenario.placement == _Placement.foreground) {
@@ -1911,6 +2134,13 @@ Future<void> _runRestoredClaim(
     expect(recovery.persisted.backgroundTasks.findTask(_taskId), isNull);
   }
   recovery.expectNoOpenWait();
+  if (tool == SecretToolNames.request && answer == 'secret_submit') {
+    expect(
+      vaults?.custom.ids,
+      isEmpty,
+      reason: 'a restored claim crashed before the vault write stores nothing',
+    );
+  }
 }
 
 Future<void> _runRestoredFallbackClaim(

@@ -521,6 +521,12 @@ class PersistedRuntimeStateRepository {
     _suspendedCheckpoints.retireLegacyDecisionStatusesNow();
   }
 
+  /// Removes checkpoints whose own tool result is already in history, before
+  /// reconciliation or recovery can resume them again.
+  void deleteSuspendedCheckpointsWithResultInHistory() {
+    _suspendedCheckpoints.deleteWithResultInHistoryNow();
+  }
+
   SuspendedDecisionClaim? claimSuspendedDecision({
     required SuspendedCheckpoint checkpoint,
     Map<String, dynamic>? decision,

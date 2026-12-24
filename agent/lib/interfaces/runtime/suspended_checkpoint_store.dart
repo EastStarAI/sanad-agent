@@ -55,6 +55,29 @@ class SuspendedCheckpointStore {
     );
   }
 
+  Future<void> updateResolvedDecision({
+    required String requestId,
+    required Map<String, dynamic> resolvedDecision,
+  }) async {
+    final manager = _sessionManager;
+    if (manager != null) {
+      manager.updateSuspendedCheckpointResolvedDecision(
+        requestId: requestId,
+        resolvedDecision: resolvedDecision,
+      );
+      return;
+    }
+    final checkpoint = await getByRequestId(requestId);
+    if (checkpoint != null) {
+      await save(
+        checkpoint.copyWith(
+          resolvedDecision: resolvedDecision,
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+    }
+  }
+
   Future<void> deleteByRequestId(String requestId) async {
     _manager.deleteSuspendedCheckpointByRequestId(requestId);
   }

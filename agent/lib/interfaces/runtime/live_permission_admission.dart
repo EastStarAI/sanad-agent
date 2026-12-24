@@ -87,6 +87,19 @@ class LivePermissionAdmission {
     return null;
   }
 
+  /// Moves a claimed decision to `stored` only after its vault commit
+  /// succeeded, so a crash before that commit never claims a stored secret.
+  Future<void> persistClaimedDecision(
+    String requestId,
+    Map<String, dynamic> decision,
+  ) async {
+    if (!getIt.isRegistered<SuspendedCheckpointStore>()) return;
+    await getIt<SuspendedCheckpointStore>().updateResolvedDecision(
+      requestId: requestId,
+      resolvedDecision: decision,
+    );
+  }
+
   /// Records that one call's wait was answered.
   ///
   /// [runsTool] is true only when the answer lets the call run: a later Cancel

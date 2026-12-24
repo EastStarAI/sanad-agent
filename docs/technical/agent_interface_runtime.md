@@ -213,9 +213,12 @@ interrupted outcome rather than replaying the side effect. Current checkpoints
 never write `approved`/`denied`: startup retires legacy `approved` as started
 (`executing_tool`) and legacy `denied` as a stored refusal (`decision_ready`
 with `allowed:false`) before reconciliation. Only a value-free sanitized secret
-decision enters `resolved_decision`; its vault write follows the claim, so a
-crash in that gap resumes the sanitized decision once without replaying the
-vault write and never persists a secret value.
+decision enters `resolved_decision`: the claim stores it as `not_saved`, and
+only a successful vault commit moves it to `stored` with the names on the live
+and restored paths; a vault refusal becomes `failed`. A crash or vault failure
+in between resumes the honest sanitized result once without replaying the
+vault write, tells the model the secret was not saved and that it can ask the
+user again, and never persists a secret value.
 
 A forced timeout deliberately preserves ambiguous durable tool state for
 startup recovery. Automatic startup remains fail-closed. Any later manual
@@ -316,11 +319,16 @@ into canonical requests and resolves responses back into pending runtime work.
 The first valid permission response claims resolution atomically. The live
 claim and the restored claim (including the fallback without persisted state)
 both store the sanitized `resolved_decision` in the same checkpoint row write
-that moves it to `decision_ready`; startup reclaim resumes that stored unrun
-decision once. If in-memory waiters were lost during restart, persisted
-suspension state is the fallback owner. A successful `InteractiveUserInput`
-answer leaves its checkpoint for the tool result transaction to delete; only a
-cancelled unanswered wait uses the status-checked unresolved delete.
+that moves it to `decision_ready` (a secret starts `not_saved` and is updated to
+`stored` only after its vault commit succeeds); startup reclaim resumes that
+stored unrun decision once. If in-memory waiters were lost during restart,
+persisted suspension state is the fallback owner. The live tool result history
+save and deletion of its answered checkpoint commit in one SQLite transaction
+on every result-saving path, including while a background task row is live; an
+unresolved wait is preserved. Startup removes any checkpoint whose result is
+already in history before reconciliation or recovery, so an older crash's
+leftover answer is never resumed again. Only a cancelled unanswered wait uses
+the status-checked unresolved delete.
 
 An unresolved suspended checkpoint that matches every currently executing tool
 call is authoritative evidence that the turn is waiting for user input.

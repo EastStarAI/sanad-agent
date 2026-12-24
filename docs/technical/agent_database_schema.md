@@ -361,15 +361,20 @@ tool call as an interrupted side effect. The first response claims the
 checkpoint from `awaiting_permission` to `decision_ready` and stores
 `resolved_decision` in that same conditional write; a later allowed permission
 marks `executing_tool` before its side effect, while a denial or question
-answer remains `decision_ready` until the result transaction deletes it.
-Startup reclaims a stored unrun decision once; `executing_tool` is never
-replayed and settles as interrupted/unknown. Current builds write no
-`approved` or `denied` rows; startup retires legacy `approved` rows to
-`executing_tool` and legacy `denied` rows to `decision_ready` with
-`{"allowed":false}` before recovery reads checkpoints. Successful
-`system_ask_user` / `system_request_secret` answers leave the `decision_ready`
-row for the tool result transaction to delete; only an unanswered cancelled
-wait uses the status-checked unresolved delete.
+answer remains `decision_ready` until the result transaction deletes it. A
+secret decision starts as `not_saved` (no names) and is updated to `stored`
+only after the vault write succeeds on the live or restored path; a vault
+refusal becomes `failed`. No secret value enters this table. Startup reclaims
+a stored unrun decision once; `executing_tool` is never replayed and settles
+as interrupted/unknown. Current builds write no `approved` or `denied` rows;
+startup retires legacy `approved` rows to `executing_tool` and legacy `denied`
+rows to `decision_ready` with `{"allowed":false}` before recovery reads
+checkpoints. Saving a live tool result and deleting its answered checkpoint
+commit in one transaction on every result-saving path, including while a
+background task row is still live, while an unresolved wait is preserved.
+Startup removes a checkpoint whose own result is already in history before
+reconciliation or recovery, so an older crash row is never resumed again. Only
+an unanswered cancelled wait uses the status-checked unresolved delete.
 
 ### 3.5. `workspaces` Table
 

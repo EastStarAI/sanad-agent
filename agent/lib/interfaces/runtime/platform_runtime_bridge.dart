@@ -556,10 +556,11 @@ class PlatformRuntimeBridge {
     // Prepare the value-free decision before the atomic claim so the claim
     // itself persists what a crash recovery needs; values stay in memory
     // until the vault write after the claim.
-    final prepared = _secretAcquisition.prepare({
-      ...payload,
-      'session_id': pending.sessionId,
-    });
+    final prepared = _prepareSecret(
+      pending.sessionId,
+      pending.requestId,
+      payload,
+    );
     final admission = await _waitAdmission.admitLive(
       pending,
       isStillWaiting: () => _isStillWaiting(pending),
@@ -779,10 +780,7 @@ class PlatformRuntimeBridge {
           event.payload,
         );
         if (failure != null) return failure;
-        prepared = _secretAcquisition.prepare({
-          ...event.payload,
-          'session_id': sessionId,
-        });
+        prepared = _prepareSecret(sessionId, requestId, event.payload);
       } else {
         final isAskUser = checkpoint.toolName == 'system_ask_user';
         final kindFailure = isAskUser
@@ -839,6 +837,16 @@ class PlatformRuntimeBridge {
       emitAlreadyResolved: _emitAlreadyResolvedResolution,
     );
   }
+
+  PreparedSecretDecision _prepareSecret(
+    String sessionId,
+    String requestId,
+    Map<String, dynamic> payload,
+  ) => _secretAcquisition.prepare(
+    {...payload, 'session_id': sessionId},
+    onStored: (decision) =>
+        _waitAdmission.persistClaimedDecision(requestId, decision),
+  );
 
   Future<void> _resumePersistedPermission({
     required SuspendedResumeService resumeService,

@@ -409,6 +409,17 @@ class SessionManager {
   }
 
   void saveSessionHistory(String sessionId, List<Message> messages) {
+    commitHistory(sessionId, messages, null);
+  }
+
+  /// Commits history and the deletion of an answered request's checkpoint in
+  /// one transaction, so a tool result can never commit while its answered
+  /// checkpoint survives to be resumed again.
+  void commitHistory(
+    String sessionId,
+    List<Message> messages,
+    String? checkpointToolCallId,
+  ) {
     final session = _db.getSessionRecord(sessionId);
     if (session != null) {
       final updatedSession = SessionState(
@@ -427,8 +438,15 @@ class SessionManager {
         historyRevision: session.historyRevision,
         messages: messages,
       );
-      _db.saveSession(updatedSession);
-      _db.replaceMessages(sessionId, messages);
+      _db.state.transaction((transaction) {
+        _db.saveSession(updatedSession);
+        _db.replaceMessagesInTransaction(sessionId, messages, transaction);
+        if (checkpointToolCallId != null) {
+          _db.deleteAnsweredSuspendedCheckpointByToolCallId(
+            checkpointToolCallId,
+          );
+        }
+      });
       final persisted = _db.getMessages(sessionId);
       final revision = _db.getSessionRecord(sessionId)?.historyRevision;
       if (revision == null) {
@@ -618,6 +636,16 @@ class SessionManager {
     );
   }
 
+  void updateSuspendedCheckpointResolvedDecision({
+    required String requestId,
+    required Map<String, dynamic> resolvedDecision,
+  }) {
+    _db.updateSuspendedCheckpointResolvedDecision(
+      requestId: requestId,
+      resolvedDecision: resolvedDecision,
+    );
+  }
+
   void deleteSuspendedCheckpointByRequestId(String requestId) {
     _db.deleteSuspendedCheckpointByRequestId(requestId);
   }
@@ -628,6 +656,10 @@ class SessionManager {
 
   void deleteSuspendedCheckpointByToolCallId(String toolCallId) {
     _db.deleteSuspendedCheckpointByToolCallId(toolCallId);
+  }
+
+  void deleteAnsweredSuspendedCheckpointByToolCallId(String toolCallId) {
+    _db.deleteAnsweredSuspendedCheckpointByToolCallId(toolCallId);
   }
 
   SessionState _withMessages(SessionState record, List<Message> messages) {

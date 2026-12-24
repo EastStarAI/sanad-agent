@@ -16,7 +16,7 @@ This contract applies to `agent/lib/capabilities/`.
 - `UserSecretCatalog` (`capabilities/secrets/user_secret_catalog.dart`) is the single read model behind the Settings → Privacy & Security page. It joins vault names with `user_secret_metadata`, and it **never calls `resolve`**: the page is write-only, so no reader of it can return a stored value. `agent/test/guards/secrets_value_read_guard_test.dart` fails if a value-reading call appears on that path.
 - The catalog validates the name (`UserSecretVault.nameRejection`), the value (non-empty, at most `maxValueLength`, not a `[REDACTED:…]` sentinel), and the description (at most 256 characters) before the first mutation. Vault unavailability is a typed failure, never a silent success.
 - Write ordering is vault first, metadata second: a verified vault write is never reported as a failure because metadata could not be written, and a refused vault write never gets a metadata row.
-- `SecretAcquisition` records `source = agent_request` for every name a Task 84 card stored, because that path is what arrived. It records a name and an outcome only, never a value.
+- `SecretAcquisition` records `source = agent_request` for every name a Task 84 card stored, because that path is what arrived. It records a name and an outcome only, never a value; the sanitized decision starts `not_saved` and moves to `stored` only after the vault write succeeds, while a vault failure becomes `failed`.
 
 ## Catalog Boundary
 - `LocalRuntimeCatalog` owns per-turn assembly and rebuilds mutable workspace/MCP context each turn.

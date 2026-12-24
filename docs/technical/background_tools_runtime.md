@@ -32,15 +32,21 @@ contract as it is now, with the restart rules in one place.
   then moves the record to `delivered`, and wakes an idle session once per
   round. The entry's message id is `background:<taskId>`.
 - `suspended_checkpoints` holds a waiting card's durable answer path until the
-  card is answered or its task ends. Every delete by tool call id - the
-  first-entry promotion, the terminal commit and Stop - goes through
-  `SuspendedCheckpointRepository.deleteByToolCallId`, which skips a row a live
-  `background_tool_tasks` record (`running` or `awaiting_user`) owns *in the
-  checkpoint's own session* (a provider call id is unique only there), so a
-  permission wait survives a restart exactly like a question wait. A terminal
-  transition or task deletion releases the task-owned checkpoint in the same
-  transaction, unless the session's active work item still lists the call in
-  `currently_executing_tools`: session recovery owns it then.
+  card is answered or its task ends. Deletes by tool call id that preserve a
+  live task's wait - the first-entry promotion, the rich terminal commit and
+  Stop - go through `SuspendedCheckpointRepository.deleteByToolCallId`, which
+  skips a row a live `background_tool_tasks` record (`running` or
+  `awaiting_user`) owns *in the checkpoint's own session* (a provider call id
+  is unique only there), so a permission wait survives a restart exactly like a
+  question wait. When a real tool result commits for an answered call, its
+  history save and answered-checkpoint deletion are one transaction through
+  `deleteAnsweredByToolCallId`, even while a background task row is still live;
+  an unresolved `awaiting_permission` wait is preserved. Startup also removes
+  any checkpoint whose own result is already in history before reconciliation
+  or recovery. A terminal transition or task deletion releases the task-owned
+  checkpoint in the same transaction, unless the session's active work item
+  still lists the call in `currently_executing_tools`: session recovery owns it
+  then.
 
 ## Restart
 
@@ -69,7 +75,8 @@ The registry is empty after a restart; the durable records are the only truth.
      the initial start identity differs from the recorded one. The entry says
      the restart check did not detect a running process before or after
      cleanup, that it could not confirm a stop, or that no fingerprint was
-     available. Non-detection does not prove exit or termination.
+     available. The interrupted result states that the daemon restarted before
+     or during execution; non-detection does not prove exit or termination.
 2. After the gateway starts it hands the settled records to the delivery
    owner. A record that is already terminal but undelivered is retried under
    the same deterministic message id, so a crash between the append and the
@@ -118,7 +125,9 @@ the coordinator states the call's real end once - a scope that closed while it
 ran (Stop or its re-armed deadline) reports its own cancellation for a late
 return and a late throw alike, never their payload. The row is committed with
 the block before the event is published, so a crash between the two leaves the
-outcome in history instead of a Client-shown state no row holds. The row carries
+outcome in history instead of a Client-shown state no row holds; saving that
+real tool result and deleting its answered checkpoint are one transaction, even
+while the task row is still live. The row carries
 the block in its own metadata, so a reopened conversation keeps the terminal
 task identity after the record is gone. After that the
 record is superseded by `BackgroundCardAnswerCoordinator`, which is the same
