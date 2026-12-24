@@ -25,6 +25,9 @@ class RightPanelController extends ChangeNotifier {
   RightPanelTab? _activeTab;
   bool _isOpen = false;
   double _width = RightPanelWidths.preferred;
+  double _treeWidth = RightPanelFileTreeWidths.preferred;
+  bool _treeVisible = true;
+  bool _compactFileOpen = false;
 
   /// The owner's docked width, kept for the session but never persisted: a
   /// restart starts from [RightPanelWidths.preferred] again.
@@ -36,6 +39,38 @@ class RightPanelController extends ChangeNotifier {
     final next = width.clamp(RightPanelWidths.minimum, double.infinity).toDouble();
     if (next == _width) return;
     _width = next;
+    notifyListeners();
+  }
+
+  /// Width of the Files tab's tree column, kept for the session like the
+  /// panel width and never persisted: a restart starts from the preferred
+  /// width again.
+  double get treeWidth => _treeWidth;
+
+  void setTreeWidth(double width) {
+    final next = width.clamp(RightPanelFileTreeWidths.minimum, double.infinity).toDouble();
+    if (next == _treeWidth) return;
+    _treeWidth = next;
+    notifyListeners();
+  }
+
+  /// Whether the docked Files tab shows its tree column. Session-scoped like
+  /// the widths, so a tab switch keeps it and a restart returns to visible.
+  bool get treeVisible => _treeVisible;
+
+  void setTreeVisible(bool visible) {
+    if (visible == _treeVisible) return;
+    _treeVisible = visible;
+    notifyListeners();
+  }
+
+  /// Whether the single-column Files tab shows its open file over the tree.
+  /// Opening a file enters the file view; the back control leaves it.
+  bool get compactFileOpen => _compactFileOpen;
+
+  void setCompactFileOpen(bool open) {
+    if (open == _compactFileOpen) return;
+    _compactFileOpen = open;
     notifyListeners();
   }
 
@@ -105,10 +140,16 @@ class RightPanelController extends ChangeNotifier {
         _tabs.isNotEmpty ||
         _isOpen ||
         _activeTab != null ||
-        _width != RightPanelWidths.preferred;
+        _width != RightPanelWidths.preferred ||
+        _treeWidth != RightPanelFileTreeWidths.preferred ||
+        _treeVisible ||
+        _compactFileOpen;
     _states.clear();
     _clearCurrent();
     _width = RightPanelWidths.preferred;
+    _treeWidth = RightPanelFileTreeWidths.preferred;
+    _treeVisible = true;
+    _compactFileOpen = false;
     if (changed) notifyListeners();
   }
 
@@ -123,6 +164,45 @@ class RightPanelController extends ChangeNotifier {
     if (!_tabs.contains(tab)) _tabs.add(tab);
     _activeTab = tab;
     _isOpen = true;
+    if (tab.filePath != null) _compactFileOpen = true;
+    notifyListeners();
+  }
+
+  /// Opens a workspace file from the conversation: fronts an already open tab
+  /// of that file, otherwise opens one new Files tab for it.
+  void openFile(String path) {
+    final existing = _tabs.where((tab) => tab.filePath == path).firstOrNull;
+    open(existing ?? RightPanelTab.file(path));
+  }
+
+  /// Opens a file tapped in the tree. A Files tab already showing that file
+  /// is fronted (never duplicated); otherwise the active Files tab replaces
+  /// its file in place.
+  void openFileInActiveTab(String path) {
+    final active = _activeTab;
+    final next = RightPanelTab.file(path);
+    final existing = _tabs.where((tab) => tab.filePath == path).firstOrNull;
+    if (existing != null) {
+      _activeTab = existing;
+      _isOpen = true;
+      _compactFileOpen = true;
+      notifyListeners();
+      return;
+    }
+    if (active == null || active.kind != RightPanelTabKind.files) {
+      open(next);
+      return;
+    }
+    if (active == next) {
+      _compactFileOpen = true;
+      notifyListeners();
+      return;
+    }
+    final index = _tabs.indexOf(active);
+    _tabs[index] = next;
+    _activeTab = next;
+    _isOpen = true;
+    _compactFileOpen = true;
     notifyListeners();
   }
 
@@ -157,16 +237,17 @@ class RightPanelController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Whether the active tab is a file tab, the only kind a dismiss intent
-  /// closes before dismissing the panel.
-  bool get canCloseActiveFileTab => activeTab?.kind == RightPanelTabKind.file;
+  /// Whether the active tab holds an open file: the only state a dismiss
+  /// intent closes before dismissing the panel. A tree-only Files tab is
+  /// dismissed like any other non-file tab.
+  bool get canCloseActiveFileTab => activeTab?.filePath != null;
 
-  bool get hasAnotherFileTab => _tabs.where((tab) => tab.kind == RightPanelTabKind.file).length > 1;
+  bool get hasAnotherFileTab => _tabs.where((tab) => tab.filePath != null).length > 1;
 
-  /// Closes the active file tab. Returns false when the active tab is not one.
+  /// Closes the active file tab. Returns false when the active tab holds no file.
   bool closeActiveFileTab() {
     final active = activeTab;
-    if (active == null || active.kind != RightPanelTabKind.file) return false;
+    if (active == null || active.filePath == null) return false;
     close(active);
     return true;
   }

@@ -357,7 +357,7 @@ void main() {
       );
     });
 
-    test('two concurrent Android local asks keep distinct numeric ids and cancel by numeric id', () async {
+    test('two concurrent Android fallback asks keep distinct ids and withdraw by shared tag', () async {
       const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final calls = <MethodCall>[];
@@ -371,7 +371,7 @@ void main() {
         return null;
       });
       try {
-        final adapter = FlutterLocalNotificationsAdapter();
+        final adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.android);
         final router = NotificationActionRouter(
           readPendingAsk: (_, {deviceId}) => null,
           openSession: (payload) async => openedSessions.add(payload.sessionId),
@@ -444,7 +444,8 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(openedSessions, <String>['s-old', 's-new']);
 
-        // Withdrawing the older ask cancels only its numeric id and leaves the newer banner.
+        // Withdrawing the older ask retires the shared tray identity and its
+        // fallback numeric id, and leaves the newer banner.
         await service.handleEvent(<String, dynamic>{
           'event': 'notification.withdraw',
           'event_id': 'evt-withdraw-old',
@@ -459,10 +460,15 @@ void main() {
           },
         });
         final cancels = calls.where((call) => call.method == 'cancel').toList();
-        expect(cancels, hasLength(1));
-        final cancelArgs = Map<String, Object?>.from(cancels.single.arguments as Map);
-        expect(cancelArgs['id'], olderId);
-        expect(cancelArgs['tag'], 's-old:permission_request@r-s-old');
+        expect(cancels, hasLength(2));
+        expect(
+          <Object?>[for (final call in cancels) (call.arguments as Map)['id']],
+          <Object?>[DeliveredPushAsk.trayId, olderId],
+        );
+        expect(
+          <Object?>[for (final call in cancels) (call.arguments as Map)['tag']],
+          <Object?>['s-old:permission_request@r-s-old', 's-old:permission_request@r-s-old'],
+        );
 
         await service.dispose();
         await adapter.dispose();
@@ -578,7 +584,7 @@ void main() {
           iosCategoryId: 'SANAD_PERMISSION_REQUEST',
           threadId: 's1',
           iosIdentifier: 's1:permission_request',
-          iosEnvelope: '{"event":"notification.dispatch"}',
+          nativeEnvelope: '{"event":"notification.dispatch"}',
         );
 
         expect(await adapter.presentAskCopy(req), NotificationAskCopyOutcome.posted);
@@ -628,6 +634,82 @@ void main() {
       } finally {
         messenger.setMockMethodCallHandler(pushChannel, null);
       }
+    });
+  });
+
+  group('Android shared ask identity', () {
+    const pushChannel = MethodChannel('com.eaststarai.sanad/mobilePush');
+    const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(pushChannel, null);
+      messenger.setMockMethodCallHandler(pluginChannel, null);
+    });
+
+    test('the Client ask copy takes the relay tray identity, not the plugin id', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(pushChannel, (call) async {
+        calls.add(call);
+        return call.method == 'postAskCopy' ? 'posted' : null;
+      });
+
+      final adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.android);
+      final outcome = await adapter.presentAskCopy(
+        const NotificationPresentationRequest(
+          id: 42,
+          title: 'Approve',
+          body: 'Run ls',
+          urgency: NotificationUrgency.high,
+          payload: '{}',
+          tag: 's1:permission_request@r1',
+          androidChannelId: 'sanad_permission_request_high',
+          threadId: 's1',
+          nativeEnvelope: '{"event":"notification.dispatch"}',
+          actions: <NotificationPresentationAction>[
+            NotificationPresentationAction(id: 'allow_once', label: 'Allow'),
+          ],
+        ),
+      );
+
+      expect(outcome, NotificationAskCopyOutcome.posted);
+      final call = calls.single;
+      expect(call.method, 'postAskCopy');
+      final args = Map<String, Object?>.from(call.arguments as Map);
+      expect(args['tag'], 's1:permission_request@r1');
+      expect(args['envelope'], '{"event":"notification.dispatch"}');
+      expect(args['channel_id'], 'sanad_permission_request_high');
+      expect(args['sound'], isTrue);
+      expect(args['actions'], <Map<String, String>>[
+        <String, String>{'id': 'allow_once', 'label': 'Allow'},
+      ]);
+    });
+
+    test('a tagged Android ask is withdrawn under the shared tray identity', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(pluginChannel, (call) async {
+        calls.add(call);
+        return true;
+      });
+
+      final adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.android);
+      await adapter.initialize();
+      await adapter.cancel(42, tag: 's1:permission_request@r1');
+
+      final cancels = calls.where((call) => call.method == 'cancel').toList();
+      expect(
+        <Object?>[for (final call in cancels) (call.arguments as Map)['id']],
+        <Object?>[DeliveredPushAsk.trayId, 42],
+        reason: 'the relay copy and the plugin fallback copy are both retired',
+      );
+      expect(
+        <Object?>[for (final call in cancels) (call.arguments as Map)['tag']],
+        <Object?>['s1:permission_request@r1', 's1:permission_request@r1'],
+      );
     });
   });
 }

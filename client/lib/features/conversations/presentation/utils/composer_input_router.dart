@@ -6,7 +6,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/features/devices/domain/same_machine_agent.dart';
 import 'package:universal_io/io.dart';
 
 enum ComposerItemFormatKind {
@@ -223,14 +223,6 @@ class ComposerInputRouter {
       default:
         return ComposerItemFormatKind.nonImage;
     }
-  }
-
-  /// Same-machine routing requires a desktop client: web and mobile are
-  /// always remote, and an unknown agent identity is treated as remote.
-  static bool isSameMachineAgent(DeviceConfig? activeAgent) {
-    if (AppPlatform.isMobile || !AppPlatform.isDesktop) return false;
-    if (activeAgent == null) return false;
-    return activeAgent.isLocalCandidate;
   }
 
   static ComposerRoutingDecision decideRoute({

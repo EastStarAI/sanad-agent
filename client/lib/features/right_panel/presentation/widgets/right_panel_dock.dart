@@ -11,8 +11,9 @@ import 'right_panel_resize_handle.dart';
 /// The slot width animates with the sidebar's duration and curve, while the
 /// panel content is laid out once at its full width and revealed by clipping:
 /// the conversation takes the animated remainder and the panel's tabs and file
-/// tree are never rebuilt by the transition. Once closed the host stays
-/// mounted offstage, so the next open reuses it instead of remounting.
+/// tree are never rebuilt by the transition. While the panel is closed or the
+/// sheet owns the presentation, the dock stays mounted offstage but builds no
+/// tab body, so a hidden tab never loads.
 class RightPanelDock extends StatefulWidget {
   const RightPanelDock({
     super.key,
@@ -83,6 +84,7 @@ class _RightPanelDockState extends State<RightPanelDock> {
       width: _revealedWidth,
       controller: widget.controller,
       registry: widget.registry,
+      showBody: _docked,
       resizeHandle: RightPanelResizeHandle(
         value: _revealedWidth,
         minValue: RightPanelWidths.minimum,
