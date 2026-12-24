@@ -12,10 +12,10 @@ import 'dart:io';
 
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
-import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:test/test.dart';
@@ -45,9 +45,59 @@ const Map<String, Object> _platformTool = {
   'approval': {'mode': 'ask', 'sensitive': true},
 };
 
+// Plan 252, appendix: texts the model reads.
+const _backgroundSuffix =
+    'A long command moves to the background by itself. Never add &, nohup '
+    'or sleep, and never check repeatedly whether it has finished.';
+const _backgroundProperties = {
+  'background': {
+    'type': 'boolean',
+    'description':
+        'Start in the background now and return at once: for a server, a '
+        'watcher, or work whose result you do not need now. Its result arrives '
+        'here by itself when it ends.',
+  },
+  'background_after_ms': {
+    'type': 'integer',
+    'description':
+        'How long this reply waits for the command, in milliseconds. If it is '
+        'still running after that, it continues in the background and its '
+        'result arrives here when it ends. Use a higher value only when you can '
+        'do nothing useful without the result.',
+  },
+  'timeout_ms': {
+    'type': 'integer',
+    'description':
+        'Optional. Stop the command after this many milliseconds in total, in '
+        'the background too. Leave it out unless the command must be stopped; a '
+        'command without it runs until it ends or is stopped.',
+  },
+};
+
 /// Model-visible schemas for a workspace turn, keyed by the names the payload
 /// transmits.
 const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
+  'background_task': {
+    'description':
+        'Follow or stop a call that is running in the background of this conversation. `list` shows every task, `output` reads the latest output of one task, and `stop` cancels one task. A finished result arrives in the conversation by itself; there is no wait action.',
+    'parameters': {
+      'type': 'object',
+      'properties': {
+        'action': {
+          'type': 'string',
+          'enum': ['list', 'output', 'stop'],
+          'description': 'What to do with the background work.',
+        },
+        'task_id': {
+          'type': 'string',
+          'description':
+              'The task id from the first entry; required for output and stop.',
+        },
+      },
+      'required': ['action'],
+      'additionalProperties': false,
+    },
+  },
   'web_search': {
     'description':
         'Search the web from the local runtime with optional domain filtering and result limits.',
@@ -104,10 +154,12 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
   },
   'system_ask_user': {
     'description':
-        'Ask the user one or more clarifying questions (up to 5) to resolve design ambiguity, missing details, or decision-making. Halts session execution until the user responds. Each question must have exactly 3 options.',
+        'Ask the user one or more clarifying questions (up to 5) to resolve design ambiguity, missing details, or decision-making. Halts session execution until the user responds. Each question must have exactly 3 options. '
+        '$_backgroundSuffix',
     'parameters': {
       'type': 'object',
       'properties': {
+        ..._backgroundProperties,
         'questions': {
           'type': 'array',
           'minItems': 1,
@@ -139,17 +191,18 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
   },
   'shell_execute': {
     'description':
-        'Execute a shell command. Starts inside the active workspace; do not "cd" to it.',
+        'Execute a shell command. Starts inside the active workspace; do not "cd" to it. '
+        '$_backgroundSuffix',
     'parameters': {
       'type': 'object',
       'properties': {
+        ..._backgroundProperties,
         'command': {'type': 'string'},
         'cwd': {
           'type': 'string',
           'description':
               'Optional subdirectory relative to workspace root. Do not use for root.',
         },
-        'timeout_ms': {'type': 'integer'},
         'description': {
           'type': 'string',
           'description':
@@ -282,10 +335,12 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
 const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
   'system_request_secret': {
     'description':
-        'Ask the user to enter secrets (API keys, passwords, tokens) in a secure Sanad Client form. Values are stored in the Agent vault and are never shown to you; you receive only the stored names. Use a name later in shell_execute "secrets". Never ask for secrets in chat.',
+        'Ask the user to enter secrets (API keys, passwords, tokens) in a secure Sanad Client form. Values are stored in the Agent vault and are never shown to you; you receive only the stored names. Use a name later in shell_execute "secrets". Never ask for secrets in chat. '
+        '$_backgroundSuffix',
     'parameters': {
       'type': 'object',
       'properties': {
+        ..._backgroundProperties,
         'reason': {
           'type': 'string',
           'description': 'Why the secrets are needed, shown to the user.',
@@ -465,8 +520,9 @@ void main() {
     );
 
     expect(
-      registry.payloadTools.map((tool) => tool.schema.name).toList(),
+      registry.payloadSchemas.map((schema) => schema.name).toList(),
       <String>[
+        'background_task',
         'file_edit',
         'file_read',
         'file_write',
@@ -483,7 +539,7 @@ void main() {
         'tool_search',
       ],
     );
-    _expectSchemas(registry.payloadTools, {
+    _expectSchemas(registry.payloadSchemas, {
       ..._workspaceTurnSchemas,
       ..._bridgeSchemas,
     });
@@ -507,8 +563,9 @@ void main() {
       );
 
       expect(
-        registry.payloadTools.map((tool) => tool.schema.name).toList(),
+        registry.payloadSchemas.map((schema) => schema.name).toList(),
         <String>[
+          'background_task',
           'client_screenshot',
           'skill_load',
           'system_ask_user',
@@ -522,7 +579,9 @@ void main() {
           'tool_search',
         ],
       );
-      _expectSchemas(registry.payloadTools, {
+      _expectSchemas(registry.payloadSchemas, {
+        'background_task': _workspaceTurnSchemas['background_task']!,
+        'system_ask_user': _workspaceTurnSchemas['system_ask_user']!,
         ..._ownerTurnAdditions,
         ..._bridgeSchemas,
       });
@@ -553,8 +612,9 @@ void main() {
     );
 
     expect(
-      registry.payloadTools.map((tool) => tool.schema.name).toList(),
+      registry.payloadSchemas.map((schema) => schema.name).toList(),
       <String>[
+        'background_task',
         'skill_load',
         'system_ask_user',
         'view_image',
@@ -565,7 +625,9 @@ void main() {
         'tool_search',
       ],
     );
-    _expectSchemas(registry.payloadTools, {
+    _expectSchemas(registry.payloadSchemas, {
+      'background_task': _workspaceTurnSchemas['background_task']!,
+      'system_ask_user': _workspaceTurnSchemas['system_ask_user']!,
       'view_image': _workspaceTurnSchemas['view_image']!,
       ..._bridgeSchemas,
     });
@@ -574,15 +636,15 @@ void main() {
 
 /// Asserts every expected tool kept its exact model-visible schema.
 void _expectSchemas(
-  List<BaseTool> tools,
+  List<ToolSchema> schemas,
   Map<String, Map<String, Object?>> expected,
 ) {
   final actual = <String, Map<String, Object?>>{
-    for (final tool in tools)
-      if (expected.containsKey(tool.schema.name))
-        tool.schema.name: {
-          'description': tool.schema.description,
-          'parameters': tool.schema.parameters,
+    for (final schema in schemas)
+      if (expected.containsKey(schema.name))
+        schema.name: {
+          'description': schema.description,
+          'parameters': schema.parameters,
         },
   };
 
