@@ -95,7 +95,9 @@ Removing `ContextEngine` does **not** alter these independent paths:
   producer writes `wire_proof` into the frozen per-step `context_usage`
   snapshot. Durable material excludes only the per-turn volatile tail of the
   assembled system prompt (date line, session/model/provider identity, memory),
-  which `AgentContextAssembler.withoutVolatileTail` removes before measuring;
+  which `AgentContextAssembler.withoutVolatileTail` removes before measuring
+  (the region after the carried stable prefix, never a rebuilt or matched tail
+  text);
   stable identity, context prompt material, tool schemas, request options,
   route identity and historical message content remain bound. A memory write
   or date change therefore no longer discards a same-route confirmed value,
