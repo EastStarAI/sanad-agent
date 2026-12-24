@@ -32,7 +32,9 @@ user chose or typed. A multi-question answer therefore keeps each answer with it
 own question, which newline-joined free text cannot express.
 
 The shared CLI encoder/parser is
-`agent/lib/cli/models/clarification_answer_payload.dart`.
+`agent/lib/core/models/clarification_answer_payload.dart`; the runtime answer
+owner (`agent/lib/capabilities/runtime/interactive_request_answer.dart`) reads
+and writes the same shape.
 
 ## Producers
 

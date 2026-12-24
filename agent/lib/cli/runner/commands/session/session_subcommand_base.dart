@@ -3,7 +3,7 @@ import 'dart:convert' hide json;
 import 'dart:io';
 
 import '../../../client/local_gateway_cli_client.dart';
-import '../../../models/clarification_answer_payload.dart';
+import 'package:sanad_agent/core/models/clarification_answer_payload.dart';
 import '../gateway_command_base.dart';
 
 /// Unwraps a correlated gateway response into its canonical payload map.

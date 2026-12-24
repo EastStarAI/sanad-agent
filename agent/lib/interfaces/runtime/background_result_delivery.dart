@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
@@ -357,6 +358,11 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     BackgroundToolTaskStatus status,
     BackgroundToolTask task,
   ) {
+    // An interactive card's answer reaches the model exactly as the live and
+    // restored paths give it: no status, task id, error code or warning is
+    // woven into it, and no second raw command repeats it. Those stay in the
+    // entry's metadata.
+    if (_isCardAnswer(record, result)) return result.displayText;
     final state = switch (status) {
       BackgroundToolTaskStatus.done => 'finished',
       BackgroundToolTaskStatus.error => 'failed',
@@ -368,13 +374,17 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     final buffer = StringBuffer()
       ..writeln('Background task ${record.taskId} $state.')
       ..writeln('Tool: ${record.toolName}');
+    final output = result.displayText.trimRight();
     final command = task.arguments['command'];
-    if (command is String && command.trim().isNotEmpty) {
-      buffer.writeln('Command: ${command.trim()}');
+    // The answer already names the command when it came from a card; a second
+    // raw rendering would repeat it outside the answer's escaping.
+    if (command is String &&
+        command.trim().isNotEmpty &&
+        !output.contains(command.trim())) {
+      buffer.writeln('Command: ${_oneLineBounded(command)}');
     }
     final errorCode = result.errorCodeWire;
     if (errorCode != null) buffer.writeln('Error: $errorCode');
-    final output = result.displayText.trimRight();
     if (output.isNotEmpty) {
       buffer
         ..writeln('Output:')
@@ -387,6 +397,24 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
       );
     }
     return buffer.toString();
+  }
+
+  /// Whether [result] is an interactive card's answer, by its typed
+  /// identity: the card's own tool, or a permission refusal (a deny, a skip
+  /// or an elapsed deadline all refuse through the same exception).
+  static bool _isCardAnswer(
+    BackgroundToolTaskRecord record,
+    ToolExecutionResult result,
+  ) =>
+      InteractiveRequestAnswer.kindOf(record.toolName) !=
+          InteractiveRequestKind.permission ||
+      result.errorCode == ToolResultErrorCode.permissionDenied;
+
+  /// One bounded line: a long or multi-line command cannot flood or reshape
+  /// the entry, and a character at the cut is never split.
+  static String _oneLineBounded(String value) {
+    final flat = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return InteractiveRequestAnswer.boundedRequestText(flat, limit: 200);
   }
 }
 
