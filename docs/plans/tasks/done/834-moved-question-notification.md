@@ -128,5 +128,7 @@ withdrawal) before the fix.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 47.1 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-834-moved-question-notification] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 13.6 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time 60m vs ~40m wall; lines 180 vs ~230; weight 4 vs -
+Estimate vs actual: time 60m vs 61.6m wall; lines 180 vs 1021; weight 4 vs -; review rounds 1
