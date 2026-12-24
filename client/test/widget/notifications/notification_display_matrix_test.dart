@@ -110,6 +110,8 @@ Map<String, dynamic> _ask({
   String requestId = 'r1',
   String? name = 'notification.dispatch',
   String kind = 'permission_request',
+  Map<String, dynamic>? target,
+  String? step,
 }) {
   return <String, dynamic>{
     'type': 'device_event',
@@ -124,6 +126,39 @@ Map<String, dynamic> _ask({
       'title': 'Approve the command?',
       'body': 'shell wants to run ls',
       'deep_link': <String, dynamic>{'session_id': sessionId, 'request_id': requestId},
+      if (target != null) 'target': target,
+      if (step != null) 'step': step,
+    },
+  };
+}
+
+/// Two Client instance identities and the Agent's two target shapes.
+const String _mine = '11111111-1111-4111-8111-111111111111';
+const String _other = '22222222-2222-4222-8222-222222222222';
+Map<String, dynamic> _toInstance(String id) =>
+    <String, dynamic>{'scope': 'client_instance', 'client_instance_id': id};
+const Map<String, dynamic> _toAccount = <String, dynamic>{'scope': 'account'};
+
+/// The Agent's withdrawal of one ask, carrying its exact identity.
+Map<String, dynamic> _withdraw({
+  String eventId = 'ask-1',
+  String sessionId = 's1',
+  String requestId = 'r1',
+  String kind = 'permission_request',
+}) {
+  return <String, dynamic>{
+    'type': 'device_event',
+    'event': 'notification.withdraw',
+    'event_id': 'env-withdraw',
+    'session_id': sessionId,
+    'payload': <String, dynamic>{
+      'notification': <String, dynamic>{
+        'instruction': 'withdraw',
+        'event_id': eventId,
+        'request_id': requestId,
+        'kind': kind,
+        'reason': 'resolved',
+      },
     },
   };
 }
@@ -189,7 +224,12 @@ void main() {
   late NotificationPermissionStatus permission;
   late DateTime now;
 
-  Future<void> mount(WidgetTester tester) async {
+  Future<void> mount(
+    WidgetTester tester, {
+    String? clientInstanceId,
+    Duration quietWindowDuration = Duration.zero,
+    Set<String> seenAskEventIds = const <String>{},
+  }) async {
     now = DateTime.utc(2026, 1, 1, 12);
     presence = NotificationPresence.none;
     preferences = const NotificationPreferences();
@@ -202,6 +242,7 @@ void main() {
       _Harness(
         build: () => NotificationService(
           adapter: adapter,
+          clientInstanceId: clientInstanceId,
           eventStreams: <Stream<Map<String, dynamic>>>[events.stream],
           copyResolver: (NotificationKind kind) => _copy,
           readPreferences: () => preferences,
@@ -212,9 +253,10 @@ void main() {
           // A long window keeps the decision independent of wall-clock timing;
           // the quiet-window and expiry tests drive these values themselves.
           quietWindow: NotificationQuietWindow(
-            duration: Duration.zero,
+            duration: quietWindowDuration,
             clock: () => now,
           ),
+          initialSeenAskEventIds: seenAskEventIds,
           clock: () => now,
         ),
         onService: (value) => service = value,
@@ -691,6 +733,216 @@ void main() {
 
       expect(decision, isNull);
       expect(adapter.shown, isEmpty);
+    });
+  });
+
+  group('origin-first addressing', () {
+    testWidgets('an instruction addressed to another instance is not shown', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+
+      final decision = await service.handleEvent(_ask(target: _toInstance(_other)));
+
+      expect(decision!.outcome, NotificationDisplayOutcome.suppressedOtherTarget);
+      expect(adapter.shown, isEmpty);
+    });
+
+    testWidgets('the escalation of the ask still reaches a device that ignored the origin step', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+
+      final origin = await service.handleEvent(_ask(eventId: 'ask-1', target: _toInstance(_other)));
+      final escalation = await service.handleEvent(_ask(eventId: 'ask-1', target: _toAccount));
+
+      expect(origin!.outcome, NotificationDisplayOutcome.suppressedOtherTarget);
+      expect(
+        escalation!.outcome,
+        NotificationDisplayOutcome.display,
+        reason: 'an ignored step must not consume the ask identity the escalation carries',
+      );
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('an instruction addressed to this instance is shown at once', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+
+      final decision = await service.handleEvent(_ask(target: _toInstance(_mine.toUpperCase())));
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('an answer before the escalation leaves this device showing nothing', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+      await service.handleEvent(_permissionRequest());
+      await service.handleEvent(_ask(eventId: 'ask-1', target: _toInstance(_other)));
+
+      await service.handleEvent(<String, dynamic>{
+        'type': 'device_event',
+        'event': 'tool_permission_resolved',
+        'event_id': 'evt-resolved',
+        'session_id': 's1',
+        'request_id': 'r1',
+        'payload': <String, dynamic>{'request_id': 'r1', 'session_id': 's1'},
+      });
+
+      expect(adapter.shown, isEmpty);
+      expect(adapter.cancelled, isEmpty);
+    });
+
+    testWidgets('an account step from an unattached origin reaches every device', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+
+      final decision = await service.handleEvent(_ask(target: _toAccount));
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('an older Agent that names no target still reaches this device', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+
+      final decision = await service.handleEvent(_ask());
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('an unknown target scope is kept rather than dropped', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+
+      final decision = await service.handleEvent(
+        _ask(target: <String, dynamic>{'scope': 'future_scope'}),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+    });
+
+    testWidgets('a client_instance target with no id is kept', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+
+      final decision = await service.handleEvent(
+        _ask(target: <String, dynamic>{'scope': 'client_instance'}),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+    });
+
+    testWidgets('a device that does not know its own instance id keeps every instruction', (tester) async {
+      await mount(tester);
+
+      final decision = await service.handleEvent(_ask(target: _toInstance(_other)));
+
+      expect(decision!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
+    });
+  });
+
+  group('identity and replay', () {
+    testWidgets('a suppressed origin does not consume the ask, so the escalation displays later', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+      presence = const NotificationPresence(
+        windowVisible: true,
+        deviceId: 'd1',
+        sessionId: 's1',
+        requestId: 'r1',
+      );
+
+      final origin = await service.handleEvent(_ask(eventId: 'ask-1', target: _toInstance(_mine)));
+      expect(origin!.outcome, NotificationDisplayOutcome.suppressedOnScreen);
+      expect(adapter.shown, isEmpty);
+
+      presence = NotificationPresence.none;
+      final escalation = await service.handleEvent(
+        _ask(eventId: 'ask-1', target: _toAccount, step: 'escalation'),
+      );
+
+      expect(
+        escalation!.outcome,
+        NotificationDisplayOutcome.display,
+        reason: 'a step nobody saw must not own the ask identity',
+      );
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('a live escalation is not mistaken for a replay after a connect', (tester) async {
+      await mount(
+        tester,
+        clientInstanceId: _mine,
+        quietWindowDuration: const Duration(seconds: 10),
+      );
+      service.onTransportConnected();
+
+      final escalation = await service.handleEvent(
+        _ask(eventId: 'ask-1', target: _toAccount, step: 'escalation'),
+      );
+
+      expect(
+        escalation!.outcome,
+        NotificationDisplayOutcome.display,
+        reason: 'the 90-second step is sent once, so a replay window would lose it forever',
+      );
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('a replayed origin step after a connect stays silent', (tester) async {
+      await mount(
+        tester,
+        clientInstanceId: _mine,
+        quietWindowDuration: const Duration(seconds: 10),
+      );
+      service.onTransportConnected();
+
+      final replay = await service.handleEvent(
+        _ask(eventId: 'ask-1', target: _toInstance(_mine), step: 'origin'),
+      );
+
+      expect(replay!.outcome, NotificationDisplayOutcome.suppressedQuietWindow);
+      expect(adapter.shown, isEmpty);
+    });
+
+    testWidgets('an ask that was shown is never shown twice by its escalation', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+      final origin = await service.handleEvent(_ask(eventId: 'ask-1', target: _toInstance(_mine)));
+      expect(origin!.outcome, NotificationDisplayOutcome.display);
+
+      final escalation = await service.handleEvent(
+        _ask(eventId: 'ask-1', target: _toAccount, step: 'escalation'),
+      );
+
+      expect(escalation!.outcome, NotificationDisplayOutcome.dropDuplicate);
+      expect(adapter.shown, hasLength(1));
+    });
+
+    testWidgets('an ask shown before a restart stays silent', (tester) async {
+      await mount(tester, clientInstanceId: _mine, seenAskEventIds: {'ask-1'});
+
+      final decision = await service.handleEvent(
+        _ask(eventId: 'ask-1', target: _toAccount, step: 'escalation'),
+      );
+
+      expect(decision!.outcome, NotificationDisplayOutcome.dropDuplicate);
+      expect(adapter.shown, isEmpty);
+    });
+
+    testWidgets('an answer retires the exact ask even if it was never shown', (tester) async {
+      await mount(tester, clientInstanceId: _mine);
+
+      await service.handleEvent(_withdraw(eventId: 'ask-1', requestId: 'r1'));
+      final lateCopy = await service.handleEvent(
+        _ask(eventId: 'ask-1', requestId: 'r1', target: _toAccount, step: 'escalation'),
+      );
+
+      expect(
+        lateCopy!.outcome,
+        NotificationDisplayOutcome.dropDuplicate,
+        reason: 'the answer already ended this ask on this device',
+      );
+      expect(adapter.shown, isEmpty);
+
+      final newer = await service.handleEvent(
+        _ask(eventId: 'ask-2', requestId: 'r2', target: _toAccount, step: 'escalation'),
+      );
+      expect(newer!.outcome, NotificationDisplayOutcome.display);
+      expect(adapter.shown, hasLength(1));
     });
   });
 

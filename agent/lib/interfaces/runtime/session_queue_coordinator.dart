@@ -91,13 +91,22 @@ class SessionQueueCoordinator {
     SessionWorkState state, {
     TurnStageTrace? trace,
     AgentStateTransaction? transaction,
+    bool aheadOfQueue = false,
   }) {
-    final item = _insertDurableWorkItem(
-      event,
-      request,
-      state,
-      transaction: transaction,
-    );
+    final item = aheadOfQueue &&
+            state == SessionWorkState.queued &&
+            transaction != null
+        ? _insertQueuedWorkItemAhead(
+            event,
+            request,
+            transaction: transaction,
+          )
+        : _insertDurableWorkItem(
+            event,
+            request,
+            state,
+            transaction: transaction,
+          );
     final admittedState = item?.state ?? state;
     if (transaction == null && admittedState == SessionWorkState.queued) {
       rememberQueuedRun(
@@ -111,24 +120,24 @@ class SessionQueueCoordinator {
     return item;
   }
 
-  /// Appends an already-committed queued row to the in-memory FIFO.
+  /// Appends an already-committed queued row to the in-memory FIFO, or puts it
+  /// at the head when it was admitted ahead of older queued work.
   void rememberQueuedRun(
     String sessionId,
     GatewayEvent event,
     AgentTurnRequest request, {
     String? workItemId,
     TurnStageTrace? trace,
+    bool aheadOfQueue = false,
   }) {
-    _pendingEvents
-        .putIfAbsent(sessionId, () => [])
-        .add(
-          QueuedRun(
-            event: event,
-            request: request,
-            workItemId: workItemId,
-            trace: trace,
-          ),
-        );
+    final run = QueuedRun(
+      event: event,
+      request: request,
+      workItemId: workItemId,
+      trace: trace,
+    );
+    final queue = _pendingEvents.putIfAbsent(sessionId, () => []);
+    aheadOfQueue ? queue.insert(0, run) : queue.add(run);
   }
 
   /// Bounded re-drive policy for a claim that failed without dequeuing.
@@ -266,6 +275,34 @@ class SessionQueueCoordinator {
     if (runs.isEmpty) return;
     final existing = _pendingEvents[sessionId];
     _pendingEvents[sessionId] = [...runs, ...?existing];
+  }
+
+  /// Inserts the admitted replacement at the FIFO head inside the caller's
+  /// transaction, shifting older queued rows, so it starts before them.
+  SessionWorkItem? _insertQueuedWorkItemAhead(
+    GatewayEvent event,
+    AgentTurnRequest request, {
+    required AgentStateTransaction transaction,
+  }) {
+    final repo = _getPersistedState();
+    if (repo == null) return null;
+    final arguments = _workItemArguments(event, request);
+    repo.workItems.shiftQueuedWorkItemSequences(
+      event.sessionId,
+      1,
+      transaction: transaction,
+    );
+    return repo.workItems.upsertPromotedQueuedWorkItem(
+      workItemId: arguments.workItemId,
+      sessionId: event.sessionId,
+      requestId: arguments.requestId,
+      sequence: 0,
+      providerInstanceId: arguments.providerInstanceId,
+      modelId: arguments.modelId,
+      workspaceId: arguments.workspaceId,
+      payload: arguments.payload,
+      transaction: transaction,
+    );
   }
 
   SessionWorkItem? _insertDurableWorkItem(
