@@ -71,11 +71,21 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
     )
     ..register(
       RightPanelTabKind.backgroundTasks,
-      builder: (context, tab) => BackgroundTasksTabHost(
-        onCancelTask: onCancelBackgroundTask,
-        onOpenCard: onOpenPendingCard,
-        onDismissSheet: controller.dismiss,
-      ),
+      builder: (context, tab) {
+        final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
+        final device = context.select<DeviceCubit, DeviceConfig?>(
+          (cubit) => switch (cubit.state) {
+            DeviceActive(:final agents) => agents.where((agent) => agent.id == session?.deviceId).firstOrNull,
+            _ => null,
+          },
+        );
+        return BackgroundTasksTabHost(
+          onCancelTask: onCancelBackgroundTask,
+          onOpenCard: onOpenPendingCard,
+          onDismissSheet: controller.dismiss,
+          online: device?.isOnline ?? false,
+        );
+      },
       label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
       menu: backgroundTasksMenuEntry(),
     );
