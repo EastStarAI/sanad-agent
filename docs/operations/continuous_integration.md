@@ -112,6 +112,7 @@ slowest single shard instead of the whole suite.
 | Native Android compile | `Compile client for Android` | `client_android` |
 | Agent checks | `Agent contract checks and analyze` | `agent_checks` |
 | Agent tests | `Test agent (1/4)`, `Test agent (2/4)`, `Test agent (3/4)`, `Test agent (4/4)` | `agent_tests` |
+| Agent E2E | `Agent end-to-end (1/2)`, `Agent end-to-end (2/2)` | `agent_e2e` |
 | Supervisor skill tests | `Supervisor skill tests` | `supervisor_skill` |
 | CLI automation | `CLI automation (ubuntu-24.04)`, `CLI automation (ubuntu-24.04-arm)`, `CLI automation (macos-26)`, `CLI automation (windows-2025)` | `cli_automation`; light runs only `ubuntu-24.04`, full runs all four |
 | Native dictation | `Native dictation (ubuntu-24.04)`, `Native dictation (ubuntu-24.04-arm)`, `Native dictation (macos-26)`, `Native dictation (macos-15-intel)`, `Native dictation (windows-2025)` | `native_stt`; light runs only `ubuntu-24.04`, full runs all five |
@@ -121,11 +122,11 @@ slowest single shard instead of the whole suite.
 | Protected review | `Verify protected review labels` | always |
 | Aggregate | `All required checks pass` | always |
 
-Each lane output is its component's classification, except `native_stt` and
-`sanad_dev`, which are decided by their declared input sets (see
-[Lane Input Sets](#lane-input-sets)), and `release_security`, which is never
-reduced by the post-merge complement run because its credential scan covers the
-pushed range.
+Each lane output is its component's classification, except `native_stt`,
+`sanad_dev`, and `agent_e2e`, which are decided by their declared input sets
+(see [Lane Input Sets](#lane-input-sets)), and `release_security`, which is
+never reduced by the post-merge complement run because its credential scan
+covers the pushed range.
 
 
 `All required checks pass` depends on every lane and on every shard of a
@@ -272,6 +273,27 @@ not regressed.
 
 Neither bound moves to meet a lane. A lane below its bound is reported with its
 numbers and the change stops for an explicit performance-policy decision.
+
+### Agent E2E Suites
+
+`Agent end-to-end (1/2)` and `(2/2)` run every `*_test.dart` in
+`agent/e2e_test/` against real daemon subprocesses. `scripts/ci/list_e2e_shard.sh`
+lists the files from the directory, so a new suite runs without a workflow edit,
+and each shard runs its files one at a time because the suites bind ports. The
+lane fails when the executed-test count is zero, so an empty or all-skipped
+shard cannot report green.
+
+A suite that cannot run unattended skips itself by default with a reason.
+`kiro_gateway_e2e_test.dart` and `kiro_gateway_anthropic_detailed_e2e_test.dart`
+need a live Kiro Gateway with real credentials; `manual_routing` and
+`manual_search` need the user's Home or live internet; `provider_model_picker_runtime`
+needs a running local gateway with real providers; and
+`durable_recovery_restart_e2e_test.dart` is manual-only because of its
+pre-existing flaky failures. `--run-skipped` runs them by hand. Each suite
+gives its daemon a temporary `SANAD_HOME`/`SANAD_STATE_HOME` and a loopback
+port from a test-owned range or an ephemeral port, never the running
+runtime's port; `agent/test/guards/e2e_state_isolation_contract_test.dart`
+enforces it.
 
 ### Cross-Component Contract Fixtures
 
@@ -439,7 +461,8 @@ worst-case full-matrix concurrency capped:
 - stage 2: `agent-tests` and `client-tests`, each `max-parallel: 4`, after
   every stage-1 lane except `sensitive-review` (8 Ubuntu jobs, the ceiling);
 - stage 3: `cli-automation` `max-parallel: 2`, `native-stt`
-  `max-parallel: 1`, and `client-web` (4 jobs, at most 2 macOS);
+  `max-parallel: 1`, `client-web`, and `agent-e2e` `max-parallel: 2` (6 jobs,
+  at most 2 macOS);
 - stage 4: `sanad-dev-platforms` `max-parallel: 1`, `client-ios-compile`, and
   `client-android-compile` (3 jobs, at most 2 macOS);
 - stage 5: `client-macos-compile` (1 macOS job);
@@ -494,15 +517,17 @@ release runs its own suite as a sequenced job instead of dispatching externally.
 
 ## Lane Input Sets
 
-Two lanes do not follow a component. `Native dictation` builds, verifies, loads,
-and stages the whisper and sherpa runtimes on five runners, and it consumes a
-small slice of the Agent rather than the Agent. `sanad-dev bootstrap` exercises
-the `sanad_dev` package and the Windows installer scripts, and it consumes a
-developer tool that no component class names. Both used to be gated by a
-component — `agent/**` and `client` or `docs` respectively — which cost real
-money: across the 48 merged pull requests of the reviewed population, Native
-dictation ran on 38 and `sanad-dev bootstrap` on 47, while their actual inputs
-changed far less often.
+Three lanes do not follow a component. `Native dictation` builds, verifies,
+loads, and stages the whisper and sherpa runtimes on five runners, and it
+consumes a small slice of the Agent rather than the Agent. `sanad-dev bootstrap`
+exercises the `sanad_dev` package and the Windows installer scripts, and it
+consumes a developer tool that no component class names. `Agent end-to-end`
+spawns the real daemon for the suites in `agent/e2e_test/`, so it consumes the
+whole Agent runtime plus the shared test support they import. All three used to
+be gated by a component - `agent/**` and `client` or `docs` respectively - which
+cost real money: across the 48 merged pull requests of the reviewed population,
+Native dictation ran on 38 and `sanad-dev bootstrap` on 47, while their actual
+inputs changed far less often.
 
 `scripts/ci/lane_inputs.txt` is the single declaration of what each of them
 consumes. The `classify` job reads the `glob` lines with bash `case` semantics;
@@ -512,6 +537,7 @@ the guard suite reads the `entry` lines. Nothing else may restate them.
 | --- | --- |
 | `native-stt` | `agent/lib/infrastructure/stt/`, `agent/packages/stt_sherpa/`, `agent/packages/stt_sherpa_stub/`, `agent/test/stt/`, `agent/tool/ensure_native_stt.dart`, `agent/tool/stt_native_archive.dart`, `agent/tool/stt_native_runtime.dart`, `agent/tool/pubspec_overrides.no_sherpa.yaml` |
 | `sanad-dev` | `scripts/sanad_dev/`, `scripts/sanad-dev`, `scripts/sanad-dev.ps1`, `client/config/`, `scripts/install.ps1`, `client/release/windows/` |
+| `agent-e2e` | `agent/e2e_test/`, `agent/lib/`, `agent/bin/`, `agent/test/support/`, `agent/tool/scripted_provider.dart` |
 
 Everything else keeps its component gate. `CLI automation` is deliberately **not**
 gated by an input set: the import closure of `bin/sanad_agent.dart` plus
@@ -585,7 +611,9 @@ the client suite that made one shard of four *slower* than the unsharded run.
 round-robin over the sorted test-file list. Shards never overlap and never drop
 a file. Each shard job prints the number of files it runs and the number of
 tests it executed, so the sum over shards can be compared with the unsharded
-total in the same run.
+total in the same run. `scripts/ci/list_e2e_shard.sh` applies the same
+round-robin to the Agent's `e2e_test/` directory for the `Agent end-to-end`
+lane.
 
 A suite that assigns the process working directory cannot share a runner: all
 suites in a `dart test` process share that directory, so a child process

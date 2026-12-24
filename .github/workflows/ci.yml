@@ -68,6 +68,7 @@ jobs:
       security: ${{ steps.paths.outputs.security }}
       agent_checks: ${{ steps.paths.outputs.agent_checks }}
       agent_tests: ${{ steps.paths.outputs.agent_tests }}
+      agent_e2e: ${{ steps.paths.outputs.agent_e2e }}
       supervisor_skill: ${{ steps.paths.outputs.supervisor_skill }}
       cli_automation: ${{ steps.paths.outputs.cli_automation }}
       native_stt: ${{ steps.paths.outputs.native_stt }}
@@ -142,7 +143,7 @@ jobs:
           # when a file the lane executes escapes its declared globs - so a new
           # dependency cannot silently stop being tested.
           lane_inputs=scripts/ci/lane_inputs.txt
-          all_patterns=(); native_patterns=(); sanad_dev_patterns=()
+          all_patterns=(); native_patterns=(); sanad_dev_patterns=(); agent_e2e_patterns=()
           # Platform-path triggers for the full matrix live in one shared file:
           # native platform folders under `client/` and `agent/`, dependency
           # manifests and lockfiles, engine overlays, build and signing
@@ -183,6 +184,7 @@ jobs:
                     all) all_patterns+=("$pattern") ;;
                     native-stt) native_patterns+=("$pattern") ;;
                     sanad-dev) sanad_dev_patterns+=("$pattern") ;;
+                    agent-e2e) agent_e2e_patterns+=("$pattern") ;;
                     *)
                       echo "::error::$lane_inputs declares an unknown lane '$lane'."
                       classification_failed=true
@@ -200,6 +202,7 @@ jobs:
           every_lane=false
           native_inputs=false
           sanad_dev_inputs=false
+          agent_e2e_inputs=false
           platform_changed=false
           client_ios=false
           client_macos=false
@@ -230,6 +233,7 @@ jobs:
             if match_any "$path" "${all_patterns[@]+"${all_patterns[@]}"}"; then every_lane=true; fi
             if match_any "$path" "${native_patterns[@]+"${native_patterns[@]}"}"; then native_inputs=true; fi
             if match_any "$path" "${sanad_dev_patterns[@]+"${sanad_dev_patterns[@]}"}"; then sanad_dev_inputs=true; fi
+            if match_any "$path" "${agent_e2e_patterns[@]+"${agent_e2e_patterns[@]}"}"; then agent_e2e_inputs=true; fi
             if match_any "$path" "${platform_patterns[@]+"${platform_patterns[@]}"}"; then platform_changed=true; fi
             select_client_compile_lane "$path"
           done < "$RUNNER_TEMP/changed"
@@ -241,7 +245,7 @@ jobs:
           # inside its own lane.
           if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "merge_group" && "$EVENT_NAME" != "push" ]] ||
             [[ "$classification_failed" == true ]] ||
-            [[ "$agent$client$docs$release$security$native_inputs$sanad_dev_inputs" == falsefalsefalsefalsefalsefalsefalse ]]; then
+            [[ "$agent$client$docs$release$security$native_inputs$sanad_dev_inputs$agent_e2e_inputs" == falsefalsefalsefalsefalsefalsefalsefalse ]]; then
             echo "Classifier fallback: running every validation lane."
             every_lane=true
           fi
@@ -279,7 +283,7 @@ jobs:
           if [[ "$every_lane" == true ]]; then
             echo "A path that can change any lane matched (or the classifier could not decide): running every validation lane."
             agent=true; client=true; docs=true; release=true; security=true
-            native_inputs=true; sanad_dev_inputs=true
+            native_inputs=true; sanad_dev_inputs=true; agent_e2e_inputs=true
             client_ios=true; client_macos=true; client_android=true
           fi
 
@@ -342,6 +346,7 @@ jobs:
                 "Test client") proven+="client-tests " ;;
                 "Web startup composition") proven+="client-web " ;;
                 "sanad-dev bootstrap") proven+="sanad-dev " ;;
+                "Agent end-to-end") proven+="agent-e2e " ;;
                 "Validate docs and governance") proven+="docs-governance " ;;
               esac
             done <<< "$jobs"
@@ -508,6 +513,7 @@ jobs:
             echo "client_macos=$client_macos"
             echo "client_android=$client_android"
             echo "sanad_dev=$(keep_proven sanad-dev "$sanad_dev_inputs")"
+            echo "agent_e2e=$(keep_proven agent-e2e "$agent_e2e_inputs")"
             echo "docs_governance=$(keep_proven docs-governance "$docs")"
             echo "release_security=$release_security"
             echo "full=$full"
@@ -665,6 +671,56 @@ jobs:
           fvm dart test "${files[@]}" \
             --file-reporter "json:$RUNNER_TEMP/agent-tests.jsonl" || status=$?
           echo "Agent shard $SHARD/$TOTAL_SHARDS ran $(../scripts/ci/test_event_counts.sh "$RUNNER_TEMP/agent-tests.jsonl")."
+          exit "$status"
+
+  # Daemon-backed end-to-end suites. No check ever ran `agent/e2e_test/`, so a
+  # suite could fail on `main` unnoticed. Files are selected by directory, so a
+  # new suite cannot be forgotten; two shards keep the lane under five minutes.
+  # It runs after both shard lanes so it never competes with the ceiling stage.
+  # A suite that needs a real provider, a sign-in, or a live gateway skips
+  # itself by default with a reason.
+  agent-e2e:
+    name: Agent end-to-end (${{ matrix.shard }}/2)
+    needs: [classify, agent-tests, client-tests]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.agent_e2e == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [1, 2]
+    env:
+      SHARD: ${{ matrix.shard }}
+      TOTAL_SHARDS: 2
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-fvm
+      - name: Run agent end-to-end shard ${{ matrix.shard }}/2
+        working-directory: agent
+        run: |
+          set -o pipefail
+          fvm dart pub get
+          files=()
+          while IFS= read -r file; do
+            files+=("$file")
+          done < <(../scripts/ci/list_e2e_shard.sh . "$((SHARD - 1))" "$TOTAL_SHARDS")
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::No end-to-end test file was discovered for shard $SHARD/$TOTAL_SHARDS."
+            exit 1
+          fi
+          echo "Shard $SHARD/$TOTAL_SHARDS runs ${#files[@]} end-to-end test files."
+          status=0
+          fvm dart test "${files[@]}" --concurrency 1 \
+            --file-reporter "json:$RUNNER_TEMP/agent-e2e.jsonl" || status=$?
+          counts="$(../scripts/ci/test_event_counts.sh "$RUNNER_TEMP/agent-e2e.jsonl")"
+          echo "Agent E2E shard $SHARD/$TOTAL_SHARDS ran $counts."
+          # A lane that silently runs nothing (an empty listing or an
+          # all-skipped shard) must not report green.
+          if [[ "$status" -eq 0 && "$counts" == executed=0* ]]; then
+            echo "::error::No end-to-end test executed in shard $SHARD/$TOTAL_SHARDS."
+            exit 1
+          fi
           exit "$status"
 
   # The delegate supervisor is Node code, so no Dart lane can execute it. Before
@@ -1607,7 +1663,7 @@ jobs:
     # D30 envelope stage 5: run only after every CI lane (including its macOS
     # lanes) has finished, so the called suite's two macOS jobs never overlap
     # CI work. The schedule condition remains canonical-repository only.
-    needs: [sanad-dev-platforms, client-web, docs-governance, release-security, client-ios-compile, client-macos-compile, client-android-compile]
+    needs: [sanad-dev-platforms, client-web, docs-governance, release-security, client-ios-compile, client-macos-compile, client-android-compile, agent-e2e]
     if: github.repository == 'EastStarAI/sanad-agent' && github.event_name == 'schedule'
     permissions:
       contents: read
@@ -1679,7 +1735,7 @@ jobs:
   all-required:
     name: All required checks pass
     if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent')
-    needs: [classify, history, agent-checks, agent-tests, supervisor-skill, cli-automation, native-stt, client-analyze, client-tests, client-web, client-ios-compile, client-macos-compile, client-android-compile, sanad-dev-platforms, docs-governance, release-security, sensitive-review, macos-full-suite]
+    needs: [classify, history, agent-checks, agent-tests, agent-e2e, supervisor-skill, cli-automation, native-stt, client-analyze, client-tests, client-web, client-ios-compile, client-macos-compile, client-android-compile, sanad-dev-platforms, docs-governance, release-security, sensitive-review, macos-full-suite]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1688,6 +1744,7 @@ jobs:
           HISTORY: ${{ needs.history.result }}
           AGENT_CHECKS: ${{ needs.agent-checks.result }}
           AGENT_TESTS: ${{ needs.agent-tests.result }}
+          AGENT_E2E: ${{ needs.agent-e2e.result }}
           SUPERVISOR_SKILL: ${{ needs.supervisor-skill.result }}
           CLI_AUTOMATION: ${{ needs.cli-automation.result }}
           NATIVE_STT: ${{ needs.native-stt.result }}
@@ -1707,6 +1764,7 @@ jobs:
           # results below: a lane it required must have succeeded, not skipped.
           REQUIRED: >-
             ${{ needs.classify.outputs.agent_checks }} ${{ needs.classify.outputs.agent_tests }}
+            ${{ needs.classify.outputs.agent_e2e }}
             ${{ needs.classify.outputs.supervisor_skill }} ${{ needs.classify.outputs.cli_automation }}
             ${{ needs.classify.outputs.native_stt }} ${{ needs.classify.outputs.client_analyze }}
             ${{ needs.classify.outputs.client_tests }} ${{ needs.classify.outputs.client_web }}
@@ -1718,7 +1776,7 @@ jobs:
           set -euo pipefail
           test "$CLASSIFY" = success
           test "$HISTORY" = success
-          results=("$AGENT_CHECKS" "$AGENT_TESTS" "$SUPERVISOR_SKILL" "$CLI_AUTOMATION" "$NATIVE_STT"
+          results=("$AGENT_CHECKS" "$AGENT_TESTS" "$AGENT_E2E" "$SUPERVISOR_SKILL" "$CLI_AUTOMATION" "$NATIVE_STT"
             "$CLIENT_ANALYZE" "$CLIENT_TESTS" "$CLIENT_WEB" "$SANAD_DEV_PLATFORMS" "$DOCS" "$RELEASE_SECURITY"
             "$CLIENT_IOS" "$CLIENT_MACOS" "$CLIENT_ANDROID")
           read -r -a required <<< "$REQUIRED"
