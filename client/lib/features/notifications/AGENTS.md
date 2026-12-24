@@ -36,11 +36,15 @@ This contract applies to `client/lib/features/notifications/`.
   canonical `event_id` through a private `EventDeduplicator` called without a
   payload fingerprint: the transport-shared instance keys on `event_id` plus a
   payload hash and therefore cannot prove that two route copies are one
-  notification. Before dedupe it drops a dispatch the Agent addressed to another
-  Client instance (`NotificationPayload.isAddressedTo`), because the ask
-  identity is shared by every step and claiming it there would silence the
-  later account-wide escalation; an unreadable, absent, or unknown target is
-  kept so an older Agent never loses a notification.
+  notification. The identity is claimed only by a step that is actually
+  presented, so a suppression (on screen, another target, the replay window, a
+  permission, a preference) leaves the ask free for its later escalation while
+  two route copies of a shown step still collapse to one, and the durable ask
+  record is the same claim across a restart. It also drops a dispatch the Agent
+  addressed to another Client instance (`NotificationPayload.isAddressedTo`);
+  an unreadable, absent, or unknown target is kept so an older Agent never
+  loses a notification. A one-shot `escalation` or `immediate` step bypasses the
+  post-connect replay window, which the still-replayable `origin` step keeps.
 - `NotificationCollapseKey` owns replacement identity: `session_id + kind`
   derives one OS notification id, and an Agent-supplied key is accepted only when
   it matches that derivation.

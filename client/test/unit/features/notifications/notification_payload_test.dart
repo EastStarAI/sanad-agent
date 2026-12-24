@@ -298,6 +298,7 @@ void main() {
 
       expect(payload.targetScope, NotificationTargetScope.clientInstance);
       expect(payload.targetClientInstanceId, '11111111-1111-4111-8111-111111111111');
+      expect(payload.step, NotificationDeliveryStep.origin);
       expect(payload.isAddressedTo('11111111-1111-4111-8111-111111111111'), isTrue);
       expect(
         payload.isAddressedTo('11111111-1111-4111-8111-11111111111A'),

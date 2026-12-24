@@ -27,7 +27,7 @@ A desktop or phone Client shows an Agent notification only on the device the Age
 - [x] Write this task file.
 
 ### G1 - Red tests
-- [x] Point 1 at the real `NotificationService`: another instance's instruction is not shown; the same ask's later account escalation is; this instance's instruction is shown at once; an answer before the escalation shows nothing.
+- [x] Point 1 at the real `NotificationService`: another instance's instruction is not shown; the same ask's later account escalation is; this instance's instruction is shown at once; an answer before the escalation shows nothing; and a step suppressed on screen or by the replay window does not consume the ask, while a shown ask and a replayed ask after a restart stay silent.
 - [x] Point 2 at the real `NotificationService`: an account step from an unattached origin is shown on every device at once.
 - [x] Point 4 at the real `NotificationService` and the real parser: no target, an unknown scope, an id-less `client_instance`, and an unknown own instance id all still display, and the legacy identity fields an older Client reads survive.
 - [x] The tests fail for the expected reason before the implementation: both files failed to load on the missing `clientInstanceId`, `targetScope`, and `suppressedOtherTarget` members.
@@ -43,12 +43,20 @@ A desktop or phone Client shows an Agent notification only on the device the Age
 - [x] Update `docs/llms.txt` for this task record and archive the task.
 
 ### G4 - Verification
-- [x] Affected suites of both packages with durations, both analyzers, both `test/guards`, and the root landing checks: client `notification_payload_test` + `notification_display_matrix_test` 52 tests 6.5s, the six other `NotificationService` suites 96 tests 7.8s, client guards 32 tests 6.1s; agent `test/interfaces/notifications` 106 tests 9.9s, agent guards 43 tests 12.8s; both analyzers clean; `check_plan_numbers` and `check_done_gates main` pass.
+- [x] Affected suites of both packages with durations, both analyzers, both `test/guards`, and the root landing checks: round 1 client `notification_payload_test` + `notification_display_matrix_test` 52 tests 6.5s, the six other `NotificationService` suites 96 tests 7.8s, client guards 32 tests 6.1s; agent `test/interfaces/notifications` 106 tests 9.9s, agent guards 43 tests 12.8s; round 2 (G5) repeats the client side. Both analyzers clean; `check_plan_numbers` and `check_done_gates main` pass.
 
 ## Acceptance Criteria
 
 - [x] Given a conversation started from attached instance A, when the ask dispatch arrives at instance B, then B shows nothing until the 90-second escalation, and an answer before it shows nothing.
-- [x] Given the same ask, when the origin step is ignored on B, then B still displays the escalation.
+- [x] Given a step nobody saw (on screen, another target, replay window), when its 90-second escalation arrives after the window hid or the connect happened, then it displays once.
+- [x] Given an ask that was shown, when its escalation or a reconnect replay arrives, then it is never shown twice, also after a restart.
+
+### G5 - Round 2 (review repair)
+- [x] Red first: the suppressed-origin-then-escalation and live-escalation-after-connect transitions failed on the real service before the fix.
+- [x] One owner of "already shown": the identity is claimed only by the step about to be presented, with the durable ask record as the same claim across a restart.
+- [x] A one-shot `escalation`/`immediate` step bypasses the post-connect replay window from the existing `step` token; the `origin` step keeps it. No new timer.
+- [x] The second review blocker is left unchanged: the coordinator settled it (the deployed relay parses `target`, routes `client_instance` to that instance, fans `account` out, and sends withdrawals silently).
+- [x] Round 2 verification: the two core suites 57 tests 4.5 s, the nine affected suites 132 tests 15.9 s, client guards 32 tests 15.4 s, `fvm flutter analyze` clean, `check_plan_numbers` and `check_done_gates main` pass.
 - [x] Given no origin device (command line, schedule) or an unattached origin, when the ask dispatch arrives, then every Client displays it at once.
 - [x] Given an older Agent that sends no target, when its dispatch arrives, then it is displayed.
 - [x] Given a newer Agent and an older Client, then no field the older Client reads changed and its notification still displays.

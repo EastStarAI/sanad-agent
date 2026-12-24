@@ -25,6 +25,30 @@ enum NotificationTargetScope {
   }
 }
 
+/// Which step of the Agent's delivery policy produced an instruction.
+enum NotificationDeliveryStep {
+  origin,
+  escalation,
+  immediate;
+
+  /// The step this build understands, or `null` for an unknown or absent one.
+  static NotificationDeliveryStep? fromWire(String? value) {
+    return switch (value?.trim().toLowerCase()) {
+      'origin' => origin,
+      'escalation' => escalation,
+      'immediate' => immediate,
+      _ => null,
+    };
+  }
+
+  /// Whether the Agent sends this step once, in real time.
+  ///
+  /// The origin step can be redelivered when a Client reconnects, so it keeps
+  /// the replay window; the escalation and the immediate fan-out are one-shot
+  /// and would be lost forever if a replay suppression swallowed them.
+  bool get isOneShot => this == escalation || this == immediate;
+}
+
 /// One Agent-owned notification, parsed from a canonical `device_event`.
 ///
 /// The Agent renders the copy; the Client never invents a title from
@@ -54,6 +78,7 @@ class NotificationPayload extends Equatable {
     this.iosCategory,
     this.targetScope,
     this.targetClientInstanceId,
+    this.step,
   });
 
   /// Canonical `event_id` minted once by the Agent and preserved across the
@@ -105,6 +130,9 @@ class NotificationPayload extends Equatable {
 
   /// The Client instance a `client_instance` step names, lower-cased.
   final String? targetClientInstanceId;
+
+  /// The Agent's delivery step, when it sent one this build understands.
+  final NotificationDeliveryStep? step;
 
   /// Whether this instruction is addressed to the Client instance
   /// [clientInstanceId].
@@ -205,6 +233,7 @@ class NotificationPayload extends Equatable {
       iosCategory: _readString(_platformHints(block)['ios_category']),
       targetScope: target.scope,
       targetClientInstanceId: target.clientInstanceId,
+      step: NotificationDeliveryStep.fromWire(_readString(block['step'])),
     );
   }
 
@@ -390,5 +419,6 @@ class NotificationPayload extends Equatable {
         iosCategory,
         targetScope,
         targetClientInstanceId,
+        step,
       ];
 }

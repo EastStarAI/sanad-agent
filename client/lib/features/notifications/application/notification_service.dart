@@ -338,18 +338,20 @@ class NotificationService {
       );
     }
 
-    // Dedupe before claiming any display slot so a duplicate never clears the
-    // original's claim or suppresses the only copy.
-    final persisted = payload.kind.isAsk &&
+    // A restart keeps what was already shown; the in-process record is claimed
+    // only below, once this step is really going to be presented.
+    final alreadyShown = payload.kind.isAsk &&
         payload.eventId.isNotEmpty &&
         _seenAskEventIds.contains(payload.eventId);
-    final duplicate = persisted || !_deduplicator.shouldProcess(payload.eventId, transport: 'notification');
     final decision = NotificationDisplayPolicy.decide(
       payload: payload,
-      alreadyProcessed: duplicate,
+      alreadyProcessed: alreadyShown,
       preferences: _readPreferences(),
       permission: _readPermission(),
-      quietWindowOpen: _quietWindow.isOpen,
+      // The origin step can be redelivered by a reconnect, so it keeps the
+      // replay window. The escalation and the immediate fan-out are sent once,
+      // in real time, and would be lost forever if the window swallowed them.
+      quietWindowOpen: _quietWindow.isOpen && !(payload.step?.isOneShot ?? false),
       presence: _readPresence(),
       now: _clock(),
       platformSupported: _adapter.isSupported,
@@ -358,6 +360,20 @@ class NotificationService {
     if (!decision.shouldDisplay) {
       _logger.fine('notification not raised: ${decision.reason}');
       return decision;
+    }
+
+    // The one owner of "already shown": an identity is consumed only by a step
+    // that is about to be presented, so every suppression above (on screen,
+    // another target, the replay window, permission, a preference) leaves the
+    // later escalation of the same ask free to display. Two route copies of the
+    // same step still collapse to one presentation.
+    if (!_deduplicator.shouldProcess(payload.eventId, transport: 'notification')) {
+      _logger.fine('notification not raised: already shown');
+      return NotificationDisplayDecision(
+        NotificationDisplayOutcome.dropDuplicate,
+        kind: payload.kind,
+        sessionId: payload.sessionId,
+      );
     }
 
     // Invalidate any older in-flight ask for this collapse key before awaiting.

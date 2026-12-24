@@ -411,12 +411,13 @@ all keep the instruction, so an older Agent never loses a notification.
 1. **Platform support** — a target with no notification surface drops it.
 2. **Expiry** — a notification whose `expires_at` has passed is dropped, so a
    late escalation never wakes a device for a resolved ask.
-3. **Deduplication** — the canonical `event_id` is claimed once. The
+3. **Durability** — an ask identity the durable record says was shown before a
+   restart is dropped here. The in-process claim is not made at this point: it
+   is made only after every check below passes (see the closing rule). The
    transport-shared `EventDeduplicator` keys on `event_id` plus a payload
    fingerprint, so the notification path uses its own instance called without a
    fingerprint; that reduces the key to the event id and makes both route copies
-   one sighting. A duplicate in a quiet window is consumed there and never
-   replayed later.
+   one sighting.
 4. **Quiet window** — see 7.5.
 5. **Preferences** — the global switch, the per-kind switch, and the per-kind
    urgency ceiling. Every kind is enabled by default at banner-and-sound; a
@@ -433,6 +434,12 @@ all keep the instruction, so an older Agent never loses a notification.
    arriving ask is what the user is about to see. A session showing a *different*
    pending ask does not count, and a hidden window never counts even when its
    selected session is the one asking.
+
+The `event_id` is claimed only by a step that is actually presented. Every
+suppression above leaves the ask identity free for its later escalation, and two
+route copies of a shown step still collapse to one sighting. A one-shot
+`escalation` or `immediate` step is a live Agent decision rather than a replay,
+so it is exempt from the quiet window; the `origin` step keeps it.
 
 Window visibility is not a heuristic. `DesktopLifecycleManager` owns every hide
 and show the Client performs — close-to-tray, the tray Show item, a notification
