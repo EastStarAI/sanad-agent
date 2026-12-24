@@ -170,7 +170,8 @@ beyond the dock numbers.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-| --- | --- | --- | --- | --- | --- |
-| Writer | subq-savant-1.4 | 165 | 95 | shared test queue | One session, one worktree |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal) | 61.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-804-panel-frame] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 22.9 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time 4.3 h vs 3 h; lines 756 vs 650; weight 5; review rounds 0
+Estimate vs actual: time 180m vs 84.7m wall; lines 650 vs 1277; weight 5 vs -; review rounds 1
