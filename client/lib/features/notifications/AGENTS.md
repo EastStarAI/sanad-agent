@@ -56,7 +56,10 @@ This contract applies to `client/lib/features/notifications/`.
   consult it.
 - `NotificationAskRegistry` is the Client's bounded record of pending asks, so an
   approval from a notification can fail closed without a mounted conversation
-  surface. A `stopped` event with non-empty `kept_request_ids` keeps a matching
+  surface. It is fed by live ask events and by the cold-start `session_history`
+  reply's `pending_permission_requests` list and legacy
+  `pending_permission_request` singleton; a snapshot never overrides an existing
+  or proven-resolved ask. A `stopped` event with non-empty `kept_request_ids` keeps a matching
   pending ask pending and does not mark the session terminal; a non-kept ask is
   resolved by its own request id only, and the Agent's withdrawal remains the
   one owner of ending a kept ask's notification.
@@ -89,15 +92,18 @@ This contract applies to `client/lib/features/notifications/`.
   `event_id` dedupe against the socket copy apply unchanged), and an interaction
   requires an authenticated session and goes through the existing action router.
   A terminated Client renders from the payload alone and answers nothing until
-  the replayed ask state arrives. On both phones, an open tap still waits on
+  its pending ask arrives in a live event or the session's `session_history`
+  reply. On both phones, an open tap still waits on
   `GatewayConnectionCubit` bootstrap readiness, matches its explicit `device_id`
   against exactly one inventory row, verifies session membership strictly
   against that origin device (refreshing via
   `ConversationRepository.refreshSessions` on a cache miss), and rechecks
   account/session generation and expiry. An Allow or Deny decision is instead
-  decided by the ask itself: the Agent's replayed pending ask must carry the
+  decided by the ask itself: the pending ask from either source must carry the
   notification's exact session and request id, its own device scope routes the
   response, and the device inventory never gates it on either iPhone or Android.
+  While a decision waits, the ask's own session is read through the existing
+  history command once the connection is ready.
   The ask wait is bounded (`MobilePushService.askWaitTimeout`, 15 s) from the
   moment the app takes the press (draining the native queue at start or
   receiving the live interaction), not from a native press timestamp; a

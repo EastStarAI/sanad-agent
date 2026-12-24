@@ -333,11 +333,14 @@ Every action resolves the ask through the existing `tool_permission_response`
 command; no new authorization path exists for mobile.
 
 - **Allow once**, **Allow for this session**, and **Deny** are decided by the ask
-  itself as the Agent returns it: the replayed pending ask must match the
-  notification's exact session and request id, and its own device scope routes
-  the answer to the Agent that raised it. On both iPhone and Android the device
-  inventory never decides a decision (open taps still resolve their registered
-  origin through the fresh snapshot and cached session index).
+  itself as the Agent returns it: the pending ask from a live event or the
+  cold-start `session_history` reply (`pending_permission_requests` or legacy
+  `pending_permission_request`) must match the notification's exact session and
+  request id, and its own device scope routes the answer to the Agent that raised
+  it. While a decision waits, the ask's own session is read through the existing
+  history command once the connection is ready. On both iPhone and Android the
+  device inventory never decides a decision (open taps still resolve their
+  registered origin through the fresh snapshot and cached session index).
 - The wait for the Agent's replayed ask is bounded to 15 s (`askWaitTimeout`)
   counted from the moment the app takes the press (draining the native queue at
   start or receiving the live interaction), not from a native press timestamp;

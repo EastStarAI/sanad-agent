@@ -345,6 +345,172 @@ class _AskSnapshotHarness {
   }
 }
 
+Map<String, dynamic> _snapshotAsk({required String sessionId, required String requestId}) =>
+    <String, dynamic>{
+      'request_id': requestId,
+      'session_id': sessionId,
+      'tool_name': 'shell_execute',
+      'permission_class': 'execute',
+      'scope': 'once',
+      'tool_input': <String, dynamic>{'command': 'echo push-r3-row1'},
+      'tool': <String, dynamic>{'name': 'shell_execute'},
+    };
+
+Map<String, dynamic> _historyReply({
+  required String sessionId,
+  required String requestId,
+  List<Map<String, dynamic>> pending = const <Map<String, dynamic>>[],
+  String deviceId = 'cloud-1',
+}) => <String, dynamic>{
+  'device_id': deviceId,
+  'hardware_id': deviceId,
+  'type': 'event',
+  'event': 'session_history',
+  'event_id': 'evt-history-$requestId',
+  'session_id': sessionId,
+  'request_id': requestId,
+  'payload': <String, dynamic>{
+    'request_id': requestId,
+    'session_id': sessionId,
+    'messages': const <Map<String, dynamic>>[],
+    'execution_snapshot': <String, dynamic>{
+      'session_id': sessionId,
+      'state': 'blocked',
+      'revision': 1,
+    },
+    'pending_permission_request': pending.isEmpty ? null : pending.first,
+    'pending_permission_request_ids': <String>[
+      for (final ask in pending) ask['request_id'] as String,
+    ],
+    'pending_permission_requests': pending,
+  },
+};
+
+/// Cold-start push interaction fed by the real socket event stream the
+/// NotificationService consumes, with a real history command for ask reads.
+class _ColdStartSnapshotHarness {
+  _ColdStartSnapshotHarness({bool readAskSessionOnWait = false}) {
+    socket = FakeSanadSocketService(hardwareId: 'cloud-1')..setConnected(true);
+    device = DeviceConfig(
+      id: 'agent-cloud-1',
+      name: 'SanadAgent',
+      hardwareId: 'cloud-1',
+      metadata: const <String, dynamic>{'cloud_device_id': 'cloud-1'},
+    );
+    gateway = SocketConversationCommandGateway(config: device, controller: socket);
+    store = DeviceConversationStore();
+    commands = ConversationCommands(
+      gateway: gateway,
+      conversationStore: store,
+      mapper: UnifiedDeviceMapper(),
+    );
+    asks = NotificationAskRegistry();
+    transport = _FakeTransport();
+    adapter = _FakeAdapter();
+    router = NotificationActionRouter(
+      readPendingAsk: asks.pendingFor,
+      askRegistry: asks,
+      waitTimeout: const Duration(seconds: 15),
+      openSession: (_) async => true,
+      openVerifiedSession: (_) async {
+        verifiedOpened.add('opened');
+        return true;
+      },
+      respondToAsk: (request, intent, payload) async {
+        responded.add((requestId: request.requestId, intent: intent));
+        return true;
+      },
+      prepareAskSession: readAskSessionOnWait
+          ? (payload) async {
+              if (await ready() == null) return;
+              await commands.loadSessionHistory(payload.sessionId);
+            }
+          : null,
+      clock: () => now,
+    );
+    notifications = NotificationService(
+      adapter: adapter,
+      eventStreams: <Stream<Map<String, dynamic>>>[socket.events],
+      copyResolver: (_) => _copy,
+      readPreferences: () => const NotificationPreferences(),
+      readPermission: () => NotificationPermissionStatus.granted,
+      readPresence: () => NotificationPresence.none,
+      readApprovalActionLabels: () => _copy.actionLabels,
+      readKindLabels: () => const <NotificationKind, String>{},
+      askRegistry: asks,
+      actionRouter: router,
+      clock: () => now,
+    );
+    mobile = MobilePushService(
+      transport: transport,
+      notifications: notifications,
+      actionRouter: router,
+      readPresence: () => NotificationPresence.none,
+      isAppInForeground: () => false,
+      isAuthenticated: () => true,
+      readSessionKey: () => 'user-a:1',
+      awaitReady: ready,
+      isAskResolvedByReplay: (ask) => asks.isProvenResolved(
+        sessionId: ask.sessionId,
+        deviceId: ask.deviceId,
+        requestId: ask.requestId,
+      ),
+      clock: () => now,
+    );
+  }
+
+  final DateTime now = DateTime.utc(2026, 1, 1, 12);
+  late final FakeSanadSocketService socket;
+  late final DeviceConfig device;
+  late final SocketConversationCommandGateway gateway;
+  late final DeviceConversationStore store;
+  late final ConversationCommands commands;
+  late final NotificationAskRegistry asks;
+  late final _FakeTransport transport;
+  late final _FakeAdapter adapter;
+  late final NotificationActionRouter router;
+  late final NotificationService notifications;
+  late final MobilePushService mobile;
+  final List<({String requestId, NotificationActionIntent intent})> responded = [];
+  final List<String> verifiedOpened = [];
+  Completer<void>? readinessGate;
+
+  Future<List<DeviceConfig>?> ready() async {
+    final gate = readinessGate;
+    if (gate != null) await gate.future;
+    return <DeviceConfig>[device];
+  }
+
+  Future<void> start() async {
+    await notifications.start();
+    await mobile.start();
+  }
+
+  List<Map<String, dynamic>> historyCommands() => <Map<String, dynamic>>[
+    for (final command in socket.capturedCommands)
+      if (command['command'] == 'get_session_history') command,
+  ];
+
+  void emitHistory({
+    required String sessionId,
+    required String requestId,
+    List<Map<String, dynamic>> pending = const <Map<String, dynamic>>[],
+  }) {
+    socket.debugEmitEvent(
+      _historyReply(sessionId: sessionId, requestId: requestId, pending: pending),
+      route: true,
+    );
+  }
+
+  Future<void> dispose() async {
+    await mobile.dispose();
+    await notifications.dispose();
+    gateway.dispose();
+    store.dispose();
+    socket.dispose();
+  }
+}
+
 void main() {
   late _FakeAdapter adapter;
   late _FakeTransport transport;
@@ -1806,6 +1972,139 @@ void main() {
         expect(responded, isEmpty);
         expect(transport.ackedTapIds, isEmpty);
         unawaited(decisionService.dispose());
+        async.flushMicrotasks();
+      });
+    });
+  });
+
+  group('MobilePushService cold-start snapshot asks', () {
+    for (final testCase in <({String actionId, NotificationActionIntent intent, String label})>[
+      (actionId: 'allow_once', intent: NotificationActionIntent.allowOnce, label: 'Allow'),
+      (actionId: 'deny', intent: NotificationActionIntent.deny, label: 'Deny'),
+    ]) {
+      test('a cold-start snapshot reply sends exactly one ${testCase.label}', () {
+        fakeAsync((async) {
+          final harness = _ColdStartSnapshotHarness();
+          unawaited(harness.start());
+          async.flushMicrotasks();
+          NotificationActionOutcome? outcome;
+          unawaited(
+            harness.mobile
+                .handleInteraction(
+                  _push(
+                    _notification(sessionId: 's1', requestId: 'r1'),
+                    actionId: testCase.actionId,
+                    tapId: 'tap-1',
+                  ),
+                )
+                .then((value) => outcome = value),
+          );
+          async.flushMicrotasks();
+          expect(outcome, isNull);
+          expect(harness.responded, isEmpty);
+
+          harness.emitHistory(
+            sessionId: 's1',
+            requestId: 'launch-history',
+            pending: <Map<String, dynamic>>[_snapshotAsk(sessionId: 's1', requestId: 'r1')],
+          );
+          async.flushMicrotasks();
+
+          expect(outcome, NotificationActionOutcome.responded);
+          expect(harness.responded, hasLength(1));
+          expect(harness.responded.single.requestId, 'r1');
+          expect(harness.responded.single.intent, testCase.intent);
+          expect(harness.transport.ackedTapIds, <String>['tap-1']);
+          unawaited(harness.dispose());
+          async.flushMicrotasks();
+        });
+      });
+    }
+
+    test('the ask in a session other than the loaded one is read and answered', () {
+      fakeAsync((async) {
+        final harness = _ColdStartSnapshotHarness(readAskSessionOnWait: true);
+        harness.readinessGate = Completer<void>();
+        unawaited(harness.start());
+        async.flushMicrotasks();
+
+        unawaited(harness.commands.loadSessionHistory('s-loaded'));
+        final launch = harness.historyCommands().single;
+        final launchRequestId = (launch['payload'] as Map<String, dynamic>)['request_id'] as String;
+        harness.emitHistory(sessionId: 's-loaded', requestId: launchRequestId);
+        async.flushMicrotasks();
+        harness.socket.clearCaptured();
+
+        NotificationActionOutcome? outcome;
+        unawaited(
+          harness.mobile
+              .handleInteraction(
+                _push(
+                  _notification(sessionId: 's-ask', requestId: 'r-ask'),
+                  actionId: 'allow_once',
+                  tapId: 'tap-ask',
+                ),
+              )
+              .then((value) => outcome = value),
+        );
+        async.flushMicrotasks();
+        expect(outcome, isNull);
+        expect(harness.historyCommands(), isEmpty);
+
+        harness.readinessGate!.complete();
+        async.flushMicrotasks();
+        expect(harness.historyCommands(), hasLength(1));
+        final read = harness.historyCommands().single;
+        final readPayload = read['payload'] as Map<String, dynamic>;
+        expect(readPayload['session_id'], 's-ask');
+        final readRequestId = readPayload['request_id'] as String;
+        harness.emitHistory(
+          sessionId: 's-ask',
+          requestId: readRequestId,
+          pending: <Map<String, dynamic>>[_snapshotAsk(sessionId: 's-ask', requestId: 'r-ask')],
+        );
+        async.flushMicrotasks();
+
+        expect(outcome, NotificationActionOutcome.responded);
+        expect(harness.responded, hasLength(1));
+        expect(harness.responded.single.requestId, 'r-ask');
+        expect(harness.responded.single.intent, NotificationActionIntent.allowOnce);
+        expect(harness.transport.ackedTapIds, <String>['tap-ask']);
+        unawaited(harness.dispose());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('a snapshot without the ask sends nothing and opens the conversation at the bound', () {
+      fakeAsync((async) {
+        final harness = _ColdStartSnapshotHarness();
+        unawaited(harness.start());
+        async.flushMicrotasks();
+        NotificationActionOutcome? outcome;
+        unawaited(
+          harness.mobile
+              .handleInteraction(
+                _push(
+                  _notification(sessionId: 's1', requestId: 'r-missing'),
+                  actionId: 'allow_once',
+                  tapId: 'tap-missing',
+                ),
+              )
+              .then((value) => outcome = value),
+        );
+        async.flushMicrotasks();
+        harness.emitHistory(sessionId: 's1', requestId: 'launch-history');
+        async.flushMicrotasks();
+        expect(harness.responded, isEmpty);
+        expect(outcome, isNull);
+
+        async.elapse(const Duration(seconds: 15));
+        async.flushMicrotasks();
+
+        expect(harness.responded, isEmpty);
+        expect(outcome, NotificationActionOutcome.opened);
+        expect(harness.verifiedOpened, hasLength(1));
+        unawaited(harness.dispose());
         async.flushMicrotasks();
       });
     });

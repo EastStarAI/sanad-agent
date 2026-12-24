@@ -45,6 +45,7 @@ class NotificationActionRouter {
     NotificationAskRegistry? askRegistry,
     Duration waitTimeout = Duration.zero,
     DateTime Function()? clock,
+    Future<void> Function(NotificationPayload payload)? prepareAskSession,
   })  : assert(
           waitTimeout == Duration.zero || openVerifiedSession != null,
           'a timed decision fallback requires a verified opener',
@@ -55,6 +56,7 @@ class NotificationActionRouter {
         _openSession = openSession,
         _openVerifiedSession = openVerifiedSession,
         _respondToAsk = respondToAsk,
+        _prepareAskSession = prepareAskSession,
         _clock = clock ?? DateTime.now;
 
   static const Duration retryInterval = Duration(milliseconds: 250);
@@ -69,6 +71,7 @@ class NotificationActionRouter {
     NotificationActionIntent intent,
     NotificationPayload payload,
   ) _respondToAsk;
+  final Future<void> Function(NotificationPayload payload)? _prepareAskSession;
   final DateTime Function() _clock;
 
   static final Logger _logger = Logger('notifications.actions');
@@ -121,6 +124,10 @@ class NotificationActionRouter {
     if (match == null && _waitTimeout > Duration.zero) {
       final remaining = deadline.difference(_clock());
       if (remaining > Duration.zero) {
+        final prepare = _prepareAskSession;
+        if (prepare != null) {
+          unawaited(_prepareAskSessionFor(prepare, payload));
+        }
         final registry = _askRegistry;
         if (registry != null) {
           final waited = await _waitForAsk(
@@ -226,6 +233,17 @@ class NotificationActionRouter {
     return await _open(payload, verified: true)
         ? NotificationActionOutcome.opened
         : NotificationActionOutcome.dropped;
+  }
+
+  Future<void> _prepareAskSessionFor(
+    Future<void> Function(NotificationPayload payload) prepare,
+    NotificationPayload payload,
+  ) async {
+    try {
+      await prepare(payload);
+    } catch (error) {
+      _logger.fine('could not read the ask session before deciding: $error');
+    }
   }
 
   Future<bool> _open(NotificationPayload payload, {required bool verified}) async {

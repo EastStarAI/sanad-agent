@@ -146,6 +146,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       openSession: _opener.open,
       openVerifiedSession: AppPlatform.isMobile ? _openVerifiedMobileSession : null,
       respondToAsk: _respondToAsk,
+      prepareAskSession: AppPlatform.isMobile ? _readAskSession : null,
     );
 
     _listenToWebPush();
@@ -479,6 +480,52 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
           _readSessionKey() == readyAccountKey &&
           !payload.isExpiredAt(DateTime.now()),
     );
+  }
+
+  /// Reads the session a waiting mobile decision names once its Agent is ready.
+  ///
+  /// Startup may load another conversation, so the ask's own session is read
+  /// through the same history command path; its `session_history` reply feeds
+  /// the ask registry and wakes the waiting router.
+  Future<void> _readAskSession(NotificationPayload payload) async {
+    final inventory = await _awaitAuthoritativeState();
+    if (!mounted || inventory == null) return;
+    final requestId = payload.requestId;
+    if (requestId == null ||
+        _askRegistry.findPending(
+              sessionId: payload.sessionId,
+              requestId: requestId,
+              deviceId: payload.deviceId,
+            ) !=
+            null) {
+      return;
+    }
+    final agent = _notificationAgent(
+      inventory.isEmpty ? _readDevices() : inventory,
+      payload,
+    );
+    if (agent == null) return;
+    try {
+      await _conversations.loadSessionHistory(agent, payload.sessionId);
+    } catch (error) {
+      _logger.fine('could not read the ask session for a notification decision: $error');
+    }
+  }
+
+  DeviceConfig? _notificationAgent(
+    List<DeviceConfig> devices,
+    NotificationPayload payload,
+  ) {
+    for (final raw in <String?>[payload.deviceId, payload.hardwareId]) {
+      final id = raw?.trim() ?? '';
+      if (id.isEmpty) continue;
+      final matches = <DeviceConfig>[
+        for (final device in devices)
+          if (device.representsDeviceId(id)) device,
+      ];
+      if (matches.length == 1) return matches.single;
+    }
+    return null;
   }
 
   Future<bool> _openPushSession(

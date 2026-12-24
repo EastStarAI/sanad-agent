@@ -77,6 +77,9 @@ class NotificationAskRegistry {
   /// Events that name a pending ask.
   static const String requestEvent = 'tool_permission_request';
 
+  /// A cold-start history reply that also names the session's pending asks.
+  static const String historyEvent = 'session_history';
+
   /// Events that end one ask.
   static const String resolvedEvent = 'tool_permission_resolved';
 
@@ -131,6 +134,11 @@ class NotificationAskRegistry {
       return null;
     }
 
+    if (eventType == historyEvent) {
+      _observeHistorySnapshot(payloadMap, sessionId, deviceId);
+      return null;
+    }
+
     if (eventType == resolvedEvent) {
       final requestId = _readString(event['request_id']) ??
           _readString(payloadMap['request_id']) ??
@@ -178,6 +186,53 @@ class NotificationAskRegistry {
     }
 
     return null;
+  }
+
+  /// Records the pending asks a cold-start `session_history` reply names.
+  ///
+  /// The live request event is not replayed when a phone launches from a
+  /// notification, but the authoritative reply carries the same ask payloads in
+  /// `pending_permission_requests` and the legacy `pending_permission_request`.
+  /// Existing asks and proven resolutions win so an older snapshot cannot
+  /// revive or replace a live clear.
+  void _observeHistorySnapshot(
+    Map<String, dynamic> payload,
+    String sessionId,
+    String deviceId,
+  ) {
+    final candidates = <Map<String, dynamic>>[];
+    final rawRequests = payload['pending_permission_requests'];
+    if (rawRequests is List) {
+      for (final raw in rawRequests) {
+        if (raw is Map) candidates.add(Map<String, dynamic>.from(raw));
+      }
+    }
+    final rawSingleton = payload['pending_permission_request'];
+    if (rawSingleton is Map) {
+      candidates.add(Map<String, dynamic>.from(rawSingleton));
+    }
+    if (candidates.isEmpty) return;
+    final scopeKey = _scopeKey(deviceId, sessionId);
+    var changed = false;
+    for (final raw in candidates) {
+      final request = DeviceSuspendedRequest.fromJson(<String, dynamic>{
+        ...raw,
+        'session_id': sessionId,
+      });
+      if (request.requestId.isEmpty) continue;
+      if (_terminalSessions.containsKey(scopeKey) ||
+          _resolved.containsKey(_resolvedKey(deviceId, sessionId, request.requestId)) ||
+          _asks.containsKey(scopeKey)) {
+        continue;
+      }
+      _asks[scopeKey] = request;
+      changed = true;
+    }
+    if (!changed) return;
+    while (_asks.length > maxEntries) {
+      _asks.remove(_asks.keys.first);
+    }
+    _notify();
   }
 
   /// The ask still pending for [sessionId], or `null`.
