@@ -15,6 +15,7 @@ import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/support/session_notification_preference.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/runtime/elicitation_notification_identity.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:test/test.dart';
@@ -115,6 +116,13 @@ final class _Harness {
 final class _NoopTimer implements NotificationTimer {
   @override
   void cancel() {}
+}
+
+final class _FailingCheckpointStore extends SuspendedCheckpointStore {
+  @override
+  Future<void> save(SuspendedCheckpoint checkpoint) async {
+    throw StateError('disk full');
+  }
 }
 
 void main() {
@@ -514,6 +522,117 @@ void main() {
         // leaves no live timer behind.
         await before.cancelPendingElicitationPermissions(sessionId: _sessionId);
         await pending;
+      },
+    );
+
+    SuspendedCheckpoint notificationCheckpoint(String requestId) {
+      final now = DateTime.utc(2026, 1, 1);
+      return SuspendedCheckpoint(
+        checkpointId: 'notification-$requestId',
+        sessionId: _sessionId,
+        requestId: requestId,
+        toolCallId: 'tool-$requestId',
+        toolName: McpElicitation.toolName,
+        status: SuspendedCheckpoint.notificationPendingStatus,
+        toolArguments: const <String, dynamic>{},
+        permissionPayload: {
+          'request_id': requestId,
+          'session_id': _sessionId,
+          'tool_name': McpElicitation.toolName,
+        },
+        createdAt: now,
+        updatedAt: now,
+      );
+    }
+
+    test(
+      'a failed identity store keeps the ask usable and dispatches nothing',
+      () async {
+        final bridge = PlatformRuntimeBridge(
+          notifications: emptyDispatcher(),
+          checkpointStore: _FailingCheckpointStore(),
+        );
+        registerOrigin(bridge);
+
+        final pending = bridge.requestElicitationPermission(
+          sessionId: _sessionId,
+          payload: elicitationPayload(requestId: 'elicit-failing'),
+        );
+        final outcome = await bridge.handlePermissionResponse(
+          CanonicalEvent(
+            type: CanonicalEventTypes.toolPermissionResponse,
+            sessionId: _sessionId,
+            payload: const {
+              'session_id': _sessionId,
+              'request_id': 'elicit-failing',
+              'elicitation_action': 'cancel',
+            },
+          ),
+        );
+        expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
+        await pending;
+
+        expect(
+          instructions.where(
+            (instruction) =>
+                instruction.eventType == CanonicalEventTypes.notificationDispatch,
+          ),
+          isEmpty,
+          reason: 'an untracked notification is never sent',
+        );
+      },
+    );
+
+    test('deleting a session deletes its notification identity', () async {
+      sessions.saveSuspendedCheckpoint(notificationCheckpoint('elicit-deleted'));
+
+      sessions.deleteSession(_sessionId);
+
+      expect(
+        sessions.getSuspendedCheckpointByRequestId('elicit-deleted'),
+        isNull,
+      );
+    });
+
+    test(
+      'a start withdraws a leftover identity once and a second start sends nothing',
+      () async {
+        sessions.saveSuspendedCheckpoint(
+          notificationCheckpoint('elicit-leftover'),
+        );
+
+        await retireNotificationLeftovers(
+          store: checkpoints,
+          notifications: emptyDispatcher(),
+        );
+
+        final withdrawals = instructions
+            .where(
+              (instruction) =>
+                  instruction.eventType ==
+                  CanonicalEventTypes.notificationWithdraw,
+            )
+            .toList(growable: false);
+        expect(withdrawals, hasLength(1));
+        final withdrawn =
+            withdrawals.single.payload[NotificationWire.payloadKey]
+                as Map<String, dynamic>;
+        expect(
+          withdrawn['event_id'],
+          NotificationAsk.eventIdFor(_sessionId, 'elicit-leftover'),
+        );
+        expect(withdrawn['reason'], NotificationWithdrawReason.agentRestart);
+        expect(
+          sessions.getSuspendedCheckpointByRequestId('elicit-leftover'),
+          isNull,
+        );
+
+        final before = instructions.length;
+        await retireNotificationLeftovers(
+          store: checkpoints,
+          notifications: emptyDispatcher(),
+        );
+        expect(instructions, hasLength(before));
       },
     );
   });

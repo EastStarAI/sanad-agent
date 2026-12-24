@@ -358,10 +358,10 @@ class PlatformRuntimeBridge {
       origin: origin,
       eventId: eventId,
     );
-    _notifyAskCreated(pending: pending, eventId: eventId, origin: origin);
-    await _elicitationIdentity.store(pending);
-
     try {
+      if (await _elicitationIdentity.store(pending)) {
+        _notifyAskCreated(pending: pending, eventId: eventId, origin: origin);
+      }
       final future = completer.future;
       final remaining = timeout == null
           ? null

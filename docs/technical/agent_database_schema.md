@@ -342,11 +342,11 @@ Persists agent execution states when suspended for manual user approvals or clar
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `checkpoint_id` | `TEXT` | Primary Key | Checkpoint tracking UUID |
-| `session_id` | `TEXT` | Non-null | Conversation session owning the suspension |
+| `session_id` | `TEXT` | Non-null | Conversation session owning the suspension (no foreign key; session deletion removes these rows) |
 | `request_id` | `TEXT` | Unique, Non-null | Socket event correlation identifier |
 | `tool_call_id` | `TEXT` | Non-null | ID of the specific pending tool call |
 | `tool_name` | `TEXT` | Non-null | Target command or MCP tool name |
-| `status` | `TEXT` | Non-null | Suspension status (`awaiting_permission`, `resuming`, `approved`, or `denied`) |
+| `status` | `TEXT` | Non-null | Suspension status (`awaiting_permission`, `decision_ready`, `executing_tool`, or `notification_pending`; the last keeps only a withdrawal identity and is never recovered) |
 | `tool_arguments`| `TEXT` | Non-null | JSON payload of proposed parameters |
 | `permission_payload`| `TEXT` | Non-null | UI presentation metadata |
 | `created_at` | `TEXT` | Non-null | ISO8601 timestamp |
@@ -357,6 +357,11 @@ An unresolved row whose `tool_call_id` matches the active work item's
 Restart recovery keeps that work item in `waiting`; it does not interpret the
 tool call as an interrupted side effect. Once the first response claims the
 checkpoint, the same work item moves through `resuming` to `completed`.
+
+A `notification_pending` row is not an interactive wait: it keeps only the
+identity needed to withdraw an MCP elicitation's notification after a restart.
+One bounded pass at Agent start withdraws each once (reason `agent_restart`)
+and deletes it; deleting a session deletes its rows.
 
 ### 3.5. `workspaces` Table
 

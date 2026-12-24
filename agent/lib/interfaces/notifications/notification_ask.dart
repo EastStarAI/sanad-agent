@@ -157,5 +157,9 @@ abstract final class NotificationWithdrawReason {
   static const alreadyResolved = 'already_resolved';
   static const sessionTerminal = 'session_terminal';
   static const notificationsDisabled = 'notifications_disabled';
+
+  /// The Agent restarted and the ask that owned this identity is gone.
+  static const agentRestart = 'agent_restart';
+
   static const disposed = 'disposed';
 }

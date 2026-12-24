@@ -28,7 +28,10 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gate
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/search/search_projection_backfill.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/runtime/elicitation_notification_identity.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/core/termination_cleanup.dart';
 
 import 'package:sanad_agent/core/utils/logger.dart';
@@ -143,6 +146,7 @@ Future<void> main(List<String> args) async {
   // zero subscribers.
   gatewayManager.attachOrchestrator();
 
+  await _retireNotificationLeftoversSafely();
   await _restoreDurableStateSafely(getIt<SessionRunOrchestrator>());
 
   print('Starting Gateway Manager...');
@@ -334,6 +338,25 @@ Future<void> _recoverPendingTitlesSafely(TitleService titleService) async {
   } catch (error, stack) {
     logger.warning(
       'Failed to recover pending session titles; sessions remain pending and eligible for a later real user turn.',
+      error,
+      stack,
+    );
+  }
+}
+
+/// One bounded pass over notification identities a crashed run left behind:
+/// withdraw the shown notification through the dispatcher, then delete the
+/// row. A second start finds nothing and sends nothing.
+Future<void> _retireNotificationLeftoversSafely() async {
+  final logger = Logger('DaemonStartup');
+  try {
+    await retireNotificationLeftovers(
+      store: getIt<SuspendedCheckpointStore>(),
+      notifications: getIt<NotificationDispatcher>(),
+    );
+  } catch (error, stack) {
+    logger.warning(
+      'Failed to retire leftover notification identities; they stay for the next start.',
       error,
       stack,
     );

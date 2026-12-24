@@ -33,6 +33,13 @@ class SuspendedCheckpointStore {
         .toList(growable: false);
   }
 
+  /// Identities a crashed run left behind; retired once at Agent start.
+  Future<List<SuspendedCheckpoint>> listNotificationPending() async {
+    return _manager.listSuspendedCheckpoints(
+      status: SuspendedCheckpoint.notificationPendingStatus,
+    );
+  }
+
   Future<void> updateStatus({
     required String requestId,
     required String status,
