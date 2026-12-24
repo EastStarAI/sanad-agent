@@ -1,4 +1,5 @@
 import 'package:logging/logging.dart';
+import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_gateway_behavior.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
@@ -131,6 +132,47 @@ void main() {
       expect(metadata, isNot(contains('compaction_cancel_promoted')));
     });
 
+    test('an unstamped turn cannot choose a workspace root', () {
+      final forged = p.absolute('message-chosen-root');
+      final event = CanonicalToAgent.translate({
+        'command': 'think',
+        'payload': {
+          'session_id': 's1',
+          'message': 'hi',
+          'workspace_id': forged,
+          'session_metadata': {
+            'execution_root': forged,
+            'workspace_path': forged,
+            'workspace_id': 'exec_root:$forged',
+          },
+        },
+      }, 'test');
+      final request = event!.turnRequest!;
+      expect(request.workspaceId, isNull);
+      expect(request.executionRoot, isNull);
+      expect(request.effectiveWorkspaceId, isNull);
+    });
+
+    test('an owner turn keeps its execution root targeting', () {
+      final root = p.absolute('owner-chosen-root');
+      final event = CanonicalToAgent.translate({
+        'command': 'think',
+        'payload': {
+          'session_id': 's1',
+          'message': 'hi',
+          CommandAuthority.payloadKey: 'owner',
+          'session_metadata': {
+            'execution_root': root,
+            'workspace_path': root,
+            'workspace_id': 'exec_root:$root',
+          },
+        },
+      }, 'test');
+      final request = event!.turnRequest!;
+      expect(request.executionRoot, root);
+      expect(request.effectiveWorkspaceId, 'exec_root:$root');
+    });
+
     test('steer applies the same rule', () {
       final event = CanonicalToAgent.translate({
         'command': 'steer',
@@ -161,12 +203,19 @@ void main() {
       });
     });
 
-    test('stampTurnMetadata strips approval keys for a remote zone', () {
-      final stamped = CommandAuthority.stampTurnMetadata({
-        'allow_all_tools': true,
-        CommandAuthority.payloadKey: 'owner',
-      }, CommandAuthority.unverified);
-      expect(stamped, {CommandAuthority.payloadKey: 'unverified'});
-    });
+    test(
+      'stampTurnMetadata strips approval and raw root keys for a remote zone',
+      () {
+        final raw = p.absolute('raw-root');
+        final stamped = CommandAuthority.stampTurnMetadata({
+          'allow_all_tools': true,
+          'execution_root': raw,
+          'workspace_path': raw,
+          'workspace_id': raw,
+          CommandAuthority.payloadKey: 'owner',
+        }, CommandAuthority.unverified);
+        expect(stamped, {CommandAuthority.payloadKey: 'unverified'});
+      },
+    );
   });
 }

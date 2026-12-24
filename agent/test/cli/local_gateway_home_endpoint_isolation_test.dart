@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -84,6 +85,43 @@ void main() {
   late Directory home;
   late Directory otherHome;
   late _RecordingHttpClient client;
+  late Process liveOwner;
+  late int liveOwnerPid;
+  Directory? liveOwnerLinkRoot;
+
+  setUpAll(() async {
+    if (Platform.isWindows) {
+      liveOwner = await Process.start('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Start-Sleep 3600 # sanad',
+      ]);
+    } else {
+      final located = Process.runSync('which', ['sleep']);
+      final sleep = located.exitCode == 0
+          ? (located.stdout as String).trim()
+          : (Platform.isMacOS ? '/bin/sleep' : '/usr/bin/sleep');
+      liveOwnerLinkRoot = Directory.systemTemp.createTempSync('sanad-owner-');
+      final link = p.join(liveOwnerLinkRoot!.path, 'sanad-sleep');
+      Link(link).createSync(sleep);
+      liveOwner = await Process.start(link, ['3600']);
+    }
+    liveOwnerPid = liveOwner.pid;
+    unawaited(liveOwner.stdout.drain<void>());
+    unawaited(liveOwner.stderr.drain<void>());
+  });
+
+  tearDownAll(() async {
+    liveOwner.kill(ProcessSignal.sigkill);
+    await liveOwner.exitCode.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => -1,
+    );
+    if (liveOwnerLinkRoot?.existsSync() ?? false) {
+      liveOwnerLinkRoot!.deleteSync(recursive: true);
+    }
+  });
 
   /// Writes [contents], then restricts the file to 0600 on POSIX so the readers
   /// that now require owner-only files accept it.
@@ -109,9 +147,25 @@ void main() {
         'home_id': homeId ?? sanadHomeIdentity(selected.path),
         'host': host,
         'port': port,
-        'pid': ownerProcessId ?? pid,
+        'pid': ownerProcessId ?? liveOwnerPid,
       }),
     );
+  }
+
+  Future<int> startUnrelatedProcess() async {
+    final process = Platform.isWindows
+        ? await Process.start('ping', ['-n', '30', '127.0.0.1'])
+        : await Process.start('sleep', ['30']);
+    unawaited(process.stdout.drain<void>());
+    unawaited(process.stderr.drain<void>());
+    addTearDown(() async {
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => -1,
+      );
+    });
+    return process.pid;
   }
 
   String healthBody(Directory owner) =>
@@ -277,6 +331,31 @@ void main() {
           ),
         );
         // No credential is sent to a port a dead record still names.
+        expect(client.requests, isEmpty);
+      },
+    );
+
+    test(
+      'a live unrelated process with the recorded PID is stale and unprobed',
+      () async {
+        final unrelatedPid = await startUnrelatedProcess();
+        writeRecord(home, port: 58311, ownerProcessId: unrelatedPid);
+        client.endpoints['127.0.0.1:58311'] = healthBody(home);
+
+        await expectLater(
+          discoveryFor(
+            home,
+          ).discover(probeTimeout: const Duration(milliseconds: 200)),
+          throwsA(
+            isA<GatewayDiscoveryException>()
+                .having((error) => error.code, 'code', 'home_runtime_stale')
+                .having(
+                  (error) => error.message,
+                  'message',
+                  contains('$unrelatedPid'),
+                ),
+          ),
+        );
         expect(client.requests, isEmpty);
       },
     );
@@ -565,6 +644,45 @@ void main() {
       expect(result.port, LocalGatewayDiscovery.defaultPort);
       expect(client.requests.first.port, LocalGatewayDiscovery.defaultPort);
     });
+
+    test(
+      'a stale default-Home record skips 58085 but still scans other ports',
+      () async {
+        final defaultPort = LocalGatewayDiscovery.defaultPort;
+        final unrelatedPid = await startUnrelatedProcess();
+        writeRecord(home, port: defaultPort, ownerProcessId: unrelatedPid);
+        client.endpoints['127.0.0.1:$defaultPort'] = healthBody(home);
+        client.endpoints['127.0.0.1:${defaultPort + 1}'] = healthBody(home);
+
+        final result = await discoveryFor(
+          home,
+          selectedFlag: false,
+        ).discover(probeTimeout: const Duration(milliseconds: 200));
+
+        expect(result.isDaemonRunning, isTrue);
+        expect(result.port, defaultPort + 1);
+        expect(client.requests.where((uri) => uri.port == defaultPort), isEmpty);
+      },
+    );
+
+    test(
+      'a stale default-Home record skips its port inside the scan range',
+      () async {
+        final unrelatedPid = await startUnrelatedProcess();
+        writeRecord(home, port: 58090, ownerProcessId: unrelatedPid);
+        client.endpoints['127.0.0.1:58090'] = healthBody(home);
+        client.endpoints['127.0.0.1:58091'] = healthBody(home);
+
+        final result = await discoveryFor(
+          home,
+          selectedFlag: false,
+        ).discover(probeTimeout: const Duration(milliseconds: 200));
+
+        expect(result.isDaemonRunning, isTrue);
+        expect(result.port, 58091);
+        expect(client.requests.where((uri) => uri.port == 58090), isEmpty);
+      },
+    );
 
     test(
       'a pre-PR daemon on 58085 is still reachable from the default Home',

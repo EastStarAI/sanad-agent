@@ -1311,6 +1311,9 @@ class AgentRunner with ModelStepImagePreparationHost
         ctx: _checkpointCtx,
         cancellationScope: cancellationScope,
       );
+      if (!continuation.claimMalformedToolContinuation(toolCalls)) {
+        _recoveryCoordinator.throwMalformedToolCallsExhausted();
+      }
       return await _getNextResponse(
         runtimeSystemPrompt: runtimeSystemPrompt,
         continuation: continuation,

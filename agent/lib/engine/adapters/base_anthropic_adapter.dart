@@ -25,6 +25,8 @@ import 'models_dev_service.dart';
 import 'opencode_session_affinity.dart';
 import 'provider_request_transport.dart';
 import 'tagged_reasoning_parser.dart';
+import 'provider_payload_decode_exception.dart';
+import 'tool_call_decoder.dart';
 import 'tool_result_wire_codec.dart';
 import 'chat_reasoning_replay_policy.dart';
 import 'provider_history_projection_exception.dart';
@@ -311,7 +313,7 @@ class BaseAnthropicAdapter
       );
     }
 
-    final data = jsonDecode(response.body);
+    final data = decodeProviderPayload(response.body);
     final contentBlocks = data['content'] as List;
 
     String content = '';
@@ -334,11 +336,18 @@ class BaseAnthropicAdapter
         _addRedactedThinking(signedThinking, block['data']?.toString());
       } else if (type == 'tool_use') {
         toolCalls ??= [];
+        final name = block['name']?.toString() ?? '';
+        final decoded = ToolCallDecoder.decode(
+          block['input'],
+          toolName: name,
+          allowText: false,
+        );
         toolCalls.add(
           ToolCall(
-            id: block['id'],
-            name: block['name'],
-            arguments: block['input'] as Map<String, dynamic>? ?? {},
+            id: ToolCallDecoder.idOrFallback(block['id']),
+            name: name,
+            arguments: decoded.arguments,
+            argumentParseError: decoded.parseError,
           ),
         );
       }
@@ -451,10 +460,9 @@ class BaseAnthropicAdapter
       if (response.statusCode != 200) {
         final err = await response.stream.bytesToString();
         if (LLMRequestDumper.isEnabled) {
-          await LLMRequestDumper.dumpResponse({
-            'status_code': response.statusCode,
-            'error': err,
-          }, requestId: options.requestId,
+          await LLMRequestDumper.dumpResponse(
+            {'status_code': response.statusCode, 'error': err},
+            requestId: options.requestId,
           statusCode: response.statusCode,
           duration: stopwatch.elapsed,
           );
@@ -549,9 +557,18 @@ class BaseAnthropicAdapter
                 final index = data['index'] as int;
                 final block = data['content_block'];
                 if (block != null && block['type'] == 'tool_use') {
-                  partialToolCalls[index] = _PartialClaudeToolCall()
+                  final partial = _PartialClaudeToolCall()
                     ..id = block['id']
                     ..name = block['name'];
+                  final seededInput = block['input'];
+                  if (seededInput is Map) {
+                    if (seededInput.isNotEmpty) {
+                      partial.argumentsBuffer.write(jsonEncode(seededInput));
+                    }
+                  } else if (seededInput != null) {
+                    partial.parseError = 'the tool input was not a JSON object';
+                  }
+                  partialToolCalls[index] = partial;
                 } else if (block != null &&
                     block['type'] == 'redacted_thinking') {
                   thinkingBlocks[index] = _PartialThinkingBlock()
@@ -623,8 +640,16 @@ class BaseAnthropicAdapter
                       );
                     }
                   } else if (deltaType == 'input_json_delta') {
-                    final chunk = delta['partial_json'] as String;
+                    final chunk = delta['partial_json'];
+                    if (chunk is String) {
                     partialToolCalls[index]?.argumentsBuffer.write(chunk);
+                    } else {
+                      final partial = partialToolCalls[index];
+                      if (partial != null) {
+                        partial.parseError =
+                            'a tool input delta was not a string';
+                      }
+                    }
                   }
                 }
               } else if (eventType == 'message_delta') {
@@ -667,16 +692,22 @@ class BaseAnthropicAdapter
           );
         }
 
-        for (final partial in partialToolCalls.values) {
-          Map<String, dynamic> args = {};
-          try {
-            args = jsonDecode(partial.argumentsBuffer.toString());
-          } catch (_) {}
+        for (final entry in partialToolCalls.entries) {
+          final partial = entry.value;
+          final name = partial.name ?? '';
+          final decoded = partial.parseError != null
+              ? ToolCallDecoder.malformed(name, partial.parseError!)
+              : ToolCallDecoder.decode(
+            partial.argumentsBuffer.toString(),
+            toolName: name,
+            emptyTextIsNoArguments: true,
+          );
           completedToolCalls.add(
             ToolCall(
-              id: partial.id ?? '',
-              name: partial.name ?? '',
-              arguments: args,
+              id: ToolCallDecoder.idOrFallback(partial.id),
+              name: name,
+              arguments: decoded.arguments,
+              argumentParseError: decoded.parseError,
             ),
           );
         }
@@ -733,7 +764,8 @@ class BaseAnthropicAdapter
           final effectiveFinishReason = completedToolCalls.isNotEmpty
               ? (streamFinishReason ?? LLMFinishReason.toolCalls)
               : (streamFinishReason ?? LLMFinishReason.stop);
-          await LLMRequestDumper.dumpResponse({
+          await LLMRequestDumper.dumpResponse(
+            {
             'status_code': response.statusCode,
             'message': {
               'role': 'assistant',
@@ -747,7 +779,8 @@ class BaseAnthropicAdapter
             },
             'finish_reason': effectiveFinishReason.name,
             'usage': ?finalUsage,
-          }, requestId: options.requestId,
+            },
+            requestId: options.requestId,
           statusCode: response.statusCode,
           duration: stopwatch.elapsed,
           finishReason: effectiveFinishReason.name,
@@ -755,7 +788,8 @@ class BaseAnthropicAdapter
         }
       } catch (e) {
         if (LLMRequestDumper.isEnabled) {
-          await LLMRequestDumper.dumpResponse({
+          await LLMRequestDumper.dumpResponse(
+            {
             'status_code': response.statusCode,
             if (contentBuffer.isNotEmpty ||
                 reasoningBuffer.isNotEmpty ||
@@ -783,7 +817,8 @@ class BaseAnthropicAdapter
                       .toList(),
               },
             'error': e.toString(),
-          }, requestId: options.requestId,
+            },
+            requestId: options.requestId,
           statusCode: response.statusCode,
           duration: stopwatch.elapsed,
           finishReason: 'incomplete',
@@ -1214,4 +1249,10 @@ class _PartialClaudeToolCall {
   String? id;
   String? name;
   final StringBuffer argumentsBuffer = StringBuffer();
+
+  /// Set when the provider sent tool input this adapter cannot read (a
+  /// non-object start-block input or a non-string JSON delta). The call is
+  /// then answered as malformed instead of executing with silently empty
+  /// arguments.
+  String? parseError;
 }

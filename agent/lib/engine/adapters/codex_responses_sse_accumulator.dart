@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'llm_http_exception.dart';
+import 'provider_payload_decode_exception.dart';
 
 class CodexStreamDelta {
   final String? content;
@@ -30,7 +31,7 @@ class CodexResponsesSseAccumulator {
       _done = true;
       return const CodexStreamDelta();
     }
-    final decoded = jsonDecode(data);
+    final decoded = decodeProviderPayload(data);
     final event = _map(decoded);
     if (event == null) {
       throw const FormatException('Responses SSE data must be a JSON object.');

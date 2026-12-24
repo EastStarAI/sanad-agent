@@ -1,4 +1,5 @@
 import '../../core/models/message.dart';
+import '../../core/models/tool_call.dart';
 import '../adapters/tool_call_leak.dart';
 
 /// Turn-scoped budgets for semantic continuation and provider-state fallback.
@@ -19,6 +20,19 @@ class ResponseContinuationCoordinator {
     if (_incompleteContinuations >= maxIncompleteContinuations) return false;
     _incompleteContinuations += 1;
     return true;
+  }
+
+  /// A tool round made no progress only when every call in it was malformed:
+  /// that round spends the same turn-scoped budget as an incomplete response,
+  /// so a model that never fixes its calls ends the turn instead of looping
+  /// for ever. A round with at least one readable call made progress and is
+  /// not charged.
+  bool claimMalformedToolContinuation(Iterable<ToolCall> toolCalls) {
+    final calls = toolCalls.toList(growable: false);
+    final allMalformed =
+        calls.isNotEmpty &&
+        calls.every((call) => call.argumentParseError != null);
+    return !allMalformed || claimIncompleteContinuation();
   }
 
   bool claimLeakContinuation() {
@@ -49,7 +63,10 @@ class ResponseContinuationCoordinator {
   List<Message> withLeakInstruction(List<Message> history, bool apply) => apply
       ? [
           ...history,
-          Message(role: MessageRole.user, content: ToolCallLeak.retryInstruction),
+          Message(
+            role: MessageRole.user,
+            content: ToolCallLeak.retryInstruction,
+          ),
         ]
       : history;
 
