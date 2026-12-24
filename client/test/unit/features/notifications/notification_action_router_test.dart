@@ -47,11 +47,23 @@ class _Recorder {
   final List<NotificationPayload> opened = <NotificationPayload>[];
   final List<({DeviceSuspendedRequest request, NotificationActionIntent intent})> responses = [];
 
+  /// The wait a cold-start decision would use; null keeps the pre-841 routing.
+  PendingAskWaiter? awaitPendingAsk;
+
+  /// The clock a decision is checked against, mutable so a test can advance it
+  /// while the wait runs.
+  DateTime now = _now;
+
   late final NotificationActionRouter router = NotificationActionRouter(
     readPendingAsk: (sessionId, {deviceId}) => pending,
+    awaitPendingAsk: (sessionId, {deviceId, requestId}) async {
+      final waiter = awaitPendingAsk;
+      if (waiter == null) return PendingAskResolution.provenResolved;
+      return waiter(sessionId, deviceId: deviceId, requestId: requestId);
+    },
     openSession: (payload) async => opened.add(payload),
     respondToAsk: (request, intent, payload) async => responses.add((request: request, intent: intent)),
-    clock: () => _now,
+    clock: () => now,
   );
 
   DeviceSuspendedRequest? pending = _request();
@@ -147,6 +159,133 @@ void main() {
       expect(outcome, NotificationActionOutcome.dropped);
       expect(recorder.responses, isEmpty);
       expect(recorder.opened, isEmpty);
+    });
+  });
+
+  group('NotificationActionRouter cold start (841)', () {
+    test('a tap opens immediately and never waits', () async {
+      var waited = false;
+      final recorder = _Recorder()
+        ..awaitPendingAsk = (sessionId, {deviceId, requestId}) async {
+          waited = true;
+          return PendingAskResolution.unknown;
+        };
+
+      final outcome = await recorder.router.handle(_payload(), null);
+
+      expect(outcome, NotificationActionOutcome.opened);
+      expect(recorder.opened.single.sessionId, 's1');
+      expect(waited, isFalse, reason: 'a plain open has no decision to resolve');
+    });
+
+    test('an Allow once that cold-started the app answers the replayed request once', () async {
+      final recorder = _Recorder()..pending = null;
+      recorder.awaitPendingAsk = (sessionId, {deviceId, requestId}) async {
+        expect(requestId, 'r1');
+        // The replay lands while the decision waits.
+        recorder.pending = _request();
+        return PendingAskResolution.matching;
+      };
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.responded);
+      expect(recorder.responses.single.request.requestId, 'r1');
+      expect(recorder.responses.single.intent, NotificationActionIntent.allowOnce);
+      expect(recorder.opened, isEmpty);
+    });
+
+    test('a Deny that cold-started the app answers the same request with a denial', () async {
+      final recorder = _Recorder()..pending = null;
+      recorder.awaitPendingAsk = (sessionId, {deviceId, requestId}) async {
+        recorder.pending = _request();
+        return PendingAskResolution.matching;
+      };
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.denyId);
+
+      expect(outcome, NotificationActionOutcome.responded);
+      expect(recorder.responses.single.intent, NotificationActionIntent.deny);
+    });
+
+    test('an ask answered elsewhere stays stale after the wait', () async {
+      final recorder = _Recorder()
+        ..pending = null
+        ..awaitPendingAsk = (sessionId, {deviceId, requestId}) async =>
+            PendingAskResolution.provenResolved;
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.stale);
+      expect(recorder.responses, isEmpty);
+      expect(recorder.opened, isEmpty);
+    });
+
+    test('another ask pending in the same session is never answered', () async {
+      final recorder = _Recorder()
+        ..pending = _request(requestId: 'r2')
+        ..awaitPendingAsk = (sessionId, {deviceId, requestId}) async =>
+            PendingAskResolution.unknown;
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.opened);
+      expect(recorder.responses, isEmpty, reason: 'r2 is not the request the tap named');
+      expect(recorder.opened.single.sessionId, 's1');
+    });
+
+    test('an ask still unknown at the bound opens its conversation', () async {
+      final recorder = _Recorder()
+        ..pending = null
+        ..awaitPendingAsk = (sessionId, {deviceId, requestId}) async =>
+            PendingAskResolution.unknown;
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.opened);
+      expect(recorder.opened.single.sessionId, 's1');
+      expect(recorder.responses, isEmpty);
+    });
+
+    test('an offline origin device opens its conversation', () async {
+      final recorder = _Recorder()
+        ..pending = null
+        ..awaitPendingAsk = (sessionId, {deviceId, requestId}) async =>
+            PendingAskResolution.unknown;
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.denyId);
+
+      expect(outcome, NotificationActionOutcome.opened);
+      expect(recorder.responses, isEmpty);
+    });
+
+    test('a sign-out during the wait answers nothing', () async {
+      final recorder = _Recorder()
+        ..pending = null
+        ..awaitPendingAsk = (sessionId, {deviceId, requestId}) async {
+          return PendingAskResolution.dropped;
+        };
+
+      final outcome = await recorder.router.handle(_payload(), NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.dropped);
+      expect(recorder.responses, isEmpty);
+      expect(recorder.opened, isEmpty);
+    });
+
+    test('an ask that expires during the wait is not answered', () async {
+      final recorder = _Recorder()..pending = null;
+      recorder.awaitPendingAsk = (sessionId, {deviceId, requestId}) async {
+        recorder.now = _now.add(const Duration(minutes: 1));
+        recorder.pending = _request();
+        return PendingAskResolution.matching;
+      };
+      final payload = _payload(expiresAt: _now.add(const Duration(seconds: 10)));
+
+      final outcome = await recorder.router.handle(payload, NotificationAction.allowOnceId);
+
+      expect(outcome, NotificationActionOutcome.stale);
+      expect(recorder.responses, isEmpty);
     });
   });
 }

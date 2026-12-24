@@ -354,6 +354,16 @@ daemon genuinely does not have fails its history load and surfaces the existing
 retry presentation. Confirmed deletion remains the only automatic New
 Conversation fallback.
 
+A requested destination outlives the startup surfaces that run after it.
+`ConversationHistoryController` owns that pending request
+(`requestDestination`, `requestedDestination`, `settleRequestedDestination`,
+`clearRequestedDestination`): the notification bridge records it before routing,
+the splash bootstrap yields instead of redirecting when
+`ConversationRouteOwnership.ownsLocation` shows the location already moved, and
+the Home restore branch re-asserts a pending request instead of restoring the
+last conversation. Sign-out clears it, so a stale request never outlives its
+account.
+
 Reconciling an externally applied route is implemented once, on
 `ConversationHistoryController.reconcile()`, which compares the parsed
 destination against the existing stacks, mutates the controller, and reports the

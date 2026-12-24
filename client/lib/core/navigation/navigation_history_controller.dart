@@ -81,6 +81,7 @@ class ConversationHistoryController extends ChangeNotifier {
   final List<ConversationDestination> _backStack = [];
   ConversationDestination? _current;
   final List<ConversationDestination> _forwardStack = [];
+  ConversationDestination? _requestedDestination;
 
   final StreamController<NavigationHistorySnapshot> _controller =
       StreamController<NavigationHistorySnapshot>.broadcast();
@@ -248,6 +249,34 @@ class ConversationHistoryController extends ChangeNotifier {
     _forwardStack.clear();
     navTrace('nav.clear', _traceSnapshot);
     _emit();
+  }
+
+  /// The destination a user interaction asked for and the router has not
+  /// presented yet.
+  ///
+  /// Automatic start decisions - the splash bootstrap route and Home's restore
+  /// of the last conversation - read it and yield, so the destination the user
+  /// asked for is never replaced by a destination the app chose on its own.
+  ConversationDestination? get requestedDestination => _requestedDestination;
+
+  /// Records that the user asked for [destination] (a notification tap or a
+  /// launch URL). It stays requested until a route is presented.
+  void requestDestination(ConversationDestination destination) {
+    _requestedDestination = destination;
+    navTrace('nav.requestDestination', '-> ${destTrace(destination)}');
+  }
+
+  /// Settles the request: [presented] is the route the router now shows, so the
+  /// user's request was either fulfilled or superseded by a newer navigation.
+  void settleRequestedDestination(ConversationDestination presented) {
+    if (_requestedDestination == null) return;
+    navTrace('nav.settleRequested', '${destTrace(_requestedDestination)} by ${destTrace(presented)}');
+    _requestedDestination = null;
+  }
+
+  /// Forgets a request that can no longer be presented (sign-out).
+  void clearRequestedDestination() {
+    _requestedDestination = null;
   }
 
   /// Reconcile the controller with a [destination] that GoRouter has already
