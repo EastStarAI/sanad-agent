@@ -105,6 +105,8 @@ Evidence: landing commands run from the repository root with `LC_ALL=en_US.UTF-8
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
-| writer | subq-savant-1.5 (terminal) | - | - | - | route terminal-only; single local session |
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.5 (terminal) | 73.5 | 13.8 | resources or environment, rework round, unclassified | 2 attempts; cause retrying; route terminal-only; route terminal-only; resources or environment 0.3m; rework round 12.8m; unclassified 0.8m |
+| reviewer r1 [review-787-busy-agent-run] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 11.9 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-787-busy-agent-run-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.2 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time 60m vs not separately timed; lines 220 vs 305 code/test lines changed (422 with docs and task record); weight 3 vs -; review rounds 2
+Estimate vs actual: time 60m vs 93.2m wall; lines 220 vs 872; weight 3 vs -; review rounds 2
