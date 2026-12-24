@@ -608,7 +608,7 @@ When `replaceMessages` structurally inserts, removes, or reorders rows at or bef
 1. Forked session with deterministic message-id mapping ⇒ remap range columns or copy boundaries with mapped ids.
 2. When mapping is not deterministic ⇒ new session starts with **no** inherited active boundary; canonical history copies without implying projection.
 3. Each copied row gets its own fresh child `message_id`, even if legacy source rows have missing or repeated IDs. The child row is resolved by its persisted identity (`session_id` + `message_id`), never by the connection's last insert id: persisting a message can also insert search-projection rows (Task 748). A cloned boundary therefore keeps the message it anchored on, and history renders it before the answer that followed it in the parent.
-4. Existing children are repaired at database open by `ForkCompactionEndpointRepair` (`agent/lib/evolution/db/migrations/fork_compaction_endpoint_repair.dart`). The old mapping could misplace all four range endpoints, not just the history anchor: a wrong retained start omits unsummarized messages from the model projection, and a wrong source end moves where the next compaction starts. The repair matches the clone to exactly one source lifecycle row, resolves each endpoint through the child's unique `origin_message_id`, and rewrites the four endpoints plus the tail-end anchor only when the mapping is unique and ordered. Otherwise it invalidates only that projection (`superseded_by_turn_id`), so the next turn rebuilds from canonical history; a deleted parent nulls the child's `parent_session_id` and its clone is invalidated rather than left corrupt. It never writes message rows, never touches operations the child ran itself or clones already correct, runs once per open in one transaction, and a second run changes nothing. Cost is one join over terminal operations when nothing is pending, plus one prefix scan per corrected tail end.
+4. Existing children are repaired at database open by `ForkCompactionEndpointRepair` (`agent/lib/evolution/db/migrations/fork_compaction_endpoint_repair.dart`). The old mapping could misplace all four range endpoints, not just the history anchor: a wrong retained start omits unsummarized messages from the model projection, and a wrong source end moves where the next compaction starts. The repair matches the clone to exactly one source lifecycle row, resolves each endpoint through the child's unique `origin_message_id`, and rewrites the four endpoints plus the tail-end anchor only when the mapping is unique and ordered. Otherwise it invalidates only that projection (`superseded_by_turn_id`), so the next turn rebuilds from canonical history; a deleted parent nulls the child's `parent_session_id` and its clone is invalidated rather than left corrupt. It never writes message rows, never touches operations the child ran itself or clones already correct, runs once per open in one transaction with a savepoint per conversation, and a second run changes nothing. If any message row scanned by `CompactionMessageAnchorLocator` is unreadable (invalid JSON, non-object data, or failed `Message.fromJson` decode normalized to a content-free `FormatException`), the repair rolls back and skips only that conversation — leaving all of its rows unchanged — and logs one short warning without content, so startup continues. Cost is one join over terminal operations when nothing is pending, plus one prefix scan per corrected tail end.
 
 Dart helper: `CompactionBoundaryValidity` in `agent/lib/evolution/models/compaction_operation_record.dart`.
 
@@ -1071,11 +1071,21 @@ so there is no in-place downgrade. The migration widens the CHECK in place by a
 transactional table rebuild following SQLite's documented order (create the
 replacement from the stored DDL, copy, drop the old table, rename), restoring
 every dependent index and trigger from its stored SQL. Foreign-key enforcement
-is switched off outside the transaction (SQLite ignores the pragma inside one)
-and restored after it; `PRAGMA foreign_key_check` and a copied-row count must
-pass before the commit. The decision is made again under the writer lock, so a
-second starter does not copy the table again. The under-lock recheck is proven
-by a sequential second-starter regression, not by a concurrent race test.
+is switched off outside the transaction and restored after it through the shared
+`runTableRebuild` helper in `schema_migration_support.dart` (SQLite ignores
+the pragma inside a transaction); a copied-row count and
+`PRAGMA foreign_key_check(session_compaction_operations)` must pass before the
+commit. The check is scoped to the rebuilt table: a legacy database can hold
+rows orphaned elsewhere (messages whose session was deleted), and that old
+defect must not refuse the start. Violations are counted per `(parent, fkid)`
+before and after rather than keyed by rowid, so a pre-existing orphan row —
+including one with a NULL `compaction_id` whose rowid shifts during the copy —
+is kept, and only a violation count increase fails the rebuild.
+No table in the schema references the rebuilt table today, so the scoped check
+covers its own references only. The decision is made again under the writer
+lock, so a second starter does not copy the table again. The under-lock recheck
+is proven by a sequential second-starter regression, not by a concurrent race
+test.
 
 ## 9. Orchestration and Protocol Contract (Task 53d)
 

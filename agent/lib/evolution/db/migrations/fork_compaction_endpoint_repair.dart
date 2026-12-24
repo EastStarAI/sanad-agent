@@ -1,3 +1,4 @@
+import 'package:logging/logging.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../../engine/compaction/compaction.dart';
@@ -27,6 +28,8 @@ import '../sqlite_transaction.dart';
 class ForkCompactionEndpointRepair {
   const ForkCompactionEndpointRepair._();
 
+  static final Logger _logger = Logger('ForkCompactionEndpointRepair');
+
   /// Value stored in `superseded_by_turn_id` when a clone cannot be proven.
   /// Readers test that column only for null, so the marker keeps the row out
   /// of projection and lifecycle reads without pretending to be a turn.
@@ -45,8 +48,29 @@ class ForkCompactionEndpointRepair {
     }
     if (_pendingClones(db).isEmpty) return;
     SqliteTransaction.runVoid(db, () {
+      final bySession = <String, List<_ClonedOperation>>{};
       for (final clone in _pendingClones(db)) {
-        _repairClone(db, clone);
+        bySession.putIfAbsent(clone.childSessionId, () => []).add(clone);
+      }
+      for (final entry in bySession.entries) {
+        db.execute('SAVEPOINT fork_endpoint_repair_session');
+        try {
+          for (final clone in entry.value) {
+            _repairClone(db, clone);
+          }
+          db.execute('RELEASE SAVEPOINT fork_endpoint_repair_session');
+        } on FormatException {
+          // One unreadable legacy row must never stop startup; roll back every
+          // write for this conversation and keep its rows unchanged.
+          SqliteTransaction.rollbackSavepointQuietly(
+            db,
+            'fork_endpoint_repair_session',
+          );
+          _logger.warning(
+            'Skipping fork compaction endpoint repair for session '
+            '${entry.key}: unreadable message row.',
+          );
+        }
       }
     });
   }

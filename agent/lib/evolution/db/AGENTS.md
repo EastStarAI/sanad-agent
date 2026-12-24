@@ -6,7 +6,7 @@ This contract applies to `agent/lib/evolution/db/`.
 ## Schema Ownership
 - `AgentStateDatabase` owns the connection and applies the schema; the table DDL and every in-place additive migration live in exactly one module under `agent/lib/evolution/db/schema/`: `sessions_messages_schema.dart`, `attachments_schema.dart`, `scheduling_schema.dart`, `workspaces_schema.dart`, `runtime_work_schema.dart`, `provider_schema.dart`, `compaction_schema.dart`, and `maintenance_schema.dart`. Legacy workspace identity migration lives in `agent/lib/evolution/db/migrations/workspace_identity_migration.dart`.
 - `AgentStateDatabase._createSchemaAndMigrate` is the single ordered list that calls those owners. Preserve the call order and the statement order inside each module: the emitted DDL, the table order, and the row migrations must stay byte-identical, and `agent/test/evolution/agent_state_schema_snapshot_test.dart` pins the result for fresh and legacy databases.
-- `schema/schema_migration_support.dart` is the one owner of `safeAddColumn`, `tableExists`, `columnExists`, and `isBusyOrLocked`. A schema module must not grow its own column-existence probe, and lock contention must never be swallowed as an already-applied migration.
+- `schema/schema_migration_support.dart` is the one owner of `safeAddColumn`, `tableExists`, `columnExists`, `isBusyOrLocked`, and `runTableRebuild`. A schema module must not grow its own column-existence probe or foreign-key-off rebuild transaction, and lock contention must never be swallowed as an already-applied migration.
 - No module introduces `PRAGMA user_version`, reorders the migration sequence, or rebuilds a table outside its owning migration (decision A3).
 
 ## Upgrade Rehearsal
