@@ -130,5 +130,7 @@ invalidated exactly once.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal) | 12.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-813-forked-compaction-check] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.3 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 90m vs 18.5m wall; lines 200 vs 368; weight 3 vs -; review rounds 1
