@@ -343,11 +343,11 @@ Persists agent execution states when suspended for manual user approvals or clar
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `checkpoint_id` | `TEXT` | Primary Key | Checkpoint tracking UUID |
-| `session_id` | `TEXT` | Non-null | Conversation session owning the suspension |
+| `session_id` | `TEXT` | Non-null | Conversation session owning the suspension (no foreign key; session deletion removes these rows) |
 | `request_id` | `TEXT` | Unique, Non-null | Socket event correlation identifier |
 | `tool_call_id` | `TEXT` | Non-null | ID of the specific pending tool call |
 | `tool_name` | `TEXT` | Non-null | Target command or MCP tool name |
-| `status` | `TEXT` | Non-null | Suspension status (`awaiting_permission`, `decision_ready`, or `executing_tool`; older rows may contain `resuming`, `approved`, or `denied`) |
+| `status` | `TEXT` | Non-null | Suspension status (`awaiting_permission`, `decision_ready`, `executing_tool`, or `notification_pending`; the last keeps only a withdrawal identity and is never recovered); older rows may contain `resuming`, `approved`, or `denied` |
 | `tool_arguments`| `TEXT` | Non-null | JSON payload of proposed parameters |
 | `permission_payload`| `TEXT` | Non-null | UI presentation metadata |
 | `resolved_decision` | `TEXT` | Nullable | Sanitized JSON decision stored by the same conditional claim that leaves `awaiting_permission`; secret decisions carry only outcome and names, never values |
@@ -375,6 +375,12 @@ background task row is still live, while an unresolved wait is preserved.
 Startup removes a checkpoint whose own result is already in history before
 reconciliation or recovery, so an older crash row is never resumed again. Only
 an unanswered cancelled wait uses the status-checked unresolved delete.
+
+A `notification_pending` row is not an interactive wait: it keeps only the
+identity needed to withdraw an MCP elicitation's notification when muted while
+waiting. One bounded pass at Agent start deletes each leftover without sending a
+withdrawal. Deleting a conversation removes its session and its pending
+checkpoints in one transaction before removing attachment files.
 
 ### 3.5. `workspaces` Table
 

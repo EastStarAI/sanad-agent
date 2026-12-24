@@ -223,23 +223,39 @@ class NotificationDispatcher {
   /// cancelled, timed out, or deleted, the ask withdraws exactly once here.
   /// A failed lookup of that checkpoint logs once and keeps the ask, so a
   /// database error never breaks the snapshot listener that called this.
-  void onSessionTerminal(String sessionId) => _withdrawSession(
+  ///
+  /// [unresolvedAsks] are durable asks of the session that this process no
+  /// longer remembers. They follow the same rule: an open request among them
+  /// is kept, so a request that moved to the background is not withdrawn.
+  void onSessionTerminal(
+    String sessionId, {
+    Iterable<NotificationAsk> unresolvedAsks = const [],
+  }) => _withdrawSession(
     sessionId,
     NotificationWithdrawReason.sessionTerminal,
+    unresolvedAsks: unresolvedAsks,
     keepOpenRequests: true,
   );
 
   /// Withdraws what a conversation already showed when its switch turns off.
   ///
+  /// [unresolvedAsks] are the asks durable storage still records as awaiting an
+  /// answer. A restart empties the in-memory map, so without them a
+  /// notification shown before the restart would outlive the switch.
   /// Turning it back on never resends: the withdrawn keys stay retired.
-  void onNotificationsDisabled(String sessionId) => _withdrawSession(
+  void onNotificationsDisabled(
+    String sessionId, {
+    Iterable<NotificationAsk> unresolvedAsks = const [],
+  }) => _withdrawSession(
     sessionId,
     NotificationWithdrawReason.notificationsDisabled,
+    unresolvedAsks: unresolvedAsks,
   );
 
   void _withdrawSession(
     String sessionId,
     String reason, {
+    Iterable<NotificationAsk> unresolvedAsks = const [],
     bool keepOpenRequests = false,
   }) {
     final keys = [
@@ -258,6 +274,26 @@ class NotificationDispatcher {
       pending.timer?.cancel();
       pending.timer = null;
       _publishWithdraw(pending, reason);
+    }
+    for (final ask in unresolvedAsks) {
+      final key = _key(ask.sessionId, ask.requestId);
+      if (_retired.containsKey(key)) continue;
+      // A request that moved to the background is still open and answerable
+      // from its card, so a withdrawal that keeps open requests keeps it here
+      // too, exactly as it keeps the live entry above.
+      if (keepOpenRequests &&
+          _isRequestOpenSafely(ask.sessionId, ask.requestId)) {
+        continue;
+      }
+      _retire(key);
+      _publishWithdraw(
+        _PendingAsk(
+          ask: ask,
+          locale: NotificationLocale.fallback,
+          accountWide: true,
+        ),
+        reason,
+      );
     }
   }
 

@@ -36,6 +36,14 @@ class ConversationRouteOwnership {
         expected;
   }
 
+  /// Whether the router still presents [location].
+  ///
+  /// An automatic decision belongs to the location it was made for: if the
+  /// router moved while the decision was being resolved (a notification tap, a
+  /// link, the tray), the decision writes nothing.
+  static bool ownsLocation(BuildContext context, Uri location) =>
+      GoRouter.maybeOf(context)?.routeInformationProvider.value.uri == location;
+
   /// Whether the typed navigation history still presents [expected].
   ///
   /// The submission path owns no [BuildContext]; its history is the typed

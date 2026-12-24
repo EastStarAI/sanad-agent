@@ -8,6 +8,7 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/core/navigation/conversation_route_ownership.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
@@ -49,6 +50,10 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   Future<void> _bootstrapGateway() async {
+    // The bootstrap route is an automatic decision, so it belongs to the
+    // location it was made for: a destination opened while it resolves (a
+    // notification tap on a cold start) owns the router and is not replaced.
+    final decidedFor = GoRouter.maybeOf(context)?.routeInformationProvider.value.uri;
     final routeFuture = context.read<GatewayConnectionCubit>().resolveInitialRoute(
       requestedLocation: widget.requestedLocation,
     );
@@ -61,6 +66,9 @@ class _SplashScreenState extends State<SplashScreen> {
               )
               .catchError((_) => AppRoutes.login));
     if (!mounted) return;
+    if (decidedFor != null && !ConversationRouteOwnership.ownsLocation(context, decidedFor)) {
+      return;
+    }
     context.go(route);
   }
 

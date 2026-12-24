@@ -7,6 +7,7 @@ import 'package:logging/logging.dart';
 import 'package:sanad_client/app.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
+import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
@@ -734,8 +735,16 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       _logger.warning('could not open a notification destination: no router context');
       return;
     }
+    // The requested destination is owned until a route is presented: an
+    // automatic start route that lands afterwards must yield to it.
+    _history?.requestDestination(destination);
     GoRouter.of(context).go(destination.routePath);
   }
+
+  /// The typed navigation owner, when this build registers it.
+  ConversationHistoryController? get _history => getIt.isRegistered<ConversationHistoryController>()
+      ? getIt<ConversationHistoryController>()
+      : null;
 
   Future<void> _respondToAsk(
     DeviceSuspendedRequest request,
