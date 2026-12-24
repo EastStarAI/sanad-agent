@@ -679,9 +679,17 @@ void main() {
     expect(nameText.textAlign, TextAlign.right, reason: 'RTL names hug the mirrored chevron side');
     expect(find.text('/repo'), findsNothing, reason: 'no root-path row above the tree');
 
+    final folderIcon = tester.widget<Icon>(
+      find.descendant(of: find.byKey(const ValueKey('right_panel_tree_row_src')), matching: find.byType(Icon)),
+    );
+    expect(folderIcon.icon!.matchTextDirection, isTrue, reason: 'collapsed chevron points left in RTL');
     final flips = tester.widgetList<Transform>(
       find.descendant(of: find.byKey(const ValueKey('right_panel_tree_row_src')), matching: find.byType(Transform)),
     );
-    expect(flips.any((t) => t.transform.storage[0] < 0), isTrue, reason: 'collapsed chevron mirrors in RTL');
+    expect(
+      flips.where((t) => t.transform.storage[0] < 0).length,
+      1,
+      reason: 'the chevron is mirrored once by its own Icon, never flipped back',
+    );
   });
 }

@@ -1791,7 +1791,7 @@
   "rightPanelFilesEmpty": "هذا المجلد فارغ.",
   "rightPanelFilesUnavailable": "لم يُحدد نطاق عمل مسجّل لهذه المحادثة.",
   "rightPanelFilesError": "تعذر تحميل الملفات.",
-  "rightPanelFilesSearchHint": "تصفية، أو ؟ للبحث…",
+  "rightPanelFilesSearchHint": "تصفية الملفات",
   "rightPanelFilesNoMatches": "لا توجد ملفات مطابقة.",
   "rightPanelFilesSelectFileHint": "اختر ملفًا لعرضه هنا.",
   "rightPanelFilesTreeResizeLabel": "تغيير حجم شجرة الملفات",

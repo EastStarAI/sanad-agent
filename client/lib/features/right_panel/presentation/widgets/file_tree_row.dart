@@ -54,13 +54,11 @@ class FileTreeRow extends StatelessWidget {
                 SizedBox(
                   width: 20,
                   child: entry.isDirectory
-                      ? Transform.flip(
-                          flipX: isRtl && !isExpanded,
-                          child: Icon(
-                            isExpanded ? Symbols.expand_more : Symbols.chevron_right,
-                            size: 16,
-                            color: scheme.onSurfaceVariant,
-                          ),
+                      ? Icon(
+                          // chevron_right mirrors with the reading direction.
+                          isExpanded ? Symbols.expand_more : Symbols.chevron_right,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
                         )
                       : FileExtensionIcon(fileName: entry.name, size: 16),
                 ),

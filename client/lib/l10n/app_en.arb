@@ -3208,7 +3208,7 @@
   "rightPanelFilesEmpty": "This folder is empty.",
   "rightPanelFilesUnavailable": "No registered workspace is selected for this conversation.",
   "rightPanelFilesError": "Could not load files.",
-  "rightPanelFilesSearchHint": "Filter, or ? to search…",
+  "rightPanelFilesSearchHint": "Filter files",
   "rightPanelFilesNoMatches": "No files match.",
   "rightPanelFilesSelectFileHint": "Select a file to view it here.",
   "rightPanelFilesTreeResizeLabel": "Resize file tree",

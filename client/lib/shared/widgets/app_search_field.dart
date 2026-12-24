@@ -16,7 +16,6 @@ class AppSearchField extends StatelessWidget {
     required this.onClear,
     this.textFieldKey,
     this.clearButtonKey,
-    this.focusNode,
   });
 
   final TextEditingController controller;
@@ -26,7 +25,6 @@ class AppSearchField extends StatelessWidget {
   final VoidCallback onClear;
   final Key? textFieldKey;
   final Key? clearButtonKey;
-  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +38,6 @@ class AppSearchField extends StatelessWidget {
       cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
       key: textFieldKey,
       controller: controller,
-      focusNode: focusNode,
       onChanged: onChanged,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(

@@ -156,8 +156,9 @@ and the three follow-up repairs recorded by review 804.
   tree column; folder rows chevron+name only; file rows type-icon+name aligned
   beside the icon in RTL; collapsed chevron points left in RTL.
 - [x] After-merge repair: a tree tap on a file another Files tab already holds
-  fronts that tab instead of duplicating it; search hint now reads "Filter, or
-  ? to search…" with `?` focusing the search field.
+  fronts that tab instead of duplicating it; review round 2 keeps the search
+  hint honest ("Filter files" / "تصفية الملفات") with no `?` shortcut, and
+  relies on the chevron icon's own RTL mirroring instead of flipping it twice.
 - **Blocked point 6 (workspace-wide search):** searching files inside folders
   never opened remains blocked. The Client exposes only slash-command search
   and the Agent-owned `search_glob` model tool; there is no Client-accessible

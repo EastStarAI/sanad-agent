@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../../core/presentation/widgets/app_progress_indicator.dart';
 import '../../../../l10n/app_localizations.dart';
@@ -180,7 +179,6 @@ class FilesTab extends StatefulWidget {
 
 class _FilesTabState extends State<FilesTab> {
   final TextEditingController _searchController = TextEditingController();
-  final FocusNode _searchFocusNode = FocusNode(debugLabel: 'right_panel_files_search');
   String _query = '';
   ScrollController? _scrollController;
   bool _isSheet = false;
@@ -221,7 +219,6 @@ class _FilesTabState extends State<FilesTab> {
   @override
   void dispose() {
     _searchController.dispose();
-    _searchFocusNode.dispose();
     _scrollController?.dispose();
     super.dispose();
   }
@@ -285,27 +282,16 @@ class _FilesTabState extends State<FilesTab> {
     return nodes;
   }
 
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is KeyDownEvent && event.character == '?' && !_searchFocusNode.hasFocus) {
-      _searchFocusNode.requestFocus();
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      onKeyEvent: _handleKeyEvent,
-      child: AnimatedBuilder(
-        animation: Listenable.merge([widget.treeController, widget.panel]),
-        builder: (context, _) => LayoutBuilder(
-          builder: (context, constraints) {
-            final narrow =
-                RightPanelSheet.isInSheet(context) || constraints.maxWidth < RightPanelFileTreeWidths.twoPaneMinimum;
-            return narrow ? _buildNarrow(context) : _buildWide(context, constraints.maxWidth);
-          },
-        ),
+    return AnimatedBuilder(
+      animation: Listenable.merge([widget.treeController, widget.panel]),
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, constraints) {
+          final narrow =
+              RightPanelSheet.isInSheet(context) || constraints.maxWidth < RightPanelFileTreeWidths.twoPaneMinimum;
+          return narrow ? _buildNarrow(context) : _buildWide(context, constraints.maxWidth);
+        },
       ),
     );
   }
@@ -471,7 +457,6 @@ class _FilesTabState extends State<FilesTab> {
                 textFieldKey: const Key('right_panel_files_search_field'),
                 clearButtonKey: const Key('right_panel_files_search_clear'),
                 controller: _searchController,
-                focusNode: _searchFocusNode,
                 query: _query,
                 hintText: l10n.rightPanelFilesSearchHint,
                 onChanged: _setQuery,

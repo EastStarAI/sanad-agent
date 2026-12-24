@@ -543,6 +543,8 @@ void main() {
       expect(decoration.filled, isTrue, reason: 'the search field is filled');
       expect(decoration.fillColor, scheme.onSurface.withValues(alpha: 0.06));
       expect(decoration.hintText, l10n.rightPanelFilesSearchHint);
+      expect(decoration.hintText, isNot(contains('?')));
+      expect(decoration.hintText, isNot(contains('؟')));
       expect(decoration.prefixIcon, isA<Icon>());
       final border = decoration.border! as OutlineInputBorder;
       expect(border.borderRadius, BorderRadius.circular(10), reason: 'rounded search box');
@@ -555,31 +557,24 @@ void main() {
       expect(find.descendant(of: folderRow, matching: find.text('lib')), findsOneWidget);
       final folderIcon = tester.widget<Icon>(find.descendant(of: folderRow, matching: find.byType(Icon)));
       expect(folderIcon.icon, Symbols.chevron_right);
-      if (isRtl) {
-        final flips = tester.widgetList<Transform>(
-          find.descendant(of: folderRow, matching: find.byType(Transform)),
-        );
-        expect(flips.any((transform) => transform.transform.storage[0] < 0), isTrue);
-      }
+      expect(
+        folderIcon.icon!.matchTextDirection,
+        isTrue,
+        reason: 'the chevron mirrors itself in RTL and must not be flipped a second time',
+      );
+      final flips = tester.widgetList<Transform>(
+        find.descendant(of: folderRow, matching: find.byType(Transform)),
+      );
+      expect(
+        flips.where((transform) => transform.transform.storage[0] < 0).length,
+        isRtl ? 1 : 0,
+        reason: 'only the icon\'s own RTL mirror, never a second flip back to the right',
+      );
 
       final fileRow = find.byKey(const ValueKey('right_panel_tree_row_README.md'));
       expect(find.descendant(of: fileRow, matching: find.byType(FileExtensionIcon)), findsOneWidget);
       expect(find.descendant(of: fileRow, matching: find.text('README.md')), findsOneWidget);
       expect(find.descendant(of: fileRow, matching: find.byType(Icon)), findsNothing);
-
-      Focus.of(tester.element(find.text('lib'))).requestFocus();
-      await tester.pump();
-      await tester.sendKeyEvent(
-        LogicalKeyboardKey.slash,
-        physicalKey: PhysicalKeyboardKey.slash,
-        character: '?',
-      );
-      await tester.pump();
-      expect(
-        tester.widget<TextField>(find.byKey(searchKey)).focusNode?.hasFocus,
-        isTrue,
-        reason: '? focuses the search field',
-      );
     });
   }
 
