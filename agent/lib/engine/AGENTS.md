@@ -16,6 +16,7 @@ This contract applies to `agent/lib/engine/`.
 - `AgentContextAssembler` is the single owner of system-prompt construction.
 - Emit one system message ordered stable identity, workspace context, then volatile memory/date/runtime metadata.
 - Stable content remains fixed per session; workspace context changes with workspace; volatile content changes per turn.
+- `withoutVolatileTail` removes the volatile region by the stable prefix `assemble()` carried, never by rebuilding or matching the volatile text: a changed, repeated or durable look-alike tail cannot be counted or removed wrongly.
 - Runtime context supplied by interfaces remains ephemeral and must not be persisted into conversation history.
 
 ## History and Request Identity

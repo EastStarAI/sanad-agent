@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/environment_hints.dart';
+import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_context_assembler.dart';
 
 void main() {
@@ -183,6 +185,97 @@ void main() {
         final result = assembler.assemble()!;
         expect(result, isNot(contains('CTX')));
       });
+    });
+
+    group('withoutVolatileTail', () {
+      Message systemMessage(String content) =>
+          Message(role: MessageRole.system, content: content);
+
+      test('removes a volatile part assembled before the values changed', () {
+        final assembler = AgentContextAssembler(identity: 'ID');
+        assembler.setVolatile(memoryContext: 'FIRST_MEMORY');
+        final assembled = assembler.assemble()!;
+        // A memory write, a date change or a route switch moves the per-turn
+        // values on without reassembling the message being measured.
+        assembler.setVolatile(memoryContext: 'SECOND_MEMORY');
+
+        final normalized = assembler.withoutVolatileTail([
+          systemMessage(assembled),
+        ]);
+
+        expect(normalized.first.content, isNot(contains('FIRST_MEMORY')));
+        expect(normalized.first.content, isNot(contains('Date:')));
+      });
+
+      test('removes every copy of the volatile part after the prefix', () {
+        final assembler = AgentContextAssembler(identity: 'ID');
+        assembler.setVolatile(memoryContext: 'MEM');
+        final assembled = assembler.assemble()!;
+
+        final normalized = assembler.withoutVolatileTail([
+          systemMessage('$assembled\n\n$assembled'),
+        ]);
+
+        expect(normalized.first.content, isNot(contains('MEM')));
+        expect(normalized.first.content, isNot(contains('Date:')));
+      });
+
+      test('keeps durable text that ends with the volatile part', () {
+        final assembler = AgentContextAssembler(identity: 'ID');
+        assembler.setVolatile(memoryContext: 'DURABLE');
+        final assembled = assembler.assemble()!;
+        // Workspace (AGENTS.md) text that happens to end with the volatile
+        // text, with no volatile part of its own after it.
+        assembler.setContext(assembled);
+        assembler.assemble();
+        final durableOnly = [
+          'ID',
+          EnvironmentHints.build(),
+          assembled,
+        ].where((part) => part.isNotEmpty).join('\n\n');
+
+        final normalized = assembler.withoutVolatileTail([
+          systemMessage(durableOnly),
+        ]);
+
+        expect(normalized.first.content, durableOnly);
+      });
+
+      test('a system message without a volatile part is returned as is', () {
+        final assembler = AgentContextAssembler(identity: 'ID');
+        final messages = [systemMessage('ID')];
+
+        expect(
+          identical(assembler.withoutVolatileTail(messages), messages),
+          isTrue,
+        );
+      });
+    });
+
+    test('assemble keeps the provider prompt byte for byte', () {
+      final assembler = AgentContextAssembler(identity: 'ID')
+        ..setStableGuidance('GUIDANCE')
+        ..setContext('CTX')
+        ..setVolatile(
+          memoryContext: 'MEM',
+          sessionId: 'session-1',
+          model: 'model-1',
+          provider: 'provider-1',
+        );
+      final volatilePart = [
+        AgentContextAssembler.formatDateLine(),
+        'Session ID: session-1\nModel: model-1\nProvider: provider-1',
+        'MEM',
+      ].join('\n\n');
+      final expected = [
+        'ID',
+        'GUIDANCE',
+        EnvironmentHints.build(),
+        'CTX',
+        volatilePart,
+      ].where((part) => part.isNotEmpty).join('\n\n');
+
+      expect(assembler.assemble(), expected);
     });
 
     group('SOUL.md fallback', () {

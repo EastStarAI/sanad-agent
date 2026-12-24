@@ -3,6 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../../../engine/compaction/compaction.dart';
 import '../compaction_message_anchor_locator.dart';
+import '../schema/compaction_schema.dart';
 import '../schema/schema_migration_support.dart';
 import '../sqlite_transaction.dart';
 
@@ -25,6 +26,12 @@ import '../sqlite_transaction.dart';
 /// Runs on every database open and is idempotent: a repaired clone maps to
 /// itself and takes no write. Cost is one join over terminal operations when
 /// nothing is pending, plus one prefix scan per corrected tail end.
+///
+/// A copy is examined at most once. `fork_copy_verified` records a copy that
+/// the fork created correctly or that this repair proved sound, and a marked
+/// copy is skipped by the pending select, so it is never checked again and is
+/// never invalidated when its parent conversation is deleted. A wrong copy is
+/// still repaired or invalidated once; the mark is written with the repair.
 class ForkCompactionEndpointRepair {
   const ForkCompactionEndpointRepair._();
 
@@ -35,6 +42,9 @@ class ForkCompactionEndpointRepair {
   /// of projection and lifecycle reads without pretending to be a turn.
   static const String invalidationMarker = 'fork-endpoint-repair';
 
+  /// Value of `fork_copy_verified` for a copy that is known sound.
+  static const int verifiedMarker = CompactionSchema.forkCopyVerified;
+
   static void apply(Database db) {
     if (!tableExists(db, 'session_compaction_operations') ||
         !columnExists(db, 'sessions', 'parent_session_id') ||
@@ -43,6 +53,11 @@ class ForkCompactionEndpointRepair {
           db,
           'session_compaction_operations',
           'superseded_by_turn_id',
+        ) ||
+        !columnExists(
+          db,
+          'session_compaction_operations',
+          'fork_copy_verified',
         )) {
       return;
     }
@@ -99,6 +114,7 @@ class ForkCompactionEndpointRepair {
              OR s.forked_from_message_id IS NOT NULL)
         AND o.status = ?
         AND o.superseded_by_turn_id IS NULL
+        AND o.fork_copy_verified = 0
         AND o.started_at IS NOT NULL
       ORDER BY s.created_at ASC, o.started_at ASC
       ''',
@@ -158,7 +174,10 @@ class ForkCompactionEndpointRepair {
       _invalidate(db, clone);
       return;
     }
-    if (clone.stores(mapped)) return;
+    if (clone.stores(mapped)) {
+      _markVerified(db, clone);
+      return;
+    }
 
     final anchor = CompactionMessageAnchorLocator.locate(
       db,
@@ -170,7 +189,8 @@ class ForkCompactionEndpointRepair {
       UPDATE session_compaction_operations
       SET source_start_message_id = ?, source_end_message_id = ?,
           tail_start_message_id = ?, tail_end_message_id = ?,
-          tail_end_anchor_fingerprint = ?, tail_end_anchor_ordinal = ?
+          tail_end_anchor_fingerprint = ?, tail_end_anchor_ordinal = ?,
+          fork_copy_verified = 1
       WHERE compaction_id = ?
       ''',
       [
@@ -233,6 +253,14 @@ class ForkCompactionEndpointRepair {
       [childSessionId, messageId],
     );
     return copies.length == 1 ? copies.single['id'] as int : null;
+  }
+
+  static void _markVerified(Database db, _ClonedOperation clone) {
+    db.execute(
+      'UPDATE session_compaction_operations SET fork_copy_verified = ? '
+      'WHERE compaction_id = ? AND fork_copy_verified = 0',
+      [verifiedMarker, clone.compactionId],
+    );
   }
 
   static void _invalidate(Database db, _ClonedOperation clone) {
