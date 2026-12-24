@@ -476,60 +476,86 @@ void main() {
       expect(await runFuture, 0);
     });
 
-    test('dispatches the route default thinking level when no flag is given', () async {
-      final db = AgentStateDatabase.atPath(getSanadStateHome());
-      try {
-        ProviderInstanceRepository(db).createInstance(
-          ProviderInstance(
-            id: 'route-provider',
-            templateId: 'opencode-go',
-            displayName: 'Route Provider',
-            protocol: ProviderProtocol.openaiCompatible,
-            authMethod: ProviderAuthMethod.apiKey,
-            defaultModel: 'deepseek-v4.1-flash',
-            status: InstanceStatus.ready,
-            isDefault: true,
-            configRevision: 1,
-            credentialRevision: 1,
-            createdAt: DateTime.now(),
-            updatedAt: DateTime.now(),
-          ),
+    test(
+      'dispatches the catalog-only route default thinking when unflagged',
+      () async {
+        const catalogModel = 'catalog-only-review-model';
+        await SanadHomeBootstrap.identity().writeConfigText(
+          'models_dev_cache.json',
+          jsonEncode({
+            'opencode-go': {
+              'models': {
+                catalogModel: {
+                  'reasoning': true,
+                  'reasoning_options': [
+                    {
+                      'type': 'effort',
+                      'values': ['low', 'high'],
+                      'default': 'high',
+                    },
+                  ],
+                },
+              },
+            },
+          }),
         );
-      } finally {
-        db.dispose();
-      }
+        final db = AgentStateDatabase.atPath(getSanadStateHome());
+        try {
+          ProviderInstanceRepository(db).createInstance(
+            ProviderInstance(
+              id: 'route-provider',
+              templateId: 'opencode-go',
+              displayName: 'Route Provider',
+              protocol: ProviderProtocol.openaiCompatible,
+              authMethod: ProviderAuthMethod.apiKey,
+              defaultModel: catalogModel,
+              status: InstanceStatus.ready,
+              isDefault: true,
+              configRevision: 1,
+              credentialRevision: 1,
+              createdAt: DateTime.now(),
+              updatedAt: DateTime.now(),
+            ),
+          );
+        } finally {
+          db.dispose();
+        }
 
-      final runner = SanadCommandRunner(
-        stdoutSink: stdoutBuffer,
-        stderrSink: stderrBuffer,
-        client: client,
-        stdinReader: () async => null,
-      );
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
 
-      final runFuture = _runTargeted(runner, ['run', 'Use the route default']);
-      await mockSocket.waitForSentMessages();
-      final sentEnvelope =
-          jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
-      final payload = sentEnvelope['payload'] as Map<String, dynamic>;
-      expect(payload['model'], 'deepseek-v4.1-flash');
-      expect(payload['provider_instance_id'], 'route-provider');
-      expect(payload['thinking_mode'], 'high');
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Use the route default',
+        ]);
+        await mockSocket.waitForSentMessages();
+        final sentEnvelope =
+            jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+        final payload = sentEnvelope['payload'] as Map<String, dynamic>;
+        expect(payload['model'], catalogModel);
+        expect(payload['provider_instance_id'], 'route-provider');
+        expect(payload['thinking_mode'], 'high');
 
-      final sessionId = payload['session_id'] as String;
-      mockSocket.emitFromServer(
-        jsonEncode({
-          'type': 'device_event',
-          'session_id': sessionId,
-          'event': {
-            'type': 'turn_complete',
+        final sessionId = payload['session_id'] as String;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
             'session_id': sessionId,
-            'payload': {'text': 'Done'},
-          },
-        }),
-      );
+            'event': {
+              'type': 'turn_complete',
+              'session_id': sessionId,
+              'payload': {'text': 'Done'},
+            },
+          }),
+        );
 
-      expect(await runFuture, 0);
-    });
+        expect(await runFuture, 0);
+      },
+    );
 
     test('supports one-shot execution via top-level -p flag', () async {
       final runner = SanadCommandRunner(

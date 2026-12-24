@@ -10,6 +10,7 @@ import 'package:sanad_agent/core/provider_thinking/thinking_capability_assembler
 import 'package:sanad_agent/core/provider_thinking/thinking_control_cache_resolver.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_repository.dart';
 
@@ -420,7 +421,11 @@ class ModelProviderResolver {
     return ThinkingSelectionResolver(
       instances: repo,
       cacheResolver: ThinkingControlCacheResolver(repo),
-      assembler: ThinkingCapabilityAssembler(registry, Config()),
+      assembler: ThinkingCapabilityAssembler(
+        registry,
+        Config(),
+        ModelsDevService().modelEntrySync,
+      ),
       registry: registry,
     );
   }
