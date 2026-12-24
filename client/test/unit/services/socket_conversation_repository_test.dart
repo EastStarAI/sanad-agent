@@ -364,6 +364,18 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   }) async => null;
 
   @override
+  Future<String?> requestToolBackground({
+    required String sessionId,
+    required String toolCallId,
+  }) async => null;
+
+  @override
+  Future<String?> cancelToolCall({
+    required String sessionId,
+    required String toolCallId,
+  }) async => null;
+
+  @override
   Future<String?> stop({
     String? sessionId,
     String? requestId,

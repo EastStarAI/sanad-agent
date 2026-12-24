@@ -68,7 +68,7 @@ void main() {
         expect(
           restartedSessionManager.claimSuspendedCheckpointDecision(
             requestId: 'permission-123',
-            status: 'denied',
+            status: 'executing_tool',
           ),
           isFalse,
         );

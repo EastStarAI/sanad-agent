@@ -1,5 +1,3 @@
-import 'package:logging/logging.dart';
-
 import 'dart:async';
 
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -17,6 +15,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
 import 'package:sanad_client/features/conversations/data/clients/conversation_resync_coordinator.dart';
+import 'package:sanad_client/features/conversations/data/clients/conversation_sessions_owner.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
@@ -43,13 +42,10 @@ class SocketConversationClient
         ConversationOpenHistoryRefreshClient,
         AttachmentSendClient,
         AttachmentReplayClient {
-  static final _logger = Logger('SocketConversationClient');
-
   DeviceConfig _config;
   final DeviceEventMapper _mapper;
   final DeviceConversationStore _store;
   final DeviceCapabilitiesStore _capabilitiesStore;
-  final _sessionsController = StreamController<List<Session>>.broadcast();
   final _sessionCreatedController = StreamController<Session>.broadcast();
   ConversationCommandGateway? _gateway;
   ConversationCommands? _commands;
@@ -57,21 +53,15 @@ class SocketConversationClient
   StreamSubscription<Map<String, dynamic>>? _sessionEventsSubscription;
   StreamSubscription<SocketLifecycleState>? _socketLifecycleSubscription;
   SanadSocketService? _socketService;
-  List<Session>? _lastSessionsSnapshot;
-  final Map<String, SessionQueryResult> _sessionQueryCache = {};
-  final Map<String, Future<SessionQueryResult>> _sessionQueryRequests = {};
-  final Map<String, int> _sessionQueryGenerations = {};
-  bool _sessionsHydrationPending = true;
-  Future<SessionQueryResult>? _defaultRefreshInFlight;
-  int _defaultRefreshGeneration = 0;
-  int _sessionQueryGeneration = 0;
   late final _resyncCoordinator = ConversationResyncCoordinator(
     listSessions: getSessions, activeSessionId: () => _store.currentSessionId,
     isConnected: () => isConnected, commands: () => _commands,
   );
-
-  static const _defaultSessionQueryCacheKey = '__default__';
-  static const _legacyDefaultPageSize = 100;
+  late final _sessionsOwner = ConversationSessionsOwner(
+    isConnected: () => isConnected,
+    commands: () => _commands,
+    markSessionsResolved: (sessions) => _resyncCoordinator.markSessionsResolved(sessions),
+  );
 
   SocketConversationClient({
     required DeviceConfig config,
@@ -101,7 +91,7 @@ class SocketConversationClient
   bool get isConnected => _socketService?.isConnected ?? false;
 
   @override
-  Stream<List<Session>> get sessions => _sessionsController.stream;
+  Stream<List<Session>> get sessions => _sessionsOwner.sessions;
 
   @override
   Stream<Session> get sessionCreated => _sessionCreatedController.stream;
@@ -197,7 +187,7 @@ class SocketConversationClient
           thinkingMode: thinkingMode,
         )
         .then((session) {
-          _invalidateSessionsSnapshot();
+          _sessionsOwner.invalidate();
           _resyncCoordinator.markSessionResolved(session.id);
           return session;
         });
@@ -287,6 +277,18 @@ class SocketConversationClient
     required String messageId,
     required String requestId,
   }) => _commands!.sendPendingSteerNow(sessionId: sessionId, messageId: messageId, requestId: requestId);
+
+  @override
+  Future<String?> requestToolBackground({
+    required String sessionId,
+    required String toolCallId,
+  }) => _commands!.requestToolBackground(sessionId: sessionId, toolCallId: toolCallId);
+
+  @override
+  Future<String?> cancelToolCall({
+    required String sessionId,
+    required String toolCallId,
+  }) => _commands!.cancelToolCall(sessionId: sessionId, toolCallId: toolCallId);
 
   @override
   Future<String?> stop({
@@ -452,116 +454,8 @@ class SocketConversationClient
   }
 
   @override
-  Future<SessionQueryResult> getSessions({SessionQueryRequest? query}) async {
-    final resolvedQuery = query;
-    final queryKey = _sessionQueryCacheKeyFor(resolvedQuery);
-    final isLegacyDefault = resolvedQuery == null;
-    final exactCached = _sessionQueryCache[queryKey];
-    if (exactCached != null && (!isLegacyDefault || !_sessionsHydrationPending)) {
-      return exactCached;
-    }
-    if (isLegacyDefault) {
-      final cached = _lastSessionsSnapshot;
-      if (!_sessionsHydrationPending && cached != null) {
-        return SessionQueryResult(sessions: cached, hasMore: false);
-      }
-    }
-
-    if (!isConnected || _commands == null) {
-      if (exactCached != null) {
-        return exactCached;
-      }
-      return SessionQueryResult(
-        sessions: isLegacyDefault ? (_lastSessionsSnapshot ?? const []) : const [],
-        hasMore: false,
-      );
-    }
-
-    try {
-      if (isLegacyDefault) {
-        return await _fetchLegacyDefaultSessions();
-      }
-      return await _fetchSessionQuery(resolvedQuery, queryKey: queryKey);
-    } catch (error) {
-      _logger.severe('[SocketConversationClient] Failed to fetch sessions: $error');
-      if (exactCached != null) {
-        return exactCached;
-      }
-      if (isLegacyDefault && _lastSessionsSnapshot != null) {
-        return SessionQueryResult(
-          sessions: _lastSessionsSnapshot!,
-          hasMore: false,
-        );
-      }
-      rethrow;
-    }
-  }
-
-  Future<SessionQueryResult> _fetchSessionQuery(SessionQueryRequest query, {required String queryKey}) {
-    final inFlight = _sessionQueryRequests[queryKey];
-    if (inFlight != null) {
-      return inFlight;
-    }
-
-    final generation = _sessionQueryGeneration;
-    final queryGeneration = _sessionQueryGenerations[queryKey] ?? 0;
-    final future = _commands!.getSessions(query: query).then((result) {
-      // An authoritative list reply resolves its rows even when a concurrent
-      // snapshot invalidation already superseded this cache generation.
-      _resyncCoordinator.markSessionsResolved(result.sessions);
-      if (generation == _sessionQueryGeneration && queryGeneration == (_sessionQueryGenerations[queryKey] ?? 0)) {
-        _sessionQueryCache[queryKey] = result;
-      }
-      return result;
-    });
-    _sessionQueryRequests[queryKey] = future;
-    return future.whenComplete(() {
-      if (identical(_sessionQueryRequests[queryKey], future)) {
-        final _ = _sessionQueryRequests.remove(queryKey);
-      }
-    });
-  }
-
-  Future<SessionQueryResult> _fetchLegacyDefaultSessions() {
-    final inFlight = _defaultRefreshInFlight;
-    if (inFlight != null) return inFlight;
-    final generation = ++_defaultRefreshGeneration;
-    final future = _fetchLegacyDefaultSessionsUncached(generation);
-    _defaultRefreshInFlight = future;
-    return future.whenComplete(() {
-      if (identical(_defaultRefreshInFlight, future)) _defaultRefreshInFlight = null;
-    });
-  }
-
-  /// Publishes the one bounded legacy default page.
-  ///
-  /// The default (unfiltered) query is a single first page, never a corpus
-  /// walk: no cursor is sent and no second request is issued, so cold start,
-  /// reconnect, and the legacy manual refresh stay bounded. Further rows are
-  /// available only through an explicit paginated query.
-  Future<SessionQueryResult> _fetchLegacyDefaultSessionsUncached(int generation) async {
-    final page = await _commands!.getSessions(
-      query: SessionQueryRequest(limit: _legacyDefaultPageSize),
-    );
-    final sessions = <Session>[];
-    final seenIds = <String>{};
-    for (final session in page.sessions) {
-      if (seenIds.add(session.id)) {
-        sessions.add(session);
-      }
-    }
-    final result = SessionQueryResult(sessions: sessions, hasMore: false);
-    // A superseded default reply does not publish, but its sessions are still
-    // authoritative for resume resolution.
-    _resyncCoordinator.markSessionsResolved(sessions);
-    if (generation == _defaultRefreshGeneration) {
-      _lastSessionsSnapshot = sessions;
-      _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
-      _sessionsHydrationPending = false;
-      _publishDefaultSessions(sessions);
-    }
-    return result;
-  }
+  Future<SessionQueryResult> getSessions({SessionQueryRequest? query}) =>
+      _sessionsOwner.getSessions(query: query);
 
   @override
   Future<SessionSearchPage> searchSessions({
@@ -583,14 +477,8 @@ class SocketConversationClient
   }
 
   @override
-  Future<SessionQueryResult> refreshSessions({SessionQueryRequest? query}) {
-    if (query == null || query.isDefault) {
-      _invalidateSessionsSnapshot();
-    } else {
-      _invalidateSessionQuery(query);
-    }
-    return getSessions(query: query);
-  }
+  Future<SessionQueryResult> refreshSessions({SessionQueryRequest? query}) =>
+      _sessionsOwner.refreshSessions(query: query);
 
   @override
   Future<List<DeviceWorkspace>> getWorkspaces() {
@@ -729,7 +617,7 @@ class SocketConversationClient
   /// Re-syncs the session list and the open conversation concurrently.
   Future<void> synchronizeAfterReconnect() {
     _eventHandler?.resetPermissionResolutionObservation();
-    _invalidateSessionsSnapshot();
+    _sessionsOwner.invalidate();
     return _resyncCoordinator.synchronize();
   }
 
@@ -742,14 +630,14 @@ class SocketConversationClient
   @override
   Future<void> updateSessionTitle(String sessionId, String title) {
     return _commands!.updateSessionTitle(sessionId, title).then((_) {
-      _invalidateSessionsSnapshot();
+      _sessionsOwner.invalidate();
     });
   }
 
   @override
   Future<void> deleteSession(String sessionId) {
     return _commands!.deleteSession(sessionId).then((_) {
-      _invalidateSessionsSnapshot();
+      _sessionsOwner.invalidate();
     });
   }
 
@@ -804,24 +692,9 @@ class SocketConversationClient
     _bindSocketService(socketService);
   }
 
-  void _invalidateSessionsSnapshot() {
-    _defaultRefreshGeneration++;
-    _defaultRefreshInFlight = null;
-    _sessionQueryGeneration++;
-    _sessionQueryRequests.clear();
-    _sessionsHydrationPending = true;
-    _sessionQueryCache.clear();
-  }
-
-  void _invalidateSessionQuery(SessionQueryRequest query) {
-    _sessionQueryCache.remove(query.cacheKey);
-    final _ = _sessionQueryRequests.remove(query.cacheKey);
-    _sessionQueryGenerations[query.cacheKey] = (_sessionQueryGenerations[query.cacheKey] ?? 0) + 1;
-  }
-
   void _bindSocketService(SanadSocketService socketService) {
     _disposeTransportBindings();
-    _sessionsHydrationPending = true;
+    _sessionsOwner.markHydrationPending();
     _socketService = socketService;
 
     final gateway = SocketConversationCommandGateway(
@@ -860,7 +733,7 @@ class SocketConversationClient
     _sessionEventsSubscription = gateway.events.listen(_forwardSessionEvent);
     _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((state) {
       if (state != SocketLifecycleState.ready) {
-        _sessionsHydrationPending = true;
+        _sessionsOwner.markHydrationPending();
         _eventHandler?.resetPermissionResolutionObservation();
       }
     });
@@ -889,19 +762,16 @@ class SocketConversationClient
         return Session.fromJson(sessionPayload);
       }).toList();
       _resyncCoordinator.markSessionsResolved(mapped);
-      _lastSessionsSnapshot = mapped;
-      _sessionQueryCache[_defaultSessionQueryCacheKey] = SessionQueryResult(
+      _sessionsOwner.applySessionsList(
         sessions: mapped,
         nextCursor: payload['next_cursor']?.toString(),
         hasMore: payload['has_more'] == true,
       );
-      _sessionsHydrationPending = false;
-      _publishDefaultSessions(mapped);
       return;
     }
 
     if (eventName == 'session_created') {
-      _invalidateSessionsSnapshot();
+      _sessionsOwner.invalidate();
       final sessionPayload = Map<String, dynamic>.from(payload);
       final deviceId = event['device_id'] as String?;
       if (deviceId != null && sessionPayload['device_id'] == null) {
@@ -916,18 +786,9 @@ class SocketConversationClient
     if (eventName == 'session_updated' || eventName == 'session_deleted' || eventName == 'user_message') {
       // A canonical session change is applied locally by its owner and only
       // invalidates the shared snapshot here; it never triggers a list fetch.
-      _invalidateSessionsSnapshot();
+      _sessionsOwner.invalidate();
     }
   }
-
-  void _publishDefaultSessions(List<Session> sessions) {
-    if (!_sessionsController.isClosed) {
-      _sessionsController.add(sessions);
-    }
-  }
-
-  String _sessionQueryCacheKeyFor(SessionQueryRequest? query) =>
-      query == null ? _defaultSessionQueryCacheKey : query.cacheKey;
 
   void _disposeTransportBindings() {
     final sessionEventsSubscription = _sessionEventsSubscription;
@@ -993,7 +854,7 @@ class SocketConversationClient
   void dispose() {
     _resyncCoordinator.dispose();
     _disposeTransportBindings();
-    unawaited(_sessionsController.close());
+    _sessionsOwner.dispose();
     unawaited(_sessionCreatedController.close());
     _store.dispose();
   }

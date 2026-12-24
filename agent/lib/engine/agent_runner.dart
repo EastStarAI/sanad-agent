@@ -44,6 +44,7 @@ import 'runtime/runner_pending_steer_bridge.dart';
 import 'runtime/runner_steer_callbacks.dart';
 import 'runtime/tool_execution_coordinator.dart';
 import 'runtime/run_cancellation_scope.dart';
+import 'runtime/machine_entry_appender.dart';
 import 'runtime/thinking_field_rejection.dart';
 import '../core/provider_thinking/native_thinking_directive.dart';
 import '../evolution/models/compaction_operation_record.dart';
@@ -75,7 +76,7 @@ export 'runtime/runner_compaction_orchestrator.dart'
 export 'runtime/runner_pending_steer_bridge.dart'
     show PendingSteerDeliveryCommit;
 
-class AgentRunner with ModelStepImagePreparationHost
+class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry
     implements
         RunnerRecoveryHost,
         RunnerCompactionHost,
@@ -552,9 +553,9 @@ class AgentRunner with ModelStepImagePreparationHost
     contextAssembler.setStableGuidance(combinedGuidance);
   }
 
-  void _saveHistory() {
+  void _saveHistory([String? toolCallId]) {
     final watch = TurnStageTrace.current?.begin();
-    sessionManager.saveSessionHistory(sessionId, history);
+    sessionManager.commitHistory(sessionId, history, toolCallId);
     recordHistorySaveTrace(watch, history);
   }
 
@@ -1038,7 +1039,7 @@ class AgentRunner with ModelStepImagePreparationHost
       ctx: _checkpointCtx,
       resumeHistoryLength: history.length,
     );
-    final tools = registry.payloadTools.map((t) => t.schema).toList();
+    final tools = registry.payloadSchemas;
 
     _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
 
@@ -1823,6 +1824,7 @@ class _RunnerToolCallbacks
     DateTime? startedAt,
     DateTime? terminalAt,
     int? runtimeMs,
+    Map<String, dynamic>? background,
   }) async {
     final toolMessage = buildToolResultMessage(
       sessionManager: _runner.sessionManager,
@@ -1834,13 +1836,13 @@ class _RunnerToolCallbacks
       startedAt: startedAt,
       terminalAt: terminalAt,
       runtimeMs: runtimeMs,
+      background: background,
     );
     _runner.history.add(toolMessage);
     await _runner.pluginManager.notifyMessage(
       toolMessage.copyWith(clearToolResult: true),
     );
-    _runner._saveHistory();
-    _runner.sessionManager.deleteSuspendedCheckpointByToolCallId(toolCall.id);
+    _runner._saveHistory(toolCall.id);
   }
 
   @override

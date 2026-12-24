@@ -45,10 +45,10 @@ class LocalRuntimeOrchestrator {
   Future<Map<String, dynamic>> buildSessionMetadata(
     AgentTurnRequest request,
   ) async {
-    // The runner consumes the daemon-owned markers; they never persist with
-    // the session's turn metadata. The run marker seeds a new conversation's
-    // switch at creation. A turn never rewrites the durable choice of the
-    // conversation it continues.
+    // Neither marker persists with the session's turn metadata: the runner
+    // consumes the daemon-owned one, and the run marker only seeds a new
+    // conversation's switch at creation, so a turn never rewrites the durable
+    // choice of the conversation it continues.
     final metadata = Map<String, dynamic>.from(request.toMetadata())
       ..remove(compactionCancelPromotedKey)
       ..remove(runCommandTurnMetadataKey);
@@ -213,24 +213,15 @@ class LocalRuntimeOrchestrator {
           watch: contextWatch,
           fields: {'has_context': runtimeContext != null},
         );
-        final effectiveProviderId = request.effectiveProviderInstanceId;
-        if (runtimeContext == null &&
-            effectiveProviderId == null &&
-            request.model == null &&
-            request.thinkingMode == null) {
-          return agentRunner.streamMessage(
-            request.message,
-            receivedAt: receivedAt,
-            onToolEvent: onToolEvent,
-            onSteerContinuation: onSteerContinuation,
-            onThoughtDelta: onThoughtDelta,
-            onReasoningDelta: onReasoningDelta,
-          );
+        // A machine wake continues the conversation from the entry already in
+        // history: it must not commit an empty user root for its empty text.
+        if (request.metadata['machine_continuation'] == true) {
+          agentRunner.beginMachineContinuation();
         }
         return agentRunner.streamMessage(
           request.message,
           runtimeSystemPrompt: runtimeContext,
-          providerId: effectiveProviderId,
+          providerId: request.effectiveProviderInstanceId,
           model: request.model,
           thinkingMode: request.thinkingMode,
           receivedAt: receivedAt,
@@ -293,15 +284,19 @@ class LocalRuntimeOrchestrator {
   /// persisted workspace, route and permission metadata, with no new message.
   static AgentTurnRequest idleRequestFor(
     String sessionId,
-    Map<String, dynamic> sessionMetadata,
-  ) => AgentTurnRequest(
+    Map<String, dynamic> sessionMetadata, {
+    bool runCommandTurn = false,
+  }) => AgentTurnRequest(
     sessionId: sessionId,
     message: '',
     workspaceId: sessionMetadata['workspace_id']?.toString(),
     model: sessionMetadata['model']?.toString(),
     thinkingMode: sessionMetadata['thinking_mode']?.toString(),
     requestId: sessionMetadata['request_id']?.toString(),
-    metadata: Map<String, dynamic>.from(sessionMetadata),
+    metadata: {
+      ...sessionMetadata,
+      if (runCommandTurn) runCommandTurnMetadataKey: true,
+    },
   );
 
   /// Prepares [agentRunner] for an idle request of [sessionId], such as manual

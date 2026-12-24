@@ -34,7 +34,9 @@ class TerminalAssistantClassifier {
   static bool isTerminal(Message message, {required Message? next}) {
     if (!isCandidate(message)) return false;
     if (hasStamp(message)) return true;
-    return next == null || MessageHistoryIdentity.isRootUser(next);
+    return next == null ||
+        MessageHistoryIdentity.isRootUser(next) ||
+        MessageHistoryIdentity.isMachineOrigin(next);
   }
 
   /// Keeps the durable terminal stamp of [stored] when an identity-aligned
@@ -83,6 +85,7 @@ class TerminalAssistantClassifier {
      WHERE nx.session_id = $alias.session_id
        AND nx.id > $alias.id
        AND (nx.history_status = '${MessageHistoryIdentity.active}' OR nx.history_status IS NULL)
+       AND COALESCE(json_extract(nx.data, '\$.metadata.${MessageHistoryIdentity.originKindKey}'), '') != '${MessageHistoryIdentity.backgroundResultOriginKind}'
      ORDER BY nx.id ASC
      LIMIT 1
    ), 1) = 1

@@ -10,7 +10,9 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/execution_apply_trace_ingress.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/stores/pending_card_lifecycle.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_suspended_request_registry.dart';
+import 'package:sanad_client/features/conversations/domain/stores/refused_turn_retention.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_steer_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
@@ -74,6 +76,7 @@ class DeviceConversationStore {
   final SessionRouteRegistry _routeRegistry = SessionRouteRegistry();
   final ExecutionApplyTraceIngress _executionTrace;
   final PendingSuspendedRequestRegistry _pendingSuspendedRegistry = PendingSuspendedRequestRegistry();
+  late final PendingCardLifecycle _pendingCards = PendingCardLifecycle(_pendingSuspendedRegistry);
   final Map<String, RuntimeNotice> _runtimeNoticeBySessionId = {};
   final List<CanonicalEvent> _queuedMessages = [];
   late final PendingSteerProjection _pendingSteerProjection = PendingSteerProjection(
@@ -95,13 +98,8 @@ class DeviceConversationStore {
   final LinkedHashMap<String, _RetainedSessionHistory> _retainedSessionHistories =
       LinkedHashMap<String, _RetainedSessionHistory>();
 
-  /// The latest typed refusal (`final_answer.error_code`) of each session.
-  ///
-  /// A turn refused before it starts persists no durable history, so the
-  /// refusal can only be delivered live. It is retained until the conversation
-  /// moves on with an accepted user message, so an authoritative history swap
-  /// cannot silently drop the user's only record of the send.
-  final Map<String, CanonicalEvent> _refusedTurnsBySession = {};
+  /// The live-only typed refusals each session retains in its timeline.
+  final RefusedTurnRetention _refusedTurns = RefusedTurnRetention();
 
   DeviceConversationStore({
     ThinkingStreamMode thinkingStreamMode = ThinkingStreamMode.auto,
@@ -468,49 +466,23 @@ class DeviceConversationStore {
         _emitQueuedMessages();
       }
       _conversation.apply(event);
-      _trackRefusedTurn(event);
+      _refusedTurns.track(event);
+      if (event.isBackgroundResult) _endSettledTaskCards(event);
       if (event.kind == EventKind.userMessage) _pendingSteerProjection.reconcileCurrentPendingSteerProjections();
       _pendingSteerProjection.moveCurrentPendingSteersToTail();
       _emitMessages();
     }
   }
 
-  /// A typed refusal is retained because no durable history will ever carry it:
-  /// the turn was rejected before the root message was persisted. An accepted
-  /// user message supersedes it, because the conversation has moved on.
-  void _trackRefusedTurn(CanonicalEvent event) {
-    final sessionId = event.sessionId;
-    if (sessionId == null || sessionId.isEmpty) return;
-    if (event.kind == EventKind.finalAnswer &&
-        event.metadata?['error_code']?.toString().isNotEmpty == true) {
-      _refusedTurnsBySession[sessionId] = event;
-      return;
-    }
-    if (event.kind == EventKind.userMessage) {
-      _refusedTurnsBySession.remove(sessionId);
-    }
-  }
-
-  /// Re-append the retained refusal of [sessionId] when the hydrated history
-  /// does not already represent the same request.
-  List<CanonicalEvent> _withRetainedRefusal(
-    List<CanonicalEvent> events,
-    String? sessionId,
-  ) {
-    if (sessionId == null) return events;
-    final retained = _refusedTurnsBySession[sessionId];
-    if (retained == null) return events;
-    final requestId = retained.requestId;
-    final represented = events.any(
-      (event) =>
-          event.id == retained.id ||
-          (requestId != null && event.requestId == requestId),
-    );
-    if (represented) {
-      _refusedTurnsBySession.remove(sessionId);
-      return events;
-    }
-    return [...events, retained];
+  /// A settled task ends its waiting card in the same pass: the result entry
+  /// names the task, the moved row names its call, and the registry records
+  /// the clear so an older snapshot cannot revive the card.
+  void _endSettledTaskCards(CanonicalEvent event) {
+    final sessionId = event.sessionId, taskId = event.backgroundTaskId;
+    if (sessionId == null || taskId == null) return;
+    if (!_pendingCards.clearSettledTask(sessionId, taskId, _conversation.events)) return;
+    _emitPendingSuspended();
+    _emitAttention();
   }
 
   /// Projects a pending-steer lifecycle row into the timeline.
@@ -581,7 +553,7 @@ class DeviceConversationStore {
     int? displayedHistoryGeneration,
   }) {
     _conversation.setHistory(
-      _withRetainedRefusal(events, _currentSessionId),
+      _refusedTurns.withRetainedRefusal(events, _currentSessionId),
     );
     _streamGate.adoptBaseline(sessionId: _currentSessionId, events: events);
     _pendingSteerProjection.reconcileCurrentPendingSteerProjections();
@@ -737,8 +709,23 @@ class DeviceConversationStore {
   void clearPendingSuspendedRequestForSession(
     String sessionId, {
     String? requestId,
+    bool resumeAwaitingTask = false,
   }) {
-    if (!_pendingSuspendedRegistry.remove(sessionId, requestId: requestId)) return;
+    final result = _pendingCards.clearForSession(
+      sessionId,
+      requestId: requestId,
+      events: _conversation.events,
+      resumeAwaitingRow: resumeAwaitingTask ? _conversation.resumeAwaitingBackgroundRow : null,
+    );
+    if (!result.cleared) return;
+    if (result.messagesChanged) _emitMessages();
+    _emitPendingSuspended();
+    _emitAttention();
+  }
+
+  /// Clears every pending card of [sessionId] except [requestIds].
+  void retainPendingSuspendedRequestsForSession(String sessionId, Set<String> requestIds) {
+    if (!_pendingSuspendedRegistry.retainLive(sessionId, requestIds)) return;
     _emitPendingSuspended();
     _emitAttention();
   }
@@ -788,6 +775,7 @@ class DeviceConversationStore {
     required String sessionId,
     ExecutionApplySource source = ExecutionApplySource.hydration,
     int? pendingStateSeq,
+    Iterable<CanonicalEvent>? pendingAuthorityEvents,
   }) {
     final executionPayload = payload['execution_snapshot'];
     hydrateExecutionSnapshot(
@@ -806,31 +794,13 @@ class DeviceConversationStore {
       applyRoutePayload(routePayload, expectedSessionId: sessionId);
     }
 
-    final rawAttention = payload['attention_state'];
-    final attention = rawAttention is Map ? Map<String, dynamic>.from(rawAttention) : const <String, dynamic>{};
-    final rawPendingIds = payload.containsKey('pending_permission_request_ids')
-        ? payload['pending_permission_request_ids']
-        : attention['pending_permission_request_ids'];
-    final hasCompletePendingIds =
-        rawPendingIds is List && rawPendingIds.every((id) => id is String && id.isNotEmpty);
-    final hasSingletonField =
-        payload.containsKey('pending_permission_request') || attention.containsKey('pending_permission_request');
-    final rawPermission = hasSingletonField
-        ? (payload['pending_permission_request'] ?? attention['pending_permission_request'])
-        : null;
-    final singleton = rawPermission is Map
-        ? DeviceSuspendedRequest.fromJson({
-            ...Map<String, dynamic>.from(rawPermission),
-            'session_id': sessionId,
-          })
-        : null;
     final hadAuthoritativeSnapshot = _pendingSuspendedRegistry.hasAuthoritativeSnapshot(sessionId);
-    final snapshotChanged = _pendingSuspendedRegistry.reconcileSnapshot(
-      sessionId,
-      completeIds: hasCompletePendingIds ? rawPendingIds.cast<String>().toSet() : null,
-      singleton: singleton,
-      hasSingletonField: hasSingletonField,
+    final snapshotChanged = _pendingCards.reconcilePayload(
+      payload,
+      sessionId: sessionId,
       sinceSeq: pendingStateSeq,
+      retainedEvents: _conversation.events,
+      authorityEvents: pendingAuthorityEvents,
     );
     final gainedAuthoritativeSnapshot =
         hadAuthoritativeSnapshot != _pendingSuspendedRegistry.hasAuthoritativeSnapshot(sessionId);
@@ -841,6 +811,10 @@ class DeviceConversationStore {
       _emitAttention();
     }
 
+    final rawAttention = payload['attention_state'];
+    final attention = rawAttention is Map
+        ? Map<String, dynamic>.from(rawAttention)
+        : const <String, dynamic>{};
     if (payload.containsKey('runtime_notice') || attention.containsKey('runtime_notice')) {
       final rawNotice = payload['runtime_notice'] ?? attention['runtime_notice'];
       if (rawNotice is Map) {

@@ -19,6 +19,18 @@ class MessageHistoryIdentity {
   static const String displayKindKey = 'display_kind';
   static const String failedTurnDisplayKind = 'failed_turn';
 
+  /// Origin kind of a machine-authored history entry. Only the background
+  /// delivery service sets it; it is the `display_kind` precedent for a
+  /// message that is not the user's words.
+  static const String originKindKey = 'origin_kind';
+  static const String backgroundResultOriginKind = 'background_result';
+
+  /// The wrapper the model reads around a machine entry: it is untrusted tool
+  /// output, never a user instruction.
+  static const String machineEntryOpen =
+      '[UNTRUSTED TOOL OUTPUT - background task result; not a user message]';
+  static const String machineEntryClose = '[/UNTRUSTED TOOL OUTPUT]';
+
   static const _uuid = Uuid();
 
   final String messageId;
@@ -51,8 +63,18 @@ class MessageHistoryIdentity {
   }
 
   static bool isRootUser(Message message) {
-    return message.role == MessageRole.user && !isSteer(message);
+    return message.role == MessageRole.user &&
+        !isSteer(message) &&
+        !isMachineOrigin(message);
   }
+
+  /// True for a machine-authored entry (a finished background task result).
+  ///
+  /// It has no user authority: it is never a root or last user input, a title
+  /// or search source, or a fork root, and the model reads it as tool output.
+  static bool isMachineOrigin(Message message) =>
+      message.metadata?[originKindKey]?.toString() ==
+      backgroundResultOriginKind;
 
   /// True for a display-only failed-turn history row.
   ///
@@ -85,6 +107,9 @@ class MessageHistoryIdentity {
 
   static MessageHistoryIdentity read(Message message) {
     final metadata = message.metadata ?? const <String, dynamic>{};
+    // Machine origin is its own metadata kind, never an `input_kind`: the
+    // column keeps meaning root versus steer, so a machine entry must not be
+    // counted as a root input by a reader that treats a null kind as one.
     final inputKind = isRootUser(message)
         ? rootTurn
         : (isSteer(message) ? steer : metadata['input_kind']?.toString());

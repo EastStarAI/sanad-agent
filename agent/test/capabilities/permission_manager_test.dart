@@ -8,6 +8,7 @@ import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
@@ -76,6 +77,39 @@ class BlockingPlatformRuntimeBridge extends PlatformRuntimeBridge {
   }
 
   Future<void> close() => _requestCounts.close();
+}
+
+class _CancellingBridge extends PlatformRuntimeBridge {
+  final Completer<void> started = Completer<void>();
+  final Completer<Map<String, dynamic>> decision = Completer();
+  final List<String> cancelledRequestIds = [];
+
+  @override
+  Future<Map<String, dynamic>> requestToolPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    Duration timeout = const Duration(seconds: 60),
+  }) {
+    if (!started.isCompleted) started.complete();
+    return decision.future;
+  }
+
+  @override
+  bool cancelPermissionRequest({
+    required String requestId,
+    String? sessionId,
+    String outcome = 'cancelled',
+  }) {
+    cancelledRequestIds.add(requestId);
+    if (!decision.isCompleted) {
+      decision.complete({
+        'cancelled': true,
+        'allowed': false,
+        'outcome': outcome,
+      });
+    }
+    return true;
+  }
 }
 
 class FakeCheckpointStore extends SuspendedCheckpointStore {
@@ -182,10 +216,12 @@ void main() {
         final policy = await store.readPolicy(workspaceDir.path);
         expect(policy.permissions.allow, contains('shell_execute::ls -la'));
         expect(bridge.requestCount, equals(1));
+        expect(bridge.lastPermissionPayload?['tool_call_id'], 'call-1');
         expect(checkpointStore.byRequestId.values, isNotEmpty);
         expect(
           checkpointStore.byRequestId.values.single.status,
-          equals('approved'),
+          equals('executing_tool'),
+          reason: 'an allowed call marks its checkpoint before the side effect',
         );
 
         await manager.ensureAuthorized(
@@ -228,7 +264,8 @@ void main() {
         expect(bridge.requestCount, equals(1));
         expect(
           checkpointStore.byRequestId.values.single.status,
-          equals('denied'),
+          equals('awaiting_permission'),
+          reason: 'a denial never writes a post-answer status',
         );
 
         bridge.nextDecision = const {'allowed': true, 'scope': 'once'};
@@ -307,7 +344,7 @@ void main() {
     );
 
     test(
-      'serializes concurrent permission requests within one session',
+      'does not serialize approvals of different calls in one session',
       () async {
         final blockingBridge = BlockingPlatformRuntimeBridge();
         final concurrentCheckpoints = FakeCheckpointStore();
@@ -340,33 +377,27 @@ void main() {
           ),
         );
 
-        await blockingBridge.waitForRequestCount(1);
-        expect(blockingBridge.requestCount, 1);
-        expect(blockingBridge.maxActiveRequestCount, 1);
-        expect(concurrentCheckpoints.byRequestId, hasLength(1));
+        await blockingBridge.waitForRequestCount(5);
+        expect(blockingBridge.activeRequestCount, 5);
+        expect(concurrentCheckpoints.byRequestId, hasLength(5));
 
         for (var index = 0; index < authorizations.length; index++) {
           blockingBridge.resolveRequest(index);
-          if (index + 1 < authorizations.length) {
-            await blockingBridge.waitForRequestCount(index + 2);
-            expect(blockingBridge.activeRequestCount, 1);
-            expect(blockingBridge.maxActiveRequestCount, 1);
-          }
         }
 
         await Future.wait(authorizations);
-        expect(blockingBridge.requestCount, 5);
+        expect(blockingBridge.maxActiveRequestCount, 5);
         expect(
           concurrentCheckpoints.byRequestId.values.map(
             (checkpoint) => checkpoint.status,
           ),
-          everyElement('approved'),
+          everyElement('executing_tool'),
         );
         await blockingBridge.close();
       },
     );
 
-    test('queued authorization re-evaluates a new session grant', () async {
+    test('serializes approvals of the same call', () async {
       final blockingBridge = BlockingPlatformRuntimeBridge();
       final grantManager = PermissionManager(
         policyStore: store,
@@ -386,7 +417,7 @@ void main() {
           arguments: {'command': 'shared-command'},
           context: ToolContext(
             sessionId: 'thread-shared-grant',
-            toolCallId: 'call-first',
+            toolCallId: 'call-same',
             metadata: metadata,
           ),
         ),
@@ -395,16 +426,19 @@ void main() {
           arguments: {'command': 'shared-command'},
           context: ToolContext(
             sessionId: 'thread-shared-grant',
-            toolCallId: 'call-second',
+            toolCallId: 'call-same',
             metadata: metadata,
           ),
         ),
       ];
 
       await blockingBridge.waitForRequestCount(1);
+      expect(blockingBridge.activeRequestCount, 1);
       blockingBridge.resolveRequest(0, scope: 'session');
       await Future.wait(authorizations);
 
+      // The second authorization re-evaluated after the first and reused the
+      // new session grant instead of prompting again.
       expect(blockingBridge.requestCount, 1);
       expect(blockingBridge.maxActiveRequestCount, 1);
       await blockingBridge.close();
@@ -444,7 +478,7 @@ void main() {
           arguments: {'command': 'second'},
           context: ToolContext(
             sessionId: 'thread-denial-queue',
-            toolCallId: 'call-allowed',
+            toolCallId: 'call-denied',
             metadata: metadata,
           ),
         );
@@ -458,6 +492,91 @@ void main() {
 
         expect(blockingBridge.maxActiveRequestCount, 1);
         await blockingBridge.close();
+      },
+    );
+
+    test(
+      'an approval wait pauses and resumes the deadline, even if denied',
+      () async {
+        bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
+        final events = <String>[];
+        final pauseManager = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: bridge,
+          checkpointStore: FakeCheckpointStore(),
+          onApprovalWaitStarted: (sessionId, toolCallId) =>
+              events.add('start:$sessionId:$toolCallId'),
+          onApprovalWaitEnded: (sessionId, toolCallId) =>
+              events.add('end:$sessionId:$toolCallId'),
+        );
+
+        await expectLater(
+          pauseManager.ensureAuthorized(
+            tool: shellTool,
+            arguments: {'command': 'paused'},
+            context: ToolContext(
+              sessionId: 'thread-pause',
+              toolCallId: 'call-pause',
+              metadata: {
+                'workspace': {
+                  'id': workspaceDir.path,
+                  'name': 'workspace',
+                  'path': workspaceDir.path,
+                },
+              },
+            ),
+          ),
+          throwsA(isA<Exception>()),
+        );
+
+        expect(events, [
+          'start:thread-pause:call-pause',
+          'end:thread-pause:call-pause',
+        ]);
+      },
+    );
+
+    test(
+      'cancelling a waiting call cancels its pending permission card',
+      () async {
+        final cancellingBridge = _CancellingBridge();
+        final cancellingManager = PermissionManager(
+          policyStore: store,
+          platformRuntimeBridge: cancellingBridge,
+          checkpointStore: FakeCheckpointStore(),
+        );
+        final scope = RunCancellationScope(
+          sessionId: 'thread-cancel-card',
+          runId: 'run-cancel-card',
+          workItemId: null,
+          generation: 1,
+        );
+        final context = ToolContext(
+          sessionId: 'thread-cancel-card',
+          toolCallId: 'call-cancel-card',
+          cancellationScope: scope,
+          metadata: {
+            'workspace': {
+              'id': workspaceDir.path,
+              'name': 'workspace',
+              'path': workspaceDir.path,
+            },
+          },
+        );
+
+        final expectation = expectLater(
+          cancellingManager.ensureAuthorized(
+            tool: shellTool,
+            arguments: {'command': 'sleep 30'},
+            context: context,
+          ).timeout(const Duration(seconds: 2)),
+          throwsA(isA<ToolPermissionDeniedException>()),
+        );
+        await cancellingBridge.started.future;
+        await scope.cancel();
+
+        await expectation;
+        expect(cancellingBridge.cancelledRequestIds, hasLength(1));
       },
     );
 
@@ -654,8 +773,7 @@ void main() {
           {'allow_all_tools': 'true'},
           {
             'allow_all_tools': true,
-            CommandAuthority.payloadKey:
-                CommandAuthority.unverified.value,
+            CommandAuthority.payloadKey: CommandAuthority.unverified.value,
           },
           {'allow_all_tools': true, CommandAuthority.payloadKey: 'OWNER'},
         ];
@@ -735,95 +853,105 @@ void main() {
       );
     });
 
-    test('a workspace grant announces the raised revision to every client', () async {
-      final announced = <(String, WorkspacePolicy)>[];
-      final announcing = MemoryWorkspacePolicyStore(
-        paths: {workspaceDir.path: workspaceDir.path},
-        announceChange: (id, policy) => announced.add((id, policy)),
-      );
-      addTearDown(announcing.dispose);
-      final granting = PermissionManager(
-        policyStore: announcing,
-        platformRuntimeBridge: bridge,
-        checkpointStore: checkpointStore,
-      );
-      await granting.ensureAuthorized(
-        tool: shellTool,
-        arguments: {'command': 'ls'},
-        context: ToolContext(
-          sessionId: 'thread-grant-announce',
-          toolCallId: 'call-grant-announce',
+    test(
+      'a workspace grant announces the raised revision to every client',
+      () async {
+        final announced = <(String, WorkspacePolicy)>[];
+        final announcing = MemoryWorkspacePolicyStore(
+          paths: {workspaceDir.path: workspaceDir.path},
+          announceChange: (id, policy) => announced.add((id, policy)),
+        );
+        addTearDown(announcing.dispose);
+        final granting = PermissionManager(
+          policyStore: announcing,
+          platformRuntimeBridge: bridge,
+          checkpointStore: checkpointStore,
+        );
+        await granting.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'ls'},
+          context: ToolContext(
+            sessionId: 'thread-grant-announce',
+            toolCallId: 'call-grant-announce',
+            metadata: {
+              'workspace': {'id': workspaceDir.path, 'path': workspaceDir.path},
+            },
+          ),
+        );
+        expect(announced.single.$1, workspaceDir.path);
+        expect(announced.single.$2.revision, 1);
+        expect(announced.single.$2.permissions.allow, ['shell_execute::ls']);
+      },
+    );
+
+    test(
+      'a workspace grant persists to the daemon store, not the file',
+      () async {
+        final context = ToolContext(
+          sessionId: 'thread-grant',
+          toolCallId: 'call-grant',
           metadata: {
-            'workspace': {'id': workspaceDir.path, 'path': workspaceDir.path},
+            'workspace': {
+              'id': workspaceDir.path,
+              'name': 'workspace',
+              'path': workspaceDir.path,
+            },
           },
-        ),
-      );
-      expect(announced.single.$1, workspaceDir.path);
-      expect(announced.single.$2.revision, 1);
-      expect(announced.single.$2.permissions.allow, ['shell_execute::ls']);
-    });
+        );
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: context,
+        );
+        final stored = await store.readPolicy(workspaceDir.path);
+        expect(stored.permissions.allow, contains('shell_execute::pwd'));
+        expect(
+          File('${workspaceDir.path}/.sanad/settings.json').existsSync(),
+          isFalse,
+        );
 
-    test('a workspace grant persists to the daemon store, not the file', () async {
-      final context = ToolContext(
-        sessionId: 'thread-grant',
-        toolCallId: 'call-grant',
-        metadata: {
-          'workspace': {
-            'id': workspaceDir.path,
-            'name': 'workspace',
-            'path': workspaceDir.path,
+        // Policy stays with the workspace id when its folder is relocated.
+        final elsewhere = Directory('${tempDir.path}/elsewhere')..createSync();
+        store.bind(workspaceDir.path, elsewhere.path);
+        expect(
+          (await store.readPolicy(workspaceDir.path)).permissions.allow,
+          contains('shell_execute::pwd'),
+        );
+      },
+    );
+
+    test(
+      'a workspace grant for an unregistered workspace stays session scoped',
+      () async {
+        store.bind(workspaceDir.path, null);
+        final context = ToolContext(
+          sessionId: 'thread-unbound',
+          toolCallId: 'call-unbound',
+          metadata: {
+            'workspace': {
+              'id': workspaceDir.path,
+              'name': 'workspace',
+              'path': workspaceDir.path,
+            },
           },
-        },
-      );
-      await manager.ensureAuthorized(
-        tool: shellTool,
-        arguments: {'command': 'pwd'},
-        context: context,
-      );
-      final stored = await store.readPolicy(workspaceDir.path);
-      expect(stored.permissions.allow, contains('shell_execute::pwd'));
-      expect(
-        File('${workspaceDir.path}/.sanad/settings.json').existsSync(),
-        isFalse,
-      );
-
-      // Policy stays with the workspace id when its folder is relocated.
-      final elsewhere = Directory('${tempDir.path}/elsewhere')..createSync();
-      store.bind(workspaceDir.path, elsewhere.path);
-      expect(
-        (await store.readPolicy(workspaceDir.path)).permissions.allow,
-        contains('shell_execute::pwd'),
-      );
-    });
-
-    test('a workspace grant for an unregistered workspace stays session scoped', () async {
-      store.bind(workspaceDir.path, null);
-      final context = ToolContext(
-        sessionId: 'thread-unbound',
-        toolCallId: 'call-unbound',
-        metadata: {
-          'workspace': {
-            'id': workspaceDir.path,
-            'name': 'workspace',
-            'path': workspaceDir.path,
-          },
-        },
-      );
-      await manager.ensureAuthorized(
-        tool: shellTool,
-        arguments: {'command': 'pwd'},
-        context: context,
-      );
-      await manager.ensureAuthorized(
-        tool: shellTool,
-        arguments: {'command': 'pwd'},
-        context: context,
-      );
-      expect(bridge.requestCount, 1);
-      expect((await store.readPolicy(workspaceDir.path)).revision, 0);
-    });
+        );
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: context,
+        );
+        await manager.ensureAuthorized(
+          tool: shellTool,
+          arguments: {'command': 'pwd'},
+          context: context,
+        );
+        expect(bridge.requestCount, 1);
+        expect((await store.readPolicy(workspaceDir.path)).revision, 0);
+      },
+    );
 
     test('applies resumed once-scope approvals as one-shot bypasses', () async {
+      bridge.nextDecision = const {'allowed': true, 'scope': 'once'};
       final context = ToolContext(
         sessionId: 'session-4',
         toolCallId: 'call-4',
@@ -839,6 +967,7 @@ void main() {
       await manager.applyResolvedDecision(
         permissionPayload: {
           'session_id': 'session-4',
+          'tool_call_id': 'call-4',
           'workspace_id': workspaceDir.path,
           'workspace_name': 'workspace',
           'workspace_path': workspaceDir.path,
@@ -861,6 +990,19 @@ void main() {
         context: context,
       );
       expect(bridge.requestCount, equals(1));
+
+      // The one-shot grant belongs to call-4 only: a sibling call with the
+      // same command still asks.
+      await manager.ensureAuthorized(
+        tool: shellTool,
+        arguments: {'command': 'pwd'},
+        context: ToolContext(
+          sessionId: 'session-4',
+          toolCallId: 'call-sibling',
+          metadata: context.metadata,
+        ),
+      );
+      expect(bridge.requestCount, equals(2));
     });
   });
 }

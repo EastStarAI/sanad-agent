@@ -104,6 +104,13 @@ class SessionQueryHandler {
        ),
        _historyProjector = SessionHistoryProjector(
          toolCallOriginLookup: sessionManager.db.findOriginatingToolCall,
+         backgroundBlocksLookup: persistedState == null
+             ? null
+             : (sessionId) => {
+                 for (final task in persistedState.backgroundTasks
+                     .findTasksForSession(sessionId))
+                   task.toolCallId: task.toEventBlock(),
+               },
        );
 
   Map<String, dynamic> buildHistoryEnvelope(CanonicalEvent event) {
@@ -275,8 +282,9 @@ class SessionQueryHandler {
     // revision); the page read below supplies the message rows.
     final session = _sessionManager.getSessionRecord(sessionId);
     final sessionMetadata = _sessionManager.getSessionMetadata(sessionId);
-    final pendingPermissionRequest = _runtimeProjection
-        .pendingPermissionRequest(sessionId);
+    final pendingPermissionRequests =
+        _runtimeProjection.pendingPermissionRequests(sessionId);
+    final pendingPermissionRequest = pendingPermissionRequests.firstOrNull;
     final request = SessionHistoryRequest.fromPayload(event.payload);
     final cursor = request.cursor;
     final cursorDirection = cursor == null
@@ -440,8 +448,11 @@ class SessionQueryHandler {
                 ? null
                 : {'runtime_notice': runtimeNotice},
             'pending_permission_request': pendingPermissionRequest,
-            'pending_permission_request_ids': _runtimeProjection
-                .pendingPermissionRequestIds(sessionId),
+            'pending_permission_request_ids': [
+              for (final request in pendingPermissionRequests)
+                request['request_id'].toString(),
+            ],
+            'pending_permission_requests': pendingPermissionRequests,
             'in_flight': inFlight,
           },
         },

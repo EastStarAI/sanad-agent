@@ -11,6 +11,7 @@ import 'package:sanad_agent/evolution/db/session_history_revision_repository.dar
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
+import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -1121,4 +1122,129 @@ void main() {
     expect(runtime.findAllWorkItems(sessionId), hasLength(1));
     expect(eventMetadata()['compaction_cancel_promoted'], isTrue);
   });
+
+  test(
+    'promoted pending steer keeps its own run_command marker across restart',
+    () {
+      const sessionId = 'session-promote-run-command';
+      seedSession(sessionId);
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-delegated-promoted',
+        runId: 'run-active',
+        generation: 1,
+        text: 'delegated promoted text',
+        receivedAt: DateTime.utc(2026, 7, 15, 10, 1),
+        runCommandTurn: true,
+      );
+
+      final restarted = PersistedRuntimeStateRepository(state.db);
+      expect(
+        restarted.pendingInputs
+            .find(sessionId, 'req-delegated-promoted')!
+            .runCommandTurn,
+        isTrue,
+      );
+      final restartedCoordinator = PendingSteerSendNowCoordinator(
+        state: state,
+        pendingInputs: restarted.pendingInputs,
+        workItems: restarted.workItems,
+        executionState: restarted.executionState,
+      );
+      final target = restarted.pendingInputs.find(
+        sessionId,
+        'req-delegated-promoted',
+      )!;
+      final marked = restartedCoordinator.promote(
+        sessionId: sessionId,
+        messageId: target.messageId!,
+        commandRequestId: 'cmd-delegated-promote',
+        activeWorkItemIds: const [],
+      );
+      expect(marked.result.outcome, PendingSteerSendNowOutcome.promoted);
+      final markedDispatch = marked.dispatch!;
+      expect(
+        runCommandMarkerInEventMetadata(markedDispatch.eventMetadata),
+        isTrue,
+      );
+      expect(
+        (markedDispatch.eventMetadata['payload'] as Map)['session_metadata'],
+        {runCommandTurnMetadataKey: true},
+      );
+      final markedWork = restarted.workItems.findWorkItem(
+        markedDispatch.workItemId,
+      )!;
+      expect(
+        runCommandMarkerInEventMetadata(
+          markedWork.payload['eventMetadata'] as Map,
+        ),
+        isTrue,
+      );
+
+      // The next unmarked app request in the same conversation gets a fresh
+      // row whose promotion carries no marker from the previous turn.
+      restarted.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-app-promoted',
+        runId: 'run-active',
+        generation: 1,
+        text: 'ordinary promoted text',
+        receivedAt: DateTime.utc(2026, 7, 15, 10, 2),
+      );
+      final appTarget = restarted.pendingInputs.find(
+        sessionId,
+        'req-app-promoted',
+      )!;
+      final app = restartedCoordinator.promote(
+        sessionId: sessionId,
+        messageId: appTarget.messageId!,
+        commandRequestId: 'cmd-app-promote',
+        activeWorkItemIds: const [],
+      );
+      expect(app.dispatch, isNotNull);
+      expect(
+        runCommandMarkerInEventMetadata(app.dispatch!.eventMetadata),
+        isFalse,
+      );
+      expect(
+        (app.dispatch!.eventMetadata['payload'] as Map)
+            .containsKey('session_metadata'),
+        isFalse,
+      );
+
+      // An unmarked anchor must not hide a marked sibling in the same batch.
+      restarted.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-app-anchor',
+        runId: 'run-active',
+        generation: 1,
+        text: 'unmarked batch anchor',
+        receivedAt: DateTime.utc(2026, 7, 15, 10, 3),
+      );
+      restarted.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-marked-sibling',
+        runId: 'run-active',
+        generation: 1,
+        text: 'marked batch sibling',
+        receivedAt: DateTime.utc(2026, 7, 15, 10, 4),
+        runCommandTurn: true,
+      );
+      final sibling = restarted.pendingInputs.find(
+        sessionId,
+        'req-marked-sibling',
+      )!;
+      final batch = restartedCoordinator.promote(
+        sessionId: sessionId,
+        messageId: sibling.messageId!,
+        commandRequestId: 'cmd-marked-batch',
+        activeWorkItemIds: const [],
+      );
+      expect(batch.promotedRecords, hasLength(2));
+      expect(
+        runCommandMarkerInEventMetadata(batch.dispatch!.eventMetadata),
+        isTrue,
+      );
+    },
+  );
 }

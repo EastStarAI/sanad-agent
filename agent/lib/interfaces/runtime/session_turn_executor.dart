@@ -1,6 +1,8 @@
 import '../../core/models/view_image_media_metadata.dart';
 import 'dart:async';
 
+import 'active_run.dart';
+
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
@@ -21,117 +23,14 @@ import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
-import 'package:sanad_agent/interfaces/runtime/stream_delta_sequencer.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_event_publisher.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
-import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/failed_turn_pending_close_coordinator.dart';
 
-class ActiveRun {
-  final String sessionId;
-  final int generation;
-  final String runId;
-  final String? workItemId;
-  final Completer<void> completer;
-  String? _turnId;
-  final AgentRunner agentRunner;
-  final RunCancellationScope cancellationScope;
-
-  /// Allocates this run's `stream_seq` values.
-  ///
-  /// One instance per run, shared by every assistant delta source (thought,
-  /// reasoning, streamed content, and the suspended-resume continuation), so a
-  /// stream keeps exactly one counter and a resumed run cannot restart it for
-  /// an already sequenced stream key.
-  final StreamDeltaSequencer streamDeltaSequencer;
-  StreamSubscription<String>? _subscription;
-  RunCancellationResourceHandle? _subscriptionHandle;
-  bool stopRequested = false;
-  bool invalidated = false;
-
-  ActiveRun({
-    required this.sessionId,
-    required this.generation,
-    required this.runId,
-    required this.workItemId,
-    required this.completer,
-    required this.agentRunner,
-    String? turnId,
-  }) : _turnId = turnId,
-       streamDeltaSequencer = StreamDeltaSequencer(runId: runId),
-       cancellationScope = RunCancellationScope(
-         sessionId: sessionId,
-         runId: runId,
-         workItemId: workItemId,
-         generation: generation,
-       );
-
-  String? get turnId => _turnId;
-
-  void bindTurnId(String turnId) {
-    if (turnId.isEmpty) {
-      throw ArgumentError.value(turnId, 'turnId', 'must not be empty');
-    }
-    final current = _turnId;
-    if (current != null && current != turnId) {
-      throw StateError('Active run turn identity cannot change.');
-    }
-    _turnId = turnId;
-  }
-
-  void attach(StreamSubscription<String> subscription) {
-    _subscription = subscription;
-    _subscriptionHandle?.release();
-    _subscriptionHandle = cancellationScope.register(
-      'turn_stream_subscription',
-      () async {
-        await subscription.cancel();
-      },
-    );
-  }
-
-  Future<void> requestStop({
-    Duration cleanupDeadline = RunCancellationScope.defaultCleanupDeadline,
-  }) async {
-    stopRequested = true;
-    invalidated = true;
-    agentRunner.requestStop();
-    await cancellationScope.cancel(
-      reason: RunCancellationReason.userStop,
-      cleanupDeadline: cleanupDeadline,
-    );
-    _subscription = null;
-    _subscriptionHandle?.release();
-    _subscriptionHandle = null;
-    complete();
-  }
-
-  Future<void> cancelSubscription() async {
-    final subscription = _subscription;
-    if (subscription == null) {
-      return;
-    }
-    _subscription = null;
-    _subscriptionHandle?.release();
-    _subscriptionHandle = null;
-    await subscription.cancel();
-  }
-
-  void complete() {
-    if (!completer.isCompleted) {
-      completer.complete();
-    }
-  }
-
-  void completeError(Object error, StackTrace stackTrace) {
-    if (!completer.isCompleted) {
-      completer.completeError(error, stackTrace);
-    }
-  }
-}
+export 'active_run.dart';
 
 class SessionTurnExecutor {
   static final Logger _logger = Logger('SessionTurnExecutor');
@@ -274,11 +173,14 @@ class SessionTurnExecutor {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
     final rootPrecommitted = turnRequest.metadata['root_precommitted'] == true;
+    // A machine wake continues from the entry already in history: no root.
+    final machineContinuation =
+        turnRequest.metadata['machine_continuation'] == true;
     final content = turnRequest.message;
     final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
     final hasAttachments =
         rawAttachmentIds is List && rawAttachmentIds.isNotEmpty;
-    if (content.isEmpty && !hasAttachments) return;
+    if (content.isEmpty && !hasAttachments && !machineContinuation) return;
 
     final trace = TurnStageTrace.current;
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;
@@ -415,6 +317,7 @@ class SessionTurnExecutor {
         DateTime? terminalAt,
         int? runtimeMs,
         String? errorCode,
+        Map<String, dynamic>? background,
       }) async {
         await _events.emitToolEvent(
           owner: owner,
@@ -431,6 +334,7 @@ class SessionTurnExecutor {
           terminalAt: terminalAt,
           runtimeMs: runtimeMs,
           errorCode: errorCode,
+          background: background,
           onResetFullContent: fullContent.clear,
         );
         startTitleOnce();
@@ -468,7 +372,7 @@ class SessionTurnExecutor {
         startTitleOnce();
       }
 
-      final stream = isResume
+      final stream = isResume && !machineContinuation
           ? runtimeOrchestrator.resumeTurn(
               agentRunner: agentRunner,
               request: turnRequest,
@@ -876,9 +780,6 @@ class SessionTurnExecutor {
     } finally {
       if (activeRun != null) {
         final wasOwner = ownsRun(activeRun);
-        if (wasOwner) {
-          await onTurnComplete();
-        }
         if (identical(activeRuns[event.sessionId], activeRun)) {
           activeRuns.remove(event.sessionId);
         }
@@ -889,6 +790,12 @@ class SessionTurnExecutor {
             event.sessionId,
             activeRun.runId,
           );
+        }
+        // The close hook runs after this run leaves active ownership, so a
+        // delivery retry sees an idle session or its successor, never the
+        // retiring runner that can no longer flush its queue.
+        if (wasOwner) {
+          await onTurnComplete();
         }
       }
     }

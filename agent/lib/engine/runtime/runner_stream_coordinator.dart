@@ -84,6 +84,18 @@ abstract class RunnerStreamHost {
     DateTime? receivedAt,
   });
   FutureOr<void> Function(Message)? get onRootMessageCommitted;
+
+  /// True while this turn continues from a machine entry already in history,
+  /// so it has no new user root to commit.
+  bool get machineContinuation;
+  void endMachineContinuation();
+
+  /// Whether a machine entry settled behind the running turn and waits for
+  /// the next pre-request safe point.
+  bool get hasPendingMachineEntries;
+
+  /// Appends queued machine entries at a safe point and saves history.
+  Future<int> flushPendingMachineEntries();
   void beginModelStep();
   String? get currentModelStepId;
   String? get authoritativeRunId;
@@ -262,14 +274,18 @@ class RunnerStreamCoordinator {
     );
     await host.admitTurnCapabilityProfile();
     host.turnRoute.applyTurnSwitchIfNeeded();
-    final durableRoot = await host.commitUserMessage(
-      userContent,
-      requestId: effectiveRequestId,
-      receivedAt: receivedAt,
-    );
-    final onRootMessageCommitted = host.onRootMessageCommitted;
-    if (onRootMessageCommitted != null) {
-      await onRootMessageCommitted(durableRoot);
+    final machineContinuation = host.machineContinuation;
+    if (machineContinuation) host.endMachineContinuation();
+    if (!machineContinuation) {
+      final durableRoot = await host.commitUserMessage(
+        userContent,
+        requestId: effectiveRequestId,
+        receivedAt: receivedAt,
+      );
+      final onRootMessageCommitted = host.onRootMessageCommitted;
+      if (onRootMessageCommitted != null) {
+        await onRootMessageCommitted(durableRoot);
+      }
     }
     host.beginModelStep();
     host.checkpointCoordinator.saveCheckpoint(
@@ -407,7 +423,14 @@ class RunnerStreamCoordinator {
       ctx: host.checkpointCtx,
       resumeHistoryLength: host.history.length,
     );
-    final tools = host.registry.payloadTools.map((t) => t.schema).toList();
+    final tools = host.registry.payloadSchemas;
+
+    // A machine entry that settled behind this turn waits for exactly this
+    // boundary: the previous request is complete and every tool result is in
+    // history, so the next request is the first safe place to read it.
+    if (!host.admissionGate.stopRequested && host.hasPendingMachineEntries) {
+      await host.flushPendingMachineEntries();
+    }
 
     host.steerCoordinator.drainPreApiSteer(host.steerCallbacks);
 
@@ -848,6 +871,21 @@ class RunnerStreamCoordinator {
           );
           return;
         }
+        // The answer is committed but a machine entry settled behind it: one
+        // more request reads the result instead of ending the turn blind.
+        if (host.hasPendingMachineEntries) {
+          _settleProviderRequest();
+          yield* streamNextResponse(
+            runtimeSystemPrompt: runtimeSystemPrompt,
+            onToolEvent: onToolEvent,
+            onSteerContinuation: onSteerContinuation,
+            continuation: continuation,
+            onThoughtDelta: onThoughtDelta,
+            onReasoningDelta: onReasoningDelta,
+            streamReservationHolder: streamReservationHolder,
+          );
+          return;
+        }
         if (host.authoritativeRunId == null) {
           _settleProviderRequest();
         }
@@ -886,7 +924,19 @@ class RunnerStreamCoordinator {
             onReasoningDelta: onReasoningDelta,
             streamReservationHolder: streamReservationHolder,
           );
+          return;
         }
+      }
+      if (host.hasPendingMachineEntries) {
+        _settleProviderRequest();
+        yield* streamNextResponse(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+          onToolEvent: onToolEvent,
+          onSteerContinuation: onSteerContinuation,
+          onThoughtDelta: onThoughtDelta,
+          onReasoningDelta: onReasoningDelta,
+          streamReservationHolder: streamReservationHolder,
+        );
       }
     }
   }
@@ -911,7 +961,8 @@ class RunnerStreamCoordinator {
         emitStartEvent: false,
         forcedOutput: forcedOutput,
         forcedIsError: forcedIsError,
-      forcedErrorCode: forcedErrorCode,
+        forcedErrorCode: forcedErrorCode,
+        adoptClaimedBackgroundTask: true,
       );
     } catch (e) {
       host.checkpointCoordinator.blockWorkItemOnResumeFailure(e);

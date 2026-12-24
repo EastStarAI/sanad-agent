@@ -285,8 +285,17 @@ class NotificationService {
     final resolvedEventType = (eventName == null || eventName.trim().isEmpty)
         ? payloadMap['type']?.toString().trim()
         : eventName.trim();
-    final isTerminalSession = NotificationAskRegistry.terminalSessionEvents.contains(resolvedEventType);
+    final isTerminalEvent = NotificationAskRegistry.terminalSessionEvents.contains(resolvedEventType);
+    final keptRequestIds = _keptRequestIds(payloadMap);
+    // A terminal event that keeps background-owned cards does not end this
+    // session's asks: only a kept ask's own resolution may withdraw it.
+    final isTerminalSession = isTerminalEvent && keptRequestIds.isEmpty;
     final isResolvedEvent = resolvedEventType == NotificationAskRegistry.resolvedEvent;
+    final terminalSessionId = event['session_id']?.toString().trim() ?? payloadMap['session_id']?.toString().trim();
+    final terminalDeviceId = event['device_id']?.toString().trim() ?? payloadMap['device_id']?.toString().trim();
+    final keptPendingRequestId = isTerminalEvent && keptRequestIds.isNotEmpty && terminalSessionId != null
+        ? _askRegistry.pendingFor(terminalSessionId, deviceId: terminalDeviceId)?.requestId
+        : null;
     final resolvedSessionId = _askRegistry.observe(event);
     if (resolvedSessionId != null ||
         (_onWithdrawAsk != null && (isResolvedEvent || isTerminalSession))) {
@@ -296,9 +305,12 @@ class NotificationService {
       if (sessionId != null && sessionId.isNotEmpty) {
         final requestId = (event['request_id'] ?? payloadMap['request_id'] ?? payloadMap['id'])?.toString().trim();
         final deviceId = (event['device_id'] ?? payloadMap['device_id'])?.toString().trim();
+        final effectiveRequestId = isTerminalEvent && keptRequestIds.isNotEmpty
+            ? keptPendingRequestId
+            : requestId;
         await _withdrawAsk(
           sessionId,
-          requestId: (requestId?.isEmpty ?? true) ? null : requestId,
+          requestId: (effectiveRequestId?.isEmpty ?? true) ? null : effectiveRequestId,
           deviceId: (deviceId?.isEmpty ?? true) ? null : deviceId,
           allowWholeSession: isTerminalSession,
         );
@@ -703,6 +715,15 @@ class NotificationService {
     if (block is! Map) return null;
     final id = block['event_id']?.toString().trim();
     return id == null || id.isEmpty ? null : id;
+  }
+
+  static Set<String> _keptRequestIds(Map<Object?, Object?> payload) {
+    final raw = payload['kept_request_ids'];
+    if (raw is! List) return const <String>{};
+    return <String>{
+      for (final id in raw)
+        if (id != null && id.toString().trim().isNotEmpty) id.toString().trim(),
+    };
   }
 
   /// Withdraws ask notifications of [sessionId] once the ask is resolved.

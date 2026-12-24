@@ -27,12 +27,16 @@ class CallbackTool extends SpecBackedTool {
   CallbackTool({
     required this.toolSpec,
     required ToolExecutionCallback onExecute,
+    this.backgroundCapable = false,
   }) : _onExecute = onExecute;
 
   final ToolExecutionCallback _onExecute;
 
   @override
   final LocalToolSpec toolSpec;
+
+  @override
+  final bool backgroundCapable;
 
   @override
   Future<String> execute(

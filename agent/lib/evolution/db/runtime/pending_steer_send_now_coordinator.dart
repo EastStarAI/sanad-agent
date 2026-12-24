@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../../capabilities/permissions/command_authority.dart';
 import '../../../core/models/message.dart';
 import '../../../core/models/user_attachment.dart';
+import '../../../interfaces/notifications/session_notification_switch.dart';
 import '../../attachments/attachment_store.dart';
 import '../../attachments/steer_attachment_claim.dart';
 import '../../models/pending_steer_record.dart';
@@ -577,6 +578,9 @@ class PendingSteerSendNowCoordinator {
 
     final now = DateTime.now().toUtc();
     final nowIso = now.toIso8601String();
+    // A promoted batch shares one fresh turn; any marked row keeps that turn
+    // foreground-only, while unmarked-only batches stay ordinary.
+    final batchRunCommandTurn = pending.any((row) => row.runCommandTurn);
     final revisions = SessionHistoryRevisionRepository(_state);
     final promotionTurnId = _uuid.v4();
     final entries = <PromotedSteerEntry>[];
@@ -691,6 +695,8 @@ class PendingSteerSendNowCoordinator {
           'turn_id': promotionTurnId,
           if (row.attachmentIds.isNotEmpty)
             'attachment_ids': row.attachmentIds,
+          if (batchRunCommandTurn)
+            'session_metadata': {runCommandTurnMetadataKey: true},
         },
       };
       final workItem = _workItems.upsertPromotedQueuedWorkItem(
@@ -787,4 +793,3 @@ class PendingSteerSendNowCoordinator {
     );
   }
 }
-

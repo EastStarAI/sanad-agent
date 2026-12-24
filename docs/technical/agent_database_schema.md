@@ -116,9 +116,10 @@ erDiagram
         text request_id UK
         text tool_call_id
         text tool_name
-        text status "pending | approved | denied"
+        text status "awaiting_permission | decision_ready | executing_tool"
         text tool_arguments "JSON String"
         text permission_payload "JSON String"
+        text resolved_decision "JSON String"
         text created_at
         text updated_at
     }
@@ -346,17 +347,34 @@ Persists agent execution states when suspended for manual user approvals or clar
 | `request_id` | `TEXT` | Unique, Non-null | Socket event correlation identifier |
 | `tool_call_id` | `TEXT` | Non-null | ID of the specific pending tool call |
 | `tool_name` | `TEXT` | Non-null | Target command or MCP tool name |
-| `status` | `TEXT` | Non-null | Suspension status (`awaiting_permission`, `resuming`, `approved`, or `denied`) |
+| `status` | `TEXT` | Non-null | Suspension status (`awaiting_permission`, `decision_ready`, or `executing_tool`; older rows may contain `resuming`, `approved`, or `denied`) |
 | `tool_arguments`| `TEXT` | Non-null | JSON payload of proposed parameters |
 | `permission_payload`| `TEXT` | Non-null | UI presentation metadata |
+| `resolved_decision` | `TEXT` | Nullable | Sanitized JSON decision stored by the same conditional claim that leaves `awaiting_permission`; secret decisions carry only outcome and names, never values |
 | `created_at` | `TEXT` | Non-null | ISO8601 timestamp |
 | `updated_at` | `TEXT` | Non-null | ISO8601 timestamp |
 
 An unresolved row whose `tool_call_id` matches the active work item's
 `currently_executing_tools` is the durable owner of an interactive wait.
 Restart recovery keeps that work item in `waiting`; it does not interpret the
-tool call as an interrupted side effect. Once the first response claims the
-checkpoint, the same work item moves through `resuming` to `completed`.
+tool call as an interrupted side effect. The first response claims the
+checkpoint from `awaiting_permission` to `decision_ready` and stores
+`resolved_decision` in that same conditional write; a later allowed permission
+marks `executing_tool` before its side effect, while a denial or question
+answer remains `decision_ready` until the result transaction deletes it. A
+secret decision starts as `not_saved` (no names) and is updated to `stored`
+only after the vault write succeeds on the live or restored path; a vault
+refusal becomes `failed`. No secret value enters this table. Startup reclaims
+a stored unrun decision once; `executing_tool` is never replayed and settles
+as interrupted/unknown. Current builds write no `approved` or `denied` rows;
+startup retires legacy `approved` rows to `executing_tool` and legacy `denied`
+rows to `decision_ready` with `{"allowed":false}` before recovery reads
+checkpoints. Saving a live tool result and deleting its answered checkpoint
+commit in one transaction on every result-saving path, including while a
+background task row is still live, while an unresolved wait is preserved.
+Startup removes a checkpoint whose own result is already in history before
+reconciliation or recovery, so an older crash row is never resumed again. Only
+an unanswered cancelled wait uses the status-checked unresolved delete.
 
 ### 3.5. `workspaces` Table
 

@@ -1,6 +1,8 @@
 import 'package:sanad_agent/capabilities/discovery/discovery_bridges.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
+import 'package:sanad_agent/capabilities/tools/background_call_arguments.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
@@ -57,6 +59,7 @@ class ToolsRegistry {
   final Map<String, BaseTool> _tools = {};
   final Map<String, LocalToolSpec> _specs = {};
   ToolGroupPolicy _toolGroupPolicy = ToolGroupPolicy.empty;
+  bool _backgroundToolsAllowed = true;
 
   /// The connector tool names the runtime manager offered this turn, or `null`
   /// when no turn has recorded an offering.
@@ -122,6 +125,15 @@ class ToolsRegistry {
     _toolGroupPolicy = policy;
   }
 
+  /// Whether this turn may move background-capable tool calls to the background.
+  bool get backgroundToolsAllowed => _backgroundToolsAllowed;
+
+  /// Records whether this turn may move calls to the background or offer
+  /// background controls and the companion tool.
+  void applyBackgroundToolsAllowed(bool allowed) {
+    _backgroundToolsAllowed = allowed;
+  }
+
   /// Records, for this turn, the connector tools the runtime manager offers.
   ///
   /// Applied by the catalog at the start of every turn from the same answer it
@@ -160,6 +172,10 @@ class ToolsRegistry {
   /// offers is rejected by name with the group that removed it, instead of
   /// running because its handler was still reachable.
   String? blockedReason(String name) {
+    if (!_backgroundToolsAllowed &&
+        name == BackgroundCallArguments.companionToolName) {
+      return 'Tool $name is not available in this turn.';
+    }
     final spec = _specs[name];
     if (spec == null) return null;
     if (_toolGroupPolicy.allowsSpec(spec)) return null;
@@ -285,6 +301,17 @@ class ToolsRegistry {
     ]);
   }
 
+  /// The model-facing schemas, one per [payloadSpecs] entry, in the same order
+  /// [payloadTools] returns.
+  List<ToolSchema> get payloadSchemas => List<ToolSchema>.unmodifiable([
+    for (final spec in payloadSpecs)
+      ToolSchema(
+        name: spec.name,
+        description: spec.description,
+        parameters: spec.inputSchema,
+      ),
+  ]);
+
   /// The registered entries [source] contributes to the payload.
   List<MapEntry<String, V>> _payloadEntries<V>(Map<String, V> source) => [
     for (final entry in source.entries)
@@ -409,12 +436,26 @@ class ToolsRegistry {
       clone.registerAlias(entry.key, entry.value);
     }
     clone.applyToolGroupPolicy(_toolGroupPolicy);
+    clone.applyBackgroundToolsAllowed(_backgroundToolsAllowed);
     final offered = _offeredConnectorTools;
     if (offered != null) clone.applyConnectorOffering(offered);
     return clone;
   }
 
   LocalToolSpec _resolveSpec(BaseTool tool) {
+    final spec = _baseSpec(tool);
+    // One shared wrapper advertises the reserved background arguments, so a
+    // capable tool declares only its own parameters and the model sees the
+    // same three keys and texts on every one of them.
+    return tool.backgroundCapable
+        ? BackgroundCallArguments.advertised(
+            spec,
+            backgroundAllowed: _backgroundToolsAllowed,
+          )
+        : spec;
+  }
+
+  static LocalToolSpec _baseSpec(BaseTool tool) {
     if (tool is ToolSpecProvider) {
       return (tool as ToolSpecProvider).toolSpec;
     }

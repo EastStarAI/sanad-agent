@@ -4094,6 +4094,7 @@ Use the review skill.''',
           mockSessionManager.claimSuspendedCheckpointDecision(
             requestId: checkpoint.requestId,
             status: 'resuming',
+            resolvedDecision: anyNamed('resolvedDecision'),
           ),
         ).thenReturn(true);
         when(
@@ -4114,7 +4115,7 @@ Use the review skill.''',
             toolName: 'system_ask_user',
             arguments: checkpoint.toolArguments,
             runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
-            forcedOutput: 'approved',
+            forcedOutput: '[{"question":"","answer":"approved"}]',
             forcedIsError: false,
             onToolEvent: anyNamed('onToolEvent'),
             onThoughtDelta: anyNamed('onThoughtDelta'),
@@ -4318,7 +4319,7 @@ Use the review skill.''',
         expect(first?.checkpoint.resolvedDecision, const {
           'answer': 'durable answer',
         });
-        expect(first?.workItem.state, SessionWorkState.resuming);
+        expect(first?.workItem!.state, SessionWorkState.resuming);
         expect(second, isNull);
       },
     );
@@ -4566,7 +4567,7 @@ Use the review skill.''',
             toolName: 'system_ask_user',
             arguments: checkpoint.toolArguments,
             runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
-            forcedOutput: 'answer',
+            forcedOutput: '[{"question":"","answer":"answer"}]',
             forcedIsError: false,
             onToolEvent: anyNamed('onToolEvent'),
             onThoughtDelta: anyNamed('onThoughtDelta'),
