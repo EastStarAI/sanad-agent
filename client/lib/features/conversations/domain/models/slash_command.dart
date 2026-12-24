@@ -5,9 +5,11 @@ class SlashCommand {
   const SlashCommand({required this.command, required this.description});
 
   factory SlashCommand.fromJson(Map<String, dynamic> json) {
+    final command = json['command'];
+    final description = json['description'];
     return SlashCommand(
-      command: json['command'] ?? '',
-      description: json['description'] ?? '',
+      command: command is String ? command : '',
+      description: description is String ? description : '',
     );
   }
 
