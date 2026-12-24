@@ -118,9 +118,19 @@ This contract applies to `client/lib/features/notifications/`.
     (including copies painted while the app was closed, scoped by `kind`,
     `device_id`, and `event_id`/`request_id`).
   - Phone was offline when it was answered: removed on open/resume only after
-    authenticated bootstrap and authoritative replay prove resolution or
-    terminal session end; offline, unreplayed, unreadable, or post-account-switch
-    states remove nothing.
+    authenticated bootstrap and its own device's authoritative proof (replay or
+    a complete loaded open-ask snapshot); offline, unloaded, stale, or
+    post-account-switch states remove nothing.
+- On open/resume, `MobilePushService.reconcileDeliveredAsks` compares each
+  delivered ask with its own connected device's loaded complete
+  `pending_permission_request_ids` snapshot (`pendingStateKnown`). Resume,
+  disconnect, and transport-scope switches invalidate loaded snapshots, and an
+  in-flight reply to a read issued before that boundary does not restore proof,
+  so a fresh snapshot decides. A session known only from the list, a missing or
+  late snapshot, a waiting/blocked execution without its pending list, a
+  still-open or newer ask, and an id-less copy while any ask is pending are all
+  kept. Opening a conversation's fresh snapshot re-runs the pass through the
+  attention-state listener; desktop is unchanged.
 - Never suppress a local ask because "push is active" (the phone cannot know
   relay configuration, token liveness, or provider delivery). Durable bounded
   ask event-id dedupe (`notifications_seen_ask_event_ids`, cleared on

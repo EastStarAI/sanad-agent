@@ -23,7 +23,7 @@ Give every phone notification one correct state matching the owner-approved tabl
    - Open on one device, another device does not show it: a notification on the other.
    - Conversation opened, not answered: the notification stays (delete `removeDeliveredAsksForVisibleConversation` and its contract).
    - Answered on any device, or the ask ended: removed from every device.
-   - Phone was offline when it was answered: removed when the app opens and the replay proves it.
+   - Phone was offline when it was answered: removed when the app opens or resumes and its own connected device's fresh authoritative open-ask snapshot (or replay proof) proves it answered.
 2. Never gate showing an ask on "push is active".
 3. When the tray cannot be read or times out, show.
 4. Never remove what authoritative replay did not prove.
@@ -60,12 +60,19 @@ Give every phone notification one correct state matching the owner-approved tabl
 - [x] Run `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_plan_numbers.rb` and `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
 - [x] Move task file to `docs/plans/tasks/done/785-phone-notification-states.md` with all boxes checked, update `docs/llms.txt`, and commit locally.
 
+### G5 - Round 3 row 7 repair
+- [x] `SessionAttentionState.pendingStateKnown` comes only from a complete `pending_permission_request_ids` snapshot; resume, disconnect, and transport-scope switches invalidate loaded snapshots, and a reply to a read issued before invalidation cannot restore proof.
+- [x] `MobilePushService.reconcileDeliveredAsks` removes an ask only on replay proof or when its own connected device's loaded complete snapshot lacks its request id; `NotificationBridge` resolves each delivered ask against its own device, reruns the pass on attention-state changes, and invalidates snapshots on resume.
+- [x] Real-envelope tests cover cold start (answered and open asks), resume with a fresh snapshot and an ignored pre-resume reply, offline device, late snapshot, new ask during a snapshot read, account switch, conversation-only open, and two devices using only their own snapshots.
+- [x] Re-run focused tests with durations, `fvm flutter analyze`, `client` `test/guards`, one iOS simulator debug build, and root landing checks.
+
 ## Acceptance Criteria
 
 - [x] Every row of the approved table passes at its owning display or removal boundary.
 - [x] A tray read failure or timeout still shows the notification.
 - [x] Opening or resuming a conversation removes no delivered notification.
-- [x] Replay reconciliation removes nothing while offline, unbootstrapped, unreplayed, or after an account switch.
+- [x] Replay or snapshot reconciliation removes nothing while offline, unbootstrapped, without a fresh authoritative snapshot, or after an account switch.
+- [x] An ask answered while the app was closed or suspended is removed on open/resume from its own connected device's fresh authoritative open-ask snapshot, without removing open, newer, offline, or unproven asks.
 - [x] Two Agents with the same session and kind do not cross-match or cross-remove each other's asks.
 - [x] None of the four `fix/773` r2 blockers reproduces in Swift or Dart tests.
 - [x] Desktop notification paths remain unchanged.
@@ -73,6 +80,7 @@ Give every phone notification one correct state matching the owner-approved tabl
 ## Definition of Done
 
 - [x] Swift host tests, focused Flutter tests, `fvm flutter analyze`, and `client` `test/guards` pass.
+- [x] One iOS simulator debug build passes and root landing checks pass.
 - [x] `docs/technical/mobile_push_delivery.md`, `client/lib/features/notifications/AGENTS.md`, and `docs/llms.txt` match the code.
 - [x] Task file moved to `docs/plans/tasks/done/785-phone-notification-states.md` with every box true.
 - [x] Local commit only; no push, no PR, no attribution lines, no tracker updates, no runtime started.

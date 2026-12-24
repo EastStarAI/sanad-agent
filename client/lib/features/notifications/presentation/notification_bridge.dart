@@ -12,6 +12,8 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -27,6 +29,7 @@ import 'package:sanad_client/features/notifications/application/mobile_push_serv
 import 'package:sanad_client/features/notifications/application/mobile_push_token_registrar.dart';
 import 'package:sanad_client/features/notifications/application/web_push_subscription_service.dart';
 import 'package:sanad_client/features/notifications/data/mobile_push_pending_revocation_store.dart';
+import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_transport.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_copy.dart';
@@ -104,6 +107,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<WebPushSubscription>? _rotationSubscription;
   StreamSubscription<AuthState>? _authSubscription;
   StreamSubscription<DeviceState>? _pendingOpenDeviceSubscription;
+  StreamSubscription<DeviceState>? _attentionDeviceSubscription;
+  StreamSubscription<Map<String, SessionAttentionState>>? _attentionSubscription;
+  String? _attentionAgentId;
+  String _attentionPendingFingerprint = '';
 
   String? _lastAccessToken;
   String? _lastAuthUserId;
@@ -259,10 +266,83 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
         deviceId: ask.deviceId,
         requestId: ask.requestId,
       ),
+      resolveDeliveredAsk: _resolveDeliveredAsk,
     );
     unawaited(_startAndReconcileMobilePush());
+    _listenToPendingState();
     _listenToAccountSession();
     _publishVisibleSession(_presence.presence);
+  }
+
+  /// Re-runs the delivered-ask pass when the loaded pending state changes.
+  ///
+  /// A session is first known from the session list alone, with no pending
+  /// snapshot. The pass keeps its notification then, and this listener is what
+  /// applies the snapshot once history or a reconnect resync delivers it.
+  void _listenToPendingState() {
+    final deviceCubit = context.read<DeviceCubit>();
+    _followAttentionDevice(deviceCubit.state);
+    _attentionDeviceSubscription = deviceCubit.stream.listen(_followAttentionDevice);
+  }
+
+  void _followAttentionDevice(DeviceState state) {
+    final agent = switch (state) {
+      DeviceActive(:final activeAgent) => activeAgent,
+      _ => null,
+    };
+    if (agent?.id == _attentionAgentId) return;
+    _attentionAgentId = agent?.id;
+    _attentionPendingFingerprint = '';
+    unawaited(_attentionSubscription?.cancel());
+    _attentionSubscription = agent == null
+        ? null
+        : _conversations.watchAttentionStates(agent).listen(_onAttentionChanged);
+  }
+
+  /// Reruns only when the data the withdrawal decision reads has changed, so
+  /// ordinary turn progress does not relist the tray on every revision.
+  void _onAttentionChanged(Map<String, SessionAttentionState> attention) {
+    final fingerprint = <String>[
+      for (final entry in attention.entries)
+        '${entry.key}:${entry.value.pendingStateKnown ? 1 : 0}:'
+            '${entry.value.executionSnapshot.state.name}:'
+            '${entry.value.pendingSuspendedRequests.map((request) => request.requestId).join(',')}',
+    ]..sort();
+    final joined = fingerprint.join('|');
+    if (joined == _attentionPendingFingerprint) return;
+    _attentionPendingFingerprint = joined;
+    unawaited(_mobilePushService?.reconcileDeliveredAsks());
+  }
+
+  /// Projects what the loaded conversation state knows about one delivered
+  /// notification against the notification's own device.
+  DeliveredAskState _resolveDeliveredAsk(DeliveredPushAsk delivered) {
+    if (!mounted) return DeliveredAskState.unknown;
+    final device = _deliveredAskDevice(delivered.deviceId);
+    if (device == null) return DeliveredAskState.unknown;
+    final connected = getIt<DeviceConnectionCoordinator>().isTransportReadyForAgent(device);
+    final attention = _conversations.currentAttentionStates(device)[delivered.sessionId];
+    final executionState = attention?.executionSnapshot.state;
+    return MobilePushService.askState(
+      delivered: delivered,
+      deviceConnected: connected,
+      sessionKnown: attention != null,
+      pendingStateKnown: attention?.pendingStateKnown ?? false,
+      awaitingAsk: executionState == SessionExecutionState.waiting || executionState == SessionExecutionState.blocked,
+      pendingRequestIds: <String>[
+        for (final request in attention?.pendingSuspendedRequests ?? const <DeviceSuspendedRequest>[])
+          request.requestId,
+      ],
+    );
+  }
+
+  DeviceConfig? _deliveredAskDevice(String deviceId) {
+    if (deviceId.isEmpty) return null;
+    final matches = <DeviceConfig>[
+      for (final device in _readDevices())
+        if (device.canonicalDeviceKey == deviceId) device,
+    ];
+    return matches.length == 1 ? matches.single : null;
   }
 
   Future<void> _startAndReconcileMobilePush() async {
@@ -415,10 +495,17 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   }
 
   Future<void> _onAppResumed(NotificationSettingsCubit settings) async {
+    // A snapshot loaded before the suspension may predate an ask answered
+    // meanwhile; only a fresh snapshot after resume may remove a notification.
+    if (_mobilePushService != null) {
+      for (final device in _readDevices()) {
+        _conversations.invalidatePendingSnapshots(device);
+      }
+    }
     await settings.refreshPermission();
     if (!mounted) return;
     await _promptMobilePermissionIfEligible(settings, isForeground: true);
-    // Remove only asks whose own authoritative replay proved resolution.
+    // Remove only asks proven resolved by replay or by a fresh snapshot.
     await _mobilePushService?.reconcileDeliveredAsks();
   }
 
@@ -454,6 +541,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     unawaited(_rotationSubscription?.cancel());
     unawaited(_authSubscription?.cancel());
     unawaited(_pendingOpenDeviceSubscription?.cancel());
+    unawaited(_attentionDeviceSubscription?.cancel());
+    unawaited(_attentionSubscription?.cancel());
     unawaited(_mobilePushService?.dispose());
     unawaited(_pushRegistrar?.dispose());
     _presence.reset();

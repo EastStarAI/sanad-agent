@@ -285,17 +285,30 @@ data-only message. It carries only matching identity (`sanad_instruction`,
   identifier via `postAskCopy`), so a replacement step overwrites its previous
   banner. Two different asks of the same session and kind are separate tray
   entries on Android; each is removed only by its own withdrawal or
-  replay-proven reconciliation, never simply by opening the conversation.
+  authoritative reconciliation (replay proof or the device's own loaded
+  open-ask snapshot), never simply by opening the conversation.
 - The FCM withdrawal stays at normal priority. It only retires a notification
   the user already received, so it never takes a high-priority wake-up; Doze may
-  delay it, and replay-proven reconciliation on open/resume is the fallback.
+  delay it, and authoritative reconciliation on open/resume is the fallback.
 - Opening or resuming a conversation never removes an unanswered ask. On open
   and resume, `MobilePushService.reconcileDeliveredAsks` waits for
   authenticated bootstrap, reads delivered asks with a bounded timeout, checks
-  account generation hasn't changed, and removes only asks whose own
+  account generation hasn't changed, and removes an ask only when its own
   authoritative replay (`NotificationAskRegistry.isProvenResolved`) proved
-  resolution or terminal session end. Offline, unreplayed, unreadable, or
-  post-account-switch states remove nothing.
+  resolution or terminal session end, or when its own connected device's loaded
+  complete pending snapshot does not hold its request id. The snapshot is the
+  `session_history` reply's complete `pending_permission_request_ids`
+  (`SessionAttentionState.pendingStateKnown`); a session merely present in the
+  session list, or holding only a non-exhaustive legacy singleton, is not
+  authoritative. Resume, disconnect, and transport-scope switches invalidate
+  loaded pending snapshots, and a reply to a read issued before invalidation is
+  not proof, so reconciliation waits for a fresh snapshot rather than trusting
+  pre-suspension state. Offline devices, missing or late snapshots, still-open
+  asks, newer asks, unreadable tray reads, or post-account-switch states remove
+  nothing; a delivered copy without a request id is kept while any pending ask
+  exists, and a waiting or blocked execution keeps an ask open before its
+  complete pending list arrives. On mobile, the resume reconnect resyncs the
+  open conversation, and its fresh snapshot re-runs the pass.
 - Local ask presentation never gates on "push is active". Before showing a
   local ask on mobile, `NotificationService` reads delivered asks (bounded to
   ~400 ms); a match via `DeliveredPushAsk.matches` skips the post, while a read
@@ -470,10 +483,11 @@ reason it was not executed, and the platform owner.
   (exact identity through `SanadAskCopyLane`), so a foreground arrival or a
   socket delivery disappears when its ask resolves. A remote notification the
   system painted while the app was not running is removed by the silent
-  withdrawal push above, and replay-proven reconciliation removes resolved asks
-  on open/resume. Opening an unanswered conversation never removes its ask.
+  withdrawal push above, and authoritative reconciliation removes resolved asks
+  on open/resume (its own replay proof or the device's own loaded open-ask
+  snapshot). Opening an unanswered conversation never removes its ask.
   Apple does not guarantee silent-push delivery (throttling, Low Power Mode, or
-  a force-quit app), so replay-proven reconciliation on open/resume is the
+  a force-quit app), so authoritative reconciliation on open/resume is the
   fallback, not the push alone.
 - The App ID Push capability is an owner gate: until the profile is renewed, a
   device, TestFlight, or App Store build cannot be signed with

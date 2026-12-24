@@ -33,6 +33,12 @@ typedef PushSessionOpener =
       bool Function() isStillValid,
     );
 
+/// What the loaded authoritative state proves about one delivered ask copy.
+enum DeliveredAskState { unknown, pending, answered }
+
+/// Resolves one delivered ask against its own device's loaded state.
+typedef DeliveredAskStateResolver = DeliveredAskState Function(DeliveredPushAsk ask);
+
 /// Turns a push wake-up into the same visible outcome the socket produces.
 ///
 /// Push adds no rules of its own. An arrival is decided by
@@ -57,6 +63,7 @@ class MobilePushService {
     PushInventoryReader? awaitReady,
     Duration? readinessTimeout,
     bool Function(DeliveredPushAsk ask)? isAskResolvedByReplay,
+    DeliveredAskStateResolver? resolveDeliveredAsk,
     Duration? deliveredReadTimeout,
     DateTime Function()? clock,
   }) : _transport = transport,
@@ -71,6 +78,7 @@ class MobilePushService {
        _awaitReady = awaitReady,
        _readinessTimeout = readinessTimeout,
        _isAskResolvedByReplay = isAskResolvedByReplay,
+       _resolveDeliveredAsk = resolveDeliveredAsk,
        _deliveredReadTimeout = deliveredReadTimeout ?? const Duration(milliseconds: 400),
        _clock = clock ?? DateTime.now;
 
@@ -132,6 +140,32 @@ class MobilePushService {
     return matches.length == 1 ? matches.single : null;
   }
 
+  /// Projects one delivered ask copy against its own device's loaded open asks.
+  ///
+  /// The copy is answered only when its device is connected, its session is
+  /// known, a complete pending snapshot arrived, and that snapshot does not
+  /// hold the copy's request id. A waiting or blocked execution keeps the copy
+  /// even before the complete pending list arrives.
+  static DeliveredAskState askState({
+    required DeliveredPushAsk delivered,
+    required bool sessionKnown,
+    required Iterable<String> pendingRequestIds,
+    bool pendingStateKnown = true,
+    bool awaitingAsk = false,
+    bool deviceConnected = true,
+  }) {
+    if (!deviceConnected || !sessionKnown) return DeliveredAskState.unknown;
+    if (awaitingAsk) return DeliveredAskState.pending;
+    if (!pendingStateKnown) return DeliveredAskState.unknown;
+    final pending = <String>{
+      for (final id in pendingRequestIds)
+        if (id.trim().isNotEmpty) id.trim(),
+    };
+    if (pending.isEmpty) return DeliveredAskState.answered;
+    if (delivered.requestId.isEmpty) return DeliveredAskState.pending;
+    return pending.contains(delivered.requestId) ? DeliveredAskState.pending : DeliveredAskState.answered;
+  }
+
   final MobilePushTransport _transport;
   final NotificationService _notifications;
   final NotificationActionRouter _actionRouter;
@@ -151,6 +185,7 @@ class MobilePushService {
 
   final Duration? _readinessTimeout;
   final bool Function(DeliveredPushAsk ask)? _isAskResolvedByReplay;
+  final DeliveredAskStateResolver? _resolveDeliveredAsk;
   final Duration _deliveredReadTimeout;
   final DateTime Function() _clock;
 
@@ -379,12 +414,15 @@ class MobilePushService {
     }
   }
 
-  /// Reconciles delivered ask notifications against authoritative replay on
-  /// open or resume.
+  /// Reconciles delivered ask notifications against authoritative state on open
+  /// or resume.
   ///
-  /// Only asks whose own replay proved resolution (or terminal session end) are
-  /// removed. Opening a conversation alone, offline bootstrap, tray read
-  /// failure/timeout, or an account switch removes nothing.
+  /// An ask is removed only when its own replay proved resolution (or terminal
+  /// session end), or when its own connected device's loaded authoritative
+  /// pending snapshot does not hold its request id. Opening a conversation
+  /// alone, an offline device, a missing or stale snapshot, a still-open ask,
+  /// a newer ask, tray read failure/timeout, or an account switch removes
+  /// nothing.
   Future<void> reconcileDeliveredAsks() async {
     if (_disposed || !_transport.isSupported || !_isAuthenticated()) return;
     final capturedAccountKey = _readSessionKey?.call();
@@ -402,10 +440,13 @@ class MobilePushService {
     if (_disposed || !_isAuthenticated()) return;
     if (_readSessionKey?.call() != capturedAccountKey) return;
     final resolved = _isAskResolvedByReplay;
-    if (resolved == null) return;
+    final resolveAsk = _resolveDeliveredAsk;
+    if (resolved == null && resolveAsk == null) return;
     final matching = <DeliveredPushAsk>[
       for (final ask in delivered)
-        if ((NotificationKind.fromWire(ask.kind)?.isAsk ?? false) && resolved(ask)) ask,
+        if ((NotificationKind.fromWire(ask.kind)?.isAsk ?? false) &&
+            ((resolved?.call(ask) ?? false) || resolveAsk?.call(ask) == DeliveredAskState.answered))
+          ask,
     ];
     if (matching.isEmpty) return;
     await _transport.removeDeliveredAsks(matching);
