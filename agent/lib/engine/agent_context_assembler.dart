@@ -96,6 +96,11 @@ class AgentContextAssembler {
   String? _model;
   String? _provider;
 
+  /// Stable prefix of the most recent [assemble] call: everything before the
+  /// per-turn volatile tail. [withoutVolatileTail] locates the volatile region
+  /// through this value, never by rebuilding or matching its text.
+  String? _assembledStablePrefix;
+
   // ─────────────────────────────────────────────────────────────────────────
 
   /// Updates the stable identity explicitly.
@@ -188,6 +193,7 @@ class AgentContextAssembler {
     if (_contextBlock != null) parts.add(_contextBlock!);
 
     // Volatile — changes every turn. Placed last so cacheable prefixes stay stable.
+    _assembledStablePrefix = parts.join('\n\n');
     final volatilePart = _buildVolatilePart();
     if (volatilePart != null) parts.add(volatilePart);
 
@@ -200,28 +206,26 @@ class AgentContextAssembler {
   /// provider measurement without treating a routine memory or date change as
   /// prompt drift.
   ///
-  /// Stable identity, context material and every later message are returned
-  /// unchanged. A leading message that is not a system message ending with the
-  /// current volatile tail is also returned unchanged (fail closed), and
-  /// [messages] itself is returned when nothing is removed so a caller can skip
-  /// a second measurement.
+  /// The volatile region is whatever follows the stable prefix [assemble]
+  /// built, carried as its own value: no volatile text is rebuilt here and no
+  /// copy is recognized by its content. Stable identity, context material and
+  /// every later message are returned unchanged. A leading message that is not
+  /// a system message starting with that prefix is also returned unchanged
+  /// (fail closed), and [messages] itself is returned when nothing is removed
+  /// so a caller can skip a second measurement.
   List<Message> withoutVolatileTail(List<Message> messages) {
-    final volatileTail = _buildVolatilePart();
-    if (volatileTail == null || volatileTail.isEmpty || messages.isEmpty) {
+    final stablePrefix = _assembledStablePrefix;
+    if (stablePrefix == null || stablePrefix.isEmpty || messages.isEmpty) {
       return messages;
     }
     final first = messages.first;
     final content = first.content;
     if (first.role != MessageRole.system ||
         content == null ||
-        !content.endsWith(volatileTail)) {
+        !content.startsWith('$stablePrefix\n\n')) {
       return messages;
     }
-    final stable = content.substring(0, content.length - volatileTail.length);
-    final normalized = stable.endsWith('\n\n')
-        ? stable.substring(0, stable.length - 2)
-        : stable;
-    return [first.copyWith(content: normalized), ...messages.skip(1)];
+    return [first.copyWith(content: stablePrefix), ...messages.skip(1)];
   }
 
   /// The single per-turn date line (Task 112b, Decision B-D7).
