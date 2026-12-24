@@ -92,5 +92,7 @@ it only when nobody can.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4 (terminal) | 10.9 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-821-connector-device-users] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 3.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 14.5m wall; lines 90 vs 276; weight 3 vs -; review rounds 1
