@@ -1107,6 +1107,91 @@ void main() {
       expect(runner.history.length, 2); // user + assistant
     });
 
+    test(
+      'a tool result and its answered checkpoint deletion commit atomically',
+      () async {
+        final runner = AgentRunner(
+          MockAdapter(const []),
+          registry,
+          sessionManager,
+        );
+        final toolCall = ToolCall(
+          id: 'call-atomic-result',
+          name: 'shell_execute',
+          arguments: {'command': 'echo hello'},
+        );
+        runner.history = [
+          Message(role: MessageRole.assistant, toolCalls: [toolCall]),
+        ];
+        sessionManager.saveSessionHistory(runner.sessionId, runner.history);
+        final now = DateTime.now().toUtc();
+        sessionManager.saveSuspendedCheckpoint(
+          SuspendedCheckpoint(
+            checkpointId: 'cp-atomic-result',
+            sessionId: runner.sessionId,
+            requestId: 'req-atomic-result',
+            toolCallId: toolCall.id,
+            toolName: toolCall.name,
+            status: 'decision_ready',
+            toolArguments: const {'command': 'echo hello'},
+            permissionPayload: const {},
+            resolvedDecision: const {'allowed': true, 'scope': 'once'},
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        stateDb.db.execute(
+          '''
+          INSERT INTO background_tool_tasks (
+            task_id, session_id, tool_call_id, tool_name, run_id,
+            generation, status, created_at, updated_at
+          ) VALUES ('task-atomic-result', ?, ?, 'shell_execute', 'run-atomic',
+                    1, 'running', ?, ?)
+          ''',
+          [
+            runner.sessionId,
+            toolCall.id,
+            now.toIso8601String(),
+            now.toIso8601String(),
+          ],
+        );
+        stateDb.db.execute('''
+          CREATE TRIGGER crash_before_checkpoint_delete
+          BEFORE DELETE ON suspended_checkpoints
+          BEGIN
+            SELECT RAISE(ABORT, 'simulated crash before checkpoint delete');
+          END;
+        ''');
+
+        await expectLater(
+          runner.toolCallbacks.addToolMessage(
+            toolCall,
+            'hello',
+            isError: false,
+          ),
+          throwsA(anything),
+        );
+
+        final persisted = sessionManager.getMessages(runner.sessionId);
+        expect(
+          persisted.where(
+            (message) =>
+                message.role == MessageRole.tool &&
+                message.toolCallId == toolCall.id,
+          ),
+          isEmpty,
+          reason:
+              'a failed checkpoint delete must roll back the result row too',
+        );
+        expect(
+          sessionManager.getSuspendedCheckpointByRequestId(
+            'req-atomic-result',
+          ),
+          isNotNull,
+        );
+      },
+    );
+
     test('commits one replay-eligible root input idempotently', () async {
       final runner = AgentRunner(
         MockAdapter(const []),

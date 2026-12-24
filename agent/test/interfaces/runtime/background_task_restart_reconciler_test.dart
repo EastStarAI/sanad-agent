@@ -182,6 +182,8 @@ void main() {
     expect(entry.metadata?['message_id'], 'background:task-1');
     expect(entry.content, contains('Background task task-1 interrupted'));
     expect(entry.content, contains('interrupted by a restart'));
+    expect(entry.content, contains('The daemon restarted before or during execution.'));
+    expect(entry.content, isNot(contains('while this task ran')));
     expect(
       entry.content,
       contains('The restart check did not detect a running process after cleanup.'),

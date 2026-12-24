@@ -233,7 +233,13 @@ class SecretAcquisition {
   }
 
   /// Removes the values from an already [validate]d [decision].
-  PreparedSecretDecision prepare(Map<String, dynamic> decision) {
+  ///
+  /// The sanitized decision starts as `not_saved`; only a successful vault
+  /// commit moves it to `stored` and calls [onStored].
+  PreparedSecretDecision prepare(
+    Map<String, dynamic> decision, {
+    Future<void> Function(Map<String, dynamic> decision)? onStored,
+  }) {
     final sessionId = decision['session_id'];
     if (decision['allowed'] != true) {
       return PreparedSecretDecision._({
@@ -251,8 +257,7 @@ class SecretAcquisition {
     final sanitized = <String, dynamic>{
       'session_id': ?sessionId,
       'allowed': true,
-      outcomeKey: 'stored',
-      namesKey: names,
+      outcomeKey: 'not_saved',
     };
     return PreparedSecretDecision._(sanitized, () async {
       try {
@@ -268,6 +273,10 @@ class SecretAcquisition {
         return;
       }
       _recordAcquiredMetadata(names);
+      sanitized
+        ..[outcomeKey] = 'stored'
+        ..[namesKey] = names;
+      await onStored?.call(sanitized);
     });
   }
 
@@ -320,7 +329,19 @@ class SecretAcquisition {
         return (
           text: jsonEncode({
             'status': 'failed',
-            'message': 'The secret could not be saved in the Agent vault.',
+            'message':
+                'The secret was not saved in the Agent vault. '
+                'Ask the user to provide it again.',
+          }),
+          isError: true,
+        );
+      case 'not_saved':
+        return (
+          text: jsonEncode({
+            'status': 'not_confirmed',
+            'message':
+                'The secret could not be confirmed as saved. '
+                'Ask the user to provide it again.',
           }),
           isError: true,
         );

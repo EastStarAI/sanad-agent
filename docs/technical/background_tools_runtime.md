@@ -31,6 +31,22 @@ contract as it is now, with the restart rules in one place.
   appends the machine-origin row inside the per-session decision chain, only
   then moves the record to `delivered`, and wakes an idle session once per
   round. The entry's message id is `background:<taskId>`.
+- `suspended_checkpoints` holds a waiting card's durable answer path until the
+  card is answered or its task ends. Deletes by tool call id that preserve a
+  live task's wait - the first-entry promotion, the rich terminal commit and
+  Stop - go through `SuspendedCheckpointRepository.deleteByToolCallId`, which
+  skips a row a live `background_tool_tasks` record (`running` or
+  `awaiting_user`) owns *in the checkpoint's own session* (a provider call id
+  is unique only there), so a permission wait survives a restart exactly like a
+  question wait. When a real tool result commits for an answered call, its
+  history save and answered-checkpoint deletion are one transaction through
+  `deleteAnsweredByToolCallId`, even while a background task row is still live;
+  an unresolved `awaiting_permission` wait is preserved. Startup also removes
+  any checkpoint whose own result is already in history before reconciliation
+  or recovery. A terminal transition or task deletion releases the task-owned
+  checkpoint in the same transaction, unless the session's active work item
+  still lists the call in `currently_executing_tools`: session recovery owns it
+  then.
 
 ## Restart
 
@@ -59,7 +75,8 @@ The registry is empty after a restart; the durable records are the only truth.
      the initial start identity differs from the recorded one. The entry says
      the restart check did not detect a running process before or after
      cleanup, that it could not confirm a stop, or that no fingerprint was
-     available. Non-detection does not prove exit or termination.
+     available. The interrupted result states that the daemon restarted before
+     or during execution; non-detection does not prove exit or termination.
 2. After the gateway starts it hands the settled records to the delivery
    owner. A record that is already terminal but undelivered is retried under
    the same deterministic message id, so a crash between the append and the
@@ -91,7 +108,11 @@ when a non-terminal `background_tool_tasks` record owns the checkpoint's call
 (matched by session and tool-call id), and consumed by
 `SuspendedResumeService.resumeBackgroundDecision`; every foreground card keeps
 the work-item route. The claim is atomic, so two devices answering produce one
-resume and the other gets `already_resolved`. The resumed call executes the
+resume and the other gets `already_resolved`. Every live or restored claim
+stores the sanitized `resolved_decision` in the same conditional
+`awaiting_permission` to `decision_ready` write; a legacy `approved` or `denied`
+row is retired at startup before this point.
+ The resumed call executes the
 tool once, appends its real tool row, and continues the turn; that same result
 event carries the task's terminal `background` block (state and task id) for
 every answer kind - question answer, secret skip, allow and deny - so the
@@ -104,7 +125,9 @@ the coordinator states the call's real end once - a scope that closed while it
 ran (Stop or its re-armed deadline) reports its own cancellation for a late
 return and a late throw alike, never their payload. The row is committed with
 the block before the event is published, so a crash between the two leaves the
-outcome in history instead of a Client-shown state no row holds. The row carries
+outcome in history instead of a Client-shown state no row holds; saving that
+real tool result and deleting its answered checkpoint are one transaction, even
+while the task row is still live. The row carries
 the block in its own metadata, so a reopened conversation keeps the terminal
 task identity after the record is gone. After that the
 record is superseded by `BackgroundCardAnswerCoordinator`, which is the same
@@ -114,8 +137,49 @@ at the next startup). No card and no checkpoint remain. If the daemon crashes
 after the durable `decision_ready` claim and before execution,
 `SessionStartupRecoveryCoordinator` reclaims the saved decision once through
 `resumePersistedBackgroundDecision` (unless the reconciler already settled the
-task from history). An approved command enters `executing_tool` under its
-claimed task id and is never replayed on a subsequent restart.
+task from history). An allowed command enters `executing_tool` under its claimed task id before its
+side effect and is never replayed on a subsequent restart.
+
+## Ending a wait without a live task
+
+The registry is empty after a restart, so list Cancel cannot find a live task
+for a restored wait. `ToolBackgroundRegistry.cancelToolCall` then asks
+`BackgroundToolTaskRepository.cancelWaitingTaskWithRequest` for the unfinished
+record of that session and call id: one transaction writes the terminal
+`cancelled` state, removes the checkpoint, and reports the removed request id,
+and the registry hands the record's carrier to the delivery owner, which writes
+exactly one second entry. A second Cancel finds nothing and delivers nothing.
+The wait has no expiry and its execution budget stays paused; only an explicit
+answer, Cancel or Stop ends it.
+
+The checkpoint row is the one mutex between that Cancel and an answer, live or
+restored. A claim moves it out of `awaiting_permission` with a status-checked
+update that persists the decision; the Cancel removes it with a status-checked
+delete that only matches an unresolved wait. Exactly one wins: a persisted
+decision (allow, deny, answer or skip) keeps the wait, so a later Cancel writes
+no terminal record and no entry, and startup reclaim can still resume the saved
+decision; a Cancel that ends the wait first makes every later claim a no-op.
+An allowed command that already runs is past the wait: Cancel stops it as an
+ordinary running task through its live cancellation scope.
+
+A live wait uses the same row. `ToolBackgroundRegistry.cancelToolCall` calls
+`BackgroundToolTaskRepository.cancelUnresolvedWait` and only ends the live
+scope when that status-checked delete won; a claimed answer makes it return
+false and write nothing. The bridge answer path claims the row before consuming
+its pending waiter, writing a secret to the vault, or completing the tool, so a
+Cancel that made a late answer lose cannot resume the card or reach a vault
+write. The registry remembers the request id a Cancel ended; a late answer for
+it gets the ordinary `already_resolved` failure (and no second resolution),
+while an unknown id remains `request_not_found`. `background_task` `stop` for a
+live task goes through the same registry admission; a stop for a task with no
+live process keeps its existing "not running in this daemon" answer.
+
+Session deletion is the other end without a live task: `suspended_checkpoints`
+has no foreign key to `sessions`, so both delete paths
+(`SessionRepository.deleteSession` and `AttachmentStore.deleteSessionSync`)
+delete every checkpoint of the session right after the session row, in the
+same savepoint or transaction. A failed delete rolls both back, and a sibling
+session's checkpoints are untouched.
 
 ## Client card lifecycle
 

@@ -170,12 +170,14 @@ void main() {
 
     final claimed = repo.claimSuspendedCheckpointDecision(
       requestId: 'req-decomp-1',
-      status: 'approved',
+      status: 'decision_ready',
+      resolvedDecision: const {'allowed': false},
     );
     expect(claimed, isTrue);
 
     final afterClaim = repo.getSuspendedCheckpointByRequestId('req-decomp-1');
-    expect(afterClaim!.status, 'approved');
+    expect(afterClaim!.status, 'decision_ready');
+    expect(afterClaim.resolvedDecision, const {'allowed': false});
 
     repo.deleteSuspendedCheckpointByRequestId('req-decomp-1');
     expect(repo.getSuspendedCheckpointByRequestId('req-decomp-1'), isNull);
@@ -362,6 +364,7 @@ void main() {
       () => repo.claimSuspendedCheckpointDecision(
         requestId: 'req-lock-1',
         status: 'decision_ready',
+        resolvedDecision: const {'allowed': true},
       ),
     );
     contend(

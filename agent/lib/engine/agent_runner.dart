@@ -553,9 +553,9 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry
     contextAssembler.setStableGuidance(combinedGuidance);
   }
 
-  void _saveHistory() {
+  void _saveHistory([String? toolCallId]) {
     final watch = TurnStageTrace.current?.begin();
-    sessionManager.saveSessionHistory(sessionId, history);
+    sessionManager.commitHistory(sessionId, history, toolCallId);
     recordHistorySaveTrace(watch, history);
   }
 
@@ -1839,8 +1839,7 @@ class _RunnerToolCallbacks
     await _runner.pluginManager.notifyMessage(
       toolMessage.copyWith(clearToolResult: true),
     );
-    _runner._saveHistory();
-    _runner.sessionManager.deleteSuspendedCheckpointByToolCallId(toolCall.id);
+    _runner._saveHistory(toolCall.id);
   }
 
   @override

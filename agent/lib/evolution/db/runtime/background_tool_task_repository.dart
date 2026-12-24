@@ -4,6 +4,7 @@ import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../agent_state_database.dart';
+import '../suspended_checkpoint_repository.dart';
 
 /// Durable status of one background tool task.
 ///
@@ -158,10 +159,16 @@ class BackgroundToolTaskRepository {
   static const String tableName = 'background_tool_tasks';
 
   final AgentStateDatabase _state;
+  final bool Function(String sessionId, String toolCallId)?
+  _isOwnedBySessionRecovery;
 
   Database get _db => _state.db;
 
-  BackgroundToolTaskRepository(this._state);
+  BackgroundToolTaskRepository(
+    this._state, {
+    bool Function(String sessionId, String toolCallId)?
+    isOwnedBySessionRecovery,
+  }) : _isOwnedBySessionRecovery = isOwnedBySessionRecovery;
 
   @visibleForTesting
   Database get db => _db;
@@ -290,7 +297,27 @@ class BackgroundToolTaskRepository {
     String? resultMessageId,
     DateTime? deadlineAt,
     DateTime? at,
-  }) => _state.transaction((tx) {
+  }) => _state.transaction(
+    (tx) => _transitionIn(
+      tx,
+      taskId: taskId,
+      to: to,
+      processFingerprint: processFingerprint,
+      resultMessageId: resultMessageId,
+      deadlineAt: deadlineAt,
+      at: at,
+    ),
+  );
+
+  BackgroundToolTaskRecord? _transitionIn(
+    AgentStateTransaction tx, {
+    required String taskId,
+    required BackgroundToolTaskStatus to,
+    Map<String, dynamic>? processFingerprint,
+    String? resultMessageId,
+    DateTime? deadlineAt,
+    DateTime? at,
+  }) {
     final current = findTask(taskId, transaction: tx);
     if (current == null) return null;
     if (!canTransition(current.status, to)) {
@@ -319,6 +346,7 @@ class BackgroundToolTaskRepository {
         taskId,
       ],
     );
+    if (to.isTerminal) _releaseCheckpoint(tx.db, current);
     return current.copyWith(
       status: to,
       processFingerprint: processFingerprint,
@@ -326,11 +354,113 @@ class BackgroundToolTaskRepository {
       deadlineAt: deadlineAt,
       updatedAt: updatedAt,
     );
+  }
+
+  /// The unfinished durable task of one call in one session, or null.
+  BackgroundToolTaskRecord? findUnfinishedTaskForToolCall(
+    String sessionId,
+    String toolCallId, {
+    AgentStateTransaction? transaction,
+  }) {
+    final rows = (transaction?.db ?? _db).select(
+      '''
+      SELECT * FROM $tableName
+      WHERE session_id = ? AND tool_call_id = ?
+        AND status IN ('running', 'awaiting_user')
+      ORDER BY created_at DESC LIMIT 1
+      ''',
+      [sessionId, toolCallId],
+    );
+    if (rows.isEmpty) return null;
+    return BackgroundToolTaskRecord.fromRow(
+      Map<String, dynamic>.from(rows.first),
+    );
+  }
+
+  /// Ends the durable wait of one call in one session and returns the terminal
+  /// record, or null when nothing waits or a decision already owns the wait.
+  ///
+  /// The terminal write and the checkpoint removal commit together. The
+  /// checkpoint row is the one mutex between this Cancel and a claim: a claim
+  /// moves it to `decision_ready` in a status-checked update, so the
+  /// status-checked removal below only wins while the wait is unresolved. When
+  /// it loses, no terminal record and no second entry is written; the persisted
+  /// decision resumes instead. When it wins, the user ended the wait
+  /// explicitly, so the checkpoint goes even when a work item still lists the
+  /// call; the delivery owner then writes the one entry the model sees.
+  BackgroundToolTaskRecord? cancelWaitingTask(
+    String sessionId,
+    String toolCallId,
+  ) => cancelWaitingTaskWithRequest(sessionId, toolCallId)?.record;
+
+  /// Ends a restored wait and returns both the terminal record and the request
+  /// id whose checkpoint was removed, so a late answer can be told the wait
+  /// was already resolved. The terminal write and the checkpoint removal
+  /// commit together.
+  ({BackgroundToolTaskRecord record, String? requestId})?
+  cancelWaitingTaskWithRequest(
+    String sessionId,
+    String toolCallId,
+  ) => _state.transaction((tx) {
+    final task = findUnfinishedTaskForToolCall(
+      sessionId,
+      toolCallId,
+      transaction: tx,
+    );
+    if (task == null) return null;
+    final wait = SuspendedCheckpointRepository
+        .cancelUnresolvedForSessionAndToolCall(tx.db, sessionId, toolCallId);
+    if (wait.outcome != WaitCancellationOutcome.cancelled) return null;
+    final record = _transitionIn(
+      tx,
+      taskId: task.taskId,
+      to: BackgroundToolTaskStatus.cancelled,
+    );
+    if (record == null) return null;
+    return (record: record, requestId: wait.requestId);
   });
 
-  /// Deletes one task row. Session deletion removes the rest through the
-  /// foreign key; Stop never calls this.
+  /// Ends a live call's wait through the same checkpoint row a claim uses.
+  ///
+  /// [WaitCancellationOutcome.cancelled] is the only outcome that authorizes
+  /// cancelling the live scope: a claimed decision or a started command owns
+  /// the row and the caller must leave the call alone.
+  ({WaitCancellationOutcome outcome, String? requestId}) cancelUnresolvedWait(
+    String sessionId,
+    String toolCallId,
+  ) => _state.transaction(
+    (tx) => SuspendedCheckpointRepository.cancelUnresolvedForSessionAndToolCall(
+      tx.db,
+      sessionId,
+      toolCallId,
+    ),
+  );
+
+  /// Deletes the suspended checkpoint of [task] unless the session's active
+  /// work item still executes the call, in which case session recovery owns
+  /// that checkpoint.
+  ///
+  /// Runs inside the task write's transaction, so a terminal record and the
+  /// removal of its answer path commit or roll back together.
+  void _releaseCheckpoint(Database db, BackgroundToolTaskRecord task) {
+    if (_isOwnedBySessionRecovery?.call(task.sessionId, task.toolCallId) ??
+        false) {
+      return;
+    }
+    SuspendedCheckpointRepository.deleteForSessionAndToolCall(
+      db,
+      task.sessionId,
+      task.toolCallId,
+    );
+  }
+
+  /// Deletes one task row and its checkpoint. Session deletion removes the
+  /// rest through the foreign key; Stop never calls this.
   void deleteTask(String taskId) {
-    _db.execute('DELETE FROM $tableName WHERE task_id = ?', [taskId]);
+    _state.transaction((tx) {
+      final task = findTask(taskId, transaction: tx);
+      if (task != null) _releaseCheckpoint(tx.db, task);
+      tx.db.execute('DELETE FROM $tableName WHERE task_id = ?', [taskId]);
+    });
   }
 }

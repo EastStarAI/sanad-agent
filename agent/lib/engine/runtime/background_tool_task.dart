@@ -4,6 +4,14 @@ import '../../core/models/tool_execution_result.dart';
 import '../../evolution/db/runtime/background_tool_task_repository.dart';
 import 'run_cancellation_scope.dart';
 
+/// Where a live call stands in an interactive wait.
+///
+/// A live call's wait is answered or ended through one durable checkpoint row:
+/// Cancel only ends a [waiting] call, a claimed answer stays [settling] until
+/// its result commits, and only a started command is [running] and stops
+/// through its ordinary cancellation scope.
+enum BackgroundToolWaitPhase { running, waiting, settling }
+
 /// One live background tool task.
 ///
 /// It owns the still-running call's future, the task's own
@@ -47,6 +55,12 @@ class BackgroundToolTask {
   Map<String, dynamic> lastProgress = const {};
   BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running;
 
+  /// Whether this call is running, waiting for the user, or committing a
+  /// claimed answer. Only [BackgroundToolWaitPhase.waiting] may lose its wait
+  /// to Cancel; a claimed answer that runs a tool becomes
+  /// [BackgroundToolWaitPhase.running] once the tool starts.
+  BackgroundToolWaitPhase waitPhase = BackgroundToolWaitPhase.running;
+
   /// Whether this task currently holds its session's queue.
   ///
   /// A task started by the model with `background: true` never holds it (a
@@ -78,6 +92,25 @@ class BackgroundToolTask {
     this.allowMove = true,
     this.notes = const [],
   }) : holdsQueue = !startedInBackground;
+
+  /// The record-only carrier the delivery owner reads for a task that is
+  /// already dead: identity and nothing that owns a process or a cancellation.
+  factory BackgroundToolTask.fromRecord(BackgroundToolTaskRecord record) =>
+      BackgroundToolTask(
+        taskId: record.taskId,
+        sessionId: record.sessionId,
+        toolCallId: record.toolCallId,
+        toolName: record.toolName,
+        runId: record.runId,
+        generation: record.generation,
+        cancellationScope: RunCancellationScope(
+          sessionId: record.sessionId,
+          runId: record.runId,
+          workItemId: null,
+          generation: record.generation,
+        ),
+        startedAt: record.createdAt,
+      );
 
   bool get isMoved => movedAt != null;
 

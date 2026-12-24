@@ -225,10 +225,6 @@ class PermissionManager {
 
     final isAllowed = decision['allowed'] == true;
     final scope = decision['scope']?.toString() ?? 'once';
-    await _checkpointStore.updateStatus(
-      requestId: requestId,
-      status: isAllowed ? 'approved' : 'denied',
-    );
     if (!isAllowed) {
       final denyComment = decision['comment']?.toString().trim();
       if (denyComment != null && denyComment.isNotEmpty) {
@@ -242,6 +238,12 @@ class PermissionManager {
       }
     }
 
+    // The side-effect gate: before the allowed call can start, its checkpoint
+    // must say it started. A crash after this write never replays the tool.
+    await _checkpointStore.updateStatus(
+      requestId: requestId,
+      status: 'executing_tool',
+    );
     await _persistDecision(
       allowed: true,
       scope: scope,
