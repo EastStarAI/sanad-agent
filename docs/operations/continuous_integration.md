@@ -64,10 +64,12 @@ Three compile-only lanes turn a native Client change into a compiler result
 instead of a review opinion: `client-ios-compile` (`macos-26`, `fvm flutter
 build ios --simulator --debug`), `client-macos-compile` (`macos-26`, `fvm
 flutter build macos --debug`), and `client-android-compile` (`ubuntu-24.04`,
-`fvm flutter build apk --debug`). Each runs only when `classify` saw a path
-under that platform's Client tree (`client/<platform>/`) or a change to
-`client/pubspec.yaml` or `client/pubspec.lock`; a full-matrix run selects all
-three. They compile only: no signing identity, secret, or private file is
+`fvm flutter build apk --debug`). Each runs when `classify` saw a path under
+that platform's Client tree (`client/<platform>/` or
+`client/third_party/*/<platform>/`) or a change to `client/pubspec.yaml` or
+`client/pubspec.lock`; a full-matrix run selects all three. The Windows and
+Linux native trees have no compile lane yet. They compile only: no signing
+identity, secret, or private file is
 needed (the Android build applies Google Services only when the untracked
 `google-services.json` exists), and they start no app, so they also run in a
 fork pull request. The D30 envelope sequences them so at most one extra macOS

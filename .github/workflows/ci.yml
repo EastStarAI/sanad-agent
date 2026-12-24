@@ -204,6 +204,19 @@ jobs:
           client_ios=false
           client_macos=false
           client_android=false
+          # A native Client file selects its own platform's compile lane,
+          # including a local plugin under `client/third_party/*/<platform>/`;
+          # the Client dependency manifests select all three because every
+          # platform build resolves them. Windows and Linux have no compile lane.
+          select_client_compile_lane() {
+            case "$1" in
+              client/ios/*|client/third_party/*/ios/*) client_ios=true ;;
+              client/macos/*|client/third_party/*/macos/*) client_macos=true ;;
+              client/android/*|client/third_party/*/android/*) client_android=true ;;
+              client/pubspec.yaml|client/pubspec.lock)
+                client_ios=true; client_macos=true; client_android=true ;;
+            esac
+          }
           # `agent/test/fixtures/cli_relay_grammar.json` is Agent-owned but the
           # Client reads it as a cross-component contract, so a change to it
           # must run the Client lanes too. Add every Agent-to-Client contract
@@ -218,16 +231,7 @@ jobs:
             if match_any "$path" "${native_patterns[@]+"${native_patterns[@]}"}"; then native_inputs=true; fi
             if match_any "$path" "${sanad_dev_patterns[@]+"${sanad_dev_patterns[@]}"}"; then sanad_dev_inputs=true; fi
             if match_any "$path" "${platform_patterns[@]+"${platform_patterns[@]}"}"; then platform_changed=true; fi
-            # A native Client file selects its own platform's compile lane; the
-            # Client dependency manifests select all three because every
-            # platform build resolves them.
-            case "$path" in
-              client/ios/*) client_ios=true ;;
-              client/macos/*) client_macos=true ;;
-              client/android/*) client_android=true ;;
-              client/pubspec.yaml|client/pubspec.lock)
-                client_ios=true; client_macos=true; client_android=true ;;
-            esac
+            select_client_compile_lane "$path"
           done < "$RUNNER_TEMP/changed"
           # A broken classifier must never skip validation, so every path that
           # matches nothing at all, every event without a changed-path diff
@@ -1105,8 +1109,9 @@ jobs:
 
   # Compile-only native lanes: a native Client change must reach a compiler, not
   # only a review. Each lane is gated on its own classify output (its platform
-  # tree or the Client dependency manifests) and needs no signing identity,
-  # secret, or private file, so it also runs in a fork pull request. D30
+  # tree, including a `client/third_party/*/<platform>/` plugin, or the Client
+  # dependency manifests) and needs no signing identity, secret, or private
+  # file, so it also runs in a fork pull request. D30
   # ordering keeps at most two macOS jobs running: the iOS lane shares stage 4
   # with `sanad-dev-platforms`, the Android lane (Ubuntu) runs beside them, and
   # the macOS lane waits for the iOS one.
@@ -1271,6 +1276,7 @@ jobs:
           scripts/ci/test_workflow_fork_guards.sh
           scripts/ci/test_pr_label_check.sh
           scripts/ci/test_platform_paths.sh
+          scripts/ci/test_compile_lane_paths.sh
           scripts/ci/test_release_macos_gate.sh
           scripts/ci/test_hosting_envelope.rb
           ! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' \
