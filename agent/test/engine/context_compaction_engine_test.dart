@@ -109,6 +109,7 @@ IndexedConversationMessage _toolResult(
   int rowId,
   String callId, {
   bool isError = false,
+  String source = 'skills/x/SKILL.md',
 }) => IndexedConversationMessage(
   rowId: rowId,
   message: Message(
@@ -120,7 +121,7 @@ IndexedConversationMessage _toolResult(
             isError: true,
             errorCode: ToolResultErrorCode.notFound,
           )
-        : ToolExecutionResult.text('Skill source: skills/x/SKILL.md\n\n# X'),
+        : ToolExecutionResult.text('Skill source: $source\n\n# X'),
   ),
 );
 
@@ -156,11 +157,11 @@ List<IndexedConversationMessage> _skillTimeline({
     ),
   ),
   _toolCall(2, 's1', 'skill_load', const {'skill': 'alpha'}),
-  _toolResult(3, 's1', isError: !loaded),
+  _toolResult(3, 's1', isError: !loaded, source: 'skills/alpha/SKILL.md'),
   _toolCall(4, 's2', 'skill_load', const {'skill': 'alpha'}),
-  _toolResult(5, 's2', isError: !loaded),
+  _toolResult(5, 's2', isError: !loaded, source: 'skills/alpha/SKILL.md'),
   _toolCall(6, 's3', 'skill_load', const {'skill': 'beta'}),
-  _toolResult(7, 's3', isError: !loaded),
+  _toolResult(7, 's3', isError: !loaded, source: 'skills/beta/SKILL.md'),
   _toolCall(8, 's4', 'skill_load', const {'skill': 'failed'}),
   _toolResult(9, 's4', isError: true),
   for (var i = 10; i <= rows; i++)
@@ -173,7 +174,7 @@ List<IndexedConversationMessage> _skillTimeline({
     ),
   if (retainedReload) ...[
     _toolCall(rows + 1, 's5', 'skill_load', const {'skill': 'beta'}),
-    _toolResult(rows + 2, 's5'),
+    _toolResult(rows + 2, 's5', source: 'skills/beta/SKILL.md'),
   ],
 ];
 
@@ -907,7 +908,7 @@ void main() {
             }),
             _toolResult(4, 'r'),
             _toolCall(5, 'l', 'skill_load', const {'skill': 'gamma'}),
-            _toolResult(6, 'l'),
+            _toolResult(6, 'l', source: '/skills/gamma/SKILL.md'),
             _toolCall(7, 'again', 'terminal', const {
               'command': 'cat /skills/alpha/SKILL.md',
             }),
@@ -922,12 +923,142 @@ void main() {
             }),
           ],
         ),
+        ['alpha', 'next', 'beta', 'gamma', 'large'],
+      );
+    });
+
+    test('a loaded and read skill is named once by its folder', () {
+      for (final loadFirst in [true, false]) {
+        final load = _toolCall(1, 'l', 'skill_load', const {
+          'skill': 'graphify',
+        });
+        final loadResult = _toolResult(
+          2,
+          'l',
+          source: '/repo/.agents/skills/graphify/SKILL.md',
+        );
+        final read = _toolCall(3, 'r', 'file_read', const {
+          'path': '/repo/.agents/skills/graphify/SKILL.md',
+        });
+        final readResult = _toolResult(4, 'r');
+        expect(
+          _removed(
+            source: loadFirst
+                ? [load, loadResult, read, readResult]
+                : [read, readResult, load, loadResult],
+          ),
+          ['graphify'],
+          reason: 'loadFirst: $loadFirst',
+        );
+      }
+    });
+
+    test('a skill whose declared name differs from its folder is named by folder', () {
+      final load = _toolCall(1, 'l', 'skill_load', const {
+        'skill': 'Sanad Pull Request Review',
+      });
+      final loadResult = _toolResult(
+        2,
+        'l',
+        source:
+            '/repo/.agents/skills/sanad-pull-request-review/SKILL.md',
+      );
+      expect(
+        _removed(source: [load, loadResult]),
+        ['sanad-pull-request-review'],
+      );
+      expect(
+        _removed(
+          source: [
+            load,
+            loadResult,
+            _toolCall(3, 'r', 'file_read', const {
+              'path':
+                  '/repo/.agents/skills/sanad-pull-request-review/SKILL.md',
+            }),
+            _toolResult(4, 'r'),
+          ],
+        ),
+        ['sanad-pull-request-review'],
+      );
+    });
+
+    test('a loaded and a read root of the same name stay distinguishable', () {
+      expect(
+        _removed(
+          source: [
+            _toolCall(1, 'l', 'skill_load', const {'skill': 'graphify'}),
+            _toolResult(
+              2,
+              'l',
+              source: '/repo/.agents/skills/graphify/SKILL.md',
+            ),
+            _toolCall(3, 'r', 'file_read', const {
+              'path': '/home/.sanad/skills/graphify/SKILL.md',
+            }),
+            _toolResult(4, 'r'),
+          ],
+        ),
         [
-          '/skills/alpha/SKILL.md',
-          '/skills/next/SKILL.md',
-          '/skills/beta/SKILL.md',
-          'gamma',
-          '/skills/large/SKILL.md',
+          '/repo/.agents/skills/graphify/SKILL.md',
+          '/home/.sanad/skills/graphify/SKILL.md',
+        ],
+      );
+    });
+
+    test('a tail skill in another root does not hide the removed load', () {
+      expect(
+        _removed(
+          source: [
+            _toolCall(1, 'l', 'skill_load', const {'skill': 'graphify'}),
+            _toolResult(
+              2,
+              'l',
+              source: '/repo/.agents/skills/graphify/SKILL.md',
+            ),
+          ],
+          tail: [
+            _toolCall(3, 'r', 'file_read', const {
+              'path': '/home/.sanad/skills/graphify/SKILL.md',
+            }),
+            _toolResult(4, 'r'),
+          ],
+        ),
+        ['/repo/.agents/skills/graphify/SKILL.md'],
+      );
+    });
+
+    test('a path outside any skill root keeps its path', () {
+      expect(
+        _removed(
+          source: [
+            _toolCall(1, 'r', 'file_read', const {
+              'path': '/tmp/foo/SKILL.md',
+            }),
+            _toolResult(2, 'r'),
+          ],
+        ),
+        ['/tmp/foo/SKILL.md'],
+      );
+    });
+
+    test('the same folder name in two roots stays distinguishable', () {
+      expect(
+        _removed(
+          source: [
+            _toolCall(1, 'a', 'file_read', const {
+              'path': '/repo/.agents/skills/graphify/SKILL.md',
+            }),
+            _toolResult(2, 'a'),
+            _toolCall(3, 'b', 'file_read', const {
+              'path': '/home/.sanad/skills/graphify/SKILL.md',
+            }),
+            _toolResult(4, 'b'),
+          ],
+        ),
+        [
+          '/repo/.agents/skills/graphify/SKILL.md',
+          '/home/.sanad/skills/graphify/SKILL.md',
         ],
       );
     });
@@ -943,7 +1074,7 @@ void main() {
             _toolCall(3, 'f', 'skill_load', const {'skill': 'failed'}),
             _toolResult(4, 'f', isError: true),
             _toolCall(5, 'k', 'skill_load', const {'skill': 'kept'}),
-            _toolResult(6, 'k'),
+            _toolResult(6, 'k', source: '/skills/kept/SKILL.md'),
             _toolCall(7, 'a', 'file_read', const {
               'path': '/skills/alpha/SKILL.md',
             }),
@@ -951,10 +1082,10 @@ void main() {
           ],
           tail: [
             _toolCall(9, 't', 'skill_load', const {'skill': 'kept'}),
-            _toolResult(10, 't'),
+            _toolResult(10, 't', source: '/skills/kept/SKILL.md'),
           ],
         ),
-        ['/skills/alpha/SKILL.md'],
+        ['alpha'],
       );
     });
 
