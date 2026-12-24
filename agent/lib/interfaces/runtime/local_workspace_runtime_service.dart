@@ -72,6 +72,7 @@ class LocalWorkspaceRuntimeService {
       getWorkspaceRecordById: _workspaceRecordById,
       resolveWorkspacePathById: _resolveWorkspacePathById,
       resolveWorkspacePath: _resolveWorkspacePath,
+      readStoredWorkspaces: _readStoredWorkspaces,
       mcpRuntimeManager: _mcpRuntimeManager,
       mcpOAuthService: _mcpOAuthService,
     );
