@@ -107,6 +107,11 @@ class _RightPanelSheetHostState extends State<RightPanelSheetHost> {
       showDragHandle: false,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
+      // The default black scrim shows through the glass and greys it out in light
+      // mode, where the muted tab labels then lose their contrast.
+      modalBarrierColor: Theme.of(context).brightness == Brightness.light
+          ? Theme.of(context).colorScheme.surface.withValues(alpha: 0.5)
+          : null,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     );
     _route = route;
