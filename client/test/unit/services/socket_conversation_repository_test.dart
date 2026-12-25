@@ -288,6 +288,11 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   }
 
   @override
+  Future<void> querySessionHistory(String sessionId) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) {
     throw UnimplementedError();
   }

@@ -330,6 +330,11 @@ abstract class ConversationRepository {
     String sessionId,
   );
 
+  Future<void> querySessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+  );
+
   Future<List<CanonicalEvent>> loadOlderSessionHistory(
     DeviceConfig agent,
     String sessionId,

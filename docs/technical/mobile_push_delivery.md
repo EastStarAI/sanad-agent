@@ -332,13 +332,42 @@ data-only message. It carries only matching identity (`sanad_instruction`,
 Every action resolves the ask through the existing `tool_permission_response`
 command; no new authorization path exists for mobile.
 
-- **Allow once**, **Allow for this session**, and **Deny** are offered only when
-  the ask is still pending in this Client and the request identity matches.
+- **Allow once**, **Allow for this session**, and **Deny** are decided by the ask
+  itself as the Agent returns it: the pending ask from a live event or the
+  cold-start `session_history` reply (`pending_permission_requests` or legacy
+  `pending_permission_request`) must match the notification's exact session and
+  request id, and its own device scope routes the answer to the Agent that raised
+  it. While a decision waits, the ask's own session is read once the connection
+  is ready through the non-activating `get_session_history` query (smallest
+  page), whose reply feeds the ask registry on the socket streams without
+  activating or replacing the open conversation. On both iPhone and Android the
+  device inventory never decides a decision (open taps still resolve their
+  registered origin through the fresh snapshot and cached session index).
+- The wait for the Agent's replayed ask is bounded to 15 s (`askWaitTimeout`)
+  counted from the moment the app takes the press (draining the native queue at
+  start or receiving the live interaction), not from a native press timestamp;
+  a proven-resolved or expired ask stays stale and a decision is never applied
+  to a newer ask of the same session. A press while offline or before the
+  devices are known retries inside that same bound and sends once when it can;
+  when the bound ends without a sent answer, the ask's conversation opens
+  through `openVerifiedPushSession` (never the active-device fallback), and if
+  even that cannot open, the press stays unacknowledged for the next start.
+  `answered` is returned only after the command left for the ask's own Agent,
+  and `opened` only after a conversation was really opened; otherwise the press
+  is neither acknowledged nor marked sent.
+- A repeated press for the same ask sends no second decision in the same run.
+  Nothing is persisted across a process close: if the app closes between the
+  press and the answer, the ask stays pending on the Agent and the user answers
+  it in the conversation. A sign-out or account switch during the wait drops
+  the press without answering or opening.
+- The native queue keeps a press until its decision was answered or its
+  conversation was opened, and only then acknowledges its `tap_id`; a dropped,
+  stale, expired, signed-out, or account-switched press is not acknowledged.
+- Desktop and browser presses keep the zero-wait behaviour: a decision with no
+  pending ask is stale and never falls back to opening a conversation.
 - **Open** (the ordinary click) navigates to the session and request.
-- A late escalation for an already resolved ask is dropped, as is any interaction
-  whose ask is unknown, expired, or names a different request. Nothing is
-  answered optimistically, and no Client state is mutated by the response: the
-  in-app prompt clears from the Agent's resolved event.
+- Nothing is answered optimistically, and no Client state is mutated by the
+  response: the in-app prompt clears from the Agent's resolved event.
 
 ## Platform prerequisites and ownership
 
@@ -357,8 +386,9 @@ command; no new authorization path exists for mobile.
   in-process FIFO of unacknowledged taps across activity recreation while
   ignoring stale detach, cancel, drain, and `ackInteraction` calls from
   superseded engines. `MobilePushService.start()` subscribes to the event
-  streams before draining `takePendingInteractions()` and acknowledges each
-  `tap_id` only after handling completes while active.
+  streams before draining `takePendingInteractions()`, and acknowledges a
+  `tap_id` while active only after its decision was answered or its
+  conversation was opened; a dropped or stale press is not acknowledged.
   `SanadFirebaseMessagingService` forwards `onNewToken` and `onMessageReceived`
   (copying `notification.title` and `notification.body` into `data` for
   foreground parsing). Background and terminated notification taps arrive as

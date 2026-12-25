@@ -707,46 +707,51 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
             builder: (context, constraints) {
               final isDesktop = constraints.maxWidth > _tabletBreakpoint;
 
-              return ValueListenableBuilder<bool>(
-                valueListenable: WindowManagerService.compactModeListenable,
-                builder: (context, isCompactWindow, _) {
-                  final deviceContent = widget.deviceContent;
-                  // One layout, always mounted: it owns the single right panel
-                  // presentation (dock or sheet), so crossing the 900 boundary
-                  // never remounts the conversation or hands the panel off
-                  // between two owners. At narrow widths the pinned sidebar is
-                  // suppressed because the drawer is Home's.
-                  final workspace = ConversationWorkspaceLayout(
-                    showSidebar: isDesktop,
-                    onSearch: () => unawaited(openConversationSearchShortcut(context)),
-                    rightPanelController: _rightPanelController,
-                    rightPanelTabRegistry: _rightPanelTabRegistry,
-                    child:
-                        deviceContent ??
-                        HomeMainContent(
-                          isMobile: !isDesktop,
-                          rightPanelController: _rightPanelController,
-                          onOpenFile: _openFileInRightPanel,
-                          pendingCardReveal: _pendingCardReveal,
-                          backgroundTasksProjection: _backgroundTasksProjection,
-                        ),
-                  );
-                  return SchedulesChromeScope(
-                    child: HomeKeyboardDismissHost(
-                      hasDeviceContent: deviceContent != null,
-                      child: HomeShellScaffold(
-                        scaffoldKey: _scaffoldKey,
-                        drawer: isDesktop ? null : const SidebarDrawer(),
-                        body: Stack(
-                          children: [
-                            Positioned.fill(child: workspace),
-                            if (_providerSetupDevice != null && deviceContent == null)
-                              ProviderSetupGate(
-                                device: _providerSetupDevice!,
-                                onReady: (readiness) => _dismissProviderSetupGate(
-                                  readiness: readiness,
-                                ),
-                                onSkip: () => _dismissProviderSetupGate(skipped: true),
+            return ValueListenableBuilder<bool>(
+              valueListenable: WindowManagerService.compactModeListenable,
+              builder: (context, isCompactWindow, _) {
+                final deviceContent = widget.deviceContent;
+                // One layout, always mounted: it owns the single right panel
+                // presentation (dock or sheet), so crossing the 900 boundary
+                // never remounts the conversation or hands the panel off
+                // between two owners. At narrow widths the pinned sidebar is
+                // suppressed because the drawer is Home's.
+                final workspace = ConversationWorkspaceLayout(
+                  showSidebar: isDesktop,
+                  // No conversation behind the panel means nothing to detail and
+                  // no files path: the toggle is absent and the panel stays
+                  // closed, while the controller and its chain stay mounted.
+                  showRightPanelToggle: selectedSession != null,
+                  onSearch: () => unawaited(openConversationSearchShortcut(context)),
+                  rightPanelController: _rightPanelController,
+                  rightPanelTabRegistry: _rightPanelTabRegistry,
+                  child:
+                      deviceContent ??
+                      HomeMainContent(
+                        isMobile: !isDesktop,
+                        showRightPanelToggle: selectedSession != null,
+                        rightPanelController: _rightPanelController,
+                        onOpenFile: _openFileInRightPanel,
+                        pendingCardReveal: _pendingCardReveal,
+                        backgroundTasksProjection: _backgroundTasksProjection,
+                      ),
+                );
+                return SchedulesChromeScope(
+                  child: HomeKeyboardDismissHost(
+                    hasDeviceContent: deviceContent != null,
+                    child: HomeShellScaffold(
+                      scaffoldKey: _scaffoldKey,
+                      drawer: isDesktop ? null : const SidebarDrawer(),
+                      body: Stack(
+                        children: [
+                          Positioned.fill(child: workspace),
+                          if (_providerSetupDevice != null && deviceContent == null)
+                            ProviderSetupGate(
+                              device: _providerSetupDevice!,
+                              onReady: (readiness) => _dismissProviderSetupGate(
+                                readiness: readiness,
+                              ),
+                              onSkip: () => _dismissProviderSetupGate(skipped: true),
                               ),
                           ],
                         ),

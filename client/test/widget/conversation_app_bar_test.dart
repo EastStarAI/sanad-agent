@@ -95,6 +95,29 @@ void main() {
       ),
       const EdgeInsets.only(top: 32, left: 88, right: 16, bottom: 8),
     );
+    // No toggle on the page: the bar reserves none of its inset, target or gap.
+    expect(
+      ConversationAppBar.contentPaddingFor(
+        isMacOS: false,
+        isMobile: true,
+        alignsWithMacOSTitleBar: false,
+        isRtl: false,
+        topInset: 32,
+        showRightPanelToggle: false,
+      ),
+      const EdgeInsetsDirectional.only(top: 32, start: 4, end: 16, bottom: 8),
+    );
+    expect(
+      ConversationAppBar.contentPaddingFor(
+        isMacOS: true,
+        isMobile: true,
+        alignsWithMacOSTitleBar: true,
+        isRtl: true,
+        topInset: 32,
+        showRightPanelToggle: false,
+      ),
+      const EdgeInsets.only(top: 3, left: 0, right: 4, bottom: 8),
+    );
   });
 
   testWidgets('mobile app bar context line reads device then workspace with a status icon', (

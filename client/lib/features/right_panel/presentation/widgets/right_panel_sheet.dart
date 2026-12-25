@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/workspace_glass_surface.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 import '../right_panel_controller.dart';
@@ -106,6 +107,11 @@ class _RightPanelSheetHostState extends State<RightPanelSheetHost> {
       showDragHandle: false,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
+      // The default black scrim shows through the glass and greys it out in light
+      // mode, where the muted tab labels then lose their contrast.
+      modalBarrierColor: Theme.of(context).brightness == Brightness.light
+          ? Theme.of(context).colorScheme.surface.withValues(alpha: 0.5)
+          : null,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     );
     _route = route;
@@ -325,20 +331,23 @@ class _RightPanelSheetState extends State<RightPanelSheet> {
                       shouldCloseOnMinExtent: true,
                       builder: (context, scrollController) {
                         if (!bodyTooShort && active != null) _syncFallbackScroll(active.id, scrollController);
-                        return Material(
+                        return WorkspaceGlassSurface(
                           key: const Key('right_panel_sheet'),
-                          color: theme.colorScheme.surface,
                           borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                          clipBehavior: Clip.antiAlias,
-                          child: SafeArea(
-                            top: false,
-                            child: _buildSheetContent(
-                              context,
-                              bodyTooShort: bodyTooShort,
-                              availableHeight: availableHeight,
-                              header: _buildHeader(theme, l10n),
-                              body: body,
-                              scrollController: scrollController,
+                          child: Material(
+                            // The shared glass paints the sheet; the Material
+                            // only carries ink and text defaults over it.
+                            type: MaterialType.transparency,
+                            child: SafeArea(
+                              top: false,
+                              child: _buildSheetContent(
+                                context,
+                                bodyTooShort: bodyTooShort,
+                                availableHeight: availableHeight,
+                                header: _buildHeader(theme, l10n),
+                                body: body,
+                                scrollController: scrollController,
+                              ),
                             ),
                           ),
                         );

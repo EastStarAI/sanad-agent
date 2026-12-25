@@ -586,6 +586,11 @@ class SocketConversationClient
   }
 
   @override
+  Future<void> querySessionHistory(String sessionId) {
+    return _commands!.querySessionHistory(sessionId);
+  }
+
+  @override
   Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) {
     return _commands!.loadOlderSessionHistory(sessionId);
   }

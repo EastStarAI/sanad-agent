@@ -8,6 +8,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_regis
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_toggle_button.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../../helpers/right_panel_registry.dart';
 
@@ -76,7 +77,7 @@ void main() {
     expect(find.text('file body lib/b.dart'), findsOneWidget);
   });
 
-  testWidgets('dock uses a 36 px single header row without title and selects short tab center', (tester) async {
+  testWidgets('dock header rests on the sidebar top row and selects a short tab center', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
     controller.open(RightPanelTab.file('a'));
@@ -86,11 +87,16 @@ void main() {
 
     expect(find.text('Panel'), findsNothing);
     expect(find.byKey(const Key('right_panel_add_tab_btn')), findsOneWidget);
-    expect(tester.getSize(find.byKey(const Key('right_panel_tab_strip'))).height, 36);
     expect(
-      tester.getRect(find.byKey(const Key('right_panel_add_tab_btn'))).left,
-      greaterThanOrEqualTo(tester.getRect(find.byKey(const Key('right_panel_tab_strip'))).right - 1),
-      reason: 'LTR: the plus menu follows the last tab',
+      tester.getSize(find.byKey(const Key('right_panel_tab_strip'))).height,
+      RightPanelHost.headerHeight(AppPlatform.isMacOS),
+      reason: 'the row derives its height from the sidebar top row, not a second set of numbers',
+    );
+    expect(
+      tester.getRect(find.byKey(const Key('right_panel_add_tab_btn'))).left -
+          tester.getRect(find.byKey(const Key('right_panel_tab_close_b'))).right,
+      lessThanOrEqualTo(4),
+      reason: 'LTR: the plus menu stands directly beside the last tab',
     );
 
     // Center of a short tab selects it instead of hitting its close button.
@@ -157,6 +163,34 @@ void main() {
       SidebarBreakpoints.macOSTrafficLightsLeadingInset,
     );
     expect(RightPanelToggleButton.edgeInset(isRtl: true, isMacOS: false), 8);
+  });
+
+  testWidgets('many tabs scroll inside the strip while the plus stays fixed and visible', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    for (var index = 0; index < 12; index++) {
+      controller.open(RightPanelTab.file('file_$index.dart'));
+    }
+
+    await pumpHost(tester, controller: controller, registry: buildTestRightPanelRegistry());
+    await tester.pumpAndSettle();
+
+    final strip = find.byKey(const Key('right_panel_tab_strip'));
+    final addRect = tester.getRect(find.byKey(const Key('right_panel_add_tab_btn')));
+    final dockRect = tester.getRect(find.byKey(const Key('right_panel_dock')));
+    expect(addRect.right, lessThanOrEqualTo(dockRect.right), reason: 'the plus never leaves the dock');
+    expect(
+      addRect.left,
+      greaterThanOrEqualTo(tester.getRect(strip).right - 1),
+      reason: 'the plus stays at the strip end while the tabs scroll under it',
+    );
+
+    final scrollable = tester.state<ScrollableState>(find.descendant(of: strip, matching: find.byType(Scrollable)));
+    expect(scrollable.position.maxScrollExtent, greaterThan(0), reason: 'the tabs overflow and scroll');
+
+    await tester.drag(strip, const Offset(300, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byKey(const Key('right_panel_add_tab_btn'))), addRect, reason: 'only the tabs scroll');
   });
 
   testWidgets('tab hover and press paint the visible pill, never ink outside it', (tester) async {

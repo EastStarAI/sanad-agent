@@ -56,7 +56,10 @@ This contract applies to `client/lib/features/notifications/`.
   consult it.
 - `NotificationAskRegistry` is the Client's bounded record of pending asks, so an
   approval from a notification can fail closed without a mounted conversation
-  surface. A `stopped` event with non-empty `kept_request_ids` keeps a matching
+  surface. It is fed by live ask events and by the cold-start `session_history`
+  reply's `pending_permission_requests` list and legacy
+  `pending_permission_request` singleton; a snapshot never overrides an existing
+  or proven-resolved ask. A `stopped` event with non-empty `kept_request_ids` keeps a matching
   pending ask pending and does not mark the session terminal; a non-kept ask is
   resolved by its own request id only, and the Agent's withdrawal remains the
   one owner of ending a kept ask's notification.
@@ -89,22 +92,50 @@ This contract applies to `client/lib/features/notifications/`.
   `event_id` dedupe against the socket copy apply unchanged), and an interaction
   requires an authenticated session and goes through the existing action router.
   A terminated Client renders from the payload alone and answers nothing until
-  the replayed ask state arrives. On both phones, the interaction path waits on
-  `GatewayConnectionCubit` bootstrap readiness and uses its fresh device
-  snapshot, matches the payload's explicit `device_id` against exactly one
-  inventory row (no hardware-identifier fallback; no match opens only the app),
-  verifies session membership strictly against that origin device (refreshing
-  via `ConversationRepository.refreshSessions` on a cache miss), rechecks
-  account/session generation and expiry, and runs drained and live taps through
-  one serial lane so acknowledgement order equals tap order; the pending
+  its pending ask arrives in a live event or the session's `session_history`
+  reply. On both phones, an open tap still waits on
+  `GatewayConnectionCubit` bootstrap readiness, matches its explicit `device_id`
+  against exactly one inventory row, verifies session membership strictly
+  against that origin device (refreshing via
+  `ConversationRepository.refreshSessions` on a cache miss), and rechecks
+  account/session generation and expiry. An Allow or Deny decision is instead
+  decided by the ask itself: the pending ask from either source must carry the
+  notification's exact session and request id, its own device scope routes the
+  response, and the device inventory never gates it on either iPhone or Android.
+  While a decision waits, the ask's own session is read once the connection is
+  ready through the non-activating `get_session_history` query (smallest page),
+  whose reply feeds the registry on the socket streams without activating or
+  storing that session in the open conversation.
+  The ask wait is bounded (`MobilePushService.askWaitTimeout`, 15 s) from the
+  moment the app takes the press (draining the native queue at start or
+  receiving the live interaction), not from a native press timestamp; a
+  proven-resolved or expired ask stays stale. A press while offline or before
+  the devices are known retries inside that same bound and sends once when it
+  can; when the bound ends without a sent answer, the ask's conversation opens
+  through `openVerifiedPushSession` (never the active-device fallback), and if
+  even that cannot open, the press stays unacknowledged for the next start.
+  `answered` is returned only after the command left for the ask's own Agent,
+  and `opened` only after a conversation was really opened; otherwise the press
+  is neither acknowledged nor marked sent. A repeated press for the same ask
+  sends no second decision in the same run. Nothing is persisted across a
+  process close: the ask stays pending on the Agent and the user answers it in
+  the conversation. A sign-out or account switch during the wait drops the
+  press without answering or opening. The native queue keeps a press until its
+  decision was answered or its conversation was opened, and only then
+  acknowledges its `tap_id`; a dropped, stale, expired, signed-out, or
+  account-switched press is not acknowledged. Drained and live interactions
+  share one serial lane so acknowledgement order equals tap order; the pending
   snapshot reserves that lane first, so a live tap arriving while it is read is
   handled after the drained taps, and each tap keeps the account generation,
-  origin device, and request id it arrived with. Android launcher
+  origin device, and request id it arrived with. Desktop and browser presses
+  keep the zero-wait behaviour: a decision with no pending ask stays stale and
+  never falls back to opening a conversation.
+  Android launcher
   intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
   is present (keeping local-only intents unchanged), pass only `sanad_envelope`
-  with `action_id = "open"` (ignored when Firebase is unconfigured), and hold
+  with `action_id = \"open\"` (ignored when Firebase is unconfigured), and hold
   unhandled taps in a bounded in-process FIFO until the active engine
-  acknowledges each `tap_id` after handling. iOS holds one bounded FIFO in
+  acknowledges each handled `tap_id`. iOS holds one bounded FIFO in
   `SanadPushCore`: sink, drain, and acknowledgement belong to the active engine
   binding, and a superseded engine's calls are ignored. Legacy local, desktop,
   and web paths keep `NotificationSessionOpener` unchanged.

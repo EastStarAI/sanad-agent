@@ -59,6 +59,24 @@ void main() {
       expect(controller.isOpen, isTrue);
     });
 
+    test('reopen restores the kept active tab and leaves an empty panel closed', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      controller.open(const RightPanelTab.conversationDetails());
+      controller.open(RightPanelTab.file('a.dart'));
+      controller.dismiss();
+
+      controller.reopen();
+      expect(controller.isOpen, isTrue);
+      expect(controller.activeTab, RightPanelTab.file('a.dart'));
+      expect(controller.tabs, hasLength(2));
+
+      final empty = RightPanelController();
+      addTearDown(empty.dispose);
+      empty.reopen();
+      expect(empty.isOpen, isFalse, reason: 'an empty panel is left to the default tabs');
+    });
+
     test('binding another device or conversation resets silently', () {
       final controller = RightPanelController();
       addTearDown(controller.dispose);

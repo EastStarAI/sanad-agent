@@ -112,8 +112,14 @@ class _Recorder {
 
   NotificationActionRouter get router => NotificationActionRouter(
     readPendingAsk: (String sessionId, {String? deviceId}) => pending?.sessionId == sessionId ? pending : null,
-    openSession: (payload) async => opened.add(payload),
-    respondToAsk: (request, intent, payload) async => responses.add(intent),
+    openSession: (payload) async {
+      opened.add(payload);
+      return true;
+    },
+    respondToAsk: (request, intent, payload) async {
+      responses.add(intent);
+      return true;
+    },
     clock: () => DateTime.utc(2026, 1, 1, 12),
   );
 }

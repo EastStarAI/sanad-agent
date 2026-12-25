@@ -628,6 +628,28 @@ class ConversationHistoryCommands {
     });
   }
 
+  /// Reads one `get_session_history` tail page without activating or storing
+  /// the session.
+  ///
+  /// Used by callers that only need the reply on the event stream, such as the
+  /// notification ask registry; the conversation store is left untouched.
+  Future<void> querySessionHistory(String sessionId) async {
+    final requestId = generateConversationRequestId();
+    final result = await _gateway.request(
+      command: 'get_session_history',
+      payload: {
+        'request_id': requestId,
+        'session_id': sessionId,
+        'limit': 1,
+      },
+      requestId: requestId,
+    );
+    if (result == null) {
+      throw StateError('Session history request failed');
+    }
+    _throwHistoryError(result);
+  }
+
   Future<List<CanonicalEvent>> loadAnchoredSessionHistory(
     String sessionId,
     String anchorEventId,

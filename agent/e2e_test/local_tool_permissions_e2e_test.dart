@@ -195,7 +195,7 @@ void main() {
   );
 
   test(
-    'parallel external file reads present permission requests one at a time',
+    'parallel external file reads each ask at once and run on their own answer',
     () async {
       final port = _pickPort();
       final sanadagentLocalDir = Directory.current;
@@ -281,7 +281,10 @@ void main() {
         }),
       );
 
+      // An approval belongs to one call, so no request waits for the answer to
+      // another: all of them are open before the first response.
       final seenPaths = <String>{};
+      final requestIds = <String>[];
       for (var index = 0; index < externalPaths.length; index++) {
         final permissionRequest = await probe.waitForDeviceEvent(
           sessionId: sessionId,
@@ -294,14 +297,12 @@ void main() {
           permissionRequest['payload']['tool_input'] as Map,
         );
         seenPaths.add(toolInput['path'].toString());
+        requestIds.add(permissionRequest['payload']['request_id'] as String);
+      }
+      expect(requestIds.toSet(), hasLength(externalPaths.length));
 
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-        expect(
-          probe.deviceEventCount(sessionId, 'tool_permission_request'),
-          index + 1,
-          reason: 'The next permission must wait for the current response.',
-        );
-
+      for (final requestId in requestIds.reversed) {
+        expect(probe.deviceEventCount(sessionId, 'final_answer'), 0);
         socket.add(
           jsonEncode({
             'type': 'execute_command',
@@ -309,7 +310,7 @@ void main() {
             'command': 'tool_permission_response',
             'payload': {
               'session_id': sessionId,
-              'request_id': permissionRequest['payload']['request_id'],
+              'request_id': requestId,
               'allowed': true,
               'scope': 'once',
               'decision': 'allow',

@@ -811,6 +811,8 @@ class ConversationCommands {
     intent: intent,
   );
 
+  Future<void> querySessionHistory(String sessionId) => _history.querySessionHistory(sessionId);
+
   Future<List<CanonicalEvent>> loadAnchoredSessionHistory(
     String sessionId,
     String anchorEventId,

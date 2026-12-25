@@ -650,6 +650,14 @@ class SocketConversationRepository
   }
 
   @override
+  Future<void> querySessionHistory(
+    DeviceConfig agent,
+    String sessionId,
+  ) {
+    return _clientFor(agent).querySessionHistory(sessionId);
+  }
+
+  @override
   Future<List<CanonicalEvent>> loadOlderSessionHistory(
     DeviceConfig agent,
     String sessionId,

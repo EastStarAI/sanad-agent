@@ -141,8 +141,12 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     );
     _actionRouter = NotificationActionRouter(
       readPendingAsk: _askRegistry.pendingFor,
+      askRegistry: _askRegistry,
+      waitTimeout: AppPlatform.isMobile ? MobilePushService.askWaitTimeout : Duration.zero,
       openSession: _opener.open,
+      openVerifiedSession: AppPlatform.isMobile ? _openVerifiedMobileSession : null,
       respondToAsk: _respondToAsk,
+      prepareAskSession: AppPlatform.isMobile ? _readAskSession : null,
     );
 
     _listenToWebPush();
@@ -463,6 +467,67 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     return '${state.userId}:$_authGeneration';
   }
 
+  Future<bool> _openVerifiedMobileSession(NotificationPayload payload) async {
+    final inventory = await _awaitAuthoritativeState();
+    if (!mounted) return false;
+    final readyAccountKey = _readSessionKey();
+    return _openPushSession(
+      payload,
+      inventory,
+      () =>
+          mounted &&
+          _authenticated &&
+          _readSessionKey() == readyAccountKey &&
+          !payload.isExpiredAt(DateTime.now()),
+    );
+  }
+
+  /// Reads the session a waiting mobile decision names once its Agent is ready.
+  ///
+  /// The query leaves the shared conversation store untouched, so an ask in
+  /// another session never activates or replaces the open conversation. Its
+  /// `session_history` reply feeds the ask registry and wakes the waiting router.
+  Future<void> _readAskSession(NotificationPayload payload) async {
+    final inventory = await _awaitAuthoritativeState();
+    if (!mounted || inventory == null) return;
+    final requestId = payload.requestId;
+    if (requestId == null ||
+        _askRegistry.findPending(
+              sessionId: payload.sessionId,
+              requestId: requestId,
+              deviceId: payload.deviceId,
+            ) !=
+            null) {
+      return;
+    }
+    final agent = _notificationAgent(
+      inventory.isEmpty ? _readDevices() : inventory,
+      payload,
+    );
+    if (agent == null) return;
+    try {
+      await _conversations.querySessionHistory(agent, payload.sessionId);
+    } catch (error) {
+      _logger.fine('could not read the ask session for a notification decision: $error');
+    }
+  }
+
+  DeviceConfig? _notificationAgent(
+    List<DeviceConfig> devices,
+    NotificationPayload payload,
+  ) {
+    for (final raw in <String?>[payload.deviceId, payload.hardwareId]) {
+      final id = raw?.trim() ?? '';
+      if (id.isEmpty) continue;
+      final matches = <DeviceConfig>[
+        for (final device in devices)
+          if (device.representsDeviceId(id)) device,
+      ];
+      if (matches.length == 1) return matches.single;
+    }
+    return null;
+  }
+
   Future<bool> _openPushSession(
     NotificationPayload payload,
     List<DeviceConfig>? inventory,
@@ -734,19 +799,20 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     }
   }
 
-  Future<void> _openDestination(ConversationDestination destination) async {
+  Future<bool> _openDestination(ConversationDestination destination) async {
     final context =
         appNavigatorKey.currentContext ??
         appNavigatorKey.currentState?.context ??
         appNavigatorKey.currentState?.overlay?.context;
     if (context == null) {
       _logger.warning('could not open a notification destination: no router context');
-      return;
+      return false;
     }
     // The requested destination is owned until a route is presented: an
     // automatic start route that lands afterwards must yield to it.
     _history?.requestDestination(destination);
     GoRouter.of(context).go(destination.routePath);
+    return true;
   }
 
   /// The typed navigation owner, when this build registers it.
@@ -754,19 +820,38 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       ? getIt<ConversationHistoryController>()
       : null;
 
-  Future<void> _respondToAsk(
+  Future<bool> _respondToAsk(
     DeviceSuspendedRequest request,
     NotificationActionIntent intent,
     NotificationPayload payload,
   ) async {
-    final agent = _opener.resolveAgent(
+    final match = _askRegistry.findPending(
       sessionId: request.sessionId,
+      requestId: request.requestId,
       deviceId: payload.deviceId,
-      hardwareId: payload.hardwareId,
     );
+    if (match == null) {
+      _logger.info('could not answer a notification approval: the ask is no longer pending');
+      return false;
+    }
+    final scope = match.deviceId.trim();
+    final DeviceConfig? agent;
+    if (scope.isNotEmpty) {
+      final matches = <DeviceConfig>[
+        for (final device in _readDevices())
+          if (device.representsDeviceId(scope)) device,
+      ];
+      agent = matches.length == 1 ? matches.single : null;
+    } else {
+      agent = _opener.resolveAgent(
+        sessionId: request.sessionId,
+        deviceId: payload.deviceId,
+        hardwareId: payload.hardwareId,
+      );
+    }
     if (agent == null) {
       _logger.warning('could not resolve the device for a notification approval');
-      return;
+      return false;
     }
     final allow = intent != NotificationActionIntent.deny;
     await _conversations.respondToSuspendedRequest(
@@ -777,6 +862,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
         scope: allow ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once') : request.scope,
       ),
     );
+    return true;
   }
 
   @override

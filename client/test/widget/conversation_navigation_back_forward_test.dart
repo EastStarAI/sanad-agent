@@ -410,6 +410,8 @@ void main() {
   testWidgets('New Conversation round-trip keeps Forward and adds one entry per navigation', (tester) async {
     history.setInitial(ConversationDestination.session(deviceId: deviceA.id, sessionId: sessionA.id));
     final router = await pumpHome(tester, AppRoutes.sessionLocation(deviceA.id, sessionA.id));
+    final panelToggle = find.byKey(const Key('right_panel_toggle_btn'));
+    expect(panelToggle, findsOneWidget, reason: 'a selected conversation has a panel behind it');
 
     await tester.tap(find.byKey(const Key('sidebar_new_session_btn')));
     await tester.pumpAndSettle();
@@ -427,6 +429,11 @@ void main() {
       ConversationDestination.session(deviceId: deviceA.id, sessionId: sessionA.id),
     ]);
     expect(history.snapshot.forwardStack, isEmpty);
+    expect(
+      panelToggle,
+      findsNothing,
+      reason: 'the new conversation page has no conversation to detail and no files path',
+    );
 
     await tester.tap(find.byKey(const Key('sidebar_back_btn')));
     await tester.pumpAndSettle();
@@ -434,12 +441,14 @@ void main() {
     expect(currentPath(router), AppRoutes.sessionLocation(deviceA.id, sessionA.id));
     expect(history.snapshot.forwardStack, [newConversation]);
     expect(history.snapshot.backStack, isEmpty);
+    expect(panelToggle, findsOneWidget, reason: 'returning to a conversation brings the toggle back');
 
     await tester.tap(find.byKey(const Key('sidebar_forward_btn')));
     await tester.pumpAndSettle();
 
     expect(currentPath(router), newConversation.routePath);
     expect(history.snapshot.current, newConversation);
+    expect(panelToggle, findsNothing);
     // Exactly one entry per user navigation: the round-trip did not accumulate
     // duplicate New Conversation identities.
     expect(history.snapshot.backStack, [

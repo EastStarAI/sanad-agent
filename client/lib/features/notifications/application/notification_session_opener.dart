@@ -15,7 +15,7 @@ class NotificationSessionOpener {
     required List<DeviceConfig> Function() readDevices,
     required List<Session> Function(String deviceId) sessionsForDevice,
     required String? Function() activeDeviceId,
-    required Future<void> Function(ConversationDestination destination) openDestination,
+    required Future<bool> Function(ConversationDestination destination) openDestination,
     required Future<void> Function() showWindow,
   })  : _readDevices = readDevices,
         _sessionsForDevice = sessionsForDevice,
@@ -26,7 +26,7 @@ class NotificationSessionOpener {
   final List<DeviceConfig> Function() _readDevices;
   final List<Session> Function(String deviceId) _sessionsForDevice;
   final String? Function() _activeDeviceId;
-  final Future<void> Function(ConversationDestination destination) _openDestination;
+  final Future<bool> Function(ConversationDestination destination) _openDestination;
   final Future<void> Function() _showWindow;
 
   static final Logger _logger = Logger('notifications.open');
@@ -68,8 +68,8 @@ class NotificationSessionOpener {
   }
 
   /// Brings Sanad forward and opens the session a notification points at.
-  Future<void> open(NotificationPayload payload) async {
-    await openSession(
+  Future<bool> open(NotificationPayload payload) {
+    return openSession(
       sessionId: payload.sessionId,
       requestId: payload.requestId,
       deviceId: payload.deviceId,
@@ -96,9 +96,8 @@ class NotificationSessionOpener {
       _logger.warning('could not resolve the device for a notification; nothing was opened');
       return false;
     }
-    await _openDestination(
+    return _openDestination(
       ConversationDestination.session(deviceId: agent.id, sessionId: sessionId),
     );
-    return true;
   }
 }

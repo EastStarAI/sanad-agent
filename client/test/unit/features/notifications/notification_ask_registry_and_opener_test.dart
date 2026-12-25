@@ -167,8 +167,7 @@ void main() {
       expect(registry.size, 0);
     });
 
-    test('tracks replay-proven resolutions even without a prior request and ignores unproven asks', () {
-      final registry = NotificationAskRegistry();
+    test('tracks replay-proven resolutions even without a prior request and ignores unproven asks', () {      final registry = NotificationAskRegistry();
 
       // Absent from memory alone is never proof of resolution.
       expect(registry.isProvenResolved(sessionId: 's1', requestId: 'r1'), isFalse);
@@ -188,6 +187,55 @@ void main() {
       registry.clear();
       expect(registry.isProvenResolved(sessionId: 's1', requestId: 'r1'), isFalse);
       expect(registry.isProvenResolved(sessionId: 's2', requestId: 'r9'), isFalse);
+    });
+
+    test('a history snapshot names pending asks from the list and legacy singleton without replacing a live ask', () {
+      final registry = NotificationAskRegistry();
+      registry.observe(<String, dynamic>{
+        'event': 'session_history',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'pending_permission_request_ids': <String>['r-list'],
+          'pending_permission_requests': <Map<String, dynamic>>[
+            <String, dynamic>{'request_id': 'r-list', 'session_id': 's1', 'tool_name': 'shell'},
+          ],
+          'pending_permission_request': <String, dynamic>{
+            'request_id': 'r-list',
+            'session_id': 's1',
+            'tool_name': 'shell',
+          },
+        },
+      });
+      expect(registry.pendingFor('s1', deviceId: 'dev-a')?.requestId, 'r-list');
+
+      final legacy = NotificationAskRegistry();
+      legacy.observe(<String, dynamic>{
+        'event': 'session_history',
+        'device_id': 'dev-b',
+        'session_id': 's2',
+        'payload': <String, dynamic>{
+          'pending_permission_request': <String, dynamic>{
+            'request_id': 'r-legacy',
+            'session_id': 's2',
+            'tool_name': 'shell',
+          },
+        },
+      });
+      expect(legacy.pendingFor('s2', deviceId: 'dev-b')?.requestId, 'r-legacy');
+      expect(legacy.isProvenResolved(sessionId: 's2', deviceId: 'dev-b', requestId: 'other'), isFalse);
+
+      registry.observe(<String, dynamic>{
+        'event': 'session_history',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'pending_permission_requests': <Map<String, dynamic>>[
+            <String, dynamic>{'request_id': 'r-older', 'session_id': 's1', 'tool_name': 'shell'},
+          ],
+        },
+      });
+      expect(registry.pendingFor('s1', deviceId: 'dev-a')?.requestId, 'r-list');
     });
 
     test('keeps two Agents with the same session id isolated', () {
@@ -291,7 +339,7 @@ void main() {
         readDevices: () => const [],
         sessionsForDevice: (_) => const [],
         activeDeviceId: () => null,
-        openDestination: (_) async {},
+        openDestination: (_) async => true,
         showWindow: () async {},
       );
 
@@ -308,6 +356,7 @@ void main() {
         openDestination: (destination) async {
           steps.add('open');
           opened.add(destination);
+          return true;
         },
         showWindow: () async => steps.add('show'),
       );
@@ -327,7 +376,10 @@ NotificationSessionOpener _opener({required List<ConversationDestination> opened
     readDevices: _devices,
     sessionsForDevice: _sessionsForDevice,
     activeDeviceId: () => 'agent-1',
-    openDestination: (destination) async => opened.add(destination),
+    openDestination: (destination) async {
+      opened.add(destination);
+      return true;
+    },
     showWindow: () async {},
   );
 }

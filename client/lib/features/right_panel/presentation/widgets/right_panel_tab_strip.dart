@@ -68,30 +68,36 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
       height: widget.height,
       child: Row(
         children: [
+          // Keep the tabs and plus together at the start and leave the sheet
+          // close button at the far end. Only the tabs shrink and scroll.
           Expanded(
-            child: tabs.isEmpty
-                ? const SizedBox.shrink()
-                : SingleChildScrollView(
-                    key: const Key('right_panel_tab_strip'),
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsetsDirectional.symmetric(horizontal: 2),
-                    child: Row(
-                      children: [
-                        for (final tab in tabs)
-                          _buildTab(
-                            context,
-                            tab,
-                            isActive: tab == activeTab,
-                            theme: theme,
-                            l10n: l10n,
+            child: Row(
+              children: [
+                Flexible(
+                  child: tabs.isEmpty
+                      ? const SizedBox.shrink()
+                      : SingleChildScrollView(
+                          key: const Key('right_panel_tab_strip'),
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsetsDirectional.symmetric(horizontal: 2),
+                          child: Row(
+                            children: [
+                              for (final tab in tabs)
+                                _buildTab(
+                                  context,
+                                  tab,
+                                  isActive: tab == activeTab,
+                                  theme: theme,
+                                  l10n: l10n,
+                                ),
+                            ],
                           ),
-                      ],
-                    ),
-                  ),
+                        ),
+                ),
+                if (menuItems.isNotEmpty) _buildAddButton(menuItems, theme, l10n),
+              ],
+            ),
           ),
-          // Right after the last tab in reading order, and outside the
-          // scroller, so many tabs never push it out of reach.
-          if (menuItems.isNotEmpty) _buildAddButton(menuItems, theme, l10n),
           if (widget.onClosePanel != null)
             IconButton(
               key: widget.closeButtonKey,
