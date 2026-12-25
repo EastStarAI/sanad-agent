@@ -333,7 +333,7 @@ class _FilesTabState extends State<FilesTab> {
           canCollapseAll: tree.hasExpandedFolders,
           onCollapseAll: tree.collapseAll,
           onRefresh: _refreshFileAndTree,
-          onToggleTree: () => widget.panel.setTreeVisible(!showTree),
+          onToggleTree: path == null ? null : () => widget.panel.setTreeVisible(!showTree),
           minTarget: 32,
           height: 36,
           isSheet: false,

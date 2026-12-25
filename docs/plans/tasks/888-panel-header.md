@@ -17,8 +17,8 @@ The right panel's toggle, tab row and plus sit on the sidebar top row's one vert
 - Client only; the docked header, tab strip, Files tab and sheet. The phone sheet keeps its own tab row height and drag behaviour.
 - One shared vertical centre in `SidebarBreakpoints.topRowCenter(isMacOS)`; the docked header is twice that tall and the fixed toggle starts at `topRowTopInset`. No second set of numbers.
 - The sidebar and panel toggles keep one colour (`onSurface` at 0.6) in both states; only the glyph changes. Other buttons, including the Files tree toggle, are untouched.
-- A Files tab with no file always shows its tree; the stored toggle applies only while a file is open and is kept for it.
-- The plus stands beside the last tab and stays fixed while only the tabs scroll.
+- A Files tab with no file always shows its tree and disables its tree toggle; the stored choice applies only while a file is open.
+- The plus stands beside the last tab and stays fixed while only the tabs scroll. The sheet close button stays at the logical end.
 - The toggle reopens on the kept active tab; only an empty panel gets the default tabs.
 - One constant `CallbackShortcuts` wrapper (empty bindings when nothing is closable), so the workspace row is never remounted.
 - The sheet reuses `WorkspaceGlassSurface` with its top radius and a transparent Material; no second blur or alpha value, and no tab body paints an opaque background over it.
@@ -38,7 +38,7 @@ The right panel's toggle, tab row and plus sit on the sidebar top row's one vert
 - [x] The toggle drops its explicit compact density so its box is the row's 24.
 - [x] One toggle colour in both states for the sidebar and panel buttons.
 - [x] Empty Files tab shows the tree; a file tab keeps the owner's choice.
-- [x] `Flexible` (loose) instead of `Expanded` in the tab strip.
+- [x] One `Expanded` groups the loosely fitted tab scroller and the plus; the sheet close button follows it.
 - [x] `RightPanelController.reopen()` and its use from the toggle.
 - [x] Always-present `CallbackShortcuts` with empty bindings when nothing is closable.
 - [x] Sheet: `WorkspaceGlassSurface` + transparent Material; the narrow tree pane's opaque surface removed.
@@ -51,7 +51,7 @@ The right panel's toggle, tab row and plus sit on the sidebar top row's one vert
 
 ## Acceptance Criteria
 - [x] macOS: the sidebar toggle, panel toggle, a tab and the plus have one vertical centre within 1 px, in LTR and RTL.
-- [x] The plus stands beside the last tab and stays visible while many tabs scroll.
+- [x] The plus stands beside the last tab and stays visible while many tabs scroll; the sheet close button stays at the opposite edge with few tabs in LTR and RTL.
 - [x] Opening an empty Files tab after hiding the tree shows the tree; switching back to a file tab keeps it hidden; a direct file open keeps it hidden.
 - [x] Reopening the panel keeps the active tab.
 - [x] Details -> file -> Details and closing keep the conversation State; closing on a file tab animates the dock width.

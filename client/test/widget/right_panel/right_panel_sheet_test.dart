@@ -135,8 +135,9 @@ void main() {
     final addRect = tester.getRect(find.byKey(const Key('right_panel_add_tab_btn')));
     final stripRect = tester.getRect(find.byKey(const Key('right_panel_tab_strip')));
     final closeRect = tester.getRect(find.byKey(const Key('right_panel_sheet_close_btn')));
-    expect(addRect.right, lessThanOrEqualTo(stripRect.left + 1));
-    expect(closeRect.right, lessThanOrEqualTo(addRect.left + 1));
+    expect(addRect.right, closeTo(stripRect.left, 1));
+    expect(closeRect.left, closeTo(tester.getRect(sheet).left, 1));
+    expect(closeRect.right, lessThan(addRect.left));
 
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
     expect(navigator.canPop(), isTrue, reason: 'the sheet is a route');
@@ -420,10 +421,17 @@ void main() {
   testWidgets('keeps 48 px touch targets and 34 px visual tab chip', (tester) async {
     final controller = RightPanelController();
     addTearDown(controller.dispose);
-    controller.open(const RightPanelTab.conversationDetails());
     controller.open(RightPanelTab.file('a.dart'));
 
     await pumpSheetHost(tester, controller: controller);
+
+    final sheetRect = tester.getRect(find.byKey(const Key('right_panel_sheet')));
+    final stripRect = tester.getRect(find.byKey(const Key('right_panel_tab_strip')));
+    final addRect = tester.getRect(find.byKey(const Key('right_panel_add_tab_btn')));
+    final closeRect = tester.getRect(find.byKey(const Key('right_panel_sheet_close_btn')));
+    expect(addRect.left, closeTo(stripRect.right, 1));
+    expect(closeRect.right, closeTo(sheetRect.right, 1));
+    expect(closeRect.left, greaterThan(addRect.right));
 
     for (final key in <Key>[
       const Key('right_panel_add_tab_btn'),

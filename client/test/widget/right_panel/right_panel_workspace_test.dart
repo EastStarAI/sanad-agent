@@ -383,6 +383,8 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
+    expect(controller.tabs, [const RightPanelTab.conversationDetails(), const RightPanelTab.files()]);
+    expect(controller.activeTab, const RightPanelTab.conversationDetails());
     expect(find.byKey(const Key('right_panel_close_btn')), findsNothing, reason: 'the dock has no close of its own');
     expect(tester.getRect(toggle), closedRect, reason: 'the toggle never moves between the two states');
 

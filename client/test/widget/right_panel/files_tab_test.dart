@@ -450,10 +450,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_tree_pane')), findsNothing);
 
-    // Opening a tree-only Files tab shows the tree again.
+    // Opening a tree-only Files tab shows the tree again, with no way to hide it.
     panel.open(const RightPanelTab.files());
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_tree_pane')), findsOneWidget);
+    expect(tester.widget<IconButton>(find.byKey(const Key('right_panel_files_tree_toggle_btn'))).onPressed, isNull);
 
     // Switching back to the file tab keeps the owner's hidden choice.
     panel.activate(RightPanelTab.file('a.dart'));
