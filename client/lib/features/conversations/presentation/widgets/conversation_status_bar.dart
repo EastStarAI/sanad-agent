@@ -29,28 +29,21 @@ class ConversationStatusBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 38,
-      child: OverflowBox(
-        minHeight: 52,
-        maxHeight: 52,
-        alignment: Alignment.topCenter,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: ConversationActivityBar(
-            key: const Key('fixed_conversation_activity_bar'),
-            clock: clock,
-            showActivity: activityEligible,
-            waitingIndicator: waitingIndicator,
-            activity: resolveCurrentActivity(
-              messages,
-              activityEligible: activityEligible,
-            ),
-            latestDescription: resolveLatestToolDescription(messages),
-            executionSnapshot: executionSnapshot,
-            isRtl: resolveConversationIsRtl(messages),
-          ),
+    return Padding(
+      key: const ValueKey('conversation_status_bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: ConversationActivityBar(
+        key: const Key('fixed_conversation_activity_bar'),
+        clock: clock,
+        showActivity: activityEligible,
+        waitingIndicator: waitingIndicator,
+        activity: resolveCurrentActivity(
+          messages,
+          activityEligible: activityEligible,
         ),
+        latestDescription: resolveLatestToolDescription(messages),
+        executionSnapshot: executionSnapshot,
+        isRtl: resolveConversationIsRtl(messages),
       ),
     );
   }

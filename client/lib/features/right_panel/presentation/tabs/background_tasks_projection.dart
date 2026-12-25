@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
+import 'package:sanad_client/utils/wire_instant.dart';
 
 /// One background task of the conversation, projected from the entries the
 /// Client already holds: the moved call's first entry and, once it ends, the
@@ -24,6 +28,8 @@ class BackgroundTaskEntry {
     required this.resultText,
     required this.partialOutput,
     required this.hasPendingCard,
+    required this.toolDetail,
+    required this.startedAt,
   });
 
   /// The globally unique task id the Agent names in both entries.
@@ -55,9 +61,15 @@ class BackgroundTaskEntry {
   /// open (the card was answered elsewhere or has not been hydrated yet).
   final bool hasPendingCard;
 
+  /// The command (or short target) the running row names instead of the raw
+  /// tool name; empty when the call carried no detail.
+  final String toolDetail;
+
+  /// When the call started, so a running row can tick its elapsed time.
+  final DateTime? startedAt;
+
   /// Whether the task still owns live work and can be stopped.
-  bool get isLive =>
-      state == BackgroundTaskState.running || state == BackgroundTaskState.awaitingUser;
+  bool get isLive => state == BackgroundTaskState.running || state == BackgroundTaskState.awaitingUser;
 
   String get title => toolName.isEmpty ? taskId : toolName;
 
@@ -79,7 +91,9 @@ class BackgroundTaskEntry {
         other.finishedAt == finishedAt &&
         other.resultText == resultText &&
         other.partialOutput == partialOutput &&
-        other.hasPendingCard == hasPendingCard;
+        other.hasPendingCard == hasPendingCard &&
+        other.toolDetail == toolDetail &&
+        other.startedAt == startedAt;
   }
 
   @override
@@ -96,6 +110,8 @@ class BackgroundTaskEntry {
     resultText,
     partialOutput,
     hasPendingCard,
+    toolDetail,
+    startedAt,
   );
 }
 
@@ -136,8 +152,7 @@ List<BackgroundTaskEntry> projectBackgroundTasks(
 }) {
   final byTaskId = <String, _TaskAccumulator>{};
 
-  _TaskAccumulator accumulator(String taskId) =>
-      byTaskId.putIfAbsent(taskId, () => _TaskAccumulator(taskId));
+  _TaskAccumulator accumulator(String taskId) => byTaskId.putIfAbsent(taskId, () => _TaskAccumulator(taskId));
 
   for (final event in events) {
     final background = event.background;
@@ -148,6 +163,8 @@ List<BackgroundTaskEntry> projectBackgroundTasks(
       if (task.toolName.isEmpty) task.toolName = event.toolName ?? '';
       task.toolCallId ??= event.toolCallId;
       task.sessionId ??= event.sessionId;
+      if (task.toolDetail.isEmpty) task.toolDetail = _toolDetailOf(event);
+      task.startedAt ??= WireInstant.tryParse(event.metadata?['started_at']) ?? event.timestamp;
       if (task.toolCallId case final callId?) {
         task.hasPendingCard = awaitingRequestIdsByToolCallId.containsKey(callId);
         task.pendingRequestId ??= awaitingRequestIdsByToolCallId[callId];
@@ -156,8 +173,7 @@ List<BackgroundTaskEntry> projectBackgroundTasks(
       if (task.finishedAt == null) {
         final state = backgroundTaskStateFromToken(background.state);
         task.state =
-            state == BackgroundTaskState.running &&
-                awaitingRequestIdsByToolCallId.containsKey(event.toolCallId)
+            state == BackgroundTaskState.running && awaitingRequestIdsByToolCallId.containsKey(event.toolCallId)
             ? BackgroundTaskState.awaitingUser
             : state;
       }
@@ -257,8 +273,7 @@ class BackgroundTasksView {
   /// theirs: a finished task and a task waiting for the user are not running.
   List<BackgroundTaskEntry> get runningTasks => [
     for (final task in tasks)
-      if (task.state == BackgroundTaskState.running && !task.hasPendingCard)
-        task,
+      if (task.state == BackgroundTaskState.running && !task.hasPendingCard) task,
   ];
 
   /// Durable tasks waiting for the user whose card this Client does not hold.
@@ -281,8 +296,7 @@ class BackgroundTasksView {
   bool get isEmpty => tasks.isEmpty && waitingRequests.isEmpty;
 
   static bool _isBackgroundEvent(CanonicalEvent event) =>
-      event.metadata?['background'] is Map ||
-      event.metadata?['origin_kind']?.toString().trim() == 'background_result';
+      event.metadata?['background'] is Map || event.metadata?['origin_kind']?.toString().trim() == 'background_result';
 
   @override
   bool operator ==(Object other) =>
@@ -339,9 +353,7 @@ class BackgroundTasksProjection {
         if (BackgroundTasksView._isBackgroundEvent(event)) event,
     ];
     final waiting = _waitingRequests(pendingRequests, sessionId);
-    if (_projected &&
-        _sameEvents(backgroundEvents, _backgroundEvents) &&
-        listEquals(waiting, _waiting)) {
+    if (_projected && _sameEvents(backgroundEvents, _backgroundEvents) && listEquals(waiting, _waiting)) {
       return _view;
     }
     _backgroundEvents = backgroundEvents;
@@ -365,6 +377,24 @@ String? _backgroundResultStatus(CanonicalEvent event) {
   return status == null || status.isEmpty ? null : status;
 }
 
+String _toolDetailOf(CanonicalEvent event) {
+  final input = event.toolInput;
+  Map<String, dynamic>? map;
+  if (input is Map) {
+    map = Map<String, dynamic>.from(input);
+  } else if (input is String) {
+    try {
+      final decoded = jsonDecode(input);
+      if (decoded is Map) map = Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+  }
+  if (map != null) {
+    final command = map['command']?.toString().trim();
+    if (command != null && command.isNotEmpty) return command.replaceAll(RegExp(r'\s+'), ' ');
+  }
+  return ToolPresentationHelper.getToolDetailSuffix(event).trim();
+}
+
 class _TaskAccumulator {
   _TaskAccumulator(this.taskId);
 
@@ -380,6 +410,8 @@ class _TaskAccumulator {
   String? resultText;
   String? partialOutput;
   bool hasPendingCard = false;
+  String toolDetail = '';
+  DateTime? startedAt;
 
   BackgroundTaskEntry toEntry() => BackgroundTaskEntry(
     taskId: taskId,
@@ -394,5 +426,7 @@ class _TaskAccumulator {
     resultText: resultText,
     partialOutput: partialOutput,
     hasPendingCard: hasPendingCard,
+    toolDetail: toolDetail,
+    startedAt: startedAt,
   );
 }

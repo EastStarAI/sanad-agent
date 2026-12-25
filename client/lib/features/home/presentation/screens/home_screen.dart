@@ -280,9 +280,6 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   /// and the status bar read the same cached view.
   final BackgroundTasksProjection _backgroundTasksProjection = BackgroundTasksProjection();
 
-  void _openPendingCard(String sessionId, String requestId) =>
-      _pendingCardReveal.reveal(sessionId, requestId);
-
   /// Skips one waiting request through the same conversation cubit its card
   /// uses; the Agent never runs a skipped permission's command. Returns
   /// whether the answer was sent so the tab can say when it was not.
@@ -327,7 +324,6 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       fileViewerStore: _fileViewerStore,
       onCancelBackgroundTask: _cancelBackgroundTask,
       onSkipWaitingRequest: _skipWaitingRequest,
-      onOpenPendingCard: _openPendingCard,
       backgroundTasksProjection: _backgroundTasksProjection,
     );
     _applyInitialSessionSelection();
@@ -648,113 +644,111 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
 
     return ConversationSearchShortcut(
       child: BlocListener<SessionCubit, SessionState>(
-      listenWhen: (previous, current) {
-        final previousSession = previous.selectedSession;
-        final currentSession = current.selectedSession;
-        return previousSession?.id != currentSession?.id || previousSession?.deviceId != currentSession?.deviceId;
-      },
-      listener: (context, state) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!context.mounted) return;
-          final session = state.selectedSession;
-          final deviceId = session?.deviceId;
-          if (session == null || deviceId == null || session.id.isEmpty) return;
-          // Only the first send that still owns its route may move it: the
-          // typed draft it started from is carried by the submission, never
-          // read back from the current history. Every other selection change
-          // belongs to an explicit navigation (sidebar tap, Back/Forward, deep
-          // link) that already owns the route, so it must never be overridden.
-          final draft = context
-              .read<SessionMessagesCubit>()
-              .takeFirstTurnDraft(session.id);
-          if (draft == null) return;
-          final historyCtrl = getIt<ConversationHistoryController>();
-          final destination = ConversationDestination.session(
-            deviceId: deviceId,
-            sessionId: session.id,
-          );
-          navTrace(
-            'home.selectionListener',
-            'promote ${destTrace(draft)} -> ${destTrace(destination)}',
-          );
-          if (_goAutomatically(destination, from: draft)) {
-            historyCtrl.replaceCurrent(destination);
-          }
-        });
-      },
-      child: BlocListener<DeviceCubit, DeviceState>(
         listenWhen: (previous, current) {
-          final previousDevice = previous is DeviceActive ? previous.activeAgent : null;
-          final currentDevice = current is DeviceActive ? current.activeAgent : null;
-          if (previousDevice?.id != currentDevice?.id) return true;
-          // Entering the zero-device state is a Home-eligibility change even
-          // when the active device did not change shape (pending -> empty).
-          if (AccountLanding.shouldLeaveHome(current)) return true;
-          return previousDevice?.isOnline != currentDevice?.isOnline;
+          final previousSession = previous.selectedSession;
+          final currentSession = current.selectedSession;
+          return previousSession?.id != currentSession?.id || previousSession?.deviceId != currentSession?.deviceId;
         },
         listener: (context, state) {
-          _leaveHomeWhenNoDeviceSurface();
-          final activeDevice = state is DeviceActive ? state.activeAgent : null;
-          if (_skippedDeviceId != null && _skippedDeviceId != activeDevice?.id) {
-            _skippedDeviceId = null;
-          }
-          unawaited(_checkProviderSetupForActiveDevice(state));
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!context.mounted) return;
+            final session = state.selectedSession;
+            final deviceId = session?.deviceId;
+            if (session == null || deviceId == null || session.id.isEmpty) return;
+            // Only the first send that still owns its route may move it: the
+            // typed draft it started from is carried by the submission, never
+            // read back from the current history. Every other selection change
+            // belongs to an explicit navigation (sidebar tap, Back/Forward, deep
+            // link) that already owns the route, so it must never be overridden.
+            final draft = context.read<SessionMessagesCubit>().takeFirstTurnDraft(session.id);
+            if (draft == null) return;
+            final historyCtrl = getIt<ConversationHistoryController>();
+            final destination = ConversationDestination.session(
+              deviceId: deviceId,
+              sessionId: session.id,
+            );
+            navTrace(
+              'home.selectionListener',
+              'promote ${destTrace(draft)} -> ${destTrace(destination)}',
+            );
+            if (_goAutomatically(destination, from: draft)) {
+              historyCtrl.replaceCurrent(destination);
+            }
+          });
         },
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isDesktop = constraints.maxWidth > _tabletBreakpoint;
+        child: BlocListener<DeviceCubit, DeviceState>(
+          listenWhen: (previous, current) {
+            final previousDevice = previous is DeviceActive ? previous.activeAgent : null;
+            final currentDevice = current is DeviceActive ? current.activeAgent : null;
+            if (previousDevice?.id != currentDevice?.id) return true;
+            // Entering the zero-device state is a Home-eligibility change even
+            // when the active device did not change shape (pending -> empty).
+            if (AccountLanding.shouldLeaveHome(current)) return true;
+            return previousDevice?.isOnline != currentDevice?.isOnline;
+          },
+          listener: (context, state) {
+            _leaveHomeWhenNoDeviceSurface();
+            final activeDevice = state is DeviceActive ? state.activeAgent : null;
+            if (_skippedDeviceId != null && _skippedDeviceId != activeDevice?.id) {
+              _skippedDeviceId = null;
+            }
+            unawaited(_checkProviderSetupForActiveDevice(state));
+          },
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isDesktop = constraints.maxWidth > _tabletBreakpoint;
 
-            return ValueListenableBuilder<bool>(
-              valueListenable: WindowManagerService.compactModeListenable,
-              builder: (context, isCompactWindow, _) {
-                final deviceContent = widget.deviceContent;
-                // One layout, always mounted: it owns the single right panel
-                // presentation (dock or sheet), so crossing the 900 boundary
-                // never remounts the conversation or hands the panel off
-                // between two owners. At narrow widths the pinned sidebar is
-                // suppressed because the drawer is Home's.
-                final workspace = ConversationWorkspaceLayout(
-                  showSidebar: isDesktop,
-                  onSearch: () => unawaited(openConversationSearchShortcut(context)),
-                  rightPanelController: _rightPanelController,
-                  rightPanelTabRegistry: _rightPanelTabRegistry,
-                  child:
-                      deviceContent ??
-                      HomeMainContent(
-                        isMobile: !isDesktop,
-                        rightPanelController: _rightPanelController,
-                        onOpenFile: _openFileInRightPanel,
-                        pendingCardReveal: _pendingCardReveal,
-                        backgroundTasksProjection: _backgroundTasksProjection,
-                      ),
-                );
-                return SchedulesChromeScope(
-                  child: HomeKeyboardDismissHost(
-                    hasDeviceContent: deviceContent != null,
-                    child: HomeShellScaffold(
-                      scaffoldKey: _scaffoldKey,
-                      drawer: isDesktop ? null : const SidebarDrawer(),
-                      body: Stack(
-                        children: [
-                          Positioned.fill(child: workspace),
-                          if (_providerSetupDevice != null && deviceContent == null)
-                            ProviderSetupGate(
-                              device: _providerSetupDevice!,
-                              onReady: (readiness) => _dismissProviderSetupGate(
-                                readiness: readiness,
+              return ValueListenableBuilder<bool>(
+                valueListenable: WindowManagerService.compactModeListenable,
+                builder: (context, isCompactWindow, _) {
+                  final deviceContent = widget.deviceContent;
+                  // One layout, always mounted: it owns the single right panel
+                  // presentation (dock or sheet), so crossing the 900 boundary
+                  // never remounts the conversation or hands the panel off
+                  // between two owners. At narrow widths the pinned sidebar is
+                  // suppressed because the drawer is Home's.
+                  final workspace = ConversationWorkspaceLayout(
+                    showSidebar: isDesktop,
+                    onSearch: () => unawaited(openConversationSearchShortcut(context)),
+                    rightPanelController: _rightPanelController,
+                    rightPanelTabRegistry: _rightPanelTabRegistry,
+                    child:
+                        deviceContent ??
+                        HomeMainContent(
+                          isMobile: !isDesktop,
+                          rightPanelController: _rightPanelController,
+                          onOpenFile: _openFileInRightPanel,
+                          pendingCardReveal: _pendingCardReveal,
+                          backgroundTasksProjection: _backgroundTasksProjection,
+                        ),
+                  );
+                  return SchedulesChromeScope(
+                    child: HomeKeyboardDismissHost(
+                      hasDeviceContent: deviceContent != null,
+                      child: HomeShellScaffold(
+                        scaffoldKey: _scaffoldKey,
+                        drawer: isDesktop ? null : const SidebarDrawer(),
+                        body: Stack(
+                          children: [
+                            Positioned.fill(child: workspace),
+                            if (_providerSetupDevice != null && deviceContent == null)
+                              ProviderSetupGate(
+                                device: _providerSetupDevice!,
+                                onReady: (readiness) => _dismissProviderSetupGate(
+                                  readiness: readiness,
+                                ),
+                                onSkip: () => _dismissProviderSetupGate(skipped: true),
                               ),
-                              onSkip: () => _dismissProviderSetupGate(skipped: true),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      ), // end BlocListener<DeviceCubit>
+                  );
+                },
+              );
+            },
+          ),
+        ), // end BlocListener<DeviceCubit>
       ), // end ConversationSearchShortcut
     );
   }

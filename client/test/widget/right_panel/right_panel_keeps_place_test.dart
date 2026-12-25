@@ -380,7 +380,7 @@ void main() {
     ]);
 
     await pumpApp(tester, size: const Size(390, 844));
-    expect(find.byKey(const Key('tool_background_chip_call-1')), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_mark_task-1')), findsOneWidget);
     final openIcon = find.byKey(const Key('tool_open_background_tasks_call-1'));
     expect(openIcon, findsOneWidget);
 

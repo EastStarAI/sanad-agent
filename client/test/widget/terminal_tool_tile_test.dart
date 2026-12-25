@@ -217,7 +217,7 @@ void main() {
     },
   );
 
-  testWidgets('a running capable call shows both controls and sends one request each', (
+  testWidgets('a foreground running call shows only the layers send control', (
     tester,
   ) async {
     final sent = <String>[];
@@ -231,27 +231,20 @@ void main() {
       ),
     );
 
-    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsOneWidget);
-    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsOneWidget);
-    final cancelIcon = tester.widget<Icon>(
-      find.descendant(
-        of: find.byKey(const Key('tool_cancel_call_call-1')),
-        matching: find.byType(Icon),
-      ),
+    final sendFinder = find.byKey(const Key('tool_send_to_background_call-1'));
+    expect(sendFinder, findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+    final sendIcon = tester.widget<Icon>(
+      find.descendant(of: sendFinder, matching: find.byType(Icon)),
     );
-    expect(
-      cancelIcon.size,
-      ConversationActionStyle.iconSize,
-      reason: 'the x shares the copy button action style',
-    );
+    expect(sendIcon.icon, Icons.layers_outlined);
+    expect(sendIcon.size, ConversationActionStyle.iconSize);
 
-    await tester.tap(find.byKey(const Key('tool_send_to_background_call-1')));
-    await tester.tap(find.byKey(const Key('tool_cancel_call_call-1')));
+    await tester.tap(sendFinder);
     await tester.pump();
 
     expect(sent, ['call-1']);
-    expect(cancelled, ['call-1']);
-    // No optimistic terminal state: the row is still the running call.
+    expect(cancelled, isEmpty);
     expect(
       find.byKey(const Key('tool_running_progress_indicator')),
       findsOneWidget,
@@ -356,7 +349,7 @@ void main() {
     expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
   });
 
-  testWidgets('background row shows chip, task id, and moved time in English and Arabic RTL', (tester) async {
+  testWidgets('background row shows only the layers mark in English and Arabic RTL', (tester) async {
     final movedAt = DateTime.utc(2026, 12, 23, 10, 0, 30);
     final event = CanonicalEvent(
       id: 'tool-bg-badge',
@@ -387,11 +380,14 @@ void main() {
         home: Scaffold(body: EventTile(event: event)),
       ),
     );
-    expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
-    expect(find.text('Background'), findsOneWidget);
-    expect(find.byKey(const Key('tool_background_task_id_task-12345678-abcd')), findsOneWidget);
-    expect(find.text('task-123'), findsOneWidget);
-    expect(find.byKey(const Key('tool_background_moved_at_task-12345678-abcd')), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_mark_task-12345678-abcd')), findsOneWidget);
+    expect(find.byIcon(Icons.layers), findsOneWidget);
+    expect(find.byIcon(Icons.schedule_rounded), findsNothing);
+    expect(find.byTooltip('Background'), findsOneWidget);
+    expect(find.textContaining('Background'), findsNothing);
+    expect(find.byKey(const Key('tool_background_task_id_task-12345678-abcd')), findsNothing);
+    expect(find.textContaining('task-123'), findsNothing);
+    expect(find.byKey(const Key('tool_background_moved_at_task-12345678-abcd')), findsNothing);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -404,16 +400,8 @@ void main() {
         ),
       ),
     );
-    expect(find.text('في الخلفية'), findsOneWidget);
-    final idDirection = tester.widget<Directionality>(
-      find
-          .ancestor(
-            of: find.byKey(const Key('tool_background_task_id_task-12345678-abcd')),
-            matching: find.byType(Directionality),
-          )
-          .first,
-    );
-    expect(idDirection.textDirection, TextDirection.ltr);
+    expect(find.byTooltip('في الخلفية'), findsOneWidget);
+    expect(find.textContaining('task-123'), findsNothing);
   });
 
   testWidgets('machine background result renders as a system row, never a user bubble, and leaves the first row unchanged', (
@@ -497,27 +485,20 @@ void main() {
       liveState.apply(event);
     }
     await tester.pumpWidget(buildList(liveState.events));
-    expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
-    expect(find.byKey(const Key('tool_background_task_id_task-99')), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_mark_task-99')), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_task_id_task-99')), findsNothing);
     expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsOneWidget);
     expect(find.byType(UserMessageTile), findsNothing);
-    final movedTimeBefore = tester.widget<Text>(
-      find.byKey(const Key('tool_background_moved_at_task-99')),
-    ).data;
 
-    // Second row arrives: the first row keeps its place and text but a
-    // finished task has no stop control, live as after a reload.
+    // Second row arrives: the first row keeps its mark but a finished task has
+    // no stop control, live as after a reload.
     liveState.apply(liveSecond);
     await tester.pumpWidget(buildList(liveState.events));
     expect(find.byType(UserMessageTile), findsNothing);
     expect(find.byKey(const Key('background-result-event-task-99')), findsOneWidget);
     expect(find.text('Background task finished'), findsOneWidget);
-    expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_mark_task-99')), findsOneWidget);
     expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsNothing);
-    expect(
-      tester.widget<Text>(find.byKey(const Key('tool_background_moved_at_task-99'))).data,
-      movedTimeBefore,
-    );
 
     // Tap expands the machine result detail.
     await tester.tap(find.byKey(const Key('background-result-event-task-99')));
@@ -574,13 +555,9 @@ void main() {
     );
     await tester.pumpWidget(buildList(reloaded));
     expect(find.byType(UserMessageTile), findsNothing);
-    expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
-    expect(find.byKey(const Key('tool_background_task_id_task-99')), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_mark_task-99')), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_task_id_task-99')), findsNothing);
     expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsNothing);
-    expect(
-      tester.widget<Text>(find.byKey(const Key('tool_background_moved_at_task-99'))).data,
-      movedTimeBefore,
-    );
     expect(find.byKey(const Key('background-result-event-task-99')), findsOneWidget);
     expect(find.text('Background task finished'), findsOneWidget);
 

@@ -231,10 +231,10 @@ when its moved row is outside the fetched page, and a sibling the list names
 stays answerable. A live background result ends its task's card immediately,
 without a follow-up snapshot.
 
-The Background tasks tab rows of a waiting task lead back to that card: the
-row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
-session and request id of the card, the conversation seeks by timeline item
-index (`StreamRevealTimelineController.seekToItemIndex`) - bisecting the known
+Timeline reveal requests stay owned by `PendingCardRevealController` (owned by
+the Home screen): a reveal names the session and request id of the card, the
+conversation seeks by timeline item index
+(`StreamRevealTimelineController.seekToItemIndex`) - bisecting the known
 scroll extent by item index, guided by the view's built index range, until the
 card's row is built and mounted however far above the open anchor it sits - and
 the mounted row highlights that card once per reveal request and reveals it
@@ -243,11 +243,12 @@ timeline's known composer inset, so a card that fits shows completely above the
 composer and a card taller than the visible band aligns to its top; bounded
 post-frame recomputation keeps that target correct while a seek lays out newly
 built rows or a kept-alive card, and the reveal ends tail follow and queued
-frames like a user scroll away. On the phone sheet the tab dismisses the sheet
-first. The intent stays in the controller until a destination mounts and
-consumes it, so a request made while the tail is offscreen is not lost, and a
-stale intent never fires in another conversation. A row whose card the Client
-does not hold still expands its details instead. When an explicit
+frames like a user scroll away. The intent stays in the controller until a
+destination mounts and consumes it, so a request made while the tail is
+offscreen is not lost, and a stale intent never fires in another conversation.
+The Background tasks tab no longer asks for a reveal: it renders the same
+answerable card inline in its Waiting section, and a waiting task whose card
+the Client does not hold still expands its compact details row instead. When an explicit
 `tool_permission_resolved` ends a waiting card, `PendingCardLifecycle` asks
 `ConversationState.resumeAwaitingBackgroundRow` to move that call's
 `awaiting_user` row back to `running` immediately (mirroring
@@ -265,28 +266,37 @@ nothing while both live transitions update the row immediately.
 The tab renders one list in two sections. "Waiting for you" holds every
 effective pending request - question, permission, or secret - whether or not
 its task moved to the background, plus a durable `awaiting_user` task whose
-card this Client does not hold (a row with details but no link); a task with a
-waiting card appears only there. "Running in the background" holds live
-background tasks that have no waiting card. Each waiting row is a compact link
-to the card, never a second card instance, so a card keeps its drafts, keys,
-and local state; each running row expands its details or stops its task. Skip
-all sends `allowed: false` with `decision: 'skip'` through the same
-suspended-request path as a single skip and never runs a skipped permission's
-command; a skipped connector elicitation carries the `decline` action the Agent
-requires instead of none. Stop all cancels every running task that names a tool
-call. Both ask for confirmation only when their count is above one, counted by
-requests or tasks, not by the ids they can address. An answer or cancel that
-never left the Client (the Agent is unreachable) removes nothing and shows one
-"not sent" message, so the pending request stays in sight. A finished task
-leaves both sections and stays in the conversation.
+card this Client does not hold (a compact row with details); a task with a
+waiting card appears only there. Each waiting request renders inline as the
+same `ConversationPermissionCard` answerable in place (container key
+`waiting_request_<id>`, shared `WaitingCardFrame`), never as a link that
+scrolls the conversation. "Running in the background" holds live background
+tasks that have no waiting card and renders each as the shared one-line tool
+row (`ToolRowLayout`, localized `Running: <command>` title, ticking duration,
+layers mark, stop action) with no long task id and expandable details. Section
+headers keep the complete localized title (wrapped when narrow, never
+ellipsized), the count, and the small-text Skip all / Stop all action, which
+never overlap. Skip all sends `allowed: false` with `decision: 'skip'` through
+the same suspended-request path as a single skip and never runs a skipped
+permission's command; a skipped connector elicitation carries the `decline`
+action the Agent requires instead of none. Stop all cancels every running task
+that names a tool call. Both ask for confirmation only when their count is
+above one, counted by requests or tasks, not by the ids they can address. An
+answer or cancel that never left the Client (the Agent is unreachable) removes
+nothing and shows one "not sent" message, so the pending request stays in
+sight. A finished task leaves both sections and stays in the conversation.
 
 The same `BackgroundTasksProjection` instance feeds the status indicator the
-activity bar shows beside the elapsed timer: it names only non-zero counts
-("N running in the background", "M waiting for you"), counts an unheld waiting
-task like a waiting card, keeps the bar visible while the Agent is idle, and
-opens this tab. The indicator is bounded inside the bar and ellipsizes its
-label, so a narrow bar at a large text size never overflows. There is one
-waiting list and one store for the tab, the indicator, and the timeline cards.
+activity bar shows beside the elapsed timer: it renders one compact pill of
+non-zero icon-plus-count pairs (sync icon + running count, raised-hand icon +
+waiting count), carries the full localized sentence ("N running in the
+background", "M waiting for you") in semantics and tooltip instead of visible
+text, counts an unheld waiting task like a waiting card, keeps the bar visible
+while the Agent is idle, and opens this tab. The pill sits in the bar's natural
+height with vertical padding instead of inside a fixed-height clipping box, so
+a narrow bar or large text size never cuts it; section and activity rows never
+ellipsize its counts. There is one waiting list and one store for the tab, the
+indicator, and the timeline cards.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An
@@ -304,28 +314,42 @@ background result rows (such as `shell_execute`) visible. Structured output on
 that entry remains a future Agent field; until then the Client reads the
 pinned `Output:` section.
 
-The pending cards share the composer's material through `ComposerSurface`,
-which owns the fill opacity, outline alpha, radius and blur radius once. Cards
-inside the scrolling timeline take the same translucent fill without the
-backdrop filter: a filtered layer there captures its backdrop on every frame it
+The pending cards share the composer's material through `ComposerSurface`
+behind one `WaitingCardFrame`, which owns the small title icon, title, optional
+title trailing slot, body and end-aligned action row for permission, question
+and secret cards in the timeline, the composer and the Background tasks list.
+The frame takes the translucent fill without the backdrop filter everywhere: a
+filtered layer inside a scrolling list captures its backdrop on every frame it
 repaints. A revealed card blends its highlight over that fill and keeps the
 primary outline. When the composer's blur is off, `BrainActivityView` uses the
 same `showComposerBlur` state for both the composer and the waiting cards so both
 surfaces stay solid, and a revealed card blends its highlight over that solid
-fill.
+fill. Permission cards put Deny, the Always allow menu (Allow in this
+conversation / Allow in this workspace) and Allow once at the reading-direction
+end, keep the optional deny comment out of the layout until Deny asks for it,
+and never render a close X. Question cards have no dismiss-all X: short options
+wrap, long options take one line each, the custom answer stays reachable, and
+Skip is always last and shares the previous action's line whenever the pair
+fits. Secret cards show reason, fields, vault notice and Skip / Save to vault in
+that order, with Save emphasised.
 
-A tool row's x cancels only live work: it renders while the call runs or its
-background task still waits (running or awaiting the user), and never on a
-settled task even when the Background tasks entry icon remains. On narrow rows
-(under 600 px) the tool row header wraps the background badge and controls onto
-the next line, and the badge itself wraps its chip, task id, and timestamp so
-they fit at 320 px with 2x text in Arabic and English; wider rows keep the
-single-line layout that ellipsizes a long command to leave room for the badge
-and controls. On phones, the open and cancel controls use 44×44 touch targets
-with the glyph size unchanged. While the Agent is offline the Background tasks
-list disables its stop icon with a localized offline tooltip, live and in the
-phone sheet, instead of dropping a cancel request on a closed connection. The
-plus-menu availability check
+A tool row stays one line: `ToolRowLayout` gives the title the remaining
+width and reserves the background-mark slot, the fixed duration column and the
+icon-only end action on every tool call, so durations align in one column across
+foreground, background, running and completed rows. A moved call shows the
+layers mark (`Icons.layers`) instead of a clock, word, timestamp or task id;
+when the Background tasks panel is reachable and the scope advertises that tool,
+the mark is a tappable control keyed `tool_open_background_tasks_<callId>` that
+opens the panel, otherwise it is a quiet tooltip. The end action is icon-only
+and only for live work: a foreground running call gets Send to background
+(`Icons.layers_outlined`, key `tool_send_to_background_<callId>`), a call whose
+background task is running gets Stop (`Icons.stop_rounded`, error colour, key
+`tool_cancel_call_<callId>`), and a settled call gets nothing. On phones the
+action uses a 48×48 target and the interactive mark 44×44; desktop keeps the
+compact 30px action and 26px mark, and no phone row wraps the task id. While
+the Agent is offline the Background tasks list disables its stop icon with a
+localized offline tooltip, live and in the phone sheet, instead of dropping a
+cancel request on a closed connection. The plus-menu availability check
 (`agentAdvertisesBackgroundTools`) reads `SessionCubit` and
 `DeviceCapabilitiesCubit` non-nullably so a missing scope fails loudly instead
 of presenting as an unsupported Agent.

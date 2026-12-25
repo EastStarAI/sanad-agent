@@ -5,14 +5,13 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
-import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
-/// Supplies the two background tool controls to every tool row in the
+/// Supplies the background tool controls to every tool row in the
 /// conversation timeline.
 ///
 /// The controls are shown only when the presented Agent advertised the
@@ -37,11 +36,10 @@ class BackgroundToolControlsScope extends InheritedWidget {
   /// Sends one cancel request for the named tool call.
   final Future<void> Function(String toolCallId) onCancelToolCall;
 
-  bool supportsTool(String toolName) =>
-      backgroundCapableTools.contains(toolName);
+  bool supportsTool(String toolName) => backgroundCapableTools.contains(toolName);
 
-  static BackgroundToolControlsScope? maybeOf(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<BackgroundToolControlsScope>();
+  static BackgroundToolControlsScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BackgroundToolControlsScope>();
 
   @override
   bool updateShouldNotify(BackgroundToolControlsScope oldWidget) =>
@@ -70,30 +68,27 @@ class BackgroundToolControlsHost extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tools = context.select<DeviceCapabilitiesCubit, Set<String>>(
-      (cubit) =>
-          cubit.state.getForAgent(deviceId ?? '').backgroundCapableTools,
+      (cubit) => cubit.state.getForAgent(deviceId ?? '').backgroundCapableTools,
     );
     final input = context.read<ConversationInputCubit>();
     return BackgroundToolControlsScope(
       backgroundCapableTools: tools,
-      onSendToBackground: (toolCallId) =>
-          input.requestToolBackground(toolCallId: toolCallId),
-      onCancelToolCall: (toolCallId) =>
-          input.cancelToolCall(toolCallId: toolCallId),
+      onSendToBackground: (toolCallId) => input.requestToolBackground(toolCallId: toolCallId),
+      onCancelToolCall: (toolCallId) => input.cancelToolCall(toolCallId: toolCallId),
       child: child,
     );
   }
 }
 
-/// The "Send to background" text button and the small x of one tool row.
+/// The one icon-only end control of a running tool row.
 ///
 /// The row follows the Agent's events: this widget never writes a terminal
-/// state. "Send to background" appears on a still-running call; the x appears
-/// while the call runs and while its background task is still running.
+/// state. A foreground call that still runs gets Send to background; a task
+/// that already runs in the background gets Stop. A settled row gets nothing.
 class BackgroundToolControls extends StatelessWidget {
   const BackgroundToolControls({super.key, required this.event});
 
-  static const double _phoneTouchTarget = 44.0;
+  static const double _phoneTouchTarget = 48.0;
 
   final CanonicalEvent event;
 
@@ -102,6 +97,7 @@ class BackgroundToolControls extends StatelessWidget {
     required Key key,
     required String label,
     required IconData icon,
+    required Color color,
     required VoidCallback onPressed,
   }) {
     final isMobile = AppPlatform.isMobile;
@@ -132,7 +128,7 @@ class BackgroundToolControls extends StatelessWidget {
         icon: Icon(
           icon,
           size: ConversationActionStyle.iconSize,
-          color: ConversationActionStyle.iconColor(context),
+          color: color,
         ),
       ),
     );
@@ -152,170 +148,43 @@ class BackgroundToolControls extends StatelessWidget {
     }
     final isRunning = event.status == EventStatus.running;
     final taskRunning = event.background?.isRunning ?? false;
-    // The row's way into the Background tasks tab. It exists only for a call
-    // that already carries a background record and only while the panel is
-    // reachable; the x below stays the row's own cancel control.
-    final openBackgroundTasks = event.background == null
-        ? null
-        : RightPanelOpenIntent.maybeOpenBackgroundTasks(context);
-    if (!isRunning && !taskRunning && openBackgroundTasks == null) {
-      return const SizedBox.shrink();
-    }
-
     final localizations = AppLocalizations.of(context)!;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (openBackgroundTasks != null)
-          _actionButton(
+    final colors = Theme.of(context).colorScheme;
+
+    if (taskRunning) {
+      return _actionButton(
+        context,
+        key: Key('tool_cancel_call_$toolCallId'),
+        label: localizations.stopToolCall,
+        icon: Icons.stop_rounded,
+        color: colors.error,
+        onPressed: () => scope.onCancelToolCall(toolCallId),
+      );
+    }
+    if (!isRunning) return const SizedBox.shrink();
+    return _actionButton(
+      context,
+      key: Key('tool_send_to_background_$toolCallId'),
+      label: localizations.sendToBackground,
+      icon: Icons.layers_outlined,
+      color: ConversationActionStyle.iconColor(context),
+      onPressed: () async {
+        try {
+          await scope.onSendToBackground(toolCallId);
+        } catch (_) {
+          if (!context.mounted) return;
+          ToastUtils.showError(
             context,
-            key: Key('tool_open_background_tasks_$toolCallId'),
-            label: localizations.openBackgroundTasksTooltip,
-            icon: Icons.list_alt_rounded,
-            onPressed: openBackgroundTasks,
-          ),
-        if (isRunning && !taskRunning)
-          TextButton(
-            key: Key('tool_send_to_background_$toolCallId'),
-            style: TextButton.styleFrom(
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              minimumSize: Size.zero,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              visualDensity: VisualDensity.compact,
-            ),
-            onPressed: () async {
-              try {
-                await scope.onSendToBackground(toolCallId);
-              } catch (_) {
-                if (!context.mounted) return;
-                ToastUtils.showError(
-                  context,
-                  localizations.backgroundTasksActionNotSent,
-                  key: const ValueKey('background-tasks-action-not-sent'),
-                );
-              }
-            },
-            child: Text(
-              localizations.sendToBackground,
-              style: TextStyle(
-                fontSize: 11.5,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        if (isRunning || taskRunning)
-          _actionButton(
-            context,
-            key: Key('tool_cancel_call_$toolCallId'),
-            label: localizations.cancelToolCall,
-            icon: Icons.close_rounded,
-            onPressed: () => scope.onCancelToolCall(toolCallId),
-          ),
-      ],
+            localizations.backgroundTasksActionNotSent,
+            key: const ValueKey('background-tasks-action-not-sent'),
+          );
+        }
+      },
     );
   }
 }
 
-String _shortBackgroundTaskId(String taskId) =>
-    taskId.length > 8 ? taskId.substring(0, 8) : taskId;
-
-/// Frozen first-entry badge of a tool call that moved to the background.
-///
-/// Shows the localized chip, short task id (LTR-isolated in RTL), and moved
-/// timestamp so the row stays visually distinct from a foreground call and
-/// matches after reloading from history.
-class BackgroundToolBadge extends StatelessWidget {
-  const BackgroundToolBadge({super.key, required this.event});
-
-  final CanonicalEvent event;
-
-  @override
-  Widget build(BuildContext context) {
-    final background = event.background;
-    if (background == null) return const SizedBox.shrink();
-
-    final colorScheme = Theme.of(context).colorScheme;
-    final l10n = AppLocalizations.of(context)!;
-    final chipKeyId = event.toolCallId ?? event.id;
-    final movedAt = background.movedAt;
-    final movedAtText = movedAt == null
-        ? ''
-        : EventMetadataFormatter.timestampText(movedAt, context);
-
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(start: 6),
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 2,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Container(
-            key: Key('tool_background_chip_$chipKeyId'),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: colorScheme.primary.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: colorScheme.primary.withValues(alpha: 0.25),
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.schedule_rounded,
-                  size: 11,
-                  color: colorScheme.primary,
-                ),
-                const SizedBox(width: 3),
-                Flexible(
-                  child: Text(
-                    l10n.backgroundChipLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.text(
-                      context,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: colorScheme.primary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Tooltip(
-            message: background.taskId,
-            child: Directionality(
-              textDirection: TextDirection.ltr,
-              child: Text(
-                _shortBackgroundTaskId(background.taskId),
-                key: Key('tool_background_task_id_${background.taskId}'),
-                style: AppTypography.mono(
-                  fontSize: 10.5,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-          if (movedAt != null && movedAtText.isNotEmpty)
-            Tooltip(
-              message: EventMetadataFormatter.dateTooltip(movedAt, context),
-              child: Text(
-                movedAtText,
-                key: Key('tool_background_moved_at_${background.taskId}'),
-                style: AppTypography.text(
-                  context,
-                  fontSize: 10.5,
-                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
+String _shortBackgroundTaskId(String taskId) => taskId.length > 8 ? taskId.substring(0, 8) : taskId;
 
 /// System notification row for the machine-origin second entry of a background
 /// tool call. Styled like the compaction and fork markers, never a user bubble.
@@ -325,8 +194,7 @@ class BackgroundResultEventTile extends StatefulWidget {
   final CanonicalEvent event;
 
   @override
-  State<BackgroundResultEventTile> createState() =>
-      _BackgroundResultEventTileState();
+  State<BackgroundResultEventTile> createState() => _BackgroundResultEventTileState();
 }
 
 class _BackgroundResultEventTileState extends State<BackgroundResultEventTile> {
@@ -371,9 +239,7 @@ class _BackgroundResultEventTileState extends State<BackgroundResultEventTile> {
                     button: body.isNotEmpty,
                     child: InkWell(
                       key: Key('background-result-event-$keyId'),
-                      onTap: body.isEmpty
-                          ? null
-                          : () => setState(() => _expanded = !_expanded),
+                      onTap: body.isEmpty ? null : () => setState(() => _expanded = !_expanded),
                       borderRadius: BorderRadius.circular(8),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
@@ -411,8 +277,7 @@ class _BackgroundResultEventTileState extends State<BackgroundResultEventTile> {
                                     key: Key('background-result-task-id-$keyId'),
                                     style: AppTypography.mono(
                                       fontSize: 10.5,
-                                      color: colorScheme.onSurfaceVariant
-                                          .withValues(alpha: 0.75),
+                                      color: colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
                                     ),
                                   ),
                                 ),
@@ -425,17 +290,14 @@ class _BackgroundResultEventTileState extends State<BackgroundResultEventTile> {
                                 style: AppTypography.text(
                                   context,
                                   fontSize: 10.5,
-                                  color: colorScheme.onSurfaceVariant
-                                      .withValues(alpha: 0.65),
+                                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
                                 ),
                               ),
                             ],
                             if (body.isNotEmpty) ...[
                               const SizedBox(width: 2),
                               Icon(
-                                _expanded
-                                    ? Icons.expand_less_rounded
-                                    : Icons.expand_more_rounded,
+                                _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                                 size: 16,
                                 color: colorScheme.onSurfaceVariant,
                               ),
@@ -479,12 +341,11 @@ class _BackgroundResultEventTileState extends State<BackgroundResultEventTile> {
     );
   }
 
-  String _statusLabel(AppLocalizations l10n) =>
-      switch (widget.event.backgroundTaskStatus) {
-        'error' || 'failed' => l10n.backgroundResultFailed,
-        'timedOut' || 'timed_out' => l10n.backgroundResultTimedOut,
-        'cancelled' => l10n.backgroundResultCancelled,
-        'interrupted' => l10n.backgroundResultInterrupted,
-        _ => l10n.backgroundResultFinished,
-      };
+  String _statusLabel(AppLocalizations l10n) => switch (widget.event.backgroundTaskStatus) {
+    'error' || 'failed' => l10n.backgroundResultFailed,
+    'timedOut' || 'timed_out' => l10n.backgroundResultTimedOut,
+    'cancelled' => l10n.backgroundResultCancelled,
+    'interrupted' => l10n.backgroundResultInterrupted,
+    _ => l10n.backgroundResultFinished,
+  };
 }

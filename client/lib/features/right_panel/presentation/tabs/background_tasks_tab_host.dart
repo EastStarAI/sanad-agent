@@ -23,12 +23,6 @@ class BackgroundTasksTabHost extends StatefulWidget {
   /// answer was sent.
   final Future<bool> Function(DeviceSuspendedRequest)? onSkipRequest;
 
-  /// Reveals the waiting card of one task in the conversation.
-  final void Function(String sessionId, String requestId)? onOpenCard;
-
-  /// Closes the sheet presentation before the card is revealed.
-  final VoidCallback? onDismissSheet;
-
   /// Whether the Agent that owns the conversation is reachable.
   final bool online;
 
@@ -41,8 +35,6 @@ class BackgroundTasksTabHost extends StatefulWidget {
     super.key,
     this.onCancelTask,
     this.onSkipRequest,
-    this.onOpenCard,
-    this.onDismissSheet,
     this.online = true,
     this.projection,
   });
@@ -52,8 +44,7 @@ class BackgroundTasksTabHost extends StatefulWidget {
 }
 
 class _BackgroundTasksTabHostState extends State<BackgroundTasksTabHost> {
-  late final BackgroundTasksProjection _projection =
-      widget.projection ?? BackgroundTasksProjection();
+  late final BackgroundTasksProjection _projection = widget.projection ?? BackgroundTasksProjection();
 
   @override
   Widget build(BuildContext context) {
@@ -67,8 +58,6 @@ class _BackgroundTasksTabHostState extends State<BackgroundTasksTabHost> {
         view: view,
         onCancelTask: widget.onCancelTask,
         onSkipRequest: widget.onSkipRequest,
-        onOpenCard: widget.onOpenCard,
-        onDismissSheet: widget.onDismissSheet,
         online: widget.online,
       ),
     );

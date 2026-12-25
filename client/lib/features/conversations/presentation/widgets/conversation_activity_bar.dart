@@ -195,7 +195,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
 
   Widget _elapsedTextWidget(String text, ColorScheme colors) {
     return Padding(
-      padding: const EdgeInsets.only(left: 8),
+      padding: const EdgeInsetsDirectional.only(start: 8),
       child: Directionality(
         textDirection: TextDirection.ltr,
         child: Text(
@@ -240,7 +240,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
               width: 1.0,
             ),
           ),
-          padding: const EdgeInsets.fromLTRB(14, 9, 14, 23),
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
           child: Row(
             mainAxisSize: MainAxisSize.max,
             mainAxisAlignment: showActivity ? MainAxisAlignment.start : MainAxisAlignment.end,
@@ -270,12 +270,13 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
                     ),
                   ),
                 ),
-                _buildElapsedText(context, colors),
-                if (waitingIndicator != null) const SizedBox(width: 8),
               ],
-              // Bounded beside the activity text and on the idle bar, so the
-              // indicator ellipsizes instead of overflowing a narrow RTL bar.
-              if (waitingIndicator != null) Flexible(child: waitingIndicator),
+              if (waitingIndicator != null)
+                Padding(
+                  padding: EdgeInsetsDirectional.only(start: showActivity ? 8 : 0),
+                  child: waitingIndicator,
+                ),
+              if (showActivity) _buildElapsedText(context, colors),
             ],
           ),
         ),

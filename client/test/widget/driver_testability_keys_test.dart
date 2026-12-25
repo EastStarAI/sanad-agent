@@ -212,11 +212,15 @@ void main() {
       await pumpCard(tester);
 
       for (final scope in ['once', 'session', 'workspace']) {
+        if (scope != 'once') {
+          await tester.tap(find.byKey(const ValueKey('permission_option_always')));
+          await tester.pumpAndSettle();
+        }
         final option = find.byKey(ValueKey('permission_option_$scope'));
         expect(option, findsOneWidget);
         expect(inspectableElementEnabled(tester.element(option)), isTrue);
         await tester.tap(option);
-        await tester.pump();
+        await tester.pumpAndSettle();
       }
 
       expect(cubit.approvedScopes, ['once', 'session', 'workspace']);

@@ -110,8 +110,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify option text shows digit prefixes on desktop/tester mode
-    expect(find.text('1  Fast'), findsOneWidget);
-    expect(find.text('2  Slow'), findsOneWidget);
+    expect(find.text('Fast'), findsOneWidget);
+    expect(find.text('Slow'), findsOneWidget);
 
     // Simulate pressing English digit '1'
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1, character: '1');
@@ -246,8 +246,8 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('1  Yes, allow this time'), findsOneWidget);
-    expect(find.text('2  Yes, allow for this session'), findsOneWidget);
+    expect(find.text('Allow once'), findsOneWidget);
+    expect(find.text('Always allow'), findsOneWidget);
 
     // Simulate pressing Arabic digit '٢' (meaning Option 2: Yes, allow for this session)
     await tester.sendKeyEvent(LogicalKeyboardKey.digit2, character: '٢');

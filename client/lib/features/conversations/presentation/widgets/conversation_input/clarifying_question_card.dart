@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../../../../utils/app_platform.dart';
@@ -14,15 +13,20 @@ import '../../bloc/conversation_input_cubit.dart';
 import '../../utils/text_utils.dart';
 import '../multiline_submission_shortcuts.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'waiting_card_frame.dart';
 
 class ClarifyingQuestionCard extends StatefulWidget {
   final DeviceSuspendedRequest request;
   final Color borderColor;
+  final bool highlighted;
+  final bool translucent;
 
   const ClarifyingQuestionCard({
     super.key,
     required this.request,
     required this.borderColor,
+    this.highlighted = false,
+    this.translucent = true,
   });
 
   @override
@@ -80,13 +84,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
     _clarifyingAnswerController.clear();
   }
 
-  bool get _isCustomAnswerVisible {
-    if (_customInputMode) return true;
-    final questions = widget.request.questions;
-    if (_currentQuestionIndex < 0 || _currentQuestionIndex >= questions.length) return false;
-    final options = questions[_currentQuestionIndex]['options'];
-    return options is! List || options.isEmpty;
-  }
+  bool _isCustomAnswerVisible(List<String> options) => _customInputMode || options.isEmpty;
 
   void _submitCustomAnswer() {
     final text = _clarifyingAnswerController.text.trim();
@@ -98,16 +96,18 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
     if (AppPlatform.isMobile) {
       return KeyEventResult.ignored;
     }
-
-    if (_isCustomAnswerVisible) {
+    final questions = widget.request.questions;
+    if (questions.isEmpty || _currentQuestionIndex >= questions.length) {
+      return KeyEventResult.ignored;
+    }
+    final optionsRaw = questions[_currentQuestionIndex]['options'];
+    final options = optionsRaw is List ? optionsRaw.map((o) => o.toString()).toList() : const <String>[];
+    if (_isCustomAnswerVisible(options)) {
       return KeyEventResult.ignored;
     }
 
     if (event is KeyDownEvent) {
-      final character = event.character;
-      final logicalKey = event.logicalKey;
-
-      final index = _matchDigit(character, logicalKey);
+      final index = _matchDigit(event.character, event.logicalKey);
       if (index != null) {
         _triggerOption(index);
         return KeyEventResult.handled;
@@ -144,31 +144,25 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
     }
 
     final hasPredefinedOptions = options.isNotEmpty;
-
     if (hasPredefinedOptions) {
       if (index < options.length) {
         unawaited(_handleAnswerSelected(widget.request, options[index]));
       } else if (index == options.length) {
-        // Custom Option (e.g. 4)
         setState(() {
           _customInputMode = true;
           _clarifyingAnswerController.clear();
         });
       } else if (index == options.length + 1) {
-        // Skip Option (e.g. 5)
         unawaited(_handleAnswerSelected(widget.request, 'user skipped this question'));
       }
-    } else {
-      // No predefined options: Custom mode only
-      if (index == 0) {
-        // Skip option is the only numbered button (1)
-        unawaited(_handleAnswerSelected(widget.request, 'user skipped this question'));
-      }
+    } else if (index == 0) {
+      unawaited(_handleAnswerSelected(widget.request, 'user skipped this question'));
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final colorScheme = Theme.of(context).colorScheme;
     final questionsList = widget.request.questions;
     if (questionsList.isEmpty) {
@@ -191,140 +185,25 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
       options.addAll(optionsRaw.map((o) => o.toString()));
     }
 
-    final isCustomMode = _customInputMode || options.isEmpty;
-    final showNumbers = !AppPlatform.isMobile;
+    final isCustomMode = _isCustomAnswerVisible(options);
+    final hasPrevious = _currentQuestionIndex > 0;
 
-    final cardContent = Column(
+    final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Row(
-                children: [
-                  Icon(Icons.help_outline, size: 16, color: colorScheme.secondary),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      AppLocalizations.of(context)!.clarifyingQuestionHeader(
-                        _currentQuestionIndex + 1,
-                        questionsList.length,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.text(context,
-                        color: colorScheme.onSurface,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            TextButton(
-              key: const Key('dismiss_all_clarifying_questions_btn'),
-              onPressed: () => _handleDismissAll(context, widget.request),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Text(
-                AppLocalizations.of(context)!.dismiss,
-                style: AppTypography.text(context,
-                  color: colorScheme.onSurface.withValues(alpha: 0.5),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: widget.borderColor),
-          ),
-          child: Text(
-            questionText,
-            textDirection: questionDirection,
-            textAlign: questionDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
-            style: TextStyle(
-              color: colorScheme.onSurface,
-              fontSize: 13,
-              height: 1.45,
-            ),
+        Text(
+          questionText,
+          textDirection: questionDirection,
+          textAlign: questionDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
+          style: TextStyle(
+            color: colorScheme.onSurface,
+            fontSize: 13,
+            height: 1.45,
           ),
         ),
-        const SizedBox(height: 12),
-        if (!isCustomMode) ...[
-          if (options.isNotEmpty) ...[
-            _buildPermissionAction(
-              context,
-              label: showNumbers
-                  ? numberedLabel(1, options[0])
-                  : options[0],
-              key: const Key('predefined_option_1'),
-              onTap: () => _handleAnswerSelected(widget.request, options[0]),
-            ),
-            const SizedBox(height: 8),
-          ],
-          if (options.length > 1) ...[
-            _buildPermissionAction(
-              context,
-              label: showNumbers
-                  ? numberedLabel(2, options[1])
-                  : options[1],
-              key: const Key('predefined_option_2'),
-              onTap: () => _handleAnswerSelected(widget.request, options[1]),
-            ),
-            const SizedBox(height: 8),
-          ],
-          if (options.length > 2) ...[
-            _buildPermissionAction(
-              context,
-              label: showNumbers
-                  ? numberedLabel(3, options[2])
-                  : options[2],
-              key: const Key('predefined_option_3'),
-              onTap: () => _handleAnswerSelected(widget.request, options[2]),
-            ),
-            const SizedBox(height: 8),
-          ],
-          _buildPermissionAction(
-            context,
-            label: showNumbers
-                ? numberedLabel(
-                    options.length + 1,
-                    AppLocalizations.of(context)!.clarifyingTypeCustomAnswer,
-                  )
-                : AppLocalizations.of(context)!.clarifyingTypeCustomAnswer,
-            key: const Key('custom_answer_option'),
-            onTap: () {
-              setState(() {
-                _customInputMode = true;
-                _clarifyingAnswerController.clear();
-              });
-            },
-          ),
-          const SizedBox(height: 8),
-          _buildPermissionAction(
-            context,
-            label: showNumbers
-                ? numberedLabel(
-                    options.length + 2,
-                    AppLocalizations.of(context)!.clarifyingSkipQuestion,
-                  )
-                : AppLocalizations.of(context)!.clarifyingSkipQuestion,
-            key: const Key('skip_this_question_btn'),
-            onTap: () => _handleAnswerSelected(widget.request, 'user skipped this question'),
-          ),
-        ] else ...[
+        if (isCustomMode) ...[
+          const SizedBox(height: 10),
           MultilineSubmissionShortcuts(
             controller: _clarifyingAnswerController,
             onSubmit: _submitCustomAnswer,
@@ -344,14 +223,15 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
                   textAlign: textDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
                   style: AppTypography.text(context, fontSize: 13),
                   decoration: InputDecoration(
-                    hintText: AppLocalizations.of(context)!.clarifyingAnswerHint,
-                    hintStyle: AppTypography.text(context,
+                    hintText: l10n.clarifyingAnswerHint,
+                    hintStyle: AppTypography.text(
+                      context,
                       fontSize: 13,
                       color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
                     ),
                     filled: true,
                     fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.15),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
                       borderSide: BorderSide(color: widget.borderColor),
@@ -365,80 +245,174 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
               },
             ),
           ),
-          const SizedBox(height: 12),
-          _buildPermissionAction(
-            context,
-            label: AppLocalizations.of(context)!.clarifyingSubmitCustomAnswer,
-            primary: true,
-            key: const Key('submit_question_answer_btn'),
-            onTap: _submitCustomAnswer,
-          ),
-          const SizedBox(height: 8),
-          _buildPermissionAction(
-            context,
-            label: AppLocalizations.of(context)!.clarifyingSkipQuestion,
-            key: const Key('skip_this_question_btn'),
-            onTap: () => _handleAnswerSelected(widget.request, 'user skipped this question'),
-          ),
-          if (options.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _buildPermissionAction(
-              context,
-              label: AppLocalizations.of(context)!.clarifyingBackToOptions,
-              key: const Key('back_to_options_btn'),
-              onTap: () {
-                setState(() {
-                  _customInputMode = false;
-                });
-              },
-            ),
-          ],
-        ],
-        if (_currentQuestionIndex > 0) ...[
-          const SizedBox(height: 8),
-          _buildPermissionAction(
-            context,
-            label: AppLocalizations.of(context)!.clarifyingBackToPrevious,
-            key: const Key('back_to_previous_question_btn'),
-            onTap: () {
-              setState(() {
-                _currentQuestionIndex--;
-                _customInputMode = false;
-              });
-            },
-          ),
         ],
       ],
     );
 
+    final Widget actions = isCustomMode
+        ? WaitingCardActions(
+            children: [
+              if (hasPrevious)
+                WaitingCardIconButton(
+                  key: const Key('back_to_previous_question_btn'),
+                  icon: Icons.arrow_back_rounded,
+                  tooltip: l10n.clarifyingBackToPrevious,
+                  onPressed: () => setState(() {
+                    _currentQuestionIndex--;
+                    _customInputMode = false;
+                    _clarifyingAnswerController.clear();
+                  }),
+                ),
+              if (options.isNotEmpty)
+                WaitingCardIconButton(
+                  key: const Key('back_to_options_btn'),
+                  icon: Icons.arrow_back_rounded,
+                  tooltip: l10n.clarifyingBackToOptions,
+                  onPressed: () => setState(() => _customInputMode = false),
+                ),
+              WaitingCardIconButton(
+                key: const Key('submit_question_answer_btn'),
+                icon: Icons.send_rounded,
+                tooltip: l10n.clarifyingSubmitCustomAnswer,
+                emphasised: true,
+                onPressed: _submitCustomAnswer,
+              ),
+              WaitingCardActionButton(
+                key: const Key('skip_this_question_btn'),
+                label: l10n.clarifyingSkipQuestion,
+                onTap: () => _handleAnswerSelected(widget.request, 'user skipped this question'),
+              ),
+            ],
+          )
+        : LayoutBuilder(
+            builder: (context, constraints) => _ClarifyingActionFlow(
+              maxWidth: constraints.maxWidth,
+              items: [
+                if (hasPrevious)
+                  _ClarifyingFlowItem(
+                    width: 36,
+                    widget: WaitingCardIconButton(
+                      key: const Key('back_to_previous_question_btn'),
+                      icon: Icons.arrow_back_rounded,
+                      tooltip: l10n.clarifyingBackToPrevious,
+                      onPressed: () => setState(() {
+                        _currentQuestionIndex--;
+                        _customInputMode = false;
+                      }),
+                    ),
+                  ),
+                for (var i = 0; i < options.length; i++)
+                  _optionItem(
+                    context,
+                    maxWidth: constraints.maxWidth,
+                    key: Key('predefined_option_${i + 1}'),
+                    label: options[i],
+                    onTap: () => _handleAnswerSelected(widget.request, options[i]),
+                  ),
+                _textItem(
+                  context,
+                  maxWidth: constraints.maxWidth,
+                  key: const Key('custom_answer_option'),
+                  label: l10n.clarifyingTypeCustomAnswer,
+                  onTap: () => setState(() {
+                    _customInputMode = true;
+                    _clarifyingAnswerController.clear();
+                  }),
+                ),
+                _textItem(
+                  context,
+                  maxWidth: constraints.maxWidth,
+                  key: const Key('skip_this_question_btn'),
+                  label: l10n.clarifyingSkipQuestion,
+                  keepWithPrevious: true,
+                  onTap: () => _handleAnswerSelected(widget.request, 'user skipped this question'),
+                ),
+              ],
+            ),
+          );
+
     return Focus(
       focusNode: _focusNode,
       onKeyEvent: _handleKeyEvent,
-      child: cardContent,
+      child: WaitingCardFrame(
+        icon: Icons.help_outline_rounded,
+        title: l10n.clarifyingQuestionTitle,
+        titleTrailing: Text(
+          l10n.clarifyingQuestionProgress(_currentQuestionIndex + 1, questionsList.length),
+          key: const Key('clarifying_question_count'),
+          style: AppTypography.text(
+            context,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
+          ),
+        ),
+        highlighted: widget.highlighted,
+        translucent: widget.translucent,
+        body: body,
+        actions: actions,
+      ),
     );
   }
 
-  Future<void> _handleDismissAll(
-    BuildContext context,
-    DeviceSuspendedRequest request,
-  ) async {
-    final questionsList = request.questions;
-    final answersPayload = <Map<String, String>>[];
-    for (var i = 0; i < questionsList.length; i += 1) {
-      final qText = questionsList[i]['question']?.toString() ?? '';
-      answersPayload.add({
-        'question': qText,
-        'answer': 'user skipped this questions',
-      });
-    }
-
-    await context.read<ConversationInputCubit>().answerPendingSuspendedRequest(
-      request: request,
-      answer: jsonEncode(answersPayload),
+  _ClarifyingFlowItem _optionItem(
+    BuildContext context, {
+    required double maxWidth,
+    required Key key,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    final width = _labelButtonWidth(context, label);
+    final fullWidth = width > maxWidth * 0.58;
+    return _ClarifyingFlowItem(
+      width: fullWidth ? maxWidth : width,
+      fullWidth: fullWidth,
+      widget: WaitingCardActionButton(
+        key: key,
+        label: label,
+        fullWidth: fullWidth,
+        labelDirection: TextUtils.getTextDirection(label),
+        onTap: onTap,
+      ),
     );
+  }
 
-    if (!mounted) return;
-    setState(_resetRequestState);
+  _ClarifyingFlowItem _textItem(
+    BuildContext context, {
+    required double maxWidth,
+    required Key key,
+    required String label,
+    required VoidCallback onTap,
+    bool keepWithPrevious = false,
+  }) {
+    final width = _labelButtonWidth(context, label);
+    final fullWidth = width > maxWidth;
+    return _ClarifyingFlowItem(
+      width: fullWidth ? maxWidth : width,
+      fullWidth: fullWidth,
+      keepWithPrevious: keepWithPrevious,
+      widget: WaitingCardActionButton(
+        key: key,
+        label: label,
+        fullWidth: fullWidth,
+        labelDirection: TextUtils.getTextDirection(label),
+        onTap: onTap,
+      ),
+    );
+  }
+
+  double _labelButtonWidth(BuildContext context, String label) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, height: 1.25),
+      ),
+      textDirection: TextUtils.getTextDirection(label),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width + 24 + 2;
+    painter.dispose();
+    return width;
   }
 
   Future<void> _handleAnswerSelected(
@@ -475,43 +449,118 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
     if (!mounted) return;
     setState(_resetRequestState);
   }
+}
 
-  Widget _buildPermissionAction(
-    BuildContext context, {
-    required String label,
-    required VoidCallback onTap,
-    bool primary = false,
-    Key? key,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textDirection = TextUtils.getTextDirection(label);
-    return InkWell(
-      key: key,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        decoration: BoxDecoration(
-          color: primary
-              ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.5)
-              : colorScheme.surfaceContainerHighest.withValues(alpha: 0.28),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: primary ? colorScheme.primary.withValues(alpha: 0.25) : colorScheme.outline.withValues(alpha: 0.18),
-          ),
-        ),
-        child: Text(
-          label,
-          textDirection: textDirection,
-          textAlign: textDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
-          style: AppTypography.text(
-            context,
-            color: colorScheme.onSurface,
-            fontSize: 13,
-            fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
-          ),
-        ),
+class _ClarifyingFlowItem {
+  const _ClarifyingFlowItem({
+    required this.width,
+    required this.widget,
+    this.fullWidth = false,
+    this.keepWithPrevious = false,
+  });
+
+  final double width;
+  final Widget widget;
+  final bool fullWidth;
+  final bool keepWithPrevious;
+}
+
+class _ClarifyingFlowRow {
+  _ClarifyingFlowRow(this.items, this.width, {this.fullWidth = false});
+
+  final List<_ClarifyingFlowItem> items;
+  double width;
+  final bool fullWidth;
+}
+
+/// Packs short options on one line, puts long options on their own line, and
+/// never leaves Skip alone when it fits beside the control before it.
+class _ClarifyingActionFlow extends StatelessWidget {
+  const _ClarifyingActionFlow({required this.items, required this.maxWidth});
+
+  final List<_ClarifyingFlowItem> items;
+  final double maxWidth;
+
+  static const double _gap = 8;
+
+  List<_ClarifyingFlowRow> _pack() {
+    final rows = <_ClarifyingFlowRow>[];
+    var current = <_ClarifyingFlowItem>[];
+    var currentWidth = 0.0;
+    void flush() {
+      if (current.isEmpty) return;
+      rows.add(_ClarifyingFlowRow(current, currentWidth));
+      current = [];
+      currentWidth = 0;
+    }
+
+    for (final item in items) {
+      if (item.fullWidth) {
+        flush();
+        rows.add(_ClarifyingFlowRow([item], maxWidth, fullWidth: true));
+        continue;
+      }
+      final nextWidth = current.isEmpty ? item.width : currentWidth + _gap + item.width;
+      if (current.isNotEmpty && nextWidth > maxWidth) {
+        flush();
+        current.add(item);
+        currentWidth = item.width;
+      } else {
+        current.add(item);
+        currentWidth = nextWidth;
+      }
+    }
+    flush();
+
+    if (rows.length >= 2) {
+      final last = rows.last;
+      final previous = rows[rows.length - 2];
+      if (!last.fullWidth &&
+          !previous.fullWidth &&
+          last.items.length == 1 &&
+          last.items.single.keepWithPrevious &&
+          previous.items.isNotEmpty) {
+        final candidate = previous.items.last;
+        if (candidate.width + _gap + last.items.single.width <= maxWidth) {
+          previous.items.removeLast();
+          previous.width = previous.items.isEmpty
+              ? 0
+              : previous.items.fold<double>(0, (sum, item) => sum + item.width) + _gap * (previous.items.length - 1);
+          last.items.insert(0, candidate);
+          last.width = last.items.fold<double>(0, (sum, item) => sum + item.width) + _gap;
+          if (previous.items.isEmpty) rows.removeAt(rows.length - 2);
+        }
+      }
+    }
+    return rows;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _pack();
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var rowIndex = 0; rowIndex < rows.length; rowIndex++)
+            Padding(
+              padding: EdgeInsets.only(top: rowIndex == 0 ? 0 : 6),
+              child: rows[rowIndex].fullWidth
+                  ? SizedBox(width: maxWidth, child: rows[rowIndex].items.single.widget)
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        for (var i = 0; i < rows[rowIndex].items.length; i++) ...[
+                          if (i > 0) const SizedBox(width: _gap),
+                          rows[rowIndex].items[i].widget,
+                        ],
+                      ],
+                    ),
+            ),
+        ],
       ),
     );
   }

@@ -7,6 +7,7 @@ import '../../../domain/models/device_suspended_request.dart';
 import '../../bloc/conversation_input_cubit.dart';
 import '../../utils/text_utils.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'waiting_card_frame.dart';
 
 /// Composer card for a `system_request_secret` form (Plan 84).
 ///
@@ -17,11 +18,15 @@ import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 class SecretRequestCard extends StatefulWidget {
   final DeviceSuspendedRequest request;
   final Color borderColor;
+  final bool highlighted;
+  final bool translucent;
 
   const SecretRequestCard({
     super.key,
     required this.request,
     required this.borderColor,
+    this.highlighted = false,
+    this.translucent = true,
   });
 
   @override
@@ -124,102 +129,77 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
     final reason = widget.request.secretReason;
     final replaces = widget.request.secretReplaces;
 
-    return Column(
+    return WaitingCardFrame(
       key: const Key('secret_request_card'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            Icon(Icons.lock_outline_rounded, size: 16, color: colorScheme.secondary),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                l10n.secretRequestTitle,
-                style: AppTypography.text(
-                  context,
-                  color: colorScheme.onSurface,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (reason.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: widget.borderColor),
-            ),
-            child: Text(
+      icon: Icons.lock_outline_rounded,
+      title: l10n.secretRequestTitle,
+      highlighted: widget.highlighted,
+      translucent: widget.translucent,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (reason.isNotEmpty) ...[
+            Text(
               reason,
               key: const Key('secret_request_reason'),
               textDirection: TextUtils.getTextDirection(reason),
-              style: TextStyle(color: colorScheme.onSurface, fontSize: 13, height: 1.45),
+              style: TextStyle(color: colorScheme.onSurface, fontSize: 13, height: 1.4),
             ),
-          ),
-        ],
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(Icons.shield_outlined, size: 13, color: colorScheme.primary.withValues(alpha: 0.8)),
-            const SizedBox(width: 6),
-            Expanded(
+            const SizedBox(height: 10),
+          ],
+          for (final field in widget.request.secretFields) ...[
+            _buildField(context, l10n, field, replaces: replaces.contains(field.name)),
+            const SizedBox(height: 10),
+          ],
+          if (_missingLabel != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                l10n.secretRequestVaultNotice,
+                l10n.secretRequestRequiredField(_missingLabel!),
+                key: const Key('secret_request_error'),
                 style: AppTypography.text(
                   context,
-                  fontSize: 11,
-                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
+                  color: colorScheme.error,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        for (final field in widget.request.secretFields) ...[
-          _buildField(context, l10n, field, replaces: replaces.contains(field.name)),
-          const SizedBox(height: 10),
-        ],
-        if (_missingLabel != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              l10n.secretRequestRequiredField(_missingLabel!),
-              key: const Key('secret_request_error'),
-              style: AppTypography.text(
-                context,
-                color: colorScheme.error,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.shield_outlined, size: 13, color: colorScheme.primary.withValues(alpha: 0.8)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  l10n.secretRequestVaultNotice,
+                  style: AppTypography.text(
+                    context,
+                    fontSize: 11,
+                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                key: const Key('secret_request_save_btn'),
-                onPressed: _submitting ? null : _save,
-                icon: const Icon(Icons.check_rounded, size: 16),
-                label: Text(l10n.secretRequestSave),
-              ),
-            ),
-            const SizedBox(width: 8),
-            OutlinedButton(
-              key: const Key('secret_request_skip_btn'),
-              onPressed: _submitting ? null : _skip,
-              child: Text(l10n.secretRequestSkip),
-            ),
-          ],
-        ),
-      ],
+        ],
+      ),
+      actions: WaitingCardActions(
+        children: [
+          WaitingCardActionButton(
+            key: const Key('secret_request_skip_btn'),
+            label: l10n.secretRequestSkip,
+            onTap: _submitting ? null : _skip,
+          ),
+          WaitingCardActionButton(
+            key: const Key('secret_request_save_btn'),
+            label: l10n.secretRequestSave,
+            emphasised: true,
+            onTap: _submitting ? null : _save,
+          ),
+        ],
+      ),
     );
   }
 

@@ -40,7 +40,7 @@ and writes the same shape.
 
 | Producer | Owner | Emitted `answer` |
 |---|---|---|
-| Client question card | `client/lib/features/conversations/presentation/widgets/conversation_input/clarifying_question_card.dart` | The canonical array, built from the presented questions on answer and on dismiss-all. |
+| Client question card | `client/lib/features/conversations/presentation/widgets/conversation_input/clarifying_question_card.dart` | The canonical array, built from the presented questions on answer and on Skip (there is no dismiss-all control). |
 | CLI REPL clarification prompt | `agent/lib/cli/repl/interactive_ask_user.dart` | The canonical array, one entry per answered question. An answer left empty is not recorded; when nothing was answered the empty string is returned so the daemon's empty-answer refusal still applies. |
 | `sanad session answer` | `agent/lib/cli/runner/commands/session/answer_command.dart` | The canonical array. Plain `--answer` text is paired with the pending request's question sentences read from the daemon's own projection; an answer that already carries the canonical shape is forwarded unchanged; a question the caller cannot read is never invented, and the text is then sent as written. |
 | Answer file reader | `agent/lib/cli/runner/commands/session/session_subcommand_base.dart` (`readAnswerFile`) | Unwraps `{"answer": ...}` / `{"text": ...}` and forwards a JSON array, or a structured field value, as valid JSON. |
@@ -52,6 +52,18 @@ The `--file` rules are:
 - a structured value is re-encoded with `jsonEncode`, never with `toString()` —
   `toString()` produced a Dart map literal that is not JSON at all and lost every
   question-to-answer association.
+
+## Client card layout
+
+`ClarifyingQuestionCard` renders through the shared `WaitingCardFrame` with the
+localized `Clarifying question` title, the `current/total` count as title
+trailing, and no close or dismiss-all X. Short options wrap through the shared
+small content-width actions; options longer than about 58% of the card width
+take one full-width line each. The text option to type a custom answer stays
+reachable at the end, Skip is always the last action and shares the previous
+action's line whenever the pair fits, and the custom-answer mode keeps Back to
+previous, Back to options, Submit (emphasised icon) and Skip with the same
+answer payload as option selection.
 
 ## Consumer
 

@@ -140,8 +140,8 @@ void main() {
     );
 
     _expectDirection(tester, 'ما الوضع الذي تفضله؟', TextDirection.rtl, TextAlign.right);
-    _expectDirection(tester, '1  سريع', TextDirection.rtl, TextAlign.right);
-    _expectDirection(tester, '2  Safe', TextDirection.ltr, TextAlign.left);
+    _expectDirection(tester, 'سريع', TextDirection.rtl, TextAlign.right);
+    _expectDirection(tester, 'Safe', TextDirection.ltr, TextAlign.left);
   });
 
   testWidgets('switches custom answer input direction while typing Arabic', (tester) async {

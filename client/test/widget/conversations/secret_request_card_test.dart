@@ -156,8 +156,14 @@ void main() {
 
     expect(field(tester, 'DEMO_DB_PASSWORD').controller!.text, 'dummy-secret');
     expect(field(tester, 'DEMO_DB_PASSWORD').obscureText, isTrue);
-    expect(tester.widget<FilledButton>(saveButton).onPressed, isNotNull);
-    expect(tester.widget<OutlinedButton>(skipButton).onPressed, isNotNull);
+    expect(
+      tester.widget<InkWell>(find.descendant(of: saveButton, matching: find.byType(InkWell))).onTap,
+      isNotNull,
+    );
+    expect(
+      tester.widget<InkWell>(find.descendant(of: skipButton, matching: find.byType(InkWell))).onTap,
+      isNotNull,
+    );
     expect(cubit.state.error, isNot(contains('dummy-secret')));
 
     await tester.tap(saveButton);
@@ -171,7 +177,10 @@ void main() {
     await tester.tap(skipButton);
     await tester.pump();
     expect(field(tester, 'DEMO_DB_PASSWORD').controller!.text, isEmpty);
-    expect(tester.widget<OutlinedButton>(skipButton).onPressed, isNotNull);
+    expect(
+      tester.widget<InkWell>(find.descendant(of: skipButton, matching: find.byType(InkWell))).onTap,
+      isNotNull,
+    );
     expect(cubit.state.error, isNot(contains('skip-secret')));
   });
 

@@ -26,6 +26,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/b
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/generic_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/moved_tool_waiting_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
@@ -131,8 +132,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   late AnimationController _expansionController;
   late Animation<double> _expansionAnimation;
   final MarkdownMessageBidi _primaryMarkdownBidi = MarkdownMessageBidi();
-  final AssistantMarkdownMaterializationTracker _materializationTracker =
-      AssistantMarkdownMaterializationTracker();
+  final AssistantMarkdownMaterializationTracker _materializationTracker = AssistantMarkdownMaterializationTracker();
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   @override
@@ -566,10 +566,66 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
   Widget _buildEventHeader(bool canExpand) {
     final bool isError = widget.event.status == EventStatus.error;
+    final bool isToolCall = widget.event.kind == EventKind.toolCall;
     final textDirection = Directionality.of(context);
     final isArabic = textDirection == TextDirection.rtl;
+    final background = widget.event.background;
+    Widget? backgroundMark;
+    if (background != null) {
+      final openBackgroundTasks = RightPanelOpenIntent.maybeOpenBackgroundTasks(context);
+      final controlsScope = BackgroundToolControlsScope.maybeOf(context);
+      final toolName = widget.event.toolName;
+      final canOpenBackgroundTasks =
+          openBackgroundTasks != null &&
+          controlsScope != null &&
+          toolName != null &&
+          controlsScope.supportsTool(toolName);
+      backgroundMark = ToolBackgroundMark(
+        key: Key('tool_background_mark_${background.taskId}'),
+        buttonKey: Key(
+          'tool_open_background_tasks_${widget.event.toolCallId ?? widget.event.id}',
+        ),
+        onTap: canOpenBackgroundTasks ? openBackgroundTasks : null,
+      );
+    }
 
-    final Widget header = InkWell(
+    final title = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: ToolPresentationHelper.buildTitleWidget(
+            context: context,
+            event: widget.event,
+            titleColor: _getTitleColor(context),
+            textDirection: textDirection,
+            isArabic: isArabic,
+          ),
+        ),
+        if (canExpand) ...[
+          const SizedBox(width: 4),
+          RotationTransition(
+            turns: _expansionAnimation.drive(
+              Tween<double>(begin: 0.0, end: 0.25),
+            ),
+            child: Icon(
+              Icons.chevron_right,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              size: 20,
+            ),
+          ),
+        ],
+        if (isError) ...[
+          const SizedBox(width: 6),
+          Icon(
+            Icons.error_outline_rounded,
+            size: 14,
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ],
+      ],
+    );
+
+    return InkWell(
       onTap: canExpand ? _toggleExpanded : null,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
@@ -580,67 +636,13 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             children: [
               _buildStatusIndicator(context),
               const SizedBox(width: 8),
-              Flexible(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    const double narrowHeaderWidth = 600.0;
-                    final titleGroup = Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: ToolPresentationHelper.buildTitleWidget(
-                            context: context,
-                            event: widget.event,
-                            titleColor: _getTitleColor(context),
-                            textDirection: textDirection,
-                            isArabic: isArabic,
-                          ),
-                        ),
-                        if (canExpand) ...[
-                          const SizedBox(width: 4),
-                          RotationTransition(
-                            turns: _expansionAnimation.drive(
-                              Tween<double>(begin: 0.0, end: 0.25),
-                            ),
-                            child: Icon(
-                              Icons.chevron_right,
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                              size: 20,
-                            ),
-                          ),
-                        ],
-                        _buildToolHeaderTimer(context),
-                        if (isError) ...[
-                          const SizedBox(width: 6),
-                          Icon(
-                            Icons.error_outline_rounded,
-                            size: 14,
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ],
-                      ],
-                    );
-                    final badge = BackgroundToolBadge(event: widget.event);
-                    final controls = BackgroundToolControls(event: widget.event);
-                    if (constraints.maxWidth < narrowHeaderWidth) {
-                      // Wraps background badge and controls onto the next line
-                      // on narrow rows so the open and cancel icons stay inside
-                      // the viewport and tappable instead of overflowing right.
-                      return Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        runSpacing: 2,
-                        children: [titleGroup, badge, controls],
-                      );
-                    }
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(child: titleGroup),
-                        badge,
-                        controls,
-                      ],
-                    );
-                  },
+              Expanded(
+                child: ToolRowLayout(
+                  title: title,
+                  reserveTrailingColumns: isToolCall,
+                  mark: backgroundMark,
+                  duration: isToolCall ? _buildToolHeaderTimer(context) : null,
+                  actions: BackgroundToolControls(event: widget.event),
                 ),
               ),
             ],
@@ -648,8 +650,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         ),
       ),
     );
-
-    return header;
   }
 
   Widget _buildToolHeaderTimer(BuildContext context) {
@@ -661,6 +661,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       context,
       fontSize: 11.5,
       fontWeight: FontWeight.w500,
+      height: 1.15,
       fontFeatures: const [FontFeature.tabularFigures()],
       color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
     );
@@ -672,35 +673,35 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       final startTime = startedAt ?? widget.event.timestamp;
       final clock = ConversationClockScope.maybeOf(context);
       if (clock != null) {
-        return Padding(
-          padding: const EdgeInsetsDirectional.only(start: 6),
-          child: ValueListenableBuilder<DateTime>(
-            valueListenable: clock,
-            builder: (context, now, _) {
-              final diff = now.difference(startTime);
-              final text = EventMetadataFormatter.formatRuntime(
-                diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
-              );
-              return Text(
-                text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
-                key: const Key('tool_header_timer'),
-                style: textStyle,
-              );
-            },
-          ),
+        return ValueListenableBuilder<DateTime>(
+          valueListenable: clock,
+          builder: (context, now, _) {
+            final diff = now.difference(startTime);
+            final text = EventMetadataFormatter.formatRuntime(
+              diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
+            );
+            return Text(
+              text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
+              key: const Key('tool_header_timer'),
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: textStyle,
+            );
+          },
         );
       }
       final diff = DateTime.now().difference(startTime);
       final text = EventMetadataFormatter.formatRuntime(
         diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
       );
-      return Padding(
-        padding: const EdgeInsetsDirectional.only(start: 6),
-        child: Text(
-          text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
-          key: const Key('tool_header_timer'),
-          style: textStyle,
-        ),
+      return Text(
+        text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
+        key: const Key('tool_header_timer'),
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: textStyle,
       );
     }
 
@@ -720,13 +721,13 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     if (runtimeMs != null) {
       final text = EventMetadataFormatter.formatRuntime(runtimeMs);
       if (text.isNotEmpty) {
-        return Padding(
-          padding: const EdgeInsetsDirectional.only(start: 6),
-          child: Text(
-            text,
-            key: const Key('tool_header_runtime'),
-            style: textStyle,
-          ),
+        return Text(
+          text,
+          key: const Key('tool_header_runtime'),
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: textStyle,
         );
       }
     }
@@ -739,9 +740,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     // task waits for the user, the row says so; the question row owns its own
     // waiting layout in AskUserToolTile.
     final background = widget.event.background;
-    if (background != null &&
-        background.isAwaitingUser &&
-        widget.event.toolName != 'system_ask_user') {
+    if (background != null && background.isAwaitingUser && widget.event.toolName != 'system_ask_user') {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
         child: MovedToolWaitingView(event: widget.event),
