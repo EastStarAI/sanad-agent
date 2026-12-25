@@ -175,7 +175,8 @@ The runtime resolves the LLM adapter from a `RouteSignature` keyed by
 
 Every live session turn has an internal monotonically increasing `generation`,
 one immutable `run_id`, and the exact durable `work_item_id` claimed for that
-turn. `SessionTurnExecutor.ActiveRun` is the ownership token: a turn callback
+turn. `ActiveRun` (`active_run.dart`, re-exported by `session_turn_executor.dart`)
+is the ownership token: a turn callback
 may broadcast output or mutate queue, durable execution, recovery, or busy
 state only while that exact object is still the current non-invalidated owner
 and its generation matches the session's latest generation. Looking up the
@@ -330,6 +331,22 @@ never retry, and an unavailable model gets one automatic retry before the turn
 parks with its buttons. A runner with no durable work item, run and generation
 ownership (a delegated tool run) parks at once instead of waiting a ladder it
 cannot claim.
+
+A new message sent during a ladder-governed wait replaces it instead of queueing
+behind it: `BlockedRequestReplacementCoordinator` commits one transaction that
+cancels the waiting request, deletes its notice and continuation checkpoint, and
+enqueues the new message at the FIFO head, then stops the live waiting run and
+drains the queue, so the replacement starts ahead of messages queued before the
+failure (they follow in their own order) and the old request can never answer
+after the new turn starts. Only an ordinary (`auto`) message does this: an
+explicit `queue` intent or scheduled dispatch keeps queueing behind the wait,
+and a parked blocked request keeps O2a (prequeued messages first). Usage-window
+and rate-limit holds are excluded and keep wake-and-resume, and a rolled-back
+settlement refuses the Send rather than waking the wait it could not replace.
+The countdown and the message race on the same durable owner: the countdown's
+claim moves waiting to resuming first and the message then queues behind it,
+while a message that settles first leaves the resumed claim nothing to start,
+so exactly one turn runs first.
 
 The notice's `retry_attempt`/`retry_budget` count the automatic retries received
 (the first request is not a retry), and a restored waiting notice keeps its
@@ -642,7 +659,10 @@ with a non-empty token, stores `recovery_reason = pending_delete`, the cancel
 command request id as `stop_request_id`, and one `pending_steer` item carrying
 the deleted text; the daemon publishes `session.stop_draft_recovery` after
 commit. Non-cancelled outcomes and token-less legacy commands write no outcome
-and emit no event. Acknowledgement accepts only the matching owner token, and
+and emit no event. A live run is not required: when the session has no active
+turn, the pending row's own `run_id`/`generation` authorize the cancel, so a
+waiting steer on a stopped session can still be deleted. Acknowledgement accepts
+only the matching owner token, and
 history redelivers an unacknowledged outcome until then. The owning client
 applies it once to the target session's persisted draft through the
 device-scoped recovery subscription (deduping by request id across restart),

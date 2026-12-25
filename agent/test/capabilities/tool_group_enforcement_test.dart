@@ -334,6 +334,7 @@ void main() {
               DateTime? terminalAt,
               int? runtimeMs,
               String? errorCode,
+              Map<String, dynamic>? background,
             }) async {
               if (!isStart) typedErrorCodes[toolRunId ?? ''] = errorCode;
             },

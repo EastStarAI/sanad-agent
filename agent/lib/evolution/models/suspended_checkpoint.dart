@@ -1,6 +1,15 @@
 import 'dart:convert';
 
 class SuspendedCheckpoint {
+  /// Status of a row that keeps only a notification's withdrawal identity.
+  ///
+  /// It is not an interactive wait: recovery lists `awaiting_permission`,
+  /// `decision_ready`, and `executing_tool` only, so an interrupted MCP
+  /// elicitation whose request lived only in memory is never made answerable
+  /// by this row. It exists so the per-conversation switch can still withdraw
+  /// the notification the elicitation showed.
+  static const notificationPendingStatus = 'notification_pending';
+
   final String checkpointId;
   final String sessionId;
   final String requestId;

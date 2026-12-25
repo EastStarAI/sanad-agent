@@ -82,9 +82,9 @@ void main() {
       Provider<McpRuntimeClient>.value(
         value: client,
         child: MaterialApp(
-            locale: locale,
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: const [Locale('en'), Locale('ar')],
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en'), Locale('ar')],
           home: embedded
               ? Scaffold(
                   body: McpServerManagementScreen(
@@ -390,11 +390,13 @@ class _McpManagementSocket extends FakeSanadSocketService {
     required String deviceId,
     required String command,
     Map<String, dynamic>? payload,
+    String? requestId,
   }) {
     super.sendDeviceCommand(
       deviceId: deviceId,
       command: command,
       payload: payload,
+      requestId: requestId,
     );
     final request = payload ?? const <String, dynamic>{};
     unawaited(

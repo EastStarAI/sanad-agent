@@ -351,4 +351,76 @@ void main() {
     expect(assigned[2].metadata?['input_kind'], 'steer');
     expect(assigned[2].metadata?['replay_eligible'], isFalse);
   });
+
+  test('a machine entry joins the open turn without becoming a root input', () {
+    final assigned = MessageHistoryIdentity.assignIdentities([
+      Message(
+        role: MessageRole.user,
+        content: 'root',
+        metadata: const {'request_id': 'r1'},
+      ),
+      Message(role: MessageRole.assistant, content: 'work'),
+      Message(
+        role: MessageRole.user,
+        content: 'Background task t finished.',
+        metadata: const {
+          'message_id': 'background:t',
+          MessageHistoryIdentity.originKindKey:
+              MessageHistoryIdentity.backgroundResultOriginKind,
+        },
+      ),
+    ]);
+
+    final root = assigned.first;
+    final machine = assigned.last;
+    expect(machine.metadata?['turn_id'], root.metadata?['turn_id']);
+    expect(machine.metadata?['input_kind'], isNull);
+    expect(MessageHistoryIdentity.isRootUser(machine), isFalse);
+    expect(MessageHistoryIdentity.read(machine).replayEligible, isFalse);
+  });
+
+  test('a machine entry does not end the turn of the route notice anchor', () {
+    final state = AgentStateDatabase.inMemory();
+    addTearDown(state.dispose);
+    final db = SessionDB.fromState(state);
+    db.saveSession(session('anchor'));
+    db.replaceMessages('anchor', [
+      Message(
+        role: MessageRole.user,
+        content: 'root',
+        metadata: const {'request_id': 'r1'},
+      ),
+      Message(role: MessageRole.assistant, content: 'work'),
+      Message(
+        role: MessageRole.user,
+        content: 'Background task t finished.',
+        metadata: const {
+          'message_id': 'background:t',
+          MessageHistoryIdentity.originKindKey:
+              MessageHistoryIdentity.backgroundResultOriginKind,
+        },
+      ),
+      Message(
+        role: MessageRole.tool,
+        content: 'late tool output',
+        metadata: const {'terminal_at': '2026-08-30T00:01:00Z'},
+      ),
+    ]);
+
+    final anchor = db.legacyRouteNoticeAnchorRowId(
+      'anchor',
+      'r1',
+      DateTime.parse('2026-08-30T00:02:00Z'),
+    );
+
+    final toolRowId =
+        state.db
+                .select(
+                  "SELECT id FROM messages WHERE session_id = 'anchor' "
+                  "AND json_extract(data, '\$.role') = 'tool'",
+                )
+                .first['id']
+            as int;
+    expect(anchor, toolRowId);
+  });
 }

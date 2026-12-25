@@ -631,7 +631,7 @@ class _SidebarSessionTrailing extends StatelessWidget {
 /// Animates reorder/insert/delete changes for a small sidebar section without
 /// taking ownership of ordering. The cache/store still provides the canonical
 /// child order; this widget gives moved items a smooth slide transition using
-/// position-tracking so live user-message bumps are visible and keep scroll
+/// position-tracking so live entry bumps are visible and keep scroll
 /// position intact.
 ///
 /// Each child must use a stable key (typically [ValueKey] with the session id)

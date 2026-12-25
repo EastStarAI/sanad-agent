@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_entry.dart';
@@ -12,6 +13,8 @@ import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
@@ -52,28 +55,34 @@ void main() {
     Size size = const Size(390, 844),
     double textScale = 1.0,
     TargetPlatform platform = TargetPlatform.android,
+    bool? backgroundCapable,
   }) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
+    final app = MaterialApp(
+      theme: ThemeData(platform: platform),
+      locale: locale,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
+      home: RightPanelSheetHost(
+        controller: controller,
+        registry: registry ?? buildTestRightPanelRegistry(),
+        enabled: enabled,
+        child: const Scaffold(
+          body: Center(child: Text('home marker', key: Key('home_marker'))),
+        ),
+      ),
+    );
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: platform),
-        locale: locale,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child!,
-        ),
-        home: RightPanelSheetHost(
-          controller: controller,
-          registry: registry ?? buildTestRightPanelRegistry(),
-          enabled: enabled,
-          child: const Scaffold(
-            body: Center(child: Text('home marker', key: Key('home_marker'))),
-          ),
-        ),
+      withRightPanelMenuScopes(
+        app,
+        deviceId: 'device-1',
+        backgroundCapable: backgroundCapable ?? false,
       ),
     );
     await tester.pumpAndSettle();
@@ -302,6 +311,37 @@ void main() {
     expect(controller.tabs.where((t) => t.kind == RightPanelTabKind.files), hasLength(2));
     expect(controller.tabs.where((t) => t.kind == RightPanelTabKind.files && t.filePath == null), hasLength(1));
     expect(controller.activeTab, const RightPanelTab.files());
+  });
+
+  testWidgets('sheet plus menu hides Background tasks without the Agent capability', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    await pumpSheetHost(tester, controller: controller, backgroundCapable: false);
+
+    await tester.tap(find.byKey(const Key('right_panel_add_tab_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_add_backgroundTasks')), findsNothing);
+    expect(find.byKey(const Key('right_panel_add_conversationDetails')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_add_files')), findsOneWidget);
+  });
+
+  testWidgets('sheet plus menu offers Background tasks third with the Agent capability', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    await pumpSheetHost(tester, controller: controller, backgroundCapable: true);
+
+    await tester.tap(find.byKey(const Key('right_panel_add_tab_btn')));
+    await tester.pumpAndSettle();
+    final details = find.byKey(const Key('right_panel_add_conversationDetails'));
+    final files = find.byKey(const Key('right_panel_add_files'));
+    final background = find.byKey(const Key('right_panel_add_backgroundTasks'));
+    expect(details, findsOneWidget);
+    expect(files, findsOneWidget);
+    expect(background, findsOneWidget);
+    expect(tester.getTopLeft(details).dy, lessThan(tester.getTopLeft(files).dy));
+    expect(tester.getTopLeft(files).dy, lessThan(tester.getTopLeft(background).dy));
   });
 
   testWidgets('respects a 300 px keyboard inset', (tester) async {
@@ -561,6 +601,35 @@ void main() {
           device: device,
         ),
         label: (context, tab) => 'Details',
+      )
+      ..register(
+        RightPanelTabKind.backgroundTasks,
+        builder: (context, tab) => BackgroundTasksTab(
+          view: BackgroundTasksView.fromState([
+            for (var i = 0; i < 20; i++)
+              CanonicalEvent(
+                id: 'tool-task-$i',
+                kind: EventKind.toolCall,
+                status: EventStatus.done,
+                timestamp: DateTime.utc(2026, 1, 1, 12, i),
+                toolCallId: 'call-$i',
+                tool: {
+                  'name': 'shell_execute',
+                  'input': {'command': 'sleep 10'},
+                  'output': 'partial output',
+                },
+                metadata: {
+                  'background': {
+                    'state': 'running',
+                    'task_id': 'task-$i',
+                    'moved_at': DateTime.utc(2026, 1, 1, 12, i).toIso8601String(),
+                  },
+                },
+              ),
+          ]),
+          onCancelTask: (_) async => true,
+        ),
+        label: (context, tab) => 'Background tasks',
       );
     return (panel: panel, registry: registry, fileStore: fileStore, filesController: filesController);
   }
@@ -617,6 +686,14 @@ void main() {
         () => find.byType(ConversationDetailsTab),
         () => find.descendant(of: find.byType(ConversationDetailsTab), matching: find.byType(Scrollable)),
         false,
+        false,
+      ),
+      (
+        'Background tasks',
+        const RightPanelTab.backgroundTasks(),
+        () => find.descendant(of: find.byType(BackgroundTasksTab), matching: find.byType(ListView)),
+        () => find.descendant(of: find.byType(BackgroundTasksTab), matching: find.byType(Scrollable)).first,
+        true,
         false,
       ),
     ]) {
@@ -741,5 +818,25 @@ void main() {
     ctx.panel.activate(RightPanelTab.file('long.txt'));
     await tester.pumpAndSettle();
     expect(tester.state<ScrollableState>(plainScroll).position.pixels, closeTo(savedPlainOffset, 1));
+
+    // The Background tasks list keeps its own place through the same switch.
+    ctx.panel.open(const RightPanelTab.backgroundTasks());
+    await tester.pumpAndSettle();
+    final backgroundScroll = find
+        .descendant(of: find.byType(BackgroundTasksTab), matching: find.byType(Scrollable))
+        .first;
+    await tester.drag(backgroundScroll, const Offset(0, -240));
+    await tester.pumpAndSettle();
+    final savedBackgroundOffset = tester.state<ScrollableState>(backgroundScroll).position.pixels;
+    expect(savedBackgroundOffset, greaterThan(0));
+
+    ctx.panel.activate(const RightPanelTab.files());
+    await tester.pumpAndSettle();
+    ctx.panel.activate(const RightPanelTab.backgroundTasks());
+    await tester.pumpAndSettle();
+    expect(
+      tester.state<ScrollableState>(backgroundScroll).position.pixels,
+      closeTo(savedBackgroundOffset, 1),
+    );
   });
 }

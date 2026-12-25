@@ -80,6 +80,14 @@
   "composerStopTooltip": "Stop response",
   "composerStoppingTooltip": "Stopping response",
   "stop": "Stop",
+  "sendToBackground": "Send to background",
+  "cancelToolCall": "Cancel this tool call",
+  "backgroundChipLabel": "Background",
+  "backgroundResultFinished": "Background task finished",
+  "backgroundResultFailed": "Background task failed",
+  "backgroundResultTimedOut": "Background task timed out",
+  "backgroundResultCancelled": "Background task cancelled",
+  "backgroundResultInterrupted": "Background task interrupted",
   "stopGenerating": "Stop generating",
   "typeMessage": "Type a message…",
   "conversations": "Conversations",
@@ -2616,6 +2624,7 @@
   "startVoiceSession": "Start voice session",
   "workspaceAvailable": "Available",
   "workspaceFolderMissingBadge": "Workspace folder is missing",
+  "suspendedAnswerFolderMissing": "The conversation's folder is missing. Reconnect it, then try again.",
   "workspaceSettings": "Workspace settings",
   "newConversation": "New conversation",
   "reconnectWorkspaceFirst": "Reconnect the workspace folder first",
@@ -3183,6 +3192,60 @@
   "rightPanelAddTabTooltip": "Add tab",
   "rightPanelCloseTooltip": "Close panel",
   "rightPanelCloseTabTooltip": "Close tab",
+  "rightPanelBackgroundTasksTabTitle": "Background tasks",
+  "backgroundTasksEmpty": "No background tasks in this conversation.",
+  "backgroundTaskStateRunning": "Running",
+  "backgroundTaskStateAwaiting": "Waiting for you",
+  "backgroundTaskStateFinished": "Finished",
+  "backgroundTaskStateFailed": "Failed",
+  "backgroundTaskStateTimedOut": "Timed out",
+  "backgroundTaskStateCancelled": "Cancelled",
+  "backgroundTaskStateInterrupted": "Interrupted",
+  "backgroundTaskStateUnknown": "Unknown",
+  "backgroundTaskStopTooltip": "Stop this task",
+  "backgroundTaskStopOfflineTooltip": "Agent is offline. Stopping tasks is disabled until it reconnects.",
+  "backgroundTaskToolLabel": "Tool",
+  "backgroundTaskMovedLabel": "Moved to background",
+  "backgroundTaskDeadlineLabel": "Deadline",
+  "backgroundTaskFinishedLabel": "Finished",
+  "backgroundTaskStatusLabel": "Status",
+  "backgroundTaskResultLabel": "Result",
+  "openBackgroundTasksTooltip": "Open background tasks",
+  "backgroundTasksWaitingSection": "Waiting for you",
+  "backgroundTasksRunningSection": "Running in the background",
+  "backgroundTasksSkipAll": "Skip all",
+  "backgroundTasksStopAll": "Stop all",
+  "backgroundTasksSkipAllConfirmTitle": "Skip all waiting requests?",
+  "backgroundTasksSkipAllConfirmBody": "The waiting requests are skipped without an answer.",
+  "backgroundTasksStopAllConfirmTitle": "Stop all background tasks?",
+  "backgroundTasksStopAllConfirmBody": "The running tasks are stopped.",
+  "backgroundTasksRunningInBackground": "{count} running in the background",
+  "@backgroundTasksRunningInBackground": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backgroundTasksWaitingForYou": "{count} waiting for you",
+  "@backgroundTasksWaitingForYou": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backgroundTasksSectionCount": "{count}",
+  "@backgroundTasksSectionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backgroundTasksActionNotSent": "The request was not sent. Check the connection with the Agent and try again.",
+  "backgroundTasksIndicatorSeparator": ", ",
+  "rightPanelBackTooltip": "Back",
   "rightPanelResizeLabel": "Resize panel",
   "rightPanelResizeValue": "{width} px",
   "rightPanelDetailsTabTitle": "Details",

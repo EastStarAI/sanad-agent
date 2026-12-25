@@ -93,7 +93,10 @@ class SessionStatusHandler {
         session != null && includePersistedContext
         ? persistedContextUsageFor(sessionMetadata)
         : null;
-    final pending = _runtimeProjection.pendingPermissionRequest(sessionId);
+    final pendingRequests = _runtimeProjection.pendingPermissionRequests(
+      sessionId,
+    );
+    final pending = pendingRequests.isEmpty ? null : pendingRequests.first;
     final inFlight = _sessionManager.getInFlightSnapshot(sessionId);
     final runtimeNotice = _runtimeProjection.runtimeNotice(sessionId);
     final executionSnapshot = _runtimeProjection
@@ -148,6 +151,7 @@ class SessionStatusHandler {
           'in_flight': inFlight,
           'runtime_notice': ?runtimeNotice,
           'pending_permission_request': pending,
+          'pending_permission_requests': pendingRequests,
           'summary': summary.toPayload(),
           'message_count': summary.messageCount,
           'failed_turns': historyProjection.failedTurnCount,

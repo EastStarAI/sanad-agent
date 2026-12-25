@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -25,7 +26,8 @@ import 'package:sanad_client/features/conversations/domain/models/session_fork_r
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
-class FakeConversationRepository implements ConversationRepository, AttachmentSendRepository, AttachmentReplayRepository {
+class FakeConversationRepository
+    implements ConversationRepository, AttachmentSendRepository, AttachmentReplayRepository {
   bool transportReady = true;
   final Map<String, List<Session>> _sessionsByAgentId = {};
   final Map<String, List<CanonicalEvent>> _messagesByAgentId = {};
@@ -105,14 +107,18 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   Future<void> Function(DeviceConfig agent, String sessionId)? onLoadSessionHistory;
   final List<Map<String, String>> sendPendingSteerNowRequests = [];
   bool sendPendingSteerNowDisconnected = false;
+  final List<Map<String, String>> requestToolBackgroundRequests = [];
+  final List<Map<String, String>> cancelToolCallRequests = [];
   final List<String?> stoppedSessionIds = [];
   final List<Map<String, String?>> retriedRuntimeNotices = [];
   final List<Map<String, String?>> continuedRuntimeNotices = [];
   Future<void> Function()? compactSessionHandler;
   int compactSessionCalls = 0;
   final List<Map<String, dynamic>> updatedSessionPreferences = [];
+
   /// Held before an update answers, so a test can observe the optimistic move.
   Completer<void>? updateSessionPreferencesGate;
+
   /// Refuses the next update instead of recording success.
   Object? updateSessionPreferencesError;
   final List<Map<String, Object?>> createdSessionRequests = [];
@@ -468,6 +474,34 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   }
 
   @override
+  Future<String?> requestToolBackground(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) async {
+    requestToolBackgroundRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'tool_call_id': toolCallId,
+    });
+    return toolCallId;
+  }
+
+  @override
+  Future<String?> cancelToolCall(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) async {
+    cancelToolCallRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'tool_call_id': toolCallId,
+    });
+    return toolCallId;
+  }
+
+  @override
   List<CanonicalEvent> currentQueuedMessages(DeviceConfig agent) =>
       List.unmodifiable(_queuedMessagesByAgentId[agent.id] ?? const []);
 
@@ -670,8 +704,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'provider_id': providerId,
       'model': model,
       'thinking_mode': thinkingMode,
-      if (notificationsEnabled != null)
-        'notifications_enabled': notificationsEnabled,
+      if (notificationsEnabled != null) 'notifications_enabled': notificationsEnabled,
     });
     await updateSessionPreferencesGate?.future;
     if (updateSessionPreferencesError case final error?) throw error;
@@ -995,29 +1028,28 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   @override
   Future<void> respondToSuspendedRequest(
     DeviceConfig agent,
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) async {
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) async {
+    final error = respondToSuspendedRequestError;
+    if (error != null) throw error;
     permissionResponses.add({
       'device_id': agent.id,
       'request_id': request.requestId,
-      'allow': allow.toString(),
-      'scope': scope,
-      'comment': comment,
-      'answer': answer,
-      if (secretValues != null) 'secret_names': secretValues.keys.join(','),
-      if (elicitationAction != null) 'elicitation_action': elicitationAction,
-      if (elicitationContent != null) 'elicitation_content': elicitationContent,
+      'allow': response.allow.toString(),
+      'scope': response.scope,
+      'comment': response.comment,
+      'answer': response.answer,
+      if (response.secretValues != null) 'secret_names': response.secretValues!.keys.join(','),
+      if (response.elicitationAction != null) 'elicitation_action': response.elicitationAction,
+      if (response.elicitationContent != null) 'elicitation_content': response.elicitationContent,
     });
     _pendingSuspendedByAgentId[agent.id] = null;
     _pendingSuspensionController(agent.id).add(null);
   }
+
+  /// When set, answering a suspended request fails before consuming it.
+  Object? respondToSuspendedRequestError;
 
   final Map<String, WorkspacePolicy> seededWorkspacePolicies = {};
   final List<Map<String, dynamic>> setPermissionModeRequests = [];

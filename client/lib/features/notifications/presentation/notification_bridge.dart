@@ -7,11 +7,13 @@ import 'package:logging/logging.dart';
 import 'package:sanad_client/app.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
+import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
@@ -155,9 +157,16 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     final settings = context.read<NotificationSettingsCubit>();
     final mobileTransport = getIt.isRegistered<MobilePushTransport>() ? getIt<MobilePushTransport>() : null;
     final isMobilePush = mobileTransport != null && mobileTransport.isSupported;
-    final prefs = isMobilePush && getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
+    // The durable ask history belongs to every platform: a desktop restarted
+    // inside the escalation window must stay as silent as a phone.
+    final prefs = getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
     _service = NotificationService(
       adapter: _adapter,
+      // The Agent addresses the origin step to one instance; without this the
+      // Client cannot tell its own step from another device's.
+      clientInstanceId: getIt.isRegistered<String>(instanceName: 'clientInstanceId')
+          ? getIt<String>(instanceName: 'clientInstanceId')
+          : null,
       // A browser push wake-up is one more copy of the same canonical event, so
       // it joins the socket streams instead of owning a second display path.
       eventStreams: <Stream<Map<String, dynamic>>>[
@@ -734,8 +743,16 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       _logger.warning('could not open a notification destination: no router context');
       return;
     }
+    // The requested destination is owned until a route is presented: an
+    // automatic start route that lands afterwards must yield to it.
+    _history?.requestDestination(destination);
     GoRouter.of(context).go(destination.routePath);
   }
+
+  /// The typed navigation owner, when this build registers it.
+  ConversationHistoryController? get _history => getIt.isRegistered<ConversationHistoryController>()
+      ? getIt<ConversationHistoryController>()
+      : null;
 
   Future<void> _respondToAsk(
     DeviceSuspendedRequest request,
@@ -755,8 +772,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     await _conversations.respondToSuspendedRequest(
       agent,
       request,
-      allow: allow,
-      scope: allow ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once') : request.scope,
+      SuspendedRequestResponse(
+        allow: allow,
+        scope: allow ? (intent == NotificationActionIntent.allowSession ? 'session' : 'once') : request.scope,
+      ),
     );
   }
 

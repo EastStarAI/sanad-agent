@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
@@ -38,6 +39,7 @@ void main() {
       presence: _NoPresence(),
       profiles: ClientInstanceProfiles(),
       now: () => DateTime.utc(2026, 12, 23),
+      isRequestOpen: sessions.isRequestOpen,
     );
   });
 
@@ -55,6 +57,21 @@ void main() {
     final sessionId = sessions.createSession('model').sessionId;
     const requestId = 'req-1';
     final askEventId = NotificationAsk.eventIdFor(sessionId, requestId);
+    final now = DateTime.now().toUtc();
+    sessions.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-$requestId',
+        sessionId: sessionId,
+        requestId: requestId,
+        toolCallId: 'call-$requestId',
+        toolName: 'system_ask_user',
+        status: 'awaiting_permission',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
     dispatcher.onAskCreated(
       ask: NotificationAsk(
         sessionId: sessionId,
@@ -65,6 +82,10 @@ void main() {
       ),
     );
     instructions.clear();
+
+    // A terminal turn state keeps the ask while its request is open.
+    dispatcher.onSessionTerminal(sessionId);
+    expect(instructions, isEmpty);
 
     final envelope =
         SessionQueryHandler(
@@ -88,6 +109,59 @@ void main() {
     expect(notification['event_id'], askEventId);
     expect(notification['request_id'], requestId);
   });
+
+  test(
+    'deleting a conversation withdraws a stale durable ask and keeps an open one',
+    () {
+      final sessionId = sessions.createSession('model').sessionId;
+      final now = DateTime.now().toUtc();
+      for (final requestId in ['req-stale', 'req-open']) {
+        sessions.saveSuspendedCheckpoint(
+          SuspendedCheckpoint(
+            checkpointId: 'checkpoint-$requestId',
+            sessionId: sessionId,
+            requestId: requestId,
+            toolCallId: 'call-$requestId',
+            toolName: 'system_ask_user',
+            status: 'awaiting_permission',
+            toolArguments: const {},
+            permissionPayload: const {},
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+      final openRequests = {'req-open'};
+      // A restarted dispatcher remembers no ask, so only the durable asks read
+      // before the deletion reach the withdrawal.
+      final localInstructions = <NotificationInstructionMessage>[];
+      final localDispatcher = NotificationDispatcher(
+        sink: localInstructions.add,
+        presence: _NoPresence(),
+        profiles: ClientInstanceProfiles(),
+        isRequestOpen: (_, requestId) => openRequests.contains(requestId),
+      );
+
+      final envelope =
+          SessionQueryHandler(
+            sessionManager: sessions,
+            bridge: _EnvelopeBridge(),
+            notifications: localDispatcher,
+          ).buildDeleteSessionEnvelope(
+            CanonicalEvent(
+              type: CanonicalEventTypes.deleteSession,
+              sessionId: sessionId,
+              payload: const {'request_id': 'delete-2'},
+            ),
+          );
+
+      expect(envelope, isNotNull);
+      expect(localInstructions, hasLength(1));
+      final notification =
+          localInstructions.single.payload['notification'] as Map;
+      expect(notification['request_id'], 'req-stale');
+    },
+  );
 }
 
 final class _NoPresence implements NotificationTargetPresence {

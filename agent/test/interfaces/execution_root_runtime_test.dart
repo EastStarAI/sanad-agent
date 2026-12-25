@@ -619,6 +619,7 @@ void main() {
             mockSessionManager.claimSuspendedCheckpointDecision(
               requestId: anyNamed('requestId'),
               status: anyNamed('status'),
+              resolvedDecision: anyNamed('resolvedDecision'),
             ),
           ).thenReturn(true);
           when(mockSessionManager.getSessionMetadata(sessionId)).thenReturn({
@@ -726,6 +727,7 @@ void main() {
             mockSessionManager.claimSuspendedCheckpointDecision(
               requestId: anyNamed('requestId'),
               status: anyNamed('status'),
+              resolvedDecision: anyNamed('resolvedDecision'),
             ),
           ).thenReturn(true);
           when(mockSessionManager.getSessionMetadata(sessionId)).thenReturn({

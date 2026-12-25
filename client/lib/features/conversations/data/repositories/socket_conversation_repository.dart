@@ -11,6 +11,7 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/conversat
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -300,6 +301,26 @@ class SocketConversationRepository
     sessionId: sessionId,
     messageId: messageId,
     requestId: requestId,
+  );
+
+  @override
+  Future<String?> requestToolBackground(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) => _clientFor(agent).requestToolBackground(
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+  );
+
+  @override
+  Future<String?> cancelToolCall(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String toolCallId,
+  }) => _clientFor(agent).cancelToolCall(
+    sessionId: sessionId,
+    toolCallId: toolCallId,
   );
 
   @override
@@ -679,25 +700,10 @@ class SocketConversationRepository
   @override
   Future<void> respondToSuspendedRequest(
     DeviceConfig agent,
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) {
-    return _clientFor(agent).respondToSuspendedRequest(
-      request,
-      allow: allow,
-      scope: scope,
-      comment: comment,
-      answer: answer,
-      secretValues: secretValues,
-      elicitationAction: elicitationAction,
-      elicitationContent: elicitationContent,
-    );
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) {
+    return _clientFor(agent).respondToSuspendedRequest(request, response);
   }
 
   @override

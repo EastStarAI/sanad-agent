@@ -135,6 +135,11 @@ class AgentToCanonical {
           'runtime_ms': terminalMetadata!['runtime_ms'],
         if (terminalMetadata?['cleanup_outcome'] != null)
           'cleanup_outcome': terminalMetadata!['cleanup_outcome'],
+        // Additive background state of a call that moved out of the turn. It
+        // sits inside the open payload map: an older reader ignores the key and
+        // no event type or status value changes.
+        if (terminalMetadata?['background'] is Map)
+          'background': terminalMetadata!['background'],
       };
     } else if (MessageHistoryIdentity.isDisplayOnlyFailedTurn(
       response.message,

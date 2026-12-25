@@ -676,4 +676,87 @@ void main() {
       expect(state.events.map((event) => event.id), ['prior', 'prior-answer']);
     },
   );
+
+  test(
+    'accepted replay admits the task-scoped background result but keeps stale turn events blocked',
+    () {
+      final state = ConversationState();
+      state.setHistory([
+        user(
+          id: 'prior-root',
+          requestId: 'prior-request',
+          messageId: 'prior-message',
+          turnId: 'prior-turn',
+          sessionId: 'session-1',
+        ),
+        CanonicalEvent(
+          id: 'moved-call',
+          kind: EventKind.toolCall,
+          status: EventStatus.running,
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          toolCallId: 'call-1',
+          tool: const {'name': 'system_ask_user'},
+          metadata: const {
+            'background': {'state': 'awaiting_user', 'task_id': 'task-1'},
+          },
+        ),
+        user(
+          id: 'replayed-root',
+          requestId: 'replayed-request',
+          messageId: 'replayed-message',
+          turnId: 'replayed-turn',
+          sessionId: 'session-1',
+        ),
+        CanonicalEvent(
+          id: 'replayed-answer',
+          kind: EventKind.finalAnswer,
+          text: 'replayed answer',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'replayed-turn'},
+        ),
+      ]);
+
+      state.hideSupersededTail(
+        sessionId: 'session-1',
+        targetRequestId: 'replayed-request',
+        turnId: 'replayed-turn',
+        messageId: 'replayed-message',
+      );
+
+      state.apply(
+        CanonicalEvent(
+          id: 'background:task-1',
+          kind: EventKind.informational,
+          status: EventStatus.done,
+          text: 'Background task task-1 finished.',
+          timestamp: DateTime.utc(2026, 7, 18, 1),
+          sessionId: 'session-1',
+          metadata: const {
+            'origin_kind': 'background_result',
+            'informational': true,
+            'informational_kind': 'background_result',
+            'message_id': 'background:task-1',
+            'background_task_id': 'task-1',
+            'background_task_status': 'done',
+          },
+        ),
+      );
+
+      final movedRow = state.events.firstWhere((event) => event.id == 'moved-call');
+      expect(movedRow.background?.state, 'done');
+
+      state.apply(
+        CanonicalEvent(
+          id: 'late-legacy-tool',
+          kind: EventKind.toolCall,
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          tool: const {'name': 'legacy'},
+        ),
+      );
+      expect(state.events.where((event) => event.id == 'late-legacy-tool'), isEmpty);
+    },
+  );
 }

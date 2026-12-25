@@ -86,6 +86,10 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       'started_at': row['started_at'] ?? metadata['started_at'],
       'terminal_at': row['terminal_at'] ?? metadata['terminal_at'],
       'cleanup_outcome': row['cleanup_outcome'] ?? metadata['cleanup_outcome'],
+      // The durable background task block of a moved call (Plan 252): the
+      // Agent attaches it to the first history row, and it must survive the
+      // history decode exactly like it does the live one.
+      'background': row['background'] ?? metadata['background'],
       'previous_provider_display_name':
           row['previous_provider_display_name'] ?? metadata['previous_provider_display_name'],
       'provider_display_name': row['provider_display_name'] ?? metadata['provider_display_name'],
@@ -119,6 +123,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           'tool_result': row['tool_result'] ?? metadata['tool_result'],
         if (row['errorCode'] != null || metadata['errorCode'] != null)
           'errorCode': row['errorCode'] ?? metadata['errorCode'],
+        if (row['background'] is Map) 'background': row['background'],
       },
       'tool_call' => <String, dynamic>{
         'tool': row['tool'] ?? toolMetadata ?? _historyToolName(metadata['tool']),
@@ -210,9 +215,29 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     final isSnapshot = event['snapshot'] == true;
 
     switch (type) {
+      case 'background_result':
+        return _backgroundResultEvent(
+          metadata: metadata,
+          text: text,
+          timestamp: timestamp,
+          sessionId: sessionId,
+          runId: runId,
+          eventId: eventId,
+        );
+
       case 'user_message':
       // Legacy rows persisted as 'text' before the refactor.
       case 'text':
+        if (metadata?['origin_kind']?.toString().trim() == 'background_result') {
+          return _backgroundResultEvent(
+            metadata: metadata,
+            text: text,
+            timestamp: timestamp,
+            sessionId: sessionId,
+            runId: runId,
+            eventId: eventId,
+          );
+        }
         return CanonicalEvent(
           id:
               eventId ??
@@ -739,6 +764,49 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     return '';
   }
 
+  /// One machine-origin entry, from a live event or a history row.
+  ///
+  /// Its id is the durable `message_id` (`background:<taskId>`), the same value
+  /// on both paths, so a live arrival and the reloaded row fold into exactly
+  /// one entry. The type is dedicated (`background_result`), never
+  /// `user_message`: a reader that does not know it ignores it instead of
+  /// rendering the result as the user's own bubble.
+  CanonicalEvent _backgroundResultEvent({
+    required Map<String, dynamic>? metadata,
+    required String text,
+    required DateTime timestamp,
+    required String? sessionId,
+    required String? runId,
+    required String? eventId,
+  }) {
+    final backgroundMessageId = _stringId(metadata?['message_id']);
+    return CanonicalEvent(
+      id: backgroundMessageId ??
+          eventId ??
+          'background_${timestamp.microsecondsSinceEpoch}',
+      kind: EventKind.informational,
+      status: _backgroundResultStatus(metadata?['background_task_status']),
+      text: text,
+      timestamp: timestamp,
+      sessionId: sessionId,
+      runId: runId,
+      eventId: eventId,
+      metadata: {
+        ...?metadata,
+        'origin_kind': 'background_result',
+        'informational': true,
+        'informational_kind': 'background_result',
+      },
+    );
+  }
+
+  EventStatus _backgroundResultStatus(Object? raw) => switch (raw?.toString()) {
+    'cancelled' => EventStatus.cancelled,
+    'error' || 'failed' || 'timedOut' || 'timed_out' || 'interrupted' =>
+      EventStatus.error,
+    _ => EventStatus.done,
+  };
+
   EventStatus? _extractStatus(dynamic value) {
     switch (value) {
       case 'running':
@@ -819,6 +887,14 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       if (event['started_at'] != null) 'started_at': event['started_at'],
       if (event['terminal_at'] != null) 'terminal_at': event['terminal_at'],
       if (event['runtime_ms'] != null) 'runtime_ms': event['runtime_ms'],
+      // Additive background state of a moved call (Plan 252). An older Client
+      // ignores the key and keeps the event's own status.
+      if (event['background'] is Map) 'background': event['background'],
+      if (event['origin_kind'] != null) 'origin_kind': event['origin_kind'],
+      if (event['background_task_id'] != null)
+        'background_task_id': event['background_task_id'],
+      if (event['background_task_status'] != null)
+        'background_task_status': event['background_task_status'],
       if (event['cleanup_outcome'] != null) 'cleanup_outcome': event['cleanup_outcome'],
       // A typed refusal (`turn_failed`, a thinking-selection rejection, ...) is
       // the terminal outcome of a turn that never completed. It stays typed so

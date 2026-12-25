@@ -37,6 +37,7 @@ import 'package:sanad_client/features/conversations/domain/models/pending_steer_
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
@@ -308,6 +309,65 @@ void main() {
     await cubit.close();
   });
 
+  test('a background result bumps its closed conversation in the sidebar', () async {
+    socket.setConnected(true);
+    final older = session.copyWith(
+      id: 'session-older',
+      title: 'Older session',
+      lastMessageAt: DateTime.utc(2026, 1, 1),
+      updatedAt: DateTime.utc(2026, 1, 1),
+    );
+    final newer = session.copyWith(
+      id: 'session-newer',
+      title: 'Newer session',
+      lastMessageAt: DateTime.utc(2026, 1, 2),
+      updatedAt: DateTime.utc(2026, 1, 2),
+    );
+    client.initialSessions
+      ..clear()
+      ..addAll([newer, older]);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final cacheStore = ConversationCacheStore();
+    final cacheRepository = ConversationCacheRepository(
+      cache: cacheStore,
+      transport: conversationRepository,
+    );
+    final cubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      conversationCacheRepository: cacheRepository,
+    );
+    await pumpEventQueue();
+
+    expect(
+      cubit.state.agentSessions[agent.id]!.map((item) => item.id).take(2),
+      ['session-newer', 'session-older'],
+    );
+
+    cubit.handleGlobalSessionEventForTesting({
+      'device_id': agent.id,
+      'event': 'background_result',
+      'payload': {
+        'session_id': older.id,
+        'timestamp': '2026-01-03T00:00:00.000Z',
+        'message_id': 'background:task-1',
+        'origin_kind': 'background_result',
+        'background_task_id': 'task-1',
+        'background_task_status': 'done',
+      },
+    });
+    await pumpEventQueue();
+
+    final rows = cubit.state.agentSessions[agent.id]!;
+    expect(rows.first.id, 'session-older');
+    expect(rows.first.lastMessageAt, DateTime.utc(2026, 1, 3));
+    expect(rows.first.updatedAt, DateTime.utc(2026, 1, 3));
+
+    await cubit.close();
+    cacheStore.dispose();
+  });
+
   test('does not load sessions for offline agents during bootstrap', () async {
     final offlineAgent = agent.copyWith(id: 'agent-offline', name: 'Computer', isOnline: false);
     final offlineClient = _FakeDeviceClient(config: offlineAgent, controller: socket, initialSessions: const []);
@@ -553,6 +613,58 @@ void main() {
     expect(cubit.state.hasPendingSuspension(agent.id, session.id), isFalse);
 
     await cubit.close();
+  });
+
+  test('a response that was not sent keeps its waiting request', () async {
+    socket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final sessionCubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+    );
+    final messagesCubit = SessionMessagesCubit(
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      conversationRepository: conversationRepository,
+      preferencesRepository: FakeDevicePreferencesRepository(),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await sessionCubit.selectSession(session);
+    await Future<void>.delayed(Duration.zero);
+
+    final request = DeviceSuspendedRequest.fromJson({
+      'request_id': 'permission-keep',
+      'session_id': session.id,
+      'tool_name': 'shell_execute',
+    });
+    client.emitAttention({
+      session.id: SessionAttentionState(
+        sessionId: session.id,
+        executionSnapshot: SessionExecutionSnapshot.virtualIdle(session.id),
+        runtimeNotice: null,
+        pendingSuspendedRequest: request,
+      ),
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(messagesCubit.state.effectivePendingSuspendedRequests.map((r) => r.requestId), ['permission-keep']);
+
+    client.failSuspendedResponses = true;
+    final sent = await messagesCubit.respondToSuspendedRequest(
+      request,
+      SuspendedRequestResponse.skip(request),
+    );
+
+    expect(sent, isFalse);
+    expect(
+      messagesCubit.state.effectivePendingSuspendedRequests.map((r) => r.requestId),
+      ['permission-keep'],
+      reason: 'an answer that never left the Client may not remove the card from sight',
+    );
+    expect(messagesCubit.state.error, isNotNull);
+
+    await messagesCubit.close();
+    await sessionCubit.close();
   });
 
   test('SessionMessagesCubit loads history for the selected session', () async {
@@ -3309,6 +3421,18 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   }) async => null;
 
   @override
+  Future<String?> requestToolBackground({
+    required String sessionId,
+    required String toolCallId,
+  }) async => null;
+
+  @override
+  Future<String?> cancelToolCall({
+    required String sessionId,
+    required String toolCallId,
+  }) async => null;
+
+  @override
   Future<String?> stop({
     String? sessionId,
     String? requestId,
@@ -3557,18 +3681,19 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   @override
   Future<void> deleteFolder({required String path}) async {}
 
+  /// When true, answering a waiting request fails as an unreachable Agent
+  /// does, before the fake clears or re-emits anything.
+  bool failSuspendedResponses = false;
+
   @override
   Future<void> respondToSuspendedRequest(
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) async {
-    _pendingSuspendedRequest = allow ? null : _pendingSuspendedRequest;
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) async {
+    if (failSuspendedResponses) {
+      throw StateError('The Agent is not reachable; the response was not sent.');
+    }
+    _pendingSuspendedRequest = response.allow ? null : _pendingSuspendedRequest;
     _pendingSuspendedController.add(_pendingSuspendedRequest);
   }
 

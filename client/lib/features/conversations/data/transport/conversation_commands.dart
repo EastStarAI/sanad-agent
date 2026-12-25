@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_command_rejection.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
@@ -23,6 +24,7 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/conversat
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
 import 'package:uuid/uuid.dart';
 
@@ -272,6 +274,49 @@ class ConversationCommands {
         'request_id': requestId,
         'session_id': sessionId,
         'message_id': messageId,
+      },
+    );
+    return requestId;
+  }
+
+  /// Asks the Agent to move one running call to the background now.
+  ///
+  /// The row follows the Agent's tool event; no local state is changed here.
+  Future<String?> requestToolBackground({
+    required String sessionId,
+    required String toolCallId,
+  }) => _sendToolControl(
+    command: 'tool_background_request',
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+  );
+
+  /// Asks the Agent to cancel exactly one live call, foreground or background.
+  Future<String?> cancelToolCall({
+    required String sessionId,
+    required String toolCallId,
+  }) => _sendToolControl(
+    command: 'tool_cancel_request',
+    sessionId: sessionId,
+    toolCallId: toolCallId,
+  );
+
+  Future<String?> _sendToolControl({
+    required String command,
+    required String sessionId,
+    required String toolCallId,
+  }) async {
+    if (!_gateway.isConnected) {
+      throw StateError('The Agent is not reachable; the request was not sent.');
+    }
+    if (sessionId.isEmpty || toolCallId.isEmpty) return null;
+    final requestId = generateConversationRequestId();
+    _gateway.sendCommand(
+      command: command,
+      payload: {
+        'request_id': requestId,
+        'session_id': sessionId,
+        'tool_call_id': toolCallId,
       },
     );
     return requestId;
@@ -569,8 +614,7 @@ class ConversationCommands {
         if (nextModel != null && nextModel.isNotEmpty) 'model': nextModel,
         if (nextProviderId != null && nextProviderId.isNotEmpty) 'provider_instance_id': nextProviderId,
         if (hasThinkingModeUpdate) 'thinking_mode': nextThinkingMode ?? '',
-        if (notificationsEnabled != null)
-          'notifications_enabled': notificationsEnabled,
+        if (notificationsEnabled != null) 'notifications_enabled': notificationsEnabled,
       },
       requestId: requestId,
     );
@@ -723,8 +767,7 @@ class ConversationCommands {
     displayName: displayName,
   );
 
-  Future<void> removeWorkspace({required String workspaceId}) =>
-      _workspace.removeWorkspace(workspaceId: workspaceId);
+  Future<void> removeWorkspace({required String workspaceId}) => _workspace.removeWorkspace(workspaceId: workspaceId);
 
   Future<DeviceWorkspace> relocateWorkspace({
     required String workspaceId,
@@ -740,11 +783,9 @@ class ConversationCommands {
   Future<void> renameFolder({required String path, required String newName}) =>
       _workspace.renameFolder(path: path, newName: newName);
 
-  Future<void> deleteFolder({required String path}) =>
-      _workspace.deleteFolder(path: path);
+  Future<void> deleteFolder({required String path}) => _workspace.deleteFolder(path: path);
 
-  Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) =>
-      _workspace.getWorkspacePolicy(workspacePath);
+  Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) => _workspace.getWorkspacePolicy(workspacePath);
 
   Future<WorkspacePolicy> setWorkspacePermissionMode({
     required String workspaceId,
@@ -758,8 +799,7 @@ class ConversationCommands {
     sessionId: sessionId,
   );
 
-  Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) =>
-      _workspace.watchWorkspacePolicy(workspaceId);
+  Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) => _workspace.watchWorkspacePolicy(workspaceId);
 
   Future<List<CanonicalEvent>> loadSessionHistory(
     String sessionId, {
@@ -776,11 +816,9 @@ class ConversationCommands {
     String anchorEventId,
   ) => _history.loadAnchoredSessionHistory(sessionId, anchorEventId);
 
-  Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) =>
-      _history.loadOlderSessionHistory(sessionId);
+  Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) => _history.loadOlderSessionHistory(sessionId);
 
-  Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) =>
-      _history.loadNewerSessionHistory(sessionId);
+  Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) => _history.loadNewerSessionHistory(sessionId);
 
   /// Repairs one running assistant stream through the narrow
   /// `session.stream_state` query.
@@ -861,39 +899,50 @@ class ConversationCommands {
   }
 
   Future<void> respondToSuspendedRequest(
-    DeviceSuspendedRequest request, {
-    required bool allow,
-    String? scope,
-    String? comment,
-    String? answer,
-    Map<String, String>? secretValues,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-  }) async {
-    if (!_gateway.isConnected) return;
+    DeviceSuspendedRequest request,
+    SuspendedRequestResponse response,
+  ) async {
+    // Nothing may claim this answer later: an unreachable Agent means no
+    // command left, so the caller keeps the request pending and says so.
+    if (!_gateway.isConnected) {
+      throw StateError('The Agent is not reachable; the response was not sent.');
+    }
 
-    _gateway.sendCommand(
+    final result = await _gateway.request(
       command: 'tool_permission_response',
+      requestId: generateConversationRequestId(),
       payload: {
         'session_id': request.sessionId,
         'request_id': request.requestId,
-        'allowed': allow,
-        'scope': scope ?? request.scope,
-        if (comment != null && comment.trim().isNotEmpty) 'comment': comment.trim(),
-        if (answer != null && answer.trim().isNotEmpty) 'answer': answer.trim(),
+        'allowed': response.allow,
+        'scope': response.scope ?? request.scope,
+        // A skip is an explicit refusal: the Agent words it differently from a
+        // plain deny while never running the tool.
+        if (response.decision != null) 'decision': response.decision,
+        if (response.comment != null && response.comment!.trim().isNotEmpty)
+          'comment': response.comment!.trim(),
+        if (response.answer != null && response.answer!.trim().isNotEmpty)
+          'answer': response.answer!.trim(),
         // Secret values are sent exactly as typed and only in this field;
         // they are never logged, cached or projected into the timeline.
-        if (secretValues != null && secretValues.isNotEmpty) 'secret_values': secretValues,
+        if (response.secretValues != null && response.secretValues!.isNotEmpty)
+          'secret_values': response.secretValues,
         // Elicitation answers travel only with this response command. Submitted
         // values are included only for an explicit accept, never on dismiss.
-        if (elicitationAction != null && elicitationAction.isNotEmpty)
-          'elicitation_action': elicitationAction,
-        if (elicitationAction == 'accept' &&
-            elicitationContent != null &&
-            elicitationContent.isNotEmpty)
-          'elicitation_content': elicitationContent,
+        if (response.elicitationAction != null && response.elicitationAction!.isNotEmpty)
+          'elicitation_action': response.elicitationAction,
+        if (response.elicitationAction == 'accept' &&
+            response.elicitationContent != null &&
+            response.elicitationContent!.isNotEmpty)
+          'elicitation_content': response.elicitationContent,
       },
     );
+    final error = responseError(result);
+    if (error != null) {
+      throw SuspendedAnswerFailure(
+        error.message ?? 'The request was not answered.',
+        code: error.code,
+      );
+    }
   }
 }
-

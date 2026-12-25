@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/data/conversation_client_reg
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
@@ -768,8 +769,7 @@ void main() {
       );
       await connection.client.respondToSuspendedRequest(
         connection.client.currentPendingSuspendedRequest!,
-        allow: true,
-        answer: 'Continue',
+        const SuspendedRequestResponse(allow: true, answer: 'Continue'),
       );
       expect(
         await finalAnswer.timeout(const Duration(seconds: 30)),
@@ -852,8 +852,7 @@ void main() {
       );
       await connection.client.respondToSuspendedRequest(
         suspended,
-        allow: true,
-        answer: 'Continue',
+        const SuspendedRequestResponse(allow: true, answer: 'Continue'),
       );
       expect(
         await finalAnswer.timeout(const Duration(seconds: 30)),
@@ -985,8 +984,7 @@ void main() {
       );
       await clientA.client.respondToSuspendedRequest(
         suspended,
-        allow: true,
-        answer: 'Continue',
+        const SuspendedRequestResponse(allow: true, answer: 'Continue'),
       );
       expect(
         await firstFinal.timeout(const Duration(seconds: 30)),

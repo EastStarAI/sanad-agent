@@ -205,14 +205,26 @@ then changes the preserved running owner to `waiting` and republishes the same
 Ask User or permission request identity. Partial coverage never hides another
 unresolved tool in the same batch; that batch remains a restart blocker.
 
-Accepting interactive input writes the resolved decision and transitions the
-exact waiting/blocked work owner to `resuming` in one SQLite transaction. The
+Accepting interactive input claims the checkpoint row from `awaiting_permission`
+to `decision_ready` and stores the sanitized resolved decision in one
+status-checked SQLite write, live or restored. A restored claim also transitions
+the exact waiting/blocked work owner to `resuming` in that transaction. The
 continuation adopts a normal `ActiveRun`, so Stop cancels execution and blocks
 late publication while concurrent message input follows Steer. If the process
-exits before consuming the decision, startup reclaims `decision_ready` once.
-Before an approved permission can execute its external tool, the checkpoint is
-marked `executing_tool`; a later crash therefore records unknown outcome rather
-than replaying the approved side effect.
+exits before consuming the decision, startup reclaims the stored unrun decision
+once. A denied permission or question answer remains `decision_ready` with its
+stored decision; before an allowed permission can execute its external tool,
+`PermissionManager` marks `executing_tool`, so a later crash records unknown or
+interrupted outcome rather than replaying the side effect. Current checkpoints
+never write `approved`/`denied`: startup retires legacy `approved` as started
+(`executing_tool`) and legacy `denied` as a stored refusal (`decision_ready`
+with `allowed:false`) before reconciliation. Only a value-free sanitized secret
+decision enters `resolved_decision`: the claim stores it as `not_saved`, and
+only a successful vault commit moves it to `stored` with the names on the live
+and restored paths; a vault refusal becomes `failed`. A crash or vault failure
+in between resumes the honest sanitized result once without replaying the
+vault write, tells the model the secret could not be confirmed as saved and
+that it can ask the user again, and never persists a secret value.
 
 A forced timeout deliberately preserves ambiguous durable tool state for
 startup recovery. Automatic startup remains fail-closed. Any later manual
@@ -229,7 +241,7 @@ not `executing_tool`, the active work item transitions to durable `waiting`, in-
 are dropped without emitting synthetic cancellation or tool-result events, and the durable checkpoints
 survive so subsequent startup recovery restores the pending decision. Explicit user Stop requests
 (`requestStop` without `preserveInteractiveWait`) continue to terminalize interactive waits and emit
-`stopped`. Checkpoints already in `executing_tool` status (decision approved, side effect potentially
+`stopped`. Checkpoints already in `executing_tool` status (decision allowed, side effect potentially
 commenced) are not preserved and follow existing interrupted-tool recovery.
 
 ## Gateway Delivery
@@ -310,9 +322,19 @@ share this bridge. Detailed field and event schemas remain in
 
 `PlatformRuntimeBridge` converts runtime permission/platform-tool suspension
 into canonical requests and resolves responses back into pending runtime work.
-The first valid permission response claims resolution atomically. If in-memory
-waiters were lost during restart, persisted suspension state is the fallback
-owner.
+The first valid permission response claims resolution atomically. The live
+claim and the restored claim (including the fallback without persisted state)
+both store the sanitized `resolved_decision` in the same checkpoint row write
+that moves it to `decision_ready` (a secret starts `not_saved` and is updated to
+`stored` only after its vault commit succeeds); startup reclaim resumes that
+stored unrun decision once. If in-memory waiters were lost during restart,
+persisted suspension state is the fallback owner. The live tool result history
+save and deletion of its answered checkpoint commit in one SQLite transaction
+on every result-saving path, including while a background task row is live; an
+unresolved wait is preserved. Startup removes any checkpoint whose result is
+already in history before reconciliation or recovery, so an older crash's
+leftover answer is never resumed again. Only a cancelled unanswered wait uses
+the status-checked unresolved delete.
 
 An unresolved suspended checkpoint that matches every currently executing tool
 call is authoritative evidence that the turn is waiting for user input.
@@ -327,7 +349,7 @@ This classification is stable across repeated force stops. Until a decision is
 received, the same ask-user or permission request remains `waiting`; startup
 does not synthesize a tool result, allocate a new request, or invoke the model.
 
-Server-initiated MCP elicitation reuses the same canonical suspension family. `PlatformRuntimeBridge.requestElicitationPermission` validates the normalized form, emits `tool.permission_request` only to the owning session, honors an optional caller-configured timeout (unset by default, matching existing approval waits) and emits a value-free `tool.permission_resolved` (`resolved`, `timed_out` when a configured timeout elapses, or `cancelled` when the owning run is stopped/cancelled), and accepts only same-session, schema-valid decisions. An invalid enum value is refused with a message naming the allowed option values while the request stays pending, and the submitted value is never echoed. A zero-field confirmation accepts with empty content; a form with fields is never accepted empty. Live in-memory pending elicitations are projected through the bridge's pending-permission getters in the pending-permission shape for session history text/JSON and for the `sessions_list` pending indicator, taking precedence over a stale durable awaiting-permission checkpoint. `SessionStopCoordinator` cancels live pending waits when a session stops, and `McpRuntimeManager` releases its serialized server tail on cancellation/error/stop without a later connection overwriting the live map, so the next call on the same server can start and complete. `McpRuntimeManager` auto-accepts a zero-field confirmation with empty content without presenting a card only when the active call's effective stored workspace root policy is `fullAccess` (the same `WorkspacePolicyStore.resolveForRoot(WorkspacePolicyScope.toolRoot(...))` policy `PermissionManager` uses); turn-level bypass metadata never triggers it, a full-access form with fields still prompts, and the log is value-free (`MCP elicitation accepted: reason=auto_accepted_full_access`). Interactive terminal surfaces render validated forms, while non-interactive daemon-backed headless/REPL surfaces keep valid requests pending with an answer-path notice. The legacy in-process `CliPlatform` has no daemon/gateway intervention channel and therefore declines unrenderable non-interactive valid forms fail-closed; malformed requests, requests with no active serialized tool/session context or presenter, and requests that hit the declared caller timeout also decline fail-closed. Accepted values reach only the waiting MCP call; the in-memory resolution record retains the action alone, and no answer value enters logs or events. The managed tool-call active work budget (60 s) is suspended while the presenter waits for the human answer, so long approvals are not bounded by it, while an explicit caller timeout still applies; a failure after an elicitation exchange is surfaced without automatic retry and includes the bounded, credential-sanitized cause and runtime type, never a server error `data` payload or submitted answer values.
+Server-initiated MCP elicitation reuses the same canonical suspension family. `PlatformRuntimeBridge.requestElicitationPermission` validates the normalized form, emits `tool.permission_request` only to the owning session, honors an optional caller-configured timeout (unset by default, matching existing approval waits) and emits a value-free `tool.permission_resolved` (`resolved`, `timed_out` when a configured timeout elapses, or `cancelled` when the owning run is stopped/cancelled), and accepts only same-session, schema-valid decisions. An invalid enum value is refused with a message naming the allowed option values while the request stays pending, and the submitted value is never echoed. A zero-field confirmation accepts with empty content; a form with fields is never accepted empty. Live in-memory pending elicitations are projected through the bridge's pending-permission getters in the pending-permission shape for session history text/JSON and for the `sessions_list` pending indicator, taking precedence over a stale durable awaiting-permission checkpoint. `SessionStopCoordinator` cancels the stopped turn's live pending waits when a session stops, leaving a wait whose tool call already moved to the background pending (the user's answer, the task's own cancel, or its deadline ends it), and `McpRuntimeManager` releases its serialized server tail on cancellation/error/stop without a later connection overwriting the live map, so the next call on the same server can start and complete. `McpRuntimeManager` auto-accepts a zero-field confirmation with empty content without presenting a card only when the active call's effective stored workspace root policy is `fullAccess` (the same `WorkspacePolicyStore.resolveForRoot(WorkspacePolicyScope.toolRoot(...))` policy `PermissionManager` uses); turn-level bypass metadata never triggers it, a full-access form with fields still prompts, and the log is value-free (`MCP elicitation accepted: reason=auto_accepted_full_access`). Interactive terminal surfaces render validated forms, while non-interactive daemon-backed headless/REPL surfaces keep valid requests pending with an answer-path notice. The legacy in-process `CliPlatform` has no daemon/gateway intervention channel and therefore declines unrenderable non-interactive valid forms fail-closed; malformed requests, requests with no active serialized tool/session context or presenter, and requests that hit the declared caller timeout also decline fail-closed. Accepted values reach only the waiting MCP call; the in-memory resolution record retains the action alone, and no answer value enters logs or events. The managed tool-call active work budget (60 s) is suspended while the presenter waits for the human answer, so long approvals are not bounded by it, while an explicit caller timeout still applies; a failure after an elicitation exchange is surfaced without automatic retry and includes the bounded, credential-sanitized cause and runtime type, never a server error `data` payload or submitted answer values.
 
 `SuspendedResumeService` reconstructs runtime context, reapplies the persisted
 permission decision, atomically claims `waiting` or `blocked` work as
@@ -339,6 +361,24 @@ reconciles the orchestrator projection: the restored suspension and stale busy
 ownership are removed and the durable FIFO is allowed to drain. This prevents
 an `idle` database snapshot from coexisting with admission that still queues
 new messages.
+
+A suspended answer whose execution root or registered workspace folder is gone
+is refused before the answer is claimed. `WorkspacePathResolver` and
+`LocalRuntimeOrchestrator.buildSessionMetadata` throw one shared typed
+`FolderMissingReason`; `SuspendedResumeService` and
+`PlatformRuntimeBridge` classify only that typed result and apply the same
+check to live permission/question/secret waits and restored checkpoints before
+preparing or claiming anything. The answer's existing refusal reply carries
+that message, and the request, checkpoint, work item, background record,
+queued messages, and any recovery notice stay untouched, so Stop still closes
+the request normally and the same answer succeeds once the folder returns.
+Other target errors keep the existing resume path. A folder that vanishes
+between the target checks or during post-claim tool/context setup is still
+answered as typed `folder_missing` instead of `already_resolved`; a post-claim
+setup failure closes the owning foreground work item through the durable
+failed-turn path (`FailedTurnCloser` / `FailedTurnCommitRepository`), releases
+the run, updates suspension/queue state, and emits the closed turn so the
+conversation cannot stick.
 
 Startup reconciles runtime notices against active non-terminal work before
 hydration. A notice with no active work owner is deleted as orphan state, and a

@@ -2,10 +2,21 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/copy_button.dart';
+import 'package:sanad_client/utils/format_utils.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 void main() {
   testWidgets('displays static runtime duration in tool header when completed without decimal seconds', (tester) async {
@@ -164,5 +175,462 @@ void main() {
     expect(find.byKey(const Key('tool_header_timer')), findsOneWidget);
     // Should display 5s from toolStartedAt, NOT 1h+ from sessionStartTime!
     expect(find.text('5s'), findsOneWidget);
+  });
+
+  Widget host(
+    CanonicalEvent event, {
+    Set<String> tools = const {'shell_execute'},
+    void Function(String)? onSend,
+    void Function(String)? onCancel,
+    VoidCallback? openBackgroundTasks,
+    bool failSend = false,
+  }) => MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Scaffold(
+      body: RightPanelOpenIntent(
+        openFile: (_) {},
+        openBackgroundTasks: openBackgroundTasks,
+        child: BackgroundToolControlsScope(
+          backgroundCapableTools: tools,
+          onSendToBackground: (id) async {
+            if (failSend) throw StateError('The Agent is not reachable; the request was not sent.');
+            onSend?.call(id);
+          },
+          onCancelToolCall: (id) async => onCancel?.call(id),
+          child: EventTile(event: event),
+        ),
+      ),
+    ),
+  );
+
+  CanonicalEvent runningEvent({String tool = 'shell_execute'}) => CanonicalEvent(
+    id: 'tool-background-1',
+    kind: EventKind.toolCall,
+    status: EventStatus.running,
+    text: '',
+    timestamp: DateTime(2026, 1, 1, 12),
+    toolCallId: 'call-1',
+    tool: {
+      'name': tool,
+      'input': {'command': 'sleep 10'},
+    },
+  );
+
+  testWidgets('a running capable call shows both controls and sends one request each', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    final cancelled = <String>[];
+
+    await tester.pumpWidget(
+      host(
+        runningEvent(),
+        onSend: sent.add,
+        onCancel: cancelled.add,
+      ),
+    );
+
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsOneWidget);
+    final cancelIcon = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const Key('tool_cancel_call_call-1')),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(
+      cancelIcon.size,
+      ConversationActionStyle.iconSize,
+      reason: 'the x shares the copy button action style',
+    );
+
+    await tester.tap(find.byKey(const Key('tool_send_to_background_call-1')));
+    await tester.tap(find.byKey(const Key('tool_cancel_call_call-1')));
+    await tester.pump();
+
+    expect(sent, ['call-1']);
+    expect(cancelled, ['call-1']);
+    // No optimistic terminal state: the row is still the running call.
+    expect(
+      find.byKey(const Key('tool_running_progress_indicator')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a send to background that was not sent says so and keeps the row', (
+    tester,
+  ) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    addTearDown(() => ToastUtils.debugOnShowError = null);
+
+    await tester.pumpWidget(host(runningEvent(), failSend: true));
+    await tester.tap(find.byKey(const Key('tool_send_to_background_call-1')));
+    await tester.pump();
+
+    expect(shown, [lookupAppLocalizations(const Locale('en')).backgroundTasksActionNotSent]);
+    expect(
+      find.byKey(const Key('tool_send_to_background_call-1')),
+      findsOneWidget,
+      reason: 'an unsent request changes nothing, so the control stays',
+    );
+
+    // Let the toast expire so no timer outlives the disposed tree.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('controls stay hidden for an unsupported tool or an old Agent', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(runningEvent(tool: 'read_file'), tools: {'shell_execute'}),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+
+    await tester.pumpWidget(host(runningEvent(), tools: const {}));
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+  });
+
+  testWidgets('a moved call keeps only the x while its task runs', (tester) async {
+    final event = CanonicalEvent(
+      id: 'tool-background-1',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      text: '',
+      timestamp: DateTime(2026, 1, 1, 12),
+      toolCallId: 'call-1',
+      metadata: {
+        'background': {
+          'state': 'running',
+          'task_id': 'task-1',
+          'moved_at': '2026-01-01T12:00:30.000Z',
+        },
+      },
+      tool: {
+        'name': 'shell_execute',
+        'input': {'command': 'sleep 10'},
+        'output': 'partial',
+      },
+    );
+
+    await tester.pumpWidget(host(event));
+
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsOneWidget);
+  });
+
+  testWidgets('a settled task keeps the panel entry but drops the x', (tester) async {
+    var opened = 0;
+    final event = CanonicalEvent(
+      id: 'tool-background-1',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      text: '',
+      timestamp: DateTime(2026, 1, 1, 12),
+      toolCallId: 'call-1',
+      metadata: {
+        'background': {
+          'state': 'done',
+          'task_id': 'task-1',
+          'moved_at': '2026-01-01T12:00:30.000Z',
+        },
+      },
+      tool: {
+        'name': 'shell_execute',
+        'input': {'command': 'sleep 10'},
+        'output': 'done',
+      },
+    );
+
+    await tester.pumpWidget(host(event, openBackgroundTasks: () => opened++));
+
+    await tester.tap(find.byKey(const Key('tool_open_background_tasks_call-1')));
+    expect(opened, 1);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+  });
+
+  testWidgets('background row shows chip, task id, and moved time in English and Arabic RTL', (tester) async {
+    final movedAt = DateTime.utc(2026, 12, 23, 10, 0, 30);
+    final event = CanonicalEvent(
+      id: 'tool-bg-badge',
+      kind: EventKind.toolCall,
+      status: EventStatus.done,
+      text: '',
+      timestamp: movedAt,
+      toolCallId: 'call-bg',
+      metadata: {
+        'background': {
+          'state': 'running',
+          'task_id': 'task-12345678-abcd',
+          'moved_at': movedAt.toIso8601String(),
+        },
+      },
+      tool: {
+        'name': 'shell_execute',
+        'input': {'command': 'sleep 30'},
+        'output': 'Still running in the background as task task-12345678-abcd.',
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: EventTile(event: event)),
+      ),
+    );
+    expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
+    expect(find.text('Background'), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_task_id_task-12345678-abcd')), findsOneWidget);
+    expect(find.text('task-123'), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_moved_at_task-12345678-abcd')), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(body: EventTile(event: event)),
+        ),
+      ),
+    );
+    expect(find.text('في الخلفية'), findsOneWidget);
+    final idDirection = tester.widget<Directionality>(
+      find
+          .ancestor(
+            of: find.byKey(const Key('tool_background_task_id_task-12345678-abcd')),
+            matching: find.byType(Directionality),
+          )
+          .first,
+    );
+    expect(idDirection.textDirection, TextDirection.ltr);
+  });
+
+  testWidgets('machine background result renders as a system row, never a user bubble, and leaves the first row unchanged', (
+    tester,
+  ) async {
+    final mapper = UnifiedDeviceMapper();
+    final movedAt = '2026-12-23T10:00:30.000Z';
+    final liveFirst = CanonicalTimelineReconciler.fold([
+      mapper.mapLiveEvent({
+        'event': 'tool_use',
+        'payload': {
+          'session_id': 's1',
+          'tool_call_id': 'call-bg',
+          'tool': 'shell_execute',
+          'input': {'command': 'echo done'},
+          'status': 'running',
+          'timestamp': '2026-12-23T10:00:00.000Z',
+        },
+      })!,
+      mapper.mapLiveEvent({
+        'event': 'tool_result',
+        'payload': {
+          'session_id': 's1',
+          'tool_call_id': 'call-bg',
+          'tool': 'shell_execute',
+          'output': 'Still running in the background as task task-99.',
+          'status': 'done',
+          'isError': false,
+          'timestamp': movedAt,
+          'background': {
+            'state': 'running',
+            'task_id': 'task-99',
+            'moved_at': movedAt,
+          },
+        },
+      })!,
+    ]);
+    final liveSecond = mapper.mapLiveEvent({
+      'event': 'background_result',
+      'payload': {
+        'session_id': 's1',
+        'content': 'Background task task-99 finished.\nOutput:\ndone',
+        'timestamp': '2026-12-23T10:01:00.000Z',
+        'message_id': 'background:task-99',
+        'origin_kind': 'background_result',
+        'background_task_id': 'task-99',
+        'background_task_status': 'done',
+        'metadata': {
+          'message_id': 'background:task-99',
+          'origin_kind': 'background_result',
+          'background_task_id': 'task-99',
+          'background_task_status': 'done',
+        },
+      },
+    })!;
+
+    Widget buildList(List<CanonicalEvent> events, {Locale locale = const Locale('en')}) {
+      final items = projectConversationTimeline(events);
+      return MaterialApp(
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: BackgroundToolControlsScope(
+            backgroundCapableTools: const {'shell_execute'},
+            onSendToBackground: (_) async {},
+            onCancelToolCall: (_) async {},
+            child: Column(
+              children: [
+                for (final item in items) EventTile(key: ValueKey(item.id), event: item.event),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    // First row alone: its task still runs, so the stop control is there.
+    final liveState = ConversationState();
+    for (final event in liveFirst) {
+      liveState.apply(event);
+    }
+    await tester.pumpWidget(buildList(liveState.events));
+    expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_task_id_task-99')), findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsOneWidget);
+    expect(find.byType(UserMessageTile), findsNothing);
+    final movedTimeBefore = tester.widget<Text>(
+      find.byKey(const Key('tool_background_moved_at_task-99')),
+    ).data;
+
+    // Second row arrives: the first row keeps its place and text but a
+    // finished task has no stop control, live as after a reload.
+    liveState.apply(liveSecond);
+    await tester.pumpWidget(buildList(liveState.events));
+    expect(find.byType(UserMessageTile), findsNothing);
+    expect(find.byKey(const Key('background-result-event-task-99')), findsOneWidget);
+    expect(find.text('Background task finished'), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('tool_background_moved_at_task-99'))).data,
+      movedTimeBefore,
+    );
+
+    // Tap expands the machine result detail.
+    await tester.tap(find.byKey(const Key('background-result-event-task-99')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Output:\ndone'), findsOneWidget);
+
+    // Reloaded history produces the exact same two rendered rows.
+    final reloaded = CanonicalTimelineReconciler.fold(
+      mapper.mapHistory([
+        {
+          'id': 'h1',
+          'event_id': 'h1',
+          'session_id': 's1',
+          'type': 'tool_use',
+          'tool_call_id': 'call-bg',
+          'tool': 'shell_execute',
+          'input': {'command': 'echo done'},
+          'status': 'done',
+          'created_at': '2026-12-23T10:00:00.000Z',
+        },
+        {
+          'id': 'h2',
+          'event_id': 'h2',
+          'session_id': 's1',
+          'type': 'tool_result',
+          'tool_call_id': 'call-bg',
+          'tool': 'shell_execute',
+          'output': 'Still running in the background as task task-99.',
+          'status': 'done',
+          'isError': false,
+          'background': {
+            'state': 'delivered',
+            'task_id': 'task-99',
+            'moved_at': movedAt,
+          },
+          'created_at': movedAt,
+        },
+        {
+          'id': 'h3',
+          'event_id': 'h3',
+          'session_id': 's1',
+          'type': 'background_result',
+          'content': 'Background task task-99 finished.\nOutput:\ndone',
+          'created_at': '2026-12-23T10:01:00.000Z',
+          'message_id': 'background:task-99',
+          'metadata': {
+            'message_id': 'background:task-99',
+            'origin_kind': 'background_result',
+            'background_task_id': 'task-99',
+            'background_task_status': 'done',
+          },
+        },
+      ]),
+    );
+    await tester.pumpWidget(buildList(reloaded));
+    expect(find.byType(UserMessageTile), findsNothing);
+    expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
+    expect(find.byKey(const Key('tool_background_task_id_task-99')), findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('tool_background_moved_at_task-99'))).data,
+      movedTimeBefore,
+    );
+    expect(find.byKey(const Key('background-result-event-task-99')), findsOneWidget);
+    expect(find.text('Background task finished'), findsOneWidget);
+
+    // Arabic RTL system row and direct userMessage-kind guard.
+    final rawMachineUserEvent = CanonicalEvent(
+      id: 'background:task-ar',
+      kind: EventKind.userMessage,
+      status: EventStatus.error,
+      text: 'Background task task-ar timed out.',
+      timestamp: DateTime.utc(2026, 12, 23, 10, 2),
+      metadata: {
+        'message_id': 'background:task-ar',
+        'origin_kind': 'background_result',
+        'background_task_id': 'task-ar',
+        'background_task_status': 'timed_out',
+      },
+    );
+    await tester.pumpWidget(buildList([rawMachineUserEvent], locale: const Locale('ar')));
+    expect(find.byType(UserMessageTile), findsNothing);
+    expect(find.text('انتهت مهلة المهمة الخلفية'), findsOneWidget);
+    expect(
+      EventMetadataFormatter.timestampText(rawMachineUserEvent.timestamp, tester.element(find.byType(Scaffold))),
+      isNotEmpty,
+    );
+
+    // The Agent's durable token for every terminal outcome has its own label.
+    for (final entry in {
+      'cancelled': 'Background task cancelled',
+      'interrupted': 'Background task interrupted',
+      'timedOut': 'Background task timed out',
+    }.entries) {
+      await tester.pumpWidget(
+        buildList([
+          CanonicalEvent(
+            id: 'background:task-${entry.key}',
+            kind: EventKind.informational,
+            status: EventStatus.done,
+            text: 'Background task ${entry.key}.',
+            timestamp: DateTime.utc(2026, 12, 23, 10, 3),
+            metadata: {
+              'message_id': 'background:task-${entry.key}',
+              'origin_kind': 'background_result',
+              'background_task_id': 'task-${entry.key}',
+              'background_task_status': entry.key,
+            },
+          ),
+        ]),
+      );
+      expect(find.byType(UserMessageTile), findsNothing);
+      expect(find.text(entry.value), findsOneWidget, reason: entry.key);
+    }
   });
 }

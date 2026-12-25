@@ -196,6 +196,11 @@ void main() {
         final decision = await pending;
         expect(decision[SecretAcquisition.outcomeKey], 'failed');
         expect(jsonEncode(decision), isNot(contains(secretValue)));
+        final modelResult = SecretAcquisition.resultFor(decision);
+        expect(modelResult.isError, isTrue);
+        expect(modelResult.text, contains('The secret was not saved'));
+        expect(modelResult.text, contains('Ask the user to provide it again.'));
+        expect(modelResult.text, isNot(contains(secretValue)));
       },
     );
   });
@@ -297,6 +302,15 @@ void main() {
           isNot(contains(secretValue)),
         );
         expect(resume.decisions.single[SecretAcquisition.outcomeKey], 'stored');
+        expect(
+          resume.decisionAtClaim?[SecretAcquisition.outcomeKey],
+          'not_saved',
+          reason: 'the claim must persist the honest pre-vault state',
+        );
+        expect(
+          jsonEncode(resume.decisionAtClaim),
+          isNot(contains(secretValue)),
+        );
         final rows = state.db.select(
           'SELECT resolved_decision, status FROM suspended_checkpoints',
         );
@@ -305,6 +319,11 @@ void main() {
           '${rows.single['resolved_decision']}',
           isNot(contains(secretValue)),
         );
+        final persistedDecision =
+            jsonDecode(rows.single['resolved_decision'] as String)
+                as Map<String, dynamic>;
+        expect(persistedDecision[SecretAcquisition.outcomeKey], 'stored');
+        expect(persistedDecision[SecretAcquisition.namesKey], ['DEMO_TOKEN']);
         expect(vaults.custom.read('DEMO_TOKEN'), secretValue);
       },
     );
@@ -330,6 +349,7 @@ class _ClaimingResumeService implements SuspendedResumeService {
   final PersistedRuntimeStateRepository _persisted;
   final SuspendedCheckpointStore _checkpoints;
   final decisions = <Map<String, dynamic>>[];
+  Map<String, dynamic>? decisionAtClaim;
 
   @override
   Future<bool> resumeFromDecision({
@@ -344,6 +364,9 @@ class _ClaimingResumeService implements SuspendedResumeService {
       decision: decision,
     );
     if (claim == null) return false;
+    decisionAtClaim = (await _checkpoints.getByRequestId(
+      requestId,
+    ))?.resolvedDecision;
     decisions.add(decision);
     await onClaimed?.call();
     return true;

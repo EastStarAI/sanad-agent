@@ -1,6 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_intervention_coordinator.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 
 /// Answers server-initiated suspended requests on behalf of the composer.
@@ -19,45 +21,70 @@ mixin ConversationInputSuspendedAnswers on Cubit<ConversationInputState> {
     try {
       await messagesCubit.respondToSuspendedRequest(
         request,
-        allow: true,
-        scope: scope,
+        SuspendedRequestResponse(allow: true, scope: scope),
       );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
     }
   }
 
-  Future<void> denyPendingSuspendedRequest({
+  Future<bool> denyPendingSuspendedRequest({
     required DeviceSuspendedRequest request,
     String? comment,
   }) async {
     try {
-      await messagesCubit.respondToSuspendedRequest(
+      return await messagesCubit.respondToSuspendedRequest(
         request,
-        allow: false,
-        scope: request.scope,
-        comment: comment,
+        SuspendedRequestResponse(
+          allow: false,
+          scope: request.scope,
+          comment: comment,
+        ),
       );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
+      return false;
+    }
+  }
+
+  /// Skips one waiting request without answering it and reports whether the
+  /// answer left the Client, so the caller can say when it did not.
+  ///
+  /// [SuspendedRequestResponse.skip] owns what a skip means per kind: an
+  /// explicit refusal for a permission, question, or secret, and the decline
+  /// action the Agent requires for a connector elicitation.
+  Future<bool> skipPendingSuspendedRequest({
+    required DeviceSuspendedRequest request,
+  }) async {
+    try {
+      return await messagesCubit.respondToSuspendedRequest(
+        request,
+        SuspendedRequestResponse.skip(request),
+      );
+    } catch (e) {
+      emit(state.copyWith(error: e.toString()));
+      return false;
     }
   }
 
   /// Sends secret values for a `system_request_secret` form. The values go
   /// only into the response command and are never kept in Client state.
-  Future<void> submitSecretRequest({
+  Future<bool> submitSecretRequest({
     required DeviceSuspendedRequest request,
     required Map<String, String> values,
   }) async {
     try {
-      await messagesCubit.respondToSuspendedRequest(
+      return await messagesCubit.respondToSuspendedRequest(
         request,
-        allow: true,
-        scope: 'once',
-        secretValues: values,
+        SuspendedRequestResponse(allow: true, scope: 'once', secretValues: values),
       );
     } catch (e) {
-      emit(state.copyWith(error: e.toString()));
+      emit(
+        state.copyWith(
+          error: SessionInterventionCoordinator.secretSafeError(e, values),
+        ),
+      );
+      return false;
     }
   }
 
@@ -70,10 +97,12 @@ mixin ConversationInputSuspendedAnswers on Cubit<ConversationInputState> {
     try {
       await messagesCubit.respondToSuspendedRequest(
         request,
-        allow: true,
-        scope: 'once',
-        elicitationAction: 'accept',
-        elicitationContent: content,
+        SuspendedRequestResponse(
+          allow: true,
+          scope: 'once',
+          elicitationAction: 'accept',
+          elicitationContent: content,
+        ),
       );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
@@ -88,9 +117,11 @@ mixin ConversationInputSuspendedAnswers on Cubit<ConversationInputState> {
     try {
       await messagesCubit.respondToSuspendedRequest(
         request,
-        allow: false,
-        scope: 'once',
-        elicitationAction: action,
+        SuspendedRequestResponse(
+          allow: false,
+          scope: 'once',
+          elicitationAction: action,
+        ),
       );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
@@ -104,8 +135,7 @@ mixin ConversationInputSuspendedAnswers on Cubit<ConversationInputState> {
     try {
       await messagesCubit.respondToSuspendedRequest(
         request,
-        allow: true,
-        answer: answer,
+        SuspendedRequestResponse(allow: true, answer: answer),
       );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));

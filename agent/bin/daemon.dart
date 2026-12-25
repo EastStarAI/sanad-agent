@@ -27,8 +27,11 @@ import 'package:sanad_agent/engine/request_dump_retention.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/search/search_projection_backfill.dart';
+import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/elicitation_notification_identity.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
+import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/core/termination_cleanup.dart';
 
 import 'package:sanad_agent/core/utils/logger.dart';
@@ -143,11 +146,16 @@ Future<void> main(List<String> args) async {
   // zero subscribers.
   gatewayManager.attachOrchestrator();
 
+  await _discardNotificationLeftoversSafely();
   await _restoreDurableStateSafely(getIt<SessionRunOrchestrator>());
 
   print('Starting Gateway Manager...');
   await gatewayManager.start();
   _installEndpointRecordCleanup();
+  // Task 741 - the second entries of a previous daemon's background tasks are
+  // handed to the delivery owner only after the transports serve, and the
+  // delivery round (a model turn) is never awaited by startup.
+  unawaited(_deliverBackgroundResultsSafely());
   unawaited(_recoverPendingTitlesSafely(getIt<TitleService>()));
 
   print(
@@ -228,6 +236,7 @@ void _installEndpointRecordCleanup() {
     cleanup: () async {
       await SearchProjectionBackfill.stopAll();
       await LocalGatewayEndpointRecord.removeOwnedOnExit();
+      flushBackgroundToolTerminalWritesOnExit();
     },
   ).install();
 }
@@ -305,6 +314,20 @@ Future<void> runWorkspaceSettingsMigrationSafely({Logger? logger}) async {
   }
 }
 
+Future<void> _deliverBackgroundResultsSafely() async {
+  final logger = Logger('DaemonStartup');
+  if (!getIt.isRegistered<BackgroundTaskRestartReconciler>()) return;
+  try {
+    await getIt<BackgroundTaskRestartReconciler>().deliverSettled();
+  } catch (error, stack) {
+    logger.warning(
+      'Failed to hand background results to delivery; the records stay terminal and are retried on the next start.',
+      error,
+      stack,
+    );
+  }
+}
+
 /// Starts the connector tool listing in the background once the daemon is
 /// ready.
 ///
@@ -334,6 +357,23 @@ Future<void> _recoverPendingTitlesSafely(TitleService titleService) async {
   } catch (error, stack) {
     logger.warning(
       'Failed to recover pending session titles; sessions remain pending and eligible for a later real user turn.',
+      error,
+      stack,
+    );
+  }
+}
+
+/// One bounded pass over notification identities a crashed run left behind:
+/// delete them without sending any withdrawal. A second start finds nothing.
+Future<void> _discardNotificationLeftoversSafely() async {
+  final logger = Logger('DaemonStartup');
+  try {
+    await discardNotificationLeftovers(
+      store: getIt<SuspendedCheckpointStore>(),
+    );
+  } catch (error, stack) {
+    logger.warning(
+      'Failed to discard leftover notification identities; they stay for the next start.',
       error,
       stack,
     );

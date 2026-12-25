@@ -5,20 +5,32 @@ import 'package:meta/meta.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
-import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_session_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/runtime_event_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
+import 'answer_folder_refusal.dart';
+import 'background_card_answer_coordinator.dart';
+import 'live_permission_admission.dart';
+import 'permission_notification_bridge.dart';
+import 'permission_resolution_publisher.dart';
 import 'pending_permission_entry.dart';
+import 'permission_decision_validation.dart';
+import 'resolved_permission_store.dart';
+import 'tool_background_command_dispatcher.dart';
 
 export 'pending_permission_entry.dart';
+export 'permission_decision_validation.dart' show PermissionDecisionOutcome;
+export 'resolved_permission_store.dart';
 
 typedef PermissionRequestHandler =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> payload);
@@ -28,67 +40,61 @@ typedef SessionResponseEmitter =
     Future<void> Function(GatewayResponse response);
 typedef RuntimeResponseSink = void Function(GatewayResponse response);
 
-class PermissionDecisionOutcome {
-  final bool isSuccess;
-  final String outcome;
-  final String? errorCode;
-  final String? errorMessage;
-
-  const PermissionDecisionOutcome.success({this.outcome = 'resolved'})
-    : isSuccess = true,
-      errorCode = null,
-      errorMessage = null;
-
-  const PermissionDecisionOutcome.failure({
-    required this.outcome,
-    required this.errorCode,
-    required this.errorMessage,
-  }) : isSuccess = false;
-}
-
-class ResolvedPermissionRecord {
-  final String sessionId;
-  final Map<String, dynamic> decision;
-  final DateTime resolvedAt;
-
-  ResolvedPermissionRecord({
-    required this.sessionId,
-    required this.decision,
-    DateTime? resolvedAt,
-  }) : resolvedAt = resolvedAt ?? DateTime.now();
-}
-
 class PlatformRuntimeBridge {
   PlatformRuntimeBridge({
     SecretAcquisition? secretAcquisition,
     NotificationDispatcher? notifications,
+    SuspendedCheckpointStore? checkpointStore,
+    ToolBackgroundRegistry? backgroundTasks,
+    BackgroundCardAnswerCoordinator? backgroundCardAnswers,
   }) : _secretAcquisitionProvided = secretAcquisition,
-       _notifications = notifications;
+       _notifications = PermissionNotificationBridge(
+         notifications,
+         checkpointStore: checkpointStore,
+       ),
+       _backgroundDispatcher = ToolBackgroundCommandDispatcher(backgroundTasks),
+       _backgroundCardAnswers =
+           backgroundCardAnswers ?? BackgroundCardAnswerCoordinator();
 
   final SecretAcquisition? _secretAcquisitionProvided;
 
-  /// The Agent's notification owner.
+  /// Dispatches the two background tool commands into the daemon-wide
+  /// registry.
   ///
-  /// Optional so a host that runs the bridge without notifications (unit
-  /// tests, an embedded runtime) keeps working: an absent dispatcher means the
-  /// bridge decides nothing about notifying, exactly as before plan 174.
-  final NotificationDispatcher? _notifications;
+  /// Built from an optional registry so a bridge without one (unit tests, an
+  /// embedded runtime) still answers them as a no-op instead of failing.
+  final ToolBackgroundCommandDispatcher _backgroundDispatcher;
+
+  /// Owns the answer of a preserved card whose call moved to the background.
+  final BackgroundCardAnswerCoordinator _backgroundCardAnswers;
+
+  /// Connects this bridge to the Agent's notification dispatcher.
+  ///
+  /// Optional at construction so a host that runs the bridge without
+  /// notifications (unit tests, an embedded runtime) keeps working: an absent
+  /// dispatcher means this bridge decides nothing about notifying, exactly as
+  /// before plan 174.
+  final PermissionNotificationBridge _notifications;
   late final SecretAcquisition _secretAcquisition =
       _secretAcquisitionProvided ?? SecretAcquisition();
 
   static final Logger _logger = Logger('PlatformRuntimeBridge');
-  static const int _resolvedPermissionRetention = 256;
   final Map<String, PlatformSessionChannel> _sessionChannels = {};
   final Map<String, String> _sessionDeviceIds = {};
   final Map<String, PermissionRequestHandler> _permissionHandlers = {};
   final Map<String, PlatformToolExecutionHandler> _platformToolHandlers = {};
   final Map<String, SessionResponseEmitter> _sessionResponseEmitters = {};
+
   /// Channel that registered a session's response emitter, for the transports
   /// whose emitter closure writes to that socket. Released with the channel so
   /// a closed socket is never pinned by its own last command closure.
   final Map<String, PlatformSessionChannel> _emitterChannels = {};
   final Map<String, PendingPermissionEntry> _pendingPermissionRequests = {};
-  final Map<String, ResolvedPermissionRecord> _resolvedPermissionRequests = {};
+  final ResolvedPermissionStore _resolvedPermissions =
+      ResolvedPermissionStore();
+  late final LivePermissionAdmission _waitAdmission = LivePermissionAdmission(
+    registry: _backgroundDispatcher.registry,
+  );
   final Map<String, Completer<Map<String, dynamic>>> _pendingToolCalls = {};
   final Map<String, OriginContext> _sessionOrigins = {};
   late final RuntimeEventChannel _events = RuntimeEventChannel(
@@ -96,6 +102,12 @@ class PlatformRuntimeBridge {
     sessionChannels: _sessionChannels,
     sessionDeviceIds: _sessionDeviceIds,
   );
+  late final PermissionResolutionPublisher _resolutions =
+      PermissionResolutionPublisher(
+        events: _events,
+        notifications: _notifications,
+        sessionOrigins: _sessionOrigins,
+      );
 
   void attachResponseSink(RuntimeResponseSink sink) {
     _events.responseSink = sink;
@@ -181,14 +193,16 @@ class PlatformRuntimeBridge {
   bool hasSessionResponseEmitter(String sessionId) =>
       _sessionResponseEmitters.containsKey(sessionId);
 
+  /// Asks the attached client to decide one permission, question or secret
+  /// request. It waits until the user answers, closes the card or the call is
+  /// cancelled; no built-in timeout ends a card.
   Future<Map<String, dynamic>> requestToolPermission({
     required String sessionId,
     required Map<String, dynamic> payload,
-    Duration timeout = const Duration(seconds: 60),
   }) => _requestPermission(
     sessionId: sessionId,
     payload: payload,
-    timeout: timeout,
+    timeout: null,
     requireElicitation: false,
     enforceTimeout: false,
   );
@@ -225,6 +239,22 @@ class PlatformRuntimeBridge {
     return null;
   }
 
+  /// Every live pending permission, elicitation, secret, or clarification
+  /// payload for [sessionId], in registration order, shaped like
+  /// [pendingPermissionRequestForSession] so a fresh Client can render all
+  /// waits from one authoritative read.
+  List<Map<String, dynamic>> pendingPermissionRequestPayloadsForSession(
+    String sessionId,
+  ) => [
+    for (final pending in _pendingPermissionRequests.values)
+      if (pending.sessionId == sessionId && !pending.cancelledByOwner)
+        {
+          ...pending.payload,
+          'request_id': pending.requestId,
+          'session_id': pending.sessionId,
+        },
+  ];
+
   /// All live pending permission, elicitation, secret, or clarification
   /// request ids for [sessionId], in registration order.
   List<String> pendingPermissionRequestIdsForSession(String sessionId) => [
@@ -245,13 +275,11 @@ class PlatformRuntimeBridge {
     required String sessionId,
   }) => _cancelPendingPermissions(sessionId: sessionId, elicitationsOnly: true);
 
-  /// Ends all live interactive waits owned by a stopped [sessionId].
+  /// Ends the stopped turn's live waits for [sessionId]; a background card stays.
   Future<void> cancelPendingPermissionRequests({
     required String sessionId,
-  }) async => _cancelPendingPermissions(
-    sessionId: sessionId,
-    elicitationsOnly: false,
-  );
+  }) async =>
+      _cancelPendingPermissions(sessionId: sessionId, elicitationsOnly: false);
 
   Future<void> _cancelPendingPermissions({
     required String sessionId,
@@ -262,6 +290,9 @@ class PlatformRuntimeBridge {
           (pending) =>
               pending.sessionId == sessionId &&
               !pending.cancelledByOwner &&
+              !pending.isOwnedByBackgroundTask(
+                _backgroundDispatcher.registry,
+              ) &&
               (!elicitationsOnly || pending.isElicitationRequest),
         )
         .toList(growable: false);
@@ -274,10 +305,11 @@ class PlatformRuntimeBridge {
       if (pending.completer.isCompleted) continue;
       pending.cancelledByOwner = true;
       final decision = _cancelledDecisionFor(pending);
-      _rememberPermissionResolution(
+      _resolvedPermissions.remember(
         pending.requestId,
         decision,
         sessionId: pending.sessionId,
+        cancelled: true,
       );
       pending.completer.complete(decision);
     }
@@ -304,6 +336,10 @@ class PlatformRuntimeBridge {
       'cancelled': true,
     };
   }
+
+  bool _isStillWaiting(PendingPermissionEntry pending) =>
+      identical(_pendingPermissionRequests[pending.requestId], pending) &&
+      !pending.cancelledByOwner;
 
   Future<Map<String, dynamic>> _requestPermission({
     required String sessionId,
@@ -336,10 +372,13 @@ class PlatformRuntimeBridge {
       payload: Map<String, dynamic>.from(payload),
       elicitationRequest: elicitationRequest,
     );
+    if (!requireElicitation) {
+      _waitAdmission.markWaiting(pending);
+    }
     _pendingPermissionRequests[requestId] = pending;
 
     final origin = _sessionOrigins[sessionId];
-    final delivery = _deliveryForOrigin(origin, requestId: requestId);
+    final delivery = _resolutions.deliveryForOrigin(origin, requestId: requestId);
     final clock = Stopwatch()..start();
     final eventId = NotificationAsk.eventIdFor(sessionId, requestId);
     await _events.emit(
@@ -350,39 +389,103 @@ class PlatformRuntimeBridge {
       origin: origin,
       eventId: eventId,
     );
-    _notifyAskCreated(pending: pending, eventId: eventId, origin: origin);
-
     try {
+      // The identity is durable before the ask is announced, so a shown
+      // notification can always be withdrawn after a restart; a failed store
+      // keeps the ask usable but announces nothing.
+      await _notifications.askCreated(
+        pending: pending,
+        eventId: eventId,
+        origin: origin,
+      );
       final future = completer.future;
-      final remaining = timeout == null
-          ? null
-          : timeout - clock.elapsed;
+      final remaining = timeout == null ? null : timeout - clock.elapsed;
       final decision = enforceTimeout && remaining != null
           ? await future.timeout(
               remaining.isNegative ? Duration.zero : remaining,
             )
           : await future;
-      await _emitPermissionResolution(
-        sessionId: sessionId,
-        requestId: requestId,
-        outcome: pending.cancelledByOwner ? 'cancelled' : 'resolved',
-        delivery: delivery,
-        origin: origin,
-      );
+      // A card cancelled through cancelPermissionRequest already published
+      // its own resolution; an owner-cancelled card publishes here.
+      if (pending.cancelledByOwner) {
+        await _resolutions.emit(
+          sessionId: sessionId,
+          requestId: requestId,
+          outcome: 'cancelled',
+          delivery: delivery,
+          origin: origin,
+          toolName: pending.toolName,
+        );
+      } else if (decision['cancelled'] != true) {
+        await _resolutions.emit(
+          sessionId: sessionId,
+          requestId: requestId,
+          outcome: 'resolved',
+          delivery: delivery,
+          origin: origin,
+          toolName: pending.toolName,
+        );
+      }
       return decision;
     } on TimeoutException {
       _pendingPermissionRequests.remove(requestId);
-      await _emitPermissionResolution(
+      await _resolutions.emit(
         sessionId: sessionId,
         requestId: requestId,
         outcome: 'timed_out',
         delivery: delivery,
         origin: origin,
+        toolName: pending.toolName,
       );
       rethrow;
     } finally {
       _pendingPermissionRequests.remove(requestId);
+      await _notifications.askEnded(pending);
     }
+  }
+
+  /// Ends one pending interactive request without an answer.
+  ///
+  /// The card is resolved as [outcome] and the waiting tool receives a
+  /// cancellation decision, so a stopped call or an elapsed `timeout_ms` never
+  /// leaves a card open forever. Returns false for an unknown request or one
+  /// that belongs to another session.
+  bool cancelPermissionRequest({
+    required String requestId,
+    String? sessionId,
+    String outcome = 'cancelled',
+  }) {
+    final pending = _pendingPermissionRequests[requestId];
+    if (pending == null) return false;
+    if (sessionId != null &&
+        sessionId.isNotEmpty &&
+        pending.sessionId != sessionId) {
+      return false;
+    }
+    _pendingPermissionRequests.remove(requestId);
+    _resolvedPermissions.remember(
+      requestId,
+      {'cancelled': true, 'allowed': false, 'outcome': outcome},
+      sessionId: pending.sessionId,
+      cancelled: true,
+    );
+    final origin = _sessionOrigins[pending.sessionId];
+    unawaited(
+      _resolutions.emit(
+        sessionId: pending.sessionId,
+        requestId: requestId,
+        outcome: outcome,
+        delivery: _resolutions.deliveryForOrigin(origin, requestId: requestId),
+        origin: origin,
+        toolName: pending.toolName,
+      ),
+    );
+    pending.completer.complete({
+      'cancelled': true,
+      'allowed': false,
+      'outcome': outcome,
+    });
+    return true;
   }
 
   Future<String> executePlatformTool({
@@ -435,6 +538,7 @@ class PlatformRuntimeBridge {
   }
 
   bool handleProtocolEvent(CanonicalEvent event) {
+    if (_backgroundDispatcher.handle(event)) return true;
     switch (event.type) {
       case CanonicalEventTypes.toolPermissionResponse:
         unawaited(handlePermissionResponse(event));
@@ -451,143 +555,44 @@ class PlatformRuntimeBridge {
     }
   }
 
-  PermissionDecisionOutcome? _validateToolDecision(
-    Map<String, dynamic> payload,
-  ) {
-    if (payload.containsKey('answer')) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_INTERVENTION_KIND',
-        errorMessage:
-            'Cannot submit an answer to an ordinary tool permission request.',
-      );
-    }
-
-    final hasAllowed = payload.containsKey('allowed');
-    final hasDecision = payload.containsKey('decision');
-
-    if (!hasAllowed && !hasDecision) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_DECISION',
-        errorMessage:
-            'Request is a tool permission and requires an allow or deny decision.',
-      );
-    }
-
-    bool? allowed;
-    if (hasAllowed) {
-      final rawAllowed = payload['allowed'];
-      if (rawAllowed is! bool) {
-        return const PermissionDecisionOutcome.failure(
-          outcome: 'invalid_decision',
-          errorCode: 'MALFORMED_DECISION',
-          errorMessage: 'The "allowed" field must be a boolean.',
-        );
-      }
-      allowed = rawAllowed;
-    }
-
-    String? decision;
-    if (hasDecision) {
-      final rawDecision = payload['decision']?.toString().toLowerCase().trim();
-      if (rawDecision != 'allow' && rawDecision != 'deny') {
-        return const PermissionDecisionOutcome.failure(
-          outcome: 'invalid_decision',
-          errorCode: 'MALFORMED_DECISION',
-          errorMessage:
-              'The "decision" field must be either "allow" or "deny".',
-        );
-      }
-      decision = rawDecision;
-    }
-
-    if (allowed != null && decision != null) {
-      final decisionAllowed = decision == 'allow';
-      if (allowed != decisionAllowed) {
-        return PermissionDecisionOutcome.failure(
-          outcome: 'invalid_decision',
-          errorCode: 'CONTRADICTORY_DECISION',
-          errorMessage:
-              'Contradictory decision: "allowed" is $allowed but "decision" is "$decision".',
-        );
-      }
-    }
-
-    return null;
-  }
-
-  PermissionDecisionOutcome? _validateClarificationDecision(
-    Map<String, dynamic> payload,
-  ) {
-    if (!payload.containsKey('answer')) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_ANSWER',
-        errorMessage:
-            'Request is a clarification question and requires a non-empty answer.',
-      );
-    }
-    final rawAnswer = payload['answer'];
-    if (rawAnswer == null) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_ANSWER',
-        errorMessage:
-            'Request is a clarification question and requires a non-empty answer.',
-      );
-    }
-    final answer = rawAnswer.toString().trim();
-    if (answer.isEmpty) {
-      return const PermissionDecisionOutcome.failure(
-        outcome: 'wrong_kind',
-        errorCode: 'INVALID_ANSWER',
-        errorMessage:
-            'Request is a clarification question and requires a non-empty answer.',
-      );
-    }
-    return null;
-  }
-
-  PermissionDecisionOutcome? _validateSecretDecision(
-    Map<String, dynamic> permissionPayload,
-    Map<String, dynamic> decision,
-  ) {
-    final failure = SecretAcquisition.validate(permissionPayload, decision);
-    if (failure == null) return null;
-    // Typed code only: the message never quotes a submitted value.
-    _logger.warning('Secret response rejected: code=${failure.code}');
-    return PermissionDecisionOutcome.failure(
-      outcome: failure.code == 'PERMISSION_DENIED'
-          ? 'permission_denied'
-          : 'invalid_decision',
-      errorCode: failure.code,
-      errorMessage: failure.message,
-    );
-  }
-
   /// Resolves a live secret request: the values are written to the vault and
   /// the waiting tool receives only names and an outcome.
   Future<PermissionDecisionOutcome> _resolvePendingSecret(
     PendingPermissionEntry pending,
     Map<String, dynamic> payload,
   ) async {
-    final failure = _validateSecretDecision(pending.payload, payload);
+    final failure = PermissionDecisionValidator.validateSecretDecision(
+      pending.payload,
+      payload,
+    );
     if (failure != null) return failure;
+    final refusal = await folderMissingOutcome(pending.sessionId);
+    if (refusal != null) return refusal;
+    // Prepare the value-free decision before the atomic claim so the claim
+    // itself persists what a crash recovery needs; values stay in memory
+    // until the vault write after the claim.
+    final prepared = _prepareSecret(
+      pending.sessionId,
+      pending.requestId,
+      payload,
+    );
+    final admission = await _waitAdmission.admitLive(
+      pending,
+      isStillWaiting: () => _isStillWaiting(pending),
+      decision: prepared.decision,
+    );
+    if (admission != null) return admission;
+    _waitAdmission.markAnswered(pending, runsTool: false);
     _pendingPermissionRequests.remove(pending.requestId);
-    final prepared = _secretAcquisition.prepare({
-      ...payload,
-      'session_id': pending.sessionId,
-    });
     // Claim the request id before the vault write so a duplicate response
     // during the write is already resolved rather than resumed again.
-    _rememberPermissionResolution(
+    _resolvedPermissions.remember(
       pending.requestId,
       prepared.decision,
       sessionId: pending.sessionId,
     );
     await prepared.commit();
-    _rememberPermissionResolution(
+    _resolvedPermissions.remember(
       pending.requestId,
       prepared.decision,
       sessionId: pending.sessionId,
@@ -662,11 +667,9 @@ class PlatformRuntimeBridge {
           );
         }
         _pendingPermissionRequests.remove(requestId);
-        _rememberPermissionResolution(
-          requestId,
-          {'elicitation_action': decision.action},
-          sessionId: sessionId,
-        );
+        _resolvedPermissions.remember(requestId, {
+          'elicitation_action': decision.action,
+        }, sessionId: sessionId);
         pending.completer.complete({
           'elicitation_action': decision.action,
           if (decision.content != null) 'elicitation_content': decision.content,
@@ -677,18 +680,32 @@ class PlatformRuntimeBridge {
         return _resolvePendingSecret(pending, event.payload);
       }
       final kindFailure = pending.isUserQuestion
-          ? _validateClarificationDecision(event.payload)
-          : _validateToolDecision(event.payload);
+          ? PermissionDecisionValidator.validateClarificationDecision(
+              event.payload,
+            )
+          : PermissionDecisionValidator.validateToolDecision(event.payload);
       if (kindFailure != null) {
         _logger.warning(
           'Validation failed for request $requestId: ${kindFailure.errorMessage}',
         );
         return kindFailure;
       }
+      final refusal = await folderMissingOutcome(sessionId);
+      if (refusal != null) return refusal;
 
+      final admission = await _waitAdmission.admitLive(
+        pending,
+        isStillWaiting: () => _isStillWaiting(pending),
+        decision: event.payload,
+      );
+      if (admission != null) return admission;
+      _waitAdmission.markAnswered(
+        pending,
+        runsTool: !pending.isUserQuestion && event.payload['allowed'] == true,
+      );
       // Validation passed: consume the pending request and complete it
       _pendingPermissionRequests.remove(requestId);
-      _rememberPermissionResolution(
+      _resolvedPermissions.remember(
         requestId,
         event.payload,
         sessionId: sessionId,
@@ -698,7 +715,7 @@ class PlatformRuntimeBridge {
     }
 
     // 3. Stale / Already-resolved check (with cross-session preservation)
-    final resolved = _resolvedPermissionRequests[requestId];
+    final resolved = _resolvedPermissions.find(requestId);
     if (resolved != null) {
       if (resolved.sessionId != sessionId) {
         _logger.warning(
@@ -713,21 +730,19 @@ class PlatformRuntimeBridge {
         );
       }
 
-      final origin = _sessionOrigins[sessionId];
-      unawaited(
-        _emitPermissionResolution(
-          sessionId: sessionId,
-          requestId: requestId,
-          outcome: 'already_resolved',
-          delivery: _deliveryForOrigin(origin, requestId: requestId),
-          origin: origin,
-        ),
-      );
-      return PermissionDecisionOutcome.failure(
-        outcome: 'already_resolved',
-        errorCode: 'ALREADY_RESOLVED',
-        errorMessage: 'Request $requestId has already been resolved.',
-      );
+      if (!resolved.cancelled) {
+        final origin = _sessionOrigins[sessionId];
+        unawaited(
+          _resolutions.emit(
+            sessionId: sessionId,
+            requestId: requestId,
+            outcome: 'already_resolved',
+            delivery: _resolutions.deliveryForOrigin(origin, requestId: requestId),
+            origin: origin,
+          ),
+        );
+      }
+      return LivePermissionAdmission.alreadyResolved(requestId);
     }
 
     // 4. Suspended checkpoint in SuspendedResumeService
@@ -741,13 +756,14 @@ class PlatformRuntimeBridge {
     // A secret response never travels on with its values: only the
     // value-free prepared decision may be claimed, persisted or retained.
     PreparedSecretDecision? prepared;
+    SuspendedCheckpoint? suspendedCheckpoint;
     if (checkpointStore != null) {
       final checkpoint = await checkpointStore.getByRequestId(requestId);
       if (checkpoint == null) {
-        return PermissionDecisionOutcome.failure(
-          outcome: 'not_found',
-          errorCode: 'REQUEST_NOT_FOUND',
-          errorMessage: 'No pending request found with id $requestId.',
+        return _waitAdmission.waitGone(
+          sessionId: sessionId,
+          requestId: requestId,
+          emitAlreadyResolved: _resolutions.emitAlreadyResolved,
         );
       }
 
@@ -772,25 +788,29 @@ class PlatformRuntimeBridge {
               'Request $requestId is in status ${checkpoint.status} and cannot be resolved.',
         );
       }
+      suspendedCheckpoint = checkpoint;
 
       if (checkpoint.toolName == SecretToolNames.request) {
-        final failure = _validateSecretDecision(
+        final failure = PermissionDecisionValidator.validateSecretDecision(
           checkpoint.permissionPayload,
           event.payload,
         );
         if (failure != null) return failure;
-        prepared = _secretAcquisition.prepare({
-          ...event.payload,
-          'session_id': sessionId,
-        });
       } else {
         final isAskUser = checkpoint.toolName == 'system_ask_user';
         final kindFailure = isAskUser
-            ? _validateClarificationDecision(event.payload)
-            : _validateToolDecision(event.payload);
+            ? PermissionDecisionValidator.validateClarificationDecision(
+                event.payload,
+              )
+            : PermissionDecisionValidator.validateToolDecision(event.payload);
         if (kindFailure != null) {
           return kindFailure;
         }
+      }
+      final refusal = await folderMissingOutcome(sessionId, resumeService);
+      if (refusal != null) return refusal;
+      if (checkpoint.toolName == SecretToolNames.request) {
+        prepared = _prepareSecret(sessionId, requestId, event.payload);
       }
     }
 
@@ -804,7 +824,18 @@ class PlatformRuntimeBridge {
           emitter: emitter,
           sessionId: sessionId,
           requestId: requestId,
+          // A restored request keeps only its checkpoint's tool name, so the
+          // withdrawal names the kind that request notified as.
+          toolName: suspendedCheckpoint?.toolName,
           decision: prepared?.decision ?? event.payload,
+          // A card whose call moved is authorized by its durable background
+          // record; every other card keeps the work-item route.
+          backgroundRecord: suspendedCheckpoint == null
+              ? null
+              : _backgroundCardAnswers.recordFor(
+                  sessionId: sessionId,
+                  toolCallId: suspendedCheckpoint.toolCallId,
+                ),
           beforeClaimAnnounced: prepared?.commit,
           onClaimSuccess: () {
             if (!claimCompleter.isCompleted) {
@@ -823,63 +854,83 @@ class PlatformRuntimeBridge {
       return await claimCompleter.future;
     }
 
-    return PermissionDecisionOutcome.failure(
-      outcome: 'not_found',
-      errorCode: 'REQUEST_NOT_FOUND',
-      errorMessage: 'No pending request found with id $requestId.',
+    return _waitAdmission.waitGone(
+      sessionId: sessionId,
+      requestId: requestId,
+      emitAlreadyResolved: _resolutions.emitAlreadyResolved,
     );
   }
+
+  PreparedSecretDecision _prepareSecret(
+    String sessionId,
+    String requestId,
+    Map<String, dynamic> payload,
+  ) => _secretAcquisition.prepare(
+    {...payload, 'session_id': sessionId},
+    onStored: (decision) =>
+        _waitAdmission.persistClaimedDecision(requestId, decision),
+  );
 
   Future<void> _resumePersistedPermission({
     required SuspendedResumeService resumeService,
     required SessionResponseEmitter emitter,
     required String sessionId,
     required String requestId,
+    required String? toolName,
     required Map<String, dynamic> decision,
+    required BackgroundToolTaskRecord? backgroundRecord,
     Future<void> Function()? beforeClaimAnnounced,
     required void Function() onClaimSuccess,
     required void Function(PermissionDecisionOutcome outcome) onClaimFailure,
   }) async {
     final origin = _sessionOrigins[sessionId];
-    final delivery = _deliveryForOrigin(origin, requestId: requestId);
+    final delivery = _resolutions.deliveryForOrigin(origin, requestId: requestId);
     try {
-      final resumed = await resumeService.resumeFromDecision(
+      // The two entries share their arguments; only the claim owner differs.
+      final resume = backgroundRecord == null
+          ? resumeService.resumeFromDecision
+          : resumeService.resumeBackgroundDecision;
+      final resumed = await resume(
         requestId: requestId,
         decision: decision,
         emitResponse: emitter,
         onClaimed: () async {
           await beforeClaimAnnounced?.call();
-          _rememberPermissionResolution(
+          _resolvedPermissions.remember(
             requestId,
             decision,
             sessionId: sessionId,
           );
           onClaimSuccess();
-          await _emitPermissionResolution(
+          await _resolutions.emit(
             sessionId: sessionId,
             requestId: requestId,
             outcome: 'resolved',
             delivery: delivery,
             origin: origin,
+            toolName: toolName,
           );
         },
       );
       if (!resumed) {
-        onClaimFailure(
-          const PermissionDecisionOutcome.failure(
+        final unresolved = unresolvedResumeReply(resumeService, requestId);
+        onClaimFailure(unresolved.failure);
+        if (unresolved.emitAlreadyResolved) {
+          await _resolutions.emit(
+            sessionId: sessionId,
+            requestId: requestId,
             outcome: 'already_resolved',
-            errorCode: 'ALREADY_RESOLVED',
-            errorMessage:
-                'Request was already resolved or could not be claimed.',
-          ),
-        );
-        await _emitPermissionResolution(
-          sessionId: sessionId,
-          requestId: requestId,
-          outcome: 'already_resolved',
-          delivery: delivery,
-          origin: origin,
-        );
+            delivery: delivery,
+            origin: origin,
+            toolName: toolName,
+          );
+        }
+        return;
+      }
+      if (backgroundRecord != null) {
+        // The resumed call appended its real tool row, so the record owes
+        // nothing and is superseded like an answered card found at startup.
+        _backgroundCardAnswers.settleAnswered(backgroundRecord);
       }
     } catch (e) {
       onClaimFailure(
@@ -888,94 +939,6 @@ class PlatformRuntimeBridge {
           errorCode: 'RESUME_FAILED',
           errorMessage: 'Failed to resume decision for request $requestId: $e',
         ),
-      );
-    }
-  }
-
-  DeliveryPolicy _deliveryForOrigin(
-    OriginContext? origin, {
-    required String requestId,
-  }) {
-    if (origin == null || origin.platformFamily == PlatformFamily.sanadClient) {
-      return const DeliveryPolicy.platformFamily(PlatformFamily.sanadClient);
-    }
-    return DeliveryPolicy.origin(requestId: requestId, routeId: origin.routeId);
-  }
-
-  Future<void> _emitPermissionResolution({
-    required String sessionId,
-    required String requestId,
-    required String outcome,
-    required DeliveryPolicy delivery,
-    required OriginContext? origin,
-  }) async {
-    try {
-      await _events.emit(
-        sessionId: sessionId,
-        eventType: CanonicalEventTypes.toolPermissionResolved,
-        payload: {
-          'session_id': sessionId,
-          'request_id': requestId,
-          'outcome': outcome,
-        },
-        delivery: delivery,
-        origin: origin,
-      );
-    } finally {
-      // Resolution is the only event that ends an ask for good, so the
-      // notification is withdrawn here and nowhere else. A late or concurrent
-      // response resolves to `already_resolved`; the dispatcher has already
-      // retired the ask, so it withdraws nothing twice. Withdrawal must not
-      // depend on the resolution event reaching its transport: a failed emit
-      // must never leave the escalation timer armed after an answer.
-      _notifications?.onAskResolved(
-        sessionId: sessionId,
-        requestId: requestId,
-        reason: outcome == 'already_resolved'
-            ? NotificationWithdrawReason.alreadyResolved
-            : NotificationWithdrawReason.resolved,
-      );
-    }
-  }
-
-  /// Hands one live suspension to the notification owner.
-  ///
-  /// The ask is reduced to the excerpt a notification may carry; the full
-  /// suspension payload never leaves this method.
-  void _notifyAskCreated({
-    required PendingPermissionEntry pending,
-    required String eventId,
-    required OriginContext? origin,
-  }) {
-    final notifications = _notifications;
-    if (notifications == null) return;
-    final isUserInput = pending.isUserQuestion || pending.isSecretRequest;
-    notifications.onAskCreated(
-      ask: NotificationAsk.fromSuspension(
-        sessionId: pending.sessionId,
-        requestId: pending.requestId,
-        eventId: eventId,
-        kind: isUserInput
-            ? NotificationKind.userQuestion
-            : NotificationKind.permissionRequest,
-        payload: pending.payload,
-      ),
-      origin: origin,
-    );
-  }
-
-  void _rememberPermissionResolution(
-    String requestId,
-    Map<String, dynamic> decision, {
-    required String sessionId,
-  }) {
-    _resolvedPermissionRequests[requestId] = ResolvedPermissionRecord(
-      sessionId: sessionId,
-      decision: Map.unmodifiable(decision),
-    );
-    while (_resolvedPermissionRequests.length > _resolvedPermissionRetention) {
-      _resolvedPermissionRequests.remove(
-        _resolvedPermissionRequests.keys.first,
       );
     }
   }

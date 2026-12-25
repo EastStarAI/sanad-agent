@@ -60,6 +60,10 @@ class TerminalToolTile extends StatelessWidget {
     }
 
     // Split stdout and stderr if parsed from 'STDERR:\n' separator
+    final background = event.background;
+    if (background != null) {
+      consoleText = background.withoutModelNotice(consoleText);
+    }
     String stdoutText = consoleText;
     String stderrText = '';
     final stderrIndex = consoleText.indexOf('STDERR:\n');

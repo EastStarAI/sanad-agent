@@ -20,6 +20,13 @@ abstract class BaseTool {
   /// Defaults to false. Tools that spawn side effects must opt in explicitly.
   bool get isCooperativelyCancellable => false;
 
+  /// Whether a long call of this tool may move to the background.
+  ///
+  /// Defaults to false. A tool opts in only when its work can keep running
+  /// after the turn that started it, with its own cancellation owner. The
+  /// shell is the first: its process tree is owned by the task scope.
+  bool get backgroundCapable => false;
+
   /// Authoritative provider-neutral result for one execution.
   ///
   /// Every production tool must implement this boundary explicitly. There is

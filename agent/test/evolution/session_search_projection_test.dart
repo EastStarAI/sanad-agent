@@ -1260,6 +1260,22 @@ void main() {
       expect(stored, 'first title');
     });
   });
+
+  group('machine entries', () {
+    test('are not a searchable surface', () {
+      final machine = Message(
+        role: MessageRole.user,
+        content: 'Background task t finished; output: needle',
+        metadata: const {
+          'message_id': 'background:t',
+          MessageHistoryIdentity.originKindKey:
+              MessageHistoryIdentity.backgroundResultOriginKind,
+        },
+      );
+
+      expect(SearchSurfaceDefinition.forMessage(machine, next: null), isEmpty);
+    });
+  });
 }
 
 class _SimulatedCrash implements Exception {}

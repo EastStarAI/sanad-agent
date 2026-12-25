@@ -157,5 +157,114 @@ void main() {
       expect(merged.tool?['name'], 'shell_execute');
       expect(merged.tool?['output'], 'files.txt');
     });
+
+    test(
+      'a moved placeholder accepts its matching task terminal background state',
+      () {
+        final state = ConversationState();
+        final movedAt = DateTime(2026, 1, 1, 10, 0, 0);
+        // The real first entry: a completed tool result that already carries
+        // `isError: false` and the task's nonterminal background state.
+        state.apply(
+          CanonicalEvent(
+            id: 'call-1-first-entry',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            tool: const {
+              'name': 'system_ask_user',
+              'isError': false,
+              'output': 'Still running in the background as task task-1.',
+            },
+            timestamp: movedAt,
+            metadata: const {
+              'background': {'state': 'awaiting_user', 'task_id': 'task-1'},
+            },
+          ),
+        );
+        // The real result of the same call: equally terminal, with the task's
+        // terminal state and the answer the model received.
+        state.apply(
+          CanonicalEvent(
+            id: 'call-1-real-result',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            tool: const {'isError': false, 'output': 'README.md'},
+            timestamp: movedAt.add(const Duration(seconds: 2)),
+            metadata: const {
+              'background': {'state': 'done', 'task_id': 'task-1'},
+            },
+          ),
+        );
+
+        final settled = state.events.single;
+        expect(settled.background?.state, 'done');
+        expect(settled.tool?['output'], 'README.md');
+
+        // Ordinary tool precedence stays: a terminal row that already carries
+        // an error flag is not enriched by another versionless terminal result
+        // of a different task.
+        state.apply(
+          CanonicalEvent(
+            id: 'stale-result',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            tool: const {'isError': false, 'output': 'stale output'},
+            timestamp: movedAt.add(const Duration(seconds: 3)),
+            metadata: const {
+              'background': {'state': 'done', 'task_id': 'task-2'},
+            },
+          ),
+        );
+        expect(state.events.single.tool?['output'], 'README.md');
+        expect(state.events.single.background?.taskId, 'task-1');
+      },
+    );
+
+    test(
+      'a foreign task terminal state never replaces a live moved task',
+      () {
+        final state = ConversationState();
+        final movedAt = DateTime(2026, 1, 1, 10, 0, 0);
+        state.apply(
+          CanonicalEvent(
+            id: 'call-1-first-entry',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            tool: const {
+              'name': 'shell_execute',
+              'isError': false,
+              'output': 'Still running in the background as task task-1.',
+            },
+            timestamp: movedAt,
+            metadata: const {
+              'background': {'state': 'running', 'task_id': 'task-1'},
+            },
+          ),
+        );
+        // Ordinary precedence accepts a terminal error over the versionless
+        // row, but the block belongs to task-1, which is still live.
+        state.apply(
+          CanonicalEvent(
+            id: 'foreign-result',
+            toolCallId: 'call-1',
+            kind: EventKind.toolCall,
+            status: EventStatus.error,
+            tool: const {'isError': true, 'output': 'foreign task failed'},
+            timestamp: movedAt.add(const Duration(seconds: 2)),
+            metadata: const {
+              'background': {'state': 'error', 'task_id': 'task-2'},
+            },
+          ),
+        );
+
+        final row = state.events.single;
+        expect(row.background?.taskId, 'task-1');
+        expect(row.background?.state, 'running');
+      },
+    );
   });
 }

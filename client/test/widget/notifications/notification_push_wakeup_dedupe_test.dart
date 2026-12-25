@@ -501,6 +501,69 @@ void main() {
       expect(native.pluginShown, isEmpty);
       expect(native.nativeAttempts, 0);
     });
+
+    test('a stopped event keeps a moved request notification and withdraws a non-kept ask by request', () async {
+      await mount();
+      final withdrawCalls = <String>[];
+      final phone = await mountPhone(
+        readDeliveredAsks: () async => const <DeliveredPushAsk>[],
+        onWithdrawAsk: (sessionId, {kind, eventId, requestId, deviceId, allowWholeSession = false}) async {
+          withdrawCalls.add('$deviceId|$sessionId|$requestId|$allowWholeSession');
+        },
+      );
+
+      await phone.handleEvent(<String, dynamic>{
+        ..._ask(eventId: 'evt-moved', sessionId: 's1', requestId: 'r1'),
+        'device_id': 'dev-a',
+      });
+      await phone.handleEvent(<String, dynamic>{
+        'event': 'tool_permission_request',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'request_id': 'r1',
+        'payload': <String, dynamic>{
+          'request_id': 'r1',
+          'session_id': 's1',
+          'tool_name': 'shell',
+        },
+      });
+      await phone.handleEvent(<String, dynamic>{
+        'event': 'stopped',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'session_id': 's1',
+          'kept_request_ids': ['r1'],
+        },
+      });
+      expect(withdrawCalls, isEmpty);
+
+      await phone.handleEvent(<String, dynamic>{
+        ..._ask(eventId: 'evt-fg', sessionId: 's1', requestId: 'r2'),
+        'device_id': 'dev-a',
+      });
+      await phone.handleEvent(<String, dynamic>{
+        'event': 'tool_permission_request',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'request_id': 'r2',
+        'payload': <String, dynamic>{
+          'request_id': 'r2',
+          'session_id': 's1',
+          'tool_name': 'shell',
+        },
+      });
+      await phone.handleEvent(<String, dynamic>{
+        'event': 'stopped',
+        'device_id': 'dev-a',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'session_id': 's1',
+          'kept_request_ids': ['r-bg'],
+        },
+      });
+      expect(withdrawCalls, <String>['dev-a|s1|r2|false']);
+    });
   });
 }
 

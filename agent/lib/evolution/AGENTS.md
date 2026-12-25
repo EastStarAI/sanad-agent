@@ -63,4 +63,5 @@ This contract applies to `agent/lib/evolution/`.
 - Persist execution-suspending tool calls before waiting.
 - Decision acceptance is a conditional single-winner transition and survives daemon/client restart.
 - A matching unresolved suspension remains the active waiting owner across restart until a decision claims it or Stop clears it.
+- Saving a real tool result and deleting its answered checkpoint are one transaction; startup removes a stale checkpoint whose result is already in history.
 - Store enough tool, identity, origin, and continuation context to redisplay and resume through normal runtime paths.

@@ -33,6 +33,13 @@ class SuspendedCheckpointStore {
         .toList(growable: false);
   }
 
+  /// Identities a crashed run left behind; retired once at Agent start.
+  Future<List<SuspendedCheckpoint>> listNotificationPending() async {
+    return _manager.listSuspendedCheckpoints(
+      status: SuspendedCheckpoint.notificationPendingStatus,
+    );
+  }
+
   Future<void> updateStatus({
     required String requestId,
     required String status,
@@ -46,14 +53,55 @@ class SuspendedCheckpointStore {
   Future<bool> claimDecision({
     required String requestId,
     required String status,
+    Map<String, dynamic>? resolvedDecision,
   }) async {
     return _manager.claimSuspendedCheckpointDecision(
       requestId: requestId,
       status: status,
+      resolvedDecision: resolvedDecision,
     );
+  }
+
+  Future<void> updateResolvedDecision({
+    required String requestId,
+    required Map<String, dynamic> resolvedDecision,
+  }) async {
+    final manager = _sessionManager;
+    if (manager != null) {
+      manager.updateSuspendedCheckpointResolvedDecision(
+        requestId: requestId,
+        resolvedDecision: resolvedDecision,
+      );
+      return;
+    }
+    final checkpoint = await getByRequestId(requestId);
+    if (checkpoint != null) {
+      await save(
+        checkpoint.copyWith(
+          resolvedDecision: resolvedDecision,
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+    }
   }
 
   Future<void> deleteByRequestId(String requestId) async {
     _manager.deleteSuspendedCheckpointByRequestId(requestId);
+  }
+
+  /// Deletes a wait only while it is still unresolved; an answered wait's
+  /// decision survives until its result transaction removes the checkpoint.
+  Future<void> deleteUnresolvedByRequestId(String requestId) async {
+    final manager = _sessionManager;
+    if (manager != null) {
+      manager.deleteUnresolvedSuspendedCheckpointByRequestId(requestId);
+      return;
+    }
+    final checkpoint = await getByRequestId(requestId);
+    if (checkpoint != null &&
+        checkpoint.status == 'awaiting_permission' &&
+        checkpoint.resolvedDecision == null) {
+      await deleteByRequestId(requestId);
+    }
   }
 }

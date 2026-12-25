@@ -11,12 +11,14 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/suspended_answer_failure.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_command_failure.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
@@ -180,6 +182,65 @@ void main() {
     );
 
     expect(acceptedRequestId, isNull);
+    expect(socket.capturedCommands, isEmpty);
+  });
+
+  test('requestToolBackground emits one request naming the call', () async {
+    final requestId = await commands.requestToolBackground(
+      sessionId: 'session-1',
+      toolCallId: 'call-1',
+    );
+
+    expect(requestId, isNotNull);
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'tool_background_request');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload.keys.toSet(), {'request_id', 'session_id', 'tool_call_id'});
+    expect(payload, {
+      'request_id': requestId,
+      'session_id': 'session-1',
+      'tool_call_id': 'call-1',
+    });
+  });
+
+  test('cancelToolCall emits one cancel request naming the call', () async {
+    final requestId = await commands.cancelToolCall(
+      sessionId: 'session-1',
+      toolCallId: 'call-1',
+    );
+
+    expect(requestId, isNotNull);
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'tool_cancel_request');
+    expect(command['payload'], {
+      'request_id': requestId,
+      'session_id': 'session-1',
+      'tool_call_id': 'call-1',
+    });
+  });
+
+  test('tool controls send nothing while disconnected or unnamed', () async {
+    socket.setConnected(false);
+    // An unreachable Agent is reported, never mistaken for a sent request.
+    await expectLater(
+      commands.requestToolBackground(
+        sessionId: 'session-1',
+        toolCallId: 'call-1',
+      ),
+      throwsStateError,
+    );
+    await expectLater(
+      commands.cancelToolCall(
+        sessionId: 'session-1',
+        toolCallId: 'call-1',
+      ),
+      throwsStateError,
+    );
+    socket.setConnected(true);
+    expect(
+      await commands.cancelToolCall(sessionId: 'session-1', toolCallId: ''),
+      isNull,
+    );
     expect(socket.capturedCommands, isEmpty);
   });
 
@@ -1888,72 +1949,75 @@ void main() {
     expect(tool.toolOutput, 'needle.txt:1:match');
   });
 
-  test('loadSessionHistory keeps a live completion merged into a visible row when done history has no result', () async {
-    store.activateSession('session-1');
-    store.setHistory([
-      CanonicalEvent(
-        id: 'tool_call-1',
-        kind: EventKind.toolCall,
-        status: EventStatus.running,
-        tool: const {
-          'name': 'search_grep',
-          'input': {'pattern': 'needle'},
-        },
-        timestamp: DateTime.parse('2026-08-14T12:00:00Z'),
-        sessionId: 'session-1',
-        runId: 'run-1',
-        toolCallId: 'call-1',
-      ),
-    ]);
-
-    final future = commands.loadSessionHistory('session-1');
-    final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
-
-    store.apply(
-      CanonicalEvent(
-        id: 'tool_call-1',
-        kind: EventKind.toolCall,
-        status: EventStatus.done,
-        tool: const {
-          'output': 'needle.txt:1:match',
-          'isError': false,
-        },
-        timestamp: DateTime.parse('2026-08-14T12:00:01Z'),
-        sessionId: 'session-1',
-        runId: 'run-1',
-        toolCallId: 'call-1',
-      ),
-    );
-
-    socket.eventRouter.routeEvent({
-      'device_id': 'agent-1',
-      'event': 'session_history',
-      'payload': {
-        'request_id': payload['request_id'],
-        'messages': [
-          {
-            'id': 1,
-            'type': 'tool_use',
-            'status': 'done',
-            'tool_call_id': 'call-1',
-            'run_id': 'run-1',
-            'session_id': 'session-1',
-            'tool': 'search_grep',
+  test(
+    'loadSessionHistory keeps a live completion merged into a visible row when done history has no result',
+    () async {
+      store.activateSession('session-1');
+      store.setHistory([
+        CanonicalEvent(
+          id: 'tool_call-1',
+          kind: EventKind.toolCall,
+          status: EventStatus.running,
+          tool: const {
+            'name': 'search_grep',
             'input': {'pattern': 'needle'},
-            'created_at': '2026-08-14T12:00:00Z',
           },
-        ],
-      },
-    });
+          timestamp: DateTime.parse('2026-08-14T12:00:00Z'),
+          sessionId: 'session-1',
+          runId: 'run-1',
+          toolCallId: 'call-1',
+        ),
+      ]);
 
-    await future;
+      final future = commands.loadSessionHistory('session-1');
+      final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
 
-    expect(store.currentMessages, hasLength(1));
-    final tool = store.currentMessages.single;
-    expect(tool.status, EventStatus.done);
-    expect(tool.toolInput, {'pattern': 'needle'});
-    expect(tool.toolOutput, 'needle.txt:1:match');
-  });
+      store.apply(
+        CanonicalEvent(
+          id: 'tool_call-1',
+          kind: EventKind.toolCall,
+          status: EventStatus.done,
+          tool: const {
+            'output': 'needle.txt:1:match',
+            'isError': false,
+          },
+          timestamp: DateTime.parse('2026-08-14T12:00:01Z'),
+          sessionId: 'session-1',
+          runId: 'run-1',
+          toolCallId: 'call-1',
+        ),
+      );
+
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'session_history',
+        'payload': {
+          'request_id': payload['request_id'],
+          'messages': [
+            {
+              'id': 1,
+              'type': 'tool_use',
+              'status': 'done',
+              'tool_call_id': 'call-1',
+              'run_id': 'run-1',
+              'session_id': 'session-1',
+              'tool': 'search_grep',
+              'input': {'pattern': 'needle'},
+              'created_at': '2026-08-14T12:00:00Z',
+            },
+          ],
+        },
+      });
+
+      await future;
+
+      expect(store.currentMessages, hasLength(1));
+      final tool = store.currentMessages.single;
+      expect(tool.status, EventStatus.done);
+      expect(tool.toolInput, {'pattern': 'needle'});
+      expect(tool.toolOutput, 'needle.txt:1:match');
+    },
+  );
 
   test('loadSessionHistory hydrates the durable cancelled projection', () async {
     final future = commands.loadSessionHistory('session-1');
@@ -2843,15 +2907,21 @@ void main() {
       ),
     );
 
-    await commands.respondToSuspendedRequest(
-      store.currentPendingSuspendedRequest!,
-      allow: false,
-      scope: 'workspace',
-      comment: 'Use ls instead',
+    await _answerAndConfirm(
+      socket,
+      () => commands.respondToSuspendedRequest(
+        store.currentPendingSuspendedRequest!,
+        const SuspendedRequestResponse(
+          allow: false,
+          scope: 'workspace',
+          comment: 'Use ls instead',
+        ),
+      ),
     );
 
     final emitted = socket.capturedCommands.last;
     expect(emitted['device_id'], 'agent-1');
+    expect(emitted['request_id'], isNotEmpty);
     expect(emitted['command'], 'tool_permission_response');
     expect(emitted['payload'], {
       'session_id': 'session-1',
@@ -2861,6 +2931,140 @@ void main() {
       'comment': 'Use ls instead',
     });
     expect(store.currentPendingSuspendedRequest, isNotNull);
+  });
+
+  test('a skipped request sends allowed false with decision skip', () async {
+    store.activateSession('session-1');
+    const request = DeviceSuspendedRequest(
+      requestId: 'permission-2',
+      sessionId: 'session-1',
+      toolName: 'shell_execute',
+      permissionClass: 'shell_execution',
+      scope: 'once',
+      workspaceId: 'workspace-1',
+      workspaceName: 'desktop-agent',
+      workspacePath: '/repo',
+      toolInput: {'command': 'rm -rf build'},
+      tool: {'name': 'shell_execute'},
+    );
+
+    await _answerAndConfirm(
+      socket,
+      () => commands.respondToSuspendedRequest(
+        request,
+        SuspendedRequestResponse.skip(request),
+      ),
+    );
+
+    final emitted = socket.capturedCommands.last;
+    expect(emitted['command'], 'tool_permission_response');
+    expect(emitted['payload'], {
+      'session_id': 'session-1',
+      'request_id': 'permission-2',
+      'allowed': false,
+      'scope': 'once',
+      'decision': 'skip',
+    });
+  });
+
+  test('a skipped waiting request names the action each kind needs', () async {
+    store.activateSession('session-1');
+    const requests = <String, DeviceSuspendedRequest>{
+      'question': DeviceSuspendedRequest(
+        requestId: 'question-1',
+        sessionId: 'session-1',
+        toolName: 'system_ask_user',
+        permissionClass: '',
+        scope: 'once',
+        workspaceId: null,
+        workspaceName: null,
+        workspacePath: null,
+        toolInput: {},
+        tool: {},
+      ),
+      'permission': DeviceSuspendedRequest(
+        requestId: 'permission-3',
+        sessionId: 'session-1',
+        toolName: 'shell_execute',
+        permissionClass: 'shell_execution',
+        scope: 'once',
+        workspaceId: null,
+        workspaceName: null,
+        workspacePath: null,
+        toolInput: {},
+        tool: {},
+      ),
+      'secret': DeviceSuspendedRequest(
+        requestId: 'secret-2',
+        sessionId: 'session-1',
+        toolName: 'system_request_secret',
+        permissionClass: '',
+        scope: 'once',
+        workspaceId: null,
+        workspaceName: null,
+        workspacePath: null,
+        toolInput: {},
+        tool: {},
+      ),
+      'elicitation': DeviceSuspendedRequest(
+        requestId: 'elicit-3',
+        sessionId: 'session-1',
+        toolName: 'mcp_elicitation',
+        permissionClass: 'mcp_elicitation',
+        scope: 'once',
+        workspaceId: null,
+        workspaceName: null,
+        workspacePath: null,
+        toolInput: {},
+        tool: {},
+      ),
+    };
+
+    for (final entry in requests.entries) {
+      await _answerAndConfirm(
+        socket,
+        () => commands.respondToSuspendedRequest(
+          entry.value,
+          SuspendedRequestResponse.skip(entry.value),
+        ),
+      );
+      final payload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+      expect(payload['allowed'], isFalse, reason: entry.key);
+      expect(payload['decision'], 'skip', reason: entry.key);
+      // The Agent rejects an elicitation without one of its own actions, so a
+      // skipped connector question declines instead of sending none.
+      expect(
+        payload['elicitation_action'],
+        entry.key == 'elicitation' ? 'decline' : isNull,
+        reason: entry.key,
+      );
+    }
+  });
+
+  test('an unreachable Agent leaves a suspended response unsent', () async {
+    socket.setConnected(false);
+    const request = DeviceSuspendedRequest(
+      requestId: 'permission-4',
+      sessionId: 'session-1',
+      toolName: 'shell_execute',
+      permissionClass: 'shell_execution',
+      scope: 'once',
+      workspaceId: null,
+      workspaceName: null,
+      workspacePath: null,
+      toolInput: {},
+      tool: {},
+    );
+
+    await expectLater(
+      commands.respondToSuspendedRequest(
+        request,
+        SuspendedRequestResponse.skip(request),
+      ),
+      throwsStateError,
+    );
+
+    expect(socket.capturedCommands, isEmpty, reason: 'nothing was sent, so nothing may be claimed');
   });
 
   test('a secret response carries secret_values untrimmed and never an answer', () async {
@@ -2878,10 +3082,15 @@ void main() {
       tool: {},
     );
 
-    await commands.respondToSuspendedRequest(
-      request,
-      allow: true,
-      secretValues: const {'DEMO_TOKEN': ' dummy value '},
+    await _answerAndConfirm(
+      socket,
+      () => commands.respondToSuspendedRequest(
+        request,
+        const SuspendedRequestResponse(
+          allow: true,
+          secretValues: {'DEMO_TOKEN': ' dummy value '},
+        ),
+      ),
     );
 
     final emitted = socket.capturedCommands.last;
@@ -2902,21 +3111,21 @@ void main() {
       async.flushMicrotasks();
       expect(socket.capturedCommands, hasLength(1));
       expect(socket.capturedCommands.single['command'], 'session.compact');
-      final firstRequestId =
-          (socket.capturedCommands.single['payload'] as Map<String, dynamic>)['request_id'];
+      final firstRequestId = (socket.capturedCommands.single['payload'] as Map<String, dynamic>)['request_id'];
 
       async.elapse(const Duration(seconds: 10));
       expect(timedOut, isTrue, reason: 'an unacknowledged dispatch is never a failure');
       expect(socket.capturedCommands, hasLength(1), reason: 'a timeout never resends');
 
       Object? rejection;
-      unawaited(commands.compactSession(sessionId: 'session-1').catchError((Object error) {
-        rejection = error;
-      }));
+      unawaited(
+        commands.compactSession(sessionId: 'session-1').catchError((Object error) {
+          rejection = error;
+        }),
+      );
       async.flushMicrotasks();
       expect(socket.capturedCommands, hasLength(2));
-      final retryRequestId =
-          (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
+      final retryRequestId = (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
       expect(retryRequestId, isNot(firstRequestId));
       socket.eventRouter.routeEvent({
         'device_id': 'agent-1',
@@ -2935,16 +3144,17 @@ void main() {
       Object? tileRejection;
       var tileCompleted = false;
       unawaited(
-        commands.compactSession(sessionId: 'session-1').then(
-          (_) => tileCompleted = true,
-          onError: (Object error) {
-            tileRejection = error;
-          },
-        ),
+        commands
+            .compactSession(sessionId: 'session-1')
+            .then(
+              (_) => tileCompleted = true,
+              onError: (Object error) {
+                tileRejection = error;
+              },
+            ),
       );
       async.flushMicrotasks();
-      final failedRequestId =
-          (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
+      final failedRequestId = (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
       socket.eventRouter.routeEvent({
         'device_id': 'agent-1',
         'event': 'session.compact_result',
@@ -2967,8 +3177,7 @@ void main() {
       var noOpCompleted = false;
       unawaited(commands.compactSession(sessionId: 'session-1').then((_) => noOpCompleted = true));
       async.flushMicrotasks();
-      final noOpRequestId =
-          (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
+      final noOpRequestId = (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
       socket.eventRouter.routeEvent({
         'device_id': 'agent-1',
         'event': 'session.compact_result',
@@ -2998,15 +3207,20 @@ void main() {
       tool: {},
     );
 
-    await commands.respondToSuspendedRequest(
-      request,
-      allow: true,
-      scope: 'once',
-      elicitationAction: 'accept',
-      elicitationContent: const {
-        'recipient': 'person@example.com',
-        'access_token': 'dummy-secret-546',
-      },
+    await _answerAndConfirm(
+      socket,
+      () => commands.respondToSuspendedRequest(
+        request,
+        const SuspendedRequestResponse(
+          allow: true,
+          scope: 'once',
+          elicitationAction: 'accept',
+          elicitationContent: {
+            'recipient': 'person@example.com',
+            'access_token': 'dummy-secret-546',
+          },
+        ),
+      ),
     );
 
     final emitted = socket.capturedCommands.last;
@@ -3041,12 +3255,17 @@ void main() {
     );
 
     for (final action in ['decline', 'cancel']) {
-      await commands.respondToSuspendedRequest(
-        request,
-        allow: false,
-        scope: 'once',
-        elicitationAction: action,
-        elicitationContent: const {'access_token': 'dummy-secret-546'},
+      await _answerAndConfirm(
+        socket,
+        () => commands.respondToSuspendedRequest(
+          request,
+          SuspendedRequestResponse(
+            allow: false,
+            scope: 'once',
+            elicitationAction: action,
+            elicitationContent: const {'access_token': 'dummy-secret-546'},
+          ),
+        ),
       );
       final payload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
       expect(payload, {
@@ -3060,6 +3279,69 @@ void main() {
       expect(payload.toString(), isNot(contains('dummy-secret-546')));
     }
   });
+
+  test('a folder refusal raises a coded failure and keeps the pending request', () async {
+    store.activateSession('session-1');
+    const request = DeviceSuspendedRequest(
+      requestId: 'permission-missing',
+      sessionId: 'session-1',
+      toolName: 'shell_execute',
+      permissionClass: 'shell_execution',
+      scope: 'workspace',
+      workspaceId: 'workspace-1',
+      workspaceName: 'desktop-agent',
+      workspacePath: '/missing',
+      toolInput: {'command': 'echo hello'},
+      tool: {'name': 'shell_execute'},
+    );
+    store.setPendingSuspendedRequest(request);
+
+    final answer = commands.respondToSuspendedRequest(
+      request,
+      const SuspendedRequestResponse(allow: true),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final rpcId = socket.capturedCommands.last['request_id'];
+    expect(rpcId, isA<String>());
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'message_type': 'error',
+      'type': 'device_event',
+      'request_id': rpcId,
+      'payload': {
+        'request_id': rpcId,
+        'code': SuspendedAnswerFailure.workspaceUnavailable,
+        'message': 'Execution root directory does not exist.',
+      },
+    });
+
+    await expectLater(
+      answer,
+      throwsA(
+        isA<SuspendedAnswerFailure>()
+            .having((error) => error.code, 'code', SuspendedAnswerFailure.workspaceUnavailable)
+            .having((error) => error.isWorkspaceUnavailable, 'workspace', isTrue),
+      ),
+    );
+    expect(store.currentPendingSuspendedRequest, isNotNull);
+  });
+}
+
+/// Answers the correlated permission request after the dispatch is observed.
+Future<void> _answerAndConfirm(
+  FakeSanadSocketService socket,
+  Future<void> Function() answer,
+) async {
+  final future = answer();
+  await Future<void>.delayed(Duration.zero);
+  final rpcId = socket.capturedCommands.last['request_id'];
+  socket.eventRouter.routeEvent({
+    'device_id': 'agent-1',
+    'event': 'tool_permission_resolved',
+    'request_id': rpcId,
+    'payload': {'request_id': rpcId, 'success': true},
+  });
+  await future;
 }
 
 Map<String, dynamic> _historyRow(String id, String content) => {

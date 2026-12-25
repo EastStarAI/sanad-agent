@@ -14,6 +14,7 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 
 import 'manual_compaction_reservation.dart';
+import 'background_result_delivery.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
@@ -257,6 +258,7 @@ class SessionStopCoordinator {
         activeRun != null || activeWorkItems.isNotEmpty || hadSuspendedRecovery;
 
     Future<void>? stopFuture;
+    var keptRequestIds = const <String>{};
     if (activeRun != null) {
       _logger.info('Send now: interrupting active run for session $sessionId');
       activeRun.agentRunner.removeBufferedPendingSteers(
@@ -289,7 +291,8 @@ class SessionStopCoordinator {
         recovery.clear(sessionId, reasonOverride: 'stopped');
       }
       store?.deleteNotice(sessionId);
-      store?.deleteSuspendedCheckpointsForSession(sessionId);
+      keptRequestIds =
+          store?.deleteSuspendedCheckpointsForSession(sessionId) ?? const {};
     }
 
     if (manualStopped) {
@@ -366,6 +369,7 @@ class SessionStopCoordinator {
       toolRunId: toolRunId,
       toolGeneration: toolGeneration,
       preparedToolTerminals: prepared,
+      keptRequestIds: keptRequestIds,
     );
   }
 
@@ -407,6 +411,21 @@ class SessionStopCoordinator {
       modelStepId: modelStepId,
       cleanupOutcome: cleanupOutcome,
     );
+  }
+
+  /// Stops one live run that a replacement already cancelled durably.
+  ///
+  /// The settlement committed first (the owner row cancelled, its notice
+  /// cleared with reason `stopped`), so a late wake exits instead of parking.
+  /// This only invalidates the run and awaits its bounded unwind; draining the
+  /// replacement is the caller's.
+  Future<void> stopRunForReplacement(
+    String sessionId,
+    ActiveRun activeRun,
+  ) async {
+    final stopFuture = activeRun.requestStop();
+    _releaseInFlightProjection(sessionId, activeRun: activeRun);
+    await _awaitRunStop(sessionId, stopFuture);
   }
 
   Future<void> _awaitRunStop(String sessionId, Future<void> stopFuture) async {
@@ -530,8 +549,11 @@ class SessionStopCoordinator {
     // durable checkpoints must not outlive the in-memory ones; otherwise the
     // history projection keeps reporting `pending_permission_request` (and
     // `session show` keeps reporting `needs_permission`) for a stopped session
-    // (Task 134).
-    persistedState?.deleteSuspendedCheckpointsForSession(sessionId);
+    // (Task 134). A card whose call moved to the background is not one of those
+    // waits: its record still owns it, so it keeps its checkpoint and card.
+    final keptRequestIds =
+        persistedState?.deleteSuspendedCheckpointsForSession(sessionId) ??
+        const {};
     // Gate E.1: clear/stop must remove memory and durable state atomically.
     // The recovery service's in-memory notice and cancel token are cleared
     // here so requestStop (whether called from the event path or directly)
@@ -614,6 +636,7 @@ class SessionStopCoordinator {
         runId: stoppedRunId,
         turnId: stoppedTurnId,
         modelStepId: stoppedModelStepId,
+        keptRequestIds: keptRequestIds,
       );
       // Durable cleanup is already committed, but response delivery is
       // asynchronous while execution-snapshot publication is synchronous.
@@ -647,6 +670,7 @@ class SessionStopCoordinator {
       _turnExecutor.removeActiveRun(sessionId);
       _busySessions.remove(sessionId);
       _drainNextQueuedEvent(sessionId);
+      BackgroundResultDeliveryService.scheduleKeptDeliveryRetry(sessionId);
     }
   }
 
@@ -752,6 +776,9 @@ class ActiveTurnInterruption {
   final int? toolGeneration;
   final PreparedToolTerminals preparedToolTerminals;
 
+  /// Cards the interruption kept because their call moved to the background.
+  final Set<String> keptRequestIds;
+
   const ActiveTurnInterruption({
     required this.hadActiveTurn,
     bool? hadWork,
@@ -763,5 +790,6 @@ class ActiveTurnInterruption {
     this.toolRunId,
     this.toolGeneration,
     this.preparedToolTerminals = const PreparedToolTerminals(),
+    this.keptRequestIds = const {},
   }) : hadWork = hadWork ?? hadActiveTurn;
 }

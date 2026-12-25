@@ -115,11 +115,15 @@ class ConversationHistoryCommands {
       final messagesData = payload['messages'] as List? ?? [];
       final queuedMessagesData = payload['queued_messages'] as List? ?? [];
       final pendingSteersData = payload['pending_steers'] as List? ?? [];
+      // The page is the freshest authority on the tasks it shows, so the card
+      // reconciliation reads it instead of the retained timeline.
+      final events = _mapper.mapHistory(messagesData);
       _conversationStore.hydrateSessionState(
         payload,
         sessionId: sessionId,
         source: ExecutionApplySource.reconciliation,
         pendingStateSeq: pendingStateSeq,
+        pendingAuthorityEvents: events,
       );
       for (final raw in messagesData.whereType<Map>()) {
         final row = Map<String, dynamic>.from(raw);
@@ -136,7 +140,6 @@ class ConversationHistoryCommands {
           'session_id': row['session_id'] ?? metadata['session_id'] ?? sessionId,
         }, expectedSessionId: sessionId);
       }
-      final events = _mapper.mapHistory(messagesData);
       final queuedEvents = _mapper.mapHistory(queuedMessagesData);
       final inFlight = payload['in_flight'];
 

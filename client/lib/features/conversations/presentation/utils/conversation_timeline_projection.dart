@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 
@@ -31,10 +32,18 @@ class ConversationTimelineItem {
     required this.events,
     this.toolSummary,
     this.activity,
+    this.backgroundResultOutput,
+    this.pendingCards = const [],
   });
 
-  factory ConversationTimelineItem.event(CanonicalEvent event) =>
-      ConversationTimelineItem._(id: event.id, events: [event]);
+  factory ConversationTimelineItem.event(
+    CanonicalEvent event, {
+    String? backgroundResultOutput,
+  }) => ConversationTimelineItem._(
+    id: event.id,
+    events: [event],
+    backgroundResultOutput: backgroundResultOutput,
+  );
 
   factory ConversationTimelineItem.toolGroup(List<CanonicalEvent> events) {
     assert(events.isNotEmpty);
@@ -55,13 +64,37 @@ class ConversationTimelineItem {
     activity: activity,
   );
 
+  /// One waiting run at its place in the timeline: the pending cards that
+  /// belong after the same call, in request order.
+  ///
+  /// [anchorId] is the call id (or `tail` for requests whose call is not in the
+  /// loaded window), so the row keeps its identity while cards are added to or
+  /// answered from the run.
+  factory ConversationTimelineItem.pendingCards(
+    List<DeviceSuspendedRequest> cards, {
+    required String anchorId,
+  }) => ConversationTimelineItem._(
+    id: 'pending-cards:$anchorId',
+    events: const [],
+    pendingCards: List<DeviceSuspendedRequest>.unmodifiable(cards),
+  );
+
   final String id;
   final List<CanonicalEvent> events;
   final ToolGroupSummary? toolSummary;
   final ConversationActivity? activity;
 
+  /// The machine-origin second entry's tool output for a moved question pair,
+  /// so its row can show the answer the second entry carries.
+  final String? backgroundResultOutput;
+
+  /// The waiting cards rendered after this row, in request order. Empty for
+  /// every event row.
+  final List<DeviceSuspendedRequest> pendingCards;
+
   bool get isToolGroup => toolSummary != null;
   bool get isActivity => activity != null;
+  bool get isPendingCards => pendingCards.isNotEmpty;
   CanonicalEvent get event => events.single;
   bool containsEventId(String eventId) => events.any(
     (event) => event.id == eventId || event.eventId == eventId,
@@ -73,31 +106,70 @@ List<ConversationTimelineItem> projectConversationTimeline(
   List<ConversationTimelineItem> previousItems = const [],
   bool activityEligible = false,
   bool includeActivityItem = true,
+  List<DeviceSuspendedRequest> pendingCards = const [],
 }) {
   final items = <ConversationTimelineItem>[];
   final toolRun = <CanonicalEvent>[];
+  final runCallIds = <String>[];
   final previousById = {
     for (final item in previousItems) item.id: item,
   };
+  final cardsByCallId = <String, List<DeviceSuspendedRequest>>{};
+  for (final request in pendingCards) {
+    final callId = request.toolCallId;
+    if (callId == null || callId.isEmpty) continue;
+    (cardsByCallId[callId] ??= <DeviceSuspendedRequest>[]).add(request);
+  }
+  final placedRequestIds = <String>{};
+
+  /// Renders the cards of [callId] right after the row that call belongs to.
+  /// A card whose call never appears stays for the tail run at the end.
+  void appendPendingCardsFor(String? callId) {
+    if (callId == null || callId.isEmpty) return;
+    final cards = cardsByCallId.remove(callId);
+    if (cards == null) return;
+    placedRequestIds.addAll(cards.map((card) => card.requestId));
+    items.add(
+      ConversationTimelineItem.pendingCards(cards, anchorId: callId),
+    );
+  }
+
   final currentTurnStart = events.lastIndexWhere(
-    (event) => event.kind == EventKind.userMessage,
+    (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1).toList(growable: false);
+  final movedQuestionTaskIds = <String>{
+    for (final event in events)
+      if (event.kind == EventKind.toolCall &&
+          event.toolName == 'system_ask_user' &&
+          event.background != null)
+        event.background!.taskId,
+  };
+  final backgroundResultsByTaskId = <String, CanonicalEvent>{
+    for (final event in events)
+      if (event.isBackgroundResult && event.backgroundTaskId != null)
+        event.backgroundTaskId!: event,
+  };
 
   ConversationTimelineItem reuseOrCreate(
     List<CanonicalEvent> projectedEvents, {
     required bool asGroup,
+    String? backgroundResultOutput,
   }) {
     final previous = previousById[projectedEvents.first.id];
     if (previous != null &&
         previous.isToolGroup == asGroup &&
         previous.events.length == projectedEvents.length &&
+        previous.backgroundResultOutput == backgroundResultOutput &&
         _sameEventInstances(previous.events, projectedEvents)) {
       return previous;
     }
     return asGroup
         ? ConversationTimelineItem.toolGroup(projectedEvents)
-        : ConversationTimelineItem.event(projectedEvents.single);
+        : ConversationTimelineItem.event(
+            projectedEvents.single,
+            backgroundResultOutput: backgroundResultOutput,
+          );
   }
 
   void flushTools() {
@@ -106,14 +178,34 @@ List<ConversationTimelineItem> projectConversationTimeline(
       reuseOrCreate(toolRun, asGroup: toolRun.length > 1),
     );
     toolRun.clear();
+    for (final callId in runCallIds) {
+      appendPendingCardsFor(callId);
+    }
+    runCallIds.clear();
   }
 
   for (final event in events) {
-    if (event.isFailedTurn) {
-      // A failed-turn card is a durable terminal row, never collapsed into a
-      // tool group or replaced by running activity.
+    if (event.isBackgroundResult) {
+      final taskId = event.backgroundTaskId;
+      if (taskId != null && movedQuestionTaskIds.contains(taskId)) {
+        // The answer of a moved question is shown in its own row; never a
+        // second visible copy of the entry.
+        flushTools();
+        continue;
+      }
+      // A machine-origin background result is a standalone row, never
+      // collapsed into a tool group or replaced by running activity.
       flushTools();
       items.add(reuseOrCreate([event], asGroup: false));
+      appendPendingCardsFor(event.toolCallId);
+      continue;
+    }
+    if (event.isFailedTurn) {
+      // A failed-turn card is a standalone row, never collapsed into a tool
+      // group or replaced by running activity.
+      flushTools();
+      items.add(reuseOrCreate([event], asGroup: false));
+      appendPendingCardsFor(event.toolCallId);
       continue;
     }
     if (event.kind == EventKind.reasoning) {
@@ -123,18 +215,30 @@ List<ConversationTimelineItem> projectConversationTimeline(
     if (isAskUser) {
       flushTools();
       if (event.status != EventStatus.running) {
-        items.add(reuseOrCreate([event], asGroup: false));
+        final taskId = event.background?.taskId;
+        final matchedResult = taskId == null ? null : backgroundResultsByTaskId[taskId];
+        items.add(reuseOrCreate(
+          [event],
+          asGroup: false,
+          backgroundResultOutput: matchedResult == null ? null : backgroundResultToolOutput(matchedResult),
+        ));
       }
+      // A running ask row is hidden; its waiting card holds the place.
+      appendPendingCardsFor(event.toolCallId);
       continue;
     }
 
     if (event.kind == EventKind.toolCall) {
       toolRun.add(event);
+      if (event.toolCallId case final callId? when callId.isNotEmpty) {
+        runCallIds.add(callId);
+      }
       continue;
     }
 
     flushTools();
     items.add(reuseOrCreate([event], asGroup: false));
+    appendPendingCardsFor(event.toolCallId);
   }
 
   flushTools();
@@ -153,7 +257,33 @@ List<ConversationTimelineItem> projectConversationTimeline(
       previousActivity: previousActivity,
     );
   }
+  final unplaced = [
+    for (final request in pendingCards)
+      if (!placedRequestIds.contains(request.requestId)) request,
+  ];
+  if (unplaced.isNotEmpty) {
+    // A request whose call is not in the loaded window is never dropped.
+    items.add(ConversationTimelineItem.pendingCards(unplaced, anchorId: 'tail'));
+  }
   return List<ConversationTimelineItem>.unmodifiable(items);
+}
+
+/// The tool output carried by a machine-origin background result entry.
+///
+/// The second entry's text is the Agent's own summary (`Background task ...`,
+/// `Tool: ...`, then `Output:` followed by the tool output). A question row
+/// shows the answer from this output, so the moved row and its answer stay one
+/// visible row live and after a reload.
+// shortcut: the `Output:` section is pinned by the Agent's background result
+// copy; if that wording changes, expose the structured output on the entry.
+String? backgroundResultToolOutput(CanonicalEvent event) {
+  if (!event.isBackgroundResult) return null;
+  final text = event.text;
+  const marker = '\nOutput:\n';
+  final index = text.indexOf(marker);
+  if (index < 0) return null;
+  final output = text.substring(index + marker.length).trimRight();
+  return output.isEmpty ? null : output;
 }
 
 ConversationActivity? resolveCurrentActivity(
@@ -163,7 +293,7 @@ ConversationActivity? resolveCurrentActivity(
   if (!activityEligible || events.isEmpty) return null;
 
   final currentTurnStart = events.lastIndexWhere(
-    (event) => event.kind == EventKind.userMessage,
+    (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1).toList(growable: false);
   if (currentTurnEvents.isEmpty) return null;
@@ -198,7 +328,7 @@ ConversationActivity? resolveCurrentActivity(
 
 String? resolveLatestToolDescription(List<CanonicalEvent> events) {
   final currentTurnStart = events.lastIndexWhere(
-    (event) => event.kind == EventKind.userMessage,
+    (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1);
   for (final event in currentTurnEvents.toList().reversed) {
@@ -224,7 +354,9 @@ String? resolveLatestToolDescription(List<CanonicalEvent> events) {
 
 bool resolveConversationIsRtl(List<CanonicalEvent> events) {
   for (final event in events.reversed) {
-    if (event.kind == EventKind.userMessage && event.text.trim().isNotEmpty) {
+    if (event.kind == EventKind.userMessage &&
+        !event.isBackgroundResult &&
+        event.text.trim().isNotEmpty) {
       return TextUtils.getTextDirection(event.text) == TextDirection.rtl;
     }
   }
