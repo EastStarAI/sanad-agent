@@ -22,6 +22,10 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
   /// system icon colored by its connection state.
   final DeviceConfig? device;
   final bool isMobile;
+
+  /// Whether the workspace's one fixed panel toggle exists. When it does not,
+  /// the bar reserves no space for it.
+  final bool showRightPanelToggle;
   final VoidCallback? onMenuPressed;
   final VoidCallback? onMenuHoverEnter;
   final VoidCallback? onMenuHoverExit;
@@ -32,6 +36,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     this.workspace,
     this.device,
     this.isMobile = false,
+    this.showRightPanelToggle = true,
     this.onMenuPressed,
     this.onMenuHoverEnter,
     this.onMenuHoverExit,
@@ -277,11 +282,13 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     required bool alignsWithMacOSTitleBar,
     required bool isRtl,
     required double topInset,
+    bool showRightPanelToggle = true,
   }) {
     // The workspace fixes one panel toggle at the logical end over the app
     // bar's top row; on phones and narrow windows the bar spans the window,
-    // so its content keeps the toggle's inset, target and gap clear.
-    final toggleReserve = isMobile
+    // so its content keeps the toggle's inset, target and gap clear. Without
+    // the toggle (no conversation) there is nothing to clear.
+    final toggleReserve = isMobile && showRightPanelToggle
         ? RightPanelToggleButton.edgeInset(isRtl: isRtl, isMacOS: isMacOS) +
               RightPanelToggleButton.targetSize +
               RightPanelToggleButton.edgeGap
@@ -317,6 +324,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
       alignsWithMacOSTitleBar: alignsWithMacOSTitleBar,
       isRtl: isRtl,
       topInset: topInset,
+      showRightPanelToggle: showRightPanelToggle,
     );
   }
 

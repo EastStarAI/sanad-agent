@@ -86,9 +86,9 @@ class _FakeAdapter implements NotificationPlatformAdapter {
 NotificationActionRouter _idleActionRouter(DateTime Function() clock) {
   return NotificationActionRouter(
     readPendingAsk: (String sessionId, {String? deviceId}) => null,
-    openSession: (payload) async {},
+    openSession: (payload) async => true,
     respondToAsk:
-        (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
+        (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async => true,
     clock: clock,
   );
 }
@@ -527,8 +527,11 @@ void main() {
       DeviceSuspendedRequest? pending;
       final router = NotificationActionRouter(
         readPendingAsk: (sessionId, {deviceId}) => pending?.sessionId == sessionId ? pending : null,
-        openSession: (payload) async {},
-        respondToAsk: (request, intent, payload) async => responses.add(intent),
+        openSession: (payload) async => true,
+        respondToAsk: (request, intent, payload) async {
+          responses.add(intent);
+          return true;
+        },
         clock: () => DateTime.utc(2026, 1, 1, 12),
       );
       final events = StreamController<Map<String, dynamic>>.broadcast();
@@ -574,9 +577,11 @@ void main() {
       final responded = <String>[];
       final router = NotificationActionRouter(
         readPendingAsk: asks.pendingFor,
-        openSession: (payload) async {},
+        askRegistry: asks,
+        openSession: (payload) async => true,
         respondToAsk: (request, intent, payload) async {
           responded.add('${payload.deviceId}|${request.sessionId}|${request.requestId}|${intent.name}');
+          return true;
         },
         clock: () => now,
       );
@@ -659,12 +664,13 @@ void main() {
       await desktop.handleEvent(dispatch('evt-b', 'dev-b', 'hw-b', 'r-b'));
       final presentedB = adapter.shown.last;
 
-      // Cross-device payload (dev-a naming dev-b's request) must fail closed.
-      final wrong = await router.handle(
-        NotificationPayload.fromEvent(dispatch('evt-x', 'dev-a', 'hw-a', 'r-b'))!,
+      // A desktop decision for an ask that is not pending answers nothing and
+      // keeps the zero-wait path from opening a conversation.
+      final unknown = await router.handle(
+        NotificationPayload.fromEvent(dispatch('evt-x', 'dev-a', 'hw-a', 'r-unknown'))!,
         NotificationAction.allowOnceId,
       );
-      expect(wrong, NotificationActionOutcome.stale);
+      expect(unknown, NotificationActionOutcome.stale);
 
       adapter.onResponse!(
         NotificationPlatformResponse(payload: presentedA.payload, actionId: NotificationAction.allowOnceId),
@@ -685,8 +691,11 @@ void main() {
       final responses = <NotificationActionIntent>[];
       final router = NotificationActionRouter(
         readPendingAsk: (sessionId, {deviceId}) => null,
-        openSession: (payload) async {},
-        respondToAsk: (request, intent, payload) async => responses.add(intent),
+        openSession: (payload) async => true,
+        respondToAsk: (request, intent, payload) async {
+          responses.add(intent);
+          return true;
+        },
         clock: () => now,
       );
       final events = StreamController<Map<String, dynamic>>.broadcast();

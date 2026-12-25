@@ -311,7 +311,10 @@ class _FilesTabState extends State<FilesTab> {
 
   Widget _buildWide(BuildContext context, double maxWidth) {
     final path = widget.tab.filePath;
-    final showTree = widget.panel.treeVisible;
+    // A tab with no file is a tree tab: it always shows the tree, whatever the
+    // owner's toggle stored, so an empty Files tab is never a blank pane. The
+    // toggle still applies the moment a file is open in it.
+    final showTree = widget.panel.treeVisible || path == null;
     final tree = widget.treeController;
     final maxTreeWidth = math.max(
       RightPanelFileTreeWidths.minimum,
@@ -330,7 +333,7 @@ class _FilesTabState extends State<FilesTab> {
           canCollapseAll: tree.hasExpandedFolders,
           onCollapseAll: tree.collapseAll,
           onRefresh: _refreshFileAndTree,
-          onToggleTree: () => widget.panel.setTreeVisible(!showTree),
+          onToggleTree: path == null ? null : () => widget.panel.setTreeVisible(!showTree),
           minTarget: 32,
           height: 36,
           isSheet: false,
@@ -376,7 +379,6 @@ class _FilesTabState extends State<FilesTab> {
   }
 
   Widget _buildNarrow(BuildContext context) {
-    final theme = Theme.of(context);
     final path = widget.tab.filePath;
     final tree = widget.treeController;
     final minTarget = _isSheet ? RightPanelSheet.minTargetSize : 36.0;
@@ -424,10 +426,7 @@ class _FilesTabState extends State<FilesTab> {
           isSheet: _isSheet,
         ),
         Expanded(
-          child: ColoredBox(
-            color: theme.colorScheme.surface,
-            child: _buildTreePane(context, path: path),
-          ),
+          child: _buildTreePane(context, path: path),
         ),
       ],
     );

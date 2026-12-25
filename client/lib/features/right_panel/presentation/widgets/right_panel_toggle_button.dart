@@ -58,13 +58,14 @@ class RightPanelToggleButton extends StatelessWidget {
               controller.open(const RightPanelTab.files());
               controller.activate(const RightPanelTab.conversationDetails());
             } else {
-              controller.open(const RightPanelTab.conversationDetails());
+              controller.reopen();
             }
           },
           icon: Icon(
             glyph,
             size: iconSize,
-            color: isOpen ? theme.colorScheme.primary : theme.colorScheme.onSurface.withValues(alpha: 0.6),
+            // Only the glyph states open/closed; one colour in both states.
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
           ),
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints(
@@ -74,7 +75,6 @@ class RightPanelToggleButton extends StatelessWidget {
             maxHeight: targetSize,
           ),
           style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-          visualDensity: VisualDensity.compact,
         );
       },
     );

@@ -82,6 +82,10 @@ class MobilePushService {
        _deliveredReadTimeout = deliveredReadTimeout ?? const Duration(milliseconds: 400),
        _clock = clock ?? DateTime.now;
 
+  /// Bound on waiting for the Agent's replayed ask, counted from the press's
+  /// real arrival; the live cold start can need more than 8 s.
+  static const Duration askWaitTimeout = Duration(seconds: 15);
+
   static bool _notAuthenticated() => false;
   static bool _notPending() => false;
 
@@ -99,7 +103,7 @@ class MobilePushService {
     required List<Session> Function(String deviceId) sessionsForDevice,
     required Future<List<Session>> Function(DeviceConfig device) refreshSessions,
     required bool Function() isStillValid,
-    required Future<void> Function(ConversationDestination destination) openDestination,
+    required Future<bool> Function(ConversationDestination destination) openDestination,
   }) async {
     final origin = _matchOriginDevice(readDevices(), deviceId: payload.deviceId);
     if (origin == null) {
@@ -124,10 +128,9 @@ class MobilePushService {
       _logger.info('dropped push tap: session or expiry changed before navigation');
       return false;
     }
-    await openDestination(
+    return openDestination(
       ConversationDestination.session(deviceId: origin.id, sessionId: payload.sessionId),
     );
-    return true;
   }
 
   static DeviceConfig? _matchOriginDevice(List<DeviceConfig> devices, {String? deviceId}) {
@@ -195,6 +198,7 @@ class MobilePushService {
   final List<StreamSubscription<MobilePushMessage>> _subscriptions = [];
   final Set<String> _inFlightTapIds = <String>{};
   final Set<String> _completedTapIds = <String>{};
+  final Set<String> _sentDecisionKeys = <String>{};
 
   /// The one serial lane every interaction enters, drained or live.
   Future<void> _interactionTail = Future<void>.value();
@@ -218,11 +222,14 @@ class MobilePushService {
     // after the drained taps and acknowledgements follow the order the user
     // acted in.
     final pendingAccountKey = _readSessionKey?.call();
+    final pendingArrivedAt = _clock();
     final pending = _transport.takePendingInteractions();
     final pendingBatch = _chainInteraction(() async {
       for (final message in await pending) {
         if (_disposed) break;
-        await _handleArrival(_arrivalFor(message, accountKey: pendingAccountKey));
+        await _handleArrival(
+          _arrivalFor(message, accountKey: pendingAccountKey, arrivedAt: pendingArrivedAt),
+        );
       }
     });
     _subscriptions.add(
@@ -237,13 +244,18 @@ class MobilePushService {
   /// Captures what a tap must stay bound to: the account generation, the
   /// registered origin device, and the ask it names, all as they were when the
   /// tap arrived.
-  _InteractionArrival _arrivalFor(MobilePushMessage message, {String? accountKey}) {
+  _InteractionArrival _arrivalFor(
+    MobilePushMessage message, {
+    String? accountKey,
+    DateTime? arrivedAt,
+  }) {
     final payload = message.payload;
     return _InteractionArrival(
       message: message,
       accountKey: accountKey,
       deviceId: payload?.deviceId,
       requestId: payload?.requestId,
+      arrivedAt: arrivedAt ?? _clock(),
     );
   }
 
@@ -337,45 +349,65 @@ class MobilePushService {
       final payload = message.payload;
       if (payload == null) {
         _logger.fine('dropped an unreadable push interaction');
-        await _ackIfActive(tapId);
         return null;
       }
       if (!_isAuthenticated() && !_isAuthPending()) {
         _logger.info('dropped a push interaction while signed out');
-        await _ackIfActive(tapId);
         return NotificationActionOutcome.dropped;
       }
       if (_isStaleGeneration(arrival)) {
         _logger.info('dropped a push interaction from another account generation');
-        await _ackIfActive(tapId);
-        return NotificationActionOutcome.dropped;
-      }
-      final inventory = await _awaitAuthoritativeState();
-      if (_disposed) return null;
-      if (!_isAuthenticated()) {
-        _logger.info('dropped a push interaction after sign-out');
-        await _ackIfActive(tapId);
-        return NotificationActionOutcome.dropped;
-      }
-      if (_isStaleGeneration(arrival)) {
-        _logger.info('dropped a push interaction after account switch');
-        await _ackIfActive(tapId);
         return NotificationActionOutcome.dropped;
       }
       if (payload.isExpiredAt(_clock())) {
         _logger.info('dropped an interaction with an expired ask');
-        await _ackIfActive(tapId);
         return NotificationActionOutcome.stale;
       }
 
-      final readyAccountKey = _readSessionKey?.call();
       final intent = NotificationAction.intentForWireId(message.actionId) ?? NotificationActionIntent.open;
       // A decision without a request id cannot name the ask it answers, so it
       // may only open the conversation.
-      final isDecision = intent != NotificationActionIntent.open && arrival.requestId != null;
+      final requestId = arrival.requestId;
+      final isDecision = intent != NotificationActionIntent.open && requestId != null && requestId.isNotEmpty;
       final NotificationActionOutcome outcome;
-      final openPushSession = _openPushSession;
-      if (!isDecision) {
+      if (isDecision) {
+        final decisionKey = _decisionKey(payload.sessionId, requestId);
+        if (_sentDecisionKeys.contains(decisionKey)) {
+          _logger.fine('ignored a repeated decision for the same ask');
+          await _ackIfActive(tapId);
+          return NotificationActionOutcome.responded;
+        }
+        final actionOutcome = await _actionRouter.handle(
+          payload,
+          message.actionId,
+          arrivedAt: arrival.arrivedAt,
+          canRespond: () =>
+              !_disposed &&
+              (_isAuthenticated() || _isAuthPending()) &&
+              !_isStaleGeneration(arrival),
+        );
+        if (_disposed) return null;
+        if (actionOutcome == NotificationActionOutcome.responded) {
+          _sentDecisionKeys.add(decisionKey);
+        }
+        outcome = actionOutcome;
+      } else {
+        final inventory = await _awaitAuthoritativeState();
+        if (_disposed) return null;
+        if (!_isAuthenticated()) {
+          _logger.info('dropped a push interaction after sign-out');
+          return NotificationActionOutcome.dropped;
+        }
+        if (_isStaleGeneration(arrival)) {
+          _logger.info('dropped a push interaction after account switch');
+          return NotificationActionOutcome.dropped;
+        }
+        if (payload.isExpiredAt(_clock())) {
+          _logger.info('dropped an interaction with an expired ask');
+          return NotificationActionOutcome.stale;
+        }
+        final readyAccountKey = _readSessionKey?.call();
+        final openPushSession = _openPushSession;
         if (openPushSession != null) {
           bool isStillValid() =>
               !_disposed &&
@@ -391,22 +423,13 @@ class MobilePushService {
           outcome = await _actionRouter.handle(payload, message.actionId);
           if (_disposed) return null;
         }
-      } else {
-        // A decision names an origin device too: the one explicit registered
-        // identity in the fresh snapshot, never a hardware identifier.
-        final origin = _matchOriginDevice(
-          inventory ?? const <DeviceConfig>[],
-          deviceId: arrival.deviceId,
-        );
-        if (origin == null) {
-          _logger.info('dropped a push decision: origin device is not registered');
-          await _ackIfActive(tapId);
-          return NotificationActionOutcome.dropped;
-        }
-        outcome = await _actionRouter.handle(payload, message.actionId);
-        if (_disposed) return null;
       }
-      await _ackIfActive(tapId);
+      // The native queue keeps the press until it was answered or its
+      // conversation was opened; a dropped or stale press is not acknowledged.
+      if (outcome == NotificationActionOutcome.responded ||
+          outcome == NotificationActionOutcome.opened) {
+        await _ackIfActive(tapId);
+      }
       _logger.info('push interaction handled: ${outcome.name}');
       return outcome;
     } finally {
@@ -423,6 +446,9 @@ class MobilePushService {
   /// alone, an offline device, a missing or stale snapshot, a still-open ask,
   /// a newer ask, tray read failure/timeout, or an account switch removes
   /// nothing.
+  static String _decisionKey(String sessionId, String requestId) =>
+      '$sessionId\u0000$requestId';
+
   Future<void> reconcileDeliveredAsks() async {
     if (_disposed || !_transport.isSupported || !_isAuthenticated()) return;
     final capturedAccountKey = _readSessionKey?.call();
@@ -532,6 +558,7 @@ class _InteractionArrival {
     required this.accountKey,
     required this.deviceId,
     required this.requestId,
+    required this.arrivedAt,
   });
 
   final MobilePushMessage message;
@@ -544,4 +571,7 @@ class _InteractionArrival {
 
   /// The ask the tap answers, when it names one.
   final String? requestId;
+
+  /// The moment the app took the press; the bounded ask wait counts from here.
+  final DateTime arrivedAt;
 }

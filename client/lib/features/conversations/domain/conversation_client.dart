@@ -211,6 +211,8 @@ abstract class ConversationClient {
   Future<void> deleteFolder({required String path});
   Future<List<CanonicalEvent>> loadSessionHistory(String sessionId);
 
+  Future<void> querySessionHistory(String sessionId);
+
   Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) => loadSessionHistory(sessionId);
 
   Future<List<CanonicalEvent>> loadAnchoredSessionHistory(

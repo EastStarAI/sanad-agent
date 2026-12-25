@@ -72,6 +72,11 @@ class SidebarBreakpoints {
   static const double topRowButtonSize = 24;
   static const double topRowIconSize = 16;
 
+  /// The vertical centre of the top row. The sidebar's buttons, the fixed
+  /// right panel toggle, and the docked tab strip all align to it, so each
+  /// surface derives its own height or inset from this one value.
+  static double topRowCenter(bool isMacOS) => topRowTopInset(isMacOS) + topRowButtonSize / 2;
+
   /// Optical vertical alignment with the native macOS traffic lights.
   static const double macOSHeaderActionsVerticalOffset = 2;
 

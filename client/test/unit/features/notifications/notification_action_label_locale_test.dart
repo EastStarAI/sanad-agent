@@ -74,8 +74,8 @@ class _RecordingAdapter implements NotificationPlatformAdapter {
 
 NotificationActionRouter _idleRouter() => NotificationActionRouter(
   readPendingAsk: (String sessionId, {String? deviceId}) => null,
-  openSession: (payload) async {},
-  respondToAsk: (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
+  openSession: (payload) async => true,
+  respondToAsk: (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async => true,
 );
 
 Map<String, dynamic> _completed({required String eventId}) => <String, dynamic>{

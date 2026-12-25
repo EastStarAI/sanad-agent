@@ -35,6 +35,10 @@ import 'package:sanad_client/features/right_panel/presentation/widgets/backgroun
 
 class HomeMainContent extends StatelessWidget {
   final bool isMobile;
+
+  /// Whether the one fixed panel toggle exists; the app bar reserves its space
+  /// only while it does.
+  final bool showRightPanelToggle;
   final RightPanelController? rightPanelController;
   final ValueChanged<String>? onOpenFile;
   final PendingCardRevealController pendingCardReveal;
@@ -44,6 +48,7 @@ class HomeMainContent extends StatelessWidget {
     required this.isMobile,
     required this.pendingCardReveal,
     required this.backgroundTasksProjection,
+    this.showRightPanelToggle = true,
     this.rightPanelController,
     this.onOpenFile,
   });
@@ -96,6 +101,7 @@ class HomeMainContent extends StatelessWidget {
                           workspace: _workspaceFromSession(presentedSession),
                           device: activeDevice,
                           isMobile: isMobile,
+                          showRightPanelToggle: showRightPanelToggle,
                           onMenuPressed: isMobile ? () => Scaffold.of(context).openDrawer() : null,
                         ),
                       ),

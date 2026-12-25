@@ -3549,6 +3549,9 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   }
 
   @override
+  Future<void> querySessionHistory(String sessionId) async {}
+
+  @override
   Future<List<CanonicalEvent>> loadOlderSessionHistory(String sessionId) async {
     loadedOlderHistorySessionIds.add(sessionId);
     final error = olderHistoryError;

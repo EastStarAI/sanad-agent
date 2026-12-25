@@ -374,8 +374,11 @@ void main() {
         final adapter = FlutterLocalNotificationsAdapter(platform: TargetPlatform.android);
         final router = NotificationActionRouter(
           readPendingAsk: (_, {deviceId}) => null,
-          openSession: (payload) async => openedSessions.add(payload.sessionId),
-          respondToAsk: (_, __, ___) async {},
+          openSession: (payload) async {
+            openedSessions.add(payload.sessionId);
+            return true;
+          },
+          respondToAsk: (_, __, ___) async => true,
           clock: () => now,
         );
         final service = NotificationService(

@@ -715,6 +715,10 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                 // suppressed because the drawer is Home's.
                 final workspace = ConversationWorkspaceLayout(
                   showSidebar: isDesktop,
+                  // No conversation behind the panel means nothing to detail and
+                  // no files path: the toggle is absent and the panel stays
+                  // closed, while the controller and its chain stay mounted.
+                  showRightPanelToggle: selectedSession != null,
                   onSearch: () => unawaited(openConversationSearchShortcut(context)),
                   rightPanelController: _rightPanelController,
                   rightPanelTabRegistry: _rightPanelTabRegistry,
@@ -722,6 +726,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                       deviceContent ??
                       HomeMainContent(
                         isMobile: !isDesktop,
+                        showRightPanelToggle: selectedSession != null,
                         rightPanelController: _rightPanelController,
                         onOpenFile: _openFileInRightPanel,
                         pendingCardReveal: _pendingCardReveal,
