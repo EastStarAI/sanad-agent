@@ -45,6 +45,11 @@ class ConversationWorkspaceLayout extends StatefulWidget {
   final RightPanelController? rightPanelController;
   final RightPanelTabRegistry? rightPanelTabRegistry;
 
+  /// Whether the one fixed panel toggle exists. A page with no conversation
+  /// behind it has nothing to detail and no files path, so it hides the
+  /// button while the controller and its presentation chain stay mounted.
+  final bool showRightPanelToggle;
+
   /// Opens the conversation search. The workspace handler owns the desktop
   /// shortcut, so the page that can act on it passes the action down instead
   /// of letting the handler swallow Ctrl+F with no listener.
@@ -58,6 +63,7 @@ class ConversationWorkspaceLayout extends StatefulWidget {
     this.sidebarPreferences,
     this.rightPanelController,
     this.rightPanelTabRegistry,
+    this.showRightPanelToggle = true,
     this.onSearch,
   });
 
@@ -280,7 +286,9 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                           ? (isRtl ? Symbols.dock_to_right : Symbols.dock_to_left)
                           : (isRtl ? Symbols.dock_to_left : Symbols.dock_to_right),
                       size: SidebarBreakpoints.topRowIconSize,
-                      color: _isPinned ? theme.colorScheme.onSurface.withValues(alpha: 0.6) : theme.colorScheme.primary,
+                      // Only the glyph states the docked/undocked intent; the
+                      // button keeps one colour in both states.
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                     ),
                     constraints: const BoxConstraints(
                       minWidth: SidebarBreakpoints.topRowButtonSize,
@@ -432,14 +440,17 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                     // Escape is scoped to the presentation that is actually
                     // open: a docked file tab closes, and everything else (a
                     // details-only dock, the closed panel) leaves the key to
-                    // navigation. The sheet owns its own Escape.
+                    // navigation. The wrapper is always present with an empty
+                    // map instead of appearing and disappearing, so the row
+                    // below is never remounted and keeps the conversation's
+                    // and the dock's state across tab switches and closes.
                     final closeDockedFileTab = canDock && controller.isOpen && controller.canCloseActiveFileTab
                         ? controller.closeActiveFileTab
                         : null;
-                    if (closeDockedFileTab == null) return child!;
                     return CallbackShortcuts(
                       bindings: <ShortcutActivator, VoidCallback>{
-                        const SingleActivator(LogicalKeyboardKey.escape): closeDockedFileTab,
+                        if (closeDockedFileTab != null)
+                          const SingleActivator(LogicalKeyboardKey.escape): closeDockedFileTab,
                       },
                       child: child!,
                     );
@@ -504,9 +515,13 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
           // One toggle for the whole window, fixed at the logical end: it
           // opens and closes the panel in place and never moves between the
           // two states. It stands over both the dock's header and the app bar.
-          if (widget.rightPanelController != null)
+          // Hiding it removes only this child: the conversation and the dock
+          // keep their elements, so the first message never remounts them.
+          if (widget.rightPanelController != null && widget.showRightPanelToggle)
             Positioned(
-              top: MediaQuery.paddingOf(context).top + (isMacOS ? 6 : 8),
+              // Same top row as the sidebar's buttons, so the toggle, the
+              // docked tabs, and that row share one vertical centre.
+              top: MediaQuery.paddingOf(context).top + SidebarBreakpoints.topRowTopInset(isMacOS),
               left: isRtl ? toggleEdgeInset : null,
               right: isRtl ? null : toggleEdgeInset,
               child: RightPanelToggleButton(controller: widget.rightPanelController!),

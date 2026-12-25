@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/shared/widgets/workspace_glass_surface.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
@@ -7,8 +8,9 @@ import '../right_panel_registry.dart';
 import 'right_panel_tab_strip.dart';
 import 'right_panel_toggle_button.dart';
 
-/// The docked presentation of the right panel: one 36 px tab row and the
-/// active tab's body, [width] wide, on the sidebar's glass surface.
+/// The docked presentation of the right panel: one tab row centred on the
+/// sidebar's top row and the active tab's body, [width] wide, on the sidebar's
+/// glass surface.
 class RightPanelHost extends StatelessWidget {
   final RightPanelController controller;
   final RightPanelTabRegistry registry;
@@ -30,7 +32,9 @@ class RightPanelHost extends StatelessWidget {
     this.showBody = true,
   });
 
-  static const double headerHeight = 36;
+  /// The tab row's height: twice the sidebar top row's centre, so the toggle,
+  /// the tabs, and the plus share that row's vertical centre.
+  static double headerHeight(bool isMacOS) => SidebarBreakpoints.topRowCenter(isMacOS) * 2;
 
   @override
   Widget build(BuildContext context) {
@@ -71,7 +75,7 @@ class RightPanelHost extends StatelessWidget {
                           controller: controller,
                           registry: registry,
                           minTargetSize: 32,
-                          height: headerHeight,
+                          height: headerHeight(AppPlatform.isMacOS),
                           chipHeight: 28,
                         ),
                       ),

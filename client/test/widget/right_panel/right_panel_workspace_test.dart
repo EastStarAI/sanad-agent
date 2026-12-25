@@ -5,6 +5,7 @@ import 'package:sanad_client/core/navigation/navigation_history_controller.dart'
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_sidebar_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
@@ -75,12 +76,14 @@ void main() {
     VoidCallback? onEscape,
     Widget? child,
     RightPanelTabRegistry? registry,
+    bool showRightPanelToggle = true,
   }) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
     final workspace = ConversationWorkspaceLayout(
       showChrome: false,
+      showRightPanelToggle: showRightPanelToggle,
       rightPanelController: controller,
       rightPanelTabRegistry: registry ?? buildTestRightPanelRegistry(),
       child: Focus(
@@ -382,6 +385,8 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
+    expect(controller.tabs, [const RightPanelTab.conversationDetails(), const RightPanelTab.files()]);
+    expect(controller.activeTab, const RightPanelTab.conversationDetails());
     expect(find.byKey(const Key('right_panel_close_btn')), findsNothing, reason: 'the dock has no close of its own');
     expect(tester.getRect(toggle), closedRect, reason: 'the toggle never moves between the two states');
 
@@ -489,6 +494,185 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSize(slot).width, 380);
   });
+
+  testWidgets('macOS insets: the sidebar row, panel toggle, a tab and plus share one centre in both directions', (
+    tester,
+  ) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    controller.open(RightPanelTab.file('a.dart'));
+
+    for (final direction in <TextDirection>[TextDirection.ltr, TextDirection.rtl]) {
+      await pumpWorkspace(
+        tester,
+        size: const Size(1350, 800),
+        controller: controller,
+        direction: direction,
+        locale: direction == TextDirection.rtl ? const Locale('ar') : const Locale('en'),
+      );
+      final sidebarCenter = tester.getCenter(find.byKey(const Key('sidebar_toggle_btn'))).dy;
+      expect(sidebarCenter, closeTo(SidebarBreakpoints.topRowCenter(true), 1));
+      for (final key in <Key>[
+        const Key('right_panel_toggle_btn'),
+        const Key('right_panel_tab_a.dart'),
+        const Key('right_panel_add_tab_btn'),
+      ]) {
+        expect(
+          tester.getCenter(find.byKey(key)).dy,
+          closeTo(sidebarCenter, 1),
+          reason: '$key must share the sidebar row centre in $direction',
+        );
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('the sidebar and panel toggles keep one colour open and closed', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller);
+
+    Color? iconColor(Key key) =>
+        tester.widget<Icon>(find.descendant(of: find.byKey(key), matching: find.byType(Icon))).color;
+    final muted = Theme.of(
+      tester.element(find.byKey(const Key('right_panel_toggle_btn'))),
+    ).colorScheme.onSurface.withValues(alpha: 0.6);
+
+    expect(iconColor(const Key('sidebar_toggle_btn')), muted);
+    expect(iconColor(const Key('right_panel_toggle_btn')), muted);
+
+    await tester.tap(find.byKey(const Key('sidebar_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(iconColor(const Key('sidebar_toggle_btn')), muted, reason: 'only the glyph changes');
+
+    await tester.tap(find.byKey(const Key('right_panel_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(iconColor(const Key('right_panel_toggle_btn')), muted, reason: 'only the glyph changes');
+  });
+
+  testWidgets('reopening the panel returns to the tab that was active when it closed', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    controller.open(RightPanelTab.file('a.dart'));
+
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller);
+    final toggle = find.byKey(const Key('right_panel_toggle_btn'));
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(controller.isOpen, isFalse);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(controller.isOpen, isTrue);
+    expect(
+      controller.activeTab,
+      RightPanelTab.file('a.dart'),
+      reason: 'reopen restores the kept active tab instead of fronting Details',
+    );
+  });
+
+  testWidgets('Details -> file -> Details and closing never remount the conversation', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    controller.open(RightPanelTab.file('a.dart'));
+    controller.activate(const RightPanelTab.conversationDetails());
+
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller, child: const _StateProbe());
+    final probe = find.byType(_StateProbe);
+    final state = tester.state<_StateProbeState>(probe);
+
+    controller.activate(RightPanelTab.file('a.dart'));
+    await tester.pumpAndSettle();
+    expect(
+      identical(tester.state<_StateProbeState>(probe), state),
+      isTrue,
+      reason: 'the Escape wrapper must not remount the row when a file tab becomes active',
+    );
+
+    controller.activate(const RightPanelTab.conversationDetails());
+    await tester.pumpAndSettle();
+    expect(identical(tester.state<_StateProbeState>(probe), state), isTrue);
+
+    controller.dismiss();
+    await tester.pumpAndSettle();
+    expect(identical(tester.state<_StateProbeState>(probe), state), isTrue);
+  });
+
+  testWidgets('the panel toggle comes and goes with the conversation without remounting it', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    final toggle = find.byKey(const Key('right_panel_toggle_btn'));
+    final probe = find.byType(_StateProbe);
+
+    // New conversation page: no toggle, and the panel is never open there.
+    await pumpWorkspace(
+      tester,
+      size: const Size(1350, 800),
+      controller: controller,
+      showRightPanelToggle: false,
+      child: const _StateProbe(),
+    );
+    final state = tester.state<_StateProbeState>(probe);
+    expect(toggle, findsNothing);
+    expect(find.byKey(const Key('right_panel_dock')), findsNothing);
+    expect(controller.isOpen, isFalse);
+
+    // A conversation is selected: the toggle appears.
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller, child: const _StateProbe());
+    expect(toggle, findsOneWidget);
+    expect(
+      identical(tester.state<_StateProbeState>(probe), state),
+      isTrue,
+      reason: 'the first message must not remount the conversation',
+    );
+
+    // Returning to the new conversation page: absent again, still the same State.
+    await pumpWorkspace(
+      tester,
+      size: const Size(1350, 800),
+      controller: controller,
+      showRightPanelToggle: false,
+      child: const _StateProbe(),
+    );
+    expect(toggle, findsNothing);
+    expect(identical(tester.state<_StateProbeState>(probe), state), isTrue);
+  });
+
+  testWidgets('closing the dock on a file tab animates the slot width like Details', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(RightPanelTab.file('a.dart'));
+
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller);
+    final slot = find.byKey(const Key('right_panel_dock_slot'));
+    expect(tester.getSize(slot).width, 380);
+
+    controller.dismiss();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final halfway = tester.getSize(slot).width;
+    expect(halfway, greaterThan(0));
+    expect(halfway, lessThan(380), reason: 'closing on a file tab animates instead of snapping to 0');
+
+    await tester.pump(ConversationWorkspaceLayoutState.chromeAnimationDuration);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(slot).width, 0);
+  });
+}
+
+class _StateProbe extends StatefulWidget {
+  const _StateProbe();
+
+  @override
+  State<_StateProbe> createState() => _StateProbeState();
+}
+
+class _StateProbeState extends State<_StateProbe> {
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand(key: Key('conversation_content'));
 }
 
 class _BodyProbe extends StatelessWidget {
