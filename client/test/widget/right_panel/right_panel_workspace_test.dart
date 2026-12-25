@@ -76,12 +76,14 @@ void main() {
     VoidCallback? onEscape,
     Widget? child,
     RightPanelTabRegistry? registry,
+    bool showRightPanelToggle = true,
   }) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
     final workspace = ConversationWorkspaceLayout(
       showChrome: false,
+      showRightPanelToggle: showRightPanelToggle,
       rightPanelController: controller,
       rightPanelTabRegistry: registry ?? buildTestRightPanelRegistry(),
       child: Focus(
@@ -596,6 +598,46 @@ void main() {
 
     controller.dismiss();
     await tester.pumpAndSettle();
+    expect(identical(tester.state<_StateProbeState>(probe), state), isTrue);
+  });
+
+  testWidgets('the panel toggle comes and goes with the conversation without remounting it', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    final toggle = find.byKey(const Key('right_panel_toggle_btn'));
+    final probe = find.byType(_StateProbe);
+
+    // New conversation page: no toggle, and the panel is never open there.
+    await pumpWorkspace(
+      tester,
+      size: const Size(1350, 800),
+      controller: controller,
+      showRightPanelToggle: false,
+      child: const _StateProbe(),
+    );
+    final state = tester.state<_StateProbeState>(probe);
+    expect(toggle, findsNothing);
+    expect(find.byKey(const Key('right_panel_dock')), findsNothing);
+    expect(controller.isOpen, isFalse);
+
+    // A conversation is selected: the toggle appears.
+    await pumpWorkspace(tester, size: const Size(1350, 800), controller: controller, child: const _StateProbe());
+    expect(toggle, findsOneWidget);
+    expect(
+      identical(tester.state<_StateProbeState>(probe), state),
+      isTrue,
+      reason: 'the first message must not remount the conversation',
+    );
+
+    // Returning to the new conversation page: absent again, still the same State.
+    await pumpWorkspace(
+      tester,
+      size: const Size(1350, 800),
+      controller: controller,
+      showRightPanelToggle: false,
+      child: const _StateProbe(),
+    );
+    expect(toggle, findsNothing);
     expect(identical(tester.state<_StateProbeState>(probe), state), isTrue);
   });
 

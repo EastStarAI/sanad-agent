@@ -42,9 +42,10 @@ The right panel's toggle, tab row and plus sit on the sidebar top row's one vert
 - [x] `RightPanelController.reopen()` and its use from the toggle.
 - [x] Always-present `CallbackShortcuts` with empty bindings when nothing is closable.
 - [x] Sheet: `WorkspaceGlassSurface` + transparent Material; the narrow tree pane's opaque surface removed.
+- [x] New conversation page: the toggle is absent while no conversation is selected, the panel stays closed, and the app bar reserves no toggle space; the controller and its chain stay mounted.
 
 ### G2 - Verification and documentation
-- [x] Focused tests for every behaviour, both directions for the centres; red before the fix, green after.
+- [x] Focused tests for every behaviour, both directions for the centres, and the New Conversation round-trip; red before the fix, green after.
 - [x] `fvm flutter analyze`: no issues.
 - [x] `client/AGENTS.md` updated for the row centre, the empty Files tab, and the shared glass.
 - [ ] Live check on the owner's macOS window and phone sheet (readability of text over the glass, drag and grab handle).
@@ -58,6 +59,7 @@ The right panel's toggle, tab row and plus sit on the sidebar top row's one vert
 - [x] Escape still closes a docked file tab and is otherwise left to navigation.
 - [x] The sheet is a `WorkspaceGlassSurface` with a transparent Material.
 - [x] Both toggles keep the same icon colour open and closed.
+- [x] With no conversation selected the toggle is absent on the new conversation page, appears when a conversation is selected, and disappears again on returning, without remounting the conversation State.
 
 ## Definition of Done
 - [x] Analyzer clean; focused and adjacent suites green.
