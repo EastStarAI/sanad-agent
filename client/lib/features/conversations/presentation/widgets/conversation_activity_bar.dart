@@ -25,6 +25,7 @@ class ConversationActivityBar extends StatefulWidget {
     this.clock,
     this.showActivity = true,
     this.waitingIndicator,
+    this.waitingCount,
   });
 
   final ConversationActivity? activity;
@@ -42,6 +43,11 @@ class ConversationActivityBar extends StatefulWidget {
   /// The waiting/background entry point rendered beside the timer, or alone
   /// when [showActivity] is false.
   final Widget? waitingIndicator;
+
+  /// How many requests wait for the user. The waiting-only hand and label
+  /// appear only while this is positive; a background-only indicator uses no
+  /// label.
+  final int? waitingCount;
 
   static const List<String> arabicPhrases = [
     'أفكر في الحل الأنسب…',
@@ -220,7 +226,9 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
     final showActivity = widget.showActivity;
     final text = showActivity ? _currentText(context) : null;
     final waitingIndicator = widget.waitingIndicator;
-    final waitingOnly = !showActivity && waitingIndicator != null;
+    if (!showActivity && waitingIndicator == null) return const SizedBox.shrink();
+    final waitingOnly =
+        !showActivity && waitingIndicator != null && (widget.waitingCount == null || widget.waitingCount! > 0);
     final l10n = AppLocalizations.of(context)!;
 
     final isDark = theme.brightness == Brightness.dark;

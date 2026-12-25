@@ -258,12 +258,11 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
     final box = buttonContext.findRenderObject() as RenderBox?;
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
     final position = box != null && overlay != null
-        ? RelativeRect.fromRect(
-            Rect.fromPoints(
-              box.localToGlobal(Offset.zero, ancestor: overlay),
-              box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
-            ),
-            Offset.zero & overlay.size,
+        ? RelativeRect.fromLTRB(
+            box.localToGlobal(Offset.zero, ancestor: overlay).dx,
+            box.localToGlobal(Offset(0, box.size.height + 4), ancestor: overlay).dy,
+            overlay.size.width - box.localToGlobal(Offset.zero, ancestor: overlay).dx - box.size.width,
+            0,
           )
         : RelativeRect.fill;
     final scope = await showMenu<String>(

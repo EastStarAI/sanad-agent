@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -16,6 +17,10 @@ abstract final class ToolRowMetrics {
   /// keeps its full touch target and overflows this slot vertically instead of
   /// making every tool row as tall as a button.
   static const double controlSlotHeight = 26.0;
+
+  /// The full vertical touch target of a trailing control on every platform
+  /// that lays out a compact-looking row.
+  static const double touchTargetHeight = 48.0;
 }
 
 /// One-line tool row: the title takes the remaining width, then the optional
@@ -61,28 +66,99 @@ class ToolRowLayout extends StatelessWidget {
         actionSlotWidth ?? (isMobile ? ToolRowMetrics.phoneActionWidth : ToolRowMetrics.desktopActionWidth);
     final scaledDurationWidth =
         ToolRowMetrics.durationWidth * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0);
-    Widget compactSlot(double width, Widget? child) => SizedBox(
+    Widget compactSlot(double width, Widget? child) => _OverflowHitBox(
       width: width,
       height: ToolRowMetrics.controlSlotHeight,
-      child: OverflowBox(
-        maxHeight: double.infinity,
-        alignment: Alignment.center,
-        child: Center(child: child ?? const SizedBox.shrink()),
+      childHeight: ToolRowMetrics.touchTargetHeight,
+      child: Center(child: child ?? const SizedBox.shrink()),
+    );
+    return _OverflowHitBox(
+      height: ToolRowMetrics.controlSlotHeight,
+      childHeight: ToolRowMetrics.touchTargetHeight,
+      child: Row(
+        children: [
+          Expanded(child: title),
+          compactSlot(markWidth, mark),
+          SizedBox(
+            width: scaledDurationWidth,
+            child: Center(
+              child: duration == null ? const SizedBox.shrink() : FittedBox(fit: BoxFit.scaleDown, child: duration),
+            ),
+          ),
+          compactSlot(actionWidth, actions),
+        ],
       ),
     );
-    return Row(
-      children: [
-        Expanded(child: title),
-        compactSlot(markWidth, mark),
-        SizedBox(
-          width: scaledDurationWidth,
-          child: Center(
-            child: duration == null ? const SizedBox.shrink() : FittedBox(fit: BoxFit.scaleDown, child: duration),
-          ),
-        ),
-        compactSlot(actionWidth, actions),
-      ],
+  }
+}
+
+/// Keeps the compact layout height while hit-testing its oversized touch
+/// targets outside that height. The reported box is [height] high; the child
+/// is laid out [childHeight] high and centered, and [hitTest] delegates to it
+/// without clipping to the reported box.
+class _OverflowHitBox extends SingleChildRenderObjectWidget {
+  const _OverflowHitBox({super.child, this.width, required this.height, required this.childHeight});
+
+  final double? width;
+  final double height;
+  final double childHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderOverflowHitBox(width, height, childHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, covariant _RenderOverflowHitBox renderObject) {
+    renderObject
+      ..width = width
+      ..height = height
+      ..childHeight = childHeight;
+  }
+}
+
+class _RenderOverflowHitBox extends RenderShiftedBox {
+  _RenderOverflowHitBox(this._width, this._height, this._childHeight) : super(null);
+
+  double? _width;
+  double _height;
+  double _childHeight;
+
+  set width(double? value) {
+    if (_width == value) return;
+    _width = value;
+    markNeedsLayout();
+  }
+
+  set height(double value) {
+    if (_height == value) return;
+    _height = value;
+    markNeedsLayout();
+  }
+
+  set childHeight(double value) {
+    if (_childHeight == value) return;
+    _childHeight = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    final width = _width ?? (constraints.maxWidth.isFinite ? constraints.maxWidth : constraints.minWidth);
+    child.layout(BoxConstraints.tightFor(width: width, height: _childHeight), parentUsesSize: true);
+    size = constraints.constrain(Size(width, _height));
+    (child.parentData! as BoxParentData).offset = Offset(
+      (size.width - child.size.width) / 2,
+      (size.height - child.size.height) / 2,
     );
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (hitTestChildren(result, position: position) || hitTestSelf(position)) {
+      result.add(BoxHitTestEntry(this, position));
+      return true;
+    }
+    return false;
   }
 }
 

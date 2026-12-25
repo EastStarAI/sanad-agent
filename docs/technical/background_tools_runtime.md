@@ -272,14 +272,17 @@ same `ConversationPermissionCard` answerable in place (card keyed
 `waiting_request_card_<id>` inside the request-keyed list item
 `waiting_request_item_<id>`, shared `WaitingCardFrame`, reveal target keyed
 `waiting_request_<id>`); tapping the item header closes the sheet first and
-reveals the timeline card through `PendingCardRevealController`. "Running in the
-background" holds live background tasks that have no waiting card and renders
-each as the shared one-line tool row (`ToolRowLayout`, localized
-`Running: <command>` title, ticking duration, layers mark, stop action) with no
-long task id and expandable details. Section headers keep the complete
-localized title (wrapped when narrow, never ellipsized), the plain count, and
-the small-text Skip all / Stop all action, which never overlap; bulk Stop is
-disabled while the Agent is offline. Skip all sends `allowed: false` with
+reveals the timeline card through `PendingCardRevealController`. A one-line
+summary under the sheet title states the running and waiting counts. "Running in
+the background" holds live background tasks that have no waiting card and
+renders them inside the conversation's own `ToolGroupTile` header, thin border
+and side chevron (`body` carries the shared one-line tool rows: localized
+`Running: <command>` title, ticking duration, layers mark, stop action, no long
+task id, and expandable details). Section headers keep the complete localized
+title (wrapped when narrow, never ellipsized), the plain count, and the
+small-text Skip all / Stop all action directly after the title in reading order,
+never pushed to the far edge or overlapping; bulk Stop is disabled while the
+Agent is offline. Skip all sends `allowed: false` with
 `decision: 'skip'` through the same suspended-request path as a single skip and
 never runs a skipped permission's command; for a question request it sends
 `allowed: true` with one `user skipped this questions` entry per question. A
@@ -298,8 +301,9 @@ waiting count), carries the full localized sentence ("N running in the
 background", "M waiting for you") in semantics and tooltip instead of visible
 text, counts an unheld waiting task like a waiting card, keeps the bar visible
 while the Agent is idle, and opens this tab. When the Agent is idle and the
-indicator is the bar's only content, the bar shows the leading raised-hand icon
-and localized "Waiting for you" label beside the pill. The pill sits in the
+waiting count is positive, the bar shows the leading raised-hand icon and
+localized \"Waiting for you\" label beside the pill; a background-only idle bar
+shows the pill alone, and an idle bar with nothing to show is hidden. The pill sits in the
 bar's natural height with vertical padding instead of inside a fixed-height
 clipping box, so a narrow bar or large text size never cuts it; section and
 activity rows never ellipsize its counts. There is one waiting list and one
@@ -331,26 +335,30 @@ repaints. A revealed card blends its highlight over that fill and keeps the
 primary outline. When the composer's blur is off, `BrainActivityView` uses the
 same `showComposerBlur` state for both the composer and the waiting cards so both
 surfaces stay solid, and a revealed card blends its highlight over that solid
-fill. Permission cards put Deny, the Always allow menu (Allow in this
-conversation / Allow in this workspace) and Allow once at the reading-direction
-end, put command and directory details directly on the card without a tinted
-inner box, keep the optional deny comment out of the layout until Deny asks for
-it, and never render a close X. Question cards show progress beside the title,
-start-align options within bounded wrapping constraints, give the custom-answer
-control a dashed outline (compact for short options, full width for long
-options), place Skip end-aligned last, and keep the small-text Skip all action
-(`dismiss_all_clarifying_questions_btn`) that sends one `user skipped this
-questions` entry per question with `allowed: true`. Secret cards show reason,
-fields, vault notice and Skip / Save to vault in that order, with Save
-emphasised.
+fill. Permission cards put Decline, the Allow always menu (Allow in this
+conversation / Allow in this workspace) that opens below the action row and
+Allow once at the reading-direction end, put command and directory details
+directly on the card without a tinted inner box, keep the optional deny comment
+out of the layout until Decline asks for it, and never render a close X.
+Question cards show progress beside the title, start-align options within
+bounded wrapping constraints, give the custom-answer control a dashed outline
+(compact for short options, full width for long options), share the last row
+with Skip beside the custom answer (and beside Submit in custom-answer mode)
+dropping Skip to its own row only when the width cannot fit it, and keep the
+small-text Skip all action (`dismiss_all_clarifying_questions_btn`) that sends
+one `user skipped this questions` entry per question with `allowed: true`.
+Secret cards show reason, fields, a plain vault notice with no extra glyph, and
+Skip / Save to vault in that order, with Save emphasised.
 
 A tool row stays one line: `ToolRowLayout` gives the title the remaining
 width and reserves the background-mark slot, the fixed duration column and the
 icon-only end action on every tool call, so durations align in one column across
-foreground, background, running and completed rows. Trailing controls overflow
-a compact fixed-height slot so the row keeps its old height while the touch
-target stays full size, and the duration column scales with text size and fits
-long durations without an ellipsis. The controls stay visible but disabled while
+foreground, background, running and completed rows. Trailing controls keep
+their full touch targets (48×48 action, 44×44 interactive mark) and hit-test
+across that full vertical touch area even though `ToolRowLayout` reports its
+compact 26-high slot, so an edge tap reaches Send, Stop and the interactive
+mark without clipping; the duration column scales with text size and fits long
+durations without an ellipsis. The controls stay visible but disabled while
 the Agent is offline, and Send appears only for a still-running call with no
 background state. A moved call shows the
 layers mark (`Icons.layers`) instead of a clock, word, timestamp or task id;

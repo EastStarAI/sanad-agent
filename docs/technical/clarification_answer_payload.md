@@ -61,9 +61,11 @@ title, and a small-text Skip all action (`dismiss_all_clarifying_questions_btn`)
 instead of a close X. Options start-align and wrap within bounded card
 constraints; long options take full-width lines. The custom-answer control has
 a dashed outline, is compact for short options, and becomes full width when an
-option is long. Skip is end-aligned below the options and is the last action.
-Custom-answer mode keeps Back to previous, Back to options, Submit (emphasised
-icon) and Skip with the same answer payload as option selection.
+option is long. Skip is the last action and shares the last row beside the
+custom-answer control when it fits, or beside Submit in custom-answer mode,
+dropping to its own row only when the width cannot fit it. Custom-answer mode
+keeps Back to previous, Back to options, Submit (emphasised icon) and Skip with
+the same answer payload as option selection.
 
 ## Consumer
 

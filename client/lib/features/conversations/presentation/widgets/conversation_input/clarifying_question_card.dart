@@ -309,55 +309,45 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
               });
               return SizedBox(
                 width: double.infinity,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+                child: Wrap(
+                  alignment: WrapAlignment.start,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
                   children: [
-                    Wrap(
-                      alignment: WrapAlignment.start,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (hasPrevious)
-                          WaitingCardIconButton(
-                            key: const Key('back_to_previous_question_btn'),
-                            icon: Icons.arrow_back_rounded,
-                            tooltip: l10n.clarifyingBackToPrevious,
-                            onPressed: () => setState(() {
-                              _currentQuestionIndex--;
-                              _customInputMode = false;
-                            }),
-                          ),
-                        for (var i = 0; i < options.length; i++)
-                          WaitingCardActionButton(
-                            key: Key('predefined_option_${i + 1}'),
-                            label: options[i],
-                            labelDirection: TextUtils.getTextDirection(options[i]),
-                            onTap: () => _handleAnswerSelected(widget.request, options[i]),
-                          ),
-                        WaitingCardActionButton(
-                          key: const Key('custom_answer_option'),
-                          label: l10n.clarifyingTypeCustomAnswer,
-                          labelDirection: TextUtils.getTextDirection(l10n.clarifyingTypeCustomAnswer),
-                          fullWidth: hasLongOption,
-                          dashed: true,
-                          onTap: () => setState(() {
-                            _customInputMode = true;
-                            _clarifyingAnswerController.clear();
-                          }),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: WaitingCardActionButton(
-                        key: const Key('skip_this_question_btn'),
-                        label: l10n.clarifyingSkipQuestion,
-                        labelDirection: TextUtils.getTextDirection(l10n.clarifyingSkipQuestion),
-                        onTap: () => _handleAnswerSelected(widget.request, 'user skipped this question'),
+                    if (hasPrevious)
+                      WaitingCardIconButton(
+                        key: const Key('back_to_previous_question_btn'),
+                        icon: Icons.arrow_back_rounded,
+                        tooltip: l10n.clarifyingBackToPrevious,
+                        onPressed: () => setState(() {
+                          _currentQuestionIndex--;
+                          _customInputMode = false;
+                        }),
                       ),
+                    for (var i = 0; i < options.length; i++)
+                      WaitingCardActionButton(
+                        key: Key('predefined_option_${i + 1}'),
+                        label: options[i],
+                        labelDirection: TextUtils.getTextDirection(options[i]),
+                        onTap: () => _handleAnswerSelected(widget.request, options[i]),
+                      ),
+                    WaitingCardActionButton(
+                      key: const Key('custom_answer_option'),
+                      label: l10n.clarifyingTypeCustomAnswer,
+                      labelDirection: TextUtils.getTextDirection(l10n.clarifyingTypeCustomAnswer),
+                      fullWidth: hasLongOption,
+                      dashed: true,
+                      onTap: () => setState(() {
+                        _customInputMode = true;
+                        _clarifyingAnswerController.clear();
+                      }),
+                    ),
+                    WaitingCardActionButton(
+                      key: const Key('skip_this_question_btn'),
+                      label: l10n.clarifyingSkipQuestion,
+                      labelDirection: TextUtils.getTextDirection(l10n.clarifyingSkipQuestion),
+                      onTap: () => _handleAnswerSelected(widget.request, 'user skipped this question'),
                     ),
                   ],
                 ),

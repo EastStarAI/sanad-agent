@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+
 /// The one-second clock the activity bar's elapsed timer reads.
 ///
 /// It ticks only while there is running work, so an idle conversation holds no
@@ -16,6 +18,17 @@ class TimelineClock {
   bool _disposed = false;
 
   /// Starts ticking when [hasRunningWork] is true and stops otherwise.
+  /// Syncs the timer from the conversation's activity eligibility and events.
+  void syncForActivity({
+    required bool activityEligible,
+    required Iterable<CanonicalEvent> messages,
+  }) {
+    sync(
+      hasRunningWork:
+          activityEligible || messages.any((message) => message.status == EventStatus.running),
+    );
+  }
+
   void sync({required bool hasRunningWork}) {
     if (hasRunningWork) {
       if (_timer == null || !_timer!.isActive) {

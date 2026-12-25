@@ -19,6 +19,7 @@ class ConversationStatusBar extends StatelessWidget {
     required this.activityEligible,
     required this.executionSnapshot,
     this.waitingIndicator,
+    this.waitingCount,
   });
 
   final ValueListenable<DateTime> clock;
@@ -26,9 +27,11 @@ class ConversationStatusBar extends StatelessWidget {
   final bool activityEligible;
   final SessionExecutionSnapshot? executionSnapshot;
   final Widget? waitingIndicator;
+  final int? waitingCount;
 
   @override
   Widget build(BuildContext context) {
+    if (!activityEligible && waitingIndicator == null) return const SizedBox.shrink();
     return Padding(
       key: const ValueKey('conversation_status_bar'),
       padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -37,6 +40,7 @@ class ConversationStatusBar extends StatelessWidget {
         clock: clock,
         showActivity: activityEligible,
         waitingIndicator: waitingIndicator,
+        waitingCount: waitingCount,
         activity: resolveCurrentActivity(
           messages,
           activityEligible: activityEligible,

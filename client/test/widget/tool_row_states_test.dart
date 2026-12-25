@@ -166,6 +166,55 @@ void main() {
     expect(tester.getSize(find.byType(ToolRowLayout)).height, lessThanOrEqualTo(30));
   });
 
+  testWidgets('phone edge taps reach Send, Stop and the interactive background mark', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final sent = <String>[];
+    final cancelled = <String>[];
+    var opened = 0;
+
+    await tester.pumpWidget(
+      _host(
+        Padding(
+          padding: const EdgeInsets.only(top: 100),
+          child: EventTile(event: _toolEvent(status: EventStatus.running)),
+        ),
+        onSend: sent.add,
+      ),
+    );
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    final sendRect = tester.getRect(send);
+    expect(sendRect.height, greaterThanOrEqualTo(48));
+    await tester.tapAt(Offset(sendRect.center.dx, sendRect.top + 1));
+    await tester.tapAt(Offset(sendRect.center.dx, sendRect.bottom - 1));
+    await tester.pump();
+    expect(sent, ['call-1', 'call-1']);
+
+    await tester.pumpWidget(
+      _host(
+        Padding(
+          padding: const EdgeInsets.only(top: 100),
+          child: EventTile(event: _backgroundEvent()),
+        ),
+        onCancel: cancelled.add,
+        openBackgroundTasks: () => opened++,
+      ),
+    );
+    final stop = find.byKey(const Key('tool_cancel_call_call-1'));
+    final stopRect = tester.getRect(stop);
+    await tester.tapAt(Offset(stopRect.center.dx, stopRect.top + 1));
+    await tester.tapAt(Offset(stopRect.center.dx, stopRect.bottom - 1));
+    await tester.pump();
+    expect(cancelled, ['call-1', 'call-1']);
+
+    final mark = find.byKey(const Key('tool_open_background_tasks_call-1'));
+    final markCenter = tester.getCenter(mark);
+    await tester.tapAt(markCenter + const Offset(0, -19));
+    await tester.tapAt(markCenter + const Offset(0, 19));
+    await tester.pump();
+    expect(opened, 2, reason: 'the whole interactive mark hit area opens the panel');
+  });
+
   testWidgets('offline tool row disables send and stop and sends nothing', (tester) async {
     AppPlatform.overrideIsMobile = false;
     addTearDown(() => AppPlatform.overrideIsMobile = null);

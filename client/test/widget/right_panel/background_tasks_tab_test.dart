@@ -240,6 +240,52 @@ void main() {
     expect(cancelled, ['call-a']);
   });
 
+  testWidgets('summary, inline section actions and grouped running rows match the sheet design', (tester) async {
+    await pumpSheet(
+      tester,
+      events: [
+        movedCall(taskId: 'task-a', toolCallId: 'call-a', at: DateTime.utc(2026, 1, 1, 12, 1)),
+        movedCall(taskId: 'task-b', toolCallId: 'call-b', at: DateTime.utc(2026, 1, 1, 12, 2)),
+      ],
+      pending: [waitingRequest('req-wait')],
+      size: const Size(800, 1200),
+    );
+
+    final title = find.text('Background tasks');
+    final summary = find.byKey(const Key('background_tasks_summary'));
+    expect(summary, findsOneWidget);
+    expect(find.text('2 running in the background, 1 waiting for you'), findsOneWidget);
+    expect(tester.getTopLeft(summary).dy, greaterThan(tester.getTopLeft(title).dy));
+
+    const skipActionKey = Key('background_tasks_skip_all');
+    const stopActionKey = Key('background_tasks_stop_all');
+    final waitingTitle = tester.getRect(
+      find.byKey(ValueKey('background_tasks_section_title_$skipActionKey')),
+    );
+    final waitingCount = tester.getRect(
+      find.byKey(ValueKey('background_tasks_section_count_$skipActionKey')),
+    );
+    final waitingAction = tester.getRect(find.byKey(skipActionKey));
+    expect(waitingCount.left, greaterThan(waitingTitle.right - 0.5));
+    expect(waitingAction.left - waitingCount.right, inInclusiveRange(0, 20), reason: 'Skip all follows the count');
+    expect(waitingAction.left, lessThan(360 * 0.75), reason: 'the small action is not pushed to the far edge');
+
+    final runningCount = tester.getRect(
+      find.byKey(ValueKey('background_tasks_section_count_$stopActionKey')),
+    );
+    final runningAction = tester.getRect(find.byKey(const Key('background_tasks_stop_all')));
+    expect(runningAction.left - runningCount.right, inInclusiveRange(0, 20), reason: 'Stop all follows the count');
+
+    expect(find.byKey(const Key('background_tasks_running_group')), findsOneWidget);
+    expect(find.text('2 terminal runs'), findsOneWidget);
+    expect(find.byKey(const Key('tool_group_body_background-group-task-a')), findsOneWidget);
+
+    final stop = tester.getRect(find.byKey(const Key('background_task_stop_task-a')));
+    await tester.tapAt(Offset(stop.center.dx, stop.top + 1));
+    await tester.pump();
+    expect(cancelled, ['call-a'], reason: 'the edge of the touch target stops the task');
+  });
+
   testWidgets('the panel disables the stop with an offline tooltip while the Agent is unavailable', (tester) async {
     final source = _NoFilesSource();
     final device = DeviceConfig(id: 'device-1', name: 'Mac', isOnline: false);
@@ -734,7 +780,7 @@ void main() {
       const Size(48, 48),
       reason: 'the stop stays a touch target in the sheet',
     );
-    expect(find.text('ينتظرك'), findsWidgets);
+    expect(find.text('بانتظارك'), findsWidgets);
     expect(find.byKey(const Key('waiting_request_req-ar')), findsOneWidget);
     expect(find.byKey(const Key('background_tasks_skip_all')), findsOneWidget);
 

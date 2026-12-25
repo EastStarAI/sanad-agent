@@ -629,23 +629,26 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       onTap: canExpand ? _toggleExpanded : null,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 12.0),
-        child: Directionality(
-          textDirection: textDirection,
-          child: Row(
-            children: [
-              _buildStatusIndicator(context),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ToolRowLayout(
-                  title: title,
-                  reserveTrailingColumns: isToolCall,
-                  mark: backgroundMark,
-                  duration: isToolCall ? _buildToolHeaderTimer(context) : null,
-                  actions: BackgroundToolControls(event: widget.event),
+        padding: const EdgeInsets.symmetric(vertical: 0.0, horizontal: 12.0),
+        child: SizedBox(
+          height: ToolRowMetrics.touchTargetHeight,
+          child: Directionality(
+            textDirection: textDirection,
+            child: Row(
+              children: [
+                _buildStatusIndicator(context),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ToolRowLayout(
+                    title: title,
+                    reserveTrailingColumns: isToolCall,
+                    mark: backgroundMark,
+                    duration: isToolCall ? _buildToolHeaderTimer(context) : null,
+                    actions: BackgroundToolControls(event: widget.event),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

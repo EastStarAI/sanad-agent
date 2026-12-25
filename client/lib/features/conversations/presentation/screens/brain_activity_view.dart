@@ -83,6 +83,7 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   /// The waiting/background entry point shown in the status bar; it keeps the
   /// bar visible while the Agent is idle.
   final Widget? waitingIndicator;
+  final int? waitingCount;
   final Set<String> pendingSteerCancellationRequestIds;
   final Set<String> pendingSteerSendNowInFlightMessageIds;
   final bool supportsPendingSteerSendNow;
@@ -127,6 +128,7 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.activityEligible = false,
     this.executionSnapshot,
     this.waitingIndicator,
+    this.waitingCount,
     this.pendingSteerCancellationRequestIds = const {},
     this.pendingSteerSendNowInFlightMessageIds = const {},
     this.supportsPendingSteerSendNow = false,
@@ -259,7 +261,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     _prepareInitialSessionPosition();
     _isOpeningSession = _timelineItems.isEmpty;
     _subscribeToMessages();
-    _syncClockTimer();
+_clock.syncForActivity(activityEligible: _activityEligible, messages: _messages);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _updateComposerHeight();
       _requestMissingSavedAnchor();
@@ -574,17 +576,11 @@ class _BrainActivityViewState extends State<BrainActivityView>
         oldWidget.newerHistoryError != widget.newerHistoryError) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoFillHistory());
     }
-    _syncClockTimer();
+_clock.syncForActivity(activityEligible: _activityEligible, messages: _messages);
   }
 
   bool get _activityEligible =>
       widget.activityEligible && widget.sessionId != null && widget.sessionId == widget.composerSessionId;
-
-  void _syncClockTimer() {
-    _clock.sync(
-      hasRunningWork: _activityEligible || _messages.any((m) => m.status == EventStatus.running),
-    );
-  }
 
   // ── Scroll helpers ───────────────────────────────────────────────────────
 
@@ -672,7 +668,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
           ? 0
           : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
     });
-    _syncClockTimer();
+_clock.syncForActivity(activityEligible: _activityEligible, messages: _messages);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _requestMissingSavedAnchor();
       _maybeAutoFillHistory();
@@ -1257,6 +1253,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
                                   activityEligible: _activityEligible,
                                   executionSnapshot: widget.executionSnapshot,
                                   waitingIndicator: widget.waitingIndicator,
+                                  waitingCount: widget.waitingCount,
                                 ),
                               ConversationInputPanel(
                                 onSendMessage: _handleSendMessage,

@@ -247,7 +247,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Allow once'), findsOneWidget);
-    expect(find.text('Always allow'), findsOneWidget);
+    expect(find.text('Allow always'), findsOneWidget);
 
     // Simulate pressing Arabic digit '٢' (meaning Option 2: Yes, allow for this session)
     await tester.sendKeyEvent(LogicalKeyboardKey.digit2, character: '٢');

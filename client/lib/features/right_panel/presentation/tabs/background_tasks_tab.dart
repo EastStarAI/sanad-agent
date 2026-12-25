@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_clock.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_permission_card.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/format_utils.dart';
@@ -62,6 +65,7 @@ class BackgroundTasksTab extends StatefulWidget {
 
 class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
   String? _expandedTaskId;
+  bool _runningGroupExpanded = true;
   TimelineClock? _ownedClock;
 
   @override
@@ -184,6 +188,8 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
     }
 
     List<Widget> rowsOf() => <Widget>[
+      if (waiting.isNotEmpty || waitingTasks.isNotEmpty || running.isNotEmpty)
+        _SummaryLine(view: view),
       if (waiting.isNotEmpty || waitingTasks.isNotEmpty) ...[
         _SectionHeader(
           key: const Key('background_tasks_waiting_section'),
@@ -263,16 +269,29 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
           actionEnabled: widget.online,
           actionDisabledTooltip: l10n.backgroundTaskStopOfflineTooltip,
         ),
-        for (final task in running)
-          _RunningTaskTile(
-            task: task,
-            expanded: _expandedTaskId == task.taskId,
-            onTap: () => setState(
-              () => _expandedTaskId = _expandedTaskId == task.taskId ? null : task.taskId,
-            ),
-            onCancelTask: _cancelOne,
-            online: widget.online,
+        ToolGroupTile(
+          key: const Key('background_tasks_running_group'),
+          item: _runningGroupItem(running),
+          isExpanded: _runningGroupExpanded,
+          onToggleExpanded: (expanded) => setState(() => _runningGroupExpanded = expanded),
+          expandedChildEventIds: const {},
+          onChildToggleExpanded: (_, __) {},
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final task in running)
+                _RunningTaskTile(
+                  task: task,
+                  expanded: _expandedTaskId == task.taskId,
+                  onTap: () => setState(
+                    () => _expandedTaskId = _expandedTaskId == task.taskId ? null : task.taskId,
+                  ),
+                  onCancelTask: _cancelOne,
+                  online: widget.online,
+                ),
+            ],
           ),
+        ),
       ],
     ];
 
@@ -314,10 +333,12 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
           }
           return null;
         },
-        separatorBuilder: (context, index) => Divider(
-          height: 1,
-          color: scheme.outlineVariant.withValues(alpha: 0.4),
-        ),
+        separatorBuilder: (context, index) => index == 0
+            ? const SizedBox.shrink()
+            : Divider(
+                height: 1,
+                color: scheme.outlineVariant.withValues(alpha: 0.4),
+              ),
         itemBuilder: (context, index) => rows[index],
       );
     }
@@ -353,38 +374,32 @@ class _SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 6, 2),
-      child: Row(
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 2),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 6,
+        runSpacing: 2,
         children: [
-          Expanded(
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 6,
-              runSpacing: 2,
-              children: [
-                Text(
-                  title,
-                  key: ValueKey('background_tasks_section_title_$actionKey'),
-                  style: AppTypography.text(
-                    context,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    height: 1.25,
-                    color: theme.colorScheme.onSurface,
-                  ),
-                ),
-                Text(
-                  AppLocalizations.of(context)!.backgroundTasksSectionCount(count),
-                  key: ValueKey('background_tasks_section_count_$actionKey'),
-                  style: AppTypography.text(
-                    context,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    height: 1.2,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+          Text(
+            title,
+            key: ValueKey('background_tasks_section_title_$actionKey'),
+            style: AppTypography.text(
+              context,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              height: 1.25,
+              color: theme.colorScheme.onSurface,
+            ),
+          ),
+          Text(
+            AppLocalizations.of(context)!.backgroundTasksSectionCount(count),
+            key: ValueKey('background_tasks_section_count_$actionKey'),
+            style: AppTypography.text(
+              context,
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              height: 1.2,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           if (onAction != null)
@@ -395,15 +410,15 @@ class _SectionHeader extends StatelessWidget {
                 onPressed: actionEnabled ? onAction : null,
                 style: TextButton.styleFrom(
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  minimumSize: const Size(0, 32),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 24),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
                   visualDensity: VisualDensity.compact,
                 ),
                 child: Text(
                   actionLabel,
                   maxLines: 1,
                   softWrap: false,
-                  style: AppTypography.text(context, fontSize: 11.5),
+                  style: AppTypography.text(context, fontSize: 11),
                 ),
               ),
             ),
@@ -412,6 +427,62 @@ class _SectionHeader extends StatelessWidget {
     );
   }
 }
+
+/// The one-line summary under the sheet title: how many tasks run and how
+/// many requests wait.
+class _SummaryLine extends StatelessWidget {
+  final BackgroundTasksView view;
+
+  const _SummaryLine({required this.view});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final scheme = Theme.of(context).colorScheme;
+    final parts = <String>[
+      if (view.runningCount > 0) l10n.backgroundTasksRunningInBackground(view.runningCount),
+      if (view.waitingCount > 0) l10n.backgroundTasksWaitingForYou(view.waitingCount),
+    ];
+    return Padding(
+      key: const Key('background_tasks_summary'),
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 2),
+      child: Row(
+        children: [
+          Icon(Icons.sync_rounded, size: 15, color: scheme.primary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              parts.join(l10n.backgroundTasksIndicatorSeparator),
+              key: const Key('background_tasks_summary_text'),
+              style: AppTypography.text(
+                context,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                height: 1.3,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+ConversationTimelineItem _runningGroupItem(List<BackgroundTaskEntry> running) =>
+    ConversationTimelineItem.toolGroup([
+      for (final task in running)
+        CanonicalEvent(
+          id: 'background-group-${task.taskId}',
+          kind: EventKind.toolCall,
+          status: EventStatus.running,
+          timestamp: task.startedAt ?? task.movedAt ?? DateTime.utc(2026, 1, 1),
+          tool: {
+            'name': task.toolName.isEmpty ? 'tool' : task.toolName,
+            'input': {'command': task.toolDetail},
+          },
+        ),
+    ]);
 
 /// One running background task: the same one-line tool row as the timeline,
 /// naming the command instead of the raw tool, with a ticking duration, the
@@ -502,7 +573,7 @@ class _RunningTaskTile extends StatelessWidget {
           key: Key('background_task_${task.taskId}'),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(12, 2, 6, 2),
+            padding: const EdgeInsetsDirectional.fromSTEB(12, 11, 6, 11),
             child: ToolRowLayout(
               title: title,
               mark: ToolBackgroundMark(key: Key('background_task_mark_${task.taskId}')),

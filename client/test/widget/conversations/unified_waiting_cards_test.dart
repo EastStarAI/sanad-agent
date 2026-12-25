@@ -255,6 +255,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(l10n.permissionAllowSession), findsOneWidget);
         expect(find.text(l10n.permissionAllowWorkspace), findsOneWidget);
+        final alwaysRect = tester.getRect(find.byKey(const ValueKey('permission_option_always')));
+        final menuTop = tester.getTopLeft(find.byKey(const ValueKey('permission_option_session'))).dy;
+        expect(menuTop, greaterThanOrEqualTo(alwaysRect.bottom), reason: 'the always menu opens below the action row');
         await tester.tap(find.byKey(const ValueKey('permission_option_session')));
         await tester.pumpAndSettle();
 
@@ -294,10 +297,15 @@ void main() {
         expect(option1Start, closeTo(frameStart, 1.5), reason: 'options start at the card start');
         final skip = tester.getRect(find.byKey(const Key('skip_this_question_btn')));
         final custom = tester.getRect(find.byKey(const Key('custom_answer_option')));
-        expect(skip.top, greaterThan(custom.bottom), reason: 'Skip sits below the options');
-        final skipEnd = isRtl ? skip.left : skip.right;
-        final frameEnd = isRtl ? frame.left + 16 : frame.right - 16;
-        expect(skipEnd, closeTo(frameEnd, 1.5), reason: 'Skip aligns to the card end');
+        if (sizeName == 'desktop') {
+          expect(
+            (skip.center.dy - custom.center.dy).abs(),
+            lessThan(8),
+            reason: 'Skip shares the last row beside the custom answer when it fits',
+          );
+        } else {
+          expect(skip.top, greaterThan(custom.bottom), reason: 'Skip drops below only when the row is too narrow');
+        }
         expect(
           tester.widget<WaitingCardActionButton>(find.byKey(const Key('custom_answer_option'))).dashed,
           isTrue,
@@ -365,6 +373,7 @@ void main() {
         expect(find.byKey(const Key('secret_request_reason')), findsOneWidget);
         expect(find.byKey(const Key('secret_input_TOKEN')), findsOneWidget);
         expect(find.text(l10n.secretRequestVaultNotice), findsOneWidget);
+        expect(find.byIcon(Icons.shield_outlined), findsNothing, reason: 'the vault notice has no extra shield glyph');
         expect(
           tester.getTopLeft(find.text(l10n.secretRequestVaultNotice)).dy,
           greaterThan(tester.getTopLeft(find.byKey(const Key('secret_input_TOKEN'))).dy),
@@ -391,6 +400,40 @@ void main() {
       });
     }
   }
+
+  testWidgets('Skip shares the custom-answer row when it fits and drops only when narrow', (tester) async {
+    final cubit = _RecordingInputCubit();
+    addTearDown(cubit.close);
+    final request = _question(options: const ['A', 'B']);
+
+    await _pump(tester, cubit, request, size: const Size(800, 844), locale: const Locale('en'));
+    final wideCustom = tester.getRect(find.byKey(const Key('custom_answer_option')));
+    final wideSkip = tester.getRect(find.byKey(const Key('skip_this_question_btn')));
+    expect((wideSkip.center.dy - wideCustom.center.dy).abs(), lessThan(8));
+    expect(
+      wideSkip.left > wideCustom.right || wideSkip.right < wideCustom.left,
+      isTrue,
+      reason: 'Skip sits directly beside the custom answer in reading order',
+    );
+
+    await _pump(tester, cubit, request, size: const Size(360, 844), locale: const Locale('en'));
+    final narrowCustom = tester.getRect(find.byKey(const Key('custom_answer_option')));
+    final narrowSkip = tester.getRect(find.byKey(const Key('skip_this_question_btn')));
+    expect(narrowSkip.top, greaterThan(narrowCustom.bottom));
+  });
+
+  testWidgets('in custom answer mode Skip shares the Submit row when it fits', (tester) async {
+    final cubit = _RecordingInputCubit();
+    addTearDown(cubit.close);
+    await _pump(tester, cubit, _question(), size: _phone, locale: const Locale('en'));
+    await tester.tap(find.byKey(const Key('custom_answer_option')));
+    await tester.pump();
+
+    final submit = tester.getRect(find.byKey(const Key('submit_question_answer_btn')));
+    final skip = tester.getRect(find.byKey(const Key('skip_this_question_btn')));
+    expect((skip.center.dy - submit.center.dy).abs(), lessThan(8));
+    expect(skip.left > submit.right || skip.right < submit.left, isTrue);
+  });
 
   for (final locale in const [Locale('en'), Locale('ar')]) {
     for (final (sizeName, size) in matrix) {

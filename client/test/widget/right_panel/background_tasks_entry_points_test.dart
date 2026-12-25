@@ -245,7 +245,7 @@ void main() {
       tester.widget<Text>(find.byKey(const Key('background_tasks_status_indicator_waiting_count'))).data,
       '3',
     );
-    expect(find.byTooltip('2 يعمل في الخلفية، 3 ينتظرك'), findsOneWidget);
+    expect(find.byTooltip('2 يعمل في الخلفية، 3 بانتظارك'), findsOneWidget);
     expect(
       Directionality.of(tester.element(find.byKey(const Key('background_tasks_status_indicator')))),
       TextDirection.rtl,

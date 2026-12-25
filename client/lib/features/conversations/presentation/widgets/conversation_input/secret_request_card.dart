@@ -166,22 +166,13 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
                 ),
               ),
             ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.shield_outlined, size: 13, color: colorScheme.primary.withValues(alpha: 0.8)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  l10n.secretRequestVaultNotice,
-                  style: AppTypography.text(
-                    context,
-                    fontSize: 11,
-                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
-                  ),
-                ),
-              ),
-            ],
+          Text(
+            l10n.secretRequestVaultNotice,
+            style: AppTypography.text(
+              context,
+              fontSize: 11,
+              color: colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
+            ),
           ),
         ],
       ),

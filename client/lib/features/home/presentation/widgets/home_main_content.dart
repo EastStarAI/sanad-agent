@@ -241,6 +241,7 @@ class HomeMainContent extends StatelessWidget {
         followLatestOnOpen: hasActiveWork,
         activityEligible: activityEligible,
         waitingIndicator: waitingIndicator,
+        waitingCount: backgroundTasks.waitingCount,
         executionSnapshot: messagesState.executionSnapshot,
         onViewportAnchorChanged: presentedDeviceId == null || sessionId == null
             ? null

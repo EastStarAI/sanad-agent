@@ -232,6 +232,49 @@ void main() {
     });
   }
 
+  testWidgets('a background-only idle bar shows its pill without the waiting hand or label', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ConversationActivityBar(
+            showActivity: false,
+            waitingCount: 0,
+            waitingIndicator: BackgroundTasksStatusIndicator(runningCount: 2, waitingCount: 0),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const Key('background_tasks_status_indicator')), findsOneWidget);
+    expect(find.byKey(const Key('conversation_waiting_only_label')), findsNothing);
+    expect(find.byIcon(Icons.front_hand_outlined), findsNothing);
+  });
+
+  testWidgets('an idle bar with nothing to show stays hidden', (tester) async {
+    final clock = ValueNotifier<DateTime>(DateTime.utc(2026, 1, 1, 12));
+    addTearDown(clock.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ConversationStatusBar(
+            clock: clock,
+            messages: const [],
+            activityEligible: false,
+            executionSnapshot: null,
+            waitingCount: 0,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const Key('conversation_status_bar')), findsNothing);
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+  });
+
   test('formatElapsed keeps seconds visible across seconds, minutes, and hours', () {
     expect(ConversationActivityBar.formatElapsed(const Duration(seconds: 1)), '1s');
     expect(ConversationActivityBar.formatElapsed(const Duration(minutes: 1, seconds: 1)), '1m 1s');
