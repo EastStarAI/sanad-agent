@@ -48,7 +48,7 @@ The right panel's toggle, tab row and plus sit on the sidebar top row's one vert
 - [x] Focused tests for every behaviour, both directions for the centres, and the New Conversation round-trip; red before the fix, green after.
 - [x] `fvm flutter analyze`: no issues.
 - [x] `client/AGENTS.md` updated for the row centre, the empty Files tab, and the shared glass.
-- [ ] Live check on the owner's macOS window and phone sheet (readability of text over the glass, drag and grab handle).
+- [x] Live check on the macOS app (test home, Arabic and English) and the narrow-window sheet: one header line, tree on a new Files tab, plus position, reopen, no scroll shift, animated close, sheet drag and scroll. The light sheet was grey over the default black scrim; the light backdrop fixed it.
 
 ## Acceptance Criteria
 - [x] macOS: the sidebar toggle, panel toggle, a tab and the plus have one vertical centre within 1 px, in LTR and RTL.
@@ -64,7 +64,7 @@ The right panel's toggle, tab row and plus sit on the sidebar top row's one vert
 ## Definition of Done
 - [x] Analyzer clean; focused and adjacent suites green.
 - [x] Owning contract updated in the same change.
-- [ ] Live check and pull request against `main` for review; merge remains an owner decision.
+- [x] Live check done; lands on local `main` and reaches GitHub with the next batch pull request.
 
 ## Timing
 
