@@ -297,26 +297,14 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
       height: 1.4,
     );
 
-    final details = Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: Color.alphaBlend(
-          colorScheme.onSurface.withValues(alpha: 0.06),
-          colorScheme.surfaceContainerHighest,
-        ),
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: widget.borderColor),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (var index = 0; index < presentation.details.length; index++) ...[
-            if (index > 0) const SizedBox(height: 6),
-            _buildDetail(context, presentation.details[index], detailStyle),
-          ],
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var index = 0; index < presentation.details.length; index++) ...[
+          if (index > 0) const SizedBox(height: 6),
+          _buildDetail(context, presentation.details[index], detailStyle),
         ],
-      ),
+      ],
     );
 
     final body = Column(

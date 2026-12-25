@@ -11,6 +11,7 @@ import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/session_sidebar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
@@ -115,6 +116,9 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
     final sessionCubit = context.read<SessionCubit?>();
     final deviceCubit = context.read<DeviceCubit?>();
     final messagesCubit = context.read<SessionMessagesCubit?>();
+    // Waiting cards inside the sheet answer through the same input cubit as
+    // the timeline; the route is not a descendant of the conversation.
+    final inputCubit = context.read<ConversationInputCubit?>();
     // The plus menu reads the Agent capability inside the sheet route; the
     // route is not a descendant of the pushing widget, so re-provide it here
     // when the app scope has it.
@@ -124,6 +128,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
         if (sessionCubit != null) BlocProvider<SessionCubit>.value(value: sessionCubit),
         if (deviceCubit != null) BlocProvider<DeviceCubit>.value(value: deviceCubit),
         if (messagesCubit != null) BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+        if (inputCubit != null) BlocProvider<ConversationInputCubit>.value(value: inputCubit),
         if (capabilitiesCubit != null)
           BlocProvider<DeviceCapabilitiesCubit>.value(value: capabilitiesCubit),
       ],

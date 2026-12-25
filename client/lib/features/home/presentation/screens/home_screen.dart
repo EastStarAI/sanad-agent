@@ -280,11 +280,19 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   /// and the status bar read the same cached view.
   final BackgroundTasksProjection _backgroundTasksProjection = BackgroundTasksProjection();
 
+  void _openPendingCard(String sessionId, String requestId) =>
+      _pendingCardReveal.reveal(sessionId, requestId);
+
   /// Skips one waiting request through the same conversation cubit its card
-  /// uses; the Agent never runs a skipped permission's command. Returns
-  /// whether the answer was sent so the tab can say when it was not.
-  Future<bool> _skipWaitingRequest(DeviceSuspendedRequest request) =>
-      context.read<ConversationInputCubit>().skipPendingSuspendedRequest(request: request);
+  /// uses; the Agent never runs a skipped permission's command. A question
+  /// request keeps its all-questions skip payload.
+  Future<bool> _skipWaitingRequest(DeviceSuspendedRequest request) {
+    final input = context.read<ConversationInputCubit>();
+    if (request.toolName == 'system_ask_user' && request.questions.isNotEmpty) {
+      return input.skipAllClarifyingQuestions(request: request);
+    }
+    return input.skipPendingSuspendedRequest(request: request);
+  }
 
   void _syncOpenFileTabs() {
     _fileViewerStore.syncOpenPaths(
@@ -324,6 +332,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       fileViewerStore: _fileViewerStore,
       onCancelBackgroundTask: _cancelBackgroundTask,
       onSkipWaitingRequest: _skipWaitingRequest,
+      onOpenPendingCard: _openPendingCard,
       backgroundTasksProjection: _backgroundTasksProjection,
     );
     _applyInitialSessionSelection();

@@ -4,7 +4,10 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -24,6 +27,7 @@ class BackgroundToolControlsScope extends InheritedWidget {
     required this.backgroundCapableTools,
     required this.onSendToBackground,
     required this.onCancelToolCall,
+    this.online = true,
     required super.child,
   });
 
@@ -36,6 +40,10 @@ class BackgroundToolControlsScope extends InheritedWidget {
   /// Sends one cancel request for the named tool call.
   final Future<void> Function(String toolCallId) onCancelToolCall;
 
+  /// Whether the presented Agent is reachable; background controls stay
+  /// visible but disabled while it is offline.
+  final bool online;
+
   bool supportsTool(String toolName) => backgroundCapableTools.contains(toolName);
 
   static BackgroundToolControlsScope? maybeOf(BuildContext context) =>
@@ -45,7 +53,8 @@ class BackgroundToolControlsScope extends InheritedWidget {
   bool updateShouldNotify(BackgroundToolControlsScope oldWidget) =>
       oldWidget.backgroundCapableTools != backgroundCapableTools ||
       oldWidget.onSendToBackground != onSendToBackground ||
-      oldWidget.onCancelToolCall != onCancelToolCall;
+      oldWidget.onCancelToolCall != onCancelToolCall ||
+      oldWidget.online != online;
 }
 
 /// Binds the presented Agent's advertised tools and the conversation commands
@@ -70,11 +79,24 @@ class BackgroundToolControlsHost extends StatelessWidget {
     final tools = context.select<DeviceCapabilitiesCubit, Set<String>>(
       (cubit) => cubit.state.getForAgent(deviceId ?? '').backgroundCapableTools,
     );
+    final online = context.select<DeviceCubit?, bool>((deviceCubit) {
+      if (deviceCubit == null) return true;
+      final agents = switch (deviceCubit.state) {
+        DeviceActive(:final activeAgent, :final agents) => [activeAgent, ...agents],
+        DeviceNoActive(:final agents) => agents,
+        _ => const <DeviceConfig>[],
+      };
+      final matching = agents.where(
+        (agent) => agent.id == deviceId || (deviceId != null && agent.representsDeviceId(deviceId!)),
+      );
+      return matching.any((agent) => agent.isOnline);
+    });
     final input = context.read<ConversationInputCubit>();
     return BackgroundToolControlsScope(
       backgroundCapableTools: tools,
       onSendToBackground: (toolCallId) => input.requestToolBackground(toolCallId: toolCallId),
       onCancelToolCall: (toolCallId) => input.cancelToolCall(toolCallId: toolCallId),
+      online: online,
       child: child,
     );
   }
@@ -98,7 +120,7 @@ class BackgroundToolControls extends StatelessWidget {
     required String label,
     required IconData icon,
     required Color color,
-    required VoidCallback onPressed,
+    required VoidCallback? onPressed,
   }) {
     final isMobile = AppPlatform.isMobile;
     return Semantics(
@@ -150,36 +172,39 @@ class BackgroundToolControls extends StatelessWidget {
     final taskRunning = event.background?.isRunning ?? false;
     final localizations = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
+    final disabledLabel = localizations.backgroundTaskStopOfflineTooltip;
 
     if (taskRunning) {
       return _actionButton(
         context,
         key: Key('tool_cancel_call_$toolCallId'),
-        label: localizations.stopToolCall,
+        label: scope.online ? localizations.stopToolCall : disabledLabel,
         icon: Icons.stop_rounded,
         color: colors.error,
-        onPressed: () => scope.onCancelToolCall(toolCallId),
+        onPressed: scope.online ? () => scope.onCancelToolCall(toolCallId) : null,
       );
     }
-    if (!isRunning) return const SizedBox.shrink();
+    if (!isRunning || event.background != null) return const SizedBox.shrink();
     return _actionButton(
       context,
       key: Key('tool_send_to_background_$toolCallId'),
-      label: localizations.sendToBackground,
+      label: scope.online ? localizations.sendToBackground : disabledLabel,
       icon: Icons.layers_outlined,
       color: ConversationActionStyle.iconColor(context),
-      onPressed: () async {
-        try {
-          await scope.onSendToBackground(toolCallId);
-        } catch (_) {
-          if (!context.mounted) return;
-          ToastUtils.showError(
-            context,
-            localizations.backgroundTasksActionNotSent,
-            key: const ValueKey('background-tasks-action-not-sent'),
-          );
-        }
-      },
+      onPressed: scope.online
+          ? () async {
+              try {
+                await scope.onSendToBackground(toolCallId);
+              } catch (_) {
+                if (!context.mounted) return;
+                ToastUtils.showError(
+                  context,
+                  localizations.backgroundTasksActionNotSent,
+                  key: const ValueKey('background-tasks-action-not-sent'),
+                );
+              }
+            }
+          : null,
     );
   }
 }

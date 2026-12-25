@@ -153,39 +153,42 @@ void main() {
     cacheStore.dispose();
   });
 
-  test('does not duplicate refreshDeviceSidebar when DeviceCubit adds peer devices without changing active device', () async {
-    socket.setConnected(true);
-    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
-    final cacheStore = ConversationCacheStore();
-    final cacheRepository = ConversationCacheRepository(
-      cache: cacheStore,
-      transport: conversationRepository,
-    );
+  test(
+    'does not duplicate refreshDeviceSidebar when DeviceCubit adds peer devices without changing active device',
+    () async {
+      socket.setConnected(true);
+      agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+      final cacheStore = ConversationCacheStore();
+      final cacheRepository = ConversationCacheRepository(
+        cache: cacheStore,
+        transport: conversationRepository,
+      );
 
-    final cubit = SessionCubit(
-      agentCubit: agentCubit,
-      socketService: socket,
-      conversationRepository: conversationRepository,
-      conversationCacheRepository: cacheRepository,
-    );
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+      final cubit = SessionCubit(
+        agentCubit: agentCubit,
+        socketService: socket,
+        conversationRepository: conversationRepository,
+        conversationCacheRepository: cacheRepository,
+      );
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
 
-    final initialCalls = client.getSessionsCalls;
-    expect(initialCalls, greaterThan(0));
+      final initialCalls = client.getSessionsCalls;
+      expect(initialCalls, greaterThan(0));
 
-    // Simulate Cloud Gateway delivering additional peer devices
-    final peerAgent = DeviceConfig(id: 'agent-cloud', name: 'CloudDevice', isOnline: true);
-    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent, peerAgent]));
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+      // Simulate Cloud Gateway delivering additional peer devices
+      final peerAgent = DeviceConfig(id: 'agent-cloud', name: 'CloudDevice', isOnline: true);
+      agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent, peerAgent]));
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
 
-    // Call count should NOT have increased because the active device did not change
-    expect(client.getSessionsCalls, initialCalls);
+      // Call count should NOT have increased because the active device did not change
+      expect(client.getSessionsCalls, initialCalls);
 
-    await cubit.close();
-    cacheStore.dispose();
-  });
+      await cubit.close();
+      cacheStore.dispose();
+    },
+  );
 
   test('the active device coming back Online refreshes a stale workspace list once (Task 124 D5)', () async {
     socket.setConnected(true);
@@ -213,7 +216,9 @@ void main() {
     // The Agent restarts: the device goes offline, then comes back Online.
     client.workspacesError = null;
     final callsBefore = client.getWorkspacesCalls;
-    agentCubit.emitState(DeviceActive(activeAgent: agent.copyWith(isOnline: false), agents: [agent.copyWith(isOnline: false)]));
+    agentCubit.emitState(
+      DeviceActive(activeAgent: agent.copyWith(isOnline: false), agents: [agent.copyWith(isOnline: false)]),
+    );
     await pumpEventQueue();
     expect(client.getWorkspacesCalls, callsBefore);
     agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
@@ -223,7 +228,12 @@ void main() {
     expect(cacheStore.snapshot.contexts[agent.id]!.workspaces.state, ConversationResourceState.ready);
 
     // A later Online update with nothing stale issues no request.
-    agentCubit.emitState(DeviceActive(activeAgent: agent.copyWith(name: 'Renamed'), agents: [agent]));
+    agentCubit.emitState(
+      DeviceActive(
+        activeAgent: agent.copyWith(name: 'Renamed'),
+        agents: [agent],
+      ),
+    );
     await pumpEventQueue();
     expect(client.getWorkspacesCalls, callsBefore + 1);
 
@@ -662,6 +672,71 @@ void main() {
       reason: 'an answer that never left the Client may not remove the card from sight',
     );
     expect(messagesCubit.state.error, isNotNull);
+
+    client.failSuspendedResponses = false;
+    final retried = await messagesCubit.respondToSuspendedRequest(
+      request,
+      SuspendedRequestResponse.skip(request),
+    );
+    expect(retried, isTrue, reason: 'a failed send releases the request for a retry');
+    expect(messagesCubit.state.effectivePendingSuspendedRequests, isEmpty);
+
+    await messagesCubit.close();
+    await sessionCubit.close();
+  });
+
+  test('a second copy of a waiting card sends nothing while the first is in flight', () async {
+    socket.setConnected(true);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    final sessionCubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+    );
+    final messagesCubit = SessionMessagesCubit(
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      conversationRepository: conversationRepository,
+      preferencesRepository: FakeDevicePreferencesRepository(),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await sessionCubit.selectSession(session);
+    await Future<void>.delayed(Duration.zero);
+
+    final request = DeviceSuspendedRequest.fromJson({
+      'request_id': 'permission-once',
+      'session_id': session.id,
+      'tool_name': 'shell_execute',
+    });
+    client.emitAttention({
+      session.id: SessionAttentionState(
+        sessionId: session.id,
+        executionSnapshot: SessionExecutionSnapshot.virtualIdle(session.id),
+        runtimeNotice: null,
+        pendingSuspendedRequest: request,
+      ),
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    final gate = Completer<void>();
+    client.suspendedResponseGate = gate;
+    final first = messagesCubit.respondToSuspendedRequest(
+      request,
+      const SuspendedRequestResponse(allow: true, scope: 'once'),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final second = messagesCubit.respondToSuspendedRequest(
+      request,
+      const SuspendedRequestResponse(allow: true, scope: 'once'),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(client.suspendedResponses, hasLength(1));
+    expect(await second, isFalse, reason: 'the duplicate copy sends nothing');
+
+    gate.complete();
+    expect(await first, isTrue);
+    expect(client.suspendedResponses, hasLength(1));
+    expect(messagesCubit.state.effectivePendingSuspendedRequests, isEmpty);
 
     await messagesCubit.close();
     await sessionCubit.close();
@@ -2312,32 +2387,35 @@ void main() {
       return cubit;
     }
 
-    test('D1 (live cases 2 and 4a): startup keeps a persisted complete draft route and its explicit thinking', () async {
-      final cubit = await buildCubit();
-      // The user picked flash and an explicit Low on the draft before the restart.
-      cacheStore.setNewConversationDraft(
-        agent.id,
-        providerId: 'provider-go',
-        model: 'deepseek-v4.1-flash',
-        thinkingMode: 'low',
-      );
-      // The last-selected session holds another route.
-      final lastSession = goSession('session-pro', model: 'deepseek-v4-pro', thinkingMode: 'high');
-      cacheStore.applySessionCreated(agent.id, lastSession);
-      cacheStore.recordLastDestination(
-        ConversationDestination.session(deviceId: agent.id, sessionId: lastSession.id),
-      );
-      expect(cubit.state.selectedSession, isNull, reason: 'startup: nothing is open yet');
+    test(
+      'D1 (live cases 2 and 4a): startup keeps a persisted complete draft route and its explicit thinking',
+      () async {
+        final cubit = await buildCubit();
+        // The user picked flash and an explicit Low on the draft before the restart.
+        cacheStore.setNewConversationDraft(
+          agent.id,
+          providerId: 'provider-go',
+          model: 'deepseek-v4.1-flash',
+          thinkingMode: 'low',
+        );
+        // The last-selected session holds another route.
+        final lastSession = goSession('session-pro', model: 'deepseek-v4-pro', thinkingMode: 'high');
+        cacheStore.applySessionCreated(agent.id, lastSession);
+        cacheStore.recordLastDestination(
+          ConversationDestination.session(deviceId: agent.id, sessionId: lastSession.id),
+        );
+        expect(cubit.state.selectedSession, isNull, reason: 'startup: nothing is open yet');
 
-      await cubit.startNewChat(agent);
-      await Future<void>.delayed(Duration.zero);
+        await cubit.startNewChat(agent);
+        await Future<void>.delayed(Duration.zero);
 
-      final draft = cacheRepository.newConversationDraft(agent.id);
-      expect(draft.providerId, 'provider-go');
-      expect(draft.model, 'deepseek-v4.1-flash', reason: 'the user-chosen draft route wins over the last session');
-      expect(draft.thinkingMode, 'low', reason: 'the explicit draft thinking is never replaced');
-      await cubit.close();
-    });
+        final draft = cacheRepository.newConversationDraft(agent.id);
+        expect(draft.providerId, 'provider-go');
+        expect(draft.model, 'deepseek-v4.1-flash', reason: 'the user-chosen draft route wins over the last session');
+        expect(draft.thinkingMode, 'low', reason: 'the explicit draft thinking is never replaced');
+        await cubit.close();
+      },
+    );
 
     test('D1: startup seeds the draft from the last session only when the draft has no complete route', () async {
       final cubit = await buildCubit();
@@ -3326,8 +3404,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Stream<StopDraftRecovery> get stopRecoveries => const Stream.empty();
 
   @override
-  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults =>
-      const Stream.empty();
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults => const Stream.empty();
 
   @override
   Stream<Map<String, SessionAttentionState>> get attentionStates => _attentionController.stream;
@@ -3455,8 +3532,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   }) async => true;
 
   @override
-  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory =>
-      const Stream<StopRecoveryHistorySnapshot>.empty();
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory => const Stream<StopRecoveryHistorySnapshot>.empty();
 
   @override
   Future<TurnReplayResult> replayTurn({
@@ -3684,12 +3760,17 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   /// When true, answering a waiting request fails as an unreachable Agent
   /// does, before the fake clears or re-emits anything.
   bool failSuspendedResponses = false;
+  final List<SuspendedRequestResponse> suspendedResponses = [];
+  Completer<void>? suspendedResponseGate;
 
   @override
   Future<void> respondToSuspendedRequest(
     DeviceSuspendedRequest request,
     SuspendedRequestResponse response,
   ) async {
+    suspendedResponses.add(response);
+    final gate = suspendedResponseGate;
+    if (gate != null) await gate.future;
     if (failSuspendedResponses) {
       throw StateError('The Agent is not reachable; the response was not sent.');
     }

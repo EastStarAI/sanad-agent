@@ -124,6 +124,8 @@ void main() {
   late RightPanelTabRegistry registry;
   late List<String> cancelled;
   late List<String> skipped;
+  late List<String> openedCards;
+  late List<String> order;
   late bool cancelSucceeds;
   late bool skipSucceeds;
   var currentEvents = const <CanonicalEvent>[];
@@ -134,6 +136,8 @@ void main() {
     panel = RightPanelController();
     cancelled = <String>[];
     skipped = <String>[];
+    openedCards = <String>[];
+    order = <String>[];
     inputCubit = _RecordingInputCubit();
     cancelSucceeds = true;
     skipSucceeds = true;
@@ -153,6 +157,11 @@ void main() {
             skipped.add(request.requestId);
             return skipSucceeds;
           },
+          onOpenCard: (sessionId, requestId) {
+            order.add('open:$requestId');
+            openedCards.add('$sessionId:$requestId');
+          },
+          onDismissSheet: () => order.add('dismiss'),
         ),
         label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,
       );
@@ -301,8 +310,20 @@ void main() {
     await tester.pump();
     expect(cancelled, isEmpty);
 
+    final stopAll = tester.widget<TextButton>(
+      find.byKey(const Key('background_tasks_stop_all')),
+    );
+    expect(stopAll.onPressed, isNull, reason: 'bulk Stop is disabled offline');
+    await tester.tap(find.byKey(const Key('background_tasks_stop_all')));
+    await tester.pump();
+    expect(cancelled, isEmpty);
+
     deviceCubit.setOnline(true);
     await tester.pumpAndSettle();
+    final onlineStopAll = tester.widget<TextButton>(
+      find.byKey(const Key('background_tasks_stop_all')),
+    );
+    expect(onlineStopAll.onPressed, isNotNull);
     final online = tester.widget<IconButton>(
       find.byKey(const Key('background_task_stop_task-a')),
     );
@@ -454,6 +475,41 @@ void main() {
     await pumpSheet(tester, events: [moved]);
     expect(find.byKey(const Key('waiting_request_req-1')), findsNothing);
     expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
+  });
+
+  testWidgets('the row of a waiting request opens its card and closes the sheet first', (tester) async {
+    await pumpSheet(tester, pending: [waitingRequest('req-wait')]);
+
+    await tester.tap(find.byKey(const Key('waiting_request_req-wait')));
+    await tester.pump();
+
+    expect(openedCards, ['session-1:req-wait']);
+    expect(order, ['dismiss', 'open:req-wait'], reason: 'the sheet closes before the card is revealed');
+  });
+
+  testWidgets('a sibling draft survives another waiting card being removed', (tester) async {
+    await pumpSheet(
+      tester,
+      size: const Size(800, 1200),
+      pending: [
+        waitingRequest('req-first'),
+        waitingRequest('req-keep'),
+      ],
+    );
+    await tester.tap(find.byKey(const ValueKey('permission_option_deny')).at(1));
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('permission_deny_comment_input')), 'keep this comment');
+    await tester.pump();
+    expect(find.text('keep this comment'), findsOneWidget);
+
+    // Removing the first card must not hand its element state to the second.
+    await pumpSheet(
+      tester,
+      size: const Size(800, 1200),
+      pending: [waitingRequest('req-keep')],
+    );
+    expect(find.byKey(const Key('waiting_request_card_req-keep')), findsOneWidget);
+    expect(find.text('keep this comment'), findsOneWidget);
   });
 
   testWidgets('a waiting request renders its answerable card inline in the sheet', (tester) async {

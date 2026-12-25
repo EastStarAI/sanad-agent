@@ -167,6 +167,9 @@ void main() {
     expect(find.byKey(const Key('conversation_activity_text')), findsNothing);
     expect(find.byKey(const Key('conversation_activity_elapsed')), findsNothing);
     expect(find.byKey(const Key('test_waiting_indicator')), findsOneWidget);
+    expect(find.byKey(const Key('conversation_waiting_only_label')), findsOneWidget);
+    expect(find.text(lookupAppLocalizations(const Locale('en')).backgroundTasksWaitingSection), findsOneWidget);
+    expect(find.byIcon(Icons.front_hand_outlined), findsOneWidget);
   });
 
   for (final locale in const [Locale('en'), Locale('ar')]) {

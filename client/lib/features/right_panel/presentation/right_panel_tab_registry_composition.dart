@@ -30,6 +30,7 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
   required FileViewerStore fileViewerStore,
   required Future<bool> Function(String) onCancelBackgroundTask,
   required Future<bool> Function(DeviceSuspendedRequest) onSkipWaitingRequest,
+  void Function(String sessionId, String requestId)? onOpenPendingCard,
   BackgroundTasksProjection? backgroundTasksProjection,
 }) {
   return RightPanelTabRegistry()
@@ -86,6 +87,8 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
         return BackgroundTasksTabHost(
           onCancelTask: onCancelBackgroundTask,
           onSkipRequest: onSkipWaitingRequest,
+          onOpenCard: onOpenPendingCard,
+          onDismissSheet: controller.dismiss,
           online: device?.isOnline ?? false,
         );
       },

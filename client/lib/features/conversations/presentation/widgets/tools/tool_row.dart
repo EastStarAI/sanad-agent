@@ -11,6 +11,11 @@ abstract final class ToolRowMetrics {
   static const double durationWidth = 62.0;
   static const double desktopActionWidth = 30.0;
   static const double phoneActionWidth = 48.0;
+
+  /// The height a trailing control contributes to the row. The control itself
+  /// keeps its full touch target and overflows this slot vertically instead of
+  /// making every tool row as tall as a button.
+  static const double controlSlotHeight = 26.0;
 }
 
 /// One-line tool row: the title takes the remaining width, then the optional
@@ -54,21 +59,28 @@ class ToolRowLayout extends StatelessWidget {
     final markWidth = isMobile ? ToolRowMetrics.phoneMarkSlotWidth : ToolRowMetrics.markSlotWidth;
     final actionWidth =
         actionSlotWidth ?? (isMobile ? ToolRowMetrics.phoneActionWidth : ToolRowMetrics.desktopActionWidth);
+    final scaledDurationWidth =
+        ToolRowMetrics.durationWidth * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0);
+    Widget compactSlot(double width, Widget? child) => SizedBox(
+      width: width,
+      height: ToolRowMetrics.controlSlotHeight,
+      child: OverflowBox(
+        maxHeight: double.infinity,
+        alignment: Alignment.center,
+        child: Center(child: child ?? const SizedBox.shrink()),
+      ),
+    );
     return Row(
       children: [
         Expanded(child: title),
+        compactSlot(markWidth, mark),
         SizedBox(
-          width: markWidth,
-          child: Center(child: mark ?? const SizedBox.shrink()),
+          width: scaledDurationWidth,
+          child: Center(
+            child: duration == null ? const SizedBox.shrink() : FittedBox(fit: BoxFit.scaleDown, child: duration),
+          ),
         ),
-        SizedBox(
-          width: ToolRowMetrics.durationWidth,
-          child: Center(child: duration ?? const SizedBox.shrink()),
-        ),
-        SizedBox(
-          width: actionWidth,
-          child: Center(child: actions ?? const SizedBox.shrink()),
-        ),
+        compactSlot(actionWidth, actions),
       ],
     );
   }

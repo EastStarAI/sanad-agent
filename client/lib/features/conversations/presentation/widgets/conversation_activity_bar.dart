@@ -220,6 +220,8 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
     final showActivity = widget.showActivity;
     final text = showActivity ? _currentText(context) : null;
     final waitingIndicator = widget.waitingIndicator;
+    final waitingOnly = !showActivity && waitingIndicator != null;
+    final l10n = AppLocalizations.of(context)!;
 
     final isDark = theme.brightness == Brightness.dark;
     final containerColor = isDark
@@ -243,7 +245,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
           padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
           child: Row(
             mainAxisSize: MainAxisSize.max,
-            mainAxisAlignment: showActivity ? MainAxisAlignment.start : MainAxisAlignment.end,
+            mainAxisAlignment: showActivity || waitingOnly ? MainAxisAlignment.start : MainAxisAlignment.end,
             children: [
               if (showActivity) ...[
                 SizedBox.square(
@@ -271,9 +273,28 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
                   ),
                 ),
               ],
+              if (waitingOnly) ...[
+                Icon(Icons.front_hand_outlined, size: 16, color: colors.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.backgroundTasksWaitingSection,
+                    key: const Key('conversation_waiting_only_label'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.text(
+                      context,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0.3,
+                      color: colors.primary,
+                    ),
+                  ),
+                ),
+              ],
               if (waitingIndicator != null)
                 Padding(
-                  padding: EdgeInsetsDirectional.only(start: showActivity ? 8 : 0),
+                  padding: EdgeInsetsDirectional.only(start: showActivity || waitingOnly ? 8 : 0),
                   child: waitingIndicator,
                 ),
               if (showActivity) _buildElapsedText(context, colors),

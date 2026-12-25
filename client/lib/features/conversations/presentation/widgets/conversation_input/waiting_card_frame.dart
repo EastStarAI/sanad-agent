@@ -12,8 +12,10 @@ class WaitingCardFrame extends StatelessWidget {
     required this.icon,
     required this.title,
     this.titleTrailing,
+    this.headerAction,
     this.body,
     this.actions,
+    this.actionsAlignment = AlignmentDirectional.centerEnd,
     this.highlighted = false,
     this.translucent = true,
     this.padding = const EdgeInsets.all(16),
@@ -22,8 +24,10 @@ class WaitingCardFrame extends StatelessWidget {
   final IconData icon;
   final String title;
   final Widget? titleTrailing;
+  final Widget? headerAction;
   final Widget? body;
   final Widget? actions;
+  final AlignmentGeometry actionsAlignment;
   final bool highlighted;
   final bool translucent;
   final EdgeInsetsGeometry padding;
@@ -43,6 +47,7 @@ class WaitingCardFrame extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Icon(
                   icon,
@@ -51,21 +56,32 @@ class WaitingCardFrame extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    title,
-                    style: AppTypography.text(
-                      context,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.25,
-                      color: scheme.onSurface,
-                    ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          style: AppTypography.text(
+                            context,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.25,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                      if (titleTrailing != null)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 6),
+                          child: titleTrailing,
+                        ),
+                    ],
                   ),
                 ),
-                if (titleTrailing != null)
+                if (headerAction != null)
                   Padding(
                     padding: const EdgeInsetsDirectional.only(start: 6),
-                    child: titleTrailing,
+                    child: headerAction,
                   ),
               ],
             ),
@@ -76,7 +92,7 @@ class WaitingCardFrame extends StatelessWidget {
             if (actions != null) ...[
               const SizedBox(height: 12),
               Align(
-                alignment: AlignmentDirectional.centerEnd,
+                alignment: actionsAlignment,
                 child: actions!,
               ),
             ],
@@ -90,14 +106,19 @@ class WaitingCardFrame extends StatelessWidget {
 /// The actions of a waiting card: small content-width controls at the end of
 /// the reading direction, wrapping onto another line only when they must.
 class WaitingCardActions extends StatelessWidget {
-  const WaitingCardActions({super.key, required this.children});
+  const WaitingCardActions({
+    super.key,
+    required this.children,
+    this.alignment = WrapAlignment.end,
+  });
 
   final List<Widget> children;
+  final WrapAlignment alignment;
 
   @override
   Widget build(BuildContext context) {
     return Wrap(
-      alignment: WrapAlignment.end,
+      alignment: alignment,
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
       runSpacing: 6,
@@ -115,6 +136,7 @@ class WaitingCardActionButton extends StatelessWidget {
     required this.onTap,
     this.emphasised = false,
     this.fullWidth = false,
+    this.dashed = false,
     this.icon,
     this.labelDirection,
   });
@@ -123,6 +145,7 @@ class WaitingCardActionButton extends StatelessWidget {
   final VoidCallback? onTap;
   final bool emphasised;
   final bool fullWidth;
+  final bool dashed;
   final IconData? icon;
   final TextDirection? labelDirection;
 
@@ -137,9 +160,11 @@ class WaitingCardActionButton extends StatelessWidget {
       decoration: BoxDecoration(
         color: emphasised ? scheme.onSurface : Colors.transparent,
         borderRadius: radius,
-        border: Border.all(
-          color: emphasised ? Colors.transparent : scheme.outline.withValues(alpha: 0.28),
-        ),
+        border: dashed
+            ? null
+            : Border.all(
+                color: emphasised ? Colors.transparent : scheme.outline.withValues(alpha: 0.28),
+              ),
       ),
       child: Row(
         mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
@@ -171,6 +196,7 @@ class WaitingCardActionButton extends StatelessWidget {
       ),
     );
 
+    final body = fullWidth ? SizedBox(width: double.infinity, child: content) : content;
     return Opacity(
       opacity: enabled ? 1 : 0.5,
       child: Semantics(
@@ -182,12 +208,52 @@ class WaitingCardActionButton extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             borderRadius: radius,
-            child: fullWidth ? SizedBox(width: double.infinity, child: content) : content,
+            child: dashed
+                ? CustomPaint(
+                    foregroundPainter: _DashedRoundedBorderPainter(
+                      color: scheme.outline.withValues(alpha: 0.4),
+                      radius: radius,
+                    ),
+                    child: body,
+                  )
+                : body,
           ),
         ),
       ),
     );
   }
+}
+
+class _DashedRoundedBorderPainter extends CustomPainter {
+  const _DashedRoundedBorderPainter({required this.color, required this.radius});
+
+  final Color color;
+  final BorderRadius radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const strokeWidth = 1.0;
+    const dash = 4.0;
+    const gap = 3.0;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    final rect = (Offset.zero & size).deflate(strokeWidth / 2);
+    final path = Path()..addRRect(radius.toRRect(rect));
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      while (distance < metric.length) {
+        final end = (distance + dash).clamp(0.0, metric.length);
+        canvas.drawPath(metric.extractPath(distance, end), paint);
+        distance += dash + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedRoundedBorderPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.radius != radius;
 }
 
 /// One compact icon action of a waiting card, with a tooltip and a semantics

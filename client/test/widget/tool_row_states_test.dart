@@ -1,13 +1,58 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/app_platform.dart';
+
+class _HostDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
+  _HostDeviceCubit(DeviceConfig device) : super(DeviceActive(activeAgent: device, agents: [device]));
+
+  void setOnline(bool value) {
+    final current = state;
+    if (current is! DeviceActive) return;
+    final updated = current.activeAgent.copyWith(isOnline: value);
+    emit(DeviceActive(activeAgent: updated, agents: [updated]));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _HostCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {
+  _HostCapabilitiesCubit()
+    : super(
+        const DeviceCapabilitiesState(
+          capabilitiesByAgentId: {
+            'agent-1': Capability(backgroundCapableTools: {'shell_execute'}),
+          },
+        ),
+      );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _HostInputCubit extends Cubit<ConversationInputState> implements ConversationInputCubit {
+  _HostInputCubit() : super(const ConversationInputState());
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 CanonicalEvent _toolEvent({
   String id = 'tool-1',
@@ -51,6 +96,8 @@ Widget _host(
   VoidCallback? openBackgroundTasks,
   void Function(String)? onSend,
   void Function(String)? onCancel,
+  bool online = true,
+  double textScale = 1.0,
   ValueNotifier<DateTime>? clock,
 }) {
   Widget body = RightPanelOpenIntent(
@@ -60,6 +107,7 @@ Widget _host(
       backgroundCapableTools: tools,
       onSendToBackground: (id) async => onSend?.call(id),
       onCancelToolCall: (id) async => onCancel?.call(id),
+      online: online,
       child: child,
     ),
   );
@@ -67,6 +115,10 @@ Widget _host(
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+      child: child!,
+    ),
     home: Scaffold(body: body),
   );
 }
@@ -100,6 +152,134 @@ void main() {
     await tester.pump();
     expect(sent, ['call-1']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('mobile tool row stays compact while keeping the full touch target', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    await tester.pumpWidget(
+      _host(EventTile(event: _toolEvent(status: EventStatus.running))),
+    );
+
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    expect(tester.getSize(send).height, greaterThanOrEqualTo(44));
+    expect(tester.getSize(find.byType(ToolRowLayout)).height, lessThanOrEqualTo(30));
+  });
+
+  testWidgets('offline tool row disables send and stop and sends nothing', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final sent = <String>[];
+    final cancelled = <String>[];
+    await tester.pumpWidget(
+      _host(
+        EventTile(event: _toolEvent(status: EventStatus.running)),
+        onSend: sent.add,
+        online: false,
+      ),
+    );
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    expect(tester.widget<IconButton>(send).onPressed, isNull);
+    await tester.tap(send);
+    await tester.pump();
+    expect(sent, isEmpty);
+
+    await tester.pumpWidget(
+      _host(
+        EventTile(event: _backgroundEvent()),
+        onCancel: cancelled.add,
+        online: false,
+      ),
+    );
+    final stop = find.byKey(const Key('tool_cancel_call_call-1'));
+    expect(tester.widget<IconButton>(stop).onPressed, isNull);
+    await tester.tap(stop);
+    await tester.pump();
+    expect(cancelled, isEmpty);
+  });
+
+  testWidgets('a running event with terminal background metadata offers no send', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final sent = <String>[];
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(
+            status: EventStatus.running,
+            metadata: const {
+              'background': {
+                'state': 'done',
+                'task_id': 'task-done',
+                'moved_at': '2026-01-01T12:00:30.000Z',
+              },
+            },
+          ),
+        ),
+        onSend: sent.add,
+      ),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+  });
+
+  testWidgets('a long duration is not clipped in the row', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(runtimeMs: const Duration(hours: 12, minutes: 34, seconds: 56).inMilliseconds),
+        ),
+        textScale: 2.0,
+      ),
+    );
+    final runtime = find.byKey(const Key('tool_header_runtime'));
+    expect(runtime, findsOneWidget);
+    expect(tester.widget<Text>(runtime).overflow, isNot(TextOverflow.ellipsis));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the production host follows the Agent online state', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final device = DeviceConfig(id: 'agent-1', name: 'Mac', isOnline: false);
+    final deviceCubit = _HostDeviceCubit(device);
+    final capabilitiesCubit = _HostCapabilitiesCubit();
+    final inputCubit = _HostInputCubit();
+    addTearDown(() async {
+      await deviceCubit.close();
+      await capabilitiesCubit.close();
+      await inputCubit.close();
+    });
+
+    Future<void> pumpHost() => tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider<DeviceCubit>.value(value: deviceCubit),
+          BlocProvider<DeviceCapabilitiesCubit>.value(value: capabilitiesCubit),
+          BlocProvider<ConversationInputCubit>.value(value: inputCubit),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: BackgroundToolControlsHost(
+              deviceId: 'agent-1',
+              child: EventTile(event: _toolEvent(status: EventStatus.running)),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await pumpHost();
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    expect(tester.widget<IconButton>(send).onPressed, isNull);
+
+    deviceCubit.setOnline(true);
+    await tester.pump();
+    expect(tester.widget<IconButton>(send).onPressed, isNotNull);
   });
 
   testWidgets('desktop foreground running row keeps an icon-only compact control', (tester) async {

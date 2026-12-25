@@ -38,6 +38,21 @@ class _RecordingInputCubit extends Cubit<ConversationInputState> implements Conv
   }
 
   @override
+  Future<bool> skipAllClarifyingQuestions({
+    required DeviceSuspendedRequest request,
+  }) async {
+    final payload = [
+      for (final question in request.questions)
+        {
+          'question': question['question']?.toString() ?? '',
+          'answer': 'user skipped this questions',
+        },
+    ];
+    answers.add({'requestId': request.requestId, 'answer': jsonEncode(payload)});
+    return true;
+  }
+
+  @override
   Future<void> answerPendingSuspendedRequest({
     required DeviceSuspendedRequest request,
     required String answer,
@@ -115,6 +130,7 @@ Future<void> _pump(
   DeviceSuspendedRequest request, {
   required Size size,
   required Locale locale,
+  double textScale = 1.0,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = size;
@@ -125,6 +141,10 @@ Future<void> _pump(
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: Scaffold(
         body: BlocProvider<ConversationInputCubit>.value(
           value: cubit,
@@ -178,8 +198,6 @@ void _expectSharedFrame(WidgetTester tester) {
   expect(frame.translucent, isTrue);
   final surface = tester.widget<ComposerSurface>(find.byType(ComposerSurface));
   expect(surface.blur, isFalse);
-  expect(find.byKey(const Key('dismiss_all_clarifying_questions_btn')), findsNothing);
-  expect(find.byIcon(Icons.close_rounded), findsNothing);
   expect(tester.takeException(), isNull);
 }
 
@@ -255,6 +273,8 @@ void main() {
         _expectSharedFrame(tester);
         expect(find.text(l10n.clarifyingQuestionTitle), findsOneWidget);
         expect(find.text('1/1'), findsOneWidget);
+        expect(find.byKey(const Key('dismiss_all_clarifying_questions_btn')), findsOneWidget);
+        expect(find.text(l10n.backgroundTasksSkipAll), findsOneWidget);
         const items = {
           'opt1': Key('predefined_option_1'),
           'opt2': Key('predefined_option_2'),
@@ -262,25 +282,27 @@ void main() {
           'skip': Key('skip_this_question_btn'),
         };
         expect(_readingOrder(tester, items, direction), ['opt1', 'opt2', 'custom', 'skip']);
-        final skipCenter = tester.getCenter(find.byKey(const Key('skip_this_question_btn')));
-        final sharesRow = [
-          const Key('predefined_option_1'),
-          const Key('predefined_option_2'),
-          const Key('custom_answer_option'),
-        ].any((key) => (tester.getCenter(find.byKey(key)).dy - skipCenter.dy).abs() < 8);
-        final maxWidth = tester.getSize(find.byType(WaitingCardFrame)).width - 32;
-        final pairFits =
-            tester.getSize(find.byKey(const Key('custom_answer_option'))).width +
-                8 +
-                tester.getSize(find.byKey(const Key('skip_this_question_btn'))).width <=
-            maxWidth + 0.01;
+        final progressRect = tester.getRect(find.byKey(const Key('clarifying_question_count')));
+        final titleRect = tester.getRect(find.text(l10n.clarifyingQuestionTitle));
+        expect((progressRect.center.dy - titleRect.center.dy).abs(), lessThan(8));
+        final gap = isRtl ? titleRect.left - progressRect.right : progressRect.left - titleRect.right;
+        expect(gap, inInclusiveRange(0, 16), reason: 'progress sits beside the title');
+        final frame = tester.getRect(find.byType(WaitingCardFrame));
+        final option1 = tester.getRect(find.byKey(const Key('predefined_option_1')));
+        final option1Start = isRtl ? option1.right : option1.left;
+        final frameStart = isRtl ? frame.right - 16 : frame.left + 16;
+        expect(option1Start, closeTo(frameStart, 1.5), reason: 'options start at the card start');
+        final skip = tester.getRect(find.byKey(const Key('skip_this_question_btn')));
+        final custom = tester.getRect(find.byKey(const Key('custom_answer_option')));
+        expect(skip.top, greaterThan(custom.bottom), reason: 'Skip sits below the options');
+        final skipEnd = isRtl ? skip.left : skip.right;
+        final frameEnd = isRtl ? frame.left + 16 : frame.right - 16;
+        expect(skipEnd, closeTo(frameEnd, 1.5), reason: 'Skip aligns to the card end');
         expect(
-          sharesRow,
-          pairFits,
-          reason: pairFits
-              ? 'Skip never sits alone when it fits beside the previous action'
-              : 'Skip sits alone only when the previous action leaves no room',
+          tester.widget<WaitingCardActionButton>(find.byKey(const Key('custom_answer_option'))).dashed,
+          isTrue,
         );
+        expect(custom.width, lessThan(frame.width - 32));
       });
 
       testWidgets('clarifying long options get one line each ${locale.languageCode} $sizeName', (tester) async {
@@ -316,24 +338,21 @@ void main() {
           expect(y, greaterThan(previousY));
           previousY = y;
         }
-        final skipCenter = tester.getCenter(find.byKey(const Key('skip_this_question_btn')));
-        final maxWidth = tester.getSize(find.byType(WaitingCardFrame)).width - 32;
-        final pairFits =
-            tester.getSize(find.byKey(const Key('custom_answer_option'))).width +
-                8 +
-                tester.getSize(find.byKey(const Key('skip_this_question_btn'))).width <=
-            maxWidth + 0.01;
-        final sameRow = (tester.getCenter(find.byKey(const Key('custom_answer_option'))).dy - skipCenter.dy).abs() < 8;
-        expect(
-          sameRow,
-          pairFits,
-          reason: pairFits
-              ? 'Skip sits with the custom answer at the end'
-              : 'Separate rows only when the pair cannot fit',
-        );
+        final customRect = tester.getRect(find.byKey(const Key('custom_answer_option')));
+        final skipRect = tester.getRect(find.byKey(const Key('skip_this_question_btn')));
+        expect(skipRect.top, greaterThan(customRect.bottom));
         final optionWidth = tester.getSize(find.byKey(const Key('predefined_option_1'))).width;
         final cardWidth = tester.getSize(find.byType(WaitingCardFrame)).width;
         expect(optionWidth, greaterThan(cardWidth * 0.7));
+        expect(
+          customRect.width,
+          greaterThan(cardWidth * 0.7),
+          reason: 'long options make the custom answer full width',
+        );
+        expect(
+          tester.widget<WaitingCardActionButton>(find.byKey(const Key('custom_answer_option'))).dashed,
+          isTrue,
+        );
       });
 
       testWidgets('secret card layout and action order ${locale.languageCode} $sizeName', (tester) async {
@@ -372,6 +391,64 @@ void main() {
       });
     }
   }
+
+  for (final locale in const [Locale('en'), Locale('ar')]) {
+    for (final (sizeName, size) in matrix) {
+      testWidgets('waiting cards never overflow at double text size ${locale.languageCode} $sizeName', (tester) async {
+        for (final request in [_permission(), _question(), _secret()]) {
+          final cubit = _RecordingInputCubit();
+          addTearDown(cubit.close);
+          await _pump(tester, cubit, request, size: size, locale: locale, textScale: 2.0);
+          expect(tester.takeException(), isNull, reason: '${request.requestId} at double text size');
+          if (request.toolName == 'system_ask_user') {
+            await tester.ensureVisible(find.byKey(const Key('custom_answer_option')));
+            await tester.tap(find.byKey(const Key('custom_answer_option')));
+            await tester.pump();
+            expect(tester.takeException(), isNull, reason: 'custom question mode at double text size');
+          }
+        }
+      });
+    }
+  }
+
+  testWidgets('skip all questions sends the old payload for every question', (tester) async {
+    final cubit = _RecordingInputCubit();
+    addTearDown(cubit.close);
+    final request = DeviceSuspendedRequest(
+      requestId: 'req-multi',
+      sessionId: 'session-1',
+      toolName: 'system_ask_user',
+      permissionClass: 'clarification',
+      scope: 'session',
+      workspaceId: null,
+      workspaceName: null,
+      workspacePath: null,
+      toolInput: const {
+        'questions': [
+          {
+            'question': 'First?',
+            'options': ['A'],
+          },
+          {
+            'question': 'Second?',
+            'options': ['B'],
+          },
+        ],
+      },
+      tool: const {'name': 'system_ask_user'},
+    );
+    await _pump(tester, cubit, request, size: _phone, locale: const Locale('en'));
+
+    await tester.tap(find.byKey(const Key('dismiss_all_clarifying_questions_btn')));
+    await tester.pump();
+
+    expect(cubit.answers, hasLength(1));
+    expect(cubit.answers.single['requestId'], 'req-multi');
+    expect(jsonDecode(cubit.answers.single['answer']!), [
+      {'question': 'First?', 'answer': 'user skipped this questions'},
+      {'question': 'Second?', 'answer': 'user skipped this questions'},
+    ]);
+  });
 
   testWidgets('clarifying answers send exact payloads for option, custom, and skip', (tester) async {
     final cubit = _RecordingInputCubit();

@@ -35,6 +35,13 @@ class BackgroundTasksTab extends StatefulWidget {
   /// answer was sent.
   final Future<bool> Function(DeviceSuspendedRequest)? onSkipRequest;
 
+  /// Reveals the waiting card in the conversation, by the session it belongs
+  /// to and the card's request id.
+  final void Function(String sessionId, String requestId)? onOpenCard;
+
+  /// Closes the sheet presentation before the card is revealed.
+  final VoidCallback? onDismissSheet;
+
   /// Whether the Agent is reachable; a stop while offline is disabled with a
   /// tooltip instead of sending a request that would be dropped.
   final bool online;
@@ -44,6 +51,8 @@ class BackgroundTasksTab extends StatefulWidget {
     required this.view,
     this.onCancelTask,
     this.onSkipRequest,
+    this.onOpenCard,
+    this.onDismissSheet,
     this.online = true,
   });
 
@@ -186,15 +195,46 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
         ),
         for (final request in waiting)
           Padding(
+            key: ValueKey('waiting_request_item_${request.requestId}'),
             padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 12, 6),
-            child: Container(
-              key: Key('waiting_request_${request.requestId}'),
-              width: double.infinity,
-              child: ConversationPermissionCard(
-                request: request,
-                borderColor: scheme.outline.withValues(alpha: 0.20),
-                translucent: true,
-              ),
+            child: Stack(
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: widget.onOpenCard == null
+                      ? null
+                      : () {
+                          // A sheet covers the conversation, so it closes first.
+                          if (RightPanelSheet.isInSheet(context)) widget.onDismissSheet?.call();
+                          widget.onOpenCard!(request.sessionId, request.requestId);
+                        },
+                  child: Container(
+                    width: double.infinity,
+                    child: ConversationPermissionCard(
+                      key: ValueKey('waiting_request_card_${request.requestId}'),
+                      request: request,
+                      borderColor: scheme.outline.withValues(alpha: 0.20),
+                      translucent: true,
+                    ),
+                  ),
+                ),
+                PositionedDirectional(
+                  top: 0,
+                  start: 0,
+                  end: 120,
+                  height: 48,
+                  child: GestureDetector(
+                    key: Key('waiting_request_${request.requestId}'),
+                    behavior: HitTestBehavior.translucent,
+                    onTap: widget.onOpenCard == null
+                        ? null
+                        : () {
+                            if (RightPanelSheet.isInSheet(context)) widget.onDismissSheet?.call();
+                            widget.onOpenCard!(request.sessionId, request.requestId);
+                          },
+                  ),
+                ),
+              ],
             ),
           ),
         // A durable waiting task whose card this Client does not hold has no
@@ -220,6 +260,8 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
           onAction: widget.onCancelTask == null || !running.any((task) => task.toolCallId?.isNotEmpty == true)
               ? null
               : () => _stopAll(running),
+          actionEnabled: widget.online,
+          actionDisabledTooltip: l10n.backgroundTaskStopOfflineTooltip,
         ),
         for (final task in running)
           _RunningTaskTile(
@@ -266,6 +308,12 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
         controller: sheetController,
         padding: const EdgeInsets.symmetric(vertical: 4),
         itemCount: rows.length,
+        findItemIndexCallback: (key) {
+          for (var i = 0; i < rows.length; i++) {
+            if (rows[i].key == key) return i;
+          }
+          return null;
+        },
         separatorBuilder: (context, index) => Divider(
           height: 1,
           color: scheme.outlineVariant.withValues(alpha: 0.4),
@@ -287,6 +335,8 @@ class _SectionHeader extends StatelessWidget {
   final String actionLabel;
   final Key actionKey;
   final VoidCallback? onAction;
+  final bool actionEnabled;
+  final String? actionDisabledTooltip;
 
   const _SectionHeader({
     super.key,
@@ -295,6 +345,8 @@ class _SectionHeader extends StatelessWidget {
     required this.actionLabel,
     required this.actionKey,
     required this.onAction,
+    this.actionEnabled = true,
+    this.actionDisabledTooltip,
   });
 
   @override
@@ -321,41 +373,38 @@ class _SectionHeader extends StatelessWidget {
                     color: theme.colorScheme.onSurface,
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    AppLocalizations.of(context)!.backgroundTasksSectionCount(count),
-                    style: AppTypography.text(
-                      context,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      height: 1.2,
-                      color: theme.colorScheme.primary,
-                    ),
+                Text(
+                  AppLocalizations.of(context)!.backgroundTasksSectionCount(count),
+                  key: ValueKey('background_tasks_section_count_$actionKey'),
+                  style: AppTypography.text(
+                    context,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    height: 1.2,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               ],
             ),
           ),
           if (onAction != null)
-            TextButton(
-              key: actionKey,
-              onPressed: onAction,
-              style: TextButton.styleFrom(
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                minimumSize: const Size(0, 32),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                visualDensity: VisualDensity.compact,
-              ),
-              child: Text(
-                actionLabel,
-                maxLines: 1,
-                softWrap: false,
-                style: AppTypography.text(context, fontSize: 11.5),
+            Tooltip(
+              message: actionEnabled ? actionLabel : (actionDisabledTooltip ?? actionLabel),
+              child: TextButton(
+                key: actionKey,
+                onPressed: actionEnabled ? onAction : null,
+                style: TextButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text(
+                  actionLabel,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: AppTypography.text(context, fontSize: 11.5),
+                ),
               ),
             ),
         ],
@@ -496,7 +545,6 @@ class _RunningTaskDuration extends StatelessWidget {
         key: Key('background_task_duration_${task.taskId}'),
         maxLines: 1,
         softWrap: false,
-        overflow: TextOverflow.ellipsis,
         style: style,
       );
     }

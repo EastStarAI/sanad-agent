@@ -685,7 +685,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
               key: const Key('tool_header_timer'),
               maxLines: 1,
               softWrap: false,
-              overflow: TextOverflow.ellipsis,
               style: textStyle,
             );
           },
@@ -700,7 +699,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         key: const Key('tool_header_timer'),
         maxLines: 1,
         softWrap: false,
-        overflow: TextOverflow.ellipsis,
         style: textStyle,
       );
     }
@@ -726,7 +724,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           key: const Key('tool_header_runtime'),
           maxLines: 1,
           softWrap: false,
-          overflow: TextOverflow.ellipsis,
           style: textStyle,
         );
       }
