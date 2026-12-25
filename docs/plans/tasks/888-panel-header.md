@@ -69,6 +69,10 @@ The right panel's toggle, tab row and plus sit on the sidebar top row's one vert
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4 (terminal) | 33.2 | 14.6 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-889-panel-header] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-892-panel-header-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.2 | 0.0 | - | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 65.0 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 84.6m wall; lines 70 vs 609; weight 3 vs -; review rounds 2
