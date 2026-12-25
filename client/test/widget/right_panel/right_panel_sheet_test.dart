@@ -20,6 +20,7 @@ import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/workspace_glass_surface.dart';
 
 import '../../helpers/fake_conversation_repository.dart';
 import '../../helpers/right_panel_registry.dart';
@@ -145,6 +146,29 @@ void main() {
     expect(sheet, findsNothing);
     expect(navigator.canPop(), isFalse, reason: 'only the modal sheet route was added');
     expect(find.byKey(const Key('home_marker')), findsOneWidget);
+  });
+
+  testWidgets('the sheet paints the shared workspace glass instead of an opaque surface', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+
+    await pumpSheetHost(tester, controller: controller);
+
+    final sheet = find.byKey(const Key('right_panel_sheet'));
+    expect(sheet, findsOneWidget);
+    expect(tester.widget(sheet), isA<WorkspaceGlassSurface>());
+    expect(
+      tester.widget<WorkspaceGlassSurface>(sheet).borderRadius,
+      const BorderRadius.vertical(top: Radius.circular(16)),
+      reason: 'the sheet keeps its rounded top over the shared glass',
+    );
+    final material = tester.widget<Material>(find.descendant(of: sheet, matching: find.byType(Material)).first);
+    expect(
+      material.type,
+      MaterialType.transparency,
+      reason: 'the sheet adds no opaque fill over the glass',
+    );
   });
 
   testWidgets('Android Back closes a file tab while another remains, then only the sheet', (

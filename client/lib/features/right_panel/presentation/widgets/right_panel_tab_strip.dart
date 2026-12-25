@@ -68,7 +68,10 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
       height: widget.height,
       child: Row(
         children: [
-          Expanded(
+          // Loose fit: the scroller takes only the tabs' width, so the plus
+          // stands right beside the last tab; when the tabs outgrow the row it
+          // takes the whole available width and only the tabs scroll.
+          Flexible(
             child: tabs.isEmpty
                 ? const SizedBox.shrink()
                 : SingleChildScrollView(

@@ -237,6 +237,17 @@ class RightPanelController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Reopens a dismissed panel on the tab that was active when it closed.
+  ///
+  /// [dismiss] keeps the tabs and their selection, so reopening restores the
+  /// owner's place instead of fronting a default tab. An empty panel has
+  /// nothing to restore and is left to the caller's default tabs.
+  void reopen() {
+    if (_isOpen || _tabs.isEmpty) return;
+    _isOpen = true;
+    notifyListeners();
+  }
+
   /// Whether the active tab holds an open file: the only state a dismiss
   /// intent closes before dismissing the panel. A tree-only Files tab is
   /// dismissed like any other non-file tab.

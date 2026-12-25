@@ -439,6 +439,38 @@ void main() {
     expect(find.byKey(const Key('right_panel_tree_pane')), findsOneWidget);
   });
 
+  testWidgets('an empty Files tab always shows the tree, and a direct file open keeps the hidden choice', (tester) async {
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
+      const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
+    ]);
+    await pumpTab(tester, tab: RightPanelTab.file('a.dart'));
+    expect(find.byKey(const Key('right_panel_tree_pane')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('right_panel_files_tree_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_tree_pane')), findsNothing);
+
+    // Opening a tree-only Files tab shows the tree again.
+    panel.open(const RightPanelTab.files());
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_tree_pane')), findsOneWidget);
+
+    // Switching back to the file tab keeps the owner's hidden choice.
+    panel.activate(RightPanelTab.file('a.dart'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_tree_pane')), findsNothing);
+
+    // And the empty tab shows it again.
+    panel.activate(const RightPanelTab.files());
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_tree_pane')), findsOneWidget);
+
+    // A direct file open from the conversation keeps the owner's choice.
+    panel.openFile('b.dart');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_tree_pane')), findsNothing);
+  });
+
   testWidgets('tree width drags to the 140 minimum and never below it', (tester) async {
     transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', [
       const WorkspaceTreeEntry(name: 'a.dart', path: '/repo/a.dart', relativePath: 'a.dart', isDirectory: false),
