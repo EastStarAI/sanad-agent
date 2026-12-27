@@ -1,6 +1,6 @@
 1.0.30
 
-- A right side panel with conversation details, workspace files and background tasks.
-- Long commands and questions continue in the background and return their result.
-- Sign in to connectors from one directory and switch their tools on or off.
-- Fixes for failure messages, resumed turns and the phone apps.
+- Open conversation details, workspace files and background tasks from a panel on your phone.
+- Long-running commands and unanswered questions can continue in the background. Results and answers appear in the conversation.
+- Browse connectors, sign in where supported and turn their tools on or off.
+- Clearer error messages and fixes for resuming conversations.

@@ -9,7 +9,7 @@ a clearer failure card, and fixes across the phone apps.
 
 ## Sanad Client
 
-- **Right side panel.** Every conversation opens a panel with three tabs:
+- **Right-side panel.** Open the panel from a conversation to find three tabs:
   Conversation details (title, state, workspace, device, model, context use),
   Files, and Background tasks. Drag the handle to resize the panel, and the
   last open tab is kept while you move between conversations. On phones and
@@ -22,11 +22,11 @@ a clearer failure card, and fixes across the phone apps.
   Reopening a file brings its existing tab forward instead of opening a second
   one.
 - **Files from your computer.** When the desktop Client and its Agent run on
-  the same machine, workspace files are read directly from disk and images up
-  to 5 MB preview in the viewer. Credential and key files and `.env` files
-  still go through the Agent.
+  the same machine, supported workspace files can open directly from disk,
+  including image previews up to 5 MB. Credential and key files and `.env`
+  files still go through the Agent.
 - **Background tools.** A shell command, a question, or a secret request that
-  is still waiting after one minute continues in the background on its own,
+  is still waiting after the default one-minute wait continues in the background,
   and the model can also start one in the background directly. The turn keeps
   going, and the result comes back into the conversation as a tool row of its
   own, even after an Agent restart. A waiting question's row stays collapsed
@@ -77,8 +77,7 @@ a clearer failure card, and fixes across the phone apps.
   message, so automatic compaction no longer starts too early.
 - **Malformed tool calls.** When a model writes tool arguments that are not a
   JSON object, the tool does not run, no permission is asked, and the model
-  receives the error as that tool's result and corrects itself in the same
-  turn.
+  receives the error as that tool's result and can try again in the same turn.
 - **Resumed turns keep their workspace.** A turn resumed after a restart sees
   the same folder its tools run in. A database holding old compaction rows
   that point to a deleted conversation no longer stops the Agent at start.
@@ -98,16 +97,16 @@ a clearer failure card, and fixes across the phone apps.
 
 - **One capabilities page** holds Skills, Connectors and Tools in three tabs.
   The Connectors tab lists a reviewed directory of services, many of which
-  need no account; sign in with OAuth where the service supports it, or enter
-  your own client ID and secret where it does not. A saved sign-in belongs to
+  need no account. Sign in with supported services; some require your own
+  OAuth client ID and secret. A saved sign-in belongs to
   the exact address it was given for, and revoking the authorization
   disconnects the service and drops its tools without deleting the connector.
   Tools can be switched on or off per server.
 
 ## Command line
 
-- `sanad` now waits up to 15 seconds for an Agent that is alive but busy
-  before reporting it as missing, when the Home has a live runtime record.
+- On startup, `sanad` can wait up to 15 seconds for a busy Agent when the
+  default Home has a live runtime record.
 - `sanad run` uses the route selected for the Home when no model flag is given.
 - `sanad providers usage <instance-id>` shows the account usage limits of one
   provider instance, and `sanad session show` prints how much of the context
@@ -126,4 +125,4 @@ and GitHub build provenance before installation.
 macOS and Android artifacts use their documented platform signatures. Linux and Windows artifacts are bound to the release through checksums, the immutable manifest, SBOM, and GitHub attestations.
 
 > [!NOTE]
-> **iOS:** The App Store publishes `Sanad Remote` `1.0.28` for iPhone and iPad. The iOS artifact for `1.0.30` is built and signed for `NanoSoft LY LLC`, uploaded to App Store Connect for TestFlight, and submitted for App Store review in parallel with this release, so it becomes part of the public downloads only after Apple approves it. Build number `30` corresponds to marketing version `1.0.30`.
+> **iOS:** Sanad Remote `1.0.30` for iPhone and iPad is distributed through the App Store, not as a GitHub download. Availability depends on App Store submission and Apple’s approval. Build number `30` corresponds to this version.
