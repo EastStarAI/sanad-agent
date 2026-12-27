@@ -333,9 +333,9 @@ duration is the call's whole run, carried on the entry from its settlement
 a call row still in the window contributes its own recorded runtime instead.
 The first row keeps its place,
 settled and without controls, and never repeats the result. While the task still
-runs or waits, its row's duration ticks from the call start on the one
-conversation clock the Background tasks list also reads; once it ends the row
-shows its recorded runtime. When the call is
+runs or waits, its row's duration ticks from the call start on the conversation
+clock (the Background tasks list ticks from the same start in its own pane);
+once it ends the row shows its recorded runtime. When the call is
 outside the loaded history window the entry's own additive
 `background_tool_name` and `background_tool_arguments` metadata supplies the
 identity the row names - the same display projection the ordinary row uses, and
