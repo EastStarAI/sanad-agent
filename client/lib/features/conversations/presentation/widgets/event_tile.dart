@@ -636,6 +636,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
     final startControls = Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         BackgroundToolControls(
           event: widget.event,
@@ -653,41 +654,36 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       onTap: canExpand ? _toggleExpanded : null,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 0.0, horizontal: 12.0),
-        child: SizedBox(
-          height: ToolRowMetrics.touchTargetHeight,
-          child: Directionality(
-            textDirection: textDirection,
-            child: Row(
-              children: [
-                _buildStatusIndicator(context),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ToolRowLayout(
-                    title: title,
-                    reserveTrailingColumns: isToolCall,
-                    leading: startControls,
-                    duration: isToolCall ? _buildToolHeaderTimer(context) : null,
-                  ),
+        padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 12.0),
+        child: Directionality(
+          textDirection: textDirection,
+          child: Row(
+            children: [
+              _buildStatusIndicator(context),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ToolRowLayout(
+                  title: title,
+                  leading: startControls,
+                  duration: isToolCall ? _buildToolHeaderTimer(context) : null,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _buildToolHeaderTimer(BuildContext context) {
+  Widget? _buildToolHeaderTimer(BuildContext context) {
     if (widget.event.kind != EventKind.toolCall) {
-      return const SizedBox.shrink();
+      return null;
     }
 
     final textStyle = AppTypography.text(
       context,
       fontSize: 11.5,
       fontWeight: FontWeight.w500,
-      height: 1.15,
       fontFeatures: const [FontFeature.tabularFigures()],
       color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
     );
@@ -732,7 +728,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       }
     }
 
-    return const SizedBox.shrink();
+    return null;
   }
 
   Widget _buildEventBody() {

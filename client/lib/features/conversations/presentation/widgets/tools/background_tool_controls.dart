@@ -120,7 +120,7 @@ class BackgroundToolControls extends StatelessWidget {
     required this.slot,
   });
 
-  static const double _phoneTouchTarget = 48.0;
+  static const double _phoneActionWidth = 48.0;
 
   final CanonicalEvent event;
   final BackgroundToolControlSlot slot;
@@ -134,6 +134,12 @@ class BackgroundToolControls extends StatelessWidget {
     required VoidCallback? onPressed,
   }) {
     final isMobile = AppPlatform.isMobile;
+    // Width only: the row's content height is the control's height, so a
+    // control never makes its row taller than a plain one or reaches into the
+    // neighbouring rows.
+    final BoxConstraints constraints = BoxConstraints.tightFor(
+      width: isMobile ? _phoneActionWidth : ConversationActionStyle.buttonSize,
+    );
     return Semantics(
       button: true,
       label: label,
@@ -143,19 +149,12 @@ class BackgroundToolControls extends StatelessWidget {
         style: isMobile
             ? IconButton.styleFrom(
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                minimumSize: const Size(_phoneTouchTarget, _phoneTouchTarget),
-                maximumSize: const Size(_phoneTouchTarget, _phoneTouchTarget),
                 padding: EdgeInsets.zero,
                 visualDensity: VisualDensity.standard,
               )
             : ConversationActionStyle.buttonStyle,
-        visualDensity: isMobile ? VisualDensity.standard : VisualDensity.compact,
-        constraints: isMobile
-            ? const BoxConstraints.tightFor(
-                width: _phoneTouchTarget,
-                height: _phoneTouchTarget,
-              )
-            : ConversationActionStyle.constraints,
+        visualDensity: VisualDensity.standard,
+        constraints: constraints,
         padding: EdgeInsets.zero,
         onPressed: onPressed,
         icon: Icon(

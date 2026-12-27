@@ -24,7 +24,6 @@ class RunningDurationText extends StatelessWidget {
       context,
       fontSize: 11.5,
       fontWeight: FontWeight.w500,
-      height: 1.15,
       fontFeatures: const [FontFeature.tabularFigures()],
       color: Theme.of(
         context,

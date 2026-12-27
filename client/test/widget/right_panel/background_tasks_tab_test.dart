@@ -15,6 +15,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_st
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/domain/workspace_file_source.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
@@ -462,7 +463,7 @@ void main() {
 
     expect(find.byKey(const Key('background_task_details_task-a')), findsNothing);
 
-    await tester.tap(find.byKey(const Key('background_task_task-a')));
+    await tester.tap(find.byKey(const Key('background_task_title_task-a')));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('background_task_details_task-a')), findsOneWidget);
@@ -473,7 +474,7 @@ void main() {
     expect(find.byKey(const Key('background_task_finished_task-a')), findsNothing);
     expect(find.byKey(const Key('background_task_result_task-a')), findsNothing);
 
-    await tester.tap(find.byKey(const Key('background_task_task-a')));
+    await tester.tap(find.byKey(const Key('background_task_title_task-a')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('background_task_details_task-a')), findsNothing);
   });
@@ -754,7 +755,7 @@ void main() {
       events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
     );
 
-    await tester.tap(find.byKey(const Key('background_task_task-a')));
+    await tester.tap(find.byKey(const Key('background_task_title_task-a')));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('background_task_details_task-a')), findsOneWidget);
@@ -775,16 +776,25 @@ void main() {
       size: const Size(360, 800),
     );
 
+    final stopSize = tester.getSize(find.byKey(const Key('background_task_stop_$liveId')));
+    expect(stopSize.width, 48);
     expect(
-      tester.getSize(find.byKey(const Key('background_task_stop_$liveId'))),
-      const Size(48, 48),
-      reason: 'the stop stays a touch target in the sheet',
+      stopSize.height,
+      tester
+          .getSize(
+            find.ancestor(
+              of: find.byKey(const Key('background_task_stop_$liveId')),
+              matching: find.byType(ToolRowLayout),
+            ),
+          )
+          .height,
+      reason: 'the stop stays inside its row in the sheet',
     );
     expect(find.text('بانتظارك'), findsWidgets);
     expect(find.byKey(const Key('waiting_request_req-ar')), findsOneWidget);
     expect(find.byKey(const Key('background_tasks_skip_all')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('background_task_$secondId')));
+    await tester.tap(find.byKey(const Key('background_task_title_$secondId')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('background_task_details_$secondId')), findsOneWidget);
     expect(find.text('قيد التشغيل'), findsWidgets);
@@ -862,7 +872,7 @@ void main() {
     expect(find.byKey(const Key('background_task_id_task-a')), findsNothing);
     expect(_titleText(tester, 'task-a'), contains('sleep 10'));
 
-    await tester.tap(find.byKey(const Key('background_task_task-a')));
+    await tester.tap(find.byKey(const Key('background_task_title_task-a')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('background_task_details_task-a')), findsOneWidget);
   });

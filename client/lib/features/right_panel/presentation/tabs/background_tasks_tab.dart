@@ -514,7 +514,7 @@ class _RunningTaskTile extends StatelessWidget {
     final detail = task.toolDetail.trim().isNotEmpty
         ? task.toolDetail.trim()
         : ToolPresentationHelper.cleanToolTitle(task.toolName);
-    const actionSize = 48.0;
+    const actionWidth = 48.0;
 
     final title = Row(
       children: [
@@ -558,6 +558,7 @@ class _RunningTaskTile extends StatelessWidget {
 
     final startControls = Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ToolBackgroundMark(key: Key('background_task_mark_${task.taskId}')),
         if (canStop)
@@ -568,7 +569,9 @@ class _RunningTaskTile extends StatelessWidget {
             icon: const Icon(Icons.stop_rounded, size: 20),
             color: ConversationActionStyle.iconColor(context),
             padding: EdgeInsets.zero,
-            constraints: BoxConstraints.tightFor(width: actionSize, height: actionSize),
+            style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+            visualDensity: VisualDensity.standard,
+            constraints: BoxConstraints.tightFor(width: actionWidth),
           ),
       ],
     );
@@ -580,11 +583,13 @@ class _RunningTaskTile extends StatelessWidget {
           key: Key('background_task_${task.taskId}'),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(12, 11, 6, 11),
+            padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 6, 4),
             child: ToolRowLayout(
               title: title,
               leading: startControls,
-              duration: _RunningTaskDuration(task: task),
+              duration: (task.startedAt ?? task.movedAt) == null
+                  ? null
+                  : _RunningTaskDuration(task: task),
             ),
           ),
         ),
