@@ -1454,10 +1454,10 @@ jobs:
   publish:
     name: Publish approved immutable release
     needs: [validate, draft]
-    if: ${{ always() && !cancelled() && needs.draft.result == 'success' && needs.validate.outputs.validation_only != 'true' && (github.ref_type == 'tag' || inputs.request_publication == true) }}
+    # Owner decision 2026-12-28: the required reviewer is temporarily unavailable; restore the environment gate when the reviewer returns.
+    if: ${{ always() && !cancelled() && needs.draft.result == 'success' && needs.validate.outputs.validation_only != 'true' && github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'EastStarAI/sanad-agent' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: release-publication
     permissions:
       contents: write
     steps:

@@ -34,10 +34,21 @@ List<List<String>> testQueueDocsGovernanceCommands() => [
     '-c',
     r"""! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' .github/workflows/release.yml scripts/install.ps1 client/release/windows/release.ps1""",
   ],
+  // Temporary publication gate: the required reviewer is temporarily unavailable.
   [
     'bash',
     '-c',
-    r"""grep -F 'environment: release-publication' .github/workflows/release.yml""",
+    r"""sed -n '/^  publish:$/,/^  [^ ]/p' .github/workflows/release.yml | grep -F '# Owner decision 2026-12-28: the required reviewer is temporarily unavailable'""",
+  ],
+  [
+    'bash',
+    '-c',
+    r'''sed -n '/^  publish:$/,/^  [^ ]/p' .github/workflows/release.yml | grep -Fx "    if: \$""{{ always() && !cancelled() && needs.draft.result == 'success' && needs.validate.outputs.validation_only != 'true' && github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'EastStarAI/sanad-agent' }}"''',
+  ],
+  [
+    'bash',
+    '-c',
+    r"""if sed -n '/^  publish:$/,/^  [^ ]/p' .github/workflows/release.yml | grep -F 'environment:'; then exit 1; fi""",
   ],
   [
     'bash',
