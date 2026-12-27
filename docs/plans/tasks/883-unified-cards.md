@@ -66,6 +66,14 @@ whole above the composer at reading direction and narrow widths.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-| --- | --- | --- | --- | --- | --- |
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4 (terminal) | 30.3 | 65.9 | rework round | 4 attempts; route terminal-only; rework round 65.9m |
+| reviewer r1 [review-900-tool-row-result] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 4.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-902-tool-row-result-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-904-tool-row-result-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.5 | 0.0 | - | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 37.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-906-row-timer] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.0 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-908-row-clock] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.7 | 0.0 | - | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 14.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: filled by the coordinator at landing.
+Estimate vs actual: time - vs 110.8m wall; lines - vs -; weight - vs -; review rounds 5
