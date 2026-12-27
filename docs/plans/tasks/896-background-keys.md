@@ -71,6 +71,8 @@ or secret form as shell-only and reports no background parameter.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---:|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 10.0 | 0.0 | - | route terminal-only |
+| reviewer r1 | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.8 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 13.1m wall; lines 80 vs 566; weight 3 vs -; review rounds 1
