@@ -213,7 +213,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Running'), findsOneWidget);
+    expect(find.byKey(const Key('background_task_title_task-w')), findsOneWidget);
     expect(find.text('Waiting for you'), findsNothing);
     expect(projection.projectionCount, 2);
 

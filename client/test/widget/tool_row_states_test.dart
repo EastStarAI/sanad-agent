@@ -1,0 +1,676 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/copy_button.dart';
+import 'package:sanad_client/utils/app_platform.dart';
+
+class _HostDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
+  _HostDeviceCubit(DeviceConfig device) : super(DeviceActive(activeAgent: device, agents: [device]));
+
+  void setOnline(bool value) {
+    final current = state;
+    if (current is! DeviceActive) return;
+    final updated = current.activeAgent.copyWith(isOnline: value);
+    emit(DeviceActive(activeAgent: updated, agents: [updated]));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _HostCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {
+  _HostCapabilitiesCubit()
+    : super(
+        const DeviceCapabilitiesState(
+          capabilitiesByAgentId: {
+            'agent-1': Capability(backgroundCapableTools: {'shell_execute'}),
+          },
+        ),
+      );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _HostInputCubit extends Cubit<ConversationInputState> implements ConversationInputCubit {
+  _HostInputCubit() : super(const ConversationInputState());
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+CanonicalEvent _toolEvent({
+  String id = 'tool-1',
+  String toolName = 'shell_execute',
+  EventStatus status = EventStatus.done,
+  String? toolCallId = 'call-1',
+  int? runtimeMs,
+  Map<String, dynamic>? metadata,
+  String command = 'sleep 10',
+}) => CanonicalEvent(
+  id: id,
+  kind: EventKind.toolCall,
+  status: status,
+  text: '',
+  timestamp: DateTime.utc(2026, 1, 1, 12),
+  runtimeMs: runtimeMs,
+  toolCallId: toolCallId,
+  tool: {
+    'name': toolName,
+    'input': {'command': command},
+    'output': status == EventStatus.running ? null : 'done',
+  },
+  metadata: metadata,
+);
+
+CanonicalEvent _backgroundEvent({String state = 'running'}) => _toolEvent(
+  id: 'tool-bg',
+  toolCallId: 'call-1',
+  metadata: {
+    'background': {
+      'state': state,
+      'task_id': 'task-12345678-abcd',
+      'moved_at': '2026-01-01T12:00:30.000Z',
+    },
+  },
+);
+
+Widget _host(
+  Widget child, {
+  Set<String> tools = const {'shell_execute'},
+  VoidCallback? openBackgroundTasks,
+  void Function(String)? onSend,
+  void Function(String)? onCancel,
+  bool online = true,
+  double textScale = 1.0,
+  ValueNotifier<DateTime>? clock,
+  Locale locale = const Locale('en'),
+  TextDirection? direction,
+}) {
+  Widget body = RightPanelOpenIntent(
+    openFile: (_) {},
+    openBackgroundTasks: openBackgroundTasks,
+    child: BackgroundToolControlsScope(
+      backgroundCapableTools: tools,
+      onSendToBackground: (id) async => onSend?.call(id),
+      onCancelToolCall: (id) async => onCancel?.call(id),
+      online: online,
+      child: child,
+    ),
+  );
+  if (clock != null) body = ConversationClockScope(clock: clock, child: body);
+  if (direction != null) body = Directionality(textDirection: direction, child: body);
+  return MaterialApp(
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+      child: child!,
+    ),
+    home: Scaffold(body: body),
+  );
+}
+
+void main() {
+  testWidgets('mobile foreground running row has only the layers send control at a large touch target', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final sent = <String>[];
+    await tester.pumpWidget(
+      _host(
+        EventTile(event: _toolEvent(status: EventStatus.running)),
+        onSend: sent.add,
+      ),
+    );
+
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    expect(send, findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_background_mark_task-12345678-abcd')), findsNothing);
+    expect(find.text('Send to background'), findsNothing);
+    expect(find.byTooltip('Send to background'), findsOneWidget);
+    final sendSize = tester.getSize(send);
+    expect(sendSize.width, greaterThanOrEqualTo(44));
+    expect(sendSize.height, greaterThanOrEqualTo(44));
+    final icon = tester.widget<Icon>(find.descendant(of: send, matching: find.byType(Icon)));
+    expect(icon.icon, Icons.layers_outlined);
+    expect(icon.size, ConversationActionStyle.iconSize);
+
+    await tester.tap(send);
+    await tester.pump();
+    expect(sent, ['call-1']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('mobile tool row stays compact while keeping the full touch target', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    await tester.pumpWidget(
+      _host(EventTile(event: _toolEvent(status: EventStatus.running))),
+    );
+
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    expect(tester.getSize(send).height, greaterThanOrEqualTo(44));
+    expect(tester.getSize(find.byType(ToolRowLayout)).height, lessThanOrEqualTo(30));
+  });
+
+  testWidgets('phone edge taps reach Send, Stop and the interactive background mark', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final sent = <String>[];
+    final cancelled = <String>[];
+    var opened = 0;
+
+    await tester.pumpWidget(
+      _host(
+        Padding(
+          padding: const EdgeInsets.only(top: 100),
+          child: EventTile(event: _toolEvent(status: EventStatus.running)),
+        ),
+        onSend: sent.add,
+      ),
+    );
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    final sendRect = tester.getRect(send);
+    expect(sendRect.height, greaterThanOrEqualTo(48));
+    await tester.tapAt(Offset(sendRect.center.dx, sendRect.top + 1));
+    await tester.tapAt(Offset(sendRect.center.dx, sendRect.bottom - 1));
+    await tester.pump();
+    expect(sent, ['call-1', 'call-1']);
+
+    await tester.pumpWidget(
+      _host(
+        Padding(
+          padding: const EdgeInsets.only(top: 100),
+          child: EventTile(event: _backgroundEvent()),
+        ),
+        onCancel: cancelled.add,
+        openBackgroundTasks: () => opened++,
+      ),
+    );
+    final stop = find.byKey(const Key('tool_cancel_call_call-1'));
+    final stopRect = tester.getRect(stop);
+    await tester.tapAt(Offset(stopRect.center.dx, stopRect.top + 1));
+    await tester.tapAt(Offset(stopRect.center.dx, stopRect.bottom - 1));
+    await tester.pump();
+    expect(cancelled, ['call-1', 'call-1']);
+
+    final mark = find.byKey(const Key('tool_open_background_tasks_call-1'));
+    final markCenter = tester.getCenter(mark);
+    await tester.tapAt(markCenter + const Offset(0, -19));
+    await tester.tapAt(markCenter + const Offset(0, 19));
+    await tester.pump();
+    expect(opened, 2, reason: 'the whole interactive mark hit area opens the panel');
+  });
+
+  testWidgets('offline tool row disables send and stop and sends nothing', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final sent = <String>[];
+    final cancelled = <String>[];
+    await tester.pumpWidget(
+      _host(
+        EventTile(event: _toolEvent(status: EventStatus.running)),
+        onSend: sent.add,
+        online: false,
+      ),
+    );
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    expect(tester.widget<IconButton>(send).onPressed, isNull);
+    await tester.tap(send);
+    await tester.pump();
+    expect(sent, isEmpty);
+
+    await tester.pumpWidget(
+      _host(
+        EventTile(event: _backgroundEvent()),
+        onCancel: cancelled.add,
+        online: false,
+      ),
+    );
+    final stop = find.byKey(const Key('tool_cancel_call_call-1'));
+    expect(tester.widget<IconButton>(stop).onPressed, isNull);
+    await tester.tap(stop);
+    await tester.pump();
+    expect(cancelled, isEmpty);
+  });
+
+  testWidgets('a running event with terminal background metadata offers no send', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final sent = <String>[];
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(
+            status: EventStatus.running,
+            metadata: const {
+              'background': {
+                'state': 'done',
+                'task_id': 'task-done',
+                'moved_at': '2026-01-01T12:00:30.000Z',
+              },
+            },
+          ),
+        ),
+        onSend: sent.add,
+      ),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+  });
+
+  testWidgets('a long duration is not clipped in the row', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(runtimeMs: const Duration(hours: 12, minutes: 34, seconds: 56).inMilliseconds),
+        ),
+        textScale: 2.0,
+      ),
+    );
+    final runtime = find.byKey(const Key('tool_header_runtime'));
+    expect(runtime, findsOneWidget);
+    expect(tester.widget<Text>(runtime).overflow, isNot(TextOverflow.ellipsis));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the production host follows the Agent online state', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final device = DeviceConfig(id: 'agent-1', name: 'Mac', isOnline: false);
+    final deviceCubit = _HostDeviceCubit(device);
+    final capabilitiesCubit = _HostCapabilitiesCubit();
+    final inputCubit = _HostInputCubit();
+    addTearDown(() async {
+      await deviceCubit.close();
+      await capabilitiesCubit.close();
+      await inputCubit.close();
+    });
+
+    Future<void> pumpHost() => tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider<DeviceCubit>.value(value: deviceCubit),
+          BlocProvider<DeviceCapabilitiesCubit>.value(value: capabilitiesCubit),
+          BlocProvider<ConversationInputCubit>.value(value: inputCubit),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: BackgroundToolControlsHost(
+              deviceId: 'agent-1',
+              child: EventTile(event: _toolEvent(status: EventStatus.running)),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await pumpHost();
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    expect(tester.widget<IconButton>(send).onPressed, isNull);
+
+    deviceCubit.setOnline(true);
+    await tester.pump();
+    expect(tester.widget<IconButton>(send).onPressed, isNotNull);
+  });
+
+  testWidgets('desktop foreground running row keeps an icon-only compact control', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    await tester.pumpWidget(
+      _host(EventTile(event: _toolEvent(status: EventStatus.running))),
+    );
+
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    expect(send, findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+    final size = tester.getSize(send);
+    expect(size.width, lessThanOrEqualTo(32));
+    expect(size.height, lessThanOrEqualTo(32));
+    expect(find.text('Send to background'), findsNothing);
+    expect(find.byTooltip('Send to background'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('background running row has the tappable layers mark and only the stop control', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var opened = 0;
+    final cancelled = <String>[];
+    await tester.pumpWidget(
+      _host(
+        EventTile(event: _backgroundEvent()),
+        openBackgroundTasks: () => opened++,
+        onCancel: cancelled.add,
+      ),
+    );
+
+    final mark = find.byKey(const Key('tool_background_mark_task-12345678-abcd'));
+    final open = find.byKey(const Key('tool_open_background_tasks_call-1'));
+    final stop = find.byKey(const Key('tool_cancel_call_call-1'));
+    expect(mark, findsOneWidget);
+    expect(open, findsOneWidget);
+    expect(stop, findsOneWidget);
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.textContaining('Background'), findsNothing);
+    expect(find.textContaining('task-123'), findsNothing);
+    expect(find.byIcon(Icons.layers), findsOneWidget);
+    expect(find.byIcon(Icons.schedule_rounded), findsNothing);
+    expect(tester.getSize(open).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(open).height, greaterThanOrEqualTo(44));
+    expect(find.byTooltip('Stop'), findsOneWidget);
+    final stopIcon = tester.widget<Icon>(find.descendant(of: stop, matching: find.byType(Icon)));
+    expect(stopIcon.icon, Icons.stop_rounded);
+    expect(stopIcon.size, ConversationActionStyle.iconSize);
+    expect(stopIcon.color, ConversationActionStyle.iconColor(tester.element(stop)));
+    expect(tester.getSize(stop).width, greaterThanOrEqualTo(44));
+
+    await tester.tap(open);
+    await tester.pump();
+    expect(opened, 1);
+    await tester.tap(stop);
+    await tester.pump();
+    expect(cancelled, ['call-1']);
+  });
+
+  for (final state in const ['running', 'awaiting_user']) {
+    testWidgets('a moved $state task keeps the real time moving like the panel row', (tester) async {
+      final clock = ValueNotifier<DateTime>(DateTime.utc(2026, 1, 1, 12, 0, 35));
+      addTearDown(clock.dispose);
+      await tester.pumpWidget(
+        _host(EventTile(event: _backgroundEvent(state: state)), clock: clock),
+      );
+
+      // Counted from the call start (the move time when none was recorded) on
+      // the one conversation clock, never the frozen time to the move.
+      expect(find.byKey(const Key('tool_header_timer')), findsOneWidget);
+      expect(find.text('5s'), findsOneWidget);
+
+      clock.value = DateTime.utc(2026, 1, 1, 12, 0, 40);
+      await tester.pump();
+      expect(find.text('10s'), findsOneWidget);
+    });
+  }
+
+  testWidgets('a moved waiting question keeps its mark and the same Stop', (tester) async {
+    final cancelled = <String>[];
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: CanonicalEvent(
+            id: 'ask-bg',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            timestamp: DateTime.utc(2026, 1, 1, 12),
+            toolCallId: 'call-ask',
+            metadata: const {
+              'background': {
+                'state': 'awaiting_user',
+                'task_id': 'task-12345678-abcd',
+                'moved_at': '2026-01-01T12:00:30.000Z',
+              },
+            },
+            tool: const {
+              'name': 'system_ask_user',
+              'input': '{"questions":[{"question":"Which mode?"}]}',
+              'output': 'Still running in the background as task task-12345678-abcd.',
+            },
+          ),
+        ),
+        tools: const {'system_ask_user'},
+        onCancel: cancelled.add,
+      ),
+    );
+
+    // The moved question keeps the ordinary header, so it carries the same
+    // mark and the same Stop as every other moved tool.
+    expect(
+      find.byKey(const Key('tool_background_mark_task-12345678-abcd')),
+      findsOneWidget,
+    );
+    final stop = find.byKey(const Key('tool_cancel_call_call-ask'));
+    expect(stop, findsOneWidget);
+    expect(find.byKey(const Key('tool_send_to_background_call-ask')), findsNothing);
+    expect(find.byTooltip('Stop'), findsOneWidget);
+    // Its waiting card is unchanged, and because that card asks the question
+    // the row itself stays collapsed until the reader opens it.
+    expect(find.byKey(const Key('ask_user_waiting_for_answer')), findsNothing);
+    expect(find.text('Waiting for your answer'), findsNothing);
+    expect(find.text('Which mode?'), findsNothing);
+    expect(find.textContaining('Still running in the background'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.chevron_right));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ask_user_waiting_for_answer')), findsOneWidget);
+    expect(find.text('Waiting for your answer'), findsOneWidget);
+    expect(find.text('Which mode?'), findsOneWidget);
+
+    await tester.tap(stop);
+    await tester.pump();
+    expect(cancelled, ['call-ask']);
+  });
+
+  testWidgets('completed foreground row keeps only its duration and no background entry', (tester) async {
+    await tester.pumpWidget(
+      _host(EventTile(event: _toolEvent(runtimeMs: 400))),
+    );
+
+    expect(find.byKey(const Key('tool_header_runtime')), findsOneWidget);
+    expect(find.text('0.4s'), findsOneWidget);
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_open_background_tasks_call-1')), findsNothing);
+  });
+
+  testWidgets('settled background row keeps the mark and open entry but no action', (tester) async {
+    var opened = 0;
+    final event = _toolEvent(
+      runtimeMs: 1200,
+      metadata: const {
+        'background': {
+          'state': 'done',
+          'task_id': 'task-1',
+          'moved_at': '2026-01-01T12:00:30.000Z',
+        },
+      },
+    );
+    await tester.pumpWidget(
+      _host(EventTile(event: event), openBackgroundTasks: () => opened++),
+    );
+
+    expect(find.byKey(const Key('tool_background_mark_task-1')), findsOneWidget);
+    expect(find.byKey(const Key('tool_open_background_tasks_call-1')), findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    await tester.tap(find.byKey(const Key('tool_open_background_tasks_call-1')));
+    await tester.pump();
+    expect(opened, 1);
+  });
+
+  testWidgets('unsupported tool hides controls and keeps the mark as a quiet tooltip', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        EventTile(event: _backgroundEvent()),
+        tools: const {'shell_execute'},
+        openBackgroundTasks: () {},
+      ),
+    );
+    // Rename the tool to one the Agent did not advertise.
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(
+            toolName: 'read_file',
+            metadata: const {
+              'background': {
+                'state': 'running',
+                'task_id': 'task-r',
+                'moved_at': '2026-01-01T12:00:30.000Z',
+              },
+            },
+          ),
+        ),
+        tools: const {'shell_execute'},
+        openBackgroundTasks: () {},
+      ),
+    );
+
+    expect(find.byKey(const Key('tool_background_mark_task-r')), findsOneWidget);
+    expect(find.byKey(const Key('tool_open_background_tasks_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byTooltip('Background'), findsOneWidget);
+    expect(find.byTooltip('Open background tasks'), findsNothing);
+
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(toolName: 'read_file', status: EventStatus.running),
+        ),
+        tools: const {'shell_execute'},
+      ),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+  });
+
+  testWidgets('durations align in one column across foreground, background, and running rows', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final clock = ValueNotifier<DateTime>(DateTime.utc(2026, 1, 1, 12, 0, 3));
+    addTearDown(clock.dispose);
+    await tester.pumpWidget(
+      _host(
+        Column(
+          children: [
+            EventTile(event: _toolEvent(id: 'done-1', runtimeMs: 400)),
+            EventTile(
+              event: _toolEvent(
+                id: 'done-bg',
+                runtimeMs: 1200,
+                metadata: const {
+                  'background': {
+                    'state': 'done',
+                    'task_id': 'task-done',
+                    'moved_at': '2026-01-01T12:00:30.000Z',
+                  },
+                },
+              ),
+            ),
+            EventTile(
+              event: _toolEvent(
+                id: 'running-1',
+                status: EventStatus.running,
+                metadata: const {
+                  'started_at': '2026-01-01T12:00:00.000Z',
+                },
+              ),
+            ),
+          ],
+        ),
+        clock: clock,
+      ),
+    );
+
+    final runtimes = find.byKey(const Key('tool_header_runtime'));
+    expect(runtimes, findsNWidgets(2));
+    final running = find.byKey(const Key('tool_header_timer'));
+    expect(running, findsOneWidget);
+    expect(find.text('3s'), findsOneWidget);
+    final xs = [
+      tester.getCenter(runtimes.at(0)).dx,
+      tester.getCenter(runtimes.at(1)).dx,
+      tester.getCenter(running).dx,
+    ];
+    expect(xs[1], closeTo(xs[0], 0.01));
+    expect(xs[2], closeTo(xs[0], 0.01));
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsOneWidget);
+  });
+
+  testWidgets('start controls follow the tool name and the duration stays at the end in en and ar', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    double dx(Finder finder) => tester.getCenter(finder).dx;
+
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      final rtl = locale.languageCode == 'ar';
+      final direction = rtl ? TextDirection.rtl : TextDirection.ltr;
+      // Positive when [later] sits after [earlier] in the reading direction.
+      double after(double later, double earlier) => rtl ? earlier - later : later - earlier;
+
+      await tester.pumpWidget(
+        _host(
+          EventTile(
+            event: _toolEvent(
+              status: EventStatus.running,
+              metadata: const {'started_at': '2026-01-01T12:00:00.000Z'},
+            ),
+          ),
+          locale: locale,
+          direction: direction,
+        ),
+      );
+      final send = find.byKey(const Key('tool_send_to_background_call-1'));
+      expect(send, findsOneWidget, reason: locale.languageCode);
+      expect(after(dx(send), dx(find.byIcon(Icons.chevron_right))), greaterThan(0), reason: locale.languageCode);
+      expect(
+        after(dx(find.byKey(const Key('tool_header_timer'))), dx(send)),
+        greaterThan(0),
+        reason: 'the duration is the end side',
+      );
+
+      await tester.pumpWidget(
+        _host(
+          EventTile(
+            event: _toolEvent(
+              status: EventStatus.running,
+              metadata: const {
+                'started_at': '2026-01-01T12:00:00.000Z',
+                'background': {
+                  'state': 'running',
+                  'task_id': 'task-12345678-abcd',
+                  'moved_at': '2026-01-01T12:00:30.000Z',
+                },
+              },
+            ),
+          ),
+          locale: locale,
+          direction: direction,
+        ),
+      );
+      final mark = find.byKey(const Key('tool_background_mark_task-12345678-abcd'));
+      final stop = find.byKey(const Key('tool_cancel_call_call-1'));
+      expect(mark, findsOneWidget, reason: locale.languageCode);
+      expect(stop, findsOneWidget, reason: locale.languageCode);
+      expect(after(dx(mark), dx(find.byIcon(Icons.chevron_right))), greaterThan(0), reason: locale.languageCode);
+      expect(after(dx(stop), dx(mark)), greaterThan(0), reason: 'Stop follows the mark');
+      expect(
+        after(dx(find.byKey(const Key('tool_header_timer'))), dx(stop)),
+        greaterThan(0),
+        reason: 'the duration is the end side',
+      );
+    }
+  });
+}

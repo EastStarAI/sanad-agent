@@ -284,10 +284,15 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       _pendingCardReveal.reveal(sessionId, requestId);
 
   /// Skips one waiting request through the same conversation cubit its card
-  /// uses; the Agent never runs a skipped permission's command. Returns
-  /// whether the answer was sent so the tab can say when it was not.
-  Future<bool> _skipWaitingRequest(DeviceSuspendedRequest request) =>
-      context.read<ConversationInputCubit>().skipPendingSuspendedRequest(request: request);
+  /// uses; the Agent never runs a skipped permission's command. A question
+  /// request keeps its all-questions skip payload.
+  Future<bool> _skipWaitingRequest(DeviceSuspendedRequest request) {
+    final input = context.read<ConversationInputCubit>();
+    if (request.toolName == 'system_ask_user' && request.questions.isNotEmpty) {
+      return input.skipAllClarifyingQuestions(request: request);
+    }
+    return input.skipPendingSuspendedRequest(request: request);
+  }
 
   void _syncOpenFileTabs() {
     _fileViewerStore.syncOpenPaths(
@@ -648,61 +653,59 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
 
     return ConversationSearchShortcut(
       child: BlocListener<SessionCubit, SessionState>(
-      listenWhen: (previous, current) {
-        final previousSession = previous.selectedSession;
-        final currentSession = current.selectedSession;
-        return previousSession?.id != currentSession?.id || previousSession?.deviceId != currentSession?.deviceId;
-      },
-      listener: (context, state) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!context.mounted) return;
-          final session = state.selectedSession;
-          final deviceId = session?.deviceId;
-          if (session == null || deviceId == null || session.id.isEmpty) return;
-          // Only the first send that still owns its route may move it: the
-          // typed draft it started from is carried by the submission, never
-          // read back from the current history. Every other selection change
-          // belongs to an explicit navigation (sidebar tap, Back/Forward, deep
-          // link) that already owns the route, so it must never be overridden.
-          final draft = context
-              .read<SessionMessagesCubit>()
-              .takeFirstTurnDraft(session.id);
-          if (draft == null) return;
-          final historyCtrl = getIt<ConversationHistoryController>();
-          final destination = ConversationDestination.session(
-            deviceId: deviceId,
-            sessionId: session.id,
-          );
-          navTrace(
-            'home.selectionListener',
-            'promote ${destTrace(draft)} -> ${destTrace(destination)}',
-          );
-          if (_goAutomatically(destination, from: draft)) {
-            historyCtrl.replaceCurrent(destination);
-          }
-        });
-      },
-      child: BlocListener<DeviceCubit, DeviceState>(
         listenWhen: (previous, current) {
-          final previousDevice = previous is DeviceActive ? previous.activeAgent : null;
-          final currentDevice = current is DeviceActive ? current.activeAgent : null;
-          if (previousDevice?.id != currentDevice?.id) return true;
-          // Entering the zero-device state is a Home-eligibility change even
-          // when the active device did not change shape (pending -> empty).
-          if (AccountLanding.shouldLeaveHome(current)) return true;
-          return previousDevice?.isOnline != currentDevice?.isOnline;
+          final previousSession = previous.selectedSession;
+          final currentSession = current.selectedSession;
+          return previousSession?.id != currentSession?.id || previousSession?.deviceId != currentSession?.deviceId;
         },
         listener: (context, state) {
-          _leaveHomeWhenNoDeviceSurface();
-          final activeDevice = state is DeviceActive ? state.activeAgent : null;
-          if (_skippedDeviceId != null && _skippedDeviceId != activeDevice?.id) {
-            _skippedDeviceId = null;
-          }
-          unawaited(_checkProviderSetupForActiveDevice(state));
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!context.mounted) return;
+            final session = state.selectedSession;
+            final deviceId = session?.deviceId;
+            if (session == null || deviceId == null || session.id.isEmpty) return;
+            // Only the first send that still owns its route may move it: the
+            // typed draft it started from is carried by the submission, never
+            // read back from the current history. Every other selection change
+            // belongs to an explicit navigation (sidebar tap, Back/Forward, deep
+            // link) that already owns the route, so it must never be overridden.
+            final draft = context.read<SessionMessagesCubit>().takeFirstTurnDraft(session.id);
+            if (draft == null) return;
+            final historyCtrl = getIt<ConversationHistoryController>();
+            final destination = ConversationDestination.session(
+              deviceId: deviceId,
+              sessionId: session.id,
+            );
+            navTrace(
+              'home.selectionListener',
+              'promote ${destTrace(draft)} -> ${destTrace(destination)}',
+            );
+            if (_goAutomatically(destination, from: draft)) {
+              historyCtrl.replaceCurrent(destination);
+            }
+          });
         },
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isDesktop = constraints.maxWidth > _tabletBreakpoint;
+        child: BlocListener<DeviceCubit, DeviceState>(
+          listenWhen: (previous, current) {
+            final previousDevice = previous is DeviceActive ? previous.activeAgent : null;
+            final currentDevice = current is DeviceActive ? current.activeAgent : null;
+            if (previousDevice?.id != currentDevice?.id) return true;
+            // Entering the zero-device state is a Home-eligibility change even
+            // when the active device did not change shape (pending -> empty).
+            if (AccountLanding.shouldLeaveHome(current)) return true;
+            return previousDevice?.isOnline != currentDevice?.isOnline;
+          },
+          listener: (context, state) {
+            _leaveHomeWhenNoDeviceSurface();
+            final activeDevice = state is DeviceActive ? state.activeAgent : null;
+            if (_skippedDeviceId != null && _skippedDeviceId != activeDevice?.id) {
+              _skippedDeviceId = null;
+            }
+            unawaited(_checkProviderSetupForActiveDevice(state));
+          },
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isDesktop = constraints.maxWidth > _tabletBreakpoint;
 
             return ValueListenableBuilder<bool>(
               valueListenable: WindowManagerService.compactModeListenable,
@@ -749,17 +752,17 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                                 readiness: readiness,
                               ),
                               onSkip: () => _dismissProviderSetupGate(skipped: true),
-                            ),
-                        ],
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      ), // end BlocListener<DeviceCubit>
+                  );
+                },
+              );
+            },
+          ),
+        ), // end BlocListener<DeviceCubit>
       ), // end ConversationSearchShortcut
     );
   }

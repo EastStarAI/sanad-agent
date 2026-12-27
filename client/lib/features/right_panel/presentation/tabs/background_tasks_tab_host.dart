@@ -52,8 +52,7 @@ class BackgroundTasksTabHost extends StatefulWidget {
 }
 
 class _BackgroundTasksTabHostState extends State<BackgroundTasksTabHost> {
-  late final BackgroundTasksProjection _projection =
-      widget.projection ?? BackgroundTasksProjection();
+  late final BackgroundTasksProjection _projection = widget.projection ?? BackgroundTasksProjection();
 
   @override
   Widget build(BuildContext context) {

@@ -882,10 +882,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Clarifying Question (1 of 2)'), findsOneWidget);
+    expect(find.text('Clarifying question'), findsOneWidget);
+    expect(find.text('1/2'), findsOneWidget);
     await tester.tap(find.byKey(const Key('predefined_option_1')));
     await tester.pumpAndSettle();
-    expect(find.text('Clarifying Question (2 of 2)'), findsOneWidget);
+    expect(find.text('2/2'), findsOneWidget);
 
     inputCubit.emitSessionMessagesState(
       SessionMessagesState(
@@ -912,8 +913,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Clarifying Question (1 of 1)'), findsOneWidget);
-    expect(find.text('1  Option A'), findsOneWidget);
+    expect(find.text('1/1'), findsOneWidget);
+    expect(find.text('Option A'), findsOneWidget);
     expect(find.text('Back to previous question'), findsNothing);
   });
 

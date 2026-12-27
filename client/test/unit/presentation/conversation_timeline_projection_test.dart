@@ -570,11 +570,14 @@ void main() {
         expect(items[0].event.background?.taskId, 'task-bg');
         expect(items[0].event.background?.movedAt, DateTime.utc(2026, 12, 23, 10, 0, 30));
 
-        expect(items[1].id, 'background:task-bg');
-        expect(items[1].event.kind, EventKind.informational);
-        expect(items[1].event.isBackgroundResult, isTrue);
-        expect(items[1].event.backgroundTaskId, 'task-bg');
-        expect(items[1].event.backgroundTaskStatus, 'done');
+        // The finished tool appears again as the same ordinary tool row, at the
+        // place where its result arrived, never as the machine entry itself.
+        expect(items[1].id, 'background:task-bg:result');
+        expect(items[1].event.kind, EventKind.toolCall);
+        expect(items[1].event.isBackgroundResult, isFalse);
+        expect(items[1].event.toolName, 'shell_execute');
+        expect(items[1].event.toolInput, {'command': 'sleep 5'});
+        expect(items[1].event.toolOutput, 'Background task task-bg finished.');
       }
     });
   });

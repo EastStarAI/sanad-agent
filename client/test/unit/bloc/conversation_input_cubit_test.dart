@@ -130,6 +130,40 @@ void main() {
     socket.dispose();
   });
 
+  test('skipping a question from the panel sends the all-questions payload', () async {
+    final request = DeviceSuspendedRequest.fromJson({
+      'request_id': 'req-panel-question',
+      'session_id': 'session-1',
+      'tool_name': 'system_ask_user',
+      'permission_class': 'clarification',
+      'scope': 'session',
+      'tool_input': {
+        'questions': [
+          {
+            'question': 'First?',
+            'options': ['A'],
+          },
+          {
+            'question': 'Second?',
+            'options': ['B'],
+          },
+        ],
+      },
+    });
+
+    final sent = await inputCubit.skipPendingSuspendedRequest(request: request);
+
+    expect(sent, isTrue);
+    expect(conversationRepository.permissionResponses, hasLength(1));
+    final response = conversationRepository.permissionResponses.single;
+    expect(response['request_id'], 'req-panel-question');
+    expect(response['allow'], 'true');
+    expect(jsonDecode(response['answer']!), [
+      {'question': 'First?', 'answer': 'user skipped this questions'},
+      {'question': 'Second?', 'answer': 'user skipped this questions'},
+    ]);
+  });
+
   test('mirrors processing and active session state from SessionMessagesCubit', () async {
     messagesCubit.emitState(const SessionMessagesState(isProcessing: true, activeSessionId: 'session-1'));
     await Future<void>.delayed(Duration.zero);
@@ -1104,41 +1138,44 @@ void main() {
     });
   });
 
-  test('submitElicitationResponse sends accept values through the response flow without storing them in state', () async {
-    const request = DeviceSuspendedRequest(
-      requestId: 'elicit-1',
-      sessionId: 'session-1',
-      toolName: 'mcp_elicitation',
-      permissionClass: 'mcp_elicitation',
-      scope: 'once',
-      workspaceId: 'workspace-1',
-      workspaceName: 'desktop-agent',
-      workspacePath: '/repo',
-      toolInput: {},
-      tool: {},
-    );
-    const secretValue = 'dummy-secret-546';
+  test(
+    'submitElicitationResponse sends accept values through the response flow without storing them in state',
+    () async {
+      const request = DeviceSuspendedRequest(
+        requestId: 'elicit-1',
+        sessionId: 'session-1',
+        toolName: 'mcp_elicitation',
+        permissionClass: 'mcp_elicitation',
+        scope: 'once',
+        workspaceId: 'workspace-1',
+        workspaceName: 'desktop-agent',
+        workspacePath: '/repo',
+        toolInput: {},
+        tool: {},
+      );
+      const secretValue = 'dummy-secret-546';
 
-    await inputCubit.submitElicitationResponse(
-      request: request,
-      content: const {'recipient': 'person@example.com', 'access_token': secretValue},
-    );
+      await inputCubit.submitElicitationResponse(
+        request: request,
+        content: const {'recipient': 'person@example.com', 'access_token': secretValue},
+      );
 
-    expect(conversationRepository.permissionResponses.single, {
-      'device_id': agent.id,
-      'request_id': 'elicit-1',
-      'allow': 'true',
-      'scope': 'once',
-      'comment': null,
-      'answer': null,
-      'elicitation_action': 'accept',
-      'elicitation_content': const {
-        'recipient': 'person@example.com',
-        'access_token': secretValue,
-      },
-    });
-    expect(inputCubit.state.toString(), isNot(contains(secretValue)));
-  });
+      expect(conversationRepository.permissionResponses.single, {
+        'device_id': agent.id,
+        'request_id': 'elicit-1',
+        'allow': 'true',
+        'scope': 'once',
+        'comment': null,
+        'answer': null,
+        'elicitation_action': 'accept',
+        'elicitation_content': const {
+          'recipient': 'person@example.com',
+          'access_token': secretValue,
+        },
+      });
+      expect(inputCubit.state.toString(), isNot(contains(secretValue)));
+    },
+  );
 
   test('respondElicitationRequest sends decline and cancel without content or state storage', () async {
     const request = DeviceSuspendedRequest(
@@ -1321,8 +1358,7 @@ void main() {
 
   test('compactSession lets an admission error reach the generic command feedback', () async {
     messagesCubit.emitState(const SessionMessagesState(activeSessionId: 'session-1'));
-    conversationRepository.compactSessionHandler = () async =>
-        throw StateError('session_busy: Session is busy');
+    conversationRepository.compactSessionHandler = () async => throw StateError('session_busy: Session is busy');
 
     await expectLater(inputCubit.compactSession(), throwsStateError);
     expect(conversationRepository.compactSessionCalls, 1);

@@ -51,8 +51,7 @@ Map<String, dynamic>? agentWireEvents() {
   );
   final agentRoot = p.normalize(p.join(Directory.current.path, '..', 'agent'));
   final probe = File(p.join(agentRoot, 'tool', 'background_wire_probe.dart'));
-  if (!probe.existsSync() ||
-      !Directory(p.join(agentRoot, '.dart_tool')).existsSync()) {
+  if (!probe.existsSync() || !Directory(p.join(agentRoot, '.dart_tool')).existsSync()) {
     return null;
   }
   final result = Process.runSync(
@@ -63,8 +62,7 @@ Map<String, dynamic>? agentWireEvents() {
   if (result.exitCode != 0) {
     fail('The Agent wire probe failed: ${result.stderr}');
   }
-  return _cached =
-      jsonDecode(result.stdout.toString().trim()) as Map<String, dynamic>;
+  return _cached = jsonDecode(result.stdout.toString().trim()) as Map<String, dynamic>;
 }
 
 /// What a Client parser knew before the background block existed: the event's
@@ -185,6 +183,12 @@ void main() {
     expect(finished.state, BackgroundTaskState.done);
     expect(finished.title, 'shell_execute');
     expect(finished.isLive, isFalse);
+
+    // The entry itself names the tool behind it, so a Client can draw it again
+    // even when the call row is outside its loaded window.
+    final finishedEntry = history.firstWhere((event) => event.isBackgroundResult);
+    expect(finishedEntry.metadata?['background_tool_name'], 'shell_execute');
+    expect(finishedEntry.metadata?['background_tool_arguments'], {'command': 'sleep 10'});
   });
 
   test('the real Client mapper decodes the live second entry', () {
@@ -205,6 +209,8 @@ void main() {
     expect(done.backgroundTaskId, 'task-joint');
     expect(done.backgroundTaskStatus, 'done');
     expect(done.status, EventStatus.done);
+    expect(done.metadata?['background_tool_name'], 'shell_execute');
+    expect(done.metadata?['background_tool_arguments'], {'command': 'sleep 10'});
 
     final timedOut = mapper.mapLiveEvent(
       Map<String, dynamic>.from(events['background_result_timed_out'] as Map),
@@ -350,8 +356,7 @@ void main() {
         return;
       }
       final oldAgent = Capability.fromJson(
-        (events['capabilities'] as Map<String, dynamic>)['old_agent']
-            as Map<String, dynamic>,
+        (events['capabilities'] as Map<String, dynamic>)['old_agent'] as Map<String, dynamic>,
       );
       expect(oldAgent.backgroundCapableTools, isEmpty);
 
@@ -378,7 +383,7 @@ void main() {
 
       // The same row with the capability advertised keeps its controls.
       await tester.pumpWidget(row(const Capability(backgroundCapableTools: {'shell_execute'})));
-      expect(find.byKey(const Key('tool_background_chip_call-joint')), findsOneWidget);
+      expect(find.byKey(const Key('tool_background_mark_task-joint')), findsOneWidget);
       expect(find.byKey(const Key('tool_open_background_tasks_call-joint')), findsOneWidget);
       expect(find.byKey(const Key('tool_cancel_call_call-joint')), findsOneWidget);
 

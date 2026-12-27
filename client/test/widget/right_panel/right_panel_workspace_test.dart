@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
@@ -76,6 +82,7 @@ void main() {
     VoidCallback? onEscape,
     Widget? child,
     RightPanelTabRegistry? registry,
+    ConversationInputCubit? conversationInputCubit,
     bool showRightPanelToggle = true,
   }) async {
     tester.view.devicePixelRatio = 1.0;
@@ -97,6 +104,7 @@ void main() {
       agentCubit: deviceCubit,
       sessionCubit: StubSessionCubit(),
       sessionSidebarCubit: sessionSidebarCubit,
+      conversationInputCubit: conversationInputCubit,
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
       conversationRepository: conversationRepository,
@@ -114,6 +122,88 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('phone sheet answers all three waiting card kinds through the real sheet host', (tester) async {
+    final inputCubit = _RecordingSheetInputCubit();
+    addTearDown(inputCubit.close);
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.backgroundTasks());
+    final registry = buildTestRightPanelRegistry()
+      ..register(
+        RightPanelTabKind.backgroundTasks,
+        builder: (context, tab) => BackgroundTasksTab(
+          view: BackgroundTasksView(
+            const [],
+            waitingRequests: [
+              DeviceSuspendedRequest(
+                requestId: 'req-perm',
+                sessionId: 'session-1',
+                toolName: 'shell_execute',
+                permissionClass: 'shell_execution',
+                scope: 'once',
+                workspaceId: null,
+                workspaceName: null,
+                workspacePath: null,
+                toolInput: const {'command': 'rm -rf build'},
+                tool: const {'name': 'shell_execute'},
+              ),
+              DeviceSuspendedRequest(
+                requestId: 'req-question',
+                sessionId: 'session-1',
+                toolName: 'system_ask_user',
+                permissionClass: 'clarification',
+                scope: 'session',
+                workspaceId: null,
+                workspaceName: null,
+                workspacePath: null,
+                toolInput: const {
+                  'questions': [
+                    {
+                      'question': 'Which mode?',
+                      'options': ['Fast'],
+                    },
+                  ],
+                },
+                tool: const {'name': 'system_ask_user'},
+              ),
+              DeviceSuspendedRequest.fromJson({
+                'request_id': 'req-secret',
+                'session_id': 'session-1',
+                'tool_name': DeviceSuspendedRequest.secretRequestToolName,
+                'reason': 'Need a token',
+                'fields': [
+                  {'name': 'TOKEN', 'label': 'API Token', 'masked': true, 'required': true},
+                ],
+              }),
+            ],
+          ),
+        ),
+        label: (context, tab) => 'Background tasks',
+      );
+
+    await pumpWorkspace(
+      tester,
+      size: const Size(390, 1500),
+      controller: controller,
+      registry: registry,
+      conversationInputCubit: inputCubit,
+    );
+
+    expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('permission_option_once')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('predefined_option_1')));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('secret_input_TOKEN')), 'sk-test');
+    await tester.tap(find.byKey(const Key('secret_request_save_btn')));
+    await tester.pump();
+
+    expect(inputCubit.approved, ['req-perm:once']);
+    expect(inputCubit.answers.single['requestId'], 'req-question');
+    expect(inputCubit.secrets.single['requestId'], 'req-secret');
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('docks 380 wide at 1350 with a 300 sidebar and keeps the conversation at 360', (
     tester,
@@ -673,6 +763,42 @@ class _StateProbe extends StatefulWidget {
 class _StateProbeState extends State<_StateProbe> {
   @override
   Widget build(BuildContext context) => const SizedBox.expand(key: Key('conversation_content'));
+}
+
+class _RecordingSheetInputCubit extends Cubit<ConversationInputState> implements ConversationInputCubit {
+  _RecordingSheetInputCubit() : super(const ConversationInputState());
+
+  final List<String> approved = [];
+  final List<Map<String, String>> answers = [];
+  final List<Map<String, Object>> secrets = [];
+
+  @override
+  Future<void> approvePendingSuspendedRequest({
+    required DeviceSuspendedRequest request,
+    required String scope,
+  }) async {
+    approved.add('${request.requestId}:$scope');
+  }
+
+  @override
+  Future<void> answerPendingSuspendedRequest({
+    required DeviceSuspendedRequest request,
+    required String answer,
+  }) async {
+    answers.add({'requestId': request.requestId, 'answer': answer});
+  }
+
+  @override
+  Future<bool> submitSecretRequest({
+    required DeviceSuspendedRequest request,
+    required Map<String, String> values,
+  }) async {
+    secrets.add({'requestId': request.requestId, 'values': Map<String, String>.of(values)});
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _BodyProbe extends StatelessWidget {

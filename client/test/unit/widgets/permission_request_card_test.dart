@@ -211,7 +211,7 @@ void main() {
         },
       ),
       enTitle: 'Allow Sanad to run this command?',
-      arTitle: 'هل تسمح لسند بتشغيل هذا الأمر؟',
+      arTitle: 'السماح لسند بتشغيل هذا الأمر؟',
     ),
     (
       name: 'file_read',

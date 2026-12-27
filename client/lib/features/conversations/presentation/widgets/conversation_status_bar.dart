@@ -19,6 +19,7 @@ class ConversationStatusBar extends StatelessWidget {
     required this.activityEligible,
     required this.executionSnapshot,
     this.waitingIndicator,
+    this.waitingCount,
   });
 
   final ValueListenable<DateTime> clock;
@@ -26,31 +27,27 @@ class ConversationStatusBar extends StatelessWidget {
   final bool activityEligible;
   final SessionExecutionSnapshot? executionSnapshot;
   final Widget? waitingIndicator;
+  final int? waitingCount;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 38,
-      child: OverflowBox(
-        minHeight: 52,
-        maxHeight: 52,
-        alignment: Alignment.topCenter,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: ConversationActivityBar(
-            key: const Key('fixed_conversation_activity_bar'),
-            clock: clock,
-            showActivity: activityEligible,
-            waitingIndicator: waitingIndicator,
-            activity: resolveCurrentActivity(
-              messages,
-              activityEligible: activityEligible,
-            ),
-            latestDescription: resolveLatestToolDescription(messages),
-            executionSnapshot: executionSnapshot,
-            isRtl: resolveConversationIsRtl(messages),
-          ),
+    if (!activityEligible && waitingIndicator == null) return const SizedBox.shrink();
+    return Padding(
+      key: const ValueKey('conversation_status_bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: ConversationActivityBar(
+        key: const Key('fixed_conversation_activity_bar'),
+        clock: clock,
+        showActivity: activityEligible,
+        waitingIndicator: waitingIndicator,
+        waitingCount: waitingCount,
+        activity: resolveCurrentActivity(
+          messages,
+          activityEligible: activityEligible,
         ),
+        latestDescription: resolveLatestToolDescription(messages),
+        executionSnapshot: executionSnapshot,
+        isRtl: resolveConversationIsRtl(messages),
       ),
     );
   }

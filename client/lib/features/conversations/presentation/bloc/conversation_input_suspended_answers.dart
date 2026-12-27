@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
@@ -56,10 +58,39 @@ mixin ConversationInputSuspendedAnswers on Cubit<ConversationInputState> {
   Future<bool> skipPendingSuspendedRequest({
     required DeviceSuspendedRequest request,
   }) async {
+    if (request.toolName == 'system_ask_user' && request.questions.isNotEmpty) {
+      return skipAllClarifyingQuestions(request: request);
+    }
     try {
       return await messagesCubit.respondToSuspendedRequest(
         request,
         SuspendedRequestResponse.skip(request),
+      );
+    } catch (e) {
+      emit(state.copyWith(error: e.toString()));
+      return false;
+    }
+  }
+
+  /// Skips every question of a clarifying-question request with the payload
+  /// the Agent expects when the user dismisses all questions.
+  Future<bool> skipAllClarifyingQuestions({
+    required DeviceSuspendedRequest request,
+  }) async {
+    final answersPayload = <Map<String, String>>[
+      for (final question in request.questions)
+        {
+          'question': question['question']?.toString() ?? '',
+          'answer': 'user skipped this questions',
+        },
+    ];
+    try {
+      return await messagesCubit.respondToSuspendedRequest(
+        request,
+        SuspendedRequestResponse(
+          allow: true,
+          answer: jsonEncode(answersPayload),
+        ),
       );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));

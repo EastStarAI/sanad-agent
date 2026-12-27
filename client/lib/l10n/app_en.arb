@@ -2556,9 +2556,22 @@
       }
     }
   },
+  "clarifyingQuestionTitle": "Clarifying question",
+  "clarifyingQuestionProgress": "{current}/{total}",
+  "@clarifyingQuestionProgress": {
+    "description": "Position of the question being answered in a clarifying question card.",
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "dismiss": "Dismiss",
   "clarifyingTypeCustomAnswer": "Type custom answer...",
-  "clarifyingSkipQuestion": "Skip this question",
+  "clarifyingSkipQuestion": "Skip",
   "clarifyingAnswerHint": "Type your detailed answer here...",
   "clarifyingSubmitCustomAnswer": "Submit Custom Answer",
   "clarifyingBackToOptions": "Back to options",
@@ -2582,9 +2595,11 @@
       }
     }
   },
-  "permissionAllowOnce": "Yes, allow this time",
-  "permissionAllowSession": "Yes, allow for this session",
-  "permissionAllowWorkspace": "Yes, always allow in this workspace",
+  "permissionAllowOnce": "Allow once",
+  "permissionAllowSession": "Allow in this conversation",
+  "permissionAllowWorkspace": "Allow in this workspace",
+  "permissionAlwaysAllow": "Allow always",
+  "permissionDeny": "Decline",
   "deny": "No",
   "permissionDenyHint": "Tell the agent what to do instead (optional)",
   "submit": "Submit",
@@ -3203,6 +3218,7 @@
   "backgroundTaskStateInterrupted": "Interrupted",
   "backgroundTaskStateUnknown": "Unknown",
   "backgroundTaskStopTooltip": "Stop this task",
+  "stopToolCall": "Stop",
   "backgroundTaskStopOfflineTooltip": "Agent is offline. Stopping tasks is disabled until it reconnects.",
   "backgroundTaskToolLabel": "Tool",
   "backgroundTaskMovedLabel": "Moved to background",

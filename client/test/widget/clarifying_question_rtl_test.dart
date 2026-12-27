@@ -140,8 +140,8 @@ void main() {
     );
 
     _expectDirection(tester, 'ما الوضع الذي تفضله؟', TextDirection.rtl, TextAlign.right);
-    _expectDirection(tester, '1  سريع', TextDirection.rtl, TextAlign.right);
-    _expectDirection(tester, '2  Safe', TextDirection.ltr, TextAlign.left);
+    _expectDirection(tester, 'سريع', TextDirection.rtl, TextAlign.right);
+    _expectDirection(tester, 'Safe', TextDirection.ltr, TextAlign.left);
   });
 
   testWidgets('switches custom answer input direction while typing Arabic', (tester) async {
@@ -439,7 +439,7 @@ void main() {
     });
   });
 
-  group('an answered moved question shows its answer once from the paired result', () {
+  group('a finished moved question appears again with its answer', () {
     const question = 'Which mode?';
     final questionInput = jsonEncode({
       'questions': [
@@ -490,11 +490,7 @@ void main() {
             body: Column(
               children: [
                 for (final item in items)
-                  EventTile(
-                    key: ValueKey(item.id),
-                    event: item.event,
-                    backgroundResultOutput: item.backgroundResultOutput,
-                  ),
+                  EventTile(key: ValueKey(item.id), event: item.event),
               ],
             ),
           ),
@@ -502,30 +498,22 @@ void main() {
       );
     }
 
-    testWidgets('live: the second entry answer lands in the question row only once', (tester) async {
+    testWidgets('live: the paired entry is its own second row and the first never repeats it', (tester) async {
       await pumpTimeline(tester, [moved(), result('Fast')]);
 
-      expect(find.text(question), findsOneWidget);
+      expect(find.byType(AskUserToolTile), findsNWidgets(2));
       expect(find.text('Fast'), findsOneWidget);
-      expect(find.text('Finished'), findsNothing);
-      expect(find.text('Waiting for your answer'), findsNothing);
+      expect(find.text('Finished'), findsOneWidget);
       expect(find.textContaining('Still running in the background'), findsNothing);
       expect(find.byKey(const Key('background-result-event-task-1')), findsNothing);
     });
 
-    testWidgets('restored: the reloaded pair shows the answer once', (tester) async {
-      await pumpTimeline(tester, [
-        moved(
-          state: 'delivered',
-          output: jsonEncode([
-            {'question': question, 'answer': 'Safe'},
-          ]),
-        ),
-        result('Safe'),
-      ]);
+    testWidgets('restored: the reloaded pair projects the same two rows', (tester) async {
+      await pumpTimeline(tester, [moved(state: 'delivered'), result('Safe')]);
 
-      expect(find.text(question), findsOneWidget);
+      expect(find.byType(AskUserToolTile), findsNWidgets(2));
       expect(find.text('Safe'), findsOneWidget);
+      expect(find.text('Finished'), findsOneWidget);
       expect(find.textContaining('Still running in the background'), findsNothing);
       expect(find.byKey(const Key('background-result-event-task-1')), findsNothing);
     });
