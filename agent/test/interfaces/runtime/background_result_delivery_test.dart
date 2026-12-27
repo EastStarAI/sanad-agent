@@ -618,13 +618,24 @@ void main() {
       return persisted;
     }
 
-    // An ordinary tool keeps exactly what the ordinary row shows.
+    // Short shell commands keep the same display as the ordinary row.
     final shell = await deliver(
       'task-shell',
       toolName: 'shell_execute',
       arguments: const {'command': 'echo hi'},
     );
     expect(shell['background_tool_arguments'], {'command': 'echo hi'});
+
+    final prefix = 'echo ${'x' * 195}';
+    final longShell = await deliver(
+      'task-long-shell',
+      toolName: 'shell_execute',
+      arguments: {'command': '$prefix\nreview-tail-marker'},
+    );
+    final preview = '$prefix...';
+    expect(fresh.rows.single.content, contains('Command: $preview\n'));
+    expect(published.single.payload['content'], fresh.rows.single.content);
+    expect(longShell['background_tool_arguments'], {'command': preview});
 
     // The local image path is redacted, as the history row already redacts it.
     final image = await deliver(

@@ -1,16 +1,8 @@
 /// The arguments a Client may display for one tool call.
 ///
-/// One owner for every Client-facing argument projection, so the ordinary tool
-/// row, the reloaded history row and the background second entry can never
-/// disagree:
-///
-/// * a local image path is redacted, because the path is the machine's and not
-///   the conversation's;
-/// * every other tool keeps its arguments as the model gave them - the
-///   ordinary row already shows that same text, so hiding it here would only
-///   make the two rows differ;
-/// * a secret request is the one exception a caller applies explicitly
-///   ([secretRequestNamesOnly]): the field names are all a later row repeats.
+/// The ordinary projection preserves arguments except for local image paths.
+/// A background result can restrict that projection further, for example by
+/// using [secretRequestNamesOnly] for a secret request.
 abstract final class ToolArgumentDisplay {
   /// The same projection the ordinary tool-call events and history rows use.
   static Map<String, dynamic> visible(
