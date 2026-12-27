@@ -137,7 +137,11 @@ This contract applies to `client/lib/features/notifications/`.
   unhandled taps in a bounded in-process FIFO until the active engine
   acknowledges each handled `tap_id`. iOS holds one bounded FIFO in
   `SanadPushCore`: sink, drain, and acknowledgement belong to the active engine
-  binding, and a superseded engine's calls are ignored. Legacy local, desktop,
+  binding, and a superseded engine's calls are ignored. A pressed Allow or Deny
+  action also holds the system completion handler and an iOS background task,
+  keyed by its `tap_id` on the process-wide bridge, until Dart acknowledges it,
+  the FIFO drops it, a 25 s limit passes, or the background task expires; an
+  ordinary tap answers at once. Legacy local, desktop,
   and web paths keep `NotificationSessionOpener` unchanged.
 - A withdrawal is silent and native-first: the relay sends identity only
   (`sanad_instruction`, `session_id`, `kind`, `event_id`, `request_id`), and the

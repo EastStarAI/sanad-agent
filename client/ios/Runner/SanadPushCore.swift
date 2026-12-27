@@ -7,6 +7,13 @@ enum SanadPushContract {
     /// Same bound as the Android bridge: the oldest tap is dropped first, and a
     /// tap disappears only when the engine acknowledges it.
     static let maxPendingInteractions = 16
+
+    /// How long a pressed action holds the system completion handler and its
+    /// background task while Dart answers. iOS grants a short background
+    /// budget whose expiration handler is the backstop; Dart's own ask wait is
+    /// 15 s from the start of the press (`MobilePushService.askWaitTimeout`),
+    /// so 25 s covers it with cold-start room and stays under that budget.
+    static let pressHoldLimit: TimeInterval = 25
 }
 
 /// State and engine-binding rules for the iOS push bridge.
@@ -111,7 +118,8 @@ final class SanadPushCore<Engine: AnyObject, Sink> {
     /// engine acknowledges its generated `tap_id`.
     func enqueueInteraction(
         _ data: [String: String],
-        actionId: String
+        actionId: String,
+        onEvict: ((String) -> Void)? = nil
     ) -> (message: [String: String], sink: Sink?) {
         let tapId = "tap-\(nextTapId)"
         nextTapId += 1
@@ -120,7 +128,10 @@ final class SanadPushCore<Engine: AnyObject, Sink> {
         message["action_id"] = actionId
         message[SanadPushContract.tapIdKey] = tapId
         if pendingInteractions.count >= maxPendingInteractions {
-            pendingInteractions.removeFirst()
+            let evicted = pendingInteractions.removeFirst()
+            if let evictedTapId = evicted[SanadPushContract.tapIdKey] {
+                onEvict?(evictedTapId)
+            }
         }
         pendingInteractions.append(message)
         return (message, activeBinding?.sink)
@@ -748,6 +759,83 @@ final class CompletionOnce<Value> {
         guard !completed else { return }
         completed = true
         handler(value)
+    }
+}
+
+/// Holds a pressed notification action's system completion handler and its
+/// background task until Dart finishes with that press.
+///
+/// A press is released exactly once: when Dart acknowledges its `tap_id`
+/// (answered or opened), when the bounded FIFO drops it, when the hold limit
+/// passes, or when the background task's expiration handler runs. The hold
+/// keeps a cold-started or suspended app alive until Dart can answer; an
+/// ordinary tap never enters this type.
+final class SanadPressHold<Token: Hashable> {
+    private final class Entry {
+        let completion: () -> Void
+        var token: Token?
+        var released = false
+
+        init(completion: @escaping () -> Void) {
+            self.completion = completion
+        }
+    }
+
+    init(
+        limit: TimeInterval,
+        scheduleTimeout: @escaping (TimeInterval, @escaping () -> Void) -> Void,
+        beginBackgroundTask: @escaping (@escaping () -> Void) -> Token?,
+        endBackgroundTask: @escaping (Token) -> Void
+    ) {
+        self.limit = limit
+        self.scheduleTimeout = scheduleTimeout
+        self.beginBackgroundTask = beginBackgroundTask
+        self.endBackgroundTask = endBackgroundTask
+    }
+
+    private let limit: TimeInterval
+    private let scheduleTimeout: (TimeInterval, @escaping () -> Void) -> Void
+    private let beginBackgroundTask: (@escaping () -> Void) -> Token?
+    private let endBackgroundTask: (Token) -> Void
+    private var entries: [String: Entry] = [:]
+
+    /// Number of presses still held, for tests and diagnostics.
+    var pendingCount: Int { entries.count }
+
+    /// Holds [completion] for [tapId] and requests background time.
+    ///
+    /// The system may run the expiration closure synchronously when it refuses
+    /// the assertion; that releases the completion before the identifier
+    /// returns, and a granted identifier is ended at once to keep the pair
+    /// balanced. A repeated hold for an already held tap is ignored.
+    func hold(tapId: String, completion: @escaping () -> Void) {
+        guard entries[tapId] == nil else { return }
+        let entry = Entry(completion: completion)
+        entries[tapId] = entry
+        let token = beginBackgroundTask { [weak self] in
+            self?.release(tapId: tapId)
+        }
+        if entry.released {
+            if let token { endBackgroundTask(token) }
+        } else {
+            entry.token = token
+        }
+        scheduleTimeout(limit) { [weak self] in
+            self?.release(tapId: tapId)
+        }
+    }
+
+    /// Releases the press for [tapId] exactly once; a later call does nothing.
+    @discardableResult
+    func release(tapId: String) -> Bool {
+        guard let entry = entries.removeValue(forKey: tapId) else { return false }
+        entry.released = true
+        if let token = entry.token {
+            entry.token = nil
+            endBackgroundTask(token)
+        }
+        entry.completion()
+        return true
     }
 }
 

@@ -371,17 +371,22 @@ one `user skipped this questions` entry per question with `allowed: true`.
 Secret cards show reason, fields, a plain vault notice with no extra glyph, and
 Skip / Save to vault in that order, with Save emphasised.
 
-A tool row stays one line: `ToolRowLayout` gives the title the remaining
+A tool row stays one line at its content height, the height the tool header had
+before the unified cards: `ToolRowLayout` gives the title the remaining
 width, puts the start-side controls (Send to background, the background mark,
 Stop) directly after the title and its chevron so the name keeps its place while
-a long name ellipsizes, and keeps the fixed duration column at the end so
-durations align in one column across foreground, background, running and
-completed rows. Trailing controls keep
-their full touch targets (48×48 action, 44×44 interactive mark) and hit-test
-across that full vertical touch area even though `ToolRowLayout` reports its
-compact 26-high slot, so an edge tap reaches Send, Stop and the interactive
-mark without clipping; the duration column scales with text size and fits long
-durations without an ellipsis. The controls stay visible but disabled while
+a long name ellipsizes, and puts the duration last, taking only its own text
+width plus the 6 px gap to the title, so every duration ends on the row's end
+edge and the title gets the rest; a row without a duration reserves nothing.
+A ticking duration is end-aligned and keeps, with tabular figures, the width
+of the widest tick in its current units (minutes and seconds at two digits),
+so gaining a digit never changes the title width; the one step where a new
+unit appears (`59s` to `1m 0s`, `59m` to `1h`) may change it. A settled
+duration keeps exactly its own width, and no duration is ever clipped. Controls keep their wide horizontal targets
+(48 px action and 44 px interactive mark on phones, 28 px action and 26 px mark
+on desktop) and fill the row's content height, never more: a row with Send,
+Stop or the mark is no taller than a plain row, and no control reaches into the
+neighbouring rows. The controls stay visible but disabled while
 the Agent is offline, and Send appears only for a still-running call with no
 background state. A moved call shows the
 layers mark (`Icons.layers`) instead of a clock, word, timestamp or task id;
@@ -392,9 +397,8 @@ and only for live work: a foreground running call gets Send to background
 (`Icons.layers_outlined`, key `tool_send_to_background_<callId>`), a call whose
 background task is running gets Stop (`Icons.stop_rounded`, key
 `tool_cancel_call_<callId>`) in the same muted action colour as Send, never the
-error or primary colour, and a settled call gets nothing. On phones the
-action uses a 48×48 target and the interactive mark 44×44; desktop keeps the
-compact 30px action and 26px mark, and no phone row wraps the task id. While
+error or primary colour, and a settled call gets nothing. The Background tasks
+list renders the same row with the same heights. No phone row wraps the task id. While
 the Agent is offline the Background tasks list disables its stop icon with a
 localized offline tooltip, live and in the phone sheet, instead of dropping a
 cancel request on a closed connection. The plus-menu availability check

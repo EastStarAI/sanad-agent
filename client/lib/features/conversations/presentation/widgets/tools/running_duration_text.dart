@@ -24,7 +24,6 @@ class RunningDurationText extends StatelessWidget {
       context,
       fontSize: 11.5,
       fontWeight: FontWeight.w500,
-      height: 1.15,
       fontFeatures: const [FontFeature.tabularFigures()],
       color: Theme.of(
         context,
@@ -36,13 +35,23 @@ class RunningDurationText extends StatelessWidget {
       final formatted = EventMetadataFormatter.formatRuntime(
         diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
       );
-      return Text(
-        formatted.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : formatted,
+      final label = formatted.isEmpty
+          ? AppLocalizations.of(context)!.zeroSeconds
+          : formatted;
+      final body = Text(
+        label,
         key: textKey,
         maxLines: 1,
         softWrap: false,
+        textAlign: TextAlign.end,
         style: style,
       );
+      // Keep the width of the widest tick in the current units, end-aligned,
+      // so a tick that gains a digit never shrinks the title or moves the
+      // controls. A settled duration is a plain Text and reserves nothing.
+      final widest = _twoDigitFields(label);
+      if (widest == label) return body;
+      return SizedBox(width: _textWidth(context, widest, style), child: body);
     }
 
     final clock = ConversationClockScope.maybeOf(context);
@@ -51,5 +60,31 @@ class RunningDurationText extends StatelessWidget {
       valueListenable: clock,
       builder: (context, now, _) => text(now),
     );
+  }
+
+  /// The same label with the minutes and seconds fields at two digits.
+  ///
+  /// Digits are tabular, so this is the widest tick until a new unit appears
+  /// (`59s` to `1m 0s`, `59m` to `1h`). A sub-second decimal and the hours
+  /// field keep their own width.
+  static String _twoDigitFields(String label) => label.replaceAllMapped(
+    RegExp(r'(?<!\.)(\d+)(?=m|s)'),
+    (match) => match[1]!.padLeft(2, '0'),
+  );
+
+  static double _textWidth(BuildContext context, String text, TextStyle style) {
+    // The Text merges its style over the ambient default, so the measurement
+    // must include the same inherited attributes (letter spacing, height).
+    final effective = DefaultTextStyle.of(context).style.merge(style);
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: effective),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
   }
 }
