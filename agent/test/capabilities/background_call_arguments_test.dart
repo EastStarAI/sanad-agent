@@ -13,13 +13,20 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:test/test.dart';
 
 class _SpecTool extends SpecBackedTool {
-  _SpecTool(this.toolSpec, {this.backgroundCapable = false});
+  _SpecTool(
+    this.toolSpec, {
+    this.backgroundCapable = false,
+    this.backgroundWording = BackgroundCallArguments.commandWording,
+  });
 
   @override
   final LocalToolSpec toolSpec;
 
   @override
   final bool backgroundCapable;
+
+  @override
+  final BackgroundWording backgroundWording;
 
   @override
   Future<ToolExecutionResult> executeResult(
@@ -77,12 +84,12 @@ void main() {
       );
     });
 
-    test('defaults: not in the background, move after 30 seconds, no limit',
+    test('defaults: not in the background, move after 60 seconds, no limit',
         () {
       final options = BackgroundCallArguments.read(const {'path': '/tmp/x'});
 
       expect(options.startsInBackground, isFalse);
-      expect(options.moveAfter, const Duration(seconds: 30));
+      expect(options.moveAfter, const Duration(seconds: 60));
       expect(options.timeout, isNull);
       expect(options.notes, isEmpty);
     });
@@ -172,7 +179,8 @@ void main() {
           'How long this reply waits for the command, in milliseconds. If it '
           'is still running after that, it continues in the background and '
           'its result arrives here when it ends. Use a higher value only when '
-          'you can do nothing useful without the result.',
+          'you can do nothing useful without the result. When omitted, the '
+          'default is 60000 (one minute); allowed range 1000..600000.',
       'timeout_ms':
           'Optional. Stop the command after this many milliseconds in total, '
           'in the background too. Leave it out unless the command must be '
@@ -219,6 +227,39 @@ void main() {
         registryWithDefault.getSpec('declared_tool')!.execution['background_after_ms'],
         5000,
       );
+    });
+
+    test('a tool that supplies its wording gets its own texts and no suffix',
+        () {
+      final base = _spec(name: 'question_tool');
+      final registry = ToolsRegistry()
+        ..registerTool(
+          _SpecTool(
+            base,
+            backgroundCapable: true,
+            backgroundWording: BackgroundCallArguments.questionWording,
+          ),
+        );
+
+      final spec = registry.getSpec('question_tool')!;
+      final properties =
+          spec.inputSchema['properties'] as Map<String, dynamic>;
+      final question = BackgroundCallArguments.questionWording;
+
+      expect(
+        (properties['background'] as Map)['description'],
+        question.background,
+      );
+      expect(
+        (properties['background_after_ms'] as Map)['description'],
+        '${question.backgroundAfterMs} '
+        '${BackgroundCallArguments.defaultRangeSentence}',
+      );
+      expect(
+        (properties['timeout_ms'] as Map)['description'],
+        question.timeoutMs,
+      );
+      expect(spec.description, base.description);
     });
 
     test('a tool that does not opt in keeps its own spec untouched', () {

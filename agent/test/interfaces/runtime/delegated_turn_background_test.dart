@@ -453,7 +453,9 @@ void main() {
         expect(properties.keys, contains('timeout_ms'), reason: name);
         expect(
           spec.description,
-          isNot(contains(BackgroundCallArguments.toolDescriptionSuffix)),
+          isNot(
+            contains(BackgroundCallArguments.commandWording.descriptionSuffix),
+          ),
           reason: name,
         );
       }
@@ -487,7 +489,15 @@ void main() {
         expect(properties.keys, contains('timeout_ms'), reason: name);
         expect(
           spec.description,
-          contains(BackgroundCallArguments.toolDescriptionSuffix),
+          name == 'shell_execute'
+              ? contains(
+                  BackgroundCallArguments.commandWording.descriptionSuffix,
+                )
+              : isNot(
+                  contains(
+                    BackgroundCallArguments.commandWording.descriptionSuffix,
+                  ),
+                ),
           reason: name,
         );
       }
@@ -530,10 +540,12 @@ void main() {
           ],
           reason: name,
         );
+        final suffix = tool.backgroundWording.descriptionSuffix;
         expect(
           projected.description,
-          '${tool.schema.description} '
-          '${BackgroundCallArguments.toolDescriptionSuffix}',
+          suffix.isEmpty
+              ? tool.schema.description
+              : '${tool.schema.description} $suffix',
           reason: name,
         );
       }

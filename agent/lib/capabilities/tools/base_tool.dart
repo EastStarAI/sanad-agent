@@ -3,6 +3,7 @@ import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 
 import '../models/tool_schema.dart';
+import 'background_call_arguments.dart';
 import 'tool_execution_outcome.dart';
 
 abstract class BaseTool {
@@ -26,6 +27,14 @@ abstract class BaseTool {
   /// after the turn that started it, with its own cancellation owner. The
   /// shell is the first: its process tree is owned by the task scope.
   bool get backgroundCapable => false;
+
+  /// The wording of the shared background arguments this tool advertises when
+  /// it is [backgroundCapable].
+  ///
+  /// Defaults to the command wording; a tool whose work is not a command
+  /// supplies its own words.
+  BackgroundWording get backgroundWording =>
+      BackgroundCallArguments.commandWording;
 
   /// Authoritative provider-neutral result for one execution.
   ///
