@@ -334,11 +334,10 @@ The first row keeps its place,
 settled and without controls, and never repeats the result. When the call is
 outside the loaded history window the entry's own additive
 `background_tool_name` and `background_tool_arguments` metadata supplies the
-identity the row names. A shell command in this metadata uses the same bounded
-single-line preview as the result text, and a secret request carries names
-only. The original call row is unchanged. An entry without metadata keeps a
-plain readable row, and the divider summary row is never drawn for a tool the
-Client can name.
+identity the row names - the same display projection the ordinary row uses, and
+names only for a secret request; an entry without them keeps a plain readable
+row, and the divider summary row is never drawn for a tool the Client can
+name.
 Structured output on that entry remains a future Agent field; until then the
 Client reads the pinned `Output:` section (and the entry text itself for a card
 answer).

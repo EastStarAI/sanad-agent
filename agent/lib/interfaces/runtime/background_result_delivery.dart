@@ -444,18 +444,14 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
 
   /// The arguments a Client may show for this entry.
   ///
-  /// Use the ordinary projection except for names-only secret requests and
-  /// shell commands, which must not exceed the existing result text's preview.
+  /// The same projection the ordinary tool row uses, so the two rows agree,
+  /// except for a secret request: that one carries names only.
   static Map<String, dynamic> _displayArguments(
     String toolName,
     Map<String, dynamic> arguments,
   ) {
     if (toolName == InteractiveRequestAnswer.secretRequestToolName) {
       return ToolArgumentDisplay.secretRequestNamesOnly(arguments);
-    }
-    final command = arguments['command'];
-    if (toolName == 'shell_execute' && command is String) {
-      return {...arguments, 'command': _oneLineBounded(command)};
     }
     return ToolArgumentDisplay.visible(toolName, arguments);
   }
