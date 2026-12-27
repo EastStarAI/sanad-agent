@@ -495,6 +495,14 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
         envelopeOverride: String? = nil,
         completion: @escaping () -> Void
     ) {
+        // Notification responses can arrive off-main; keep enqueue and hold
+        // registration together on the same queue as Dart ack and expiration.
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async {
+                handleResponse(response, envelopeOverride: envelopeOverride, completion: completion)
+            }
+            return
+        }
         guard response.actionIdentifier != UNNotificationDismissActionIdentifier else {
             completion()
             return
