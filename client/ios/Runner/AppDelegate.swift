@@ -140,6 +140,23 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
     /// both the engine and this plugin instance.
     private static let core = Core()
 
+    /// One hold registry for the process: a pressed action keeps the system
+    /// completion handler and background time while Dart answers, even across
+    /// an engine replacement, until its `tap_id` is acknowledged or released.
+    private static let pressHolds = SanadPressHold<UIBackgroundTaskIdentifier>(
+        limit: SanadPushContract.pressHoldLimit,
+        scheduleTimeout: { delay, work in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        },
+        beginBackgroundTask: { expiration in
+            let token = UIApplication.shared.beginBackgroundTask(expirationHandler: expiration)
+            return token == .invalid ? nil : token
+        },
+        endBackgroundTask: { token in
+            UIApplication.shared.endBackgroundTask(token)
+        }
+    )
+
     /// One serial lane for the process: posts, removals, and silent withdrawals
     /// of ask copies are ordered against each other with bounded waits.
     private static let askCopies = SanadAskCopyLane(store: SystemNotificationStore())
@@ -197,7 +214,13 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
             result(Self.core.takePendingInteractions(binding) ?? [])
         case "ackInteraction":
             let tapId = (call.arguments as? [String: Any])?[SanadPushContract.tapIdKey] as? String ?? ""
-            result(Self.core.acknowledge(binding, tapId: tapId))
+            let acknowledged = Self.core.acknowledge(binding, tapId: tapId)
+            if acknowledged {
+                // Dart finished with this press (answered or opened): release
+                // its held completion handler and background task exactly once.
+                Self.pressHolds.release(tapId: tapId)
+            }
+            result(acknowledged)
         case "setVisibleSession":
             // Dart decides foreground presentation; the mirror is accepted so
             // both platforms answer the same channel contract.
@@ -462,20 +485,48 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
     ///
     /// The tap stays queued until Dart acknowledges its generated `tap_id`, so a
     /// tap that arrives while the engine is being replaced is drained by the
-    /// next engine instead of being lost with the old one.
-    static func handleResponse(_ response: UNNotificationResponse, envelopeOverride: String? = nil) {
-        guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
+    /// next engine instead of being lost with the old one. A pressed action
+    /// (Allow or Deny) also holds [completion] and background time until Dart
+    /// acknowledges the tap or the hold is released, so iOS cannot suspend a
+    /// closed or suspended app before Dart answers. An ordinary tap, and a
+    /// dismissal that enqueues nothing, answers [completion] at once.
+    static func handleResponse(
+        _ response: UNNotificationResponse,
+        envelopeOverride: String? = nil,
+        completion: @escaping () -> Void
+    ) {
+        // Notification responses can arrive off-main; keep enqueue and hold
+        // registration together on the same queue as Dart ack and expiration.
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async {
+                handleResponse(response, envelopeOverride: envelopeOverride, completion: completion)
+            }
+            return
+        }
+        guard response.actionIdentifier != UNNotificationDismissActionIdentifier else {
+            completion()
+            return
+        }
+        let isPressedAction = response.actionIdentifier != UNNotificationDefaultActionIdentifier
         // The default action means "the user opened the notification"; anything
         // else is the action the registered category offered.
-        let actionId = response.actionIdentifier == UNNotificationDefaultActionIdentifier
-            ? "open"
-            : response.actionIdentifier
+        let actionId = isPressedAction ? response.actionIdentifier : "open"
         var flat = flatten(response.notification.request.content.userInfo)
         if let envelopeOverride {
             flat[SanadPushIdentity.envelopeKey] = envelopeOverride
         }
-        let (message, sink) = core.enqueueInteraction(flat, actionId: actionId)
+        let (message, sink) = core.enqueueInteraction(flat, actionId: actionId) { tapId in
+            // The bounded FIFO dropped this press; it can never be acknowledged.
+            Self.pressHolds.release(tapId: tapId)
+        }
+        if isPressedAction, let tapId = message[SanadPushContract.tapIdKey] {
+            pressHolds.hold(tapId: tapId, completion: completion)
+        }
         sink?(message)
+        if !isPressedAction {
+            // An ordinary tap keeps answering the system at once.
+            completion()
+        }
     }
 
     static func flatten(_ userInfo: [AnyHashable: Any]) -> [String: String] {
@@ -576,16 +627,18 @@ final class SanadNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
         if response.notification.request.trigger is UNPushNotificationTrigger
             || SanadPushBridge.isEnvelopeCopy(response.notification.request)
         {
-            SanadPushBridge.handleResponse(response)
-            completionHandler()
+            SanadPushBridge.handleResponse(response, completion: completionHandler)
             return
         }
         if let envelope = SanadPushIdentity.envelopeFromPresentationPayload(
             SanadPushBridge.flatten(response.notification.request.content.userInfo)
         ) {
             // Route plugin fallback ask taps through the same replay-aware FIFO.
-            SanadPushBridge.handleResponse(response, envelopeOverride: envelope)
-            completionHandler()
+            SanadPushBridge.handleResponse(
+                response,
+                envelopeOverride: envelope,
+                completion: completionHandler
+            )
             return
         }
         let selector = #selector(
