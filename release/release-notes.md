@@ -1,112 +1,129 @@
-# Sanad 1.0.29
+# Sanad 1.0.30
 
-Sanad 1.0.29 lets you edit and retry any earlier message, delivers pending
-steers together as one new turn, searches larger connector catalogs without
-bloating every request, and fixes the mobile experience around saving images,
-keyboard dismissal, and battery use. Windows updates now refresh the native
-dictation runtime, and every Agent timestamp travels as explicit UTC.
+Sanad 1.0.30 adds a right-side panel for conversation details, workspace files
+and background tasks, lets long commands, questions and secret requests
+continue in the background and return their result to the conversation, and
+makes context compaction a stoppable operation. It also brings a connector
+directory with sign-in, desktop notifications with a switch per conversation,
+a clearer failure card, and fixes across the phone apps.
 
 ## Sanad Client
 
-- **Edit and Retry** now works on every active user message, including messages
-  before a compaction. Rewinding to an earlier message supersedes everything
-  after it, and compaction entries at or after the target leave the active
-  conversation.
-- A normal steer becomes its own user row instead of being embedded in tool
-  output. **Send now** delivers every pending steer in one new turn — separate
-  user rows in the order received, one model call, one answer — and Stop returns
-  unexecuted steers to the composer. Deleting a pending steer returns its text
-  to the conversation draft.
-- A steer that carries images or files keeps them: it is delivered on its own
-  user row with its attachments, and a pending steer shows its image thumbnails
-  and file chips from the moment it is queued until the delivered row replaces
-  it. Text and attachments align by the message's own direction, so Arabic text
-  beside an image stays right-aligned; an explicit file-only steer request is
-  refused with a clear error instead of dropping its files.
-- A queued message offers **Copy** beside Steer and Delete, and the action row
-  wraps on narrow widths instead of overflowing.
-- A pending steer that was delivered while its conversation was not open no
-  longer lingers as a stale row: authoritative history hydration replaces the
-  local pending set.
-- A history refresh that replaces the timeline with a shorter list no longer
-  leaves the open message anchor outside the list and crashes the view.
-- Loaded history survives resume and reconnect: a tail reconcile merges only
-  when the displayed-history generation proves the retained window is current,
-  and a rewritten history replaces it. Resuming also revalidates the
-  no-workspace section and refreshes the open conversation alongside the
-  session list.
-- On phones, the image lightbox saves to the photo library, the iOS keyboard
-  dismisses interactively with a drag and a deliberate tap outside the composer
-  dismisses it, and an open conversation no longer keeps the display at full
-  refresh rate: continuous caret fading stopped and activity indicators share
-  one low-cadence clock.
-- The Arabic interface is fully covered by localization, long inline code wraps
-  in paragraph flow without overlapping the next line, and right-to-left inline
-  code keeps its bidi order.
-- Streaming replies accumulate in a buffer and materialize lazily, and startup
-  and reconnect resync triggers are coalesced, so long answers and resuming a
-  connection do less repeated work.
-- A model-generated conversation title starts when the turn is admitted instead
-  of waiting for the turn to finish, and collapsed multiline user messages keep
-  their compact width and start alignment.
-- Device Overview shows the version the Agent reports, and applying an update
-  waits for the reconnected Agent to report the expected version; an older Agent
-  that reports no version completes after the capability refresh window.
-- On mobile, a rotated sign-in credential pair is persisted before the next
-  refresh, and a single 401 from the refresh endpoint re-reads the store once
-  and retries exactly once instead of ending the session.
-- Windows and Linux keep one Client instance per executable path, so launching
-  the app again focuses the existing window.
+- **Right side panel.** Every conversation opens a panel with three tabs:
+  Conversation details (title, state, workspace, device, model, context use),
+  Files, and Background tasks. Drag the handle to resize the panel, and the
+  last open tab is kept while you move between conversations. On phones and
+  narrow windows the panel opens as a sheet with two stops, and its button is
+  hidden on the new-conversation page.
+- **Files tab.** Shows the workspace file tree beside the open file on wide
+  panels and as one column on phones. Search the tree, open a file from the
+  tree or from a file row in the conversation, copy its path, collapse all
+  open files, show or hide the tree, resize the tree column and refresh.
+  Reopening a file brings its existing tab forward instead of opening a second
+  one.
+- **Files from your computer.** When the desktop Client and its Agent run on
+  the same machine, workspace files are read directly from disk and images up
+  to 5 MB preview in the viewer. Credential and key files and `.env` files
+  still go through the Agent.
+- **Background tools.** A shell command, a question, or a secret request that
+  is still waiting after one minute continues in the background on its own,
+  and the model can also start one in the background directly. The turn keeps
+  going, and the result comes back into the conversation as a tool row of its
+  own, even after an Agent restart. A waiting question's row stays collapsed
+  while its card is visible.
+- **Waiting list and background indicator.** An indicator beside the timer
+  shows what waits for you and what runs in the background, even while the
+  Agent is idle. One click opens Background tasks with "Waiting for you" then
+  "Running in the background"; every waiting row opens its card, and Skip all
+  and Stop all ask for confirmation when more than one item is listed.
+  Finished tasks leave the list and stay in the conversation.
+- **One card family.** Permission, question and secret requests share one card
+  above the composer. The permission card offers Decline, Allow always (Allow
+  in this conversation or Allow in this workspace) and Allow once; an answer
+  belongs to the exact call that asked, and a card disappears once it is
+  answered.
+- **Desktop notifications.** Enable notifications from Settings → Notifications
+  to see an operating-system notification when a permission request or a
+  question waits for you, a turn finishes or fails, a background task
+  completes, or a provider quota runs low, on macOS, Windows and Linux. That
+  page holds the global switch, one urgency setting per kind and a test
+  notification. Each conversation also has its own switch in Conversation
+  details, and delegated runs start with notifications off. Opening a
+  notification leads to its conversation.
+- **Compaction and Stop.** A compaction now appears as work with Stop
+  available; stopping it keeps the previous context and records the compaction
+  as cancelled. A message sent while a compaction runs waits in the queue with
+  Send now, which cancels the compaction and delivers the message right away.
+- **Sending and resuming.** A new message cancels a pending automatic-retry
+  countdown, Send now works even when no turn is running, and a resumed run
+  whose workspace folder has gone stops with a clear message. An image shows
+  upload progress and the sending state as soon as you press Enter.
+- **Failure cards.** The card leads with the provider's own message, adds one
+  localized hint, shows the attempt number beside the countdown and masks
+  credentials. When a model is unavailable the request is retried once and the
+  card offers Change provider first; Steer is hidden when no running turn can
+  accept it. Permission titles and labels follow the interface language,
+  including Arabic.
+- **Phones.** Android stays in portrait, the keyboard closes before composer
+  overlays open, the side panel is a two-stop sheet, and files open from the
+  conversation and fit the phone screen.
 
 ## Agent and tools
 
-- Conversation **Search** uses a write-time search projection with bounded
-  resumable backfill, so search answers inside the Client deadline while
-  ordinary turns never wait for indexing.
-- Connector and plugin tools are deferred out of the per-turn payload and made
-  reachable through executable `tool_search`, `tool_describe`, and `tool_call`
-  bridges, cutting the tool payload of a connector turn by roughly a third and
-  keeping large catalogs discoverable.
-- Workspace-scoped settings and connector documents moved under
-  `<Sanad Home>/workspaces/<workspace-id>/` and are imported once from the old
-  project-folder location, leaving the user's project folder clean.
-- Stop-class tool results share one envelope carrying `duration_ms` and a
-  terminal reason, and tool tiles unwrap it to plain output. In parallel tool
-  batches each settled tool publishes its completion without waiting for slower
-  siblings.
-- Every wire timestamp — session, message, route, and terminal metadata — is
-  encoded as UTC ISO-8601 with a `Z` suffix, and Clients still parse legacy
-  zone-less timestamps correctly.
-- Conversation media is retained for as long as its message exists, and the
-  hosted media relay serves stored tool-result images as well as attachments.
-- `sanad session show` and `sanad session retry` read a lightweight bounded
-  session status instead of the full history, and supervisor follow polling
-  backs off from 30 to 60 to 120 seconds while idle.
-- `sanad mcp list` reads the selected Home's MCP document and prints its path;
-  unknown `sanad mcp` verbs fail with exit code 64 instead of reporting success.
+- **Context compaction** is a first-class operation: a manual or automatic
+  compaction has its own identity, a running state, a Stop path and a terminal
+  result that survives a restart, and a forked conversation keeps its
+  compaction row in place. A confirmed token count stays valid after a new
+  message, so automatic compaction no longer starts too early.
+- **Malformed tool calls.** When a model writes tool arguments that are not a
+  JSON object, the tool does not run, no permission is asked, and the model
+  receives the error as that tool's result and corrects itself in the same
+  turn.
+- **Resumed turns keep their workspace.** A turn resumed after a restart sees
+  the same folder its tools run in. A database holding old compaction rows
+  that point to a deleted conversation no longer stops the Agent at start.
+- **Provider retries and messages.** Error classification reads the provider
+  response, leads with its message, and masks credentials before display and
+  storage. An automatic retry waits for the provider's stated usage-limit reset
+  time when it gives one and stops at a bounded attempt count, and an
+  unavailable model is retried once, also across a restart.
+- **Approvals.** A one-time approval belongs to the exact call that asked
+  rather than the whole session, the approval wait is not counted in the
+  tool's timeout, and a pending permission card survives a restart.
+- **Connectors.** Tool discovery of several servers runs together and reuses
+  its result so a turn starts sooner, and turning a connector off in one
+  workspace closes its session only when no workspace uses it any more.
 
-## Dictation
+## Capabilities and connectors
 
-- Windows updates refresh the native dictation runtime alongside the Agent, and
-  a failed runtime refresh keeps dictation unavailable with its recorded reason
-  instead of letting the previous release's libraries report ready.
+- **One capabilities page** holds Skills, Connectors and Tools in three tabs.
+  The Connectors tab lists a reviewed directory of services, many of which
+  need no account; sign in with OAuth where the service supports it, or enter
+  your own client ID and secret where it does not. A saved sign-in belongs to
+  the exact address it was given for, and revoking the authorization
+  disconnects the service and drops its tools without deleting the connector.
+  Tools can be switched on or off per server.
 
-## Release and stores
+## Command line
 
-- The Google Play lane now reads either `apksigner` certificate digest shape and
-  sets the repository explicitly when dispatching store publication, so a
-  released bundle is proved and published instead of being refused.
-- Apple artifacts build on a pinned Xcode 27 SDK, and the release refuses an
-  older SDK before packaging.
+- `sanad` now waits up to 15 seconds for an Agent that is alive but busy
+  before reporting it as missing, when the Home has a live runtime record.
+- `sanad run` uses the route selected for the Home when no model flag is given.
+- `sanad providers usage <instance-id>` shows the account usage limits of one
+  provider instance, and `sanad session show` prints how much of the context
+  window a session uses.
+- `sanad session list` accepts `--paged`, `--limit`, `--cursor` and `--session
+  <id>`, and `sanad session compact` waits for the compaction to settle and
+  reports when it completed.
 
 This Stable release was built from tagged public source by the protected Sanad
 release workflow. Verify downloads against `SHA256SUMS`, `release-manifest.json`,
 and GitHub build provenance before installation.
 
 > [!WARNING]
-> **Unsigned Windows build:** Sanad Agent and Sanad Client `1.0.29` artifacts for Windows x64 intentionally do not carry Authenticode signatures. Windows Defender or SmartScreen may show an unknown-publisher warning. Download only from this official `EastStarAI/sanad-agent` release, verify the manifest, file size, SHA-256, and GitHub provenance, and do not disable platform protection. Windows release gates run on Windows 11; Windows 10 has not been validated. The Client update package remains signed separately with WinSparkle DSA; that update signature is not Authenticode and does not establish a Windows publisher.
+> **Unsigned Windows build:** Sanad Agent and Sanad Client `1.0.30` artifacts for Windows x64 intentionally do not carry Authenticode signatures. Windows Defender or SmartScreen may show an unknown-publisher warning. Download only from this official `EastStarAI/sanad-agent` release, verify the manifest, file size, SHA-256, and GitHub provenance, and do not disable platform protection. Windows release gates run on Windows 11; Windows 10 has not been validated. The Client update package remains signed separately with WinSparkle DSA; that update signature is not Authenticode and does not establish a Windows publisher.
 
 macOS and Android artifacts use their documented platform signatures. Linux and Windows artifacts are bound to the release through checksums, the immutable manifest, SBOM, and GitHub attestations.
 
 > [!NOTE]
-> **iOS:** The App Store publishes `Sanad Remote` `1.0.28` for iPhone and iPad. The iOS artifact for `1.0.29` is built and signed for `NanoSoft LY LLC`, uploaded to App Store Connect for TestFlight, and submitted for App Store review in parallel with this release, so it becomes part of the public downloads only after Apple approves it. Build number `29` corresponds to marketing version `1.0.29`.
+> **iOS:** The App Store publishes `Sanad Remote` `1.0.28` for iPhone and iPad. The iOS artifact for `1.0.30` is built and signed for `NanoSoft LY LLC`, uploaded to App Store Connect for TestFlight, and submitted for App Store review in parallel with this release, so it becomes part of the public downloads only after Apple approves it. Build number `30` corresponds to marketing version `1.0.30`.

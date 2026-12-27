@@ -1,6 +1,7 @@
-1.0.29
+1.0.30
 
-- Edit and retry any earlier message, even before a compaction.
-- Send every pending steer at once with Send now, and keep photos and files attached to a steer.
-- Save images to your photos and keep long conversations smooth on mobile.
-- Reliability fixes.
+- A right side panel with conversation details, workspace files and background tasks.
+- Long commands and questions continue in the background and return their result.
+- Sign in to connectors from one directory and switch their tools on or off.
+- Notifications for finished turns and waiting requests, with a switch for each conversation.
+- Fixes for failure messages, resumed turns and the phone apps.
