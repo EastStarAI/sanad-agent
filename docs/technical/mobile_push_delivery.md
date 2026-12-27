@@ -363,6 +363,18 @@ command; no new authorization path exists for mobile.
 - The native queue keeps a press until its decision was answered or its
   conversation was opened, and only then acknowledges its `tap_id`; a dropped,
   stale, expired, signed-out, or account-switched press is not acknowledged.
+- On iOS, a pressed action (Allow, Allow for this session, or Deny) holds the
+  system completion handler and a `UIApplication` background task through
+  `SanadPressHold` beside `SanadPushCore` until Dart acknowledges its `tap_id`
+  (answered or opened), the bounded FIFO drops it, a 25 s hold limit passes, or
+  the background task's expiration handler runs. Release happens exactly once
+  in every path, including when the engine is replaced, because the hold lives
+  on the process-wide bridge keyed by `tap_id`. A press Dart drops or finds
+  stale is never acknowledged and releases at the limit or expiration. This is
+  what keeps a closed or suspended app alive while a cold-started Dart engine
+  connects and answers. The limit fits Dart's 15 s ask wait from the press
+  start and stays under the iOS background budget; Dart's wait is unchanged. An
+  ordinary tap (and a dismissal) still completes the system handler at once.
 - Desktop and browser presses keep the zero-wait behaviour: a decision with no
   pending ask is stale and never falls back to opening a conversation.
 - **Open** (the ordinary click) navigates to the session and request.
