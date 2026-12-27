@@ -113,7 +113,10 @@ release lines. The candidate monitor is bounded and identifies its run by tag
 plus source SHA. It may request the final decision only after every prerequisite
 job and private Draft succeeds and the sole pending deployment is
 `release-publication`; any failed, cancelled, missing, stale, duplicate, timed
-out, or ambiguous state blocks approval.
+out, or ambiguous state blocks approval. While the temporary publication gate
+is in force (see `docs/operations/release_and_signing.md`), the owner approves
+each release on a decision card before the tag is pushed, and the publish job
+runs on that tag push with no pending Environment deployment.
 
 ## Platform matrix
 
@@ -194,6 +197,14 @@ and exact custom release-ref policies but have no required reviewers.
 reachable only after all builds, signing, notarization, tests, metadata,
 checksums, SBOM, attestations, and private Draft creation succeed.
 
+The required reviewer is temporarily unavailable, so under the 2026-12-28
+exception the `publish` job does not enter `release-publication`. The owner
+approves each release on a decision card before the tag is pushed. The publish
+job runs only on a tag push in the canonical repository.
+Every other gate is unchanged. The exact restore steps are in
+`docs/operations/release_and_signing.md` § Temporary publication gate
+(2026-12-28).
+
 A tag run that promotes a validated candidate replaces "all builds" with the
 proof that they already succeeded on this exact commit: the `candidate` job
 re-verifies the dispatch run's jobs, its artifact, the manifest identity, the
@@ -226,7 +237,9 @@ read-only permission and can only compare those counts.
 For the rejection case, an owner rejects the pending protected deployment. The
 run must end without executing the guarded step, and a separate read-only API
 inventory must prove the `v1` tag and Release counts remain unchanged. Approval
-of this probe is not approval to publish an RC or Stable Release.
+of this probe is not approval to publish an RC or Stable Release. While the
+temporary publication gate is in force, the required reviewer is temporarily
+unavailable; do not run the probe until the reviewer returns.
 
 Live probe run `30730348167` pinned public `main` commit `ff22d991` and recorded
 zero `v1` tags and zero `v1` Releases before entering the Environment. The
@@ -577,8 +590,10 @@ never fires unattended in a fork or consumes runners while nothing changed.
 ### Release window
 
 A release is visible on Production only after the `release-publication`
-approval and the serialized `updates` → `web` → `installers` handoff, so during
-the Draft window Production must still serve the previous Stable release.
+approval (or, while the temporary publication gate is in force, after the tag
+push that follows the owner's decision-card approval) and the serialized
+`updates` → `web` → `installers` handoff, so during the Draft window Production
+must still serve the previous Stable release.
 `verify_production_surfaces.sh resolve` therefore selects the newest published
 Stable release, ignores prereleases, and reports `release window: open` while a
 newer Draft exists. The workflow then records the window in its step summary and

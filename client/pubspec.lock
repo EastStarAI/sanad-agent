@@ -1238,7 +1238,7 @@ packages:
       path: "../release/contract"
       relative: true
     source: path
-    version: "1.0.29"
+    version: "1.0.30"
   screen_retriever:
     dependency: transitive
     description:

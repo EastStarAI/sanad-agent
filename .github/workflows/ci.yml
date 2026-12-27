@@ -1343,7 +1343,11 @@ jobs:
           scripts/ci/test_hosting_envelope.rb
           ! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' \
             .github/workflows/release.yml scripts/install.ps1 client/release/windows/release.ps1
-          grep -F 'environment: release-publication' .github/workflows/release.yml
+          # Temporary publication gate: the required reviewer is temporarily unavailable.
+          # Split the expression opener so Actions does not expand the expected text.
+          sed -n '/^  publish:$/,/^  [^ ]/p' .github/workflows/release.yml | grep -F '# Owner decision 2026-12-28: the required reviewer is temporarily unavailable'
+          sed -n '/^  publish:$/,/^  [^ ]/p' .github/workflows/release.yml | grep -Fx "    if: \$""{{ always() && !cancelled() && needs.draft.result == 'success' && needs.validate.outputs.validation_only != 'true' && github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'EastStarAI/sanad-agent' }}"
+          if sed -n '/^  publish:$/,/^  [^ ]/p' .github/workflows/release.yml | grep -F 'environment:'; then exit 1; fi
           grep -F 'validation_only:' .github/workflows/release.yml
           # Candidate promotion (task 170). The tag run may publish the dispatch
           # run's proved bytes only through the guarded path, and the draft job
