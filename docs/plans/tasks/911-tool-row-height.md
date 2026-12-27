@@ -83,6 +83,10 @@ conversation and in the Background tasks list alike.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4 (terminal) | 26.7 | 7.0 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-913-tool-row-height] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 6.1 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-915-tool-row-height-r2] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.6 | 0.0 | - | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.5 (terminal) | 24.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: filled by the coordinator at landing.
+Estimate vs actual: time 40m vs 48.2m wall; lines 120 vs 617; weight 2 vs -; review rounds 2
