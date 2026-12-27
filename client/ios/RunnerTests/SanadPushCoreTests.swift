@@ -552,6 +552,117 @@ final class SanadPushCoreTests: XCTestCase {
         XCTAssertTrue(SanadPushIdentity.matches(withdraw: agentA, delivered: agentA))
     }
 
+    func testAHeldPressReleasesOnceWhenDartAcknowledgesIt() {
+        let host = FakePressHoldHost()
+        let holds = host.makeHold()
+        var releases = 0
+
+        holds.hold(tapId: "tap-1") { releases += 1 }
+
+        XCTAssertEqual(holds.pendingCount, 1)
+        XCTAssertEqual(host.begun.count, 1)
+        XCTAssertTrue(holds.release(tapId: "tap-1"))
+        XCTAssertEqual(releases, 1)
+        XCTAssertEqual(host.ended, host.begun)
+
+        // A late limit, expiration, or repeated acknowledgement changes nothing.
+        host.fireTimeout()
+        host.expire(token: host.begun[0])
+        XCTAssertFalse(holds.release(tapId: "tap-1"))
+        XCTAssertEqual(releases, 1)
+        XCTAssertEqual(host.ended.count, 1)
+        XCTAssertEqual(holds.pendingCount, 0)
+    }
+
+    func testAPressDroppedByTheFifoReleasesItsHoldOnce() {
+        let host = FakePressHoldHost()
+        let holds = host.makeHold()
+        let core = Core(maxPendingInteractions: 1)
+        _ = core.attach(engine: FakeEngine()) {}
+        var releases = 0
+
+        let (first, _) = core.enqueueInteraction(["n": "1"], actionId: "allow_once") { tapId in
+            holds.release(tapId: tapId)
+        }
+        let firstTapId = first[SanadPushContract.tapIdKey]!
+        holds.hold(tapId: firstTapId) { releases += 1 }
+
+        // The bounded FIFO drops the oldest press, which can never be acknowledged.
+        let (second, _) = core.enqueueInteraction(["n": "2"], actionId: "deny") { tapId in
+            holds.release(tapId: tapId)
+        }
+
+        XCTAssertNotEqual(second[SanadPushContract.tapIdKey], firstTapId)
+        XCTAssertEqual(releases, 1)
+        XCTAssertEqual(host.ended.count, 1)
+        XCTAssertEqual(holds.pendingCount, 0)
+        // Neither expiration nor a late release repeats the dropped press.
+        host.expire(token: host.begun[0])
+        XCTAssertFalse(holds.release(tapId: firstTapId))
+        XCTAssertEqual(releases, 1)
+    }
+
+    func testAPressReleasedByTheHoldLimitEndsItsBackgroundTaskOnce() {
+        let host = FakePressHoldHost()
+        let holds = host.makeHold()
+        var releases = 0
+
+        holds.hold(tapId: "tap-1") { releases += 1 }
+
+        XCTAssertEqual(host.scheduledDelays, [SanadPushContract.pressHoldLimit])
+        host.fireTimeout()
+
+        XCTAssertEqual(releases, 1)
+        XCTAssertEqual(host.ended, host.begun)
+        XCTAssertFalse(holds.release(tapId: "tap-1"))
+        host.expire(token: host.begun[0])
+        XCTAssertEqual(releases, 1)
+    }
+
+    func testBackgroundTaskExpirationReleasesAPressOnce() {
+        let host = FakePressHoldHost()
+        let holds = host.makeHold()
+        var releases = 0
+
+        holds.hold(tapId: "tap-1") { releases += 1 }
+        host.expire(token: host.begun[0])
+
+        XCTAssertEqual(releases, 1)
+        XCTAssertEqual(host.ended, host.begun)
+        XCTAssertFalse(holds.release(tapId: "tap-1"))
+        host.fireTimeout()
+        XCTAssertEqual(releases, 1)
+        XCTAssertEqual(host.ended.count, 1)
+    }
+
+    func testTwoHeldPressesReleaseIndependentlyAndOnce() {
+        let host = FakePressHoldHost()
+        let holds = host.makeHold()
+        var firstReleases = 0
+        var secondReleases = 0
+
+        holds.hold(tapId: "tap-1") { firstReleases += 1 }
+        holds.hold(tapId: "tap-2") { secondReleases += 1 }
+        XCTAssertEqual(holds.pendingCount, 2)
+        XCTAssertEqual(host.begun.count, 2)
+
+        // Acknowledging one press releases only that press's completion and task.
+        XCTAssertTrue(holds.release(tapId: "tap-2"))
+        XCTAssertEqual(firstReleases, 0)
+        XCTAssertEqual(secondReleases, 1)
+        XCTAssertEqual(host.ended, [host.begun[1]])
+
+        // The other press releases at its own limit, and its neighbour's late
+        // timer is a no-op.
+        host.fireTimeout(at: 0)
+        XCTAssertEqual(firstReleases, 1)
+        XCTAssertEqual(host.ended.count, 2)
+        host.fireTimeout()
+        XCTAssertEqual(firstReleases, 1)
+        XCTAssertEqual(secondReleases, 1)
+        XCTAssertEqual(holds.pendingCount, 0)
+    }
+
     func testEnvelopeFromPresentationPayloadConvertsAskOnly() {
         let askPayload = #"{"v":1,"event_id":"evt-9","kind":"permission_request","urgency":"high","session_id":"s1","request_id":"req-9","device_id":"dev-1","title":"Approve","body":"Run ls","expires_at":"2026-01-01T13:00:00Z","actions":[{"id":"allow_once"}]}"#
         let converted = SanadPushIdentity.envelopeFromPresentationPayload(["payload": askPayload])
@@ -587,6 +698,43 @@ private final class FakeDeliveredNotifications: SanadDeliveredNotifications {
 
     func remove(handles: [String]) {
         removed.append(handles)
+    }
+}
+
+private final class FakePressHoldHost {
+    private(set) var begun: [Int] = []
+    private(set) var ended: [Int] = []
+    private(set) var timeouts: [(delay: TimeInterval, work: () -> Void)] = []
+    private var expirations: [Int: () -> Void] = [:]
+
+    var scheduledDelays: [TimeInterval] { timeouts.map(\.delay) }
+
+    func makeHold() -> SanadPressHold<Int> {
+        SanadPressHold(
+            limit: SanadPushContract.pressHoldLimit,
+            scheduleTimeout: { [weak self] delay, work in
+                self?.timeouts.append((delay, work))
+            },
+            beginBackgroundTask: { [weak self] expiration in
+                guard let self else { return nil }
+                let token = self.begun.count + 1
+                self.begun.append(token)
+                self.expirations[token] = expiration
+                return token
+            },
+            endBackgroundTask: { [weak self] token in
+                self?.ended.append(token)
+            }
+        )
+    }
+
+    func fireTimeout(at index: Int = 0) {
+        let entry = timeouts.remove(at: index)
+        entry.work()
+    }
+
+    func expire(token: Int) {
+        expirations[token]?()
     }
 }
 
