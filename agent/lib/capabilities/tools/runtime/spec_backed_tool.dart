@@ -1,6 +1,7 @@
 import '../../../core/models/tool_execution_result.dart';
 import '../../models/local_tool_spec.dart';
 import '../../models/tool_schema.dart';
+import '../background_call_arguments.dart';
 import '../base_tool.dart';
 
 abstract class ToolSpecProvider {
@@ -28,6 +29,7 @@ class CallbackTool extends SpecBackedTool {
     required this.toolSpec,
     required ToolExecutionCallback onExecute,
     this.backgroundCapable = false,
+    this.backgroundWording = BackgroundCallArguments.commandWording,
   }) : _onExecute = onExecute;
 
   final ToolExecutionCallback _onExecute;
@@ -37,6 +39,9 @@ class CallbackTool extends SpecBackedTool {
 
   @override
   final bool backgroundCapable;
+
+  @override
+  final BackgroundWording backgroundWording;
 
   @override
   Future<String> execute(

@@ -349,6 +349,25 @@ until the request is answered, cancelled, times out, or its conversation is
 deleted; a restored request's answer or cancel still withdraws it after an
 Agent restart.
 
+## Model-facing arguments
+
+`BackgroundCallArguments` is the one owner of the three reserved model-facing
+arguments (`background`, `background_after_ms`, `timeout_ms`) and of the
+wrapper that adds them to every background-capable tool's spec. Each capable
+tool supplies only its wording (`BaseTool.backgroundWording`): `shell_execute`
+speaks of the command and alone carries the sentence about `&`, `nohup` and
+repeated checks; `system_ask_user` speaks of the question card and its answer;
+`system_request_secret` speaks of the secret form and its result.
+`system_ask_user` returns an answer received in the foreground to the same
+turn. With `background: true` the card shows and the turn continues at once;
+after `background_after_ms` a still-waiting card moves to the background.
+In either background case the answer arrives separately.
+
+`background` defaults to false. `background_after_ms` defaults to 60000 ms (one
+minute) and clamps to `1000..600000`; its description states that default and
+range, built from the same constants. `timeout_ms` has no default and bounds
+the whole call, in the background too. Both durations are in milliseconds.
+
 ## Delegated runs
 
 A turn started by `sanad run` completes on its first `turn_completed`, and a

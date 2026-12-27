@@ -49,7 +49,10 @@ const Map<String, Object> _platformTool = {
 const _backgroundSuffix =
     'A long command moves to the background by itself. Never add &, nohup '
     'or sleep, and never check repeatedly whether it has finished.';
-const _backgroundProperties = {
+const _defaultRangeSentence =
+    'When omitted, the default is 60000 (one minute); allowed range '
+    '1000..600000.';
+const _commandBackgroundProperties = {
   'background': {
     'type': 'boolean',
     'description':
@@ -63,7 +66,7 @@ const _backgroundProperties = {
         'How long this reply waits for the command, in milliseconds. If it is '
         'still running after that, it continues in the background and its '
         'result arrives here when it ends. Use a higher value only when you can '
-        'do nothing useful without the result.',
+        'do nothing useful without the result. $_defaultRangeSentence',
   },
   'timeout_ms': {
     'type': 'integer',
@@ -71,6 +74,55 @@ const _backgroundProperties = {
         'Optional. Stop the command after this many milliseconds in total, in '
         'the background too. Leave it out unless the command must be stopped; a '
         'command without it runs until it ends or is stopped.',
+  },
+};
+const _questionBackgroundProperties = {
+  'background': {
+    'type': 'boolean',
+    'description':
+        'Show the question card and go on working now; the answer arrives here '
+        'by itself.',
+  },
+  'background_after_ms': {
+    'type': 'integer',
+    'description':
+        'How long this reply waits for the user\'s answer before it continues '
+        'in the background, in milliseconds. If the user has not answered '
+        'after that, the question waits in the background and the answer '
+        'arrives here by itself. Use a higher value only when you can do '
+        'nothing useful without the answer. $_defaultRangeSentence',
+  },
+  'timeout_ms': {
+    'type': 'integer',
+    'description':
+        'Optional. Withdraw the question after this many milliseconds in '
+        'total, in the background too. Leave it out unless the question must '
+        'be withdrawn; a question without it waits until it is answered or '
+        'cancelled.',
+  },
+};
+const _secretFormBackgroundProperties = {
+  'background': {
+    'type': 'boolean',
+    'description':
+        'Show the secret form and go on working now; the result arrives here '
+        'by itself.',
+  },
+  'background_after_ms': {
+    'type': 'integer',
+    'description':
+        'How long this reply waits for the user\'s answer before it continues '
+        'in the background, in milliseconds. If the user has not submitted '
+        'the form after that, it waits in the background and the result '
+        'arrives here by itself. Use a higher value only when you can do '
+        'nothing useful without it. $_defaultRangeSentence',
+  },
+  'timeout_ms': {
+    'type': 'integer',
+    'description':
+        'Optional. Withdraw the secret form after this many milliseconds in '
+        'total, in the background too. Leave it out unless the form must be '
+        'withdrawn; a form without it waits until it is answered or cancelled.',
   },
 };
 
@@ -154,12 +206,11 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
   },
   'system_ask_user': {
     'description':
-        'Ask the user one or more clarifying questions (up to 5) to resolve design ambiguity, missing details, or decision-making. Halts session execution until the user responds. Each question must have exactly 3 options. '
-        '$_backgroundSuffix',
+        'Ask the user one or more clarifying questions (up to 5) to resolve design ambiguity, missing details, or decision-making. Each question must have exactly 3 options. If the user answers while the question is in the foreground, you receive the answer in this turn.',
     'parameters': {
       'type': 'object',
       'properties': {
-        ..._backgroundProperties,
+        ..._questionBackgroundProperties,
         'questions': {
           'type': 'array',
           'minItems': 1,
@@ -196,7 +247,7 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
     'parameters': {
       'type': 'object',
       'properties': {
-        ..._backgroundProperties,
+        ..._commandBackgroundProperties,
         'command': {'type': 'string'},
         'cwd': {
           'type': 'string',
@@ -335,12 +386,11 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
 const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
   'system_request_secret': {
     'description':
-        'Ask the user to enter secrets (API keys, passwords, tokens) in a secure Sanad Client form. Values are stored in the Agent vault and are never shown to you; you receive only the stored names. Use a name later in shell_execute "secrets". Never ask for secrets in chat. '
-        '$_backgroundSuffix',
+        'Ask the user to enter secrets (API keys, passwords, tokens) in a secure Sanad Client form. Values are stored in the Agent vault and are never shown to you; you receive only the stored names. Use a name later in shell_execute "secrets". Never ask for secrets in chat.',
     'parameters': {
       'type': 'object',
       'properties': {
-        ..._backgroundProperties,
+        ..._secretFormBackgroundProperties,
         'reason': {
           'type': 'string',
           'description': 'Why the secrets are needed, shown to the user.',
