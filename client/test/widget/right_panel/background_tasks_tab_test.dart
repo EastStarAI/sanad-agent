@@ -287,6 +287,17 @@ void main() {
     expect(cancelled, ['call-a'], reason: 'the edge of the touch target stops the task');
   });
 
+  testWidgets('running Background tasks rows stay 28 high with or without Stop', (tester) async {
+    await pumpSheet(tester, events: [
+      movedCall(taskId: 'with-stop', toolCallId: 'call-with-stop'),
+      movedCall(taskId: 'without-stop'),
+    ]);
+    expect(find.byKey(const Key('background_task_stop_with-stop')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_stop_without-stop')), findsNothing);
+    expect(tester.getSize(find.byKey(const Key('background_task_with-stop'))).height, 28);
+    expect(tester.getSize(find.byKey(const Key('background_task_without-stop'))).height, 28);
+  });
+
   testWidgets('the panel disables the stop with an offline tooltip while the Agent is unavailable', (tester) async {
     final source = _NoFilesSource();
     final device = DeviceConfig(id: 'device-1', name: 'Mac', isOnline: false);

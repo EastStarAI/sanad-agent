@@ -585,7 +585,10 @@ class _RunningTaskTile extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 6, 4),
             child: ToolRowLayout(
-              title: title,
+              title: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 20),
+                child: title,
+              ),
               leading: startControls,
               duration: (task.startedAt ?? task.movedAt) == null
                   ? null
