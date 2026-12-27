@@ -394,6 +394,25 @@ void main() {
     expect(cancelled, ['call-1']);
   });
 
+  for (final state in const ['running', 'awaiting_user']) {
+    testWidgets('a moved $state task keeps the real time moving like the panel row', (tester) async {
+      final clock = ValueNotifier<DateTime>(DateTime.utc(2026, 1, 1, 12, 0, 35));
+      addTearDown(clock.dispose);
+      await tester.pumpWidget(
+        _host(EventTile(event: _backgroundEvent(state: state)), clock: clock),
+      );
+
+      // Counted from the call start (the move time when none was recorded) on
+      // the one conversation clock, never the frozen time to the move.
+      expect(find.byKey(const Key('tool_header_timer')), findsOneWidget);
+      expect(find.text('5s'), findsOneWidget);
+
+      clock.value = DateTime.utc(2026, 1, 1, 12, 0, 40);
+      await tester.pump();
+      expect(find.text('10s'), findsOneWidget);
+    });
+  }
+
   testWidgets('a moved waiting question keeps its mark and the same Stop', (tester) async {
     final cancelled = <String>[];
     await tester.pumpWidget(
@@ -434,11 +453,19 @@ void main() {
     expect(stop, findsOneWidget);
     expect(find.byKey(const Key('tool_send_to_background_call-ask')), findsNothing);
     expect(find.byTooltip('Stop'), findsOneWidget);
-    // Its waiting card is unchanged.
+    // Its waiting card is unchanged, and because that card asks the question
+    // the row itself stays collapsed until the reader opens it.
+    expect(find.byKey(const Key('ask_user_waiting_for_answer')), findsNothing);
+    expect(find.text('Waiting for your answer'), findsNothing);
+    expect(find.text('Which mode?'), findsNothing);
+    expect(find.textContaining('Still running in the background'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.chevron_right));
+    await tester.pumpAndSettle();
+
     expect(find.byKey(const Key('ask_user_waiting_for_answer')), findsOneWidget);
     expect(find.text('Waiting for your answer'), findsOneWidget);
-    expect(find.text('Which mode?'), findsWidgets);
-    expect(find.textContaining('Still running in the background'), findsNothing);
+    expect(find.text('Which mode?'), findsOneWidget);
 
     await tester.tap(stop);
     await tester.pump();

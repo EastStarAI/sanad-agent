@@ -314,7 +314,8 @@ A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An
 awaiting question renders its question with the localized waiting line and keeps
 the ordinary header, so it shows the same background mark and the same Stop
-while it waits, with its waiting card unchanged; an
+while it waits, with its waiting card unchanged and its own row collapsed until
+the reader taps it; an
 awaiting secret or permission row renders its localized waiting line in place
 of the tool body; and a cancelled, timed out or interrupted task renders its
 localized outcome. A parsed answer always wins over the state, so the row shows
@@ -331,7 +332,10 @@ duration is the call's whole run, carried on the entry from its settlement
 (`background_runtime_ms`), never a completion interval or the time to the move;
 a call row still in the window contributes its own recorded runtime instead.
 The first row keeps its place,
-settled and without controls, and never repeats the result. When the call is
+settled and without controls, and never repeats the result. While the task still
+runs or waits, its row's duration ticks from the call start on the one
+conversation clock the Background tasks list also reads; once it ends the row
+shows its recorded runtime. When the call is
 outside the loaded history window the entry's own additive
 `background_tool_name` and `background_tool_arguments` metadata supplies the
 identity the row names - the same display projection the ordinary row uses, and

@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/conversat
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_clock.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_permission_card.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/running_duration_text.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -602,33 +603,9 @@ class _RunningTaskDuration extends StatelessWidget {
   Widget build(BuildContext context) {
     final start = task.startedAt ?? task.movedAt;
     if (start == null) return const SizedBox.shrink();
-    final scheme = Theme.of(context).colorScheme;
-    final style = AppTypography.text(
-      context,
-      fontSize: 11.5,
-      fontWeight: FontWeight.w500,
-      height: 1.15,
-      fontFeatures: const [FontFeature.tabularFigures()],
-      color: scheme.onSurfaceVariant.withValues(alpha: 0.65),
-    );
-
-    Widget text(DateTime now) {
-      final diff = now.difference(start);
-      final formatted = EventMetadataFormatter.formatRuntime(diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds);
-      return Text(
-        formatted.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : formatted,
-        key: Key('background_task_duration_${task.taskId}'),
-        maxLines: 1,
-        softWrap: false,
-        style: style,
-      );
-    }
-
-    final clock = ConversationClockScope.maybeOf(context);
-    if (clock == null) return text(DateTime.now());
-    return ValueListenableBuilder<DateTime>(
-      valueListenable: clock,
-      builder: (context, now, _) => text(now),
+    return RunningDurationText(
+      start: start,
+      textKey: Key('background_task_duration_${task.taskId}'),
     );
   }
 }

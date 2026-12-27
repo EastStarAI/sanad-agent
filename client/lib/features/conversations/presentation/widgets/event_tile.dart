@@ -6,7 +6,6 @@ import 'package:sanad_client/features/conversations/presentation/utils/numbered_
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 import 'package:sanad_client/utils/link_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/plan_task_list.dart';
@@ -25,6 +24,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/a
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/generic_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/moved_tool_waiting_view.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/running_duration_text.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
@@ -159,7 +159,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
   void _initExpansionState() {
     if (widget.event.toolName == 'system_ask_user') {
-      _isExpanded = true;
+      // A moved question whose card is visible stays collapsed: the card asks
+      // it, and a tap still opens the row. A completed question keeps its
+      // answer open.
+      _isExpanded = !(widget.event.background?.isAwaitingUser ?? false);
     } else if (widget.isExpanded != null) {
       _isExpanded = widget.isExpanded!;
     } else {
@@ -179,7 +182,14 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   void didUpdateWidget(covariant EventTile oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.event.toolName == 'system_ask_user') {
-      _setExpanded(true, notifyParent: false, rebuild: false);
+      // Never override the reader while the card asks the question; once it is
+      // answered the answer opens in the same row.
+      final wasWaiting =
+          oldWidget.event.background?.isAwaitingUser ?? false;
+      final isWaiting = widget.event.background?.isAwaitingUser ?? false;
+      if (wasWaiting && !isWaiting) {
+        _setExpanded(true, notifyParent: false, rebuild: false);
+      }
       return;
     }
 
@@ -682,40 +692,17 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
     );
 
-    if (widget.event.status == EventStatus.running) {
+    final background = widget.event.background;
+    // A moved call that still runs or waits keeps moving on the same clock the
+    // Background tasks window uses; a settled one shows its recorded runtime.
+    if (widget.event.status == EventStatus.running ||
+        (background?.isRunning ?? false)) {
       final startedAt = DateTime.tryParse(
         widget.event.metadata?['started_at']?.toString() ?? '',
       );
-      final startTime = startedAt ?? widget.event.timestamp;
-      final clock = ConversationClockScope.maybeOf(context);
-      if (clock != null) {
-        return ValueListenableBuilder<DateTime>(
-          valueListenable: clock,
-          builder: (context, now, _) {
-            final diff = now.difference(startTime);
-            final text = EventMetadataFormatter.formatRuntime(
-              diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
-            );
-            return Text(
-              text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
-              key: const Key('tool_header_timer'),
-              maxLines: 1,
-              softWrap: false,
-              style: textStyle,
-            );
-          },
-        );
-      }
-      final diff = DateTime.now().difference(startTime);
-      final text = EventMetadataFormatter.formatRuntime(
-        diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
-      );
-      return Text(
-        text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
-        key: const Key('tool_header_timer'),
-        maxLines: 1,
-        softWrap: false,
-        style: textStyle,
+      return RunningDurationText(
+        start: startedAt ?? background?.movedAt ?? widget.event.timestamp,
+        textKey: const Key('tool_header_timer'),
       );
     }
 
