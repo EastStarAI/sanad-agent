@@ -11,6 +11,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 
 import '../widgets/right_panel_sheet.dart';
@@ -554,17 +555,22 @@ class _RunningTaskTile extends StatelessWidget {
       ],
     );
 
-    final actions = canStop
-        ? IconButton(
+    final startControls = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ToolBackgroundMark(key: Key('background_task_mark_${task.taskId}')),
+        if (canStop)
+          IconButton(
             key: Key('background_task_stop_${task.taskId}'),
             tooltip: online ? l10n.backgroundTaskStopTooltip : l10n.backgroundTaskStopOfflineTooltip,
             onPressed: online ? () => onCancelTask!(toolCallId) : null,
             icon: const Icon(Icons.stop_rounded, size: 20),
-            color: scheme.error,
+            color: ConversationActionStyle.iconColor(context),
             padding: EdgeInsets.zero,
             constraints: BoxConstraints.tightFor(width: actionSize, height: actionSize),
-          )
-        : null;
+          ),
+      ],
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -576,10 +582,8 @@ class _RunningTaskTile extends StatelessWidget {
             padding: const EdgeInsetsDirectional.fromSTEB(12, 11, 6, 11),
             child: ToolRowLayout(
               title: title,
-              mark: ToolBackgroundMark(key: Key('background_task_mark_${task.taskId}')),
+              leading: startControls,
               duration: _RunningTaskDuration(task: task),
-              actions: actions,
-              actionSlotWidth: 48,
             ),
           ),
         ),
@@ -719,7 +723,7 @@ class _UnheldWaitingTile extends StatelessWidget {
                     tooltip: online ? l10n.backgroundTaskStopTooltip : l10n.backgroundTaskStopOfflineTooltip,
                     onPressed: online ? () => onCancelTask!(toolCallId) : null,
                     icon: const Icon(Icons.stop_rounded, size: 20),
-                    color: theme.colorScheme.error,
+                    color: ConversationActionStyle.iconColor(context),
                     padding: EdgeInsets.zero,
                     constraints: BoxConstraints.tightFor(width: side, height: side),
                   ),

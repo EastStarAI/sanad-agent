@@ -102,17 +102,28 @@ class BackgroundToolControlsHost extends StatelessWidget {
   }
 }
 
-/// The one icon-only end control of a running tool row.
+/// Which start-side control a [BackgroundToolControls] renders.
+///
+/// The row places them in one fixed order - Send to background, the background
+/// mark, Stop - and only one of Send and Stop applies at a time.
+enum BackgroundToolControlSlot { send, stop }
+
+/// The one icon-only start control of a running tool row.
 ///
 /// The row follows the Agent's events: this widget never writes a terminal
 /// state. A foreground call that still runs gets Send to background; a task
 /// that already runs in the background gets Stop. A settled row gets nothing.
 class BackgroundToolControls extends StatelessWidget {
-  const BackgroundToolControls({super.key, required this.event});
+  const BackgroundToolControls({
+    super.key,
+    required this.event,
+    required this.slot,
+  });
 
   static const double _phoneTouchTarget = 48.0;
 
   final CanonicalEvent event;
+  final BackgroundToolControlSlot slot;
 
   Widget _actionButton(
     BuildContext context, {
@@ -171,16 +182,16 @@ class BackgroundToolControls extends StatelessWidget {
     final isRunning = event.status == EventStatus.running;
     final taskRunning = event.background?.isRunning ?? false;
     final localizations = AppLocalizations.of(context)!;
-    final colors = Theme.of(context).colorScheme;
     final disabledLabel = localizations.backgroundTaskStopOfflineTooltip;
 
-    if (taskRunning) {
+    if (slot == BackgroundToolControlSlot.stop) {
+      if (!taskRunning) return const SizedBox.shrink();
       return _actionButton(
         context,
         key: Key('tool_cancel_call_$toolCallId'),
         label: scope.online ? localizations.stopToolCall : disabledLabel,
         icon: Icons.stop_rounded,
-        color: colors.error,
+        color: ConversationActionStyle.iconColor(context),
         onPressed: scope.online ? () => scope.onCancelToolCall(toolCallId) : null,
       );
     }

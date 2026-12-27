@@ -578,5 +578,16 @@ void main() {
       (event.payload['metadata'] as Map)['message_id'],
       'background:task-1',
     );
+    // The entry names the tool behind it, on the persisted row the history
+    // projection reads and on the live copy, so a Client can draw the same
+    // tool again even when the call row is not in its loaded window.
+    expect(fresh.rows.single.metadata?['background_tool_name'], 'shell');
+    expect(
+      fresh.rows.single.metadata?['background_tool_arguments'],
+      {'command': 'echo hi'},
+    );
+    final liveMetadata = event.payload['metadata'] as Map;
+    expect(liveMetadata['background_tool_name'], 'shell');
+    expect(liveMetadata['background_tool_arguments'], {'command': 'echo hi'});
   });
 }

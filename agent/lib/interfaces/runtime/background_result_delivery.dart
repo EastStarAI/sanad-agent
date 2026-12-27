@@ -272,6 +272,8 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     required String taskStatus,
     required String content,
     required String timestamp,
+    String? toolName,
+    Map<String, dynamic>? toolArguments,
   }) {
     final messageId = messageIdFor(taskId);
     const originKind = MessageHistoryIdentity.backgroundResultOriginKind;
@@ -293,6 +295,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
           'origin_kind': originKind,
           'background_task_id': taskId,
           'background_task_status': taskStatus,
+          'background_tool_name': ?toolName,
+          if (toolArguments != null && toolArguments.isNotEmpty)
+            'background_tool_arguments': toolArguments,
           'received_at': timestamp,
         },
       },
@@ -312,6 +317,12 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
           taskStatus: metadata?['background_task_status'] as String,
           content: message.content ?? '',
           timestamp: metadata?['received_at'] as String,
+          toolName: metadata?['background_tool_name'] as String?,
+          toolArguments: metadata?['background_tool_arguments'] is Map
+              ? Map<String, dynamic>.from(
+                  metadata!['background_tool_arguments'] as Map,
+                )
+              : null,
         ),
       );
     } catch (error) {
@@ -338,6 +349,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     final record = item.record;
     final result = item.pending.result;
     final status = item.pending.status;
+    final arguments = item.pending.task.arguments;
     return Message(
       role: MessageRole.user,
       content: _entryText(record, result, status, item.pending.task),
@@ -347,6 +359,11 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
             MessageHistoryIdentity.backgroundResultOriginKind,
         'background_task_id': record.taskId,
         'background_task_status': status.storageName,
+        // Additive identity of the tool behind the entry, so a Client that no
+        // longer holds the call row still draws the same tool again. The model
+        // reads only the content, never this metadata.
+        'background_tool_name': record.toolName,
+        if (arguments.isNotEmpty) 'background_tool_arguments': arguments,
         'received_at': DateTime.now().toUtc().toIso8601String(),
       },
     );

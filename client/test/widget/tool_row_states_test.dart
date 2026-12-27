@@ -99,6 +99,8 @@ Widget _host(
   bool online = true,
   double textScale = 1.0,
   ValueNotifier<DateTime>? clock,
+  Locale locale = const Locale('en'),
+  TextDirection? direction,
 }) {
   Widget body = RightPanelOpenIntent(
     openFile: (_) {},
@@ -112,7 +114,9 @@ Widget _host(
     ),
   );
   if (clock != null) body = ConversationClockScope(clock: clock, child: body);
+  if (direction != null) body = Directionality(textDirection: direction, child: body);
   return MaterialApp(
+    locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     builder: (context, child) => MediaQuery(
@@ -379,7 +383,7 @@ void main() {
     final stopIcon = tester.widget<Icon>(find.descendant(of: stop, matching: find.byType(Icon)));
     expect(stopIcon.icon, Icons.stop_rounded);
     expect(stopIcon.size, ConversationActionStyle.iconSize);
-    expect(stopIcon.color, Theme.of(tester.element(stop)).colorScheme.error);
+    expect(stopIcon.color, ConversationActionStyle.iconColor(tester.element(stop)));
     expect(tester.getSize(stop).width, greaterThanOrEqualTo(44));
 
     await tester.tap(open);
@@ -525,5 +529,70 @@ void main() {
     expect(xs[1], closeTo(xs[0], 0.01));
     expect(xs[2], closeTo(xs[0], 0.01));
     expect(find.byKey(const Key('tool_send_to_background_call-1')), findsOneWidget);
+  });
+
+  testWidgets('start controls follow the tool name and the duration stays at the end in en and ar', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    double dx(Finder finder) => tester.getCenter(finder).dx;
+
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      final rtl = locale.languageCode == 'ar';
+      final direction = rtl ? TextDirection.rtl : TextDirection.ltr;
+      // Positive when [later] sits after [earlier] in the reading direction.
+      double after(double later, double earlier) => rtl ? earlier - later : later - earlier;
+
+      await tester.pumpWidget(
+        _host(
+          EventTile(
+            event: _toolEvent(
+              status: EventStatus.running,
+              metadata: const {'started_at': '2026-01-01T12:00:00.000Z'},
+            ),
+          ),
+          locale: locale,
+          direction: direction,
+        ),
+      );
+      final send = find.byKey(const Key('tool_send_to_background_call-1'));
+      expect(send, findsOneWidget, reason: locale.languageCode);
+      expect(after(dx(send), dx(find.byIcon(Icons.chevron_right))), greaterThan(0), reason: locale.languageCode);
+      expect(
+        after(dx(find.byKey(const Key('tool_header_timer'))), dx(send)),
+        greaterThan(0),
+        reason: 'the duration is the end side',
+      );
+
+      await tester.pumpWidget(
+        _host(
+          EventTile(
+            event: _toolEvent(
+              status: EventStatus.running,
+              metadata: const {
+                'started_at': '2026-01-01T12:00:00.000Z',
+                'background': {
+                  'state': 'running',
+                  'task_id': 'task-12345678-abcd',
+                  'moved_at': '2026-01-01T12:00:30.000Z',
+                },
+              },
+            ),
+          ),
+          locale: locale,
+          direction: direction,
+        ),
+      );
+      final mark = find.byKey(const Key('tool_background_mark_task-12345678-abcd'));
+      final stop = find.byKey(const Key('tool_cancel_call_call-1'));
+      expect(mark, findsOneWidget, reason: locale.languageCode);
+      expect(stop, findsOneWidget, reason: locale.languageCode);
+      expect(after(dx(mark), dx(find.byIcon(Icons.chevron_right))), greaterThan(0), reason: locale.languageCode);
+      expect(after(dx(stop), dx(mark)), greaterThan(0), reason: 'Stop follows the mark');
+      expect(
+        after(dx(find.byKey(const Key('tool_header_timer'))), dx(stop)),
+        greaterThan(0),
+        reason: 'the duration is the end side',
+      );
+    }
   });
 }

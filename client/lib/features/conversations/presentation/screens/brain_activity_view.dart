@@ -1313,18 +1313,12 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
                 userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
                 onChildToggleExpanded: _expansion.toggleEvent,
               )
-            : _buildEventTile(
-                item.event,
-                backgroundResultOutput: item.backgroundResultOutput,
-              ),
+            : _buildEventTile(item.event),
       ),
     );
   }
 
-  Widget _buildEventTile(
-    CanonicalEvent event, {
-    String? backgroundResultOutput,
-  }) {
+  Widget _buildEventTile(CanonicalEvent event) {
     final failedLatestRoot =
         event.isFailedTurn &&
         failedTurnRootIsLatest(
@@ -1345,7 +1339,6 @@ _clock.syncForActivity(activityEligible: _activityEligible, messages: _messages)
       builder: (context, waitingIndicator) => EventTile(
         key: ValueKey(event.id),
         event: event,
-        backgroundResultOutput: backgroundResultOutput,
         streamRevealBypassed: _reveal.isAssistantStreamBypassed(event),
         onStreamedRevealLayout: _reveal.handleStreamedRevealLayout,
         sessionId: widget.sessionId,

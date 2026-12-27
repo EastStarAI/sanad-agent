@@ -495,15 +495,20 @@ void main() {
     liveState.apply(liveSecond);
     await tester.pumpWidget(buildList(liveState.events));
     expect(find.byType(UserMessageTile), findsNothing);
-    expect(find.byKey(const Key('background-result-event-task-99')), findsOneWidget);
-    expect(find.text('Background task finished'), findsOneWidget);
+    expect(find.byKey(const Key('background-result-event-task-99')), findsNothing);
+    expect(find.text('Background task finished'), findsNothing);
     expect(find.byKey(const Key('tool_background_mark_task-99')), findsOneWidget);
     expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsNothing);
 
-    // Tap expands the machine result detail.
-    await tester.tap(find.byKey(const Key('background-result-event-task-99')));
+    // The finished tool appears again as the same ordinary tool row, with its
+    // own expandable output.
+    final secondRow = find.byKey(const ValueKey('background:task-99:result'));
+    expect(secondRow, findsOneWidget);
+    expect(find.byType(TerminalToolTile), findsNothing);
+    await tester.tap(find.descendant(of: secondRow, matching: find.byType(InkWell)).first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Output:\ndone'), findsOneWidget);
+    expect(find.byType(TerminalToolTile), findsOneWidget);
+    expect(find.text('done'), findsOneWidget);
 
     // Reloaded history produces the exact same two rendered rows.
     final reloaded = CanonicalTimelineReconciler.fold(
@@ -558,8 +563,9 @@ void main() {
     expect(find.byKey(const Key('tool_background_mark_task-99')), findsOneWidget);
     expect(find.byKey(const Key('tool_background_task_id_task-99')), findsNothing);
     expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsNothing);
-    expect(find.byKey(const Key('background-result-event-task-99')), findsOneWidget);
-    expect(find.text('Background task finished'), findsOneWidget);
+    expect(find.byKey(const Key('background-result-event-task-99')), findsNothing);
+    expect(find.text('Background task finished'), findsNothing);
+    expect(find.byKey(const ValueKey('background:task-99:result')), findsOneWidget);
 
     // Arabic RTL system row and direct userMessage-kind guard.
     final rawMachineUserEvent = CanonicalEvent(

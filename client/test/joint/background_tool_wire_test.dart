@@ -183,6 +183,12 @@ void main() {
     expect(finished.state, BackgroundTaskState.done);
     expect(finished.title, 'shell_execute');
     expect(finished.isLive, isFalse);
+
+    // The entry itself names the tool behind it, so a Client can draw it again
+    // even when the call row is outside its loaded window.
+    final finishedEntry = history.firstWhere((event) => event.isBackgroundResult);
+    expect(finishedEntry.metadata?['background_tool_name'], 'shell_execute');
+    expect(finishedEntry.metadata?['background_tool_arguments'], {'command': 'sleep 10'});
   });
 
   test('the real Client mapper decodes the live second entry', () {
@@ -203,6 +209,8 @@ void main() {
     expect(done.backgroundTaskId, 'task-joint');
     expect(done.backgroundTaskStatus, 'done');
     expect(done.status, EventStatus.done);
+    expect(done.metadata?['background_tool_name'], 'shell_execute');
+    expect(done.metadata?['background_tool_arguments'], {'command': 'sleep 10'});
 
     final timedOut = mapper.mapLiveEvent(
       Map<String, dynamic>.from(events['background_result_timed_out'] as Map),

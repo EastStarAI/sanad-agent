@@ -277,7 +277,8 @@ summary under the sheet title states the running and waiting counts. "Running in
 the background" holds live background tasks that have no waiting card and
 renders them inside the conversation's own `ToolGroupTile` header, thin border
 and side chevron (`body` carries the shared one-line tool rows: localized
-`Running: <command>` title, ticking duration, layers mark, stop action, no long
+`Running: <command>` title, layers mark and stop action directly after it, the
+ticking duration at the end, no long
 task id, and expandable details). Section headers keep the complete localized
 title (wrapped when narrow, never ellipsized), the plain count, and the
 small-text Skip all / Stop all action directly after the title in reading order,
@@ -316,14 +317,21 @@ awaiting secret or permission row renders its localized waiting line in place
 of the tool body; and a cancelled, timed out or interrupted task renders its
 localized outcome. A parsed answer always wins over the state, so the row shows
 the real answer live and after a reload, and an older row without the block
-keeps the neutral fallback instead of a new guess. A moved question's live or
-restored answer may arrive in the paired machine-origin `background_result`
-entry stamped with the same task id: the Client pairs the two entries by that
-task id, shows the paired entry's `Output:` section in the question row once,
-and hides the duplicate result row for a moved question while keeping other
-background result rows (such as `shell_execute`) visible. Structured output on
-that entry remains a future Agent field; until then the Client reads the
-pinned `Output:` section.
+keeps the neutral fallback instead of a new guess. A finished background tool
+appears again at the place where its result arrived, as the same ordinary tool
+row: the Client pairs the machine-origin `background_result` entry with its call
+by task id and draws the entry through the ordinary tile (same icon, name,
+arguments, duration and expandable output; a question with its answer; secret
+names and outcome, never values), with the ordinary terminal states for failed,
+cancelled, timed out and interrupted tasks. The first row keeps its place,
+settled and without controls, and never repeats the result. When the call is
+outside the loaded history window the entry's own additive
+`background_tool_name` and `background_tool_arguments` metadata supplies the
+identity the row names; an entry without them keeps a plain readable row, and
+the divider summary row is never drawn for a tool the Client can name.
+Structured output on that entry remains a future Agent field; until then the
+Client reads the pinned `Output:` section (and the entry text itself for a card
+answer).
 
 The pending cards share the composer's material through `ComposerSurface`
 behind one `WaitingCardFrame`, which owns the small title icon, title, optional
@@ -351,9 +359,11 @@ Secret cards show reason, fields, a plain vault notice with no extra glyph, and
 Skip / Save to vault in that order, with Save emphasised.
 
 A tool row stays one line: `ToolRowLayout` gives the title the remaining
-width and reserves the background-mark slot, the fixed duration column and the
-icon-only end action on every tool call, so durations align in one column across
-foreground, background, running and completed rows. Trailing controls keep
+width, puts the start-side controls (Send to background, the background mark,
+Stop) directly after the title and its chevron so the name keeps its place while
+a long name ellipsizes, and keeps the fixed duration column at the end so
+durations align in one column across foreground, background, running and
+completed rows. Trailing controls keep
 their full touch targets (48×48 action, 44×44 interactive mark) and hit-test
 across that full vertical touch area even though `ToolRowLayout` reports its
 compact 26-high slot, so an edge tap reaches Send, Stop and the interactive
@@ -364,11 +374,12 @@ background state. A moved call shows the
 layers mark (`Icons.layers`) instead of a clock, word, timestamp or task id;
 when the Background tasks panel is reachable and the scope advertises that tool,
 the mark is a tappable control keyed `tool_open_background_tasks_<callId>` that
-opens the panel, otherwise it is a quiet tooltip. The end action is icon-only
+opens the panel, otherwise it is a quiet tooltip. The start controls are icon-only
 and only for live work: a foreground running call gets Send to background
 (`Icons.layers_outlined`, key `tool_send_to_background_<callId>`), a call whose
-background task is running gets Stop (`Icons.stop_rounded`, error colour, key
-`tool_cancel_call_<callId>`), and a settled call gets nothing. On phones the
+background task is running gets Stop (`Icons.stop_rounded`, key
+`tool_cancel_call_<callId>`) in the same muted action colour as Send, never the
+error or primary colour, and a settled call gets nothing. On phones the
 action uses a 48×48 target and the interactive mark 44×44; desktop keeps the
 compact 30px action and 26px mark, and no phone row wraps the task id. While
 the Agent is offline the Background tasks list disables its stop icon with a
