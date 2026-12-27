@@ -53,6 +53,12 @@ class SessionInterventionCoordinator {
   /// owner token is still retained re-sends the idempotent acknowledgment.
   final Set<String> _inFlightStopRecoveryAckIds = {};
 
+  /// Suspended-request answers currently in flight, keyed by session and
+  /// request id. A second copy of the same card cannot send a duplicate
+  /// answer; the key is released when the attempt settles so a failed send
+  /// can be retried.
+  final Set<String> _inFlightSuspendedResponseIds = {};
+
   StreamSubscription<PendingSteerSendNowResult>? _pendingSteerSendNowResultSubscription;
   StreamSubscription<StopDraftRecovery>? _stopRecoverySubscription;
   StreamSubscription<StopRecoveryHistorySnapshot>? _stopRecoveryHistorySubscription;
@@ -704,6 +710,8 @@ class SessionInterventionCoordinator {
   ) async {
     final agent = getCurrentAgent();
     if (agent == null) return false;
+    final inFlightKey = '${request.sessionId}:${request.requestId}';
+    if (!_inFlightSuspendedResponseIds.add(inFlightKey)) return false;
     try {
       await conversationRepository.respondToSuspendedRequest(
         agent,
@@ -735,6 +743,8 @@ class SessionInterventionCoordinator {
     } catch (e) {
       emit(getState().copyWith(error: secretSafeError(e, response.secretValues)));
       return false;
+    } finally {
+      _inFlightSuspendedResponseIds.remove(inFlightKey);
     }
   }
 

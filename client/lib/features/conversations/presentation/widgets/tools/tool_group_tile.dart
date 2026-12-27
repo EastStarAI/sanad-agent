@@ -20,6 +20,7 @@ class ToolGroupTile extends StatefulWidget {
     required this.onChildToggleExpanded,
     this.viewImageMediaLoader,
     this.userAttachmentMediaLoader,
+    this.body,
   });
 
   final ConversationTimelineItem item;
@@ -29,6 +30,10 @@ class ToolGroupTile extends StatefulWidget {
   final void Function(String eventId, bool expanded) onChildToggleExpanded;
   final ViewImageMediaLoader? viewImageMediaLoader;
   final UserAttachmentMediaLoader? userAttachmentMediaLoader;
+
+  /// Replaces the event rows inside the same group header and bordered body,
+  /// for another surface showing the conversation's tool group chrome.
+  final Widget? body;
 
   @override
   State<ToolGroupTile> createState() => _ToolGroupTileState();
@@ -189,48 +194,49 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
                       vertical: 8,
                       horizontal: 4,
                     ),
-                    child: SelectionArea(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxHeight: _maxBodyHeight,
-                        ),
-                        child: NotificationListener<ScrollNotification>(
-                          onNotification: _handleScrollNotification,
-                          child: SingleChildScrollView(
-                            key: Key('tool_group_scroll_${widget.item.id}'),
-                            controller: _scrollController,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                for (final item in _partitionToolGroupEvents(widget.item.events))
-                                  switch (item) {
-                                    _SingleToolItem(:final event) => EventTile(
-                                      key: ValueKey(
-                                        'tool-group-child:${event.id}',
-                                      ),
-                                      event: event,
-                                      viewImageMediaLoader: widget.viewImageMediaLoader,
-                                      userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
-                                      isExpanded: widget.expandedChildEventIds.contains(event.id),
-                                      onToggleExpanded: (expanded) => widget.onChildToggleExpanded(
-                                        event.id,
-                                        expanded,
-                                      ),
-                                    ),
-                                    _MediaGalleryItem(:final events) => ResponsiveMediaGallery(
-                                      key: ValueKey(
-                                        'tool-group-gallery:${events.first.id}',
-                                      ),
-                                      events: events,
-                                      viewImageMediaLoader: widget.viewImageMediaLoader,
-                                    ),
-                                  },
-                              ],
+                    child: widget.body ??
+                        SelectionArea(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              maxHeight: _maxBodyHeight,
+                            ),
+                            child: NotificationListener<ScrollNotification>(
+                              onNotification: _handleScrollNotification,
+                              child: SingleChildScrollView(
+                                key: Key('tool_group_scroll_${widget.item.id}'),
+                                controller: _scrollController,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    for (final item in _partitionToolGroupEvents(widget.item.events))
+                                      switch (item) {
+                                        _SingleToolItem(:final event) => EventTile(
+                                          key: ValueKey(
+                                            'tool-group-child:${event.id}',
+                                          ),
+                                          event: event,
+                                          viewImageMediaLoader: widget.viewImageMediaLoader,
+                                          userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
+                                          isExpanded: widget.expandedChildEventIds.contains(event.id),
+                                          onToggleExpanded: (expanded) => widget.onChildToggleExpanded(
+                                            event.id,
+                                            expanded,
+                                          ),
+                                        ),
+                                        _MediaGalleryItem(:final events) => ResponsiveMediaGallery(
+                                          key: ValueKey(
+                                            'tool-group-gallery:${events.first.id}',
+                                          ),
+                                          events: events,
+                                          viewImageMediaLoader: widget.viewImageMediaLoader,
+                                        ),
+                                      },
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
                   ),
                 )
               : const SizedBox.shrink(),

@@ -11,6 +11,7 @@ import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../evolution/db/runtime/background_tool_task_repository.dart';
 import '../../evolution/db/suspended_checkpoint_repository.dart';
+import 'background_entry_handoff.dart';
 import 'background_tool_task.dart';
 import 'run_cancellation_scope.dart';
 import 'session_busy_projection.dart';
@@ -25,10 +26,6 @@ export 'background_tool_task.dart';
 /// task running; only the task's own scope (the tool-row x or the panel's stop
 /// icon) cancels it.
 class ToolBackgroundRegistry {
-  /// The fixed time a call may stay in the foreground before it moves. The
-  /// per-call value is chosen by the agent in a later task (252e).
-  static const Duration defaultMoveAfter = Duration(seconds: 30);
-
   final BackgroundToolTaskRepository _repository;
   final SessionBusyProjection _busySessions;
   final Duration moveAfter;
@@ -48,7 +45,7 @@ class ToolBackgroundRegistry {
   final Map<String, Map<String, dynamic>> _persistedFingerprints = {};
   final Map<String, ({Map<String, dynamic> fingerprint, int count})>
   _fingerprintWriteFailures = {};
-  final Map<String, _PendingTerminalWrite> _pendingTerminalWrites = {};
+  final Map<String, PendingTerminalWrite> _pendingTerminalWrites = {};
   final Map<String, int> _approvalPauses = {};
 
   /// The wall clock, injectable so a test can prove that a clock step never
@@ -61,7 +58,7 @@ class ToolBackgroundRegistry {
     BackgroundEntryDelivery? delivery,
     void Function(String sessionId, String requestId, String toolName)?
     onRequestEnded,
-    this.moveAfter = defaultMoveAfter,
+    this.moveAfter = BackgroundCallArguments.defaultMoveAfter,
     Uuid uuid = const Uuid(),
     DateTime Function()? clock,
   }) : _repository = repository,
@@ -818,14 +815,20 @@ class ToolBackgroundRegistry {
     task.deadlineTimer = null;
     task.activeTime.stop();
     _approvalPauses.remove(task.taskId);
-    final persisted = _persistTerminal(task, status, result);
+    // The call's whole run, measured at the settlement that ended it: wall
+    // clock from its start, the same span the first entry records. The
+    // second-entry owner carries it, so a later row never shows the time to
+    // the move. A record-only carrier (a restart) is settled without a live
+    // start and hands over none.
+    final runtime = _clock().difference(task.startedAt);
+    final persisted = _persistTerminal(task, status, result, runtime);
     _tasks.remove(task.taskId);
     _persistedFingerprints.remove(task.taskId);
     _fingerprintWriteFailures.remove(task.taskId);
     _releaseHold(task);
     if (!task.settled.isCompleted) task.settled.complete();
     if (persisted) {
-      _delivery?.onTaskSettled(task, result, status);
+      _delivery?.onTaskSettled(task, result, status, runtime: runtime);
     } else {
       Logger('ToolBackgroundRegistry').warning(
         'Terminal record for task ${task.taskId} is pending; it is retried on '
@@ -843,12 +846,14 @@ class ToolBackgroundRegistry {
     BackgroundToolTask task,
     BackgroundToolTaskStatus status,
     ToolExecutionResult result,
+    Duration runtime,
   ) {
-    final write = _PendingTerminalWrite(
+    final write = PendingTerminalWrite(
       status: status,
       processFingerprint: task.processFingerprint,
       task: task,
       result: result,
+      runtime: runtime,
     );
     for (var attempt = 0; attempt < 2; attempt++) {
       if (_writeTerminal(task.taskId, write)) return true;
@@ -871,12 +876,17 @@ class ToolBackgroundRegistry {
       if (!_writeTerminal(taskId, write)) continue;
       _pendingTerminalWrites.remove(taskId);
       if (deliver) {
-        _delivery?.onTaskSettled(write.task, write.result, write.status);
+        _delivery?.onTaskSettled(
+          write.task,
+          write.result,
+          write.status,
+          runtime: write.runtime,
+        );
       }
     }
   }
 
-  bool _writeTerminal(String taskId, _PendingTerminalWrite write) {
+  bool _writeTerminal(String taskId, PendingTerminalWrite write) {
     try {
       _repository.transition(
         taskId: taskId,
@@ -906,40 +916,6 @@ class ToolBackgroundRegistry {
   }
 }
 
-/// The second-entry owner.
-///
-/// The registry settles a moved task and tells this port; it never writes the
-/// machine entry itself, so delivery stays one implementation in the runtime
-/// layer where the per-session decision chain lives.
-abstract interface class BackgroundEntryDelivery {
-  void onTaskSettled(
-    BackgroundToolTask task,
-    ToolExecutionResult result,
-    BackgroundToolTaskStatus status,
-  );
-}
-
-/// One terminal record still owed to storage after both write attempts failed.
-///
-/// It keeps the original status and fingerprint independently of the live task
-/// and of busy ownership, so the next registry write, settle or shutdown can
-/// persist it; at most one entry exists per task id.
-class _PendingTerminalWrite {
-  const _PendingTerminalWrite({
-    required this.status,
-    required this.processFingerprint,
-    required this.task,
-    required this.result,
-  });
-
-  final BackgroundToolTaskStatus status;
-  final Map<String, dynamic>? processFingerprint;
-
-  /// The settled call, kept so a later successful flush can hand it to the
-  /// second-entry owner instead of leaving the result for a restart.
-  final BackgroundToolTask task;
-  final ToolExecutionResult result;
-}
 
 /// Marker that a move request (the timer or the Client) won the race.
 class _MovedByRequest {

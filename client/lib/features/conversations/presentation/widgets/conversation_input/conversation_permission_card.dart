@@ -9,11 +9,15 @@ import 'secret_request_card.dart';
 class ConversationPermissionCard extends StatelessWidget {
   final DeviceSuspendedRequest request;
   final Color borderColor;
+  final bool highlighted;
+  final bool translucent;
 
   const ConversationPermissionCard({
     super.key,
     required this.request,
     required this.borderColor,
+    this.highlighted = false,
+    this.translucent = true,
   });
 
   @override
@@ -22,12 +26,16 @@ class ConversationPermissionCard extends StatelessWidget {
       return ClarifyingQuestionCard(
         request: request,
         borderColor: borderColor,
+        highlighted: highlighted,
+        translucent: translucent,
       );
     }
     if (request.isSecretRequest) {
       return SecretRequestCard(
         request: request,
         borderColor: borderColor,
+        highlighted: highlighted,
+        translucent: translucent,
       );
     }
     if (request.isElicitationRequest) {
@@ -39,6 +47,8 @@ class ConversationPermissionCard extends StatelessWidget {
     return PermissionRequestCard(
       request: request,
       borderColor: borderColor,
+      highlighted: highlighted,
+      translucent: translucent,
     );
   }
 }

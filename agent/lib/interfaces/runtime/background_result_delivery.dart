@@ -5,11 +5,13 @@ import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/background_entry_handoff.dart';
+import 'package:sanad_agent/engine/runtime/background_tool_task.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
-import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/runtime/tool_argument_display.dart';
 
 /// Runs [action] inside the session's one decision chain.
 typedef SessionOperationSerializer =
@@ -77,8 +79,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   void onTaskSettled(
     BackgroundToolTask task,
     ToolExecutionResult result,
-    BackgroundToolTaskStatus status,
-  ) {
+    BackgroundToolTaskStatus status, {
+    Duration? runtime,
+  }) {
     // An interactive task is not delivered at the answer: it waits for the
     // call's real outcome, which arrives as its own terminal settle.
     if (!status.isTerminal || status == BackgroundToolTaskStatus.delivered) {
@@ -89,7 +92,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
         .removeWhere((pending) => pending.task.taskId == task.taskId);
     _pending
         .putIfAbsent(task.sessionId, () => [])
-        .add(_PendingResult(task, result, status));
+        .add(_PendingResult(task, result, status, runtime));
     _schedule(task.sessionId, followUp: true);
   }
 
@@ -272,6 +275,9 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     required String taskStatus,
     required String content,
     required String timestamp,
+    String? toolName,
+    Map<String, dynamic>? toolArguments,
+    int? runtimeMs,
   }) {
     final messageId = messageIdFor(taskId);
     const originKind = MessageHistoryIdentity.backgroundResultOriginKind;
@@ -293,6 +299,10 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
           'origin_kind': originKind,
           'background_task_id': taskId,
           'background_task_status': taskStatus,
+          'background_tool_name': ?toolName,
+          if (toolArguments != null && toolArguments.isNotEmpty)
+            'background_tool_arguments': toolArguments,
+          'background_runtime_ms': ?runtimeMs,
           'received_at': timestamp,
         },
       },
@@ -312,6 +322,13 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
           taskStatus: metadata?['background_task_status'] as String,
           content: message.content ?? '',
           timestamp: metadata?['received_at'] as String,
+          toolName: metadata?['background_tool_name'] as String?,
+          toolArguments: metadata?['background_tool_arguments'] is Map
+              ? Map<String, dynamic>.from(
+                  metadata!['background_tool_arguments'] as Map,
+                )
+              : null,
+          runtimeMs: metadata?['background_runtime_ms'] as int?,
         ),
       );
     } catch (error) {
@@ -338,6 +355,11 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     final record = item.record;
     final result = item.pending.result;
     final status = item.pending.status;
+    final arguments = _displayArguments(
+      record.toolName,
+      item.pending.task.arguments,
+    );
+    final runtimeMs = item.pending.runtime?.inMilliseconds;
     return Message(
       role: MessageRole.user,
       content: _entryText(record, result, status, item.pending.task),
@@ -347,6 +369,16 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
             MessageHistoryIdentity.backgroundResultOriginKind,
         'background_task_id': record.taskId,
         'background_task_status': status.storageName,
+        // Additive identity of the tool behind the entry, so a Client that no
+        // longer holds the call row still draws the same tool again. The model
+        // reads only the content, never this metadata.
+        'background_tool_name': record.toolName,
+        if (arguments.isNotEmpty) 'background_tool_arguments': arguments,
+        // The call's whole run, from its start to this settlement: never the
+        // delivery time, and never the partial runtime of the move. A
+        // record-only carrier (a restart) has none and omits the key.
+        if (runtimeMs != null && runtimeMs > 0)
+          'background_runtime_ms': runtimeMs,
         'received_at': DateTime.now().toUtc().toIso8601String(),
       },
     );
@@ -410,6 +442,20 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
           InteractiveRequestKind.permission ||
       result.errorCode == ToolResultErrorCode.permissionDenied;
 
+  /// The arguments a Client may show for this entry.
+  ///
+  /// The same projection the ordinary tool row uses, so the two rows agree,
+  /// except for a secret request: that one carries names only.
+  static Map<String, dynamic> _displayArguments(
+    String toolName,
+    Map<String, dynamic> arguments,
+  ) {
+    if (toolName == InteractiveRequestAnswer.secretRequestToolName) {
+      return ToolArgumentDisplay.secretRequestNamesOnly(arguments);
+    }
+    return ToolArgumentDisplay.visible(toolName, arguments);
+  }
+
   /// One bounded line: a long or multi-line command cannot flood or reshape
   /// the entry, and a character at the cut is never split.
   static String _oneLineBounded(String value) {
@@ -419,11 +465,15 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
 }
 
 class _PendingResult {
-  const _PendingResult(this.task, this.result, this.status);
+  const _PendingResult(this.task, this.result, this.status, this.runtime);
 
   final BackgroundToolTask task;
   final ToolExecutionResult result;
   final BackgroundToolTaskStatus status;
+
+  /// The call's whole run, handed over by the settlement; null for a
+  /// record-only carrier whose live start is gone.
+  final Duration? runtime;
 }
 
 class _Deliverable {

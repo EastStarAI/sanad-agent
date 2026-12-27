@@ -14,6 +14,7 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/session_busy_projection.dart';
+import 'package:sanad_agent/engine/runtime/background_entry_handoff.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -408,8 +409,38 @@ void main() {
     recovering.move(second, future: pending.future);
 
     expect(delivery.settled.map((entry) => entry.taskId), [first.taskId]);
+    // The settlement's runtime is kept with the owed outcome, so the retried
+    // delivery reports the call's run instead of the retry time.
+    expect(delivery.settled.single.runtime, isNotNull);
     pending.complete(ToolExecutionResult.text('done'));
     await second.settled.future;
+  });
+
+  test('the settlement hands over the whole run from the call start', () async {
+    final delivery = _RecordingDelivery();
+    final settling = ToolBackgroundRegistry(
+      repository: records,
+      busySessions: busySessions,
+      delivery: delivery,
+    );
+    final started = DateTime.now().toUtc().subtract(const Duration(seconds: 4));
+    final moved = settling.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(id: 'call-runtime', name: 'shell_execute', arguments: const {}),
+      runId: 'run-1',
+      generation: 1,
+      startedAt: started,
+    );
+    final pending = Completer<ToolExecutionResult>();
+    settling.move(moved, future: pending.future);
+    pending.complete(ToolExecutionResult.text('done'));
+    await moved.settled.future;
+
+    // Measured from the call's start to its settlement, not from the move.
+    expect(
+      delivery.settled.single.runtime,
+      greaterThanOrEqualTo(const Duration(seconds: 4)),
+    );
   });
 
   test(
@@ -883,15 +914,19 @@ void main() {
 
 /// Records what the registry hands the second-entry owner.
 class _RecordingDelivery implements BackgroundEntryDelivery {
-  final List<({String taskId, BackgroundToolTaskStatus status})> settled = [];
+  final List<
+    ({String taskId, BackgroundToolTaskStatus status, Duration? runtime})
+  >
+  settled = [];
 
   @override
   void onTaskSettled(
     BackgroundToolTask task,
     ToolExecutionResult result,
-    BackgroundToolTaskStatus status,
-  ) {
-    settled.add((taskId: task.taskId, status: status));
+    BackgroundToolTaskStatus status, {
+    Duration? runtime,
+  }) {
+    settled.add((taskId: task.taskId, status: status, runtime: runtime));
   }
 }
 

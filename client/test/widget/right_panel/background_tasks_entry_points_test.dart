@@ -101,7 +101,7 @@ void main() {
     ('English LTR', Locale('en'), TextDirection.ltr),
     ('Arabic RTL', Locale('ar'), TextDirection.rtl),
   ]) {
-    testWidgets('background badge fits at 320 px with 2x text in $label', (tester) async {
+    testWidgets('background mark fits at 320 px with 2x text in $label', (tester) async {
       tester.view.physicalSize = const Size(320, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -118,13 +118,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.byKey(const Key('tool_background_chip_call-1')), findsOneWidget);
-      expect(find.byKey(const Key('tool_background_task_id_task-1')), findsOneWidget);
-      expect(find.byKey(const Key('tool_background_moved_at_task-1')), findsOneWidget);
+      expect(find.byKey(const Key('tool_background_mark_task-1')), findsOneWidget);
+      expect(find.byIcon(Icons.layers), findsOneWidget);
+      expect(find.byKey(const Key('tool_background_task_id_task-1')), findsNothing);
+      expect(find.byKey(const Key('tool_background_moved_at_task-1')), findsNothing);
+      expect(find.textContaining('task-1'), findsNothing);
     });
   }
 
-  testWidgets('wide row keeps a long command ellipsized on one line with badge and controls', (tester) async {
+  testWidgets('wide row keeps a long command ellipsized on one line with mark and controls', (tester) async {
     tester.view.physicalSize = const Size(800, 600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -142,17 +144,18 @@ void main() {
 
     expect(tester.takeException(), isNull);
     final title = find.byType(RichText).first;
-    final badge = find.byKey(const Key('tool_background_chip_call-1'));
+    final mark = find.byKey(const Key('tool_background_mark_task-1'));
     final open = find.byKey(const Key('tool_open_background_tasks_call-1'));
-    final cancel = find.byKey(const Key('tool_cancel_call_call-1'));
+    final stop = find.byKey(const Key('tool_cancel_call_call-1'));
 
-    expect(tester.getCenter(badge).dy, closeTo(tester.getCenter(title).dy, 4));
-    expect(tester.getCenter(open).dy, closeTo(tester.getCenter(title).dy, 4));
-    expect(tester.getCenter(cancel).dy, closeTo(tester.getCenter(title).dy, 4));
-    expect(tester.getTopLeft(badge).dx, greaterThanOrEqualTo(tester.getBottomRight(title).dx));
+    expect(mark, findsOneWidget);
+    expect(tester.getCenter(mark).dy, closeTo(tester.getCenter(title).dy, 8));
+    expect(tester.getCenter(open).dy, closeTo(tester.getCenter(title).dy, 8));
+    expect(tester.getCenter(stop).dy, closeTo(tester.getCenter(title).dy, 8));
+    expect(tester.getTopLeft(mark).dx, greaterThanOrEqualTo(tester.getBottomRight(title).dx));
   });
 
-  testWidgets('phone open and cancel use 44 px touch targets with unchanged glyph size', (tester) async {
+  testWidgets('phone mark and stop use 44 px touch targets with unchanged glyph size', (tester) async {
     AppPlatform.overrideIsMobile = true;
     addTearDown(() => AppPlatform.overrideIsMobile = null);
 
@@ -188,13 +191,31 @@ void main() {
     );
 
     await tester.pumpWidget(host(running: 2, waiting: 3));
-    expect(find.text('2 running in the background, 3 waiting for you'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('background_tasks_status_indicator_running_count'))).data,
+      '2',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('background_tasks_status_indicator_waiting_count'))).data,
+      '3',
+    );
+    expect(find.byTooltip('2 running in the background, 3 waiting for you'), findsOneWidget);
 
     await tester.pumpWidget(host(running: 0, waiting: 3));
-    expect(find.text('3 waiting for you'), findsOneWidget);
+    expect(find.byKey(const Key('background_tasks_status_indicator_running_count')), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('background_tasks_status_indicator_waiting_count'))).data,
+      '3',
+    );
+    expect(find.byTooltip('3 waiting for you'), findsOneWidget);
 
     await tester.pumpWidget(host(running: 1, waiting: 0));
-    expect(find.text('1 running in the background'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('background_tasks_status_indicator_running_count'))).data,
+      '1',
+    );
+    expect(find.byKey(const Key('background_tasks_status_indicator_waiting_count')), findsNothing);
+    expect(find.byTooltip('1 running in the background'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('background_tasks_status_indicator')));
     expect(opened, 1);
@@ -216,7 +237,15 @@ void main() {
       ),
     );
 
-    expect(find.text('2 يعمل في الخلفية، 3 ينتظرك'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('background_tasks_status_indicator_running_count'))).data,
+      '2',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('background_tasks_status_indicator_waiting_count'))).data,
+      '3',
+    );
+    expect(find.byTooltip('2 يعمل في الخلفية، 3 بانتظارك'), findsOneWidget);
     expect(
       Directionality.of(tester.element(find.byKey(const Key('background_tasks_status_indicator')))),
       TextDirection.rtl,

@@ -445,12 +445,13 @@ class ToolsRegistry {
   LocalToolSpec _resolveSpec(BaseTool tool) {
     final spec = _baseSpec(tool);
     // One shared wrapper advertises the reserved background arguments, so a
-    // capable tool declares only its own parameters and the model sees the
-    // same three keys and texts on every one of them.
+    // capable tool declares only its own parameters and supplies its wording
+    // for the same three keys the model sees on every one of them.
     return tool.backgroundCapable
         ? BackgroundCallArguments.advertised(
             spec,
             backgroundAllowed: _backgroundToolsAllowed,
+            wording: tool.backgroundWording,
           )
         : spec;
   }

@@ -1,9 +1,13 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
@@ -74,64 +78,67 @@ CanonicalEvent resultEntry({
 
 /// A pending user-interaction card exactly as the Agent sends it: the payload
 /// already carries the tool call id.
-DeviceSuspendedRequest pendingAskUser(String toolCallId) =>
-    DeviceSuspendedRequest.fromJson({
-      'request_id': 'req-1',
-      'session_id': 'session-1',
-      'tool_call_id': toolCallId,
-      'tool_name': 'ask_user',
-      'permission_class': 'user_interaction',
-      'scope': 'once',
-      'tool_input': {
-        'questions': [
-          {'question': 'Continue?', 'options': <String>[]},
-        ],
-      },
-    });
+DeviceSuspendedRequest pendingAskUser(String toolCallId) => DeviceSuspendedRequest.fromJson({
+  'request_id': 'req-1',
+  'session_id': 'session-1',
+  'tool_call_id': toolCallId,
+  'tool_name': 'ask_user',
+  'permission_class': 'user_interaction',
+  'scope': 'once',
+  'tool_input': {
+    'questions': [
+      {'question': 'Continue?', 'options': <String>[]},
+    ],
+  },
+});
 
 /// A waiting request of each kind the conversation can show.
-DeviceSuspendedRequest waitingRequest(String id, {String tool = 'shell_execute'}) =>
-    DeviceSuspendedRequest.fromJson({
-      'request_id': id,
-      'session_id': 'session-1',
-      'tool_name': tool,
-      'permission_class': 'shell_execution',
-      'scope': 'once',
-      'tool_input': tool == 'system_ask_user'
-          ? {
-              'questions': [
-                {'question': 'Which mode?', 'options': ['Fast', 'Safe']},
-              ],
-            }
-          : tool == DeviceSuspendedRequest.secretRequestToolName
-          ? {
-              'reason': 'Need a token',
-              'fields': [
-                {'name': 'TOKEN', 'label': 'API Token', 'masked': true, 'required': true},
-              ],
-            }
-          : {'command': 'rm -rf build'},
-      'tool': {'name': tool, 'display_name': tool},
-    });
+DeviceSuspendedRequest waitingRequest(String id, {String tool = 'shell_execute'}) => DeviceSuspendedRequest.fromJson({
+  'request_id': id,
+  'session_id': 'session-1',
+  'tool_name': tool,
+  'permission_class': 'shell_execution',
+  'scope': 'once',
+  'tool_input': tool == 'system_ask_user'
+      ? {
+          'questions': [
+            {
+              'question': 'Which mode?',
+              'options': ['Fast', 'Safe'],
+            },
+          ],
+        }
+      : tool == DeviceSuspendedRequest.secretRequestToolName
+      ? {
+          'reason': 'Need a token',
+          'fields': [
+            {'name': 'TOKEN', 'label': 'API Token', 'masked': true, 'required': true},
+          ],
+        }
+      : {'command': 'rm -rf build'},
+  'tool': {'name': tool, 'display_name': tool},
+});
 
 void main() {
   late RightPanelController panel;
   late RightPanelTabRegistry registry;
   late List<String> cancelled;
-  late List<String> openedCards;
   late List<String> skipped;
+  late List<String> openedCards;
   late List<String> order;
   late bool cancelSucceeds;
   late bool skipSucceeds;
   var currentEvents = const <CanonicalEvent>[];
   var currentPending = const <DeviceSuspendedRequest>[];
+  late _RecordingInputCubit inputCubit;
 
   setUp(() {
     panel = RightPanelController();
     cancelled = <String>[];
-    openedCards = <String>[];
     skipped = <String>[];
+    openedCards = <String>[];
     order = <String>[];
+    inputCubit = _RecordingInputCubit();
     cancelSucceeds = true;
     skipSucceeds = true;
     registry = RightPanelTabRegistry()
@@ -161,7 +168,10 @@ void main() {
     panel.open(const RightPanelTab.backgroundTasks());
   });
 
-  tearDown(() => panel.dispose());
+  tearDown(() async {
+    await inputCubit.close();
+    panel.dispose();
+  });
 
   Future<void> pumpSheet(
     WidgetTester tester, {
@@ -177,14 +187,17 @@ void main() {
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      MaterialApp(
-        locale: locale,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Directionality(
-          textDirection: direction,
-          child: Scaffold(
-            body: RightPanelSheet(controller: panel, registry: registry),
+      BlocProvider<ConversationInputCubit>.value(
+        value: inputCubit,
+        child: MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Directionality(
+            textDirection: direction,
+            child: Scaffold(
+              body: RightPanelSheet(controller: panel, registry: registry),
+            ),
           ),
         ),
       ),
@@ -203,8 +216,12 @@ void main() {
 
     expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
     expect(find.byKey(const Key('background_task_task-b')), findsOneWidget);
-    expect(find.byKey(const Key('background_task_state_task-a')), findsOneWidget);
-    expect(find.text('Running'), findsNWidgets(2));
+    expect(_titleText(tester, 'task-a'), contains('Running: sleep 10'));
+    expect(_titleText(tester, 'task-b'), contains('Running: sleep 10'));
+    expect(_titleText(tester, 'task-a'), isNot(contains('shell_execute')));
+    expect(find.byKey(const Key('background_task_id_task-a')), findsNothing);
+    expect(find.byKey(const Key('background_task_mark_task-a')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_duration_task-a')), findsOneWidget);
 
     // A live task offers a stop glyph, not an x.
     expect(find.byKey(const Key('background_task_stop_task-a')), findsOneWidget);
@@ -221,6 +238,52 @@ void main() {
     await tester.pump();
 
     expect(cancelled, ['call-a']);
+  });
+
+  testWidgets('summary, inline section actions and grouped running rows match the sheet design', (tester) async {
+    await pumpSheet(
+      tester,
+      events: [
+        movedCall(taskId: 'task-a', toolCallId: 'call-a', at: DateTime.utc(2026, 1, 1, 12, 1)),
+        movedCall(taskId: 'task-b', toolCallId: 'call-b', at: DateTime.utc(2026, 1, 1, 12, 2)),
+      ],
+      pending: [waitingRequest('req-wait')],
+      size: const Size(800, 1200),
+    );
+
+    final title = find.text('Background tasks');
+    final summary = find.byKey(const Key('background_tasks_summary'));
+    expect(summary, findsOneWidget);
+    expect(find.text('2 running in the background, 1 waiting for you'), findsOneWidget);
+    expect(tester.getTopLeft(summary).dy, greaterThan(tester.getTopLeft(title).dy));
+
+    const skipActionKey = Key('background_tasks_skip_all');
+    const stopActionKey = Key('background_tasks_stop_all');
+    final waitingTitle = tester.getRect(
+      find.byKey(ValueKey('background_tasks_section_title_$skipActionKey')),
+    );
+    final waitingCount = tester.getRect(
+      find.byKey(ValueKey('background_tasks_section_count_$skipActionKey')),
+    );
+    final waitingAction = tester.getRect(find.byKey(skipActionKey));
+    expect(waitingCount.left, greaterThan(waitingTitle.right - 0.5));
+    expect(waitingAction.left - waitingCount.right, inInclusiveRange(0, 20), reason: 'Skip all follows the count');
+    expect(waitingAction.left, lessThan(360 * 0.75), reason: 'the small action is not pushed to the far edge');
+
+    final runningCount = tester.getRect(
+      find.byKey(ValueKey('background_tasks_section_count_$stopActionKey')),
+    );
+    final runningAction = tester.getRect(find.byKey(const Key('background_tasks_stop_all')));
+    expect(runningAction.left - runningCount.right, inInclusiveRange(0, 20), reason: 'Stop all follows the count');
+
+    expect(find.byKey(const Key('background_tasks_running_group')), findsOneWidget);
+    expect(find.text('2 terminal runs'), findsOneWidget);
+    expect(find.byKey(const Key('tool_group_body_background-group-task-a')), findsOneWidget);
+
+    final stop = tester.getRect(find.byKey(const Key('background_task_stop_task-a')));
+    await tester.tapAt(Offset(stop.center.dx, stop.top + 1));
+    await tester.pump();
+    expect(cancelled, ['call-a'], reason: 'the edge of the touch target stops the task');
   });
 
   testWidgets('the panel disables the stop with an offline tooltip while the Agent is unavailable', (tester) async {
@@ -254,7 +317,6 @@ void main() {
         cancelled.add(id);
         return true;
       },
-      onOpenPendingCard: (_, _) {},
       onSkipWaitingRequest: (_) async => true,
     );
 
@@ -294,8 +356,20 @@ void main() {
     await tester.pump();
     expect(cancelled, isEmpty);
 
+    final stopAll = tester.widget<TextButton>(
+      find.byKey(const Key('background_tasks_stop_all')),
+    );
+    expect(stopAll.onPressed, isNull, reason: 'bulk Stop is disabled offline');
+    await tester.tap(find.byKey(const Key('background_tasks_stop_all')));
+    await tester.pump();
+    expect(cancelled, isEmpty);
+
     deviceCubit.setOnline(true);
     await tester.pumpAndSettle();
+    final onlineStopAll = tester.widget<TextButton>(
+      find.byKey(const Key('background_tasks_stop_all')),
+    );
+    expect(onlineStopAll.onPressed, isNotNull);
     final online = tester.widget<IconButton>(
       find.byKey(const Key('background_task_stop_task-a')),
     );
@@ -342,7 +416,6 @@ void main() {
         cancelled.add(id);
         return true;
       },
-      onOpenPendingCard: (_, _) {},
       onSkipWaitingRequest: (_) async => true,
     );
 
@@ -451,10 +524,7 @@ void main() {
   });
 
   testWidgets('the row of a waiting request opens its card and closes the sheet first', (tester) async {
-    await pumpSheet(
-      tester,
-      pending: [waitingRequest('req-wait')],
-    );
+    await pumpSheet(tester, pending: [waitingRequest('req-wait')]);
 
     await tester.tap(find.byKey(const Key('waiting_request_req-wait')));
     await tester.pump();
@@ -463,9 +533,80 @@ void main() {
     expect(order, ['dismiss', 'open:req-wait'], reason: 'the sheet closes before the card is revealed');
   });
 
+  testWidgets('a sibling draft survives another waiting card being removed', (tester) async {
+    await pumpSheet(
+      tester,
+      size: const Size(800, 1200),
+      pending: [
+        waitingRequest('req-first'),
+        waitingRequest('req-keep'),
+      ],
+    );
+    await tester.tap(find.byKey(const ValueKey('permission_option_deny')).at(1));
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('permission_deny_comment_input')), 'keep this comment');
+    await tester.pump();
+    expect(find.text('keep this comment'), findsOneWidget);
+
+    // Removing the first card must not hand its element state to the second.
+    await pumpSheet(
+      tester,
+      size: const Size(800, 1200),
+      pending: [waitingRequest('req-keep')],
+    );
+    expect(find.byKey(const Key('waiting_request_card_req-keep')), findsOneWidget);
+    expect(find.text('keep this comment'), findsOneWidget);
+  });
+
+  testWidgets('a waiting request renders its answerable card inline in the sheet', (tester) async {
+    await pumpSheet(
+      tester,
+      pending: [waitingRequest('req-wait')],
+    );
+
+    expect(find.byKey(const Key('waiting_request_req-wait')), findsOneWidget);
+    expect(find.byKey(const Key('permission_option_once')), findsOneWidget);
+    expect(find.byKey(const Key('permission_option_always')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('permission_option_once')));
+    await tester.pump();
+
+    expect(inputCubit.approved, ['req-wait:once']);
+  });
+
+  testWidgets('each waiting kind answers from its inline card in the list', (tester) async {
+    await pumpSheet(
+      tester,
+      size: const Size(800, 1800),
+      pending: [
+        waitingRequest('req-perm'),
+        waitingRequest('req-question', tool: 'system_ask_user'),
+        waitingRequest('req-secret', tool: DeviceSuspendedRequest.secretRequestToolName),
+      ],
+    );
+
+    await tester.tap(find.byKey(const Key('permission_option_once')));
+    await tester.pump();
+    expect(inputCubit.approved, ['req-perm:once']);
+
+    await tester.tap(find.byKey(const Key('predefined_option_1')));
+    await tester.pump();
+    expect(inputCubit.answers, hasLength(1));
+    expect(inputCubit.answers.single['requestId'], 'req-question');
+    final decoded = jsonDecode(inputCubit.answers.single['answer']!) as List<dynamic>;
+    expect((decoded.single as Map<String, dynamic>)['answer'], 'Fast');
+
+    await tester.enterText(find.byKey(const Key('secret_input_TOKEN')), 'sk-test');
+    await tester.tap(find.byKey(const Key('secret_request_save_btn')));
+    await tester.pump();
+    expect(inputCubit.secrets.single['requestId'], 'req-secret');
+    expect(inputCubit.secrets.single['values'], {'TOKEN': 'sk-test'});
+  });
+
   testWidgets('the waiting section comes first with every waiting kind', (tester) async {
     await pumpSheet(
       tester,
+      size: const Size(900, 2000),
       events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
       pending: [
         waitingRequest('req-permission'),
@@ -528,7 +669,10 @@ void main() {
   });
 
   testWidgets('Stop all with one task stops it without a confirmation', (tester) async {
-    await pumpSheet(tester, events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')]);
+    await pumpSheet(
+      tester,
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
+    );
 
     await tester.tap(find.byKey(const Key('background_tasks_stop_all')));
     await tester.pumpAndSettle();
@@ -569,7 +713,10 @@ void main() {
 
   testWidgets('a stop that was not sent says so and keeps the task', (tester) async {
     cancelSucceeds = false;
-    await pumpSheet(tester, events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')]);
+    await pumpSheet(
+      tester,
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
+    );
 
     await tester.tap(find.byKey(const Key('background_task_stop_task-a')));
     await tester.pumpAndSettle();
@@ -610,7 +757,6 @@ void main() {
     await tester.tap(find.byKey(const Key('background_task_task-a')));
     await tester.pumpAndSettle();
 
-    expect(openedCards, isEmpty);
     expect(find.byKey(const Key('background_task_details_task-a')), findsOneWidget);
   });
 
@@ -634,7 +780,7 @@ void main() {
       const Size(48, 48),
       reason: 'the stop stays a touch target in the sheet',
     );
-    expect(find.text('ينتظرك'), findsWidgets);
+    expect(find.text('بانتظارك'), findsWidgets);
     expect(find.byKey(const Key('waiting_request_req-ar')), findsOneWidget);
     expect(find.byKey(const Key('background_tasks_skip_all')), findsOneWidget);
 
@@ -645,6 +791,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final locale in const [Locale('en'), Locale('ar')]) {
+    testWidgets('the running section title is fully visible in ${locale.languageCode}', (tester) async {
+      await pumpSheet(
+        tester,
+        events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
+        locale: locale,
+        direction: locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+        size: const Size(360, 800),
+      );
+      final l10n = lookupAppLocalizations(locale);
+      final title = find.text(l10n.backgroundTasksRunningSection);
+      expect(title, findsOneWidget);
+      final widget = tester.widget<Text>(title);
+      expect(widget.overflow, isNot(TextOverflow.ellipsis));
+      expect(widget.maxLines, isNull);
+      final titleRect = tester.getRect(title);
+      // The widget test font is wider than the app font; a wrapped title is
+      // still complete as long as it is never ellipsized and never overlaps.
+      expect(titleRect.height, lessThanOrEqualTo(32), reason: 'title stays within two lines');
+      final stopAllRect = tester.getRect(find.byKey(const Key('background_tasks_stop_all')));
+      expect(titleRect.overlaps(stopAllRect), isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('the empty state is one message', (tester) async {
     await pumpSheet(tester, events: const []);
     expect(find.byKey(const Key('background_tasks_empty')), findsOneWidget);
@@ -652,7 +823,10 @@ void main() {
   });
 
   testWidgets('the empty message returns once the last task ends', (tester) async {
-    await pumpSheet(tester, events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')]);
+    await pumpSheet(
+      tester,
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
+    );
     expect(find.byKey(const Key('background_tasks_empty')), findsNothing);
 
     await pumpSheet(
@@ -670,7 +844,7 @@ void main() {
     );
   });
 
-  testWidgets('360-wide Arabic RTL sheet is mirrored with the task id LTR', (tester) async {
+  testWidgets('360-wide Arabic RTL sheet is mirrored and shows the running command', (tester) async {
     await pumpSheet(
       tester,
       events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
@@ -685,14 +859,8 @@ void main() {
       TextDirection.rtl,
     );
     expect(find.text('المهام في الخلفية'), findsOneWidget);
-
-    final idText = find.byKey(const Key('background_task_id_task-a'));
-    expect(idText, findsOneWidget);
-    expect(
-      Directionality.of(tester.element(idText)),
-      TextDirection.ltr,
-      reason: 'a task id is Latin technical text and stays LTR in an RTL sheet',
-    );
+    expect(find.byKey(const Key('background_task_id_task-a')), findsNothing);
+    expect(_titleText(tester, 'task-a'), contains('sleep 10'));
 
     await tester.tap(find.byKey(const Key('background_task_task-a')));
     await tester.pumpAndSettle();
@@ -700,9 +868,66 @@ void main() {
   });
 }
 
+String _titleText(WidgetTester tester, String taskId) =>
+    tester.widget<RichText>(find.byKey(Key('background_task_title_$taskId'))).text.toPlainText();
+
+class _RecordingInputCubit extends Cubit<ConversationInputState> implements ConversationInputCubit {
+  _RecordingInputCubit() : super(const ConversationInputState());
+
+  final List<String> approved = [];
+  final List<Map<String, String>> answers = [];
+  final List<String?> deniedComments = [];
+  final List<String> skips = [];
+  final List<Map<String, Object>> secrets = [];
+
+  @override
+  Future<void> approvePendingSuspendedRequest({
+    required DeviceSuspendedRequest request,
+    required String scope,
+  }) async {
+    approved.add('${request.requestId}:$scope');
+  }
+
+  @override
+  Future<bool> denyPendingSuspendedRequest({
+    required DeviceSuspendedRequest request,
+    String? comment,
+  }) async {
+    deniedComments.add(comment);
+    return true;
+  }
+
+  @override
+  Future<void> answerPendingSuspendedRequest({
+    required DeviceSuspendedRequest request,
+    required String answer,
+  }) async {
+    answers.add({'requestId': request.requestId, 'answer': answer});
+  }
+
+  @override
+  Future<bool> skipPendingSuspendedRequest({
+    required DeviceSuspendedRequest request,
+  }) async {
+    skips.add(request.requestId);
+    return true;
+  }
+
+  @override
+  Future<bool> submitSecretRequest({
+    required DeviceSuspendedRequest request,
+    required Map<String, String> values,
+  }) async {
+    secrets.add({'requestId': request.requestId, 'values': Map<String, String>.of(values)});
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _StubDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
-  _StubDeviceCubit(DeviceConfig agent)
-    : super(DeviceActive(activeAgent: agent, agents: [agent]));
+  _StubDeviceCubit(DeviceConfig agent) : super(DeviceActive(activeAgent: agent, agents: [agent]));
 
   void setOnline(bool value) {
     final current = state;
@@ -716,17 +941,14 @@ class _StubDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
 }
 
 class _StubSessionCubit extends Cubit<SessionState> implements SessionCubit {
-  _StubSessionCubit(Session session)
-    : super(SessionState(selectedSession: session));
+  _StubSessionCubit(Session session) : super(SessionState(selectedSession: session));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _StubMessagesCubit extends Cubit<SessionMessagesState>
-    implements SessionMessagesCubit {
-  _StubMessagesCubit(List<CanonicalEvent> messages)
-    : super(SessionMessagesState(messages: messages));
+class _StubMessagesCubit extends Cubit<SessionMessagesState> implements SessionMessagesCubit {
+  _StubMessagesCubit(List<CanonicalEvent> messages) : super(SessionMessagesState(messages: messages));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

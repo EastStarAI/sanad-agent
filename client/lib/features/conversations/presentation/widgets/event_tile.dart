@@ -6,7 +6,6 @@ import 'package:sanad_client/features/conversations/presentation/utils/numbered_
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 import 'package:sanad_client/utils/link_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/plan_task_list.dart';
@@ -25,7 +24,9 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/a
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/generic_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/moved_tool_waiting_view.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/running_duration_text.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
@@ -80,10 +81,6 @@ class EventTile extends StatefulWidget {
   /// timeline follow logic.
   final VoidCallback? onStreamedRevealLayout;
 
-  /// The tool output of the machine-origin second entry paired with a moved
-  /// question, so its row shows the answer once.
-  final String? backgroundResultOutput;
-
   const EventTile({
     super.key,
     required this.event,
@@ -119,7 +116,6 @@ class EventTile extends StatefulWidget {
     this.onDismissEditAttachmentError,
     this.streamRevealBypassed = true,
     this.onStreamedRevealLayout,
-    this.backgroundResultOutput,
   });
 
   @override
@@ -131,8 +127,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   late AnimationController _expansionController;
   late Animation<double> _expansionAnimation;
   final MarkdownMessageBidi _primaryMarkdownBidi = MarkdownMessageBidi();
-  final AssistantMarkdownMaterializationTracker _materializationTracker =
-      AssistantMarkdownMaterializationTracker();
+  final AssistantMarkdownMaterializationTracker _materializationTracker = AssistantMarkdownMaterializationTracker();
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   @override
@@ -164,7 +159,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
   void _initExpansionState() {
     if (widget.event.toolName == 'system_ask_user') {
-      _isExpanded = true;
+      // A moved question whose card is visible stays collapsed: the card asks
+      // it, and a tap still opens the row. A completed question keeps its
+      // answer open.
+      _isExpanded = !(widget.event.background?.isAwaitingUser ?? false);
     } else if (widget.isExpanded != null) {
       _isExpanded = widget.isExpanded!;
     } else {
@@ -184,7 +182,14 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   void didUpdateWidget(covariant EventTile oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.event.toolName == 'system_ask_user') {
-      _setExpanded(true, notifyParent: false, rebuild: false);
+      // Never override the reader while the card asks the question; once it is
+      // answered the answer opens in the same row.
+      final wasWaiting =
+          oldWidget.event.background?.isAwaitingUser ?? false;
+      final isWaiting = widget.event.background?.isAwaitingUser ?? false;
+      if (wasWaiting && !isWaiting) {
+        _setExpanded(true, notifyParent: false, rebuild: false);
+      }
       return;
     }
 
@@ -552,7 +557,11 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   }
 
   Widget _buildCollapsibleEvent(BuildContext context) {
-    if (widget.event.toolName == 'system_ask_user') {
+    // A completed question renders without the generic tool-header chrome. A
+    // moved one keeps the header: it is where the background mark and the
+    // Stop that ends its wait live, exactly as on every other moved tool.
+    if (widget.event.toolName == 'system_ask_user' &&
+        widget.event.background == null) {
       return _buildEventBody();
     }
 
@@ -566,90 +575,107 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
   Widget _buildEventHeader(bool canExpand) {
     final bool isError = widget.event.status == EventStatus.error;
+    final bool isToolCall = widget.event.kind == EventKind.toolCall;
     final textDirection = Directionality.of(context);
     final isArabic = textDirection == TextDirection.rtl;
+    final background = widget.event.background;
+    Widget? backgroundMark;
+    if (background != null) {
+      final openBackgroundTasks = RightPanelOpenIntent.maybeOpenBackgroundTasks(context);
+      final controlsScope = BackgroundToolControlsScope.maybeOf(context);
+      final toolName = widget.event.toolName;
+      final canOpenBackgroundTasks =
+          openBackgroundTasks != null &&
+          controlsScope != null &&
+          toolName != null &&
+          controlsScope.supportsTool(toolName);
+      backgroundMark = ToolBackgroundMark(
+        key: Key('tool_background_mark_${background.taskId}'),
+        buttonKey: Key(
+          'tool_open_background_tasks_${widget.event.toolCallId ?? widget.event.id}',
+        ),
+        onTap: canOpenBackgroundTasks ? openBackgroundTasks : null,
+      );
+    }
 
-    final Widget header = InkWell(
+    final title = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: ToolPresentationHelper.buildTitleWidget(
+            context: context,
+            event: widget.event,
+            titleColor: _getTitleColor(context),
+            textDirection: textDirection,
+            isArabic: isArabic,
+          ),
+        ),
+        if (canExpand) ...[
+          const SizedBox(width: 4),
+          RotationTransition(
+            turns: _expansionAnimation.drive(
+              Tween<double>(begin: 0.0, end: 0.25),
+            ),
+            child: Icon(
+              Icons.chevron_right,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              size: 20,
+            ),
+          ),
+        ],
+        if (isError) ...[
+          const SizedBox(width: 6),
+          Icon(
+            Icons.error_outline_rounded,
+            size: 14,
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ],
+      ],
+    );
+
+    final startControls = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        BackgroundToolControls(
+          event: widget.event,
+          slot: BackgroundToolControlSlot.send,
+        ),
+        if (backgroundMark != null) backgroundMark,
+        BackgroundToolControls(
+          event: widget.event,
+          slot: BackgroundToolControlSlot.stop,
+        ),
+      ],
+    );
+
+    return InkWell(
       onTap: canExpand ? _toggleExpanded : null,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 12.0),
-        child: Directionality(
-          textDirection: textDirection,
-          child: Row(
-            children: [
-              _buildStatusIndicator(context),
-              const SizedBox(width: 8),
-              Flexible(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    const double narrowHeaderWidth = 600.0;
-                    final titleGroup = Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: ToolPresentationHelper.buildTitleWidget(
-                            context: context,
-                            event: widget.event,
-                            titleColor: _getTitleColor(context),
-                            textDirection: textDirection,
-                            isArabic: isArabic,
-                          ),
-                        ),
-                        if (canExpand) ...[
-                          const SizedBox(width: 4),
-                          RotationTransition(
-                            turns: _expansionAnimation.drive(
-                              Tween<double>(begin: 0.0, end: 0.25),
-                            ),
-                            child: Icon(
-                              Icons.chevron_right,
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                              size: 20,
-                            ),
-                          ),
-                        ],
-                        _buildToolHeaderTimer(context),
-                        if (isError) ...[
-                          const SizedBox(width: 6),
-                          Icon(
-                            Icons.error_outline_rounded,
-                            size: 14,
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ],
-                      ],
-                    );
-                    final badge = BackgroundToolBadge(event: widget.event);
-                    final controls = BackgroundToolControls(event: widget.event);
-                    if (constraints.maxWidth < narrowHeaderWidth) {
-                      // Wraps background badge and controls onto the next line
-                      // on narrow rows so the open and cancel icons stay inside
-                      // the viewport and tappable instead of overflowing right.
-                      return Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        runSpacing: 2,
-                        children: [titleGroup, badge, controls],
-                      );
-                    }
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(child: titleGroup),
-                        badge,
-                        controls,
-                      ],
-                    );
-                  },
+        padding: const EdgeInsets.symmetric(vertical: 0.0, horizontal: 12.0),
+        child: SizedBox(
+          height: ToolRowMetrics.touchTargetHeight,
+          child: Directionality(
+            textDirection: textDirection,
+            child: Row(
+              children: [
+                _buildStatusIndicator(context),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ToolRowLayout(
+                    title: title,
+                    reserveTrailingColumns: isToolCall,
+                    leading: startControls,
+                    duration: isToolCall ? _buildToolHeaderTimer(context) : null,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
-
-    return header;
   }
 
   Widget _buildToolHeaderTimer(BuildContext context) {
@@ -661,46 +687,22 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       context,
       fontSize: 11.5,
       fontWeight: FontWeight.w500,
+      height: 1.15,
       fontFeatures: const [FontFeature.tabularFigures()],
       color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
     );
 
-    if (widget.event.status == EventStatus.running) {
+    final background = widget.event.background;
+    // A moved call that still runs or waits keeps moving on the same clock the
+    // Background tasks window uses; a settled one shows its recorded runtime.
+    if (widget.event.status == EventStatus.running ||
+        (background?.isRunning ?? false)) {
       final startedAt = DateTime.tryParse(
         widget.event.metadata?['started_at']?.toString() ?? '',
       );
-      final startTime = startedAt ?? widget.event.timestamp;
-      final clock = ConversationClockScope.maybeOf(context);
-      if (clock != null) {
-        return Padding(
-          padding: const EdgeInsetsDirectional.only(start: 6),
-          child: ValueListenableBuilder<DateTime>(
-            valueListenable: clock,
-            builder: (context, now, _) {
-              final diff = now.difference(startTime);
-              final text = EventMetadataFormatter.formatRuntime(
-                diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
-              );
-              return Text(
-                text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
-                key: const Key('tool_header_timer'),
-                style: textStyle,
-              );
-            },
-          ),
-        );
-      }
-      final diff = DateTime.now().difference(startTime);
-      final text = EventMetadataFormatter.formatRuntime(
-        diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
-      );
-      return Padding(
-        padding: const EdgeInsetsDirectional.only(start: 6),
-        child: Text(
-          text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
-          key: const Key('tool_header_timer'),
-          style: textStyle,
-        ),
+      return RunningDurationText(
+        start: startedAt ?? background?.movedAt ?? widget.event.timestamp,
+        textKey: const Key('tool_header_timer'),
       );
     }
 
@@ -720,13 +722,12 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     if (runtimeMs != null) {
       final text = EventMetadataFormatter.formatRuntime(runtimeMs);
       if (text.isNotEmpty) {
-        return Padding(
-          padding: const EdgeInsetsDirectional.only(start: 6),
-          child: Text(
-            text,
-            key: const Key('tool_header_runtime'),
-            style: textStyle,
-          ),
+        return Text(
+          text,
+          key: const Key('tool_header_runtime'),
+          maxLines: 1,
+          softWrap: false,
+          style: textStyle,
         );
       }
     }
@@ -739,9 +740,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     // task waits for the user, the row says so; the question row owns its own
     // waiting layout in AskUserToolTile.
     final background = widget.event.background;
-    if (background != null &&
-        background.isAwaitingUser &&
-        widget.event.toolName != 'system_ask_user') {
+    if (background != null && background.isAwaitingUser && widget.event.toolName != 'system_ask_user') {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
         child: MovedToolWaitingView(event: widget.event),
@@ -913,10 +912,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       case 'Fetch':
         return WebToolTile(event: widget.event);
       case 'Ask':
-        return AskUserToolTile(
-          event: widget.event,
-          backgroundResultOutput: widget.backgroundResultOutput,
-        );
+        return AskUserToolTile(event: widget.event);
       case 'Skill Load':
         return SkillLoadToolTile(event: widget.event);
       // todo : Memory presentation remains suspended until its UI is fixed.

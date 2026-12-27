@@ -23,15 +23,7 @@ typedef _ClarificationAnswer = ({String question, String answer});
 class AskUserToolTile extends StatelessWidget {
   final CanonicalEvent event;
 
-  /// The tool output of a paired machine-origin second entry, shown as the
-  /// answer when the first entry itself still carries only the move notice.
-  final String? backgroundResultOutput;
-
-  const AskUserToolTile({
-    super.key,
-    required this.event,
-    this.backgroundResultOutput,
-  });
+  const AskUserToolTile({super.key, required this.event});
 
   @override
   Widget build(BuildContext context) {
@@ -46,6 +38,17 @@ class AskUserToolTile extends StatelessWidget {
 
     if (event.status == EventStatus.error) {
       return _buildErrorState(context);
+    }
+
+    // A cancelled call shows its outcome, never whatever text the wait left
+    // behind: the cancel notice must not read as the user's answer.
+    if (event.status == EventStatus.cancelled) {
+      return _buildState(
+        context,
+        question: _questionText(event.toolInput),
+        icon: Icons.cancel_outlined,
+        line: AppLocalizations.of(context)!.backgroundResultCancelled,
+      );
     }
 
     final pairs = _answerPairs(event.toolOutput);
@@ -78,8 +81,7 @@ class AskUserToolTile extends StatelessWidget {
         : rawOutput;
 
     final ownPairs = _answerPairs(output);
-    final pairs = ownPairs.isNotEmpty ? ownPairs : _answerPairs(backgroundResultOutput);
-    if (pairs.isNotEmpty) return _buildAnswerPairs(context, pairs);
+    if (ownPairs.isNotEmpty) return _buildAnswerPairs(context, ownPairs);
 
     if (background.isAwaitingUser) {
       return _buildState(
@@ -123,7 +125,7 @@ class AskUserToolTile extends StatelessWidget {
       );
     }
     if (background.isFinished) {
-      final answer = _answerText(output) ?? _answerText(backgroundResultOutput);
+      final answer = _answerText(output);
       if (answer != null) {
         return _buildTextAnswer(context, question: question, answer: answer);
       }

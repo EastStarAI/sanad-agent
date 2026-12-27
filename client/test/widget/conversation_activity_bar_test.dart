@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_status_bar.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/background_tasks_status_indicator.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -53,8 +54,8 @@ void main() {
   testWidgets('displays latest description when reasoning is absent', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationActivityBar(
             latestDescription: 'Opening terminal to list files',
@@ -70,8 +71,8 @@ void main() {
   testWidgets('displays rotating English phrases when app locale is English', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationActivityBar(
             random: _FakeRandom(0), // 0 + 3 = 3s
@@ -166,6 +167,112 @@ void main() {
     expect(find.byKey(const Key('conversation_activity_text')), findsNothing);
     expect(find.byKey(const Key('conversation_activity_elapsed')), findsNothing);
     expect(find.byKey(const Key('test_waiting_indicator')), findsOneWidget);
+    expect(find.byKey(const Key('conversation_waiting_only_label')), findsOneWidget);
+    expect(find.text(lookupAppLocalizations(const Locale('en')).backgroundTasksWaitingSection), findsOneWidget);
+    expect(find.byIcon(Icons.front_hand_outlined), findsOneWidget);
+  });
+
+  for (final locale in const [Locale('en'), Locale('ar')]) {
+    testWidgets('status bar keeps the indicator pill whole above the composer in ${locale.languageCode}', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 700);
+      addTearDown(tester.view.reset);
+      final clock = ValueNotifier<DateTime>(DateTime.utc(2026, 1, 1, 12));
+      addTearDown(clock.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Column(
+              children: [
+                const Expanded(child: SizedBox.shrink()),
+                ConversationStatusBar(
+                  clock: clock,
+                  messages: const [],
+                  activityEligible: true,
+                  executionSnapshot: null,
+                  waitingIndicator: BackgroundTasksStatusIndicator(
+                    runningCount: 2,
+                    waitingCount: 3,
+                    onTap: () {},
+                  ),
+                ),
+                Container(
+                  key: const Key('composer_placeholder'),
+                  height: 64,
+                  color: Colors.black,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final barRect = tester.getRect(find.byKey(const Key('conversation_status_bar')));
+      final indicatorRect = tester.getRect(find.byKey(const Key('background_tasks_status_indicator')));
+      final composerRect = tester.getRect(find.byKey(const Key('composer_placeholder')));
+      expect(barRect.contains(indicatorRect.topLeft), isTrue);
+      expect(barRect.contains(indicatorRect.bottomRight), isTrue);
+      expect(indicatorRect.height, greaterThanOrEqualTo(20));
+      expect(barRect.bottom, lessThanOrEqualTo(composerRect.top + 0.01));
+      for (final key in const [
+        Key('background_tasks_status_indicator_running_count'),
+        Key('background_tasks_status_indicator_waiting_count'),
+      ]) {
+        final textRect = tester.getRect(find.byKey(key));
+        expect(indicatorRect.contains(textRect.topLeft), isTrue);
+        expect(indicatorRect.contains(textRect.bottomRight), isTrue);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a background-only idle bar shows its pill without the waiting hand or label', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ConversationActivityBar(
+            showActivity: false,
+            waitingCount: 0,
+            waitingIndicator: BackgroundTasksStatusIndicator(runningCount: 2, waitingCount: 0),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const Key('background_tasks_status_indicator')), findsOneWidget);
+    expect(find.byKey(const Key('conversation_waiting_only_label')), findsNothing);
+    expect(find.byIcon(Icons.front_hand_outlined), findsNothing);
+  });
+
+  testWidgets('an idle bar with nothing to show stays hidden', (tester) async {
+    final clock = ValueNotifier<DateTime>(DateTime.utc(2026, 1, 1, 12));
+    addTearDown(clock.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ConversationStatusBar(
+            clock: clock,
+            messages: const [],
+            activityEligible: false,
+            executionSnapshot: null,
+            waitingCount: 0,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const Key('conversation_status_bar')), findsNothing);
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
   });
 
   test('formatElapsed keeps seconds visible across seconds, minutes, and hours', () {

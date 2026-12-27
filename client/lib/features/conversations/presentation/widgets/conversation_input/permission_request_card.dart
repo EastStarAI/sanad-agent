@@ -4,14 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../../../../utils/app_platform.dart';
-import 'package:sanad_client/l10n/app_localizations.dart';
 import '../../../domain/models/device_suspended_request.dart';
 import '../../bloc/conversation_input_cubit.dart';
-import '../../utils/numbered_label.dart';
-import 'permission_request_presentation.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'permission_request_presentation.dart';
+import 'waiting_card_frame.dart';
 
 final _needsCommandOverride = RegExp(r'[^\x00-\x7F]|[\r\x1C-\x1E]');
 final _commandDisplayControl = RegExp(
@@ -85,11 +85,15 @@ class _CommandPreview extends StatelessWidget {
 class PermissionRequestCard extends StatefulWidget {
   final DeviceSuspendedRequest request;
   final Color borderColor;
+  final bool highlighted;
+  final bool translucent;
 
   const PermissionRequestCard({
     super.key,
     required this.request,
     required this.borderColor,
+    this.highlighted = false,
+    this.translucent = true,
   });
 
   @override
@@ -196,6 +200,15 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
     }
   }
 
+  void _toggleDenyComment() {
+    setState(() {
+      _showDenyComment = !_showDenyComment;
+      if (!_showDenyComment) {
+        _denyCommentController.clear();
+      }
+    });
+  }
+
   Widget _buildDetail(
     BuildContext context,
     PermissionRequestDetail detail,
@@ -212,8 +225,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
     if (detail.isCommand && _needsCommandOverride.hasMatch(detail.value)) {
       return _CommandPreview(detail.value, style.merge(mono));
     }
-        if (labelSpan != null &&
-        detail.isLtr && Directionality.of(context) == TextDirection.rtl) {
+    if (labelSpan != null && detail.isLtr && Directionality.of(context) == TextDirection.rtl) {
       // Give the label and value separate paragraphs, not clipboard characters.
       return Row(
         crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -241,115 +253,64 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
     );
   }
 
+  Future<void> _openAlwaysAllowMenu(BuildContext context, BuildContext buttonContext) async {
+    final l10n = AppLocalizations.of(context)!;
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    final position = box != null && overlay != null
+        ? RelativeRect.fromLTRB(
+            box.localToGlobal(Offset.zero, ancestor: overlay).dx,
+            box.localToGlobal(Offset(0, box.size.height + 4), ancestor: overlay).dy,
+            overlay.size.width - box.localToGlobal(Offset.zero, ancestor: overlay).dx - box.size.width,
+            0,
+          )
+        : RelativeRect.fill;
+    final scope = await showMenu<String>(
+      context: context,
+      position: position,
+      items: [
+        PopupMenuItem<String>(
+          key: const ValueKey('permission_option_session'),
+          value: 'session',
+          child: Text(l10n.permissionAllowSession),
+        ),
+        PopupMenuItem<String>(
+          key: const ValueKey('permission_option_workspace'),
+          value: 'workspace',
+          child: Text(l10n.permissionAllowWorkspace),
+        ),
+      ],
+    );
+    if (scope == null || !mounted) return;
+    _approveSuspendedRequest(context, widget.request, scope);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final colorScheme = Theme.of(context).colorScheme;
-    final presentation = PermissionRequestPresentation.fromRequest(
-      widget.request,
-      AppLocalizations.of(context)!,
-    );
-    final showNumbers = !AppPlatform.isMobile;
+    final presentation = PermissionRequestPresentation.fromRequest(widget.request, l10n);
     final detailStyle = TextStyle(
       color: colorScheme.onSurface,
-      fontSize: 13,
-      height: 1.45,
+      fontSize: 12.5,
+      height: 1.4,
     );
 
-    final cardContent = Column(
+    final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Icon(Icons.shield_outlined, size: 16, color: colorScheme.tertiary),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                presentation.title,
-                style: AppTypography.text(
-                  context,
-                  color: colorScheme.onSurface,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: Color.alphaBlend(
-              colorScheme.onSurface.withValues(alpha: 0.07),
-              colorScheme.surfaceContainerHighest,
-            ),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: widget.borderColor),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var index = 0; index < presentation.details.length; index++) ...[
-                if (index > 0) const SizedBox(height: 8),
-                _buildDetail(context, presentation.details[index], detailStyle),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        _buildPermissionAction(
-          context,
-          key: const ValueKey('permission_option_once'),
-          label: showNumbers
-              ? numberedLabel(
-                  1,
-                  AppLocalizations.of(context)!.permissionAllowOnce,
-                )
-              : AppLocalizations.of(context)!.permissionAllowOnce,
-          onTap: () => _approveSuspendedRequest(context, widget.request, 'once'),
-          primary: true,
-        ),
-        const SizedBox(height: 8),
-        _buildPermissionAction(
-          context,
-          key: const ValueKey('permission_option_session'),
-          label: showNumbers
-              ? numberedLabel(
-                  2,
-                  AppLocalizations.of(context)!.permissionAllowSession,
-                )
-              : AppLocalizations.of(context)!.permissionAllowSession,
-          onTap: () => _approveSuspendedRequest(context, widget.request, 'session'),
-        ),
-        const SizedBox(height: 8),
-        _buildPermissionAction(
-          context,
-          key: const ValueKey('permission_option_workspace'),
-          label: showNumbers
-              ? numberedLabel(
-                  3,
-                  AppLocalizations.of(context)!.permissionAllowWorkspace,
-                )
-              : AppLocalizations.of(context)!.permissionAllowWorkspace,
-          onTap: () => _approveSuspendedRequest(context, widget.request, 'workspace'),
-        ),
-        const SizedBox(height: 8),
-        _buildPermissionAction(
-          context,
-          key: const ValueKey('permission_option_deny'),
-          label: showNumbers
-              ? numberedLabel(4, AppLocalizations.of(context)!.deny)
-              : AppLocalizations.of(context)!.deny,
-          onTap: () {
-            setState(() {
-              _showDenyComment = !_showDenyComment;
-              if (!_showDenyComment) {
-                _denyCommentController.clear();
-              }
-            });
-          },
-        ),
+        for (var index = 0; index < presentation.details.length; index++) ...[
+          if (index > 0) const SizedBox(height: 6),
+          _buildDetail(context, presentation.details[index], detailStyle),
+        ],
+      ],
+    );
+
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        details,
         if (_showDenyComment) ...[
           const SizedBox(height: 10),
           TextField(
@@ -359,39 +320,70 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
             minLines: 1,
             maxLines: 3,
             decoration: InputDecoration(
-              hintText: AppLocalizations.of(context)!.permissionDenyHint,
+              hintText: l10n.permissionDenyHint,
               hintStyle: AppTypography.text(context, fontSize: 13),
               filled: true,
-              fillColor: colorScheme.surfaceContainerHighest.withValues(
-                alpha: 0.25,
-              ),
+              fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.25),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(9),
                 borderSide: BorderSide(color: widget.borderColor),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(9),
                 borderSide: BorderSide(color: widget.borderColor),
               ),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
+            alignment: AlignmentDirectional.centerEnd,
+            child: WaitingCardActionButton(
               key: const ValueKey('permission_deny_submit_button'),
-              onPressed: () => _denySuspendedRequest(context, widget.request),
-              child: Text(AppLocalizations.of(context)!.submit),
+              label: l10n.submit,
+              emphasised: true,
+              onTap: () => _denySuspendedRequest(context, widget.request),
             ),
           ),
         ],
       ],
     );
 
+    final actions = WaitingCardActions(
+      children: [
+        WaitingCardActionButton(
+          key: const ValueKey('permission_option_deny'),
+          label: l10n.permissionDeny,
+          onTap: _toggleDenyComment,
+        ),
+        Builder(
+          builder: (buttonContext) => WaitingCardActionButton(
+            key: const ValueKey('permission_option_always'),
+            label: l10n.permissionAlwaysAllow,
+            icon: Icons.arrow_drop_down,
+            onTap: () => unawaited(_openAlwaysAllowMenu(context, buttonContext)),
+          ),
+        ),
+        WaitingCardActionButton(
+          key: const ValueKey('permission_option_once'),
+          label: l10n.permissionAllowOnce,
+          emphasised: true,
+          onTap: () => _approveSuspendedRequest(context, widget.request, 'once'),
+        ),
+      ],
+    );
+
     return Focus(
       focusNode: _focusNode,
       onKeyEvent: _handleKeyEvent,
-      child: cardContent,
+      child: WaitingCardFrame(
+        icon: Icons.shield_outlined,
+        title: presentation.title,
+        highlighted: widget.highlighted,
+        translucent: widget.translucent,
+        body: body,
+        actions: actions,
+      ),
     );
   }
 
@@ -425,43 +417,6 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
       context.read<ConversationInputCubit>().denyPendingSuspendedRequest(
         request: request,
         comment: comment.isEmpty ? null : comment,
-      ),
-    );
-  }
-
-  Widget _buildPermissionAction(
-    BuildContext context, {
-    required String label,
-    required VoidCallback onTap,
-    bool primary = false,
-    Key? key,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return InkWell(
-      key: key,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        decoration: BoxDecoration(
-          color: primary
-              ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.5)
-              : colorScheme.surfaceContainerHighest.withValues(alpha: 0.28),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: primary ? colorScheme.primary.withValues(alpha: 0.25) : colorScheme.outline.withValues(alpha: 0.18),
-          ),
-        ),
-        child: Text(
-          label,
-          style: AppTypography.text(
-            context,
-            color: colorScheme.onSurface,
-            fontSize: 13,
-            fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
-          ),
-        ),
       ),
     );
   }

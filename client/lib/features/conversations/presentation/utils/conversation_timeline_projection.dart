@@ -32,17 +32,12 @@ class ConversationTimelineItem {
     required this.events,
     this.toolSummary,
     this.activity,
-    this.backgroundResultOutput,
     this.pendingCards = const [],
   });
 
-  factory ConversationTimelineItem.event(
-    CanonicalEvent event, {
-    String? backgroundResultOutput,
-  }) => ConversationTimelineItem._(
+  factory ConversationTimelineItem.event(CanonicalEvent event) => ConversationTimelineItem._(
     id: event.id,
     events: [event],
-    backgroundResultOutput: backgroundResultOutput,
   );
 
   factory ConversationTimelineItem.toolGroup(List<CanonicalEvent> events) {
@@ -83,10 +78,6 @@ class ConversationTimelineItem {
   final List<CanonicalEvent> events;
   final ToolGroupSummary? toolSummary;
   final ConversationActivity? activity;
-
-  /// The machine-origin second entry's tool output for a moved question pair,
-  /// so its row can show the answer the second entry carries.
-  final String? backgroundResultOutput;
 
   /// The waiting cards rendered after this row, in request order. Empty for
   /// every event row.
@@ -138,38 +129,32 @@ List<ConversationTimelineItem> projectConversationTimeline(
     (event) => event.kind == EventKind.userMessage && !event.isBackgroundResult,
   );
   final currentTurnEvents = events.skip(currentTurnStart + 1).toList(growable: false);
-  final movedQuestionTaskIds = <String>{
-    for (final event in events)
-      if (event.kind == EventKind.toolCall &&
-          event.toolName == 'system_ask_user' &&
-          event.background != null)
-        event.background!.taskId,
-  };
-  final backgroundResultsByTaskId = <String, CanonicalEvent>{
-    for (final event in events)
-      if (event.isBackgroundResult && event.backgroundTaskId != null)
-        event.backgroundTaskId!: event,
-  };
+  // The first entry of every moved call, by the task id both entries carry, so
+  // a finished background tool can be drawn again from its own call.
+  final callByTaskId = <String, CanonicalEvent>{};
+  for (final event in events) {
+    final taskId = event.background?.taskId;
+    if (taskId == null) continue;
+    final existing = callByTaskId[taskId];
+    if (existing == null || (existing.toolInput == null && event.toolInput != null)) {
+      callByTaskId[taskId] = event;
+    }
+  }
 
   ConversationTimelineItem reuseOrCreate(
     List<CanonicalEvent> projectedEvents, {
     required bool asGroup,
-    String? backgroundResultOutput,
   }) {
     final previous = previousById[projectedEvents.first.id];
     if (previous != null &&
         previous.isToolGroup == asGroup &&
         previous.events.length == projectedEvents.length &&
-        previous.backgroundResultOutput == backgroundResultOutput &&
         _sameEventInstances(previous.events, projectedEvents)) {
       return previous;
     }
     return asGroup
         ? ConversationTimelineItem.toolGroup(projectedEvents)
-        : ConversationTimelineItem.event(
-            projectedEvents.single,
-            backgroundResultOutput: backgroundResultOutput,
-          );
+        : ConversationTimelineItem.event(projectedEvents.single);
   }
 
   void flushTools() {
@@ -186,17 +171,14 @@ List<ConversationTimelineItem> projectConversationTimeline(
 
   for (final event in events) {
     if (event.isBackgroundResult) {
-      final taskId = event.backgroundTaskId;
-      if (taskId != null && movedQuestionTaskIds.contains(taskId)) {
-        // The answer of a moved question is shown in its own row; never a
-        // second visible copy of the entry.
-        flushTools();
-        continue;
-      }
       // A machine-origin background result is a standalone row, never
-      // collapsed into a tool group or replaced by running activity.
+      // collapsed into a tool group or replaced by running activity. A finished
+      // background tool appears again as the same ordinary tool row, at the
+      // place where its result arrived; an entry with no tool identity keeps
+      // its plain readable row.
       flushTools();
-      items.add(reuseOrCreate([event], asGroup: false));
+      final toolEvent = _backgroundResultToolEvent(event, callByTaskId[event.backgroundTaskId]);
+      items.add(reuseOrCreate([toolEvent ?? event], asGroup: false));
       appendPendingCardsFor(event.toolCallId);
       continue;
     }
@@ -215,13 +197,7 @@ List<ConversationTimelineItem> projectConversationTimeline(
     if (isAskUser) {
       flushTools();
       if (event.status != EventStatus.running) {
-        final taskId = event.background?.taskId;
-        final matchedResult = taskId == null ? null : backgroundResultsByTaskId[taskId];
-        items.add(reuseOrCreate(
-          [event],
-          asGroup: false,
-          backgroundResultOutput: matchedResult == null ? null : backgroundResultToolOutput(matchedResult),
-        ));
+        items.add(reuseOrCreate([event], asGroup: false));
       }
       // A running ask row is hidden; its waiting card holds the place.
       appendPendingCardsFor(event.toolCallId);
@@ -271,9 +247,8 @@ List<ConversationTimelineItem> projectConversationTimeline(
 /// The tool output carried by a machine-origin background result entry.
 ///
 /// The second entry's text is the Agent's own summary (`Background task ...`,
-/// `Tool: ...`, then `Output:` followed by the tool output). A question row
-/// shows the answer from this output, so the moved row and its answer stay one
-/// visible row live and after a reload.
+/// `Tool: ...`, then `Output:` followed by the tool output). A reader that
+/// wants only the tool output reads this section.
 // shortcut: the `Output:` section is pinned by the Agent's background result
 // copy; if that wording changes, expose the structured output on the entry.
 String? backgroundResultToolOutput(CanonicalEvent event) {
@@ -284,6 +259,65 @@ String? backgroundResultToolOutput(CanonicalEvent event) {
   if (index < 0) return null;
   final output = text.substring(index + marker.length).trimRight();
   return output.isEmpty ? null : output;
+}
+
+/// The second appearance of a finished background tool: the same ordinary tool
+/// row, placed where its result arrived.
+///
+/// The entry is paired with its call by task id. When the call is outside the
+/// loaded history window the entry's own tool name and arguments are used, so
+/// the row still names the tool it ran. An entry that carries neither keeps its
+/// plain readable row ([null]).
+CanonicalEvent? _backgroundResultToolEvent(CanonicalEvent entry, CanonicalEvent? call) {
+  final toolName = call?.toolName ?? _entryText('background_tool_name', entry);
+  final input = call?.toolInput ?? _decodedArguments(entry.metadata?['background_tool_arguments']);
+  if (toolName == null || input == null) return null;
+  // The whole run, never a completion interval: the entry arrives after the
+  // call ended, so `entry.timestamp - started_at` is only the time to the
+  // move. The Agent carries the settlement duration on the entry (live and
+  // reloaded); a still-loaded call row keeps its own recorded runtime.
+  final runtimeMs = _entryRuntimeMs(entry) ?? call?.runtimeMs;
+  return CanonicalEvent(
+    id: '${entry.id}:result',
+    kind: EventKind.toolCall,
+    status: entry.status,
+    timestamp: entry.timestamp,
+    sessionId: entry.sessionId,
+    runId: entry.runId,
+    tool: {
+      'name': toolName,
+      'input': input,
+      'output': backgroundResultToolOutput(entry) ?? entry.text,
+      'isError': entry.status == EventStatus.error,
+    },
+    runtimeMs: runtimeMs != null && runtimeMs >= 0 ? runtimeMs : null,
+  );
+}
+
+String? _entryText(String key, CanonicalEvent event) {
+  final value = event.metadata?[key]?.toString().trim();
+  return value == null || value.isEmpty ? null : value;
+}
+
+/// The whole-run duration the Agent carried from the task's settlement, if
+/// any. Absent for an entry written by an older Agent and for a
+/// restart-recovered task that had no live start to measure.
+int? _entryRuntimeMs(CanonicalEvent entry) {
+  final value = entry.metadata?['background_runtime_ms'];
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  return null;
+}
+
+dynamic _decodedArguments(Object? raw) {
+  if (raw is Map) return Map<String, dynamic>.from(raw);
+  if (raw is String) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+  }
+  return null;
 }
 
 ConversationActivity? resolveCurrentActivity(

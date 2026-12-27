@@ -25,6 +25,7 @@ class ConversationActivityBar extends StatefulWidget {
     this.clock,
     this.showActivity = true,
     this.waitingIndicator,
+    this.waitingCount,
   });
 
   final ConversationActivity? activity;
@@ -42,6 +43,11 @@ class ConversationActivityBar extends StatefulWidget {
   /// The waiting/background entry point rendered beside the timer, or alone
   /// when [showActivity] is false.
   final Widget? waitingIndicator;
+
+  /// How many requests wait for the user. The waiting-only hand and label
+  /// appear only while this is positive; a background-only indicator uses no
+  /// label.
+  final int? waitingCount;
 
   static const List<String> arabicPhrases = [
     'أفكر في الحل الأنسب…',
@@ -195,7 +201,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
 
   Widget _elapsedTextWidget(String text, ColorScheme colors) {
     return Padding(
-      padding: const EdgeInsets.only(left: 8),
+      padding: const EdgeInsetsDirectional.only(start: 8),
       child: Directionality(
         textDirection: TextDirection.ltr,
         child: Text(
@@ -220,6 +226,10 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
     final showActivity = widget.showActivity;
     final text = showActivity ? _currentText(context) : null;
     final waitingIndicator = widget.waitingIndicator;
+    if (!showActivity && waitingIndicator == null) return const SizedBox.shrink();
+    final waitingOnly =
+        !showActivity && waitingIndicator != null && (widget.waitingCount == null || widget.waitingCount! > 0);
+    final l10n = AppLocalizations.of(context)!;
 
     final isDark = theme.brightness == Brightness.dark;
     final containerColor = isDark
@@ -240,10 +250,10 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
               width: 1.0,
             ),
           ),
-          padding: const EdgeInsets.fromLTRB(14, 9, 14, 23),
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
           child: Row(
             mainAxisSize: MainAxisSize.max,
-            mainAxisAlignment: showActivity ? MainAxisAlignment.start : MainAxisAlignment.end,
+            mainAxisAlignment: showActivity || waitingOnly ? MainAxisAlignment.start : MainAxisAlignment.end,
             children: [
               if (showActivity) ...[
                 SizedBox.square(
@@ -270,12 +280,32 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
                     ),
                   ),
                 ),
-                _buildElapsedText(context, colors),
-                if (waitingIndicator != null) const SizedBox(width: 8),
               ],
-              // Bounded beside the activity text and on the idle bar, so the
-              // indicator ellipsizes instead of overflowing a narrow RTL bar.
-              if (waitingIndicator != null) Flexible(child: waitingIndicator),
+              if (waitingOnly) ...[
+                Icon(Icons.front_hand_outlined, size: 16, color: colors.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.backgroundTasksWaitingSection,
+                    key: const Key('conversation_waiting_only_label'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.text(
+                      context,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0.3,
+                      color: colors.primary,
+                    ),
+                  ),
+                ),
+              ],
+              if (waitingIndicator != null)
+                Padding(
+                  padding: EdgeInsetsDirectional.only(start: showActivity || waitingOnly ? 8 : 0),
+                  child: waitingIndicator,
+                ),
+              if (showActivity) _buildElapsedText(context, colors),
             ],
           ),
         ),

@@ -113,6 +113,8 @@ List<Map<String, dynamic>> _historyRows() {
         'origin_kind': 'background_result',
         'background_task_id': 'task-done',
         'background_task_status': 'done',
+        'background_tool_name': 'shell_execute',
+        'background_tool_arguments': {'command': 'sleep 10'},
         'received_at': '2026-12-23T10:02:00.000Z',
       },
     ),
@@ -228,6 +230,8 @@ void main() async {
         taskStatus: status.storageName,
         content: 'Background task task-joint ended.',
         timestamp: '2026-12-23T10:01:00.000Z',
+        toolName: 'shell_execute',
+        toolArguments: const {'command': 'sleep 10'},
       ).toJson();
   final oldAgent = AgentCapabilities(displayName: 'Old Agent').toJson();
   stdout.write(

@@ -28,37 +28,80 @@ class BackgroundCallArguments {
     timeoutMs,
   };
 
-  static const Duration defaultMoveAfter = Duration(seconds: 30);
+  /// The one default time a call may stay in the foreground before it moves.
+  static const Duration defaultMoveAfter = Duration(seconds: 60);
   static const int minMoveAfterMs = 1000;
   static const int maxMoveAfterMs = 600000;
 
-  // The model-facing texts are fixed by the plan appendix "Texts the model
-  // reads" and pinned by a spec test. Copy them literally.
-  static const String backgroundDescription =
-      'Start in the background now and return at once: for a server, a '
-      'watcher, or work whose result you do not need now. Its result arrives '
-      'here by itself when it ends.';
-  static const String backgroundAfterMsDescription =
-      'How long this reply waits for the command, in milliseconds. If it is '
-      'still running after that, it continues in the background and its '
-      'result arrives here when it ends. Use a higher value only when you can '
-      'do nothing useful without the result.';
-  static const String timeoutMsDescription =
-      'Optional. Stop the command after this many milliseconds in total, in '
-      'the background too. Leave it out unless the command must be stopped; a '
-      'command without it runs until it ends or is stopped.';
-  static const String toolDescriptionSuffix =
-      'A long command moves to the background by itself. Never add &, nohup '
-      'or sleep, and never check repeatedly whether it has finished.';
+  /// The default and range every `background_after_ms` description states,
+  /// built from the constants above.
+  static final String defaultRangeSentence =
+      'When omitted, the default is ${defaultMoveAfter.inMilliseconds} '
+      '(one minute); allowed range $minMoveAfterMs..$maxMoveAfterMs.';
+
+  /// The wording a capable tool supplies for the shared arguments. The wrapper
+  /// owns the three keys and their handling; the tool owns the words about its
+  /// own work (a command, a question, a secret form).
+  static const BackgroundWording commandWording = BackgroundWording(
+    background:
+        'Start in the background now and return at once: for a server, a '
+        'watcher, or work whose result you do not need now. Its result arrives '
+        'here by itself when it ends.',
+    backgroundAfterMs:
+        'How long this reply waits for the command, in milliseconds. If it is '
+        'still running after that, it continues in the background and its '
+        'result arrives here when it ends. Use a higher value only when you can '
+        'do nothing useful without the result.',
+    timeoutMs:
+        'Optional. Stop the command after this many milliseconds in total, in '
+        'the background too. Leave it out unless the command must be stopped; a '
+        'command without it runs until it ends or is stopped.',
+    descriptionSuffix:
+        'A long command moves to the background by itself. Never add &, nohup '
+        'or sleep, and never check repeatedly whether it has finished.',
+  );
+  static const BackgroundWording questionWording = BackgroundWording(
+    background:
+        'Show the question card and go on working now; the answer arrives here '
+        'by itself.',
+    backgroundAfterMs:
+        'How long this reply waits for the user\'s answer before it continues '
+        'in the background, in milliseconds. If the user has not answered '
+        'after that, the question waits in the background and the answer '
+        'arrives here by itself. Use a higher value only when you can do '
+        'nothing useful without the answer.',
+    timeoutMs:
+        'Optional. Withdraw the question after this many milliseconds in '
+        'total, in the background too. Leave it out unless the question must '
+        'be withdrawn; a question without it waits until it is answered or '
+        'cancelled.',
+  );
+  static const BackgroundWording secretFormWording = BackgroundWording(
+    background:
+        'Show the secret form and go on working now; the result arrives here '
+        'by itself.',
+    backgroundAfterMs:
+        'How long this reply waits for the user\'s answer before it continues '
+        'in the background, in milliseconds. If the user has not submitted '
+        'the form after that, it waits in the background and the result '
+        'arrives here by itself. Use a higher value only when you can do '
+        'nothing useful without it.',
+    timeoutMs:
+        'Optional. Withdraw the secret form after this many milliseconds in '
+        'total, in the background too. Leave it out unless the form must be '
+        'withdrawn; a form without it waits until it is answered or cancelled.',
+  );
 
   /// The parameter schemas the shared wrapper adds to a capable tool's spec.
-  static const Map<String, Map<String, dynamic>> parameterSchemas = {
-    background: {'type': 'boolean', 'description': backgroundDescription},
+  static Map<String, Map<String, dynamic>> parameterSchemasFor(
+    BackgroundWording wording,
+  ) => {
+    background: {'type': 'boolean', 'description': wording.background},
     backgroundAfterMs: {
       'type': 'integer',
-      'description': backgroundAfterMsDescription,
+      'description': '${wording.backgroundAfterMs} $defaultRangeSentence',
     },
-    timeoutMs: {'type': 'integer', 'description': timeoutMsDescription},
+    timeoutMs: {'type': 'integer', 'description': wording.timeoutMs},
   };
 
   /// Whether the model asked for the call to start in the background.
@@ -195,29 +238,32 @@ class BackgroundCallArguments {
 
   /// The model-facing spec of a background-capable tool.
   ///
-  /// The three parameters and the extra description sentence are the shared
-  /// wrapper's, so every capable tool advertises the same contract, and the
-  /// execution map states the defaults a reader of the spec sees. When
+  /// The three parameters and the optional description sentence are the shared
+  /// wrapper's, filled with the tool's own [wording], so every capable tool
+  /// advertises the same keys while describing its own work. When
   /// [backgroundAllowed] is false (a delegated turn), only `timeout_ms` stays.
   static LocalToolSpec advertised(
     LocalToolSpec spec, {
     bool backgroundAllowed = true,
+    BackgroundWording wording = commandWording,
   }) {
+    final schemas = parameterSchemasFor(wording);
     final properties = Map<String, dynamic>.from(
       spec.inputSchema['properties'] as Map? ?? const {},
     );
     if (backgroundAllowed) {
-      for (final entry in parameterSchemas.entries) {
+      for (final entry in schemas.entries) {
         properties[entry.key] = entry.value;
       }
     } else {
-      properties[timeoutMs] = parameterSchemas[timeoutMs]!;
+      properties[timeoutMs] = schemas[timeoutMs]!;
     }
+    final suffix = wording.descriptionSuffix;
     return LocalToolSpec(
       name: spec.name,
       displayName: spec.displayName,
-      description: backgroundAllowed
-          ? '${spec.description} $toolDescriptionSuffix'
+      description: backgroundAllowed && suffix.isNotEmpty
+          ? '${spec.description} $suffix'
           : spec.description,
       inputSchema: {...spec.inputSchema, 'properties': properties},
       source: spec.source,
@@ -249,4 +295,21 @@ class BackgroundCallArguments {
     if (raw is String) return int.tryParse(raw.trim());
     return null;
   }
+}
+
+/// The model-facing wording of the three shared background arguments one
+/// capable tool supplies, and the optional sentence appended to its own
+/// description.
+class BackgroundWording {
+  const BackgroundWording({
+    required this.background,
+    required this.backgroundAfterMs,
+    required this.timeoutMs,
+    this.descriptionSuffix = '',
+  });
+
+  final String background;
+  final String backgroundAfterMs;
+  final String timeoutMs;
+  final String descriptionSuffix;
 }

@@ -30,7 +30,7 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
   required FileViewerStore fileViewerStore,
   required Future<bool> Function(String) onCancelBackgroundTask,
   required Future<bool> Function(DeviceSuspendedRequest) onSkipWaitingRequest,
-  required void Function(String sessionId, String requestId) onOpenPendingCard,
+  void Function(String sessionId, String requestId)? onOpenPendingCard,
   BackgroundTasksProjection? backgroundTasksProjection,
 }) {
   return RightPanelTabRegistry()
@@ -66,9 +66,8 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
           );
         },
       ),
-      label: (context, tab) => tab.filePath != null
-          ? fileTabLabel(tab.filePath!)
-          : AppLocalizations.of(context)!.rightPanelFilesTabTitle,
+      label: (context, tab) =>
+          tab.filePath != null ? fileTabLabel(tab.filePath!) : AppLocalizations.of(context)!.rightPanelFilesTabTitle,
       menu: const RightPanelTabMenuEntry(
         icon: Symbols.folder,
         tab: RightPanelTab.files(),
@@ -80,9 +79,8 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
         final session = context.select<SessionCubit, Session?>((cubit) => cubit.state.selectedSession);
         final device = context.select<DeviceCubit, DeviceConfig?>(
           (cubit) => switch (cubit.state) {
-            DeviceActive(:final agents) => agents
-                .where((agent) => SessionWorkspaceCoordinator.sessionMatchesAgent(session, agent))
-                .firstOrNull,
+            DeviceActive(:final agents) =>
+              agents.where((agent) => SessionWorkspaceCoordinator.sessionMatchesAgent(session, agent)).firstOrNull,
             _ => null,
           },
         );
