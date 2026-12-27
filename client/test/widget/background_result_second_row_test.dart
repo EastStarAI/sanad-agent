@@ -48,6 +48,9 @@ void main() {
     'background_task_status': status,
     'background_tool_name': tool,
     'background_tool_arguments': callInput(tool),
+    // The whole run, carried from the task's settlement: the move result above
+    // records only the 2.5 s to detach, never this.
+    'background_runtime_ms': 9000,
     'received_at': resultAt,
   };
 
@@ -160,7 +163,7 @@ void main() {
       expect(liveSecond.toolName, tool);
       expect(liveSecond.toolInput, callInput(tool));
       expect(liveSecond.status, EventStatus.done);
-      expect(liveSecond.runtimeMs, 2500);
+      expect(liveSecond.runtimeMs, 9000);
       expect(liveSecond.toolOutput, reloadedSecond.toolOutput);
 
       await tester.pumpWidget(host(liveSecond));
@@ -197,6 +200,46 @@ void main() {
     await tester.tap(find.byType(InkWell).first);
     await tester.pumpAndSettle();
     expect(find.byType(TerminalToolTile), findsOneWidget);
+  });
+
+  test('an entry that carries only its tool identity has no duration', () {
+    final entry = CanonicalEvent(
+      id: 'background:task-solo',
+      kind: EventKind.informational,
+      status: EventStatus.done,
+      timestamp: DateTime.utc(2026, 12, 23, 10, 1),
+      metadata: const {
+        'origin_kind': 'background_result',
+        'background_task_id': 'task-solo',
+        'background_task_status': 'done',
+        'background_tool_name': 'shell_execute',
+        'background_tool_arguments': {'command': 'echo solo'},
+      },
+    );
+
+    final event = projectConversationTimeline([entry]).single.event;
+    expect(event.toolName, 'shell_execute');
+    expect(event.toolInput, {'command': 'echo solo'});
+    expect(event.runtimeMs, isNull);
+  });
+
+  testWidgets('a cancelled question shows its outcome, never an answer', (tester) async {
+    final events = liveEvents(
+      'system_ask_user',
+      jsonEncode([
+        {'question': 'Which mode?', 'answer': 'Fast'},
+      ]),
+      status: 'cancelled',
+    );
+    final second = projectConversationTimeline(
+      CanonicalTimelineReconciler.fold(events),
+    )[1].event;
+    expect(second.status, EventStatus.cancelled);
+
+    await tester.pumpWidget(host(second));
+
+    expect(find.text('Background task cancelled'), findsOneWidget);
+    expect(find.text('Fast'), findsNothing);
   });
 
   test('terminal tokens use the ordinary tool states', () {

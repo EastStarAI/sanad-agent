@@ -11,6 +11,7 @@ import 'package:sanad_agent/evolution/db/terminal_assistant_classifier.dart';
 import 'package:sanad_agent/evolution/models/session_history_page.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/failed_turn_event_projection.dart';
+import 'package:sanad_agent/interfaces/runtime/tool_argument_display.dart';
 import 'package:sanad_agent/interfaces/wire_instant.dart';
 
 /// Resolves the originating tool call of a durable tool message when the
@@ -613,13 +614,8 @@ class SessionHistoryProjector {
     );
   }
 
-  static String _visibleToolInput(String name, Map<String, dynamic> arguments) {
-    if (name != 'view_image') return jsonEncode(arguments);
-    return jsonEncode({
-      'path': '[local image path redacted]',
-      if (arguments['detail'] != null) 'detail': arguments['detail'],
-    });
-  }
+  static String _visibleToolInput(String name, Map<String, dynamic> arguments) =>
+      jsonEncode(ToolArgumentDisplay.visible(name, arguments));
 
   static String? _nonEmpty(String? value) {
     final normalized = value?.trim();

@@ -563,6 +563,7 @@ void main() {
       task('task-1'),
       ToolExecutionResult.text('done'),
       BackgroundToolTaskStatus.done,
+      runtime: const Duration(seconds: 9),
     );
     await delivery.retry(sessionId);
 
@@ -589,5 +590,70 @@ void main() {
     final liveMetadata = event.payload['metadata'] as Map;
     expect(liveMetadata['background_tool_name'], 'shell');
     expect(liveMetadata['background_tool_arguments'], {'command': 'echo hi'});
+    // The whole run handed over by the settlement, on the persisted row and
+    // on its live copy - never the delivery time.
+    expect(fresh.rows.single.metadata?['background_runtime_ms'], 9000);
+    expect(liveMetadata['background_runtime_ms'], 9000);
+  });
+
+  test('the second entry carries display-safe arguments only', () async {
+    Future<Map<String, dynamic>> deliver(
+      String taskId, {
+      required String toolName,
+      required Map<String, dynamic> arguments,
+    }) async {
+      published.clear();
+      fresh.rows.clear();
+      insertTask(taskId, toolName: toolName);
+      delivery.onTaskSettled(
+        task(taskId, toolName: toolName, arguments: arguments),
+        ToolExecutionResult.text('done'),
+        BackgroundToolTaskStatus.done,
+      );
+      await delivery.retry(sessionId);
+      final persisted = fresh.rows.single.metadata!;
+      final live = published.single.payload['metadata'] as Map;
+      // Live and history copies are the same value, so a Client draws one row.
+      expect(live['background_tool_arguments'], persisted['background_tool_arguments']);
+      return persisted;
+    }
+
+    // An ordinary tool keeps exactly what the ordinary row shows.
+    final shell = await deliver(
+      'task-shell',
+      toolName: 'shell_execute',
+      arguments: const {'command': 'echo hi'},
+    );
+    expect(shell['background_tool_arguments'], {'command': 'echo hi'});
+
+    // The local image path is redacted, as the history row already redacts it.
+    final image = await deliver(
+      'task-image',
+      toolName: 'view_image',
+      arguments: const {'path': '/Users/me/private.png', 'detail': 'high'},
+    );
+    expect(image['background_tool_arguments'], {
+      'path': '[local image path redacted]',
+      'detail': 'high',
+    });
+
+    // A secret request carries names only: no labels, no reason, no value.
+    const dummy = 'sk-dummy-value';
+    final secret = await deliver(
+      'task-secret',
+      toolName: InteractiveRequestAnswer.secretRequestToolName,
+      arguments: const {
+        'reason': 'The deploy needs a token',
+        'fields': [
+          {'name': 'DEPLOY_TOKEN', 'label': 'Deploy token', 'value': dummy},
+        ],
+      },
+    );
+    expect(secret['background_tool_arguments'], {
+      'fields': ['DEPLOY_TOKEN'],
+    });
+    expect(secret.toString(), isNot(contains(dummy)));
+    expect(secret.toString(), isNot(contains('Deploy token')));
+    expect(secret.toString(), isNot(contains('The deploy needs a token')));
   });
 }

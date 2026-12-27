@@ -312,7 +312,9 @@ store for the tab, the indicator, and the timeline cards.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An
-awaiting question renders its question with the localized waiting line; an
+awaiting question renders its question with the localized waiting line and keeps
+the ordinary header, so it shows the same background mark and the same Stop
+while it waits, with its waiting card unchanged; an
 awaiting secret or permission row renders its localized waiting line in place
 of the tool body; and a cancelled, timed out or interrupted task renders its
 localized outcome. A parsed answer always wins over the state, so the row shows
@@ -323,12 +325,19 @@ row: the Client pairs the machine-origin `background_result` entry with its call
 by task id and draws the entry through the ordinary tile (same icon, name,
 arguments, duration and expandable output; a question with its answer; secret
 names and outcome, never values), with the ordinary terminal states for failed,
-cancelled, timed out and interrupted tasks. The first row keeps its place,
+cancelled, timed out and interrupted tasks - a cancelled, timed out or
+interrupted question shows that outcome, never the wait's text as an answer. The
+duration is the call's whole run, carried on the entry from its settlement
+(`background_runtime_ms`), never a completion interval or the time to the move;
+a call row still in the window contributes its own recorded runtime instead.
+The first row keeps its place,
 settled and without controls, and never repeats the result. When the call is
 outside the loaded history window the entry's own additive
 `background_tool_name` and `background_tool_arguments` metadata supplies the
-identity the row names; an entry without them keeps a plain readable row, and
-the divider summary row is never drawn for a tool the Client can name.
+identity the row names - the same display projection the ordinary row uses, and
+names only for a secret request; an entry without them keeps a plain readable
+row, and the divider summary row is never drawn for a tool the Client can
+name.
 Structured output on that entry remains a future Agent field; until then the
 Client reads the pinned `Output:` section (and the entry text itself for a card
 answer).

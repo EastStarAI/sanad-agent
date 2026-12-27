@@ -8,6 +8,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
+import 'package:sanad_agent/engine/runtime/background_entry_handoff.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -538,8 +539,9 @@ class _RecordingDelivery implements BackgroundEntryDelivery {
   void onTaskSettled(
     BackgroundToolTask task,
     ToolExecutionResult result,
-    BackgroundToolTaskStatus status,
-  ) {
+    BackgroundToolTaskStatus status, {
+    Duration? runtime,
+  }) {
     settled.add((taskId: task.taskId, result: result, status: status));
   }
 }

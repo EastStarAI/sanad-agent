@@ -547,7 +547,11 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   }
 
   Widget _buildCollapsibleEvent(BuildContext context) {
-    if (widget.event.toolName == 'system_ask_user') {
+    // A completed question renders without the generic tool-header chrome. A
+    // moved one keeps the header: it is where the background mark and the
+    // Stop that ends its wait live, exactly as on every other moved tool.
+    if (widget.event.toolName == 'system_ask_user' &&
+        widget.event.background == null) {
       return _buildEventBody();
     }
 

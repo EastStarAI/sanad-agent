@@ -394,6 +394,57 @@ void main() {
     expect(cancelled, ['call-1']);
   });
 
+  testWidgets('a moved waiting question keeps its mark and the same Stop', (tester) async {
+    final cancelled = <String>[];
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: CanonicalEvent(
+            id: 'ask-bg',
+            kind: EventKind.toolCall,
+            status: EventStatus.done,
+            timestamp: DateTime.utc(2026, 1, 1, 12),
+            toolCallId: 'call-ask',
+            metadata: const {
+              'background': {
+                'state': 'awaiting_user',
+                'task_id': 'task-12345678-abcd',
+                'moved_at': '2026-01-01T12:00:30.000Z',
+              },
+            },
+            tool: const {
+              'name': 'system_ask_user',
+              'input': '{"questions":[{"question":"Which mode?"}]}',
+              'output': 'Still running in the background as task task-12345678-abcd.',
+            },
+          ),
+        ),
+        tools: const {'system_ask_user'},
+        onCancel: cancelled.add,
+      ),
+    );
+
+    // The moved question keeps the ordinary header, so it carries the same
+    // mark and the same Stop as every other moved tool.
+    expect(
+      find.byKey(const Key('tool_background_mark_task-12345678-abcd')),
+      findsOneWidget,
+    );
+    final stop = find.byKey(const Key('tool_cancel_call_call-ask'));
+    expect(stop, findsOneWidget);
+    expect(find.byKey(const Key('tool_send_to_background_call-ask')), findsNothing);
+    expect(find.byTooltip('Stop'), findsOneWidget);
+    // Its waiting card is unchanged.
+    expect(find.byKey(const Key('ask_user_waiting_for_answer')), findsOneWidget);
+    expect(find.text('Waiting for your answer'), findsOneWidget);
+    expect(find.text('Which mode?'), findsWidgets);
+    expect(find.textContaining('Still running in the background'), findsNothing);
+
+    await tester.tap(stop);
+    await tester.pump();
+    expect(cancelled, ['call-ask']);
+  });
+
   testWidgets('completed foreground row keeps only its duration and no background entry', (tester) async {
     await tester.pumpWidget(
       _host(EventTile(event: _toolEvent(runtimeMs: 400))),

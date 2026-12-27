@@ -5,7 +5,6 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
-import 'package:sanad_client/utils/wire_instant.dart';
 
 enum ConversationActivityKind { reasoning, runningTool, thinking }
 
@@ -273,9 +272,11 @@ CanonicalEvent? _backgroundResultToolEvent(CanonicalEvent entry, CanonicalEvent?
   final toolName = call?.toolName ?? _entryText('background_tool_name', entry);
   final input = call?.toolInput ?? _decodedArguments(entry.metadata?['background_tool_arguments']);
   if (toolName == null || input == null) return null;
-  final startedAt = WireInstant.tryParse(call?.metadata?['started_at']);
-  final derivedRuntimeMs = startedAt == null ? null : entry.timestamp.difference(startedAt).inMilliseconds;
-  final runtimeMs = call?.runtimeMs ?? derivedRuntimeMs;
+  // The whole run, never a completion interval: the entry arrives after the
+  // call ended, so `entry.timestamp - started_at` is only the time to the
+  // move. The Agent carries the settlement duration on the entry (live and
+  // reloaded); a still-loaded call row keeps its own recorded runtime.
+  final runtimeMs = _entryRuntimeMs(entry) ?? call?.runtimeMs;
   return CanonicalEvent(
     id: '${entry.id}:result',
     kind: EventKind.toolCall,
@@ -296,6 +297,16 @@ CanonicalEvent? _backgroundResultToolEvent(CanonicalEvent entry, CanonicalEvent?
 String? _entryText(String key, CanonicalEvent event) {
   final value = event.metadata?[key]?.toString().trim();
   return value == null || value.isEmpty ? null : value;
+}
+
+/// The whole-run duration the Agent carried from the task's settlement, if
+/// any. Absent for an entry written by an older Agent and for a
+/// restart-recovered task that had no live start to measure.
+int? _entryRuntimeMs(CanonicalEvent entry) {
+  final value = entry.metadata?['background_runtime_ms'];
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  return null;
 }
 
 dynamic _decodedArguments(Object? raw) {

@@ -40,6 +40,17 @@ class AskUserToolTile extends StatelessWidget {
       return _buildErrorState(context);
     }
 
+    // A cancelled call shows its outcome, never whatever text the wait left
+    // behind: the cancel notice must not read as the user's answer.
+    if (event.status == EventStatus.cancelled) {
+      return _buildState(
+        context,
+        question: _questionText(event.toolInput),
+        icon: Icons.cancel_outlined,
+        line: AppLocalizations.of(context)!.backgroundResultCancelled,
+      );
+    }
+
     final pairs = _answerPairs(event.toolOutput);
     if (pairs.isNotEmpty) {
       return _buildAnswerPairs(context, pairs);
