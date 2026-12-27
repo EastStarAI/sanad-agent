@@ -638,7 +638,9 @@ void main() {
         RightPanelTabKind.backgroundTasks,
         builder: (context, tab) => BackgroundTasksTab(
           view: BackgroundTasksView.fromState([
-            for (var i = 0; i < 20; i++)
+            // Enough short tool rows to overflow the sheet viewport so the
+            // drag-chaining and per-tab offset tests have scroll extent.
+            for (var i = 0; i < 40; i++)
               CanonicalEvent(
                 id: 'tool-task-$i',
                 kind: EventKind.toolCall,

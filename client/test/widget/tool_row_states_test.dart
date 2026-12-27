@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -101,6 +102,7 @@ Widget _host(
   ValueNotifier<DateTime>? clock,
   Locale locale = const Locale('en'),
   TextDirection? direction,
+  String? fontFamily,
 }) {
   Widget body = RightPanelOpenIntent(
     openFile: (_) {},
@@ -116,6 +118,7 @@ Widget _host(
   if (clock != null) body = ConversationClockScope(clock: clock, child: body);
   if (direction != null) body = Directionality(textDirection: direction, child: body);
   return MaterialApp(
+    theme: fontFamily == null ? null : ThemeData(fontFamily: fontFamily),
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -128,7 +131,96 @@ Widget _host(
 }
 
 void main() {
-  testWidgets('mobile foreground running row has only the layers send control at a large touch target', (tester) async {
+  // Real glyph widths: the default test font is a fixed square, so a tick that
+  // gains a digit could never show the shift this suite pins.
+  setUpAll(() async {
+    final loader = FontLoader('Cairo');
+    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      loader.addFont(rootBundle.load('assets/fonts/Cairo-$weight.ttf'));
+    }
+    await loader.load();
+  });
+
+  testWidgets('a ticking duration keeps one width per unit so a tick moves nothing', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final start = DateTime.utc(2026, 1, 1, 12);
+    final clock = ValueNotifier<DateTime>(start);
+    addTearDown(clock.dispose);
+    const longCommand =
+        'echo a-very-long-command-argument-that-must-ellipsize-so-the-title-takes-every-available-pixel';
+    final event = _toolEvent(
+      status: EventStatus.running,
+      command: longCommand,
+      metadata: const {'started_at': '2026-01-01T12:00:00.000Z'},
+    );
+
+    final timer = find.byKey(const Key('tool_header_timer'));
+    final chevron = find.byIcon(Icons.chevron_right);
+    final send = find.byKey(const Key('tool_send_to_background_call-1'));
+    Rect title() => tester.getRect(
+      find.descendant(of: find.byType(ToolRowLayout), matching: find.byType(Flexible)).first,
+    );
+
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      final direction = locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr;
+      for (final (before, after, beforeText, afterText) in const [
+        (Duration(seconds: 9), Duration(seconds: 10), '9s', '10s'),
+        (Duration(minutes: 1, seconds: 9), Duration(minutes: 1, seconds: 10), '1m 9s', '1m 10s'),
+      ]) {
+        final reason = '$beforeText to $afterText ${locale.languageCode}';
+        clock.value = start.add(before);
+        await tester.pumpWidget(
+          _host(
+            EventTile(event: event),
+            clock: clock,
+            locale: locale,
+            direction: direction,
+            fontFamily: 'Cairo',
+          ),
+        );
+        await tester.pump();
+        expect(find.text(beforeText), findsOneWidget, reason: reason);
+        final titleBefore = title();
+        final chevronBefore = tester.getRect(chevron);
+        final sendBefore = tester.getRect(send);
+        final timerBefore = tester.getRect(timer);
+
+        clock.value = start.add(after);
+        await tester.pump();
+        expect(find.text(afterText), findsOneWidget, reason: reason);
+
+        expect(title(), titleBefore, reason: 'the ellipsis stays: $reason');
+        expect(tester.getRect(chevron), chevronBefore, reason: 'the chevron stays: $reason');
+        expect(tester.getRect(send), sendBefore, reason: 'the controls stay: $reason');
+        expect(tester.getRect(timer), timerBefore, reason: 'the duration box stays: $reason');
+      }
+    }
+  });
+
+  testWidgets('a settled sub-second duration reserves nothing extra', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    await tester.pumpWidget(
+      _host(EventTile(event: _toolEvent(runtimeMs: 200)), fontFamily: 'Cairo'),
+    );
+
+    final timer = find.byKey(const Key('tool_header_runtime'));
+    final text = tester.widget<Text>(timer);
+    final effectiveStyle = DefaultTextStyle.of(tester.element(timer)).style.merge(text.style);
+    final painter = TextPainter(
+      text: TextSpan(text: '0.2s', style: effectiveStyle),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(tester.element(timer)),
+    )..layout();
+    addTearDown(painter.dispose);
+    expect(tester.getSize(timer).width, closeTo(painter.width, 0.01));
+  });
+
+  testWidgets('mobile foreground running row has only the layers send control with a wide target', (tester) async {
     AppPlatform.overrideIsMobile = true;
     addTearDown(() => AppPlatform.overrideIsMobile = null);
     final sent = <String>[];
@@ -147,7 +239,7 @@ void main() {
     expect(find.byTooltip('Send to background'), findsOneWidget);
     final sendSize = tester.getSize(send);
     expect(sendSize.width, greaterThanOrEqualTo(44));
-    expect(sendSize.height, greaterThanOrEqualTo(44));
+    expect(sendSize.height, tester.getSize(find.byType(ToolRowLayout)).height);
     final icon = tester.widget<Icon>(find.descendant(of: send, matching: find.byType(Icon)));
     expect(icon.icon, Icons.layers_outlined);
     expect(icon.size, ConversationActionStyle.iconSize);
@@ -158,7 +250,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('mobile tool row stays compact while keeping the full touch target', (tester) async {
+  testWidgets('mobile tool row keeps its one-line height and the wide send target', (tester) async {
     AppPlatform.overrideIsMobile = true;
     addTearDown(() => AppPlatform.overrideIsMobile = null);
     await tester.pumpWidget(
@@ -166,8 +258,73 @@ void main() {
     );
 
     final send = find.byKey(const Key('tool_send_to_background_call-1'));
-    expect(tester.getSize(send).height, greaterThanOrEqualTo(44));
-    expect(tester.getSize(find.byType(ToolRowLayout)).height, lessThanOrEqualTo(30));
+    final rowHeight = tester.getSize(find.byType(ToolRowLayout)).height;
+    expect(rowHeight, lessThanOrEqualTo(30));
+    expect(tester.getSize(send).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(send).height, rowHeight);
+  });
+
+  testWidgets('a settled tool row keeps its pre-unified height and controls never add one', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+
+    Future<double> heightOf(CanonicalEvent event, {double textScale = 1}) async {
+      await tester.pumpWidget(
+        _host(SingleChildScrollView(child: EventTile(event: event)), textScale: textScale),
+      );
+      return tester.getSize(find.byType(EventTile)).height;
+    }
+
+    expect(await heightOf(_toolEvent(runtimeMs: 400)), 28);
+    expect(await heightOf(_toolEvent(status: EventStatus.running)), 28, reason: 'Send adds no height');
+    expect(await heightOf(_backgroundEvent()), 28, reason: 'the mark and Stop add no height');
+    expect(await heightOf(_toolEvent(runtimeMs: 400), textScale: 1.3), 29);
+  });
+
+  testWidgets('the duration keeps its own width at the row end and gives the rest to the title', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    tester.view.physicalSize = const Size(440, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    const longCommand =
+        'echo a-very-long-command-argument-that-must-ellipsize-so-the-title-takes-every-available-pixel';
+
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          child: EventTile(event: _toolEvent(runtimeMs: 400, command: longCommand)),
+        ),
+      ),
+    );
+
+    final layout = tester.getRect(find.byType(ToolRowLayout));
+    final duration = tester.getRect(find.byKey(const Key('tool_header_runtime')));
+    final titleSpace = tester.getSize(
+      find.descendant(of: find.byType(ToolRowLayout), matching: find.byType(Flexible)).first,
+    );
+    expect(layout.right - duration.right, 0, reason: 'the duration ends on the row end edge');
+    expect(
+      titleSpace.width,
+      closeTo(layout.width - duration.width - ToolRowMetrics.titleDurationGap, 0.01),
+      reason: 'the title gets every pixel the duration does not use',
+    );
+    final runtime = tester.widget<Text>(find.byKey(const Key('tool_header_runtime')));
+    expect(runtime.style?.fontFeatures, contains(const FontFeature.tabularFigures()));
+
+    // No duration: nothing is reserved at the end.
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          child: EventTile(event: _toolEvent(runtimeMs: null, command: longCommand)),
+        ),
+      ),
+    );
+    final noDurationLayout = tester.getRect(find.byType(ToolRowLayout));
+    final noDurationTitle = tester.getSize(
+      find.descendant(of: find.byType(ToolRowLayout), matching: find.byType(Flexible)).first,
+    );
+    expect(noDurationTitle.width, noDurationLayout.width);
   });
 
   testWidgets('phone edge taps reach Send, Stop and the interactive background mark', (tester) async {
@@ -188,7 +345,6 @@ void main() {
     );
     final send = find.byKey(const Key('tool_send_to_background_call-1'));
     final sendRect = tester.getRect(send);
-    expect(sendRect.height, greaterThanOrEqualTo(48));
     await tester.tapAt(Offset(sendRect.center.dx, sendRect.top + 1));
     await tester.tapAt(Offset(sendRect.center.dx, sendRect.bottom - 1));
     await tester.pump();
@@ -212,9 +368,9 @@ void main() {
     expect(cancelled, ['call-1', 'call-1']);
 
     final mark = find.byKey(const Key('tool_open_background_tasks_call-1'));
-    final markCenter = tester.getCenter(mark);
-    await tester.tapAt(markCenter + const Offset(0, -19));
-    await tester.tapAt(markCenter + const Offset(0, 19));
+    final markRect = tester.getRect(mark);
+    await tester.tapAt(Offset(markRect.center.dx, markRect.top + 1));
+    await tester.tapAt(Offset(markRect.center.dx, markRect.bottom - 1));
     await tester.pump();
     expect(opened, 2, reason: 'the whole interactive mark hit area opens the panel');
   });
@@ -378,7 +534,7 @@ void main() {
     expect(find.byIcon(Icons.layers), findsOneWidget);
     expect(find.byIcon(Icons.schedule_rounded), findsNothing);
     expect(tester.getSize(open).width, greaterThanOrEqualTo(44));
-    expect(tester.getSize(open).height, greaterThanOrEqualTo(44));
+    expect(tester.getSize(open).height, tester.getSize(find.byType(ToolRowLayout)).height);
     expect(find.byTooltip('Stop'), findsOneWidget);
     final stopIcon = tester.widget<Icon>(find.descendant(of: stop, matching: find.byType(Icon)));
     expect(stopIcon.icon, Icons.stop_rounded);
@@ -556,7 +712,7 @@ void main() {
     expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
   });
 
-  testWidgets('durations align in one column across foreground, background, and running rows', (tester) async {
+  testWidgets('durations end on one line across foreground, background, and running rows', (tester) async {
     AppPlatform.overrideIsMobile = false;
     addTearDown(() => AppPlatform.overrideIsMobile = null);
     final clock = ValueNotifier<DateTime>(DateTime.utc(2026, 1, 1, 12, 0, 3));
@@ -599,13 +755,13 @@ void main() {
     final running = find.byKey(const Key('tool_header_timer'));
     expect(running, findsOneWidget);
     expect(find.text('3s'), findsOneWidget);
-    final xs = [
-      tester.getCenter(runtimes.at(0)).dx,
-      tester.getCenter(runtimes.at(1)).dx,
-      tester.getCenter(running).dx,
+    final ends = [
+      tester.getRect(runtimes.at(0)).right,
+      tester.getRect(runtimes.at(1)).right,
+      tester.getRect(running).right,
     ];
-    expect(xs[1], closeTo(xs[0], 0.01));
-    expect(xs[2], closeTo(xs[0], 0.01));
+    expect(ends[1], closeTo(ends[0], 0.01));
+    expect(ends[2], closeTo(ends[0], 0.01));
     expect(find.byKey(const Key('tool_send_to_background_call-1')), findsOneWidget);
   });
 

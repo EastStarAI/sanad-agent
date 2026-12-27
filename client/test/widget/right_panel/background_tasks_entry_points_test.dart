@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_menu_entry.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/background_tasks_status_indicator.dart';
@@ -42,6 +44,7 @@ void main() {
     Locale locale = const Locale('en'),
     TextDirection textDirection = TextDirection.ltr,
     double textScale = 1.0,
+    ValueNotifier<DateTime>? clock,
   }) => MaterialApp(
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -58,7 +61,12 @@ void main() {
           backgroundCapableTools: capable ? const {'shell_execute'} : const {},
           onSendToBackground: (id) async {},
           onCancelToolCall: (id) async => onCancel?.call(id),
-          child: EventTile(event: movedCall(command: command)),
+          child: clock == null
+              ? EventTile(event: movedCall(command: command))
+              : ConversationClockScope(
+                  clock: clock,
+                  child: EventTile(event: movedCall(command: command)),
+                ),
         ),
       ),
     ),
@@ -105,6 +113,8 @@ void main() {
       tester.view.physicalSize = const Size(320, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
+      final clock = ValueNotifier<DateTime>(DateTime.utc(2026, 1, 1, 12, 0, 31));
+      addTearDown(clock.dispose);
 
       await tester.pumpWidget(
         rowHost(
@@ -113,6 +123,7 @@ void main() {
           locale: locale,
           textDirection: direction,
           textScale: 2.0,
+          clock: clock,
         ),
       );
       await tester.pumpAndSettle();
@@ -155,12 +166,13 @@ void main() {
     expect(tester.getTopLeft(mark).dx, greaterThanOrEqualTo(tester.getBottomRight(title).dx));
   });
 
-  testWidgets('phone mark and stop use 44 px touch targets with unchanged glyph size', (tester) async {
+  testWidgets('phone mark and stop keep their wide targets inside the row with unchanged glyph size', (tester) async {
     AppPlatform.overrideIsMobile = true;
     addTearDown(() => AppPlatform.overrideIsMobile = null);
 
     await tester.pumpWidget(rowHost(capable: true, openBackgroundTasks: () {}));
 
+    final rowHeight = tester.getSize(find.byType(ToolRowLayout)).height;
     for (final key in const [
       Key('tool_open_background_tasks_call-1'),
       Key('tool_cancel_call_call-1'),
@@ -168,7 +180,7 @@ void main() {
       final button = find.byKey(key);
       final size = tester.getSize(button);
       expect(size.width, greaterThanOrEqualTo(44));
-      expect(size.height, greaterThanOrEqualTo(44));
+      expect(size.height, rowHeight);
       final icon = tester.widget<Icon>(
         find.descendant(of: button, matching: find.byType(Icon)),
       );
