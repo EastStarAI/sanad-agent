@@ -25,10 +25,6 @@ export 'background_tool_task.dart';
 /// task running; only the task's own scope (the tool-row x or the panel's stop
 /// icon) cancels it.
 class ToolBackgroundRegistry {
-  /// The fixed time a call may stay in the foreground before it moves. The
-  /// per-call value is chosen by the agent in a later task (252e).
-  static const Duration defaultMoveAfter = Duration(seconds: 30);
-
   final BackgroundToolTaskRepository _repository;
   final SessionBusyProjection _busySessions;
   final Duration moveAfter;
@@ -61,7 +57,7 @@ class ToolBackgroundRegistry {
     BackgroundEntryDelivery? delivery,
     void Function(String sessionId, String requestId, String toolName)?
     onRequestEnded,
-    this.moveAfter = defaultMoveAfter,
+    this.moveAfter = BackgroundCallArguments.defaultMoveAfter,
     Uuid uuid = const Uuid(),
     DateTime Function()? clock,
   }) : _repository = repository,

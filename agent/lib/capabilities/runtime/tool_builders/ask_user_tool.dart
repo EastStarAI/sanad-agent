@@ -1,5 +1,6 @@
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
+import 'package:sanad_agent/capabilities/tools/background_call_arguments.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 
@@ -15,11 +16,12 @@ BaseTool buildAskUserTool({required InteractiveUserInput userInput}) {
     // background_after_ms the call continues in the background while the card
     // waits, so the card never blocks the conversation.
     backgroundCapable: true,
+    backgroundWording: BackgroundCallArguments.questionWording,
     toolSpec: const LocalToolSpec(
       name: 'system_ask_user',
       displayName: 'Ask Clarifying Questions',
       description:
-          'Ask the user one or more clarifying questions (up to 5) to resolve design ambiguity, missing details, or decision-making. Halts session execution until the user responds. Each question must have exactly 3 options.',
+          'Ask the user one or more clarifying questions (up to 5) to resolve design ambiguity, missing details, or decision-making. Each question must have exactly 3 options.',
       inputSchema: {
         'type': 'object',
         'properties': {

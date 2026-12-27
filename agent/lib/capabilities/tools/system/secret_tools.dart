@@ -6,6 +6,7 @@ import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/runtime/interactive_user_input.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
+import 'package:sanad_agent/capabilities/tools/background_call_arguments.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
@@ -45,6 +46,10 @@ class RequestSecretTool extends SpecBackedTool {
   /// the user fills the form.
   @override
   bool get backgroundCapable => true;
+
+  @override
+  BackgroundWording get backgroundWording =>
+      BackgroundCallArguments.secretFormWording;
 
   static const maxReasonLength = 500;
 
