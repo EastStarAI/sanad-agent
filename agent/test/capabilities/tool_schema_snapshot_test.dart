@@ -206,7 +206,7 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
   },
   'system_ask_user': {
     'description':
-        'Ask the user one or more clarifying questions (up to 5) to resolve design ambiguity, missing details, or decision-making. Each question must have exactly 3 options.',
+        'Ask the user one or more clarifying questions (up to 5) to resolve design ambiguity, missing details, or decision-making. Each question must have exactly 3 options. If the user answers while the question is in the foreground, you receive the answer in this turn.',
     'parameters': {
       'type': 'object',
       'properties': {

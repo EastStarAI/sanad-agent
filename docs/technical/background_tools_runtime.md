@@ -358,15 +358,15 @@ tool supplies only its wording (`BaseTool.backgroundWording`): `shell_execute`
 speaks of the command and alone carries the sentence about `&`, `nohup` and
 repeated checks; `system_ask_user` speaks of the question card and its answer;
 `system_request_secret` speaks of the secret form and its result.
-`system_ask_user` does not halt the session while the card waits: with
-`background: true` the card shows and the turn continues at once, and after
-`background_after_ms` a waiting card continues in the background while its
-answer arrives here by itself.
+`system_ask_user` returns an answer received in the foreground to the same
+turn. With `background: true` the card shows and the turn continues at once;
+after `background_after_ms` a still-waiting card moves to the background.
+In either background case the answer arrives separately.
 
 `background` defaults to false. `background_after_ms` defaults to 60000 ms (one
 minute) and clamps to `1000..600000`; its description states that default and
 range, built from the same constants. `timeout_ms` has no default and bounds
-the whole call, in the background too. All three durations are milliseconds.
+the whole call, in the background too. Both durations are in milliseconds.
 
 ## Delegated runs
 
