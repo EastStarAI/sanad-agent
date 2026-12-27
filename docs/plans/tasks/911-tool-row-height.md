@@ -2,7 +2,7 @@
 title: "911: Tool row height and duration width"
 description: "Restore the pre-unified tool row height and let the duration take only its own width at the row end (Card 573)."
 status: in_progress
-current_gate: "G2"
+current_gate: "G3"
 base_branch: main
 merge_into: main
 size: S
@@ -32,8 +32,12 @@ conversation and in the Background tasks list alike.
   fill the row's content height; no control makes a row taller or reaches into
   the neighbouring rows.
 - The duration is last, end-aligned, at its own width plus a 6 px gap; a row
-  without a duration reserves nothing; tabular figures keep a ticking time from
-  moving the title; long durations are never clipped.
+  without a duration reserves nothing; long durations are never clipped.
+- Review decision (913): while a time ticks, its text keeps at least the width
+  of the same text with two-digit seconds and minutes (tabular figures, text
+  unchanged), so `1m 9s` takes the width of `1m 10s`; a settled duration keeps
+  exactly its own width; the one step where a new unit appears (`59s` to
+  `1m 0s`, `59m` to `1h`) is accepted; never a fixed column again.
 - Background tasks list rows use the same shared row and the same heights.
 
 ## Gates
@@ -55,12 +59,19 @@ conversation and in the Background tasks list alike.
 - [x] `fvm flutter analyze` clean; affected suites and client guards pass.
 - [x] `docs/technical/background_tools_runtime.md` and the presentation `AGENTS.md` corrected; the 883 task file stays as history.
 
+### G3 — Review repair
+- [x] Blocking finding: a tick that gained a digit moved the ellipsis, chevron and controls (360 px, bundled Cairo, EN and AR).
+- [x] `RunningDurationText` reserves the two-digit minutes/seconds width while ticking, end-aligned; a settled sub-second row reserves nothing.
+- [x] Cairo-font widget test pins `9s` to `10s` and `1m 9s` to `1m 10s` in EN and AR (red before, green after).
+- [x] The reviewer's repair `f9827a24` is kept.
+
 ## Acceptance Criteria
 
 - [x] Given a settled tool row, when it renders at text scale 1, then its height is 28 px on desktop and mobile, alone and in a group.
 - [x] Given a row with Send, Stop or the background mark, then it is no taller than a plain row.
 - [x] Given a 440 px wide phone, then the duration's end edge is the row's end edge (12 px from the screen edge) and the title owns every other pixel.
 - [x] Given no duration, then nothing is reserved at the row's end.
+- [x] Given a ticking duration, when it gains a digit within the same unit, then the title, chevron and controls do not move (EN and AR).
 - [x] Given the Background tasks list, then its row is 28 px at scale 1.
 
 ## Definition of Done

@@ -378,8 +378,11 @@ Stop) directly after the title and its chevron so the name keeps its place while
 a long name ellipsizes, and puts the duration last, taking only its own text
 width plus the 6 px gap to the title, so every duration ends on the row's end
 edge and the title gets the rest; a row without a duration reserves nothing.
-The duration keeps tabular figures so a ticking time never changes the title
-width, and it is never clipped. Controls keep their wide horizontal targets
+A ticking duration is end-aligned and keeps, with tabular figures, the width
+of the widest tick in its current units (minutes and seconds at two digits),
+so gaining a digit never changes the title width; the one step where a new
+unit appears (`59s` to `1m 0s`, `59m` to `1h`) may change it. A settled
+duration keeps exactly its own width, and no duration is ever clipped. Controls keep their wide horizontal targets
 (48 px action and 44 px interactive mark on phones, 28 px action and 26 px mark
 on desktop) and fill the row's content height, never more: a row with Send,
 Stop or the mark is no taller than a plain row, and no control reaches into the
