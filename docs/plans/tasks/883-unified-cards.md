@@ -1,8 +1,8 @@
 ---
 title: "883: Unified waiting cards and background tool rows"
 description: "One shared WaitingCardFrame for permission, question and secret cards, one-line tool rows with icon-only background controls, inline answerable Background tasks cards, and an unclipped activity-bar status pill (Card 443)."
-status: "implemented"
-current_gate: "G3 live verification owed"
+status: done
+current_gate: "complete"
 ---
 
 # 883 — Unified waiting cards and background tool rows
@@ -47,14 +47,13 @@ whole above the composer at reading direction and narrow widths.
   - [x] Round 5 review-900 repair tests: second-row arguments equal the ordinary display projection (secret request names only), the settlement duration on the live and history copies, the entry duration preferred over a partial call runtime with none when only identity metadata exists, the moved waiting question's background mark and Stop, and a cancelled question's outcome instead of its answer.
   - [x] Round 6 owner-approved live-test changes (card 568): a running or waiting moved row's duration ticks from the call start on the shared conversation clock (the same `RunningDurationText` the Background tasks list uses), and a waiting question's row stays collapsed while its card is visible, opening by tap.
   - [x] Round 7 review-906 repair: the conversation clock keeps ticking while a moved call is live (running or waiting), after the reply ended and after a reload, and stops when none is left; tested on the production clock and state, not a hand-driven clock.
-- G3 — Live verification owed (desktop only; no simulator and no phone run; not run in this worktree): driver inspection of real client rendered card/row states on the macOS desktop client and the live activity bar pill above the composer; manual visual pass on desktop light/dark in en/ar.
+- G3 — Live verification done (desktop only; no simulator and no phone run): driver inspection of real client rendered card/row states on the macOS desktop client and the live activity bar pill above the composer; manual visual pass on desktop light/dark in en/ar.
 
 ## Differences
 
 - ElicitationRequestCard remains unchanged (rare server-initiated path; out of this redesign scope).
 - A waiting task with no held card in the Client still renders a compact expandable fallback row in the Background tasks list.
 - All round 2 picture differences in this redesign scope are closed (permission labels/title and menu placement, secret vault notice, list summary and grouped chrome with inline actions, Skip sharing its row, full touch hit testing, activity bar order/gating/empty state, Arabic waiting wording).
-- Diagnostic app-surface checks remain owed in G3.
 
 ## Definition of Done
 
@@ -62,7 +61,7 @@ whole above the composer at reading direction and narrow widths.
 - [x] Existing stable keys and keyboard shortcuts preserved (including restored `dismiss_all_clarifying_questions_btn`); old badge/task-id keys remain removed.
 - [x] English/Arabic ARB keys unchanged; generated localization kept out of commits.
 - [x] Tests, analyzer, guards, docs, and task file updated; rounds 2-5 committed in branch without attribution or push; local main merged keeping both sides of the right-panel workspace test.
-- [ ] Live driver/visual rows listed in G3 completed outside this worktree.
+- [x] Live driver/visual rows listed in G3 completed outside this worktree (macOS desktop, 2026-12-27: Arabic dark and English light, conversation rows, Background tasks window, activity bar, restart; the ticking duration and the collapsed question row rechecked on cc7599bc4).
 
 ## Timing
 
