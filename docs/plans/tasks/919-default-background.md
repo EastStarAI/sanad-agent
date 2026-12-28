@@ -1,7 +1,7 @@
 ---
 title: "919: Default background and primary"
 description: "Restore the blue default primary and move the dark app background to #252525 (Card 586)."
-status: in_progress
+status: done
 current_gate: "G2"
 base_branch: main
 merge_into: main
