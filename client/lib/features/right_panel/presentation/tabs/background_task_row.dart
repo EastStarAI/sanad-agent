@@ -152,16 +152,19 @@ class BackgroundTaskRow extends StatelessWidget {
             inkWellKey: Key('background_task_${task.taskId}'),
             onTap: onTap,
             statusMark: finished ? const ToolRowFileMark('terminal') : const ToolRowRunningMark(),
-            title: ToolRowTitle(
-              title: ToolRowTitleText.parts(
-                prefix: titlePrefix,
-                detail: _detail(),
-                titleColor: _titleColor(context),
-                textDirection: Directionality.of(context),
-                textKey: Key('background_task_title_${task.taskId}'),
+            title: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 20),
+              child: ToolRowTitle(
+                title: ToolRowTitleText.parts(
+                  prefix: titlePrefix,
+                  detail: _detail(),
+                  titleColor: _titleColor(context),
+                  textDirection: Directionality.of(context),
+                  textKey: Key('background_task_title_${task.taskId}'),
+                ),
+                expanded: expanded,
+                showError: isError,
               ),
-              expanded: expanded,
-              showError: isError,
             ),
             leading: stop,
             duration: _duration(context),

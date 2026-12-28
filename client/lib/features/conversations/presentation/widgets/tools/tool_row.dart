@@ -212,32 +212,38 @@ class ToolRowTitle extends StatelessWidget {
     required this.expanded,
     this.showChevron = true,
     this.showError = false,
+    this.expansionAnimation,
   });
 
   final Widget title;
   final bool expanded;
   final bool showChevron;
   final bool showError;
+  final Animation<double>? expansionAnimation;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final animation = expansionAnimation;
+    final chevron = Icon(Icons.chevron_right, color: scheme.onSurfaceVariant, size: 20);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Flexible(child: title),
         if (showChevron) ...[
           const SizedBox(width: 4),
-          AnimatedRotation(
-            turns: expanded ? 0.25 : 0.0,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeInOut,
-            child: Icon(
-              Icons.chevron_right,
-              color: scheme.onSurfaceVariant,
-              size: 20,
+          if (animation != null)
+            RotationTransition(
+              turns: animation.drive(Tween<double>(begin: 0.0, end: 0.25)),
+              child: chevron,
+            )
+          else
+            AnimatedRotation(
+              turns: expanded ? 0.25 : 0.0,
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeInOut,
+              child: chevron,
             ),
-          ),
         ],
         if (showError) ...[
           const SizedBox(width: 6),

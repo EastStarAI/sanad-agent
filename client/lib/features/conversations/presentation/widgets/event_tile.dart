@@ -610,6 +610,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         isArabic: isArabic,
       ),
       expanded: _isExpanded,
+      expansionAnimation: _expansionAnimation,
       showChevron: canExpand,
       showError: isError,
     );
