@@ -147,7 +147,7 @@ void main() {
       expect(tooltipTheme, isNotNull);
       final decoration = tooltipTheme.decoration as BoxDecoration?;
       expect(decoration, isNotNull);
-      expect(decoration!.color, const Color(0xFF252525));
+      expect(decoration!.color, const Color(0xFF2C2C2C));
       expect(tooltipTheme.textStyle?.color, Colors.white);
     });
 
