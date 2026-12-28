@@ -2,10 +2,14 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 import 'package:sanad_client/utils/wire_instant.dart';
+
+export 'package:sanad_client/features/conversations/domain/models/background_task_state.dart';
 
 /// One background task of the conversation, projected from the entries the
 /// Client already holds: the moved call's first entry and, once it ends, the
@@ -30,6 +34,8 @@ class BackgroundTaskEntry {
     required this.hasPendingCard,
     required this.toolDetail,
     required this.startedAt,
+    this.command = '',
+    this.runtimeMs,
   });
 
   /// The globally unique task id the Agent names in both entries.
@@ -68,6 +74,12 @@ class BackgroundTaskEntry {
   /// When the call started, so a running row can tick its elapsed time.
   final DateTime? startedAt;
 
+  /// The command the terminal view prints, when the call carried one.
+  final String command;
+
+  /// The recorded runtime of a finished task, when the Agent reported one.
+  final int? runtimeMs;
+
   /// Whether the task still owns live work and can be stopped.
   bool get isLive => state == BackgroundTaskState.running || state == BackgroundTaskState.awaitingUser;
 
@@ -93,7 +105,9 @@ class BackgroundTaskEntry {
         other.partialOutput == partialOutput &&
         other.hasPendingCard == hasPendingCard &&
         other.toolDetail == toolDetail &&
-        other.startedAt == startedAt;
+        other.startedAt == startedAt &&
+        other.command == command &&
+        other.runtimeMs == runtimeMs;
   }
 
   @override
@@ -112,27 +126,13 @@ class BackgroundTaskEntry {
     hasPendingCard,
     toolDetail,
     startedAt,
+    command,
+    runtimeMs,
   );
 }
 
-/// The durable states of a task, as the two entries spell them.
-///
-/// The Agent's stored tokens are the enum names (`timedOut`) or the two-word
-/// storage name (`awaiting_user`), and older producers may send the snake-case
-/// form (`timed_out`), so tokens are compared with separators removed.
-enum BackgroundTaskState { running, awaitingUser, done, error, timedOut, cancelled, interrupted, unknown }
-
-BackgroundTaskState backgroundTaskStateFromToken(String? token) =>
-    switch ((token ?? '').replaceAll('_', '').toLowerCase()) {
-      'running' => BackgroundTaskState.running,
-      'awaitinguser' => BackgroundTaskState.awaitingUser,
-      'done' || 'delivered' || 'finished' || 'completed' => BackgroundTaskState.done,
-      'error' || 'failed' => BackgroundTaskState.error,
-      'timedout' || 'timeout' => BackgroundTaskState.timedOut,
-      'cancelled' || 'canceled' => BackgroundTaskState.cancelled,
-      'interrupted' => BackgroundTaskState.interrupted,
-      _ => BackgroundTaskState.unknown,
-    };
+/// The durable states of a background task are owned by
+/// `background_task_state.dart` and re-exported here for the panel.
 
 /// Projects every background task of [events] once, ordered by move time.
 ///
@@ -164,6 +164,7 @@ List<BackgroundTaskEntry> projectBackgroundTasks(
       task.toolCallId ??= event.toolCallId;
       task.sessionId ??= event.sessionId;
       if (task.toolDetail.isEmpty) task.toolDetail = _toolDetailOf(event);
+      if (task.command.isEmpty) task.command = _commandOf(event);
       task.startedAt ??= WireInstant.tryParse(event.metadata?['started_at']) ?? event.timestamp;
       if (task.toolCallId case final callId?) {
         task.hasPendingCard = awaitingRequestIdsByToolCallId.containsKey(callId);
@@ -187,6 +188,7 @@ List<BackgroundTaskEntry> projectBackgroundTasks(
     if (resultTaskId != null) {
       final task = accumulator(resultTaskId);
       task.finishedAt = event.timestamp;
+      task.runtimeMs ??= event.runtimeMs;
       task.state = backgroundTaskStateFromToken(
         _backgroundResultStatus(event) ?? 'done',
       );
@@ -232,14 +234,58 @@ class BackgroundTasksView {
   final List<BackgroundTaskEntry> tasks;
   final List<DeviceSuspendedRequest> waitingRequests;
 
+  /// The finished tasks the Agent's own list returned, newest first; empty on
+  /// an older Agent without `background_tools_v1.task_source`.
+  final List<BackgroundTaskEntry> finishedTasks;
+
+  /// Whether the Agent holds another page of finished tasks.
+  final bool hasMoreFinished;
+
+  /// Whether the live list and the counts come from the Agent's own list
+  /// instead of the loaded history window.
+  final bool agentSourced;
+
   const BackgroundTasksView(
     this.tasks, {
     this.waitingRequests = const <DeviceSuspendedRequest>[],
+    this.finishedTasks = const <BackgroundTaskEntry>[],
+    this.hasMoreFinished = false,
+    this.agentSourced = false,
   });
 
   static const BackgroundTasksView empty = BackgroundTasksView(
     <BackgroundTaskEntry>[],
   );
+
+  /// The view of the Agent's own task list: live tasks (oldest first) and the
+  /// loaded finished pages (newest first), joined with the cards this Client
+  /// already holds, so a live task whose card is held waits instead of runs.
+  factory BackgroundTasksView.fromAgentTasks({
+    required List<AgentBackgroundTask> live,
+    required List<AgentBackgroundTask> finished,
+    required bool hasMoreFinished,
+    Iterable<DeviceSuspendedRequest> pendingRequests = const [],
+    String? sessionId,
+  }) {
+    final waiting = _waitingRequests(pendingRequests, sessionId);
+    final cards = _awaitingRequestIdsByToolCallId(waiting);
+    return BackgroundTasksView(
+      [
+        for (final task in live)
+          _agentTaskEntry(
+            task,
+            sessionId: sessionId,
+            cardRequestId: task.toolCallId == null ? null : cards[task.toolCallId],
+          ),
+      ],
+      waitingRequests: List<DeviceSuspendedRequest>.unmodifiable(waiting),
+      finishedTasks: [
+        for (final task in finished) _agentTaskEntry(task, sessionId: sessionId, cardRequestId: null),
+      ],
+      hasMoreFinished: hasMoreFinished,
+      agentSourced: true,
+    );
+  }
 
   /// Projects only the background-relevant events: an unrelated delta costs
   /// one metadata check per event and produces an equal view.
@@ -293,7 +339,8 @@ class BackgroundTasksView {
   /// Whether the indicator has anything to say.
   bool get hasCounts => runningCount > 0 || waitingCount > 0;
 
-  bool get isEmpty => tasks.isEmpty && waitingRequests.isEmpty;
+  bool get isEmpty =>
+      tasks.isEmpty && waitingRequests.isEmpty && finishedTasks.isEmpty && !agentSourced;
 
   static bool _isBackgroundEvent(CanonicalEvent event) =>
       event.metadata?['background'] is Map || event.metadata?['origin_kind']?.toString().trim() == 'background_result';
@@ -302,10 +349,51 @@ class BackgroundTasksView {
   bool operator ==(Object other) =>
       other is BackgroundTasksView &&
       listEquals(tasks, other.tasks) &&
-      listEquals(waitingRequests, other.waitingRequests);
+      listEquals(waitingRequests, other.waitingRequests) &&
+      listEquals(finishedTasks, other.finishedTasks) &&
+      other.hasMoreFinished == hasMoreFinished &&
+      other.agentSourced == agentSourced;
 
   @override
-  int get hashCode => Object.hash(Object.hashAll(tasks), Object.hashAll(waitingRequests));
+  int get hashCode => Object.hash(
+    Object.hashAll(tasks),
+    Object.hashAll(waitingRequests),
+    Object.hashAll(finishedTasks),
+    hasMoreFinished,
+    agentSourced,
+  );
+}
+
+BackgroundTaskEntry _agentTaskEntry(
+  AgentBackgroundTask task, {
+  String? sessionId,
+  String? cardRequestId,
+}) {
+  final command = task.command;
+  final detail = task.description.isNotEmpty
+      ? task.description
+      : (command.isNotEmpty ? command.replaceAll(RegExp(r'\s+'), ' ') : ToolPresentationHelper.cleanToolTitle(task.toolName));
+  final liveState = task.state == BackgroundTaskState.running && cardRequestId != null
+      ? BackgroundTaskState.awaitingUser
+      : task.state;
+  return BackgroundTaskEntry(
+    taskId: task.taskId,
+    toolName: task.toolName,
+    toolCallId: task.toolCallId,
+    sessionId: sessionId,
+    pendingRequestId: cardRequestId,
+    state: liveState,
+    movedAt: task.movedAt,
+    deadlineAt: null,
+    finishedAt: task.finishedAt,
+    resultText: null,
+    partialOutput: null,
+    hasPendingCard: cardRequestId != null,
+    toolDetail: detail,
+    startedAt: task.startedAt ?? task.movedAt ?? task.finishedAt,
+    command: command,
+    runtimeMs: task.runtimeMs,
+  );
 }
 
 List<DeviceSuspendedRequest> _waitingRequests(
@@ -377,6 +465,22 @@ String? _backgroundResultStatus(CanonicalEvent event) {
   return status == null || status.isEmpty ? null : status;
 }
 
+String _commandOf(CanonicalEvent event) {
+  final input = event.toolInput;
+  Map<String, dynamic>? map;
+  if (input is Map) {
+    map = Map<String, dynamic>.from(input);
+  } else if (input is String) {
+    try {
+      final decoded = jsonDecode(input);
+      if (decoded is Map) map = Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+  }
+  return map?['command']?.toString() ?? '';
+}
+
+/// The detail a row names: the model's description, the command when it wrote
+/// none, then the shared tool suffix.
 String _toolDetailOf(CanonicalEvent event) {
   final input = event.toolInput;
   Map<String, dynamic>? map;
@@ -389,6 +493,8 @@ String _toolDetailOf(CanonicalEvent event) {
     } catch (_) {}
   }
   if (map != null) {
+    final description = map['description']?.toString().trim();
+    if (description != null && description.isNotEmpty) return description;
     final command = map['command']?.toString().trim();
     if (command != null && command.isNotEmpty) return command.replaceAll(RegExp(r'\s+'), ' ');
   }
@@ -411,6 +517,8 @@ class _TaskAccumulator {
   String? partialOutput;
   bool hasPendingCard = false;
   String toolDetail = '';
+  String command = '';
+  int? runtimeMs;
   DateTime? startedAt;
 
   BackgroundTaskEntry toEntry() => BackgroundTaskEntry(
@@ -428,5 +536,7 @@ class _TaskAccumulator {
     hasPendingCard: hasPendingCard,
     toolDetail: toolDetail,
     startedAt: startedAt,
+    command: command,
+    runtimeMs: runtimeMs,
   );
 }

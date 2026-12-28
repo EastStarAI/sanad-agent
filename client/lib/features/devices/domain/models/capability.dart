@@ -72,6 +72,12 @@ class Capability {
   /// and the Client never sends a request the peer would ignore.
   final Set<String> backgroundCapableTools;
 
+  /// This Agent serves the background task source (`background_tools_v1.task_source`,
+  /// Task 927): the list, output and live counts reads. Absent on an older
+  /// Agent, whose Client keeps the history-only view, no Finished section and
+  /// no sidebar pulse.
+  final bool supportsBackgroundTaskSource;
+
   /// This Agent stamps assistant stream deltas with a run-owned `stream_seq`
   /// and answers `session.stream_state` (`stream_sequence_v1`).
   ///
@@ -139,6 +145,7 @@ class Capability {
     this.supportsVoiceOrigin = false,
     this.supportsPendingSteerSendNow = false,
     this.backgroundCapableTools = const {},
+    this.supportsBackgroundTaskSource = false,
     this.supportsStreamSequence = false,
     this.supportsWorkspaceFileRead = false,
     this.supportsStop = false,
@@ -222,6 +229,11 @@ class Capability {
       backgroundCapableTools: _parseBackgroundCapableTools(
         caps['background_tools_v1'],
       ),
+      supportsBackgroundTaskSource: (_intField(
+                _mapField(caps['background_tools_v1'])?['task_source'],
+              ) ??
+              0) >=
+          1,
       supportsStreamSequence: _boolOrVersionedMap(caps['stream_sequence_v1']),
       supportsWorkspaceFileRead: _boolOrVersionedMap(caps['workspace_file_read_v1']),
       supportsStop: _boolField(caps['supports_stop']),
@@ -286,6 +298,7 @@ class Capability {
         other.supportsVoiceOrigin == supportsVoiceOrigin &&
         other.supportsPendingSteerSendNow == supportsPendingSteerSendNow &&
         _setEquals(other.backgroundCapableTools, backgroundCapableTools) &&
+        other.supportsBackgroundTaskSource == supportsBackgroundTaskSource &&
         other.supportsStreamSequence == supportsStreamSequence &&
         other.supportsWorkspaceFileRead == supportsWorkspaceFileRead &&
         other.supportsStop == supportsStop &&
@@ -335,6 +348,7 @@ class Capability {
     supportsVoiceOrigin,
     supportsPendingSteerSendNow,
     Object.hashAll(backgroundCapableTools),
+    supportsBackgroundTaskSource,
     supportsStreamSequence,
     supportsWorkspaceFileRead,
     supportsStop,

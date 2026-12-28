@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/background_task_source_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -32,6 +33,7 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
   required Future<bool> Function(DeviceSuspendedRequest) onSkipWaitingRequest,
   void Function(String sessionId, String requestId)? onOpenPendingCard,
   BackgroundTasksProjection? backgroundTasksProjection,
+  BackgroundTaskSourceCubit? backgroundTaskSource,
 }) {
   return RightPanelTabRegistry()
     ..register(
@@ -90,6 +92,7 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
           onOpenCard: onOpenPendingCard,
           onDismissSheet: controller.dismiss,
           online: device?.isOnline ?? false,
+          source: backgroundTaskSource,
         );
       },
       label: (context, tab) => AppLocalizations.of(context)!.rightPanelBackgroundTasksTabTitle,

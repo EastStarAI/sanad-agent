@@ -1,0 +1,215 @@
+import 'dart:async';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+
+/// The Agent-owned background task list of the shown conversation (Task 927):
+/// what is live and the finished pages the user has loaded so far.
+@immutable
+class BackgroundTaskSourceState extends Equatable {
+  const BackgroundTaskSourceState({
+    this.sessionId,
+    this.hasLoaded = false,
+    this.live = const [],
+    this.finished = const [],
+    this.hasMore = false,
+    this.nextCursor,
+    this.loadingMore = false,
+  });
+
+  static const empty = BackgroundTaskSourceState();
+
+  final String? sessionId;
+
+  /// Whether the first page of this conversation's list has arrived.
+  final bool hasLoaded;
+  final List<AgentBackgroundTask> live;
+  final List<AgentBackgroundTask> finished;
+  final bool hasMore;
+  final String? nextCursor;
+  final bool loadingMore;
+
+  BackgroundTaskSourceState copyWith({
+    String? sessionId,
+    bool clearSession = false,
+    bool? hasLoaded,
+    List<AgentBackgroundTask>? live,
+    List<AgentBackgroundTask>? finished,
+    bool? hasMore,
+    String? nextCursor,
+    bool clearCursor = false,
+    bool? loadingMore,
+  }) => BackgroundTaskSourceState(
+    sessionId: clearSession ? null : (sessionId ?? this.sessionId),
+    hasLoaded: hasLoaded ?? this.hasLoaded,
+    live: live ?? this.live,
+    finished: finished ?? this.finished,
+    hasMore: hasMore ?? this.hasMore,
+    nextCursor: clearCursor ? null : (nextCursor ?? this.nextCursor),
+    loadingMore: loadingMore ?? this.loadingMore,
+  );
+
+  @override
+  List<Object?> get props => [sessionId, hasLoaded, live, finished, hasMore, nextCursor, loadingMore];
+}
+
+/// The one owner of the Agent's background task list for the shown
+/// conversation. It reads the list when the conversation changes, when the
+/// Agent's live counts signal that conversation, on reconnect and when the
+/// panel asks; it never polls the list. Only [readOutput] is a per-task read,
+/// issued by the opened row while the task runs.
+class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
+  BackgroundTaskSourceCubit({
+    required this.agentStates,
+    required this.agentState,
+    required this.sessionStates,
+    required this.sessionState,
+    required this.repository,
+    required this.supportsTaskSource,
+    this.pageSize = 10,
+  }) : super(BackgroundTaskSourceState.empty) {
+    _agentSubscription = agentStates.listen(_onAgentState);
+    _sessionSubscription = sessionStates.listen((_) => _bind());
+    _bind();
+  }
+
+  /// The device inventory and the selected conversation, read through one
+  /// subscription each so the list owner follows the conversation on its own.
+  final Stream<DeviceState> agentStates;
+  final DeviceState Function() agentState;
+  final Stream<SessionState> sessionStates;
+  final SessionState Function() sessionState;
+  final ConversationRepository repository;
+
+  /// Whether the Agent of the device advertises `background_tools_v1.task_source`.
+  final bool Function(String deviceId) supportsTaskSource;
+  final int pageSize;
+
+  StreamSubscription? _agentSubscription;
+  StreamSubscription? _sessionSubscription;
+  StreamSubscription<String>? _changesSubscription;
+  DeviceConfig? _agent;
+  String? _sessionId;
+  bool _wasOnline = false;
+  int _listToken = 0;
+
+  DeviceConfig? _agentFor(Session? session) {
+    final state = agentState();
+    if (state is! DeviceActive) return null;
+    for (final agent in state.agents) {
+      if (SessionWorkspaceCoordinator.sessionMatchesAgent(session, agent)) return agent;
+    }
+    return null;
+  }
+
+  void _onAgentState(DeviceState _) => _bind();
+
+  void _bind() {
+    final session = sessionState().selectedSession;
+    final agent = _agentFor(session);
+    final online = agent?.isOnline ?? false;
+    final wasOnline = _wasOnline;
+    _wasOnline = online;
+    final supported = agent != null && supportsTaskSource(agent.id);
+    final nextSessionId = supported && session != null ? session.id : null;
+    final sameTarget = nextSessionId == _sessionId && agent?.id == _agent?.id;
+    _agent = agent;
+    if (sameTarget) {
+      // Same conversation: only a reconnect reads the list again.
+      if (supported && online && !wasOnline && state.hasLoaded) unawaited(refresh());
+      return;
+    }
+    _sessionId = nextSessionId;
+    unawaited(_changesSubscription?.cancel());
+    _changesSubscription = null;
+    _listToken++;
+    if (nextSessionId == null || agent == null) {
+      emit(BackgroundTaskSourceState.empty);
+      return;
+    }
+    emit(BackgroundTaskSourceState(sessionId: nextSessionId));
+    _changesSubscription = repository.watchBackgroundTasksChanged(agent).listen((sessionId) {
+      if (sessionId == _sessionId) unawaited(refresh());
+    });
+    unawaited(refresh());
+  }
+
+  /// Reads the first page of the shown conversation's list, replacing the
+  /// loaded finished pages. Called when the panel opens and on every trigger
+  /// the Agent supplies instead of polling.
+  Future<void> refresh() async {
+    final agent = _agent;
+    final sessionId = _sessionId;
+    if (agent == null || sessionId == null) return;
+    final token = ++_listToken;
+    final page = await repository.loadBackgroundTasks(agent, sessionId, limit: pageSize);
+    if (isClosed || token != _listToken || page == null) return;
+    emit(
+      state.copyWith(
+        sessionId: sessionId,
+        hasLoaded: true,
+        live: page.live,
+        finished: page.finished,
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
+        clearCursor: page.nextCursor == null,
+        loadingMore: false,
+      ),
+    );
+  }
+
+  /// Reads the next page of finished tasks and appends it.
+  Future<void> loadMore() async {
+    final agent = _agent;
+    final sessionId = _sessionId;
+    final cursor = state.nextCursor;
+    if (agent == null || sessionId == null || !state.hasMore || cursor == null || state.loadingMore) return;
+    final token = _listToken;
+    emit(state.copyWith(loadingMore: true));
+    final page = await repository.loadBackgroundTasks(agent, sessionId, limit: pageSize, cursor: cursor);
+    if (isClosed || token != _listToken || page == null) {
+      if (!isClosed && token == _listToken) emit(state.copyWith(loadingMore: false));
+      return;
+    }
+    final seen = {for (final task in state.finished) task.taskId};
+    emit(
+      state.copyWith(
+        finished: [
+          ...state.finished,
+          for (final task in page.finished)
+            if (seen.add(task.taskId)) task,
+        ],
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
+        clearCursor: page.nextCursor == null,
+        loadingMore: false,
+      ),
+    );
+  }
+
+  /// Reads one task's output: the partial output of a running task or the
+  /// delivered result of a finished one. `null` when the read failed.
+  Future<AgentBackgroundTaskOutput?> readOutput(String taskId) {
+    final agent = _agent;
+    final sessionId = _sessionId;
+    if (agent == null || sessionId == null) return Future.value(null);
+    return repository.loadBackgroundTaskOutput(agent, sessionId: sessionId, taskId: taskId);
+  }
+
+  @override
+  Future<void> close() async {
+    await _changesSubscription?.cancel();
+    await _agentSubscription?.cancel();
+    await _sessionSubscription?.cancel();
+    return super.close();
+  }
+}

@@ -221,7 +221,7 @@ void main() {
     expect(_titleText(tester, 'task-b'), contains('Running: sleep 10'));
     expect(_titleText(tester, 'task-a'), isNot(contains('shell_execute')));
     expect(find.byKey(const Key('background_task_id_task-a')), findsNothing);
-    expect(find.byKey(const Key('background_task_mark_task-a')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_mark_task-a')), findsNothing);
     expect(find.byKey(const Key('background_task_duration_task-a')), findsOneWidget);
 
     // A live task offers a stop glyph, not an x.
@@ -282,9 +282,9 @@ void main() {
     final runningAction = tester.getRect(find.byKey(const Key('background_tasks_stop_all')));
     expect(runningAction.left - runningCount.right, inInclusiveRange(0, 20), reason: 'Stop all follows the count');
 
-    expect(find.byKey(const Key('background_tasks_running_group')), findsOneWidget);
-    expect(find.text('2 terminal runs'), findsOneWidget);
-    expect(find.byKey(const Key('tool_group_body_background-group-task-a')), findsOneWidget);
+    expect(find.byKey(const Key('background_tasks_running_group')), findsNothing);
+    expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_task-b')), findsOneWidget);
 
     final stop = tester.getRect(find.byKey(const Key('background_task_stop_task-a')));
     await tester.tapAt(Offset(stop.center.dx, stop.top + 1));

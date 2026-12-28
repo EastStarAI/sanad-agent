@@ -3262,6 +3262,9 @@
     }
   },
   "backgroundTasksActionNotSent": "The request was not sent. Check the connection with the Agent and try again.",
+  "backgroundTasksFinishedSection": "Finished",
+  "backgroundTasksLoadMore": "Load more",
+  "backgroundTaskNoOutputYet": "No output yet",
   "backgroundTasksIndicatorSeparator": ", ",
   "rightPanelBackTooltip": "Back",
   "rightPanelResizeLabel": "Resize panel",
