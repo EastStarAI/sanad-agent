@@ -392,7 +392,9 @@ running tool shows its input as fields, and a bridged file, terminal, web,
 question, skill or image call keeps the view of its real name when it works by
 itself. Field names stay on the start side of the LTR tool body while each
 value keeps its own text direction, and a very large result is bounded in the
-fields view while the raw view stays complete.
+fields view while the raw view stays complete. Group headers count a bridged
+call under its real tool. Fields-view Markdown is inert; bridged dedicated
+views keep their links but do not load inline Markdown images automatically.
 
 While the agent is working:
 

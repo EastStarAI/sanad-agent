@@ -25,6 +25,8 @@ class GenericToolTile extends StatefulWidget {
 
 class _GenericToolTileState extends State<GenericToolTile> {
   static const int _maxTextChars = 3000;
+  static const int _maxStructuredChars = 128000;
+  static const int _maxPreviewNodes = 120;
   static const int _maxFields = 40;
   static const int _maxListItems = 40;
   static const int _maxDepth = 3;
@@ -32,11 +34,13 @@ class _GenericToolTileState extends State<GenericToolTile> {
   static const double _labelWidth = 100;
 
   bool _showRawJson = false;
+  int _previewNodes = 0;
 
   CanonicalEvent get event => widget.event;
 
   @override
   Widget build(BuildContext context) {
+    _previewNodes = 0;
     if (event.status == EventStatus.running) {
       return _buildRunningIndicator(context);
     }
@@ -141,11 +145,12 @@ class _GenericToolTileState extends State<GenericToolTile> {
   Widget? _buildResultSection(BuildContext context, dynamic output) {
     if (output == null) return null;
     if (output is String) {
+      if (output.length > _maxStructuredChars) return _buildText(context, output, 0);
       final trimmed = output.trim();
       if (trimmed.isEmpty) return null;
-      final decoded = _tryDecode(trimmed);
+      final decoded = (trimmed.startsWith('{') || trimmed.startsWith('[')) ? _tryDecode(trimmed) : null;
       if (decoded is Map) {
-        final map = Map<String, dynamic>.from(decoded);
+        final map = decoded.cast<String, dynamic>();
         final contentText = _mcpContentText(map);
         if (contentText != null) return _buildText(context, contentText, 0);
         if (map.isEmpty) return null;
@@ -155,7 +160,7 @@ class _GenericToolTileState extends State<GenericToolTile> {
       return _buildText(context, output, 0);
     }
     if (output is Map) {
-      final map = Map<String, dynamic>.from(output);
+      final map = output.cast<String, dynamic>();
       final contentText = _mcpContentText(map);
       if (contentText != null) return _buildText(context, contentText, 0);
       if (map.isEmpty) return null;
@@ -194,11 +199,12 @@ class _GenericToolTileState extends State<GenericToolTile> {
     int depth,
     double labelWidth,
   ) {
-    return Row(
+    final valueWidget = _buildValue(context, value, depth);
+    return LayoutBuilder(builder: (context, constraints) => Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          width: labelWidth,
+          width: constraints.maxWidth < labelWidth * 2 ? constraints.maxWidth / 2 : labelWidth,
           child: Text(
             _fieldLabel(key),
             textDirection: TextDirection.ltr,
@@ -210,10 +216,10 @@ class _GenericToolTileState extends State<GenericToolTile> {
             ),
           ),
         ),
-        const SizedBox(width: 10),
-        Expanded(child: _buildValue(context, value, depth)),
+        SizedBox(width: constraints.maxWidth < 20 ? 0 : 10),
+        Expanded(child: valueWidget),
       ],
-    );
+    ));
   }
 
   Widget _buildNestedFields(
@@ -242,8 +248,9 @@ class _GenericToolTileState extends State<GenericToolTile> {
   }
 
   Widget _buildValue(BuildContext context, dynamic value, int depth) {
+    if (_previewNodes++ >= _maxPreviewNodes) return _buildText(context, '…', _maxDepth);
     if (value is Map) {
-      final map = Map<String, dynamic>.from(value);
+      final map = value.cast<String, dynamic>();
       if (map.isEmpty) return _buildText(context, '—', depth);
       if (map.length == 1) {
         final only = map.values.first;
@@ -259,6 +266,7 @@ class _GenericToolTileState extends State<GenericToolTile> {
     }
     if (value is List) {
       if (value.isEmpty) return _buildText(context, '—', depth);
+      if (depth >= _maxDepth) return _buildText(context, '…', depth);
       final shown = value.take(_maxListItems).toList();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -282,10 +290,10 @@ class _GenericToolTileState extends State<GenericToolTile> {
       final structured = _maybeStructured(raw);
       if (structured != null) return _buildValue(context, structured, depth);
     }
-    if (raw.trim().isEmpty) return const SizedBox.shrink();
     final text = raw.length <= _maxTextChars
         ? raw
         : '${raw.substring(0, _maxTextChars)}…';
+    if (text.trim().isEmpty) return const SizedBox.shrink();
     final direction = TextUtils.getTextDirection(text);
     if (text.length >= _markdownMinChars || text.contains('\n')) {
       return Directionality(
@@ -311,6 +319,7 @@ class _GenericToolTileState extends State<GenericToolTile> {
   /// A string field that is itself a JSON object or array shows as fields or
   /// list lines instead of one line of braces.
   dynamic _maybeStructured(String raw) {
+    if (raw.length > _maxStructuredChars) return null;
     final trimmed = raw.trim();
     if (trimmed.length < 2) return null;
     final object = trimmed.startsWith('{') && trimmed.endsWith('}');
@@ -335,23 +344,26 @@ class _GenericToolTileState extends State<GenericToolTile> {
     final content = map['content'];
     if (content is! List || content.isEmpty) return null;
     final texts = <String>[];
-    for (final block in content) {
-      if (block is String) {
-        texts.add(block);
-      } else if (block is Map) {
-        final text = block['text'];
-        if (text is String) texts.add(text);
-      } else {
-        return null;
+    var remaining = _maxStructuredChars;
+    for (final block in content.take(_maxListItems)) {
+      if (block is! String && block is! Map) return null;
+      final text = block is Map ? block['text'] : block;
+      if (text is! String) continue;
+      if (text.length >= remaining) {
+        texts.add('${text.substring(0, remaining)}…');
+        break;
       }
+      texts.add(text);
+      remaining -= text.length + 1;
     }
     if (texts.isEmpty) return null;
+    if (content.length > _maxListItems) texts.add('…');
     return texts.join('\n');
   }
 
   static String _fieldLabel(String key) {
     final spaced = key
-        .replaceAll(RegExp(r'([a-z0-9])([A-Z])'), r'$1 $2')
+        .replaceAllMapped(RegExp(r'([a-z0-9])([A-Z])'), (m) => '${m[1]} ${m[2]}')
         .replaceAll(RegExp(r'[_\-.]+'), ' ')
         .trim();
     if (spaced.isEmpty) return key;

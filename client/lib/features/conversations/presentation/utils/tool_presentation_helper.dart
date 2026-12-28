@@ -72,15 +72,17 @@ class ToolPresentationHelper {
     final rawName = event.toolName ?? '';
     if (rawName == 'tool_call') {
       final outer = _decodeLooseMap(event.toolInput);
-      final innerName = outer['name']?.toString().trim() ?? '';
+      final rawInnerName = outer['name'];
+      final innerName = rawInnerName is String ? rawInnerName.trim() : '';
       if (innerName.isNotEmpty) {
-        final inner = _decodeLooseMap(outer['arguments']);
+        final rawArguments = outer['arguments'];
+        final inner = _decodeLooseMap(rawArguments);
         return ResolvedToolCall(
           event: event,
           rawName: rawName,
           name: innerName,
           arguments: inner,
-          input: inner,
+          input: inner.isEmpty && rawArguments is! Map ? rawArguments : inner,
         );
       }
       return ResolvedToolCall(
@@ -127,10 +129,13 @@ class ToolPresentationHelper {
     final direct = _tryDecodeMap(text);
     if (direct != null) return direct;
     if (!text.startsWith('{')) return const {};
-    final cut = _lastCompleteValueEnd(text);
-    if (cut == null) return const {};
-    final repaired = _closeContainers(text.substring(0, cut));
-    return _tryDecodeMap(repaired) ?? const {};
+    final (first, last) = _completeValueEnds(text);
+    for (final cut in {last, first}) {
+      if (cut == null) continue;
+      final repaired = _tryDecodeMap(_closeContainers(text.substring(0, cut)));
+      if (repaired != null) return repaired;
+    }
+    return const {};
   }
 
   static Map<String, dynamic>? _tryDecodeMap(String text) {
@@ -149,6 +154,8 @@ class ToolPresentationHelper {
     return null;
   }
 
+  static final _jsonNumber = RegExp(r'^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$');
+
   static bool _isScalarChar(String c) {
     final code = c.codeUnitAt(0);
     return (code >= 0x30 && code <= 0x39) ||
@@ -161,10 +168,11 @@ class ToolPresentationHelper {
 
   /// Index just after the last complete JSON value that opens the rest of the
   /// document, or null when nothing complete was found.
-  static int? _lastCompleteValueEnd(String text) {
+  static (int?, int?) _completeValueEnds(String text) {
     var inString = false;
     var escaped = false;
     final stack = <String>[];
+    int? firstEnd;
     int? lastEnd;
     for (var i = 0; i < text.length; i++) {
       final c = text[i];
@@ -178,6 +186,7 @@ class ToolPresentationHelper {
           final next = _nextNonSpace(text, i + 1);
           if (next == ':') continue; // an object key, not a value
           if (next == null || next == ',' || next == '}' || next == ']') {
+            firstEnd ??= i + 1;
             lastEnd = i + 1;
           }
         }
@@ -193,6 +202,7 @@ class ToolPresentationHelper {
         if (stack.isNotEmpty) stack.removeLast();
         final next = _nextNonSpace(text, i + 1);
         if (next == null || next == ',' || next == '}' || next == ']') {
+          firstEnd ??= i + 1;
           lastEnd = i + 1;
         }
       } else if (_isScalarChar(c)) {
@@ -202,12 +212,16 @@ class ToolPresentationHelper {
         }
         final next = _nextNonSpace(text, j);
         if (next == null || next == ',' || next == '}' || next == ']') {
-          lastEnd = j;
+          final token = text.substring(i, j);
+          if (token == 'true' || token == 'false' || token == 'null' || _jsonNumber.hasMatch(token)) {
+            firstEnd ??= j;
+            lastEnd = j;
+          }
         }
         i = j - 1;
       }
     }
-    return lastEnd;
+    return (firstEnd, lastEnd);
   }
 
   static String _closeContainers(String prefix) {
@@ -280,7 +294,7 @@ class ToolPresentationHelper {
         final displayTitle = displayToolTitle(event, isArabic: isArabic);
 
         final mapInput = resolved.arguments;
-        final mapOutput = _decodeLooseMap(event.toolOutput);
+        final mapOutput = _fileOutput(cleanTitle, event);
 
         String details = '';
         if (cleanTitle == 'Read') {
@@ -404,7 +418,7 @@ class ToolPresentationHelper {
     final fieldsView = usesFieldsView(effectiveName);
 
     final mapInput = resolved.arguments;
-    final mapOutput = _decodeLooseMap(event.toolOutput);
+    final mapOutput = _fileOutput(cleanTitle, event);
 
     final listSpans = <InlineSpan>[];
 
@@ -622,6 +636,10 @@ class ToolPresentationHelper {
   }
 
   /// Returns the basename of the file targeted by a tool call, or '' when no path is present.
+  static Map<String, dynamic> _fileOutput(String category, CanonicalEvent event) =>
+      category == 'Read' || category == 'Write' || category == 'Edit'
+      ? _decodeLooseMap(event.toolOutput) : const {};
+
   static String _extractTargetFileName(Map<String, dynamic> mapInput, Map<String, dynamic> mapOutput) {
     final path = mapInput['path'] ?? mapOutput['filePath'] ?? mapOutput['path'];
     if (path == null) return '';
@@ -639,7 +657,6 @@ class ToolPresentationHelper {
   static String getToolDetailSuffix(CanonicalEvent event) {
     final resolved = resolveToolCall(event);
     final mapInput = resolved.arguments;
-    final mapOutput = _decodeLooseMap(event.toolOutput);
     final rawName = resolved.name;
     if (usesFieldsView(rawName)) return mainInputSummary(mapInput);
 
@@ -651,6 +668,7 @@ class ToolPresentationHelper {
         cleanName.contains('content') ||
         cleanName == 'view_image' ||
         cleanName.contains('view_image')) {
+      final mapOutput = _decodeLooseMap(event.toolOutput);
       final path = mapInput['path'] ?? mapOutput['filePath'] ?? mapOutput['path'];
       if (path != null) {
         return path.toString().split(RegExp(r'[\\/]')).last;

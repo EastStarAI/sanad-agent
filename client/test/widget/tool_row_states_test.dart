@@ -19,6 +19,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/event_t
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/file_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/web_tool_tile.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
@@ -1077,28 +1078,45 @@ void main() {
         ),
       );
       expect(find.byType(AppMarkdownRenderer), findsOneWidget);
+      await pumpOpen(tester, genericTool(
+        toolName: 'memory', input: {'action': 'read'},
+        output: '![preview](https://example.invalid/image.png)\n\n[visit](https://example.invalid/page)',
+      ));
+      expect(find.text('preview'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+      expect(tester.widget<AppMarkdownRenderer>(find.byType(AppMarkdownRenderer)).onTapLink, isNull);
     });
 
     testWidgets('Show original JSON switches to the raw input and output and back', (tester) async {
+      final longValue = '${'a' * 3200} complete tail';
       final event = bridgeCall(
         arguments: {'task_id': 'TASK-12'},
-        output: jsonEncode({'name': 'Fix the login page'}),
+        output: jsonEncode({'name': 'Fix the login page', 'description': longValue}),
       );
       await pumpOpen(tester, event);
 
       expect(find.text('Task id'), findsOneWidget);
       expect(find.text('Show original JSON'), findsOneWidget);
+      await tester.ensureVisible(find.text('Show original JSON'));
       await tester.tap(find.text('Show original JSON'));
       await tester.pump();
 
       expect(find.text('Hide original JSON'), findsOneWidget);
       expect(find.text('Input Parameters'), findsOneWidget);
       expect(find.text('Output Result'), findsOneWidget);
-      expect(find.textContaining('"name": "mcp__clickup__clickup_get_task"'), findsOneWidget);
-      expect(find.textContaining('"task_id": "TASK-12"'), findsOneWidget);
-      expect(find.textContaining('{\n  "name": "Fix the login page"\n}'), findsOneWidget);
+      expect(find.text('''{
+  "name": "mcp__clickup__clickup_get_task",
+  "arguments": {
+    "task_id": "TASK-12"
+  }
+}'''), findsOneWidget);
+      expect(find.text('''{
+  "name": "Fix the login page",
+  "description": "$longValue"
+}'''), findsOneWidget);
       expect(find.text('Task id'), findsNothing);
 
+      await tester.ensureVisible(find.text('Hide original JSON'));
       await tester.tap(find.text('Hide original JSON'));
       await tester.pump();
       expect(find.text('Show original JSON'), findsOneWidget);
@@ -1129,8 +1147,10 @@ void main() {
       await tester.tap(find.text('Show original JSON'));
       await tester.pump();
       expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('Hide original JSON'));
       await tester.tap(find.text('Hide original JSON'));
       await tester.pump();
+      expect(find.text('Show original JSON'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1169,18 +1189,94 @@ void main() {
       expect(find.text('عرض JSON الأصلي'), findsOneWidget);
     });
 
+    testWidgets('bridged shell retains send, stop, and the moved waiting body', (tester) async {
+      CanonicalEvent shell(CanonicalEvent event) => event.copyWith(tool: {
+        ...event.tool!,
+        'name': 'tool_call',
+        'input': {'name': 'shell_execute', 'arguments': event.toolInput},
+      });
+      String? action;
+      await tester.pumpWidget(_host(
+        EventTile(event: shell(_toolEvent(status: EventStatus.running)), isExpanded: true),
+        onSend: (id) => action = id,
+      ));
+      final send = find.byKey(const Key('tool_send_to_background_call-1'));
+      expect(send, findsOneWidget);
+      await tester.tap(send);
+      expect(action, 'call-1');
+      await tester.pumpWidget(_host(
+        EventTile(event: shell(_backgroundEvent(state: 'awaiting_user')), isExpanded: true),
+        openBackgroundTasks: () {},
+        onCancel: (id) => action = 'stop:$id',
+      ));
+      await tester.pump();
+      expect(find.text('Waiting for you'), findsOneWidget);
+      expect(find.text('Open background tasks'), findsOneWidget);
+      final stop = find.byKey(const Key('tool_cancel_call_call-1'));
+      expect(stop, findsOneWidget);
+      await tester.tap(stop);
+      expect(action, 'stop:call-1');
+    });
+
+    testWidgets('streamed and malformed arguments retain the bridge name and usable input', (tester) async {
+      await pumpOpen(tester, bridgeCall(
+        input: '{"name":"mcp__clickup__get_task","arguments":{"task_id":"TASK-12","flag":tru',
+        status: EventStatus.running,
+      ));
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(find.text('Task id'), findsOneWidget);
+      await pumpOpen(tester, bridgeCall(arguments: 'not valid JSON'));
+      expect(titleOf(tester), 'ClickUp: Get Task');
+      expect(find.text('not valid JSON'), findsOneWidget);
+      await pumpOpen(tester, bridgeCall(arguments: {'taskId': 'TASK-12', 'values': [null, false, 7]}));
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('—'), findsOneWidget);
+      expect(find.text('false'), findsOneWidget);
+      expect(find.text('7'), findsOneWidget);
+    });
+
+    testWidgets('large result trees stay bounded and fit a phone', (tester) async {
+      final branch = List.filled(8, List.filled(8, List.filled(8, 'leaf')));
+      await pumpOpen(tester, genericTool(
+        toolName: 'memory',
+        input: {'action': 'read'},
+        output: {'entries': branch},
+      ), size: const Size(360, 800));
+      expect(find.text('leaf').evaluate().length, lessThan(150));
+      expect(tester.takeException(), isNull);
+      await pumpOpen(tester, genericTool(
+        toolName: 'memory',
+        input: {'action': 'read'},
+        output: {'outer': {'middle': {'inner': {'one': true, 'two': 7}}, 'other': null}},
+      ));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('bridged web keeps the fetched page without auto-loading Markdown images', (tester) async {
+      await pumpOpen(tester, bridgeCall(
+        name: 'web_fetch',
+        arguments: {'urls': ['https://example.invalid/page']},
+        output: {'results': [{'url': 'https://example.invalid/page', 'result': '![preview](https://example.invalid/image.png)'}]},
+      ));
+      expect(find.byType(WebToolTile), findsOneWidget);
+      expect(find.text('preview'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+    });
+
     testWidgets('a bridged file tool keeps its own file view', (tester) async {
       final event = bridgeCall(
-        input: {'name': 'file_read', 'arguments': {'path': '/repo/notes.txt'}},
+        input: {'name': 'file_read', 'arguments': {'path': '/repo/notes.md'}},
         output: jsonEncode({
           'type': 'text',
-          'file': {'content': 'hello'},
+          'file': {'content': '![file preview](https://example.invalid/image.png)'},
         }),
       );
       await pumpOpen(tester, event);
 
       expect(find.byType(FileToolTile), findsOneWidget);
-      expect(titleOf(tester), 'Read: notes.txt');
+      expect(titleOf(tester), 'Read: notes.md');
+      expect(find.text('file preview'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
     });
   });
 }
