@@ -90,7 +90,6 @@ sealed class CliEvent {
 
     switch (eventType) {
       case 'thought_stream':
-      case 'thought':
       case 'assistant':
         final content =
             payload['delta'] ??
@@ -102,6 +101,24 @@ sealed class CliEvent {
         return CliAssistantChunkEvent(
           content: content.toString(),
           isFirstChunk: isFirst,
+          sessionId: sessionId,
+          runId: runId,
+          eventId: eventId,
+          raw: json,
+        );
+
+      case 'thought':
+        final content =
+            payload['delta'] ??
+            payload['text'] ??
+            payload['content'] ??
+            payload['chunk'] ??
+            '';
+        final isFirst = payload['is_first'] as bool? ?? false;
+        return CliAssistantChunkEvent(
+          content: content.toString(),
+          isFirstChunk: isFirst,
+          isCompletedStep: true,
           sessionId: sessionId,
           runId: runId,
           eventId: eventId,
@@ -379,9 +396,14 @@ class CliAssistantChunkEvent extends CliEvent {
   final String content;
   final bool isFirstChunk;
 
+  /// A completed non-terminal thought step carries the step's full text, not a
+  /// delta to append after its streamed chunks.
+  final bool isCompletedStep;
+
   CliAssistantChunkEvent({
     required this.content,
     this.isFirstChunk = false,
+    this.isCompletedStep = false,
     super.sessionId,
     super.runId,
     super.eventId,

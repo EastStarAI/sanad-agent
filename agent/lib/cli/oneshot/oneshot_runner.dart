@@ -25,6 +25,7 @@ import '../models/model_provider_resolver.dart';
 import '../ui/cli_tool_formatter.dart';
 import '../workspace/cli_workspace_state.dart';
 import '../workspace/workspace_locator.dart';
+import 'oneshot_answer_accumulator.dart';
 import 'oneshot_elicitation.dart';
 import 'oneshot_pending_interventions.dart';
 
@@ -424,7 +425,7 @@ class OneshotRunner {
     }
 
     // 3. Track events and stream output
-    final assistantBuffer = StringBuffer();
+    final answer = OneshotAnswerAccumulator();
     final toolExecutions = <Map<String, dynamic>>[];
     final completer = Completer<int>();
     Map<String, dynamic>? usageInfo;
@@ -741,9 +742,8 @@ class OneshotRunner {
           case DurableFollow.finished:
             final recordedResult = lastAssistantMessageText(historyPayload);
             if (recordedResult.isNotEmpty) {
-              if (assistantBuffer.isEmpty) {
-                assistantBuffer.write(recordedResult);
-                if (!json && !quiet) out.write(recordedResult);
+              if (answer.addRecorded(recordedResult) && !json && !quiet) {
+                out.write(recordedResult);
               }
               await coordinator.recordLifecycle(
                 type: 're_attached',
@@ -803,9 +803,9 @@ class OneshotRunner {
             if (event.sessionId == null ||
                 event.sessionId == effectiveSessionId) {
               onTurnActivity();
-              assistantBuffer.write(event.content);
-              if (!json && !quiet) {
-                out.write(event.content);
+              final written = answer.add(event);
+              if (written != null && !json && !quiet) {
+                out.write(written);
               }
             }
           }),
@@ -952,24 +952,9 @@ class OneshotRunner {
                 return;
               }
 
-              if (event.finalMessage.isNotEmpty) {
-                if (assistantBuffer.isEmpty) {
-                  assistantBuffer.write(event.finalMessage);
-                  if (!json && !quiet) {
-                    out.write(event.finalMessage);
-                  }
-                } else if (!RunResultArtifact.hasSemanticFinalSummary(
-                      assistantBuffer.toString(),
-                    ) &&
-                    RunResultArtifact.hasSemanticFinalSummary(
-                      event.finalMessage,
-                    )) {
-                  assistantBuffer.clear();
-                  assistantBuffer.write(event.finalMessage);
-                  if (!json && !quiet) {
-                    out.write(event.finalMessage);
-                  }
-                }
+              final written = answer.completeTurn(event.finalMessage);
+              if (written != null && !json && !quiet) {
+                out.write(written);
               }
 
               if (!completer.isCompleted) {
@@ -1361,7 +1346,7 @@ class OneshotRunner {
         terminalStatus = 'interrupted';
       } else if (exitStatus == 0) {
         if (RunResultArtifact.hasSemanticFinalSummary(
-          assistantBuffer.toString(),
+          answer.text,
         )) {
           terminalStatus = 'completed';
         } else {
@@ -1380,7 +1365,7 @@ class OneshotRunner {
 
       final result = OneshotResult(
         exitCode: exitStatus,
-        text: assistantBuffer.toString(),
+        text: answer.text,
         toolExecutions: toolExecutions,
         usage: usageInfo,
         model: finalModel,
@@ -1394,7 +1379,7 @@ class OneshotRunner {
       await coordinator.recordTerminal(
         exitCode: exitStatus,
         status: terminalStatus,
-        text: assistantBuffer.toString(),
+        text: answer.text,
         error: hasError ? errorMessage : null,
         cause:
             terminalCause ??
@@ -1410,11 +1395,11 @@ class OneshotRunner {
       if (json) {
         emitJsonResult(result);
       } else if (quiet) {
-        final text = assistantBuffer.toString();
+        final text = answer.text;
         out.writeln(text.trimRight());
       } else {
-        if (assistantBuffer.isNotEmpty) {
-          final text = assistantBuffer.toString();
+        if (answer.isNotEmpty) {
+          final text = answer.text;
           if (!text.endsWith('\n')) {
             out.writeln();
           }
@@ -1431,7 +1416,7 @@ class OneshotRunner {
         await coordinator.recordTerminal(
           exitCode: wasCancelled || wasInterrupted ? 130 : 1,
           status: fallbackStatus,
-          text: assistantBuffer.toString(),
+          text: answer.text,
           error: hasError ? errorMessage : 'Execution terminated unexpectedly',
           cause: terminalCause,
           finalModel: finalModel,

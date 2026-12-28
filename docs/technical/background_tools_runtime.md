@@ -92,12 +92,16 @@ the wire shapes live in §4.7 of
   latest partial output from the registry (bounded to the last 8000
   characters) and a finished task's delivered result from its stored second
   entry: the pinned `Output:` section, or the entry text itself for a card
-  answer. Another session's task is `task_not_found`. Neither read reads the
+  answer. A finished shell result carried as one JSON result envelope keeps the
+  whole envelope and applies the 8000-character tail bound only to its `output`
+  field, so the Client can still parse it; plain delivered text keeps the
+  ordinary whole-text bound. Another session's task is `task_not_found`.
+  Neither read reads the
   loaded history page. While a finished task's second entry is still owed
   (delivery waits for an active turn or a compaction), both reads take the
   projection from the owning `BackgroundResultDeliveryService`
   (`pendingSecondEntry`): the state, arguments and runtime that entry will
-  carry, and its rendered text bounded to the same 8000-character tail, so a
+  carry, and its rendered output bounded the same way, so a
   read during the wait and after delivery agree.
 - A finished task's outcome, arguments and runtime are found after a restart
   from the two durable rows that survive it: the `background_tool_tasks` row

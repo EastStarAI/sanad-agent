@@ -174,6 +174,7 @@ class BackgroundTaskQueryHandler {
           entry?.metadata?['background_task_status']?.toString() ??
           record.status.storageName,
       output: entry == null ? '' : _deliveredOutput(entry),
+      preserveOutputEnvelope: true,
     );
   }
 
@@ -260,8 +261,11 @@ class BackgroundTaskQueryHandler {
     String taskId, {
     required String state,
     required String output,
+    bool preserveOutputEnvelope = false,
   }) {
-    final bounded = _tail(output);
+    final bounded = preserveOutputEnvelope
+        ? _boundedDeliveredOutput(output)
+        : _tail(output);
     return _bridge.buildAgentEventEnvelope(
       CanonicalEvent(
         type: CanonicalEventTypes.backgroundTaskOutput,
@@ -286,6 +290,27 @@ class BackgroundTaskQueryHandler {
     final index = text.indexOf(marker);
     if (index >= 0) return text.substring(index + marker.length).trimRight();
     return text.trimRight();
+  }
+
+  /// A finished shell result may be one JSON envelope whose `output` holds the
+  /// large text. Keep the envelope whole and bound that field instead, so the
+  /// Client can still parse it; plain text keeps the ordinary tail bound.
+  static ({String output, bool truncated}) _boundedDeliveredOutput(
+    String text,
+  ) {
+    final trimmed = text.trim();
+    if (!trimmed.startsWith('{')) return _tail(text);
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is! Map || decoded['output'] is! String) return _tail(text);
+      final envelope = Map<String, dynamic>.from(decoded);
+      final bounded = _tail(envelope['output'] as String);
+      if (!bounded.truncated) return (output: text, truncated: false);
+      envelope['output'] = bounded.output;
+      return (output: jsonEncode(envelope), truncated: true);
+    } catch (_) {
+      return _tail(text);
+    }
   }
 
   /// The same display projection the ordinary tool row uses, names only for a
