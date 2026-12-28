@@ -369,6 +369,19 @@ line when the boundary removed skills from the conversation:
 - The reminder is rendered only on the normal projection and the measurements that price it. The summary pass re-renders the marked prior-summary message from the typed previous summary without the line, and fit, send and repair share that one base, so a pass is never skipped for a line it would not send. Nothing is stripped from a summary's text.
 - No UI, setting, automatic reload, hook or schema migration is involved; manual, automatic and overflow compactions share the same path.
 
+### 4.7.2 SessionStart compact hook seat (Task 953)
+
+When a compaction finishes with `CompactionStatus.completed`, the runner runs
+matching configured `SessionStart` hooks with source `compact` before the
+canonical history refresh and the next model request. Automatic threshold
+compaction, overflow recovery, and manual compaction all use this seat; failed
+or cancelled compactions run no hook. The hook appends one machine-origin
+`hook` entry through the runner's own `appendMachineEntry` path, so it sits
+after the completed boundary and is outside the summary's source range; it is
+not summarized into the boundary that just completed. The entry's model
+projection uses the neutral hook label, and it does not alter the skill
+reminder line above. See [SessionStart Hook Architecture](session_start_hooks.md).
+
 ### 4.8 Target Ratio and Tail Budgeting Semantics
 
 Compaction policy declares two primary thresholds:
