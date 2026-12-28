@@ -202,6 +202,8 @@ class LocalRuntimeCatalog {
         userInput: _userInput,
         userSecrets: _userSecrets,
         permissionManager: _permissionManager,
+        workspacePath: workspacePath,
+        pathResolver: _pathResolver,
       ),
     ];
 

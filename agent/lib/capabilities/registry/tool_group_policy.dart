@@ -113,8 +113,15 @@ class ToolGroupPolicy {
   ///
   /// This is the stored member state, not the effective one: a group that is
   /// off does not rewrite it. Use [allowsTool] for execution.
-  bool isToolKeyEnabled(String toolName) =>
-      !failClosed && !disabledTools.contains(toolName.trim());
+  bool isToolKeyEnabled(String toolName) {
+    if (failClosed) return false;
+    final key = toolName.trim();
+    if (disabledTools.contains(key)) return false;
+    // A stored document from before the one secret tool switched off all
+    // three old names: the one tool keeps that decision.
+    return !(key == ToolGroups.secretTool &&
+        ToolGroups.legacySecretToolNames.every(disabledTools.contains));
+  }
 
   /// Whether [skillName]'s own remembered key is on.
   ///
@@ -226,10 +233,15 @@ class ToolGroupPolicy {
       );
 
   /// The same policy with one member key switched on or off.
-  ToolGroupPolicy withTool(String toolName, {required bool enabled}) =>
-      _copyWith(
-        disabledTools: _toggled(disabledTools, toolName, enabled: enabled),
-      );
+  ToolGroupPolicy withTool(String toolName, {required bool enabled}) {
+    final next = _toggled(disabledTools, toolName, enabled: enabled);
+    // Turning the one secret tool on clears the old per-tool names that
+    // would otherwise keep it off.
+    if (enabled && toolName.trim() == ToolGroups.secretTool) {
+      next.removeAll(ToolGroups.legacySecretToolNames);
+    }
+    return _copyWith(disabledTools: next);
+  }
 
   /// The same policy with one skill key switched on or off.
   ToolGroupPolicy withSkill(String skillName, {required bool enabled}) =>

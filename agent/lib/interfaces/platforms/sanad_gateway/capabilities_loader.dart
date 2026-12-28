@@ -84,7 +84,7 @@ Future<AgentCapabilities> loadSanadCapabilities({
 const List<String> backgroundCapableToolNames = [
   'shell_execute',
   'system_ask_user',
-  'system_request_secret',
+  'system_secrets',
 ];
 
 /// The tools this Agent can move to the background or cancel by request.

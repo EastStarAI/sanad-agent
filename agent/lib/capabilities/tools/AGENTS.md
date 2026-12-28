@@ -37,7 +37,11 @@ This contract applies to `agent/lib/capabilities/tools/`.
 - Shell typed error status comes from terminal execution state, never output-string parsing; preserve the legacy encoded payload as the text projection.
 
 ## User Secret Tools
-- Secret tools return names and outcomes only and refuse non-owner turns. `system_request_secret` never stores values itself; it trusts only the bridge-sanitized decision. `system_delete_secret` is sensitive and asks every time.
+- One owner-only tool `system_secrets` takes `action`: `list | request | save | delete`. It returns names and outcomes only and refuses non-owner turns.
+- `request` suspends through `InteractiveUserInput` on the Client form and never stores values itself; it trusts only the bridge-sanitized decision. Its pending checkpoint and request payload keep the Plan 84 `system_request_secret` tool name so existing Clients, older phone apps and saved checkpoints keep working.
+- `save` takes `name` and exactly one of `value_file` or `value`; the recommended value-file path resolves like the file tools, refuses Sanad-owned and external paths, and is read after approval. One trailing line break is stripped and the value is bounded by `UserSecretVault.maxValueLength`; the value never appears in a result, card, log or error.
+- `save` and `delete` are sensitive (`permission_class: secret_management`) and ask through `PermissionManager.ensureAuthorized` on every call. The approval key names the action and sorted names (and the resolved file path for a save), never a value; each card carries its own display name (`Save Secret`, `Delete Secret`) and clear display arguments. `list` never asks; `request` shows the form in both modes.
+- Only `request` may move to the background and only `list` is restart-replay safe.
 
 ## Workspace Search
 - `search_glob` and `search_grep` execute through focused workspace handlers.

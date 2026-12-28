@@ -143,7 +143,7 @@ class ShellExecuteTool extends SpecBackedTool {
         return _refusal(
           stopwatch,
           'No stored secret named ${resolved.missing.join(', ')}. '
-          'Ask the user with system_request_secret first.',
+          'Ask the user with system_secrets (action "request") first.',
           terminalReason: 'secret_not_found',
           errorCode: ToolResultErrorCode.notFound,
         );

@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/runtime/interactive_user_input.dart';
+import 'package:sanad_agent/capabilities/runtime/workspace_path_resolver.dart';
+import 'package:sanad_agent/capabilities/runtime/workspace_tools/sanad_owned_paths.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
+import 'package:sanad_agent/capabilities/secrets/user_secret_catalog.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
 import 'package:sanad_agent/capabilities/tools/background_call_arguments.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
@@ -28,46 +32,80 @@ ToolExecutionResult _ownerRequired() => ToolExecutionResult.text(
   errorCode: ToolResultErrorCode.permissionDenied,
 );
 
-/// Asks the user for one or more secrets through the Sanad Client
-/// (Plan 84). The client collects the values outside the conversation and
-/// the Agent stores them in its vault; the model receives names and an
-/// outcome only.
-class RequestSecretTool extends SpecBackedTool {
-  RequestSecretTool({
+/// One model-facing tool for the owner's stored secrets (Task 947).
+///
+/// `list` returns names only. `request` asks the user for secrets through the
+/// Sanad Client form; its pending request keeps the Plan 84
+/// `system_request_secret` tool name so existing Clients and checkpoints keep
+/// working. `save` stores a secret the model already obtained, preferably by
+/// `value_file`. `delete` removes names the user approves. No path returns a
+/// value: results, the permission card, checkpoints of the form, logs and
+/// errors carry names and outcomes only.
+class SystemSecretsTool extends SpecBackedTool {
+  SystemSecretsTool({
     required InteractiveUserInput userInput,
+    required PermissionManager permissionManager,
     UserSecretVault? userSecrets,
+    String? workspacePath,
+    WorkspacePathResolver pathResolver = const WorkspacePathResolver(),
   }) : _userInput = userInput,
-       _userSecrets = userSecrets ?? UserSecretVault();
+       _permissionManager = permissionManager,
+       _userSecrets = userSecrets ?? UserSecretVault(),
+       _workspacePath = workspacePath,
+       _pathResolver = pathResolver;
 
   final InteractiveUserInput _userInput;
+  final PermissionManager _permissionManager;
   final UserSecretVault _userSecrets;
+  final String? _workspacePath;
+  final WorkspacePathResolver _pathResolver;
 
-  /// A secret card can outlive its turn: it continues in the background while
-  /// the user fills the form.
+  static const maxReasonLength = 500;
+  static const maxNames = 16;
+
+  /// One stored value in UTF-8 can take at most four bytes per code unit,
+  /// plus one trailing line break.
+  static const int _maxValueFileBytes = UserSecretVault.maxValueLength * 4 + 2;
+
+  /// A secret form can outlive its turn: it continues in the background while
+  /// the user fills the form. `save`, `delete` and `list` never move.
   @override
   bool get backgroundCapable => true;
+
+  @override
+  bool backgroundCapableFor(Map<String, dynamic> arguments) =>
+      arguments['action'] == SecretToolNames.actionRequest;
+
+  /// Only `list` reads and may safely run again after a crash.
+  @override
+  bool restartReplaySafeFor(Map<String, dynamic> arguments) =>
+      arguments['action'] == SecretToolNames.actionList;
 
   @override
   BackgroundWording get backgroundWording =>
       BackgroundCallArguments.secretFormWording;
 
-  static const maxReasonLength = 500;
-
   @override
   LocalToolSpec get toolSpec => const LocalToolSpec(
-    name: SecretToolNames.request,
-    displayName: 'Request Secret',
+    name: SecretToolNames.tool,
+    displayName: 'Secrets',
     description:
-        'Ask the user to enter secrets (API keys, passwords, tokens) in a '
-        'secure Sanad Client form. Values are stored in the Agent vault and '
-        'are never shown to you; you receive only the stored names. Use a '
-        'name later in shell_execute "secrets". Never ask for secrets in chat.',
+        'Manage user secrets in the Agent vault. list returns names only. '
+        'request asks the user to enter secrets in a secure form. save stores '
+        'a secret you already have: put the value in a temporary file with a '
+        'command that does not print it, save by value_file, then delete the '
+        'file. delete removes names the user approves. Values are never shown '
+        'to you.',
     inputSchema: {
       'type': 'object',
       'properties': {
+        'action': {
+          'type': 'string',
+          'enum': ['list', 'request', 'save', 'delete'],
+        },
         'reason': {
           'type': 'string',
-          'description': 'Why the secrets are needed, shown to the user.',
+          'description': 'request: why the secrets are needed.',
         },
         'fields': {
           'type': 'array',
@@ -79,8 +117,8 @@ class RequestSecretTool extends SpecBackedTool {
               'name': {
                 'type': 'string',
                 'description':
-                    'Environment variable name the value is stored and '
-                    'injected under, for example DATABASE_PASSWORD.',
+                    'Environment variable name the value is '
+                    'stored and injected under.',
               },
               'label': {
                 'type': 'string',
@@ -88,13 +126,11 @@ class RequestSecretTool extends SpecBackedTool {
               },
               'description': {
                 'type': 'string',
-                'description': 'Where the user can find this value.',
+                'description': 'Where to find this value.',
               },
               'masked': {
                 'type': 'boolean',
-                'description':
-                    'Hide the typed value (default true). Use false only '
-                    'for non-sensitive inputs such as a username.',
+                'description': 'Hide the typed value (default true).',
               },
               'required': {
                 'type': 'boolean',
@@ -105,156 +141,24 @@ class RequestSecretTool extends SpecBackedTool {
             'additionalProperties': false,
           },
         },
-      },
-      'required': ['reason', 'fields'],
-      'additionalProperties': false,
-    },
-    source: _systemSource,
-    category: 'system',
-    workspaceRequired: false,
-    approval: {'mode': 'default', 'sensitive': false},
-    execution: {'target': 'local_runtime'},
-    serverName: 'system',
-  );
-
-  @override
-  Future<String> execute(
-    Map<String, dynamic> args, {
-    ToolContext? context,
-  }) async => (await executeResult(args, context: context)).displayText;
-
-  @override
-  Future<ToolExecutionResult> executeResult(
-    Map<String, dynamic> args, {
-    ToolContext? context,
-  }) async {
-    if (!_isOwner(context)) return _ownerRequired();
-    final fields = SecretRequestField.parseAll(args['fields']);
-    final reason = args['reason'];
-    if (reason is! String ||
-        reason.trim().isEmpty ||
-        reason.length > maxReasonLength) {
-      throw const FormatException(
-        'reason must be text of at most $maxReasonLength characters.',
-      );
-    }
-    if (!_userSecrets.available) {
-      final failed = SecretAcquisition.resultFor(const {
-        SecretAcquisition.outcomeKey: 'failed',
-      });
-      return ToolExecutionResult.text(
-        failed.text,
-        isError: true,
-        errorCode: ToolResultErrorCode.executionFailed,
-      );
-    }
-    final stored = _userSecrets.names().toSet();
-    final decision = await _userInput.request(
-      toolName: SecretToolNames.request,
-      checkpointPrefix: 'secret',
-      context: context,
-      args: args,
-      fields: {
-        'reason': reason.trim(),
-        'fields': [for (final field in fields) field.toJson()],
-        'replaces': [
-          for (final field in fields)
-            if (stored.contains(field.name)) field.name,
-        ],
-      },
-    );
-    // Only the bridge-sanitized shape counts; any other decision (for
-    // example a terminal handler's plain allow) stored nothing.
-    final result = SecretAcquisition.resultFor(decision, arguments: args);
-    return ToolExecutionResult.text(
-      result.text,
-      isError: result.isError,
-      errorCode: result.isError ? ToolResultErrorCode.executionFailed : null,
-    );
-  }
-}
-
-/// Lists stored user secret names. Never values, never other vault owners.
-class ListSecretsTool extends SpecBackedTool {
-  ListSecretsTool({UserSecretVault? userSecrets})
-    : _userSecrets = userSecrets ?? UserSecretVault();
-
-  final UserSecretVault _userSecrets;
-
-  @override
-  LocalToolSpec get toolSpec => const LocalToolSpec(
-    name: SecretToolNames.list,
-    displayName: 'List Secrets',
-    description:
-        'List the names of user secrets stored in the Agent vault. Values '
-        'are never returned.',
-    inputSchema: {
-      'type': 'object',
-      'properties': {},
-      'additionalProperties': false,
-    },
-    source: _systemSource,
-    category: 'system',
-    workspaceRequired: false,
-    approval: {'mode': 'default', 'sensitive': false},
-    execution: {
-      'target': 'local_runtime',
-      'timeout_ms': 10000,
-      'restart_replay_safe': true,
-    },
-    serverName: 'system',
-  );
-
-  @override
-  Future<String> execute(
-    Map<String, dynamic> args, {
-    ToolContext? context,
-  }) async => (await executeResult(args, context: context)).displayText;
-
-  @override
-  Future<ToolExecutionResult> executeResult(
-    Map<String, dynamic> args, {
-    ToolContext? context,
-  }) async {
-    if (!_isOwner(context)) return _ownerRequired();
-    final names = _userSecrets.names();
-    return ToolExecutionResult.text(
-      jsonEncode({'secrets': names, 'count': names.length}),
-    );
-  }
-}
-
-/// Deletes stored user secrets after the user approves the exact names.
-class DeleteSecretTool extends SpecBackedTool {
-  DeleteSecretTool({
-    required PermissionManager permissionManager,
-    UserSecretVault? userSecrets,
-  }) : _permissionManager = permissionManager,
-       _userSecrets = userSecrets ?? UserSecretVault();
-
-  final PermissionManager _permissionManager;
-  final UserSecretVault _userSecrets;
-
-  static const maxNames = 16;
-
-  @override
-  LocalToolSpec get toolSpec => const LocalToolSpec(
-    name: SecretToolNames.delete,
-    displayName: 'Delete Secret',
-    description:
-        'Permanently delete user secrets from the Agent vault by name. The '
-        'user must approve.',
-    inputSchema: {
-      'type': 'object',
-      'properties': {
+        'name': {'type': 'string', 'description': 'save: the secret name.'},
+        'value_file': {
+          'type': 'string',
+          'description': 'save: a file holding the value; the recommended way.',
+        },
+        'value': {
+          'type': 'string',
+          'description': 'save: the value directly, only when already visible.',
+        },
         'names': {
           'type': 'array',
           'minItems': 1,
           'maxItems': maxNames,
           'items': {'type': 'string'},
+          'description': 'delete: the secret names to remove.',
         },
       },
-      'required': ['names'],
+      'required': ['action'],
       'additionalProperties': false,
     },
     source: _systemSource,
@@ -281,7 +185,146 @@ class DeleteSecretTool extends SpecBackedTool {
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async {
-    if (context == null || !_isOwner(context)) return _ownerRequired();
+    if (!_isOwner(context)) return _ownerRequired();
+    final action = args['action'];
+    if (action is! String || !SecretToolNames.actions.contains(action)) {
+      throw const FormatException(
+        'action must be one of: list, request, save, delete.',
+      );
+    }
+    return switch (action) {
+      SecretToolNames.actionList => _list(),
+      SecretToolNames.actionRequest => _request(args, context),
+      SecretToolNames.actionSave =>
+        context == null ? _ownerRequired() : _save(args, context),
+      _ => context == null ? _ownerRequired() : _delete(args, context),
+    };
+  }
+
+  Future<ToolExecutionResult> _list() async {
+    final names = _userSecrets.names();
+    return ToolExecutionResult.text(
+      jsonEncode({'secrets': names, 'count': names.length}),
+    );
+  }
+
+  Future<ToolExecutionResult> _request(
+    Map<String, dynamic> args,
+    ToolContext? context,
+  ) async {
+    final fields = SecretRequestField.parseAll(args['fields']);
+    final reason = args['reason'];
+    if (reason is! String ||
+        reason.trim().isEmpty ||
+        reason.length > maxReasonLength) {
+      throw const FormatException(
+        'reason must be text of at most $maxReasonLength characters.',
+      );
+    }
+    if (!_userSecrets.available) {
+      final failed = SecretAcquisition.resultFor(const {
+        SecretAcquisition.outcomeKey: 'failed',
+      });
+      return ToolExecutionResult.text(
+        failed.text,
+        isError: true,
+        errorCode: ToolResultErrorCode.executionFailed,
+      );
+    }
+    final stored = _userSecrets.names().toSet();
+    // The pending form keeps the Plan 84 tool name so existing Clients, an
+    // older phone app and checkpoints saved before this tool keep working.
+    final decision = await _userInput.request(
+      toolName: SecretToolNames.request,
+      checkpointPrefix: 'secret',
+      context: context,
+      args: args,
+      fields: {
+        'reason': reason.trim(),
+        'fields': [for (final field in fields) field.toJson()],
+        'replaces': [
+          for (final field in fields)
+            if (stored.contains(field.name)) field.name,
+        ],
+      },
+    );
+    // Only the bridge-sanitized shape counts; any other decision (for
+    // example a terminal handler's plain allow) stored nothing.
+    final result = SecretAcquisition.resultFor(decision, arguments: args);
+    return ToolExecutionResult.text(
+      result.text,
+      isError: result.isError,
+      errorCode: result.isError ? ToolResultErrorCode.executionFailed : null,
+    );
+  }
+
+  Future<ToolExecutionResult> _save(
+    Map<String, dynamic> args,
+    ToolContext context,
+  ) async {
+    final name = args['name'];
+    if (name is! String || UserSecretVault.nameRejection(name) != null) {
+      throw const FormatException('name must be a valid secret name.');
+    }
+    final rawFile = args['value_file'];
+    final rawValue = args['value'];
+    if ((rawFile == null) == (rawValue == null)) {
+      throw const FormatException(
+        'save needs exactly one of value_file or value.',
+      );
+    }
+    if (rawValue != null) {
+      if (rawValue is! String) {
+        throw const FormatException('value must be text.');
+      }
+      _refuseValue(name, rawValue);
+    }
+    final filePath = rawFile == null
+        ? null
+        : await _resolveValueFile(_requirePathText(rawFile));
+    if (!_userSecrets.available) {
+      return _failed('The Agent credential vault is not available.');
+    }
+    final replaced = _userSecrets.names().contains(name);
+    final displayArguments = <String, dynamic>{
+      'name': name,
+      'value_file': ?filePath,
+      'replaces': ?(replaced ? [name] : null),
+    };
+    // The key names the action, the secret, and its file source; never a
+    // value, so one grant covers only that save.
+    final approvalKey =
+        '${SecretToolNames.tool}::${SecretToolNames.actionSave}'
+        '::name=$name${filePath == null ? '' : '::file=$filePath'}';
+    await _permissionManager.ensureAuthorized(
+      tool: _approvalSpec('Save Secret'),
+      arguments: {
+        'action': SecretToolNames.actionSave,
+        'name': name,
+        'value_file': ?rawFile,
+        'value': ?rawValue,
+      },
+      context: context,
+      approvalKeyOverride: approvalKey,
+      permissionDisplayArguments: displayArguments,
+    );
+    final value = filePath == null
+        ? rawValue! as String
+        : await _readValueFile(filePath, name);
+    try {
+      await _userSecrets.store({name: value});
+    } catch (error) {
+      return _failed('The Agent vault could not store the secret.');
+    }
+    return ToolExecutionResult.text(
+      jsonEncode({'status': 'saved', 'name': name, 'replaced': replaced}),
+    );
+  }
+
+  Future<ToolExecutionResult> _delete(
+    Map<String, dynamic> args,
+    ToolContext context,
+  ) async {
     final raw = args['names'];
     if (raw is! List ||
         raw.isEmpty ||
@@ -295,23 +338,23 @@ class DeleteSecretTool extends SpecBackedTool {
       );
     }
     final names = (raw.cast<String>().toSet().toList()..sort());
+    // One grant is for this exact set only: it never covers another name or
+    // the save of a name it deletes.
+    final approvalKey =
+        '${SecretToolNames.tool}::${SecretToolNames.actionDelete}'
+        '::names=${names.join(',')}';
     await _permissionManager.ensureAuthorized(
-      tool: toolSpec,
-      arguments: {'names': names},
+      tool: _approvalSpec('Delete Secret'),
+      arguments: {'action': SecretToolNames.actionDelete, 'names': names},
       context: context,
+      approvalKeyOverride: approvalKey,
+      permissionDisplayArguments: {'names': names},
     );
     final List<String> deleted;
     try {
       deleted = await _userSecrets.remove(names);
     } catch (error) {
-      return ToolExecutionResult.text(
-        jsonEncode({
-          'status': 'failed',
-          'message': 'The Agent vault could not delete the secrets.',
-        }),
-        isError: true,
-        errorCode: ToolResultErrorCode.executionFailed,
-      );
+      return _failed('The Agent vault could not delete the secrets.');
     }
     return ToolExecutionResult.text(
       jsonEncode({
@@ -323,5 +366,123 @@ class DeleteSecretTool extends SpecBackedTool {
         ],
       }),
     );
+  }
+
+  /// The tool spec the permission card renders, with its own display name.
+  LocalToolSpec _approvalSpec(String displayName) {
+    final base = toolSpec;
+    return LocalToolSpec(
+      name: base.name,
+      displayName: displayName,
+      description: base.description,
+      inputSchema: base.inputSchema,
+      source: base.source,
+      category: base.category,
+      workspaceRequired: base.workspaceRequired,
+      approval: base.approval,
+      execution: base.execution,
+      availability: base.availability,
+      serverName: base.serverName,
+    );
+  }
+
+  static ToolExecutionResult _failed(String message) =>
+      ToolExecutionResult.text(
+        jsonEncode({'status': 'failed', 'message': message}),
+        isError: true,
+        errorCode: ToolResultErrorCode.executionFailed,
+      );
+
+  static String _requirePathText(Object? raw) {
+    if (raw is! String || raw.trim().isEmpty) {
+      throw const FormatException('value_file must be a path.');
+    }
+    return raw.trim();
+  }
+
+  static void _refuseValue(String name, String value) {
+    if (UserSecretCatalog.valueRejection(value) != null) {
+      throw FormatException(
+        'The value for $name is empty, longer than '
+        '${UserSecretVault.maxValueLength} characters, or a redaction '
+        'sentinel.',
+      );
+    }
+  }
+
+  /// Resolves [inputPath] as the file tools do. The file must stay inside the
+  /// workspace, never name a path Sanad owns, and be a bounded regular file.
+  Future<String> _resolveValueFile(String inputPath) async {
+    final workspacePath = _workspacePath;
+    if (workspacePath == null || workspacePath.trim().isEmpty) {
+      throw const FormatException('value_file needs a selected workspace.');
+    }
+    final WorkspacePathResolution resolution;
+    try {
+      resolution = await _pathResolver.classifyExistingPathAsync(
+        workspaceRoot: workspacePath,
+        inputPath: inputPath,
+      );
+    } on FileSystemException {
+      throw const FormatException('value_file does not exist.');
+    }
+    if (resolution.isExternal) {
+      throw const FormatException('value_file must be inside the workspace.');
+    }
+    final resolved = resolution.resolvedPath;
+    if (await SanadOwnedPaths.isProtected(
+      workspaceRoot: resolution.workspaceRoot,
+      target: resolved,
+    )) {
+      throw const FormatException('value_file is a path Sanad owns.');
+    }
+    final stat = await FileStat.stat(resolved);
+    if (stat.type != FileSystemEntityType.file) {
+      throw const FormatException('value_file is not a regular file.');
+    }
+    if (stat.size == 0) {
+      throw const FormatException('value_file is empty.');
+    }
+    if (stat.size > _maxValueFileBytes) {
+      throw FormatException(
+        'value_file is larger than the '
+        '${UserSecretVault.maxValueLength}-character secret limit.',
+      );
+    }
+    return resolved;
+  }
+
+  /// Reads the approved value file: one trailing line break is stripped, and
+  /// the vault's own value rules apply to what remains.
+  Future<String> _readValueFile(String resolvedPath, String name) async {
+    final List<int> bytes;
+    try {
+      bytes = await File(resolvedPath).readAsBytes();
+    } on FileSystemException {
+      throw const FormatException('value_file could not be read.');
+    }
+    if (bytes.length > _maxValueFileBytes) {
+      throw FormatException(
+        'value_file is larger than the '
+        '${UserSecretVault.maxValueLength}-character secret limit.',
+      );
+    }
+    final String raw;
+    try {
+      raw = utf8.decode(bytes);
+    } on FormatException {
+      throw const FormatException('value_file must contain UTF-8 text.');
+    }
+    var value = raw;
+    if (value.endsWith('\r\n')) {
+      value = value.substring(0, value.length - 2);
+    } else if (value.endsWith('\n') || value.endsWith('\r')) {
+      value = value.substring(0, value.length - 1);
+    }
+    if (value.isEmpty) {
+      throw const FormatException('value_file is empty.');
+    }
+    _refuseValue(name, value);
+    return value;
   }
 }

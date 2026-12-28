@@ -131,7 +131,7 @@ const _secretFormBackgroundProperties = {
 const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
   'background_task': {
     'description':
-        'Follow or stop a call that is running in the background of this conversation. `list` shows every task, `output` reads the latest output of one task, and `stop` cancels one task. A finished result arrives in the conversation by itself; there is no wait action.',
+        'Follow or stop a call that is running in the background of this conversation. `list` shows every live task and the most recent finished ones, `output` reads the latest output of one task, and `stop` stops one task. A finished result arrives in the conversation by itself; there is no wait action.',
     'parameters': {
       'type': 'object',
       'properties': {
@@ -382,18 +382,21 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
 };
 
 /// Schemas a turn adds beyond the workspace set: the owner-only secret
-/// tools and the platform tool mapping.
+/// tool and the platform tool mapping.
 const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
-  'system_request_secret': {
+  'system_secrets': {
     'description':
-        'Ask the user to enter secrets (API keys, passwords, tokens) in a secure Sanad Client form. Values are stored in the Agent vault and are never shown to you; you receive only the stored names. Use a name later in shell_execute "secrets". Never ask for secrets in chat.',
+        'Manage user secrets in the Agent vault. list returns names only. request asks the user to enter secrets in a secure form. save stores a secret you already have: put the value in a temporary file with a command that does not print it, save by value_file, then delete the file. delete removes names the user approves. Values are never shown to you.',
     'parameters': {
       'type': 'object',
       'properties': {
-        ..._secretFormBackgroundProperties,
+        'action': {
+          'type': 'string',
+          'enum': ['list', 'request', 'save', 'delete'],
+        },
         'reason': {
           'type': 'string',
-          'description': 'Why the secrets are needed, shown to the user.',
+          'description': 'request: why the secrets are needed.',
         },
         'fields': {
           'type': 'array',
@@ -405,7 +408,7 @@ const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
               'name': {
                 'type': 'string',
                 'description':
-                    'Environment variable name the value is stored and injected under, for example DATABASE_PASSWORD.',
+                    'Environment variable name the value is stored and injected under.',
               },
               'label': {
                 'type': 'string',
@@ -413,12 +416,11 @@ const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
               },
               'description': {
                 'type': 'string',
-                'description': 'Where the user can find this value.',
+                'description': 'Where to find this value.',
               },
               'masked': {
                 'type': 'boolean',
-                'description':
-                    'Hide the typed value (default true). Use false only for non-sensitive inputs such as a username.',
+                'description': 'Hide the typed value (default true).',
               },
               'required': {
                 'type': 'boolean',
@@ -429,34 +431,25 @@ const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
             'additionalProperties': false,
           },
         },
-      },
-      'required': ['reason', 'fields'],
-      'additionalProperties': false,
-    },
-  },
-  'system_list_secrets': {
-    'description':
-        'List the names of user secrets stored in the Agent vault. Values are never returned.',
-    'parameters': {
-      'type': 'object',
-      'properties': {},
-      'additionalProperties': false,
-    },
-  },
-  'system_delete_secret': {
-    'description':
-        'Permanently delete user secrets from the Agent vault by name. The user must approve.',
-    'parameters': {
-      'type': 'object',
-      'properties': {
+        'name': {'type': 'string', 'description': 'save: the secret name.'},
+        'value_file': {
+          'type': 'string',
+          'description': 'save: a file holding the value; the recommended way.',
+        },
+        'value': {
+          'type': 'string',
+          'description': 'save: the value directly, only when already visible.',
+        },
         'names': {
           'type': 'array',
           'minItems': 1,
           'maxItems': 16,
           'items': {'type': 'string'},
+          'description': 'delete: the secret names to remove.',
         },
+        ..._secretFormBackgroundProperties,
       },
-      'required': ['names'],
+      'required': ['action'],
       'additionalProperties': false,
     },
   },
@@ -619,9 +612,7 @@ void main() {
           'client_screenshot',
           'skill_load',
           'system_ask_user',
-          'system_delete_secret',
-          'system_list_secrets',
-          'system_request_secret',
+          'system_secrets',
           'web_fetch',
           'web_search',
           'tool_call',

@@ -201,7 +201,7 @@ class UserSecretMetadataRepository {
   ///
   /// Called by `UserSecretCatalog.list()` so a row cannot outlive its vault
   /// entry after a deletion that happened elsewhere (the model's
-  /// `system_delete_secret`, a vault entry removed outside this Agent). The
+  /// `system_secrets` delete action, a vault entry removed outside this Agent). The
   /// vault remains the authority for which secrets exist.
   List<String> pruneExcept(Set<String> names) {
     final orphans = [

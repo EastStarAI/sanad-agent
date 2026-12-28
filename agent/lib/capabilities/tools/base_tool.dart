@@ -16,6 +16,13 @@ abstract class BaseTool {
   /// the runtime must not maintain ad-hoc allow-lists for replay safety.
   bool get restartReplaySafe => false;
 
+  /// Whether a call with [arguments] may be re-executed after a crash.
+  ///
+  /// Defaults to [restartReplaySafe]; a tool whose actions differ narrows it
+  /// per call.
+  bool restartReplaySafeFor(Map<String, dynamic> arguments) =>
+      restartReplaySafe;
+
   /// Whether the tool participates in run-scoped cooperative cancellation.
   ///
   /// Defaults to false. Tools that spawn side effects must opt in explicitly.
@@ -27,6 +34,13 @@ abstract class BaseTool {
   /// after the turn that started it, with its own cancellation owner. The
   /// shell is the first: its process tree is owned by the task scope.
   bool get backgroundCapable => false;
+
+  /// Whether a call with [arguments] may move to the background.
+  ///
+  /// Defaults to [backgroundCapable]; a tool whose actions differ narrows it
+  /// per call.
+  bool backgroundCapableFor(Map<String, dynamic> arguments) =>
+      backgroundCapable;
 
   /// The wording of the shared background arguments this tool advertises when
   /// it is [backgroundCapable].

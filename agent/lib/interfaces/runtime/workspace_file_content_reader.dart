@@ -6,10 +6,10 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/project_env_redactor.dart';
+import 'package:sanad_agent/capabilities/runtime/workspace_tools/sanad_owned_paths.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/workspace_file_content_policy.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/workspace_tools_utils.dart';
 import 'package:sanad_agent/core/constants.dart';
-import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
 
 /// The authenticated caller of one workspace file read.
@@ -422,33 +422,21 @@ class WorkspaceFileContentReader {
       );
     }
     // Fold protected names even on sensitive volumes; do not guess the mount's rules.
-    if (_isWithin(p.join(root, '.sanad').toLowerCase(), target.toLowerCase())) {
+    if (await SanadOwnedPaths.isProtected(
+      workspaceRoot: root,
+      target: target,
+      protectedRoots: _protectedRoots(),
+    )) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.protectedPath,
       );
     }
-    await _refuseProtected(target, root);
     if (cursor.toLowerCase() != target.toLowerCase()) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.symlinkRefused,
       );
     }
     return target;
-  }
-
-  Future<void> _refuseProtected(String target, String root) async {
-    final foldedPath = target.toLowerCase();
-    for (final protected in _protectedRoots()) {
-      final trimmed = protected.trim();
-      if (trimmed.isEmpty) continue;
-      final canonical = await _canonicalRoot(trimmed);
-      if (_isWithin(canonical.toLowerCase(), foldedPath) &&
-          !_allowsManagedFile(canonical, root, target)) {
-        throw const WorkspaceFileReadException(
-          WorkspaceFileReadErrorCode.protectedPath,
-        );
-      }
-    }
   }
 
   /// The one best-effort recheck: visible path and stat changes are refused.
@@ -560,33 +548,4 @@ class WorkspaceFileContentReader {
       '$relativePath|${stat.size}|${stat.modified.microsecondsSinceEpoch}|'
       '${stat.changed.microsecondsSinceEpoch}';
 
-  static bool _allowsManagedFile(String protected, String root, String target) {
-    try {
-      if (protected != SanadHomeBootstrap.state().canonicalRoot()) return false;
-      // Creation uses identity Home. Do not fold case for an allow rule.
-      final managed = SanadHomeBootstrap.identity().child(
-        SanadHomeBootstrap.managedWorkspacesDirectoryName,
-      );
-      if (p.dirname(managed) != protected) return false;
-      final prefix = '$managed${p.separator}';
-      return root.startsWith(prefix) &&
-          target.startsWith('$root${p.separator}') &&
-          !p
-              .split(target.substring(prefix.length).toLowerCase())
-              .contains('.sanad');
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<String> _canonicalRoot(String path) async {
-    try {
-      return await Directory(path).resolveSymbolicLinks();
-    } on FileSystemException {
-      return p.normalize(p.absolute(path));
-    }
-  }
-
-  static bool _isWithin(String root, String target) =>
-      p.equals(root, target) || p.isWithin(root, target);
 }

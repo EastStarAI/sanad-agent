@@ -55,6 +55,29 @@ void main() {
       expect(find.textContaining('Still running in the background'), findsNothing);
     });
 
+    testWidgets('a system_secrets request keeps the secret form row and wait', (
+      tester,
+    ) async {
+      await pumpMovedEvent(
+        tester,
+        toolName: 'system_secrets',
+        input: const {
+          'action': 'request',
+          'reason': 'connect',
+          'fields': [
+            {'name': 'DEMO_TOKEN', 'label': 'Token'},
+          ],
+        },
+      );
+
+      expect(find.byKey(const Key('moved_tool_waiting')), findsOneWidget);
+      expect(find.text('Waiting for your answer'), findsOneWidget);
+      expect(
+        find.textContaining('System Request Secret', findRichText: true),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('a permission wait says so in Arabic', (tester) async {
       await pumpMovedEvent(
         tester,
@@ -114,6 +137,7 @@ Future<void> pumpMovedEvent(
   Locale locale = const Locale('en'),
   bool expanded = false,
   String output = 'Still running in the background as task task-1.',
+  Map<String, dynamic> input = const {'query': 'test'},
 }) {
   return tester.pumpWidget(
     MaterialApp(
@@ -134,7 +158,7 @@ Future<void> pumpMovedEvent(
             },
             tool: {
               'name': toolName,
-              'input': {'query': 'test'},
+              'input': input,
               'output': output,
             },
           ),

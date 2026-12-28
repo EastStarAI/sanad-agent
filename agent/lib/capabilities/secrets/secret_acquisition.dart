@@ -5,11 +5,24 @@ import 'package:sanad_agent/evolution/db/user_secret_metadata_repository.dart';
 
 import 'user_secret_vault.dart';
 
-/// Tool names of the Plan 84 secret tools.
+/// Names of the one owner-only secret tool and its actions.
+///
+/// [request] is the pending secret-form `tool_name`: it stays the Plan 84
+/// `system_request_secret` so existing Clients, older phone apps and saved
+/// checkpoints keep working.
 abstract final class SecretToolNames {
+  static const tool = 'system_secrets';
   static const request = InteractiveRequestAnswer.secretRequestToolName;
-  static const list = 'system_list_secrets';
-  static const delete = 'system_delete_secret';
+  static const actionList = 'list';
+  static const actionRequest = 'request';
+  static const actionSave = 'save';
+  static const actionDelete = 'delete';
+  static const actions = <String>{
+    actionList,
+    actionRequest,
+    actionSave,
+    actionDelete,
+  };
 }
 
 /// One input the model asks the user for. [name] is the environment
@@ -138,7 +151,7 @@ class PreparedSecretDecision {
 
 /// Owner of the secret-request decision boundary (Plan 84).
 ///
-/// A client answers a pending `system_request_secret` with
+/// A client answers a pending secret form (`system_request_secret`) with
 /// `secret_values` (`{NAME: value}`) or a skip (`allowed: false`). The values
 /// are validated against the requested fields, written to [UserSecretVault]
 /// and dropped: the sanitized decision carries names and an outcome only, so

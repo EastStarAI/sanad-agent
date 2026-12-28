@@ -19,6 +19,7 @@ import 'continuation_checkpoint_coordinator.dart';
 import 'deferred_tool_result.dart';
 import 'run_cancellation_scope.dart';
 import 'tool_background_registry.dart';
+import 'tool_call_move_gate.dart';
 import 'tool_execution_callbacks.dart';
 import 'tool_output_guard.dart';
 import 'tool_result_history.dart';
@@ -65,12 +66,7 @@ class ToolExecutionCoordinator {
   static bool _defersMediaEvent(String toolName) =>
       ViewImageMediaMetadata.isMediaTool(toolName);
 
-  /// The additive start-event flag: false only for a background-capable call
-  /// whose turn may not move it. Absent (null) means the move is allowed.
-  bool? _backgroundMoveFlag(String toolName) {
-    if (registry.backgroundToolsAllowed) return null;
-    return registry.getTool(toolName)?.backgroundCapable == true ? false : null;
-  }
+  late final ToolCallMoveGate _moveGate = ToolCallMoveGate(registry);
 
   static String _eventInputFor(ToolCall toolCall) {
     if (toolCall.name != 'view_image') return jsonEncode(toolCall.arguments);
@@ -118,10 +114,7 @@ class ToolExecutionCoordinator {
     final typedResults = <String, ToolExecutionResult>{};
     final toolCallsToRun = <ToolCall>[];
     final interruptedTools = <String, String>{};
-    final toolReplaySafety = <String, bool>{
-      for (final toolCall in toolCalls)
-        toolCall.id: registry.isRestartReplaySafe(toolCall.name),
-    };
+    final toolReplaySafety = _moveGate.restartReplaySafety(toolCalls);
 
     checkpointCoordinator.saveCheckpoint(
       ctx: ctx,
@@ -468,7 +461,7 @@ class ToolExecutionCoordinator {
             isStart: true,
             toolRunId: toolCall.id,
             startedAt: startedAt,
-            backgroundMove: _backgroundMoveFlag(toolCall.name),
+            backgroundMove: _moveGate.backgroundMoveFlag(toolCall),
           ),
         );
       }
@@ -481,9 +474,9 @@ class ToolExecutionCoordinator {
         ctx: ctx,
         removeCompletedToolCallIds: [toolCall.id],
         currentlyExecutingToolCallIds: [toolCall.id],
-        backgroundMoveBlockedToolCallIds: [
-          if (_backgroundMoveFlag(toolCall.name) == false) toolCall.id,
-        ],
+        backgroundMoveBlockedToolCallIds: _moveGate.backgroundMoveBlockedIds([
+          toolCall,
+        ]),
       );
 
       final execution = await _executeSingleToolCall(
@@ -611,7 +604,7 @@ class ToolExecutionCoordinator {
               isStart: true,
               toolRunId: toolCall.id,
               startedAt: startedAtByTool[toolCall.id],
-              backgroundMove: _backgroundMoveFlag(toolCall.name),
+              backgroundMove: _moveGate.backgroundMoveFlag(toolCall),
             ),
           );
         }),
@@ -627,10 +620,9 @@ class ToolExecutionCoordinator {
       ctx: ctx,
       removeCompletedToolCallIds: idsToRun,
       currentlyExecutingToolCallIds: idsToRun,
-      backgroundMoveBlockedToolCallIds: [
-        for (final tc in toolCallsToRun)
-          if (_backgroundMoveFlag(tc.name) == false) tc.id,
-      ],
+      backgroundMoveBlockedToolCallIds: _moveGate.backgroundMoveBlockedIds(
+        toolCallsToRun,
+      ),
     );
 
     final remainingExecuting = {...idsToRun};
@@ -803,7 +795,7 @@ class ToolExecutionCoordinator {
           isStart: true,
           toolRunId: toolCall.id,
           startedAt: startedAt,
-          backgroundMove: _backgroundMoveFlag(toolCall.name),
+          backgroundMove: _moveGate.backgroundMoveFlag(toolCall),
         ),
       );
     }
@@ -839,7 +831,11 @@ class ToolExecutionCoordinator {
       if (resolution == null) {
         typedResult = ToolRejection.forCall(registry, toolCall.name, argumentParseError: toolCall.argumentParseError);
       } else {
-        final backgroundRegistry = resolution.tool.backgroundCapable
+        // Only a call whose action may move gets the registry; the others
+        // run plainly, exactly as a non-background tool.
+        final backgroundRegistry =
+            resolution.tool.backgroundCapable &&
+                resolution.tool.backgroundCapableFor(resolution.arguments)
             ? _backgroundRegistry
             : null;
         ToolExecutionResult? lateResult;

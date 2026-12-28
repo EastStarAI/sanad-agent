@@ -12,7 +12,7 @@ class ToolConcurrencyEvaluator {
   static bool shouldParallelizeToolBatch(List<ToolCall> toolCalls) {
     if (toolCalls.length <= 1) return false;
 
-    const neverParallelTools = {'system_ask_user', 'system_request_secret'};
+    const neverParallelTools = {'system_ask_user', 'system_secrets'};
     const parallelSafeTools = {
       'tool_search',
       'tool_describe',
@@ -26,6 +26,9 @@ class ToolConcurrencyEvaluator {
     final reservedPaths = <String>{};
 
     for (final tc in toolCalls) {
+      // system_secrets never runs in parallel at all: save and delete are
+      // permissioned mutations, and every action takes the sequential path
+      // (not in parallelSafeTools); the explicit check pins the intent.
       if (neverParallelTools.contains(tc.name)) {
         return false;
       }
