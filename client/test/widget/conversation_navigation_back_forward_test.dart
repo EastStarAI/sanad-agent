@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:provider/provider.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -39,12 +40,15 @@ import 'package:sanad_client/features/home/presentation/screens/home_screen.dart
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/devices/models/device_client.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../helpers/fake_conversation_repository.dart';
 import '../helpers/fake_device_preferences_repository.dart';
@@ -197,6 +201,7 @@ void main() {
     Future<String>? splashBootstrap,
     bool settle = true,
     AppRouterBuilders builders = const AppRouterBuilders(),
+    RightPanelController? panelController,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -233,6 +238,11 @@ void main() {
         providers: [RepositoryProvider<SanadSocketService>.value(value: socket)],
         child: MultiBlocProvider(
           providers: [
+            // The app provides one controller above every page.
+            if (panelController != null) ...[
+              ChangeNotifierProvider<RightPanelController>.value(value: panelController),
+              BlocProvider<ProviderUsageCubit>.value(value: providerUsage),
+            ],
             BlocProvider<DeviceCubit>.value(value: deviceCubit),
             BlocProvider<AuthCubit>.value(value: authCubit),
             BlocProvider<GatewayConnectionCubit>.value(value: gatewayCubit),
@@ -456,6 +466,95 @@ void main() {
     ]);
     expect(history.snapshot.forwardStack, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  for (final (label, size, mobile) in const <(String, Size, bool)>[
+    ('desktop dock', Size(1400, 1000), false),
+    ('narrow sheet', Size(700, 900), false),
+    ('phone sheet', Size(390, 844), true),
+  ]) {
+    testWidgets('Schedules and Capabilities close the panel; returning restores it (971) $label', (tester) async {
+      if (mobile) {
+        AppPlatform.overrideIsMobile = true;
+        addTearDown(() => AppPlatform.overrideIsMobile = null);
+      }
+      final panel = RightPanelController();
+      addTearDown(panel.dispose);
+      const page = HomeScreen(deviceContent: SizedBox.shrink());
+      final router = await pumpHome(
+        tester,
+        AppRoutes.sessionLocation(deviceA.id, sessionA.id),
+        size: size,
+        panelController: panel,
+        builders: AppRouterBuilders(
+          schedulesBuilder: (context, state) => page,
+          capabilitiesBuilder: (context, state) => page,
+        ),
+      );
+      final panelToggle = find.byKey(const Key('right_panel_toggle_btn'));
+      await tester.tap(panelToggle);
+      await tester.pumpAndSettle();
+      // A file held open by the panel: leaving the page must keep it.
+      panel.openFile('lib/main.dart');
+      await tester.pumpAndSettle();
+      expect(panel.isOpen, isTrue);
+      final tabs = panel.tabs;
+      final active = panel.activeTab;
+
+      for (final location in [
+        AppRoutes.schedulesLocation(deviceA.id),
+        AppRoutes.capabilitiesLocation(deviceA.id),
+      ]) {
+        router.go(location);
+        await tester.pumpAndSettle();
+        expect(panel.isOpen, isFalse, reason: location);
+        expect(panelToggle, findsNothing, reason: location);
+        expect(find.byType(RightPanelSheet), findsNothing, reason: 'sheet over $location');
+
+        router.go(AppRoutes.sessionLocation(deviceA.id, sessionA.id));
+        await tester.pumpAndSettle();
+        expect(panel.isOpen, isTrue, reason: 'back from $location');
+        expect(panel.tabs, tabs);
+        expect(panel.activeTab, active);
+        expect(panelToggle, findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('closing every tab keeps the panel closed across a hosted page (971)', (tester) async {
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    const page = HomeScreen(deviceContent: SizedBox.shrink());
+    final router = await pumpHome(
+      tester,
+      AppRoutes.sessionLocation(deviceA.id, sessionA.id),
+      panelController: panel,
+      builders: AppRouterBuilders(
+        schedulesBuilder: (context, state) => page,
+        capabilitiesBuilder: (context, state) => page,
+      ),
+    );
+    await tester.tap(find.byKey(const Key('right_panel_toggle_btn')));
+    await tester.pumpAndSettle();
+    router.go(AppRoutes.schedulesLocation(deviceA.id));
+    await tester.pumpAndSettle();
+    router.go(AppRoutes.sessionLocation(deviceA.id, sessionA.id));
+    await tester.pumpAndSettle();
+    expect(panel.isOpen, isTrue);
+    for (final tab in panel.tabs) {
+      panel.close(tab);
+    }
+    await tester.pumpAndSettle();
+    expect(panel.isOpen, isFalse);
+    expect(panel.tabs, isEmpty);
+
+    router.go(AppRoutes.schedulesLocation(deviceA.id));
+    await tester.pumpAndSettle();
+    router.go(AppRoutes.sessionLocation(deviceA.id, sessionA.id));
+    await tester.pumpAndSettle();
+    expect(panel.isOpen, isFalse, reason: 'a closed panel must not reopen');
+    expect(panel.tabs, isEmpty, reason: 'closed tabs must not come back');
   });
 
   group('search result then New Conversation (Task 124 item 4)', () {
