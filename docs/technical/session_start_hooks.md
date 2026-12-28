@@ -82,11 +82,17 @@ Parsing rules:
   - overflow recovery in `RunnerRecoveryCoordinator`, before the history refresh
     and pending-steer delivery;
   - manual compaction in `SessionCompactAdmission._execute`, after the
-    compaction runner finishes and before the accepted reply.
+    compaction runner finishes and before the accepted reply. That call runs
+    under the manual reservation's cancellation scope, so Stop during the hook
+    cancels it, kills its process tree, and appends nothing; the reservation
+    settles the session as idle for the next input.
 
   The hook entry is appended after the committed summary boundary and before
   the next model request, so it sits past the boundary rather than inside the
   summarized source range. Failed or cancelled compactions run no compact hook.
+  A completed overflow or manual compaction records the orchestrator's
+  30-second automatic-compaction cooldown, so the request right after it does
+  not trigger another automatic compaction.
 
 All matching commands run in group order across the general then workspace
 documents, and in file order within a document. Every matching command still
@@ -142,7 +148,11 @@ classification, root/last-user lookups, route-notch lookups, title/search/fork
 roots, and history summary user counts exclude machine rows. Machine rows still
 count in `messageCount` and in the timeline. A hook row has no `input_kind`; it
 is never a root or last user, does not change title, search, unread state, or
-notifications, and does not affect the user-message count.
+notifications, and does not affect the user-message count. Compaction selection
+applies the same machine-entry rule: a hook row is never the newest retained
+exchange, never pairs as the user row of a retained assistant message, and
+never establishes continuity anchors such as `goal:`. The hook runs again
+after every compaction, so older hook text needs no retention.
 
 Model projection (`RunnerContextProjector.wrapMachineOriginForModel`) treats
 hook output as user-configured context: it prepends the neutral label

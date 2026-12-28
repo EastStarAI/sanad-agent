@@ -594,6 +594,7 @@ class RunnerRecoveryCoordinator {
                 case final SessionStartHookHost hookHost:
                   await hookHost.runSessionStartCompactionHooks();
               }
+              host.compactionOrchestrator.noteCompactionCompleted();
               host.refreshCanonicalHistoryAfterCompaction();
               host.deliverPendingSteersAtCompactionBoundary();
               return true;

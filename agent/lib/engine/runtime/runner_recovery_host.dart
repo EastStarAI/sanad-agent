@@ -2,6 +2,7 @@ import '../../core/models/message.dart';
 import '../adapters/llm_request_options.dart';
 import '../agent_context_assembler.dart';
 import '../context/compaction_tail_selector.dart';
+import 'runner_compaction_orchestrator.dart';
 import 'turn_route_state.dart';
 
 /// Host interface providing state and callbacks to the recovery coordinator
@@ -55,6 +56,9 @@ abstract class RunnerRecoveryHost {
 
   /// Opens the per-run automatic-compaction breaker.
   void markCompactionFailure();
+
+  /// Owns the automatic-compaction cooldown shared by every compaction seat.
+  RunnerCompactionOrchestrator get compactionOrchestrator;
 
   /// Whether the current logical model step is the first step of a promoted
   /// batch: it is dispatched un-compacted and stops honestly on hard overflow.

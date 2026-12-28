@@ -252,7 +252,10 @@ class SessionCompactAdmission {
         },
       );
       if (outcome?.status == CompactionStatus.completed) {
-        await compactionRunner.runSessionStartCompactionHooks();
+        await compactionRunner.runSessionStartCompactionHooks(
+          cancellationScope: reservation.cancellationScope,
+        );
+        compactionRunner.compactionOrchestrator.noteCompactionCompleted();
       }
       return (outcome: outcome, error: null);
     } catch (error) {

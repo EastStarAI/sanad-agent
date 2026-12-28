@@ -11,6 +11,7 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/compaction/compaction_summary_projection.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_codec.dart';
 import 'package:test/test.dart';
 
@@ -560,6 +561,88 @@ void main() {
       );
     });
 
+    test('a trailing hook entry is never the newest exchange or the '
+        'whole retained tail', () {
+      const selector = CompactionTailSelector(minimumRecentMessages: 1);
+      final timeline = [
+        IndexedConversationMessage(
+          rowId: 1,
+          message: Message(role: MessageRole.user, content: 'older request'),
+        ),
+        IndexedConversationMessage(
+          rowId: 2,
+          message: Message(role: MessageRole.assistant, content: 'older reply'),
+        ),
+        IndexedConversationMessage(
+          rowId: 3,
+          message: Message(role: MessageRole.user, content: 'current request'),
+        ),
+        IndexedConversationMessage(
+          rowId: 4,
+          message: Message(role: MessageRole.assistant, content: 'current reply'),
+        ),
+        IndexedConversationMessage(
+          rowId: 5,
+          message: Message(
+            role: MessageRole.user,
+            content: 'hook context after compaction',
+            metadata: const {
+              'message_id': 'hook:tail-1',
+              MessageHistoryIdentity.originKindKey:
+                  MessageHistoryIdentity.hookOriginKind,
+            },
+          ),
+        ),
+      ];
+
+      final selection = selector.select(timeline: timeline, tailTokenBudget: 0);
+
+      expect(selection.retainedTailRange.start.rowId, 3);
+      expect(selection.tailMessages.map((entry) => entry.rowId), [3, 4, 5]);
+      expect(selection.sourceRange.end.rowId, 2);
+    });
+
+    test('a hook row between the user and assistant rows does not replace '
+        'the real exchange in the retained tail', () {
+      const selector = CompactionTailSelector(minimumRecentMessages: 1);
+      final timeline = [
+        IndexedConversationMessage(
+          rowId: 1,
+          message: Message(role: MessageRole.user, content: 'older request'),
+        ),
+        IndexedConversationMessage(
+          rowId: 2,
+          message: Message(role: MessageRole.assistant, content: 'older reply'),
+        ),
+        IndexedConversationMessage(
+          rowId: 3,
+          message: Message(role: MessageRole.user, content: 'current request'),
+        ),
+        IndexedConversationMessage(
+          rowId: 4,
+          message: Message(
+            role: MessageRole.user,
+            content: 'hook context before the reply',
+            metadata: const {
+              'message_id': 'hook:tail-2',
+              MessageHistoryIdentity.originKindKey:
+                  MessageHistoryIdentity.hookOriginKind,
+            },
+          ),
+        ),
+        IndexedConversationMessage(
+          rowId: 5,
+          message: Message(role: MessageRole.assistant, content: 'current reply'),
+        ),
+      ];
+
+      final selection = selector.select(timeline: timeline, tailTokenBudget: 0);
+
+      expect(selection.retainedTailRange.start.rowId, 3);
+      expect(selection.tailMessages.map((entry) => entry.rowId), [3, 4, 5]);
+      expect(selection.sourceRange.end.rowId, 2);
+    });
+
     test('uses durable row identities independent of list indices', () {
       const selector = CompactionTailSelector(minimumRecentMessages: 2);
       final timeline = [
@@ -701,6 +784,27 @@ void main() {
         anchors.where((anchor) => anchor.key != 'tool_side_effect'),
         isEmpty,
       );
+    });
+
+    test('ignores semantic labels from a machine-origin hook entry', () {
+      final validator = CompactionContinuityValidator();
+
+      final anchors = validator.extractAnchors([
+        IndexedConversationMessage(
+          rowId: 1,
+          message: Message(
+            role: MessageRole.user,
+            content: 'goal: hook text\nblocker: hook blocker',
+            metadata: const {
+              'message_id': 'hook:anchor-1',
+              MessageHistoryIdentity.originKindKey:
+                  MessageHistoryIdentity.hookOriginKind,
+            },
+          ),
+        ),
+      ]);
+
+      expect(anchors, isEmpty);
     });
 
     test('keeps user-authored semantic labels as continuity anchors', () {

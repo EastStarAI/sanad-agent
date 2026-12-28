@@ -121,6 +121,11 @@ class RunnerCompactionOrchestrator {
 
   RunnerCompactionOrchestrator(this.host);
 
+  /// Records one completed compaction for the automatic-compaction cooldown.
+  void noteCompactionCompleted() {
+    lastCompactionCompletedAt = DateTime.now().toUtc();
+  }
+
   /// Opens the per-run automatic-compaction breaker.
   void markCompactionFailure() {
     autoCompactionBlockedForRun = true;
@@ -657,7 +662,7 @@ class RunnerCompactionOrchestrator {
           case final SessionStartHookHost hookHost:
             await hookHost.runSessionStartCompactionHooks();
         }
-        lastCompactionCompletedAt = DateTime.now().toUtc();
+        noteCompactionCompleted();
         autoCompactionBlockedForRun = false;
         CompactionFailureNotice.clear(_noticeStore, sessionId: host.sessionId);
         refreshCanonicalHistoryAfterCompaction();

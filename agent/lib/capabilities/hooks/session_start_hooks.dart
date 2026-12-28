@@ -16,7 +16,9 @@ import 'hook_settings.dart';
 /// path, so hooks never write a second history timeline.
 abstract interface class SessionStartHookHost {
   Future<void> runSessionStartTurnHooks({required bool hasPriorHistory});
-  Future<void> runSessionStartCompactionHooks();
+  Future<void> runSessionStartCompactionHooks({
+    RunCancellationScope? cancellationScope,
+  });
 }
 
 /// Runs configured SessionStart hooks and delivers non-empty output as one
@@ -90,6 +92,9 @@ class SessionStartHookService {
     required Future<void> Function(Message message) appendEntry,
     RunCancellationScope? cancellationScope,
   }) async {
+    if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
+      return;
+    }
     try {
       final workspacePath = _workspacePathFor?.call(sessionId)?.trim() ?? '';
       final cwd = _workingDirectory(workspacePath);
@@ -115,6 +120,9 @@ class SessionStartHookService {
       };
       final texts = <String>[];
       for (final command in matching) {
+        if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
+          return;
+        }
         final result = await _commandRunner.run(
           command: command.command,
           workingDirectory: cwd,
@@ -127,6 +135,9 @@ class SessionStartHookService {
         if (text != null && text.isNotEmpty) texts.add(text);
       }
       if (texts.isEmpty) return;
+      if (cancellationScope != null && !cancellationScope.isPublicationOpen) {
+        return;
+      }
       final content = _boundedOutput(texts.join('\n\n'));
       final message = Message(
         role: MessageRole.user,

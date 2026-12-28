@@ -23,12 +23,14 @@ mixin RunnerSessionStartHookHost implements SessionStartHookHost {
   }
 
   @override
-  Future<void> runSessionStartCompactionHooks() async {
+  Future<void> runSessionStartCompactionHooks({
+    RunCancellationScope? cancellationScope,
+  }) async {
     if (!getIt.isRegistered<SessionStartHookService>()) return;
     await getIt<SessionStartHookService>().runForCompaction(
       sessionId: sessionId,
       appendEntry: appendMachineEntry,
-      cancellationScope: cancellationScope,
+      cancellationScope: cancellationScope ?? this.cancellationScope,
     );
   }
 }

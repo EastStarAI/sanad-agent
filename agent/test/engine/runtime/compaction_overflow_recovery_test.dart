@@ -36,8 +36,12 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart
 import 'package:test/test.dart';
 
 class _OverflowAdapter implements LLMAdapter {
+  _OverflowAdapter({this.contextLimit = 4_096});
+
+  final int contextLimit;
+
   @override
-  Future<int> getContextLimit([String? modelOverride]) async => 4_096;
+  Future<int> getContextLimit([String? modelOverride]) async => contextLimit;
 
   @override
   Future<List<ModelOption>> getAvailableModels() async => const [];
@@ -105,6 +109,29 @@ class _CancelledOutcomeCoordinator extends CompactionCoordinator {
 
 class _FakeRuntimeService extends AgentRuntimeService {
   _FakeRuntimeService(super.config, super.repo);
+
+  LLMAdapter? turnAdapter;
+
+  @override
+  LLMAdapter adapterForTurn(
+    RouteSignature signature, {
+    required String sessionId,
+    String? requestId,
+    String? runId,
+    String? workItemId,
+    int? generation,
+    String? compactionId,
+  }) =>
+      turnAdapter ??
+      super.adapterForTurn(
+        signature,
+        sessionId: sessionId,
+        requestId: requestId,
+        runId: runId,
+        workItemId: workItemId,
+        generation: generation,
+        compactionId: compactionId,
+      );
 
   @override
   RouteSignature resolveSignature({String? providerId, String? modelId}) {
@@ -396,6 +423,68 @@ void main() {
       expect(coordinator.calls, 1);
     },
   );
+
+  test('a completed overflow compaction starts the automatic compaction '
+      'cooldown', () async {
+    const overflowError = LlmHttpException(
+      statusCode: 400,
+      body: 'maximum context length exceeded',
+      headers: {},
+      operation: 'chat.completions',
+    );
+    final adapter = _OverflowAdapter(contextLimit: 400_000);
+    (getIt<AgentRuntimeService>() as _FakeRuntimeService).turnAdapter = adapter;
+    final cooldownRunner = AgentRunner(
+      adapter,
+      ToolsRegistry(),
+      sessionManager,
+      existingSessionId: 'session-overflow',
+    );
+
+    final recovered = await cooldownRunner.debugTryOverflowCompactionRecovery(
+      error: overflowError,
+      providerInstanceId: 'provider-1',
+      modelId: 'gpt-4o',
+    );
+    expect(recovered, isTrue);
+    expect(boundaries.listLifecycleForSession('session-overflow'), hasLength(1));
+
+    final prospective = cooldownRunner.buildEffectiveHistory();
+    cooldownRunner.debugSetConfirmedInputUsageBaseline(
+      ConfirmedInputUsageBaseline(
+        routeSignature: getIt<AgentRuntimeService>().resolveSignature(
+          providerId: 'provider-1',
+          modelId: 'gpt-4o',
+        ),
+        inputTokens: 370_000,
+        conversationMessages: prospective,
+        systemPrompt: '',
+        runtimeContext: '',
+        toolSchemas: [
+          for (final schema in cooldownRunner.registry.payloadSchemas)
+            schema.toJson(),
+        ],
+      ),
+    );
+
+    getIt.registerSingleton<ContextCompactionEngine>(
+      ContextCompactionEngine(summarizer: StructuredCompactionSummarizer()),
+    );
+    await cooldownRunner.debugPrepareProviderHistory();
+
+    final pressure = cooldownRunner.debugLastPreflightPressure;
+    expect(pressure?.exceedsThreshold, isTrue, reason: '$pressure');
+    expect(
+      pressure!.estimatedRequestTokens,
+      lessThanOrEqualTo(pressure.effectiveInputBudget),
+    );
+    expect(
+      boundaries.listLifecycleForSession('session-overflow'),
+      hasLength(1),
+      reason: 'the cooldown must block a second automatic compaction right '
+          'after an overflow compaction',
+    );
+  });
 
   test('does not retry overflow compaction twice', () async {
     await runner.debugTryOverflowCompactionRecovery(
