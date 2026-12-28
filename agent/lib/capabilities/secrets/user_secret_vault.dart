@@ -1,6 +1,5 @@
 import 'package:sanad_agent/capabilities/permissions/child_process_security_contract.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
-import 'package:sanad_agent/core/secrets_redactor.dart';
 
 /// Owner of user secrets acquired through `system_request_secret` (Plan 84).
 ///
@@ -52,9 +51,6 @@ class UserSecretVault {
       }
     }
     await vaults.put(vaults.custom, entries);
-    for (final entry in entries.entries) {
-      SecretsRedactor.registerStoredValue(name: entry.key, value: entry.value);
-    }
   }
 
   /// Deletes [names]; returns the names that existed.

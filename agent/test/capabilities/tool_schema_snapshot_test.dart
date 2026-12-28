@@ -386,7 +386,7 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
 const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
   'system_secrets': {
     'description':
-        'Manage user secrets in the Agent vault. list returns names only. request asks the user to enter secrets in a secure form. save stores a secret you already have: put the value in a temporary file with a command that does not print it, save by value_file, then delete the file. delete removes names the user approves. Values are never shown to you. Use background options only with request.',
+        'Manage user secrets in the Agent vault. list returns names only. request asks the user to enter secrets in a secure form. save stores a secret you already have: value_file names a file holding the value (the recommended way: write it in a temporary file with a command that does not print it, save by value_file, then delete the file); an inline value stays in the conversation and is not hidden there, so prefer value_file. delete removes names the user approves. Values are never shown to you. Use background options only with request.',
     'parameters': {
       'type': 'object',
       'properties': {

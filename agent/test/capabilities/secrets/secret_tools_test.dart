@@ -14,7 +14,6 @@ import 'package:sanad_agent/capabilities/tools/system/shell_execute_tool.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
-import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/engine/tool_concurrency_evaluator.dart';
@@ -719,9 +718,6 @@ void main() {
         userSecrets.resolve(['DEMO_INLINE']).values['DEMO_INLINE'],
         secretValue,
       );
-      final redacted = const SecretsRedactor().redact('echo $secretValue');
-      expect(redacted, isNot(contains(secretValue)));
-      expect(redacted, contains('[REDACTED:DEMO_INLINE]'));
     });
 
     test('needs exactly one value source and a valid bounded value', () async {

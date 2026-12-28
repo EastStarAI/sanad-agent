@@ -2020,7 +2020,6 @@ The redactor covers, by shape:
 | Named assignment, including a CLI flag | `token=…`, `--password=hunt4` |
 | Named flag with the value in the next word | `--token abc123` |
 | JSON credential field | `"api_key":"…"` |
-| Exact stored user-secret value | registered on save by `UserSecretVault.store`, masked as `[REDACTED:<NAME>]` for any format |
 
 Matches are found on the original text and merged: every hit a region
 contains is unioned with the others it intersects, transitively, and the union
