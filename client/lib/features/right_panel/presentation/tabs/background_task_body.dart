@@ -118,7 +118,9 @@ class BackgroundTaskOutputBodyState extends State<BackgroundTaskOutputBody> with
           if (task.command.isNotEmpty) 'command': task.command,
           if (task.toolDetail.isNotEmpty) 'description': task.toolDetail,
         },
-        'output': {'output': _output ?? ''},
+        // The terminal tile unwraps a finished result envelope exactly as the
+        // conversation row does; running output stays as it is.
+        'output': _isRunning ? {'output': _output ?? ''} : (_output ?? ''),
       },
     );
     return ToolRowExpandedBox(

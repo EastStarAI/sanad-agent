@@ -592,6 +592,53 @@ void main() {
         adapter.answers,
         contains('background result handled'),
       );
+      await waitFor(
+        () => responses.any(
+          (response) =>
+              response.isComplete &&
+              response.message.role == MessageRole.assistant,
+        ),
+        reason: 'the continued turn emits its final result',
+      );
+      final finalResponse = responses.lastWhere(
+        (response) =>
+            response.isComplete &&
+            response.message.role == MessageRole.assistant,
+      );
+      expect(
+        finalResponse.message.content,
+        'background result handled',
+        reason: 'the final result holds only the continued answer text',
+      );
+      final completedSegments = responses
+          .where(
+            (response) =>
+                response.message.metadata?['canonical_event_type'] == 'thought',
+          )
+          .toList();
+      expect(completedSegments, hasLength(1));
+      final completedPayload =
+          completedSegments.single.message.metadata?['canonical_payload']
+              as Map;
+      expect(completedPayload['content'], 'first answer');
+      expect(completedPayload['status'], 'done');
+      final continuedChunkIndex = responses.indexWhere(
+        (response) =>
+            response.message.content == 'background result handled' &&
+            !response.isComplete,
+      );
+      expect(
+        continuedChunkIndex,
+        greaterThan(responses.indexOf(completedSegments.single)),
+      );
+      final assistantRows = sessions
+          .getMessages(sessionId)
+          .where((message) => message.role == MessageRole.assistant)
+          .toList();
+      expect(
+        assistantRows.map((message) => message.content).toList(),
+        ['first answer', 'background result handled'],
+      );
     },
   );
 

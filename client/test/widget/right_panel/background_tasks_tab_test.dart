@@ -1019,6 +1019,62 @@ void main() {
     expect(reads, ['task-new'], reason: 'a finished task never polls');
   });
 
+  testWidgets('Agent list: an opened finished task shows only the output phrase for done, failed and cancelled results', (tester) async {
+    final outputs = <String, String>{
+      'task-done': jsonEncode({
+        'output': 'Command executed successfully (no output).',
+        'duration_ms': 23541,
+        'exit_code': 0,
+      }),
+      'task-failed': jsonEncode({
+        'isError': true,
+        'output': 'Command failed with exit code 2.',
+        'duration_ms': 120,
+        'exit_code': 2,
+      }),
+      'task-cancelled': jsonEncode({
+        'isError': true,
+        'output': 'Command cancelled by user.',
+        'duration_ms': 38556,
+        'cleanup_outcome': 'exited',
+        'terminal_reason': 'cancelled_by_user',
+      }),
+    };
+    Future<AgentBackgroundTaskOutput?> read(String taskId) async => AgentBackgroundTaskOutput(
+      taskId: taskId,
+      state: BackgroundTaskState.done,
+      output: outputs[taskId]!,
+      truncated: false,
+    );
+
+    await pumpAgentTab(
+      tester,
+      view: agentView(
+        finished: [
+          agentTask('task-done', state: BackgroundTaskState.done),
+          agentTask('task-failed', state: BackgroundTaskState.error),
+          agentTask('task-cancelled', state: BackgroundTaskState.cancelled),
+        ],
+      ),
+      onReadOutput: read,
+      size: const Size(800, 1600),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> openAndExpect(String taskId, String expected) async {
+      await tester.tap(find.byKey(Key('background_task_$taskId')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(expected), findsOneWidget, reason: '$taskId shows its output phrase');
+      expect(find.textContaining('"duration_ms"'), findsNothing, reason: '$taskId hides the result envelope');
+      expect(find.textContaining('"output"'), findsNothing, reason: '$taskId hides the result envelope');
+    }
+
+    await openAndExpect('task-done', 'Command executed successfully (no output).');
+    await openAndExpect('task-failed', 'Command failed with exit code 2.');
+    await openAndExpect('task-cancelled', 'Command cancelled by user.');
+  });
+
   testWidgets('Agent list: failed, timed out and interrupted finished rows keep their state words', (tester) async {
     await pumpAgentTab(
       tester,
