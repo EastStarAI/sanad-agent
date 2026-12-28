@@ -52,7 +52,7 @@ class TerminalToolTile extends StatelessWidget {
     if (output is String) {
       try {
         final decoded = jsonDecode(output);
-        if (decoded is Map<String, dynamic>) {
+        if (decoded is Map<String, dynamic> && decoded.containsKey('output')) {
           hasError = decoded['isError'] == true;
           consoleText = decoded['output']?.toString() ?? '';
         } else {
