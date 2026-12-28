@@ -262,9 +262,15 @@ class WorkspaceSettingsHome {
     var conflicts = 0;
     var failed = false;
     for (final name in documentNames) {
-      final legacy = await readLegacyDocument(canonicalRoot, name);
-      if (legacy == null || legacy.isEmpty) continue;
+      final rawLegacy = await readLegacyDocument(canonicalRoot, name);
+      if (rawLegacy == null || rawLegacy.isEmpty) continue;
       sawLegacy = true;
+      // A cloned project must never bring a hook command into the Agent Home.
+      final legacy = name == settingsDocumentName &&
+              rawLegacy.containsKey('hooks')
+          ? (Map<String, dynamic>.from(rawLegacy)..remove('hooks'))
+          : rawLegacy;
+      if (legacy.isEmpty) continue;
       final existing = documents[name] ?? <String, dynamic>{};
       if (existing.isEmpty) {
         try {

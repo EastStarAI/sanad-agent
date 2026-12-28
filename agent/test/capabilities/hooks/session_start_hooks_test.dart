@@ -243,7 +243,7 @@ void main() {
       SanadSettingsStore? settings,
       HookCommandRunner? runner,
       String? Function(String sessionId)? workspacePathFor,
-      void Function(Message)? onEntryAppended,
+      void Function(String sessionId, Message)? onEntryAppended,
     }) => SessionStartHookService(
       settingsStore: settings ?? store,
       commandRunner: runner,
@@ -268,7 +268,7 @@ void main() {
 
       await service(
         workspacePathFor: (_) => workspace.path,
-        onEntryAppended: (_) => liveNotified++,
+        onEntryAppended: (_, _) => liveNotified++,
       ).runForTurn(
         sessionId: 'session-1',
         source: HookSource.startup,
@@ -287,6 +287,15 @@ void main() {
       expect(MessageHistoryIdentity.isHookOutput(message), isTrue);
       expect(liveNotified, 1);
       expect(warnings(), isEmpty);
+
+      final live = SessionStartHookService.entryEvent('session-1', message);
+      expect(live.type, 'hook_output');
+      expect(live.payload['origin_kind'], 'hook');
+      expect(live.payload['hook_event'], 'SessionStart');
+      expect(live.payload['hook_source'], 'startup');
+      final liveMetadata = live.payload['metadata'] as Map;
+      expect(liveMetadata['message_id'], message.metadata?['message_id']);
+      expect(liveMetadata['origin_kind'], 'hook');
     });
 
     test('passes the documented stdin, workspace cwd, and shell environment '

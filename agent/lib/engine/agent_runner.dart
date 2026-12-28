@@ -13,6 +13,8 @@ import 'runtime/tool_result_message.dart';
 import '../capabilities/registry/tools_registry.dart';
 import '../capabilities/models/tool_schema.dart';
 import '../capabilities/tools/memory_tool.dart';
+import '../capabilities/hooks/hook_settings.dart';
+import '../capabilities/hooks/session_start_hooks.dart';
 import 'adapters/llm_adapter.dart';
 import 'adapters/llm_request_options.dart';
 import '../core/di.dart';
@@ -82,7 +84,8 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry
         RunnerCompactionHost,
         RunnerResumeHost,
         RunnerContextHost,
-        RunnerStreamHost {
+        RunnerStreamHost,
+        SessionStartHookHost {
   static final Logger _logger = Logger('AgentRunner');
 
   final LLMAdapter adapter;
@@ -1698,6 +1701,27 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry
 
   @override
   set currentTurnStartIndex(int value) => _currentTurnStartIndex = value;
+
+  @override
+  Future<void> runSessionStartTurnHooks({required bool hasPriorHistory}) async {
+    if (!getIt.isRegistered<SessionStartHookService>()) return;
+    await getIt<SessionStartHookService>().runForTurn(
+      sessionId: sessionId,
+      source: hasPriorHistory ? HookSource.resume : HookSource.startup,
+      appendEntry: appendMachineEntry,
+      cancellationScope: cancellationScope,
+    );
+  }
+
+  @override
+  Future<void> runSessionStartCompactionHooks() async {
+    if (!getIt.isRegistered<SessionStartHookService>()) return;
+    await getIt<SessionStartHookService>().runForCompaction(
+      sessionId: sessionId,
+      appendEntry: appendMachineEntry,
+      cancellationScope: cancellationScope,
+    );
+  }
 
   @override
   bool consumeManualAmbiguousToolRecovery() {

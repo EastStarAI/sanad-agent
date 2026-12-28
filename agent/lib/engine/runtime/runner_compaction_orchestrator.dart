@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 
+import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../capabilities/models/tool_schema.dart';
 import '../../capabilities/registry/tools_registry.dart';
 import '../../core/agent_runtime_service.dart';
@@ -652,6 +653,10 @@ class RunnerCompactionOrchestrator {
         force: true,
       );
       if (outcome?.status == CompactionStatus.completed) {
+        switch (host) {
+          case final SessionStartHookHost hookHost:
+            await hookHost.runSessionStartCompactionHooks();
+        }
         lastCompactionCompletedAt = DateTime.now().toUtc();
         autoCompactionBlockedForRun = false;
         CompactionFailureNotice.clear(_noticeStore, sessionId: host.sessionId);

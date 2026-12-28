@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 
 import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/image/image_worker.dart';
+import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../capabilities/models/tool_schema.dart';
 import '../../core/agent_runtime_service.dart';
 import '../../core/config.dart';
@@ -650,6 +651,10 @@ class RunnerRecoveryCoordinator {
               force: true,
             );
             if (outcome?.status == CompactionStatus.completed) {
+              switch (host) {
+                case final SessionStartHookHost hookHost:
+                  await hookHost.runSessionStartCompactionHooks();
+              }
               host.refreshCanonicalHistoryAfterCompaction();
               host.deliverPendingSteersAtCompactionBoundary();
               return true;

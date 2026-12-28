@@ -6,9 +6,18 @@ import 'package:uuid/uuid.dart';
 import '../../core/models/message.dart';
 import '../../engine/runtime/run_cancellation_scope.dart';
 import '../../evolution/db/message_history_identity.dart';
+import '../../interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import '../mcp/sanad_settings_store.dart';
 import 'hook_command_runner.dart';
 import 'hook_settings.dart';
+
+/// Runner surface the hook seats need: the runner decides startup versus
+/// resume from its loaded history and appends through its own machine entry
+/// path, so hooks never write a second history timeline.
+abstract interface class SessionStartHookHost {
+  Future<void> runSessionStartTurnHooks({required bool hasPriorHistory});
+  Future<void> runSessionStartCompactionHooks();
+}
 
 /// Runs configured SessionStart hooks and delivers non-empty output as one
 /// machine-origin history entry through the runner's own append path.
@@ -19,7 +28,7 @@ class SessionStartHookService {
     HookCommandRunner? commandRunner,
     String? Function(String sessionId)? workspacePathFor,
     String? userHomeDirectory,
-    void Function(Message message)? onEntryAppended,
+    void Function(String sessionId, Message message)? onEntryAppended,
     Logger? logger,
   }) : _logger = logger ?? Logger('SessionStartHooks'),
        _loader =
@@ -41,7 +50,7 @@ class SessionStartHookService {
   final HookCommandRunner _commandRunner;
   final String? Function(String sessionId)? _workspacePathFor;
   final String? _userHomeDirectory;
-  final void Function(Message message)? _onEntryAppended;
+  final void Function(String sessionId, Message message)? _onEntryAppended;
   final Set<String> _firedSessions = {};
 
   /// Runs startup/resume hooks at most once per conversation in this process.
@@ -132,12 +141,46 @@ class SessionStartHookService {
         },
       );
       await appendEntry(message);
-      _onEntryAppended?.call(message);
+      _onEntryAppended?.call(sessionId, message);
     } catch (_) {
       _logger.warning(
         'SessionStart hook skipped after an unexpected error.',
       );
     }
+  }
+
+  /// The live canonical copy of one committed hook entry, carrying the same
+  /// id and metadata the history projection gives the persisted row.
+  static CanonicalEvent entryEvent(String sessionId, Message message) {
+    final metadata = message.metadata ?? const <String, dynamic>{};
+    final messageId = metadata['message_id']?.toString() ?? '';
+    final hookEvent =
+        metadata['hook_event']?.toString() ?? HookEvent.sessionStart.wireName;
+    final hookSource = metadata['hook_source']?.toString() ?? '';
+    final timestamp =
+        metadata['received_at']?.toString() ??
+        DateTime.now().toUtc().toIso8601String();
+    return CanonicalEvent(
+      type: CanonicalEventTypes.hookOutput,
+      sessionId: sessionId,
+      payload: {
+        'content': message.content ?? '',
+        'timestamp': timestamp,
+        'message_id': messageId,
+        'history_status': MessageHistoryIdentity.active,
+        'replay_eligible': false,
+        'origin_kind': MessageHistoryIdentity.hookOriginKind,
+        'hook_event': hookEvent,
+        'hook_source': hookSource,
+        'metadata': {
+          'message_id': messageId,
+          'origin_kind': MessageHistoryIdentity.hookOriginKind,
+          'hook_event': hookEvent,
+          'hook_source': hookSource,
+          'received_at': timestamp,
+        },
+      },
+    );
   }
 
   String? _workingDirectory(String workspacePath) {
