@@ -12,7 +12,9 @@ class SkillLoadToolTile extends StatelessWidget {
 
   final CanonicalEvent event;
 
-  const SkillLoadToolTile({super.key, required this.event});
+  final bool allowInlineImages;
+
+  const SkillLoadToolTile({super.key, required this.event, this.allowInlineImages = true});
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +40,7 @@ class SkillLoadToolTile extends StatelessWidget {
             width: double.infinity,
             child: AppMarkdownRenderer(
               data: document.markdown,
+              allowInlineImages: allowInlineImages,
               isFinal: true,
               onTapLink: (text, href, title) => openExternalUrl(href),
             ),

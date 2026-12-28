@@ -184,10 +184,6 @@ const Map<String, String> intentionalEnglish = <String, String>{
       'in-memory placeholder title replaced as soon as the session loads',
   r'lib/features/conversations/presentation/bloc/session_message_submission_coordinator.dart|${text.substring(0, 77)}...':
       'transport truncation marker applied to raw provider text',
-  'lib/features/conversations/presentation/widgets/tools/memory_tool_tile.dart|remove':
-      'protocol action token compared, never rendered as copy',
-  'lib/features/conversations/presentation/widgets/tools/memory_tool_tile.dart|replace':
-      'protocol action token compared, never rendered as copy',
   r'lib/infrastructure/platform/auto_update_service.dart|Could not check the signed update feed: $error':
       'diagnostic detail; the update UI renders localized copy',
   r'lib/infrastructure/platform/auto_update_service.dart|Release discovery failed with HTTP ${response.statusCode}.':

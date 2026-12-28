@@ -920,6 +920,8 @@
   "toolEditingFile": "Editing file...",
   "toolSearchingFiles": "Searching files...",
   "toolExecuting": "Executing tool...",
+  "showOriginalJson": "Show original JSON",
+  "hideOriginalJson": "Hide original JSON",
   "clientCli": "Client CLI",
   "clientCliDescription": "Allow command-line tools to relay Sanad commands to remote devices through this Client.",
   "enableClientCli": "Enable Client CLI",

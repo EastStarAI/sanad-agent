@@ -335,15 +335,16 @@ void main() {
     ),
   );
 
-  testWidgets('an awaiting moved shell call shows the background line when opened', (tester) async {
+  testWidgets('an awaiting moved shell call says Waiting for you when opened, with the link', (tester) async {
     var opened = 0;
     await tester.pumpWidget(
       host(movedCommand(state: 'awaiting_user'), openBackgroundTasks: () => opened++),
     );
-    expect(find.text('Running in the background'), findsNothing);
+    expect(find.text('Waiting for you'), findsNothing);
     await tester.tap(find.byType(InkWell).first);
     await tester.pumpAndSettle();
-    expect(find.text('Running in the background'), findsOneWidget);
+    expect(find.text('Waiting for you'), findsOneWidget);
+    expect(find.text('Running in the background'), findsNothing);
     await tester.tap(find.text('Open background tasks'));
     expect(opened, 1);
   });
