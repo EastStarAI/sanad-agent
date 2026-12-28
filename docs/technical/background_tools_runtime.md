@@ -416,6 +416,24 @@ of presenting as an unsupported Agent.
 
 ## Stop
 
+A `background_task` `stop` is the model ending its own task: the registry
+cancels the task scope with `RunCancellationReason.assistantStop`, so the
+command result says `Command stopped by the assistant.` with terminal reason
+`stopped_by_assistant` and the second entry says `cancelled by the assistant`.
+The durable task state stays `cancelled`. The user's own Stop (tool-row x,
+panel stop icon, list Cancel), a timeout, session deletion and a restart keep
+their exact wording and state. A claimed call whose scope closes while it runs
+reports `Error: Command stopped by the assistant.` for that stop alone.
+A question or secret wait, including one restored after restart, instead says
+that the task was cancelled by the assistant and the request was not answered.
+
+The `list` action is bounded: every live task (running or awaiting the user),
+then the 5 most recently finished tasks, then one line with the count of older
+finished tasks when there are any. `BackgroundToolTaskRepository.findListForSession`
+reads only those rows and that count, never the whole table. `output` and
+`stop` still resolve any task id of the conversation, including an unlisted
+finished one.
+
 Stop ends the session's interactive waits but not a call the background still
 owns. `SessionStopCoordinator` keeps the checkpoint of every card whose call
 has a non-terminal background record, deletes the rest, and the `stopped`

@@ -871,6 +871,7 @@ void main() {
     expect(await registry.cancelToolCall(sessionId, 'call-a'), isTrue);
 
     expect(cleaned, 1);
+    expect(first.cancellationScope.reason, RunCancellationReason.userStop);
     expect(registry.task(first.taskId), isNull);
     expect(
       registry.task(second.taskId),
@@ -879,6 +880,47 @@ void main() {
     );
     expect(await registry.cancelToolCall(sessionId, 'call-missing'), isFalse);
     registry.release(second);
+  });
+
+  test('a model stop reaches the task scope with its own reason', () async {
+    final task = register(toolCallId: 'call-assistant');
+    final gate = Completer<ToolExecutionResult>();
+    registry.move(task, future: gate.future);
+
+    final stopping = registry.cancelToolCall(
+      sessionId,
+      'call-assistant',
+      reason: RunCancellationReason.assistantStop,
+    );
+    expect(task.cancellationScope.reason, RunCancellationReason.assistantStop);
+    gate.complete(
+      ToolExecutionResult.text(
+        'Command stopped by the assistant.',
+        isError: true,
+      ),
+    );
+
+    expect(await stopping, isTrue);
+    expect(
+      records.findTask(task.taskId)!.status,
+      BackgroundToolTaskStatus.cancelled,
+    );
+  });
+
+  test('a claimed call stopped by the model reports the model wording',
+      () async {
+    final task = register(toolCallId: 'call-claimed-assistant');
+    await task.cancellationScope.cancel(
+      reason: RunCancellationReason.assistantStop,
+    );
+
+    final outcome = registry.claimedCancellationOutcome(task);
+
+    expect(
+      outcome.result.displayText,
+      'Error: Command stopped by the assistant.',
+    );
+    expect(outcome.block['state'], 'cancelled');
   });
 
   test('failed fingerprint writes stop retrying after the bound without '
