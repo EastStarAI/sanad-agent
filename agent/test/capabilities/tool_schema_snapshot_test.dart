@@ -386,7 +386,7 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
 const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
   'system_secrets': {
     'description':
-        'Manage user secrets in the Agent vault. list returns names only. request asks the user to enter secrets in a secure form. save stores a secret you already have: value_file names a file holding the value (the recommended way: write it in a temporary file with a command that does not print it, save by value_file, then delete the file); an inline value stays in the conversation and is not hidden there, so prefer value_file. delete removes names the user approves. Values are never shown to you. Use background options only with request.',
+        'Manage user secrets in the vault. list returns names. request asks the user to type secrets in a secure form; use it instead of writing it into a command when the user has the value or typed it in the conversation. delete removes approved names. save uses name and value_file: write the value alone into a temporary file with a command that does not print it (from the clipboard or another file, move it there the same way); the tool deletes that file. Never print a value. Background: request only.',
     'parameters': {
       'type': 'object',
       'properties': {
@@ -394,10 +394,7 @@ const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
           'type': 'string',
           'enum': ['list', 'request', 'save', 'delete'],
         },
-        'reason': {
-          'type': 'string',
-          'description': 'request: why the secrets are needed.',
-        },
+        'reason': {'type': 'string', 'description': 'request: why needed.'},
         'fields': {
           'type': 'array',
           'minItems': 1,
@@ -407,45 +404,33 @@ const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
             'properties': {
               'name': {
                 'type': 'string',
-                'description':
-                    'Environment variable name the value is stored and injected under.',
+                'description': 'Environment variable name.',
               },
-              'label': {
-                'type': 'string',
-                'description': 'Short label shown to the user.',
-              },
+              'label': {'type': 'string', 'description': 'Shown in the form.'},
               'description': {
                 'type': 'string',
-                'description': 'Where to find this value.',
+                'description': 'Where to find it.',
               },
               'masked': {
                 'type': 'boolean',
-                'description': 'Hide the typed value (default true).',
+                'description': 'Hide input (default true).',
               },
               'required': {
                 'type': 'boolean',
-                'description': 'Whether a value is required (default true).',
+                'description': 'Required (default true).',
               },
             },
             'required': ['name', 'label'],
             'additionalProperties': false,
           },
         },
-        'name': {'type': 'string', 'description': 'save: the secret name.'},
-        'value_file': {
-          'type': 'string',
-          'description': 'save: a file holding the value; the recommended way.',
-        },
-        'value': {
-          'type': 'string',
-          'description': 'save: the value directly, only when already visible.',
-        },
+        'name': {'type': 'string'},
+        'value_file': {'type': 'string'},
         'names': {
           'type': 'array',
           'minItems': 1,
           'maxItems': 16,
           'items': {'type': 'string'},
-          'description': 'delete: the secret names to remove.',
         },
         ..._secretFormBackgroundProperties,
       },

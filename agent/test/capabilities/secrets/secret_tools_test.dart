@@ -36,6 +36,7 @@ void main() {
   late Directory root;
   late Directory home;
   late Directory workspace;
+  late MemoryAgentSecretStore secretStore;
   late SecretVaults vaults;
   late UserSecretVault userSecrets;
   late PlatformRuntimeBridge bridge;
@@ -52,7 +53,8 @@ void main() {
     workspace = Directory('${root.path}/workspace')..createSync();
     setSanadHomeOverride(home.path);
     await SanadHomeBootstrap.identity().prepare();
-    vaults = await SecretVaults.open(store: MemoryAgentSecretStore());
+    secretStore = MemoryAgentSecretStore();
+    vaults = await SecretVaults.open(store: secretStore);
     userSecrets = UserSecretVault(vaults: () => vaults);
     bridge = PlatformRuntimeBridge(
       secretAcquisition: SecretAcquisition(vault: userSecrets),
@@ -104,6 +106,20 @@ void main() {
     userSecrets: vault ?? userSecrets,
     workspacePath: withoutWorkspace ? null : (workspacePath ?? workspace.path),
   );
+
+  Directory createOutsideTempDirectory() {
+    final base = Platform.isWindows
+        ? Directory.systemTemp.parent
+        : Directory('/var/tmp');
+    if (base.existsSync()) {
+      try {
+        return base.createTempSync('sanad-secret-outside');
+      } on FileSystemException {
+        // Fall through to the working directory for hosts without /var/tmp.
+      }
+    }
+    return Directory.current.createTempSync('sanad-secret-outside');
+  }
 
   Map<String, dynamic> permissionRequest() {
     final event = events.firstWhere(
@@ -281,13 +297,16 @@ void main() {
     );
     expect(request.isError, isTrue);
     expect(jsonDecode(request.displayText)['status'], 'failed');
+    final file = File('${workspace.path}/unavailable.txt')
+      ..writeAsStringSync('dummy-unavailable\n');
     final save = await unavailable.executeResult({
       'action': 'save',
       'name': 'DEMO_A',
-      'value': secretValue,
-    }, context: context());
+      'value_file': file.path,
+    }, context: context(ws: workspace));
     expect(save.isError, isTrue);
-    expect(jsonEncode(save.displayText), isNot(contains(secretValue)));
+    expect(jsonEncode(save.displayText), isNot(contains('dummy-unavailable')));
+    expect(file.existsSync(), isTrue);
     expect(events, isEmpty);
   });
 
@@ -359,8 +378,10 @@ void main() {
           'status': 'saved',
           'name': 'DEMO_A',
           'replaced': true,
+          'file_deleted': true,
         });
         expect(result.displayText, isNot(contains('new-dummy-secret')));
+        expect(file.existsSync(), isFalse);
         expect(
           userSecrets.resolve(['DEMO_A']).values['DEMO_A'],
           'new-dummy-secret',
@@ -397,12 +418,175 @@ void main() {
           'status': 'saved',
           'name': 'DEMO_TMP',
           'replaced': false,
+          'file_deleted': true,
         });
+        expect(file.existsSync(), isFalse);
         expect(
           userSecrets.resolve(['DEMO_TMP']).values['DEMO_TMP'],
           'tmp-dummy-secret',
         );
       },
+    );
+
+    test(
+      'keeps a value_file outside the system temporary folders and reports it',
+      () async {
+        final outside = createOutsideTempDirectory();
+        addTearDown(() {
+          if (outside.existsSync()) outside.deleteSync(recursive: true);
+        });
+        final file = File('${outside.path}/value.txt')
+          ..writeAsStringSync('outside-dummy-secret\n');
+        final resolved = file.resolveSymbolicLinksSync();
+
+        final result = await toolUnderTest.executeResult({
+          'action': 'save',
+          'name': 'DEMO_OUTSIDE',
+          'value_file': file.path,
+        }, context: context(ws: workspace));
+
+        final payload = decisions.requests.single;
+        expect(payload['tool_input'], {
+          'name': 'DEMO_OUTSIDE',
+          'value_file': resolved,
+        });
+        expect(jsonDecode(result.displayText), {
+          'status': 'saved',
+          'name': 'DEMO_OUTSIDE',
+          'replaced': false,
+          'file_deleted': false,
+        });
+        expect(file.existsSync(), isTrue);
+        expect(
+          userSecrets.resolve(['DEMO_OUTSIDE']).values['DEMO_OUTSIDE'],
+          'outside-dummy-secret',
+        );
+      },
+    );
+
+    test(
+      'does not delete a link inside temp that resolves outside temp or its target',
+      () async {
+        final outside = createOutsideTempDirectory();
+        addTearDown(() {
+          if (outside.existsSync()) outside.deleteSync(recursive: true);
+        });
+        final target = File('${outside.path}/target.txt')
+          ..writeAsStringSync('linked-dummy-secret\n');
+        final temp = Directory.systemTemp.createTempSync('sanad-secret-link');
+        addTearDown(() {
+          if (temp.existsSync()) temp.deleteSync(recursive: true);
+        });
+        final link = Link('${temp.path}/value.txt')..createSync(target.path);
+
+        final result = await toolUnderTest.executeResult({
+          'action': 'save',
+          'name': 'DEMO_LINK',
+          'value_file': link.path,
+        }, context: context(ws: workspace));
+
+        expect(jsonDecode(result.displayText), {
+          'status': 'saved',
+          'name': 'DEMO_LINK',
+          'replaced': false,
+          'file_deleted': false,
+        });
+        expect(
+          FileSystemEntity.typeSync(link.path, followLinks: false),
+          FileSystemEntityType.link,
+        );
+        expect(target.existsSync(), isTrue);
+        expect(
+          userSecrets.resolve(['DEMO_LINK']).values['DEMO_LINK'],
+          'linked-dummy-secret',
+        );
+      },
+    );
+
+    test('deletes a value_file inside /tmp on macOS and Linux', () async {
+      final temp = Directory('/tmp').createTempSync('sanad-secret-tmp');
+      addTearDown(() {
+        if (temp.existsSync()) temp.deleteSync(recursive: true);
+      });
+      final file = File('${temp.path}/value.txt')
+        ..writeAsStringSync('slash-dummy-secret\n');
+
+      final result = await toolUnderTest.executeResult({
+        'action': 'save',
+        'name': 'DEMO_SLASH_TMP',
+        'value_file': file.path,
+      }, context: context(ws: workspace));
+
+      expect(jsonDecode(result.displayText), {
+        'status': 'saved',
+        'name': 'DEMO_SLASH_TMP',
+        'replaced': false,
+        'file_deleted': true,
+      });
+      expect(file.existsSync(), isFalse);
+      expect(
+        userSecrets.resolve(['DEMO_SLASH_TMP']).values['DEMO_SLASH_TMP'],
+        'slash-dummy-secret',
+      );
+    }, skip: !(Platform.isMacOS || Platform.isLinux));
+
+    test('keeps the value_file when the store fails', () async {
+      secretStore.corruptWrites = true;
+      final temp = Directory.systemTemp.createTempSync('sanad-secret-fail');
+      addTearDown(() {
+        if (temp.existsSync()) temp.deleteSync(recursive: true);
+      });
+      final file = File('${temp.path}/value.txt')
+        ..writeAsStringSync('failed-store-secret\n');
+
+      final result = await toolUnderTest.executeResult({
+        'action': 'save',
+        'name': 'DEMO_STORE_FAIL',
+        'value_file': file.path,
+      }, context: context(ws: workspace));
+
+      expect(result.isError, isTrue);
+      expect(jsonDecode(result.displayText)['status'], 'failed');
+      expect(file.existsSync(), isTrue);
+      expect(userSecrets.names(), isNot(contains('DEMO_STORE_FAIL')));
+    });
+
+    test(
+      'saves the secret and reports the file remains when only deletion fails',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('sanad-secret-ro');
+        final file = File('${temp.path}/value.txt')
+          ..writeAsStringSync('delete-fail-secret\n');
+        Process.runSync('chmod', ['555', temp.path]);
+        addTearDown(() {
+          Process.runSync('chmod', ['755', temp.path]);
+          if (temp.existsSync()) temp.deleteSync(recursive: true);
+        });
+
+        final result = await toolUnderTest.executeResult({
+          'action': 'save',
+          'name': 'DEMO_DELETE_FAIL',
+          'value_file': file.path,
+        }, context: context(ws: workspace));
+        Process.runSync('chmod', ['755', temp.path]);
+
+        expect(result.isError, isFalse);
+        final decoded = jsonDecode(result.displayText) as Map<String, dynamic>;
+        expect(decoded, {
+          'status': 'saved',
+          'name': 'DEMO_DELETE_FAIL',
+          'replaced': false,
+          'file_deleted': false,
+          'message': isA<String>(),
+        });
+        expect(decoded['message'], contains('remains'));
+        expect(file.existsSync(), isTrue);
+        expect(
+          userSecrets.resolve(['DEMO_DELETE_FAIL']).values['DEMO_DELETE_FAIL'],
+          'delete-fail-secret',
+        );
+      },
+      skip: Platform.isWindows,
     );
 
     test(
@@ -437,7 +621,9 @@ void main() {
           'status': 'saved',
           'name': 'DEMO_NO_WS',
           'replaced': false,
+          'file_deleted': true,
         });
+        expect(file.existsSync(), isFalse);
         expect(
           userSecrets.resolve(['DEMO_NO_WS']).values['DEMO_NO_WS'],
           'tmp-dummy-secret',
@@ -445,27 +631,30 @@ void main() {
       },
     );
 
-    test('a relative value_file without a workspace is a clear error', () async {
-      final noWorkspace = tool(
-        permissionBridge: decisions,
-        withoutWorkspace: true,
-      );
-      await expectLater(
-        noWorkspace.executeResult({
-          'action': 'save',
-          'name': 'DEMO_A',
-          'value_file': 'tmp.txt',
-        }, context: context()),
-        throwsA(
-          isA<FormatException>().having(
-            (error) => error.message,
-            'message',
-            contains('workspace'),
+    test(
+      'a relative value_file without a workspace is a clear error',
+      () async {
+        final noWorkspace = tool(
+          permissionBridge: decisions,
+          withoutWorkspace: true,
+        );
+        await expectLater(
+          noWorkspace.executeResult({
+            'action': 'save',
+            'name': 'DEMO_A',
+            'value_file': 'tmp.txt',
+          }, context: context()),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              contains('workspace'),
+            ),
           ),
-        ),
-      );
-      expect(decisions.requests, isEmpty);
-    });
+        );
+        expect(decisions.requests, isEmpty);
+      },
+    );
 
     test(
       'refuses a Sanad-owned file outside the workspace after resolving links',
@@ -474,8 +663,7 @@ void main() {
         addTearDown(() => temp.deleteSync(recursive: true));
         final homeFile = File('${home.path}/state.txt')
           ..writeAsStringSync('dummy');
-        final link = Link('${temp.path}/link.txt')
-          ..createSync(homeFile.path);
+        final link = Link('${temp.path}/link.txt')..createSync(homeFile.path);
 
         for (final subject in [
           toolUnderTest,
@@ -624,48 +812,6 @@ void main() {
       },
     );
 
-    test(
-      'inline value stays out of approval storage and a restored call fails clearly',
-      () async {
-        final result = await toolUnderTest.executeResult({
-          'action': 'save',
-          'name': 'DEMO_INLINE_STORAGE',
-          'value': secretValue,
-        }, context: context(ws: workspace));
-
-        final payload = decisions.requests.single;
-        final checkpoint = checkpoints.saved.singleWhere(
-          (saved) => saved.requestId == payload['request_id'],
-        );
-        expect(jsonEncode(payload), isNot(contains(secretValue)));
-        expect(jsonEncode(checkpoint.permissionPayload), isNot(contains(secretValue)));
-        expect(jsonEncode(checkpoint.toolArguments), isNot(contains(secretValue)));
-        expect(checkpoint.toolArguments, {
-          'action': 'save',
-          'name': 'DEMO_INLINE_STORAGE',
-          'replaces': <String>[],
-        });
-        expect(payload['approval_key'], 'system_secrets::save::name=DEMO_INLINE_STORAGE');
-        expect(jsonDecode(result.displayText)['status'], 'saved');
-
-        await expectLater(
-          toolUnderTest.executeResult(
-            Map<String, dynamic>.from(checkpoint.toolArguments),
-            context: context(ws: workspace),
-          ),
-          throwsA(
-            isA<FormatException>().having(
-              (error) => error.message,
-              'message',
-              contains('call save again'),
-            ),
-          ),
-        );
-        expect(decisions.requests, hasLength(1));
-        expect(userSecrets.names(), ['DEMO_INLINE_STORAGE']);
-      },
-    );
-
     test('strips only one trailing line break from a value file', () async {
       File(
         '${workspace.path}/two-lines.txt',
@@ -696,55 +842,111 @@ void main() {
       );
     });
 
-    test('an inline value never reaches the card or the result', () async {
-      final result = await toolUnderTest.executeResult({
-        'action': 'save',
-        'name': 'DEMO_INLINE',
-        'value': secretValue,
-      }, context: context(ws: workspace));
-
-      final payload = decisions.requests.single;
-      expect(payload['tool']['display_name'], 'Save Secret');
-      expect(payload['tool_input'], {'name': 'DEMO_INLINE'});
-      expect(payload['approval_key'], 'system_secrets::save::name=DEMO_INLINE');
-      expect(jsonEncode(payload), isNot(contains(secretValue)));
-      expect(jsonDecode(result.displayText), {
-        'status': 'saved',
-        'name': 'DEMO_INLINE',
-        'replaced': false,
-      });
-      expect(result.displayText, isNot(contains(secretValue)));
-      expect(
-        userSecrets.resolve(['DEMO_INLINE']).values['DEMO_INLINE'],
-        secretValue,
-      );
-    });
-
-    test('needs exactly one value source and a valid bounded value', () async {
-      for (final args in <Map<String, dynamic>>[
-        {'action': 'save', 'name': 'DEMO_A'},
-        {
+    test(
+      'file save keeps the path out of approval storage and a restored call fails clearly',
+      () async {
+        final file = File('${workspace.path}/checkpoint.txt')
+          ..writeAsStringSync('dummy-checkpoint\n');
+        final resolved = file.resolveSymbolicLinksSync();
+        final result = await toolUnderTest.executeResult({
           'action': 'save',
-          'name': 'DEMO_A',
-          'value': 'dummy',
-          'value_file': 'tmp.txt',
-        },
-        {'action': 'save', 'name': 'PATH', 'value': 'dummy'},
-        {'action': 'save', 'name': 'DEMO_A', 'value': ''},
-        {
-          'action': 'save',
-          'name': 'DEMO_A',
-          'value': 'x' * (UserSecretVault.maxValueLength + 1),
-        },
-        {'action': 'save', 'name': 'DEMO_A', 'value': '[REDACTED:DEMO_A]'},
-      ]) {
-        await expectLater(
-          toolUnderTest.executeResult(args, context: context(ws: workspace)),
-          throwsA(isA<FormatException>()),
-          reason: '${args.keys}',
+          'name': 'DEMO_CHECKPOINT',
+          'value_file': file.path,
+        }, context: context(ws: workspace));
+
+        final payload = decisions.requests.single;
+        final checkpoint = checkpoints.saved.singleWhere(
+          (saved) => saved.requestId == payload['request_id'],
         );
-      }
-      expect(decisions.requests, isEmpty);
+        expect(jsonEncode(payload), isNot(contains('dummy-checkpoint')));
+        expect(jsonEncode(payload), contains(resolved));
+        expect(
+          jsonEncode(checkpoint.permissionPayload),
+          isNot(contains('dummy-checkpoint')),
+        );
+        expect(jsonEncode(checkpoint.toolArguments), isNot(contains(resolved)));
+        expect(checkpoint.toolArguments, {
+          'action': 'save',
+          'name': 'DEMO_CHECKPOINT',
+          'replaces': <String>[],
+        });
+        expect(
+          payload['approval_key'],
+          'system_secrets::save::name=DEMO_CHECKPOINT::file=$resolved',
+        );
+        expect(jsonDecode(result.displayText)['status'], 'saved');
+
+        await expectLater(
+          toolUnderTest.executeResult(
+            Map<String, dynamic>.from(checkpoint.toolArguments),
+            context: context(ws: workspace),
+          ),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              contains('call save again'),
+            ),
+          ),
+        );
+        expect(decisions.requests, hasLength(1));
+        expect(userSecrets.names(), ['DEMO_CHECKPOINT']);
+      },
+    );
+
+    test(
+      'refuses an inline value through the argument check without repeating it',
+      () async {
+        final schema = toolUnderTest.toolSpec.inputSchema;
+        final properties = schema['properties'] as Map<String, dynamic>;
+        expect(properties.containsKey('value'), isFalse);
+        expect(properties.containsKey('value_file'), isTrue);
+        final file = File('${workspace.path}/valid.txt')
+          ..writeAsStringSync('dummy-valid\n');
+
+        for (final args in <Map<String, dynamic>>[
+          {'action': 'save', 'name': 'DEMO_A', 'value': secretValue},
+          {
+            'action': 'save',
+            'name': 'DEMO_A',
+            'value': secretValue,
+            'value_file': file.path,
+          },
+          {'action': 'save', 'name': 'DEMO_A'},
+          {'action': 'save', 'name': 'PATH', 'value_file': file.path},
+          {'action': 'save', 'name': 'DEMO_A', 'value_file': 123},
+        ]) {
+          await expectLater(
+            toolUnderTest.executeResult(args, context: context(ws: workspace)),
+            throwsA(
+              isA<FormatException>().having(
+                (error) => error.message,
+                'message',
+                isNot(contains(secretValue)),
+              ),
+            ),
+            reason: '${args.keys}',
+          );
+        }
+        expect(decisions.requests, isEmpty);
+        expect(file.existsSync(), isTrue);
+      },
+    );
+
+    test('a denial stores nothing and throws, keeping the file', () async {
+      decisions.allow = false;
+      final file = File('${workspace.path}/denied.txt')
+        ..writeAsStringSync('dummy-denied\n');
+      await expectLater(
+        toolUnderTest.executeResult({
+          'action': 'save',
+          'name': 'DEMO_A',
+          'value_file': file.path,
+        }, context: context(ws: workspace)),
+        throwsA(isA<ToolPermissionDeniedException>()),
+      );
+      expect(userSecrets.names(), isEmpty);
+      expect(file.existsSync(), isTrue);
     });
 
     test(
@@ -809,17 +1011,20 @@ void main() {
       },
     );
 
-    test('a denial stores nothing and throws', () async {
+    test('a denial stores nothing and throws, keeping the file', () async {
       decisions.allow = false;
+      final file = File('${workspace.path}/denied.txt')
+        ..writeAsStringSync('dummy-denied\n');
       await expectLater(
         toolUnderTest.executeResult({
           'action': 'save',
           'name': 'DEMO_A',
-          'value': secretValue,
+          'value_file': file.path,
         }, context: context(ws: workspace)),
         throwsA(isA<ToolPermissionDeniedException>()),
       );
       expect(userSecrets.names(), isEmpty);
+      expect(file.existsSync(), isTrue);
     });
 
     test(
@@ -828,24 +1033,31 @@ void main() {
         decisions.scope = 'session';
         final toolWithManager = toolUnderTest;
         final ctx = context(ws: workspace);
+        final fileA = File('${workspace.path}/a.txt')
+          ..writeAsStringSync('dummy-a');
+        final fileB = File('${workspace.path}/b.txt')
+          ..writeAsStringSync('dummy-b');
+        final resolvedA = fileA.resolveSymbolicLinksSync();
+        final resolvedB = fileB.resolveSymbolicLinksSync();
 
         await toolWithManager.executeResult({
           'action': 'save',
           'name': 'DEMO_A',
-          'value': 'dummy-a',
+          'value_file': fileA.path,
         }, context: ctx);
         expect(decisions.requests, hasLength(1));
+        fileA.writeAsStringSync('dummy-a2');
         await toolWithManager.executeResult({
           'action': 'save',
           'name': 'DEMO_A',
-          'value': 'dummy-a2',
+          'value_file': fileA.path,
         }, context: ctx);
         expect(decisions.requests, hasLength(1));
 
         await toolWithManager.executeResult({
           'action': 'save',
           'name': 'DEMO_B',
-          'value': 'dummy-b',
+          'value_file': fileB.path,
         }, context: ctx);
         expect(decisions.requests, hasLength(2));
         await toolWithManager.executeResult({
@@ -858,8 +1070,8 @@ void main() {
             .map((request) => request['approval_key'])
             .toList();
         expect(keys, [
-          'system_secrets::save::name=DEMO_A',
-          'system_secrets::save::name=DEMO_B',
+          'system_secrets::save::name=DEMO_A::file=$resolvedA',
+          'system_secrets::save::name=DEMO_B::file=$resolvedB',
           'system_secrets::delete::names=DEMO_A',
         ]);
       },
@@ -883,13 +1095,20 @@ void main() {
           ),
         );
         final ctx = context(ws: workspace);
+        final temp = Directory.systemTemp.createTempSync('sanad-secret-full');
+        addTearDown(() {
+          if (temp.existsSync()) temp.deleteSync(recursive: true);
+        });
+        final file = File('${temp.path}/value.txt')
+          ..writeAsStringSync('$secretValue\n');
 
         final saved = await fullAccess.executeResult({
           'action': 'save',
           'name': 'DEMO_A',
-          'value': secretValue,
+          'value_file': file.path,
         }, context: ctx);
         expect(saved.isError, isFalse);
+        expect(file.existsSync(), isFalse);
         expect(decisions.requests, isEmpty);
 
         final deleted = await fullAccess.executeResult({

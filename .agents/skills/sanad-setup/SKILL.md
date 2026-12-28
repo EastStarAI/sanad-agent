@@ -41,7 +41,11 @@ its catalog are present in the installed release.
 - Never overwrite, reset, clean, stash, commit, or discard a dirty repository
   unless the user explicitly authorizes that exact action.
 - Credentials that must reach the Agent are collected with
-  `system_secrets` (`action: "request"`) or the Client's secret form; never through chat.
+  `system_secrets`: use `action: "request"` (or the Client's secret form) when
+  the user has the value or typed it in the conversation; never through chat.
+  If the value is already in a temporary file, use `action: "save"` with
+  `value_file` only; the tool deletes that file when it is inside the system
+  temporary folder. Never print a value.
 - Never disable operating-system security controls and never overwrite Sanad
   Home, user workspaces, repositories, or unrelated local files.
 - Read the release notes before describing current signing or platform support.

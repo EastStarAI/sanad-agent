@@ -91,10 +91,12 @@ outside the conversation (sharing the durable checkpoint path of
 `system_ask_user` through `InteractiveUserInput`, and keeping the Plan 84
 `system_request_secret` tool name in its checkpoint and request payload so
 existing Clients and saved checkpoints keep working), `list` returns names
-only, `save` stores a value the model obtained (preferably by `value_file`,
-approval card first; an absolute path such as one in the system temporary
-folder works with or without a workspace), and `delete` removes names after an
-explicit approval.
+only, `save` stores a value from a file (`value_file` only; an inline value is
+refused) after an approval card; an absolute path such as one in the system
+temporary folder works with or without a workspace, the file holds only the
+value, and after a successful store the tool deletes it only when the resolved
+path lies inside the system temporary folder (the result reports whether it did),
+and `delete` removes names after an explicit approval.
 The model receives names and an outcome, never a value, and uses a stored name
 only through `shell_execute` `secrets`.
 

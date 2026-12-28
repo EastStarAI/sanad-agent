@@ -38,10 +38,10 @@ ToolExecutionResult _ownerRequired() => ToolExecutionResult.text(
 /// `list` returns names only. `request` asks the user for secrets through the
 /// Sanad Client form; its pending request keeps the Plan 84
 /// `system_request_secret` tool name so existing Clients and checkpoints keep
-/// working. `save` stores a secret the model already obtained, preferably by
-/// `value_file`. `delete` removes names the user approves. No path returns a
-/// value: results, the permission card, checkpoints of the form, logs and
-/// errors carry names and outcomes only.
+/// working. `save` stores a secret from a file and deletes that file only when
+/// it is inside the system temporary folder. `delete` removes names the user
+/// approves. No path returns a value: results, the permission card, checkpoints
+/// of the form, logs and errors carry names and outcomes only.
 class SystemSecretsTool extends SpecBackedTool {
   SystemSecretsTool({
     required InteractiveUserInput userInput,
@@ -91,14 +91,14 @@ class SystemSecretsTool extends SpecBackedTool {
     name: SecretToolNames.tool,
     displayName: 'Secrets',
     description:
-        'Manage user secrets in the Agent vault. list returns names only. '
-        'request asks the user to enter secrets in a secure form. save stores '
-        'a secret you already have: value_file names a file holding the value '
-        '(the recommended way: write it in a temporary file with a command '
-        'that does not print it, save by value_file, then delete the file); '
-        'an inline value stays in the conversation and is not hidden there, '
-        'so prefer value_file. delete removes names the user approves. Values '
-        'are never shown to you. Use background options only with request.',
+        'Manage user secrets in the vault. list returns names. request asks the '
+        'user to type secrets in a secure form; use it instead of writing it '
+        'into a command when the user has the value or typed it in the '
+        'conversation. delete removes approved names. save uses name and '
+        'value_file: write the value alone into a temporary file with a '
+        'command that does not print it (from the clipboard or another file, '
+        'move it there the same way); the tool deletes that file. Never print '
+        'a value. Background: request only.',
     inputSchema: {
       'type': 'object',
       'properties': {
@@ -106,10 +106,7 @@ class SystemSecretsTool extends SpecBackedTool {
           'type': 'string',
           'enum': ['list', 'request', 'save', 'delete'],
         },
-        'reason': {
-          'type': 'string',
-          'description': 'request: why the secrets are needed.',
-        },
+        'reason': {'type': 'string', 'description': 'request: why needed.'},
         'fields': {
           'type': 'array',
           'minItems': 1,
@@ -119,46 +116,33 @@ class SystemSecretsTool extends SpecBackedTool {
             'properties': {
               'name': {
                 'type': 'string',
-                'description':
-                    'Environment variable name the value is '
-                    'stored and injected under.',
+                'description': 'Environment variable name.',
               },
-              'label': {
-                'type': 'string',
-                'description': 'Short label shown to the user.',
-              },
+              'label': {'type': 'string', 'description': 'Shown in the form.'},
               'description': {
                 'type': 'string',
-                'description': 'Where to find this value.',
+                'description': 'Where to find it.',
               },
               'masked': {
                 'type': 'boolean',
-                'description': 'Hide the typed value (default true).',
+                'description': 'Hide input (default true).',
               },
               'required': {
                 'type': 'boolean',
-                'description': 'Whether a value is required (default true).',
+                'description': 'Required (default true).',
               },
             },
             'required': ['name', 'label'],
             'additionalProperties': false,
           },
         },
-        'name': {'type': 'string', 'description': 'save: the secret name.'},
-        'value_file': {
-          'type': 'string',
-          'description': 'save: a file holding the value; the recommended way.',
-        },
-        'value': {
-          'type': 'string',
-          'description': 'save: the value directly, only when already visible.',
-        },
+        'name': {'type': 'string'},
+        'value_file': {'type': 'string'},
         'names': {
           'type': 'array',
           'minItems': 1,
           'maxItems': maxNames,
           'items': {'type': 'string'},
-          'description': 'delete: the secret names to remove.',
         },
       },
       'required': ['action'],
@@ -270,36 +254,33 @@ class SystemSecretsTool extends SpecBackedTool {
       throw const FormatException('name must be a valid secret name.');
     }
     final rawFile = args['value_file'];
-    final rawValue = args['value'];
-    if ((rawFile == null) == (rawValue == null)) {
+    if (args.containsKey('value')) {
       throw const FormatException(
-        'save needs exactly one of value_file or value. If this call was '
-        'restored while waiting for approval, call save again.',
+        'save takes value_file only; an inline value is not accepted. Write '
+        'the value alone into a temporary file and call save again.',
       );
     }
-    if (rawValue != null) {
-      if (rawValue is! String) {
-        throw const FormatException('value must be text.');
-      }
-      _refuseValue(name, rawValue);
+    if (rawFile == null) {
+      throw const FormatException(
+        'save needs value_file. If this call was restored while waiting for '
+        'approval, call save again.',
+      );
     }
-    final filePath = rawFile == null
-        ? null
-        : await _resolveValueFile(_requirePathText(rawFile));
+    final filePath = await _resolveValueFile(_requirePathText(rawFile));
     if (!_userSecrets.available) {
       return _failed('The Agent credential vault is not available.');
     }
     final replaced = _userSecrets.names().contains(name);
     final displayArguments = <String, dynamic>{
       'name': name,
-      'value_file': ?filePath,
+      'value_file': filePath,
       'replaces': ?(replaced ? [name] : null),
     };
     // The key names the action, the secret, and its file source; never a
     // value, so one grant covers only that save.
     final approvalKey =
         '${SecretToolNames.tool}::${SecretToolNames.actionSave}'
-        '::name=$name${filePath == null ? '' : '::file=$filePath'}';
+        '::name=$name::file=$filePath';
     await _permissionManager.ensureAuthorized(
       tool: _approvalSpec('Save Secret'),
       arguments: {
@@ -311,26 +292,29 @@ class SystemSecretsTool extends SpecBackedTool {
       approvalKeyOverride: approvalKey,
       permissionDisplayArguments: displayArguments,
     );
-    final String value;
-    if (filePath == null) {
-      value = rawValue! as String;
-    } else {
-      final currentPath = await _resolveValueFile(_requirePathText(rawFile!));
-      if (!p.equals(currentPath, filePath)) {
-        throw const FormatException(
-          'value_file changed after approval and no longer resolves to the '
-          'approved path.',
-        );
-      }
-      value = await _readValueFile(currentPath, name);
+    final currentPath = await _resolveValueFile(_requirePathText(rawFile));
+    if (!p.equals(currentPath, filePath)) {
+      throw const FormatException(
+        'value_file changed after approval and no longer resolves to the '
+        'approved path.',
+      );
     }
+    final value = await _readValueFile(currentPath, name);
     try {
       await _userSecrets.store({name: value});
     } catch (error) {
       return _failed('The Agent vault could not store the secret.');
     }
+    final deletion = await _deleteIfTemporary(filePath);
     return ToolExecutionResult.text(
-      jsonEncode({'status': 'saved', 'name': name, 'replaced': replaced}),
+      jsonEncode({
+        'status': 'saved',
+        'name': name,
+        'replaced': replaced,
+        'file_deleted': deletion.deleted,
+        if (deletion.remains)
+          'message': 'The secret was saved, but the temporary file remains.',
+      }),
     );
   }
 
@@ -397,6 +381,52 @@ class SystemSecretsTool extends SpecBackedTool {
       availability: base.availability,
       serverName: base.serverName,
     );
+  }
+
+  /// Deletes [resolvedPath] only when it lies inside a system temporary folder
+  /// and is still a regular file. A swapped link or another folder is never
+  /// deleted; a deletion failure is reported with [remains].
+  Future<({bool deleted, bool remains})> _deleteIfTemporary(
+    String resolvedPath,
+  ) async {
+    if (!await _isInsideSystemTemp(resolvedPath)) {
+      return (deleted: false, remains: false);
+    }
+    try {
+      final type = await FileSystemEntity.type(
+        resolvedPath,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.notFound) {
+        return (deleted: false, remains: false);
+      }
+      if (type != FileSystemEntityType.file) {
+        return (deleted: false, remains: true);
+      }
+      await File(resolvedPath).delete();
+      return (deleted: true, remains: false);
+    } on FileSystemException {
+      final exists = await File(resolvedPath).exists();
+      return (deleted: !exists, remains: exists);
+    }
+  }
+
+  static Future<bool> _isInsideSystemTemp(String resolvedPath) async {
+    final roots = <String>{};
+    Future<void> addRoot(String path) async {
+      try {
+        final dir = Directory(path);
+        if (await dir.exists()) {
+          roots.add(await dir.resolveSymbolicLinks());
+        }
+      } on FileSystemException {
+        // An unresolvable root is never trusted for deletion.
+      }
+    }
+
+    await addRoot(Directory.systemTemp.path);
+    if (Platform.isMacOS || Platform.isLinux) await addRoot('/tmp');
+    return roots.any((root) => p.isWithin(root, resolvedPath));
   }
 
   static ToolExecutionResult _failed(String message) =>
@@ -510,9 +540,7 @@ class SystemSecretsTool extends SpecBackedTool {
     final bytes = <int>[];
     try {
       while (bytes.length <= _maxValueFileBytes) {
-        final chunk = await handle.read(
-          _maxValueFileBytes + 1 - bytes.length,
-        );
+        final chunk = await handle.read(_maxValueFileBytes + 1 - bytes.length);
         if (chunk.isEmpty) break;
         bytes.addAll(chunk);
       }
