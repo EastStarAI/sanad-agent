@@ -98,6 +98,11 @@ rendered in the owner's language, not an English UI literal.
 ## Tracker account
 
 Follow the [account contract](../sanad-orchestrator/SKILL.md#3-communication), including its fallback.
+A new card is assigned to your own account while you shape it, and each Decision or Discussion
+card you open stays yours: record the owner's answer there, close it, restore your own shaping
+wait. Hand a shaped card ready to run to the Coordinator: assignee changed, `To Do`, one comment.
+A Decision the Coordinator opens stays the Coordinator's. Rank is planning work on any card, not
+taking it.
 
 In `local` mode see "Work-state mode".
 
@@ -149,9 +154,9 @@ whatever needs no decision; the owner asks when something is unclear.
 - **Rank** — how much of the workflow waits on it; the decision view shows the most blocking first.
 
 A Discussion uses the same Title and Task reference when it belongs to a card. List its questions
-and record its result on it. The Coordinator closes its own Discussion once the owner's reply is
-recorded. Link any resulting decision or task on its own card. The account contract applies to
-both types; in assignee mode, leave an unassigned Decision or Discussion alone.
+and record the result on it; whoever opened the card closes it. Link any resulting decision or task
+on its own card. The account contract applies to both types; in assignee mode, leave an unassigned
+one alone.
 
 In `local` mode see "Work-state mode".
 
@@ -172,19 +177,17 @@ In `local` mode see "Work-state mode".
 
 The Planner writes only what it owns:
 
-- New cards land in `Backlog`.
-- Scheduling sets `To Do` and the card's rank — on the owner's request or your own judgment; the
-  owner may change the rank at any time and the owner's change wins.
+- New cards land in `Backlog`, assigned to you while you shape them.
+- Scheduling sets the rank — on the owner's request or your own judgment; the owner may change it
+  at any time and wins — and hands the shaped card over (see "Tracker account").
 - Status `Decision` holds Decision and Discussion cards only. A card waiting on an owner decision
   or discussion carries `Blocked` with a reference to its linked Decision or Discussion card (D58);
   you set this while shaping, and the Coordinator handles an execution wait the same way (see
-  `sanad-orchestrator`). When the decision or discussion result is recorded, the Planner restores the
-  prior status of a shaping wait it set, and the Coordinator restores an execution wait.
+  `sanad-orchestrator`). When the result is recorded, the Planner closes its card and restores its shaping wait; the Coordinator closes its own and restores an execution wait.
 
 Decision and Discussion cards are not Planner-only: while the Planner creates them during shaping
 and records chat decisions, the Coordinator may itself create and link a Decision or Discussion
-card for a wait or an open topic it meets during execution, using the template and linkage
-contract in this skill.
+card for a wait or an open topic it meets during execution, using this template and linkage.
 
 Leave execution (`In Progress`, `Agentic Review`) and closure routing (`Owner Review`, `Closed`)
 to the Coordinator; only the owner closes `Owner Review`.
