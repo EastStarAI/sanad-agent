@@ -13,6 +13,7 @@ import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/background_task_source_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -213,6 +214,22 @@ class _HomeScreenState extends State<HomeScreen> {
                 messagesCubit: context.read<SessionMessagesCubit>(),
               ),
             ),
+            BlocProvider(
+              create: (context) {
+                final deviceCubit = context.read<DeviceCubit>();
+                final sessionCubit = context.read<SessionCubit>();
+                final capabilities = getIt<DeviceCapabilitiesStore>();
+                return BackgroundTaskSourceCubit(
+                  agentStates: deviceCubit.stream,
+                  agentState: () => deviceCubit.state,
+                  sessionStates: sessionCubit.stream,
+                  sessionState: () => sessionCubit.state,
+                  repository: context.read<ConversationRepository>(),
+                  supportsTaskSource: (deviceId) => capabilities.getForAgent(deviceId).supportsBackgroundTaskSource,
+                  capabilityChanges: capabilities.onUpdate,
+                );
+              },
+            ),
           ],
           child: NotificationPresenceReporter(
             destination: widget.destination,
@@ -272,6 +289,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   late final RightPanelTabRegistry _rightPanelTabRegistry;
   late final FilesTreeController _filesTreeController;
   late final FileViewerStore _fileViewerStore;
+  late final BackgroundTaskSourceCubit _backgroundTaskSource;
 
   /// One reveal intent from the Background tasks tab to the conversation.
   final PendingCardRevealController _pendingCardReveal = PendingCardRevealController();
@@ -326,6 +344,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     final fileSource = WorkspaceFileContentSource(context.read<ConversationCacheRepository>());
     _filesTreeController = FilesTreeController(source: fileSource);
     _fileViewerStore = FileViewerStore(source: fileSource);
+    _backgroundTaskSource = context.read<BackgroundTaskSourceCubit>();
     _rightPanelTabRegistry = composeRightPanelTabRegistry(
       controller: _rightPanelController,
       filesTreeController: _filesTreeController,
@@ -334,6 +353,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       onSkipWaitingRequest: _skipWaitingRequest,
       onOpenPendingCard: _openPendingCard,
       backgroundTasksProjection: _backgroundTasksProjection,
+      backgroundTaskSource: _backgroundTaskSource,
     );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -734,6 +754,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                         onOpenFile: _openFileInRightPanel,
                         pendingCardReveal: _pendingCardReveal,
                         backgroundTasksProjection: _backgroundTasksProjection,
+                        backgroundTaskSource: _backgroundTaskSource,
                       ),
                 );
                 return SchedulesChromeScope(

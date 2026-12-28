@@ -137,6 +137,26 @@ Widget _host(
 }
 
 void main() {
+  testWidgets('the conversation chevron stays synchronized when expansion reverses', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: EventTile(event: _toolEvent()))));
+    final chevron = find.byIcon(Icons.chevron_right);
+    await tester.tap(chevron);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.tap(chevron);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 75));
+
+    final rotation = tester.widget<RotationTransition>(
+      find.ancestor(of: chevron, matching: find.byType(RotationTransition)),
+    );
+    final body = tester.widget<SizeTransition>(
+      find.descendant(of: find.byType(EventTile), matching: find.byType(SizeTransition)).first,
+    );
+    expect(body.sizeFactor.value, greaterThan(0));
+    expect(rotation.turns.value, closeTo(body.sizeFactor.value / 4, 0.001));
+  });
+
   // Real glyph widths: the default test font is a fixed square, so a tick that
   // gains a digit could never show the shift this suite pins.
   setUpAll(() async {

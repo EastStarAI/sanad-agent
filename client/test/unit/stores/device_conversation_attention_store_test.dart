@@ -64,6 +64,29 @@ void main() {
     );
   });
 
+  test('a session background summary drives the sidebar pulse and its live counts signal', () async {
+    final changed = <String>[];
+    final subscription = store.backgroundTaskSummaries.changed.listen(changed.add);
+    addTearDown(subscription.cancel);
+
+    store.applyBackgroundTaskSummary('session-a', {'running': 1, 'awaiting': 0});
+    await Future<void>.delayed(Duration.zero);
+    expect(store.attentionStateFor('session-a').backgroundSummary.running, 1);
+    expect(store.attentionStateFor('session-a').showsBackgroundPulse, isTrue);
+    expect(changed, ['session-a']);
+
+    // The same counts again: no signal, no attention churn.
+    store.applyBackgroundTaskSummary('session-a', {'running': 1, 'awaiting': 0});
+    await Future<void>.delayed(Duration.zero);
+    expect(changed, ['session-a']);
+
+    // An absent object (0/0 omitted, or an older Agent) clears the pulse.
+    store.applyBackgroundTaskSummary('session-a', null);
+    await Future<void>.delayed(Duration.zero);
+    expect(store.attentionStateFor('session-a').showsBackgroundPulse, isFalse);
+    expect(changed, ['session-a', 'session-a']);
+  });
+
   test('identity-guarded clear cannot remove another permission request', () {
     store.activateSession('session-a');
     store.setPendingSuspendedRequest(

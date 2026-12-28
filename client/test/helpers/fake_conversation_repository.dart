@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_search
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
@@ -55,6 +56,16 @@ class FakeConversationRepository
   bool acknowledgeStopRecoverySucceeds = true;
   Completer<void>? acknowledgeStopRecoveryGate;
   final List<Map<String, String?>> acknowledgedStopRecoveries = [];
+
+  /// Agent background task source (Task 929): every list read records its
+  /// session and cursor; the responses are what the test sets.
+  final List<(String sessionId, String? cursor)> backgroundTaskListRequests = [];
+  final Map<String, AgentBackgroundTaskOutput> backgroundTaskOutputs = {};
+  AgentBackgroundTaskList? backgroundTaskListResponse;
+  Map<String, AgentBackgroundTaskList> backgroundTaskListResponseByCursor = {};
+  final StreamController<String> _backgroundTasksChangedController = StreamController.broadcast();
+
+  void emitBackgroundTasksChanged(String sessionId) => _backgroundTasksChangedController.add(sessionId);
 
   void emitStopRecovery(StopDraftRecovery recovery) {
     _stopRecoveriesController.add(recovery);
@@ -958,6 +969,28 @@ class FakeConversationRepository
   }) async {
     folderMutations.add({'op': 'delete', 'device_id': agent.id, 'path': path});
   }
+
+  @override
+  Stream<String> watchBackgroundTasksChanged(DeviceConfig agent) => _backgroundTasksChangedController.stream;
+
+  @override
+  Future<AgentBackgroundTaskList?> loadBackgroundTasks(
+    DeviceConfig agent,
+    String sessionId, {
+    int limit = 10,
+    String? cursor,
+  }) async {
+    backgroundTaskListRequests.add((sessionId, cursor));
+    if (cursor != null) return backgroundTaskListResponseByCursor[cursor];
+    return backgroundTaskListResponse;
+  }
+
+  @override
+  Future<AgentBackgroundTaskOutput?> loadBackgroundTaskOutput(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String taskId,
+  }) async => backgroundTaskOutputs[taskId];
 
   @override
   Future<List<CanonicalEvent>> loadSessionHistory(DeviceConfig agent, String sessionId) async {
