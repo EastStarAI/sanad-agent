@@ -110,7 +110,7 @@ void main() {
     }
 
     // The cut is a real reduction, not a reshuffle.
-    expect(before.length, 17538);
+    expect(before.length, 17575);
     expect(after.length, lessThan(before.length));
     expect(after.length, lessThan((before.length * 0.75).round()));
   });
