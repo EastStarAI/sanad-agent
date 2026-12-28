@@ -256,6 +256,11 @@ void main() {
     final summary = find.byKey(const Key('background_tasks_summary'));
     expect(summary, findsOneWidget);
     expect(find.text('2 running in the background, 1 waiting for you'), findsOneWidget);
+    expect(
+      find.descendant(of: summary, matching: find.byIcon(Icons.layers)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.sync_rounded), findsNothing);
     expect(tester.getTopLeft(summary).dy, greaterThan(tester.getTopLeft(title).dy));
 
     const skipActionKey = Key('background_tasks_skip_all');

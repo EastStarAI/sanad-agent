@@ -512,6 +512,53 @@ void main() {
       );
     });
 
+    test('delivery keeps the finish place and the list view reads the same rows', () {
+      final base = DateTime.utc(2026, 12, 28, 9);
+      BackgroundToolTaskRecord finished(String taskId, int minute) =>
+          BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: sessionId,
+            toolCallId: 'call-$taskId',
+            toolName: 'shell_execute',
+            runId: 'run-1',
+            generation: 3,
+            status: BackgroundToolTaskStatus.done,
+            movedAt: base,
+            createdAt: base,
+            updatedAt: base.add(Duration(minutes: minute)),
+          );
+      tasks.insertTask(finished('task-a', 0));
+      tasks.insertTask(finished('task-b', 1));
+      tasks.insertTask(finished('task-c', 2));
+      tasks.insertTask(record(taskId: 'task-live'));
+
+      // A page read before delivery keeps its cursor: delivery changes the
+      // bookkeeping state, not the finish instant.
+      final firstPage = tasks.findFinishedPage(sessionId, limit: 1);
+      expect(firstPage.records.single.taskId, 'task-c');
+      tasks.transition(
+        taskId: 'task-c',
+        to: BackgroundToolTaskStatus.delivered,
+        at: base.add(const Duration(hours: 1)),
+      );
+      final rest = tasks.findFinishedPage(
+        sessionId,
+        limit: 10,
+        beforeUpdatedAt: firstPage.records.single.updatedAt,
+        beforeTaskId: firstPage.records.single.taskId,
+      );
+      expect(rest.records.map((task) => task.taskId), ['task-b', 'task-a']);
+      expect(rest.hasMore, isFalse);
+
+      final list = tasks.findListForSession(sessionId, recentFinishedLimit: 2);
+      expect(list.live.map((task) => task.taskId), ['task-live']);
+      expect(
+        list.recentFinished.map((task) => task.taskId),
+        ['task-b', 'task-c'],
+      );
+      expect(list.olderFinishedCount, 1);
+    });
+
     test('every committed change reports its session exactly once per write', () {
       final changed = <String>[];
       final watched = BackgroundToolTaskRepository(

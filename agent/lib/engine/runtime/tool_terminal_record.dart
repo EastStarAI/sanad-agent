@@ -45,6 +45,10 @@ class ToolTerminalRecord {
   });
 
   static const cancelledMessage = 'Command cancelled by user.';
+  static const stoppedByAssistantMessage =
+      'Command stopped by the assistant.';
+  static const userStopReason = 'user_stop';
+  static const assistantStopReason = 'assistant_stop';
 
   factory ToolTerminalRecord.cancelled({
     required String sessionId,
@@ -54,8 +58,8 @@ class ToolTerminalRecord {
     String? modelStepId,
     required int generation,
     int? revision,
-    String reason = 'user_stop',
-    String message = cancelledMessage,
+    String reason = userStopReason,
+    String? message,
     String? cleanupOutcome,
     DateTime? startedAt,
   }) {
@@ -70,7 +74,11 @@ class ToolTerminalRecord {
       revision: revision ?? DateTime.now().microsecondsSinceEpoch,
       status: ToolTerminalStatus.cancelled,
       reason: reason,
-      message: message,
+      message:
+          message ??
+          (reason == assistantStopReason
+              ? stoppedByAssistantMessage
+              : cancelledMessage),
       isError: true,
       startedAt: startedAt?.toUtc() ?? terminalAt,
       terminalAt: terminalAt,
@@ -116,7 +124,9 @@ class ToolTerminalRecord {
   String get _stopClassTerminalReason {
     switch (status) {
       case ToolTerminalStatus.cancelled:
-        return 'cancelled_by_user';
+        return reason == assistantStopReason
+            ? 'stopped_by_assistant'
+            : 'cancelled_by_user';
       case ToolTerminalStatus.interrupted:
         return 'agent_interrupted';
       default:

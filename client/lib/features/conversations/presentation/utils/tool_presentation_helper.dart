@@ -582,6 +582,10 @@ class ToolPresentationHelper {
     if ((cleanTitle == 'Ran' || cleanTitle == 'تشغيل') && event.status == EventStatus.running) {
       return l10n?.statusRunning ?? (isArabic ? 'قيد التشغيل' : 'Running');
     }
+    if (cleanTitle == 'Ran' &&
+        event.metadata?['background_result_finished'] == true) {
+      return l10n?.backgroundTaskFinishedInBackground ?? 'Finished in the background';
+    }
     return localizedTitle(cleanTitle, isArabic: isArabic);
   }
 

@@ -58,6 +58,29 @@ void main() {
       expect(restored.isTerminalCancelled, isTrue);
     });
 
+    test('an assistant stop keeps its own wording and terminal reason', () {
+      final record = ToolTerminalRecord.cancelled(
+        sessionId: 'session-assistant',
+        toolCallId: 'call-assistant',
+        toolName: 'shell_execute',
+        runId: 'run-assistant',
+        generation: 1,
+        reason: ToolTerminalRecord.assistantStopReason,
+      );
+
+      final envelope =
+          jsonDecode(record.resultContent) as Map<String, dynamic>;
+
+      expect(envelope['output'], ToolTerminalRecord.stoppedByAssistantMessage);
+      expect(envelope['output'], 'Command stopped by the assistant.');
+      expect(envelope['terminal_reason'], 'stopped_by_assistant');
+      final restored = ToolTerminalRecord.fromCheckpointOutput(
+        record.toCheckpointOutput(arguments: const {'command': 'sleep 1'}),
+      );
+      expect(restored!.status, ToolTerminalStatus.cancelled);
+      expect(restored.message, 'Command stopped by the assistant.');
+    });
+
     test('history metadata preserves cancelled status and runtime_ms', () {
       final startedAt = DateTime.now().toUtc().subtract(
         const Duration(milliseconds: 1500),

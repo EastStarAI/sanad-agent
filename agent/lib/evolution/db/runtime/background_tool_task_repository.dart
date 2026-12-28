@@ -386,6 +386,40 @@ class BackgroundToolTaskRepository {
     return (records: records, hasMore: rows.length > limit);
   }
 
+  /// The bounded list view of one session: every live task (`running` or
+  /// `awaiting_user`), the [recentFinishedLimit] most recent finished tasks
+  /// oldest first, and how many older finished tasks the list leaves out.
+  ///
+  /// It is one reading of the same rows [findUnfinishedTasksForSession] and
+  /// [findFinishedPage] return, so the list view and the paged source never
+  /// disagree about which tasks are live, finished or newer.
+  ({List<BackgroundToolTaskRecord> live,
+    List<BackgroundToolTaskRecord> recentFinished,
+    int olderFinishedCount}) findListForSession(
+    String sessionId, {
+    int recentFinishedLimit = 5,
+  }) {
+    final live = findUnfinishedTasksForSession(sessionId);
+    final recentFinished = findFinishedPage(
+      sessionId,
+      limit: recentFinishedLimit,
+    ).records.reversed.toList(growable: false);
+    final finished = _db.select(
+      'SELECT COUNT(*) AS total FROM $tableName WHERE session_id = ? '
+      'AND status NOT IN (?, ?)',
+      [
+        sessionId,
+        BackgroundToolTaskStatus.running.storageName,
+        BackgroundToolTaskStatus.awaitingUser.storageName,
+      ],
+    ).first['total'] as int;
+    return (
+      live: live,
+      recentFinished: recentFinished,
+      olderFinishedCount: finished - recentFinished.length,
+    );
+  }
+
   /// Applies one validated status transition and returns the stored row.
   ///
   /// The read and the write share one transaction, so a concurrent writer
@@ -432,7 +466,10 @@ class BackgroundToolTaskRepository {
         '${to.name} for $taskId',
       );
     }
-    final updatedAt = (at ?? DateTime.now()).toUtc();
+    // Delivery changes the bookkeeping state, not when the task finished.
+    final updatedAt = to == BackgroundToolTaskStatus.delivered
+        ? current.updatedAt.toUtc()
+        : (at ?? DateTime.now()).toUtc();
     tx.db.execute(
       '''
       UPDATE $tableName SET
