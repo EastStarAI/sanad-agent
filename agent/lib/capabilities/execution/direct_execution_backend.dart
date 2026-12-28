@@ -396,6 +396,10 @@ class DirectExecutionBackend implements ExecutionBackend {
       reason: 'cancelled_by_user',
       message: 'Command cancelled by user.',
     ),
+    RunCancellationReason.assistantStop => (
+      reason: 'stopped_by_assistant',
+      message: 'Command stopped by the assistant.',
+    ),
     RunCancellationReason.timeout => (
       reason: 'timed_out',
       message: 'Command timed out.',

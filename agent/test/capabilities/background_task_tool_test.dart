@@ -12,6 +12,7 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:test/test.dart';
 
 import '../support/isolated_sanad_test_home.dart';
@@ -141,6 +142,10 @@ void main() {
     final stopped = await run({'action': 'stop', 'task_id': own.$1.taskId});
 
     expect(stopped, contains('stopped'));
+    expect(
+      own.$1.cancellationScope.reason,
+      RunCancellationReason.assistantStop,
+    );
     expect(registry.task(own.$1.taskId), isNull);
     expect(registry.task(sibling.$1.taskId), isNotNull);
 
@@ -163,6 +168,89 @@ void main() {
 
     own.$2.complete(ToolExecutionResult.text('done'));
     await Future<void>.delayed(Duration.zero);
+  });
+
+  /// Inserts one finished durable task with an increasing creation time.
+  String finishedTask(int index) {
+    final id = 'task-finished-$index';
+    final at = DateTime.utc(2026, 12, 23, 10, index);
+    records.insertTask(
+      BackgroundToolTaskRecord(
+        taskId: id,
+        sessionId: ownSession,
+        toolCallId: 'call-finished-$index',
+        toolName: 'shell_execute',
+        runId: 'run-252e',
+        generation: 1,
+        status: BackgroundToolTaskStatus.done,
+        movedAt: at,
+        createdAt: at,
+        updatedAt: at,
+      ),
+    );
+    return id;
+  }
+
+  test('list keeps every live task and the 5 most recent finished ones', () async {
+    for (var index = 1; index <= 7; index++) {
+      finishedTask(index);
+    }
+    final running = await movedTask(
+      sessionId: ownSession,
+      toolCallId: 'call-running',
+    );
+    final waitingAt = DateTime.utc(2026, 12, 23, 11);
+    records.insertTask(
+      BackgroundToolTaskRecord(
+        taskId: 'task-waiting',
+        sessionId: ownSession,
+        toolCallId: 'call-waiting',
+        toolName: 'system_ask_user',
+        runId: 'run-252e',
+        generation: 1,
+        status: BackgroundToolTaskStatus.awaitingUser,
+        createdAt: waitingAt,
+        updatedAt: waitingAt,
+      ),
+    );
+
+    final listed = await run({'action': 'list'});
+    final lines = listed.split('\n');
+
+    expect(lines, contains(contains(running.$1.taskId)));
+    expect(lines, contains(contains('task-waiting')));
+    for (var index = 3; index <= 7; index++) {
+      expect(lines, contains(contains('task-finished-$index')));
+    }
+    expect(listed, isNot(contains('task-finished-1')));
+    expect(listed, isNot(contains('task-finished-2')));
+    expect(lines.last, contains('2 older finished tasks'));
+    expect(
+      listed.indexOf(running.$1.taskId),
+      lessThan(listed.indexOf('task-finished-3')),
+    );
+    expect(
+      listed.indexOf('task-waiting'),
+      lessThan(listed.indexOf('task-finished-3')),
+    );
+
+    running.$2.complete(ToolExecutionResult.text('done'));
+    await Future<void>.delayed(Duration.zero);
+  });
+
+  test('an older finished task still answers output and stop by id', () async {
+    for (var index = 1; index <= 7; index++) {
+      finishedTask(index);
+    }
+
+    final output = await run({
+      'action': 'output',
+      'task_id': 'task-finished-1',
+    });
+    final stopped = await run({'action': 'stop', 'task_id': 'task-finished-1'});
+
+    expect(output, contains('already delivered'));
+    expect(stopped, contains('is done; it is not running'));
   });
 
   test('an action outside the three is refused', () async {

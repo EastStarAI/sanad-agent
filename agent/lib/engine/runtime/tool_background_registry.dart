@@ -298,12 +298,14 @@ class ToolBackgroundRegistry {
   /// deliver that record as a second entry.
   ({ToolExecutionResult result, Map<String, dynamic> block})
   claimedCancellationOutcome(BackgroundToolTask task) {
-    final timedOut =
-        task.cancellationScope.reason == RunCancellationReason.timeout;
+    final reason = task.cancellationScope.reason;
+    final timedOut = reason == RunCancellationReason.timeout;
     return (
       result: ToolExecutionResult.text(
         timedOut
             ? 'Error: Tool execution timed out.'
+            : reason == RunCancellationReason.assistantStop
+            ? 'Error: Command stopped by the assistant.'
             : 'Error: Tool execution cancelled.',
         isError: true,
         errorCode: timedOut
@@ -348,7 +350,11 @@ class ToolBackgroundRegistry {
   /// a sibling task: only the matching task's own scope is cancelled. A wait
   /// restored after a restart has no live task, so its durable record is ended
   /// instead and the delivery owner writes its one entry.
-  Future<bool> cancelToolCall(String sessionId, String toolCallId) async {
+  Future<bool> cancelToolCall(
+    String sessionId,
+    String toolCallId, {
+    RunCancellationReason reason = RunCancellationReason.userStop,
+  }) async {
     final task = taskForToolCall(sessionId, toolCallId);
     if (task != null) {
       if (task.waitPhase == BackgroundToolWaitPhase.settling) return false;
@@ -362,7 +368,7 @@ class ToolBackgroundRegistry {
         _rememberCancelledWait(wait.requestId, sessionId);
       }
       task.waitPhase = BackgroundToolWaitPhase.settling;
-      await cancel(task.taskId);
+      await cancel(task.taskId, reason: reason);
       return true;
     }
     final cancelled = _repository.cancelWaitingTaskWithRequest(
@@ -777,10 +783,13 @@ class ToolBackgroundRegistry {
 
   /// Cancels exactly one task and waits for its process cleanup and terminal
   /// record. Idempotent: an unknown or already settled task is a no-op.
-  Future<void> cancel(String taskId) async {
+  Future<void> cancel(
+    String taskId, {
+    RunCancellationReason reason = RunCancellationReason.userStop,
+  }) async {
     final task = _tasks[taskId];
     if (task == null) return;
-    await task.cancellationScope.cancel(reason: RunCancellationReason.userStop);
+    await task.cancellationScope.cancel(reason: reason);
     if (!task.isMoved) {
       release(task);
       return;

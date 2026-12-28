@@ -656,4 +656,37 @@ void main() {
     expect(secret.toString(), isNot(contains('Deploy token')));
     expect(secret.toString(), isNot(contains('The deploy needs a token')));
   });
+
+  for (final reason in [
+    RunCancellationReason.assistantStop,
+    RunCancellationReason.userStop,
+  ]) {
+    test('${reason.name} names the stopper in the second entry', () async {
+      insertTask('task-stopped', status: BackgroundToolTaskStatus.cancelled);
+      final stopped = task('task-stopped');
+      await stopped.cancellationScope.cancel(reason: reason);
+      delivery.onTaskSettled(
+        stopped,
+        ToolExecutionResult.text(
+          reason == RunCancellationReason.assistantStop
+              ? 'Command stopped by the assistant.'
+              : 'Command cancelled by user.',
+          isError: true,
+        ),
+        BackgroundToolTaskStatus.cancelled,
+      );
+
+      await delivery.retry(sessionId);
+
+      expect(fresh.rows, hasLength(1));
+      expect(
+        fresh.rows.single.content,
+        contains(
+          reason == RunCancellationReason.assistantStop
+              ? 'cancelled by the assistant'
+              : 'cancelled by the user',
+        ),
+      );
+    });
+  }
 }

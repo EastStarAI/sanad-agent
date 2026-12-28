@@ -8,6 +8,7 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/background_entry_handoff.dart';
 import 'package:sanad_agent/engine/runtime/background_tool_task.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -395,11 +396,15 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     // woven into it, and no second raw command repeats it. Those stay in the
     // entry's metadata.
     if (_isCardAnswer(record, result)) return result.displayText;
+    final stoppedByAssistant =
+        task.cancellationScope.reason == RunCancellationReason.assistantStop;
     final state = switch (status) {
       BackgroundToolTaskStatus.done => 'finished',
       BackgroundToolTaskStatus.error => 'failed',
       BackgroundToolTaskStatus.timedOut => 'timed out',
-      BackgroundToolTaskStatus.cancelled => 'cancelled by the user',
+      BackgroundToolTaskStatus.cancelled => stoppedByAssistant
+          ? 'cancelled by the assistant'
+          : 'cancelled by the user',
       BackgroundToolTaskStatus.interrupted => 'interrupted by a restart',
       _ => status.storageName,
     };

@@ -284,6 +284,47 @@ class BackgroundToolTaskRepository {
     ];
   }
 
+  /// The bounded list view of one session: every live task (`running` or
+  /// `awaiting_user`), the [recentFinishedLimit] most recent finished tasks
+  /// oldest first, and how many older finished tasks the list leaves out.
+  ({List<BackgroundToolTaskRecord> live,
+    List<BackgroundToolTaskRecord> recentFinished,
+    int olderFinishedCount}) findListForSession(
+    String sessionId, {
+    int recentFinishedLimit = 5,
+  }) {
+    final liveStatuses = [
+      BackgroundToolTaskStatus.running.storageName,
+      BackgroundToolTaskStatus.awaitingUser.storageName,
+    ];
+    final placeholders = List.filled(liveStatuses.length, '?').join(', ');
+    List<BackgroundToolTaskRecord> select(String sql, List<Object?> args) => [
+      for (final row in _db.select(sql, args))
+        BackgroundToolTaskRecord.fromRow(Map<String, dynamic>.from(row)),
+    ];
+    final live = select(
+      'SELECT * FROM $tableName WHERE session_id = ? '
+      'AND status IN ($placeholders) ORDER BY created_at ASC, task_id ASC',
+      [sessionId, ...liveStatuses],
+    );
+    final recentFinished = select(
+      'SELECT * FROM $tableName WHERE session_id = ? '
+      'AND status NOT IN ($placeholders) '
+      'ORDER BY created_at DESC, task_id DESC LIMIT ?',
+      [sessionId, ...liveStatuses, recentFinishedLimit],
+    );
+    final finished = _db.select(
+      'SELECT COUNT(*) AS total FROM $tableName WHERE session_id = ? '
+      'AND status NOT IN ($placeholders)',
+      [sessionId, ...liveStatuses],
+    ).first['total'] as int;
+    return (
+      live: live,
+      recentFinished: recentFinished.reversed.toList(growable: false),
+      olderFinishedCount: finished - recentFinished.length,
+    );
+  }
+
   /// Applies one validated status transition and returns the stored row.
   ///
   /// The read and the write share one transaction, so a concurrent writer
