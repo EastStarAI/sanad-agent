@@ -246,9 +246,12 @@ class ToolsRegistry {
     return _tools[canonicalName];
   }
 
-  bool isRestartReplaySafe(String name) {
+  bool isRestartReplaySafe(
+    String name, [
+    Map<String, dynamic> arguments = const {},
+  ]) {
     final canonicalName = _aliases[name] ?? name;
-    return _tools[canonicalName]?.restartReplaySafe == true;
+    return _tools[canonicalName]?.restartReplaySafeFor(arguments) == true;
   }
 
   List<BaseTool> get allTools => _tools.entries

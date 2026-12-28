@@ -176,7 +176,7 @@ void main() {
       expect(
         groupOf(payload, ToolGroups.interactionSecrets)['tools']
             .map((tool) => tool['id']),
-        containsAll(<String>['system_ask_user', 'system_request_secret']),
+        containsAll(<String>['system_ask_user', 'system_secrets']),
       );
       // Host discovery is offered only on a workspace turn by a device
       // owner, so a read that names no workspace omits its empty group.

@@ -125,8 +125,11 @@ redacted error text.
 - **Secret hygiene.** Extract a key from a page directly into a private
   temporary file (mode `0600` on Unix or owner-only ACL on Windows) or the
   Agent vault without writing it to stdout, argv, shell history, or logs.
-  Delete the file after the save is confirmed. Delete is not cryptographic
-  erasure; if the value ever appeared in output, have the user rotate it.
+  Save it with `system_secrets` (`action: "save"`, `value_file` only); the tool
+  deletes a temporary file inside the system temporary folder after saving, and
+  any other temporary file is deleted after the save is confirmed. Delete is
+  not cryptographic erasure; if the value ever appeared in output, have the
+  user rotate it.
 - **Connector suggestions are not installations.** Only recommend connectors
   that match what the user told you; confirm the entry exists in the live
   catalog (or the provider's official MCP documentation) before naming it.

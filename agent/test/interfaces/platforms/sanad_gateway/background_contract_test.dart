@@ -52,7 +52,12 @@ void main() {
 
       expect(capabilities.toJson()['capabilities']['background_tools_v1'], {
         'version': 1,
-        'tools': ['shell_execute', 'system_ask_user', 'system_request_secret'],
+        'tools': [
+          'shell_execute',
+          'system_ask_user',
+          'system_secrets',
+          'system_request_secret',
+        ],
         // Task 927: the additive member announcing the Client's task source.
         BackgroundTaskSourceWire.capabilityMember:
             BackgroundTaskSourceWire.capabilityVersion,

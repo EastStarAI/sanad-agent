@@ -174,6 +174,7 @@ class BackgroundTaskQueryHandler {
           entry?.metadata?['background_task_status']?.toString() ??
           record.status.storageName,
       output: entry == null ? '' : _deliveredOutput(entry),
+      preserveOutputEnvelope: true,
     );
   }
 
@@ -260,8 +261,11 @@ class BackgroundTaskQueryHandler {
     String taskId, {
     required String state,
     required String output,
+    bool preserveOutputEnvelope = false,
   }) {
-    final bounded = _tail(output);
+    final bounded = preserveOutputEnvelope
+        ? _boundedDeliveredOutput(output)
+        : _tail(output);
     return _bridge.buildAgentEventEnvelope(
       CanonicalEvent(
         type: CanonicalEventTypes.backgroundTaskOutput,
@@ -288,6 +292,38 @@ class BackgroundTaskQueryHandler {
     return text.trimRight();
   }
 
+  /// A finished shell result may be one JSON envelope whose `output` holds the
+  /// large text. Keep the envelope whole and bound that field instead, so the
+  /// Client can still parse it; plain text keeps the ordinary tail bound.
+  static ({String output, bool truncated}) _boundedDeliveredOutput(
+    String text,
+  ) {
+    final trimmed = text.trim();
+    if (!trimmed.startsWith('{')) return _tail(text);
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is! Map || decoded['output'] is! String) return _tail(text);
+      final envelope = Map<String, dynamic>.from(decoded);
+      final output = envelope['output'] as String;
+      final bounded = _tail(output);
+      if (!bounded.truncated) return (output: text, truncated: false);
+      const stderrMarker = 'STDERR:\n';
+      final stderr = output.indexOf(stderrMarker);
+      // If the cut reaches stderr, keep its marker so the Client still labels it.
+      envelope['output'] =
+          stderr >= 0 && stderr < output.length - bounded.output.length
+          ? stderrMarker +
+                _tail(
+                  output.substring(stderr + stderrMarker.length),
+                  limit: maxOutputChars - stderrMarker.length,
+                ).output
+          : bounded.output;
+      return (output: jsonEncode(envelope), truncated: true);
+    } catch (_) {
+      return _tail(text);
+    }
+  }
+
   /// The same display projection the ordinary tool row uses, names only for a
   /// secret request.
   static Map<String, dynamic> _displayArguments(
@@ -301,11 +337,14 @@ class BackgroundTaskQueryHandler {
   }
 
   /// The last [maxOutputChars] of [text]; a cut never splits a surrogate pair.
-  static ({String output, bool truncated}) _tail(String text) {
-    if (text.length <= maxOutputChars) {
+  static ({String output, bool truncated}) _tail(
+    String text, {
+    int limit = maxOutputChars,
+  }) {
+    if (text.length <= limit) {
       return (output: text, truncated: false);
     }
-    var start = text.length - maxOutputChars;
+    var start = text.length - limit;
     final unit = text.codeUnitAt(start);
     if (unit >= 0xDC00 && unit <= 0xDFFF) start += 1;
     return (output: text.substring(start), truncated: true);

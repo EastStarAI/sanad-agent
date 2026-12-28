@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// The localized line a moved tool row shows while its task waits for the user.
@@ -20,7 +21,8 @@ class MovedToolWaitingView extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final scheme = Theme.of(context).colorScheme;
     final isSecret =
-        event.toolName == DeviceSuspendedRequest.secretRequestToolName;
+        ToolPresentationHelper.resolveToolCall(event).name ==
+            DeviceSuspendedRequest.secretRequestToolName;
     return Row(
       key: const Key('moved_tool_waiting'),
       children: [
