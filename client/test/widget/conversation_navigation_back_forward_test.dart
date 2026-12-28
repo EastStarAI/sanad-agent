@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:provider/provider.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -39,6 +40,7 @@ import 'package:sanad_client/features/home/presentation/screens/home_screen.dart
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/devices/models/device_client.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
@@ -197,6 +199,7 @@ void main() {
     Future<String>? splashBootstrap,
     bool settle = true,
     AppRouterBuilders builders = const AppRouterBuilders(),
+    RightPanelController? panelController,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -233,6 +236,11 @@ void main() {
         providers: [RepositoryProvider<SanadSocketService>.value(value: socket)],
         child: MultiBlocProvider(
           providers: [
+            // The app provides one controller above every page.
+            if (panelController != null) ...[
+              ChangeNotifierProvider<RightPanelController>.value(value: panelController),
+              BlocProvider<ProviderUsageCubit>.value(value: providerUsage),
+            ],
             BlocProvider<DeviceCubit>.value(value: deviceCubit),
             BlocProvider<AuthCubit>.value(value: authCubit),
             BlocProvider<GatewayConnectionCubit>.value(value: gatewayCubit),
@@ -456,6 +464,42 @@ void main() {
     ]);
     expect(history.snapshot.forwardStack, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Schedules and Capabilities close the panel; returning restores it (971)', (tester) async {
+    final panel = RightPanelController();
+    addTearDown(panel.dispose);
+    const page = HomeScreen(deviceContent: SizedBox.shrink());
+    final router = await pumpHome(
+      tester,
+      AppRoutes.sessionLocation(deviceA.id, sessionA.id),
+      panelController: panel,
+      builders: AppRouterBuilders(
+        schedulesBuilder: (context, state) => page,
+        capabilitiesBuilder: (context, state) => page,
+      ),
+    );
+    final panelToggle = find.byKey(const Key('right_panel_toggle_btn'));
+    await tester.tap(panelToggle);
+    await tester.pumpAndSettle();
+    expect(panel.isOpen, isTrue);
+    final tabs = panel.tabs;
+
+    for (final location in [
+      AppRoutes.schedulesLocation(deviceA.id),
+      AppRoutes.capabilitiesLocation(deviceA.id),
+    ]) {
+      router.go(location);
+      await tester.pumpAndSettle();
+      expect(panel.isOpen, isFalse, reason: location);
+      expect(panelToggle, findsNothing, reason: location);
+
+      router.go(AppRoutes.sessionLocation(deviceA.id, sessionA.id));
+      await tester.pumpAndSettle();
+      expect(panel.isOpen, isTrue, reason: 'back from $location');
+      expect(panel.tabs, tabs);
+      expect(panelToggle, findsOneWidget);
+    }
   });
 
   group('search result then New Conversation (Task 124 item 4)', () {
