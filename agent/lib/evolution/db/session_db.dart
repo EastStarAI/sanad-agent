@@ -367,6 +367,11 @@ class SessionDB {
     turnId: turnId,
   );
 
+  Map<String, Message> activeMessagesByMessageIds(
+    String sessionId,
+    Iterable<String> messageIds,
+  ) => _messageRepository.activeMessagesByMessageIds(sessionId, messageIds);
+
   void saveScheduledTask(
     String id,
     String task,

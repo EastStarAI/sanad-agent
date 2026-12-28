@@ -193,6 +193,8 @@ class TerminalToolTile extends StatelessWidget {
         ? l10n.backgroundResultInterrupted
         : background.isFailed
         ? l10n.backgroundResultFailed
+        : background.isAwaitingUser
+        ? l10n.backgroundTaskStateAwaiting
         : background.isRunning
         ? l10n.backgroundTasksRunningSection
         : l10n.backgroundTaskFinishedInBackground;

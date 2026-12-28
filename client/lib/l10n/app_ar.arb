@@ -622,6 +622,8 @@
   "toolEditingFile": "جاري تعديل الملف...",
   "toolSearchingFiles": "جاري البحث في الملفات...",
   "toolExecuting": "جاري تنفيذ الأداة...",
+  "showOriginalJson": "عرض JSON الأصلي",
+  "hideOriginalJson": "إخفاء JSON الأصلي",
   "clientCli": "واجهة CLI للعميل",
   "clientCliDescription": "اسمح لأدوات سطر الأوامر بتمرير أوامر سند إلى الأجهزة البعيدة عبر هذا العميل.",
   "enableClientCli": "تفعيل واجهة CLI للعميل",
