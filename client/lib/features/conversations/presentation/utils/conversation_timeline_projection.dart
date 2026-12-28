@@ -511,11 +511,13 @@ class ToolGroupSummary {
     var removedLines = 0;
 
     for (final event in events) {
-      final name = event.toolName ?? 'tool';
+      final resolved = ToolPresentationHelper.resolveToolCall(event);
+      final name = resolved.name.isEmpty ? 'tool' : resolved.name;
       final label = _summaryLabel(name);
       toolCounts[label] = (toolCounts[label] ?? 0) + 1;
 
-      final input = _mapValue(event.toolInput);
+      if (!_isFileRead(name) && !_isFileMutation(name)) continue;
+      final input = _mapValue(resolved.input);
       final output = _mapValue(event.toolOutput);
       final path = _canonicalPath(
         input['path'] ?? input['file_path'] ?? output['filePath'] ?? output['path'] ?? _nestedFilePath(output['file']),
