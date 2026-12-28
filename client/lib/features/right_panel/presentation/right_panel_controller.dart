@@ -91,14 +91,19 @@ class RightPanelController extends ChangeNotifier {
     final device = deviceId ?? '';
     final session = sessionId ?? '';
     if (device == _deviceId && session == _sessionId) return false;
-    // An empty state is the default, so storing it would only keep a deleted
-    // conversation's key alive after its cleanup.
-    if ((_deviceId.isNotEmpty || _sessionId.isNotEmpty) && (_tabs.isNotEmpty || _isOpen)) {
-      _states[(_deviceId, _sessionId)] = (
-        tabs: List<RightPanelTab>.of(_tabs),
-        activeTab: _activeTab,
-        isOpen: _isOpen,
-      );
+    // An empty state is the default, so a conversation the owner emptied drops
+    // its stored entry: an older open state must not come back on a return.
+    if (_deviceId.isNotEmpty || _sessionId.isNotEmpty) {
+      final key = (_deviceId, _sessionId);
+      if (_tabs.isEmpty && !_isOpen) {
+        _states.remove(key);
+      } else {
+        _states[key] = (
+          tabs: List<RightPanelTab>.of(_tabs),
+          activeTab: _activeTab,
+          isOpen: _isOpen,
+        );
+      }
     }
     _deviceId = device;
     _sessionId = session;

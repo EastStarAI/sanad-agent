@@ -128,6 +128,28 @@ void main() {
       expect(restarted.isOpen, isFalse);
     });
 
+    test('emptying a conversation drops its stored state so a return stays closed', () {
+      final controller = RightPanelController();
+      addTearDown(controller.dispose);
+      final tab = RightPanelTab.file('a.dart');
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      controller.open(tab);
+
+      // Bound away by a hosted page and back: the open file is restored.
+      controller.bind(deviceId: null, sessionId: null);
+      controller.bind(deviceId: 'd1', sessionId: 's1');
+      expect(controller.tabs, [tab]);
+      expect(controller.isOpen, isTrue);
+
+      // The owner closes the last tab, then leaves again: nothing may come back.
+      controller.close(tab);
+      expect(controller.isOpen, isFalse);
+      controller.bind(deviceId: null, sessionId: null);
+      expect(controller.bind(deviceId: 'd1', sessionId: 's1'), isTrue);
+      expect(controller.tabs, isEmpty);
+      expect(controller.isOpen, isFalse);
+    });
+
     test('tree width and visibility survive tab switches and reset on restart and clear', () {
       final controller = RightPanelController();
       addTearDown(controller.dispose);

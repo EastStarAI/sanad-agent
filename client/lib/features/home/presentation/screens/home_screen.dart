@@ -666,9 +666,12 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     final selectedSession = context.select<SessionCubit, Session?>(
       (cubit) => cubit.state.selectedSession,
     );
+    // A hosted device page (Schedules, Capabilities) shows no conversation, so
+    // it has no panel; returning restores the conversation's own panel state.
+    final panelSession = widget.deviceContent == null ? selectedSession : null;
     _rightPanelController.bind(
-      deviceId: selectedSession?.deviceId,
-      sessionId: selectedSession?.id,
+      deviceId: panelSession?.deviceId,
+      sessionId: panelSession?.id,
     );
 
     return ConversationSearchShortcut(
@@ -741,7 +744,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                   // No conversation behind the panel means nothing to detail and
                   // no files path: the toggle is absent and the panel stays
                   // closed, while the controller and its chain stay mounted.
-                  showRightPanelToggle: selectedSession != null,
+                  showRightPanelToggle: panelSession != null,
                   onSearch: () => unawaited(openConversationSearchShortcut(context)),
                   rightPanelController: _rightPanelController,
                   rightPanelTabRegistry: _rightPanelTabRegistry,
@@ -749,7 +752,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                       deviceContent ??
                       HomeMainContent(
                         isMobile: !isDesktop,
-                        showRightPanelToggle: selectedSession != null,
+                        showRightPanelToggle: panelSession != null,
                         rightPanelController: _rightPanelController,
                         onOpenFile: _openFileInRightPanel,
                         pendingCardReveal: _pendingCardReveal,
