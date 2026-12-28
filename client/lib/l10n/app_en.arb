@@ -83,6 +83,10 @@
   "sendToBackground": "Send to background",
   "cancelToolCall": "Cancel this tool call",
   "backgroundChipLabel": "Background",
+  "hookTitlePrefix": "Hook: ",
+  "@hookTitlePrefix": {
+    "description": "Title prefix of a configured hook's timeline row, before the hook event name."
+  },
   "backgroundResultFinished": "Background task finished",
   "backgroundResultFailed": "Background task failed",
   "backgroundResultTimedOut": "Background task timed out",

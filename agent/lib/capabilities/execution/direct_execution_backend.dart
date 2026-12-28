@@ -12,7 +12,7 @@ import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_windows_path/windows_path.dart';
 
 import 'execution_backend.dart';
-import 'windows_shell_wrapper.dart';
+import 'shell_command_launch.dart';
 
 /// Direct Developer execution on the host.
 ///
@@ -58,54 +58,13 @@ class DirectExecutionBackend implements ExecutionBackend {
     })
   >
   _shellCommand(String command) async {
-    if (Platform.isWindows) {
-      final directory = await Directory.systemTemp.createTemp('sanad-shell-');
-      // cmd.exe decodes the command text with the console code page, so the
-      // UTF-8 command is kept in its own payload file that the ASCII wrapper
-      // hands over after it switched cmd to UTF-8.
-      final files = await writeWindowsShellFiles(
-        directoryPath: directory.path,
-        command: command,
-      );
-      return (
-        executable: Platform.environment['COMSPEC'] ?? 'cmd.exe',
-        arguments: ['/d', '/q', '/c', files.wrapper.path],
-        cleanupDirectory: directory,
-        startGate: files.startGate,
-        usesProcessGroup: false,
-      );
-    }
-    if (Platform.isLinux) {
-      return (
-        executable: 'setsid',
-        arguments: ['sh', '-c', command],
-        cleanupDirectory: null,
-        startGate: null,
-        usesProcessGroup: true,
-      );
-    }
-    if (Platform.isMacOS) {
-      return (
-        executable: 'perl',
-        arguments: [
-          '-e',
-          r'setpgrp(0,0); exec @ARGV',
-          '--',
-          'sh',
-          '-c',
-          command,
-        ],
-        cleanupDirectory: null,
-        startGate: null,
-        usesProcessGroup: true,
-      );
-    }
+    final launch = await buildShellCommandLaunch(command);
     return (
-      executable: 'sh',
-      arguments: ['-c', command],
-      cleanupDirectory: null,
-      startGate: null,
-      usesProcessGroup: false,
+      executable: launch.executable,
+      arguments: launch.arguments,
+      cleanupDirectory: launch.cleanupDirectory,
+      startGate: launch.startGate,
+      usesProcessGroup: launch.usesProcessGroup,
     );
   }
 

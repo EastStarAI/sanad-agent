@@ -401,9 +401,23 @@ class SessionMessageRepository {
             AND COALESCE(
               json_extract(data, '\$.metadata.origin_kind'),
               ''
-            ) != '${MessageHistoryIdentity.backgroundResultOriginKind}'
+            ) NOT IN (
+              '${MessageHistoryIdentity.backgroundResultOriginKind}',
+              '${MessageHistoryIdentity.hookOriginKind}'
+            )
           THEN 1 ELSE 0
-        END AS is_root_user
+        END AS is_root_user,
+        CASE
+          WHEN role = 'user'
+            AND COALESCE(
+              json_extract(data, '\$.metadata.origin_kind'),
+              ''
+            ) IN (
+              '${MessageHistoryIdentity.backgroundResultOriginKind}',
+              '${MessageHistoryIdentity.hookOriginKind}'
+            )
+          THEN 1 ELSE 0
+        END AS is_machine_origin
       FROM (
         SELECT
           id,
@@ -442,6 +456,7 @@ class SessionMessageRepository {
             content: row['content']?.toString(),
             embeddedUserMessages: embeddedUserMessages,
             isRootUser: _sqliteFlag(row['is_root_user']),
+            isMachineOrigin: _sqliteFlag(row['is_machine_origin']),
             hasTerminalStamp: _sqliteFlag(row['has_terminal_stamp']),
           ),
         );
@@ -672,7 +687,10 @@ class SessionMessageRepository {
         AND COALESCE(
           json_extract(data, '\$.metadata.${MessageHistoryIdentity.originKindKey}'),
           ''
-        ) != '${MessageHistoryIdentity.backgroundResultOriginKind}'
+        ) NOT IN (
+          '${MessageHistoryIdentity.backgroundResultOriginKind}',
+          '${MessageHistoryIdentity.hookOriginKind}'
+        )
         AND json_extract(data, '\$.role') = 'user'
         AND (history_status = 'active' OR history_status IS NULL)
       ''',

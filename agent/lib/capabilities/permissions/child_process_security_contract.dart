@@ -5,6 +5,9 @@ enum ChildProcessPurpose {
   /// Model-requested command on the host (Direct Developer execution).
   directDeveloper('direct_developer'),
 
+  /// A command hook run by the Agent itself (SessionStart in this phase).
+  hook('hook'),
+
   /// Model-requested command inside an isolated backend.
   protectedExecution('protected_execution');
 

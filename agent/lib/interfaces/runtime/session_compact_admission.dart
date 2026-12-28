@@ -125,9 +125,10 @@ class SessionCompactAdmission {
     if (reserved is! ManualCompactionReservation) {
       return reserved as Map<String, dynamic>;
     }
+    late final AgentRunner compactionRunner;
     final CompactionEngineRequest? engineRequest;
     try {
-      final compactionRunner = getIt<AgentRunner>(param1: sessionId);
+      compactionRunner = getIt<AgentRunner>(param1: sessionId);
       // Task 118b: the seed carries the next ordinary request's tools and
       // runtime context, so the summary pass keeps the ordinary tool list.
       final runtimeSystemPrompt = getIt.isRegistered<LocalRuntimeOrchestrator>()
@@ -200,7 +201,7 @@ class SessionCompactAdmission {
     }
 
     final claimed = Completer<void>();
-    final execution = _execute(reserved, engineRequest, claimed);
+    final execution = _execute(reserved, engineRequest, claimed, compactionRunner);
     // The first of claim/terminal decides the reply: a Stop before the durable
     // claim answers no-op, never an accepted id the CLI would wait on.
     await Future.any<Object?>([claimed.future, execution]);
@@ -236,6 +237,7 @@ class SessionCompactAdmission {
     ManualCompactionReservation reservation,
     CompactionEngineRequest request,
     Completer<void> claimed,
+    AgentRunner compactionRunner,
   ) async {
     final coordinator = getIt<CompactionCoordinator>();
     try {
@@ -249,6 +251,12 @@ class SessionCompactAdmission {
           if (!claimed.isCompleted) claimed.complete();
         },
       );
+      if (outcome?.status == CompactionStatus.completed) {
+        await compactionRunner.runSessionStartCompactionHooks(
+          cancellationScope: reservation.cancellationScope,
+        );
+        compactionRunner.compactionOrchestrator.noteCompactionCompleted();
+      }
       return (outcome: outcome, error: null);
     } catch (error) {
       return (outcome: null, error: error);

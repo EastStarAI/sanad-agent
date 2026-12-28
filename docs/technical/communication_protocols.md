@@ -495,6 +495,7 @@ requires transport-derived device-owner authority, and a Client-created schedule
     - `execute_tool`: Requests local agent command line / browser execution.
     - `tool_result`: The output of a tool run.
     - `background_result`: The machine-origin second entry of a finished background task (see the Background Tools wire contract).
+    - `hook_output`: The machine-origin entry of a configured SessionStart hook's delivered output (see the `hook_output` event contract below and [SessionStart Hook Architecture](session_start_hooks.md)).
     - `final_answer`: The final response text.
     - `session_title`: Updates the session's chat title.
     - `workspace.policy_changed`: Emitted when a workspace permission policy changes (payload: `{ "workspace_id": "id", "permissionMode": "default" | "full_access" }`).
@@ -1452,6 +1453,32 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
     and does not break.
   - A running turn takes it after its safe point; an idle conversation is woken
     by the same event.
+- **Event: `hook_output` (Agent → Client, one per configured hook output
+  entry):** published after the hook entry's machine-origin history row is
+  committed. It travels on the same canonical event channel as a conversation's
+  other events and is not a `user_message`.
+  ```json
+  {"content": "...", "timestamp": "...", "message_id": "hook:<uuid>",
+   "history_status": "active", "replay_eligible": false,
+   "origin_kind": "hook", "hook_event": "SessionStart",
+   "hook_source": "startup|resume|compact",
+   "metadata": {"message_id": "hook:<uuid>", "origin_kind": "hook",
+                "hook_event": "SessionStart", "hook_source": "...",
+                "received_at": "..."}}
+  ```
+  - `message_id`, `origin_kind`, `hook_event`, `hook_source`, and
+    `received_at` match the durable row and its `hook_output` history
+    projection, so a live arrival, a reload, a reconnect, and a second device
+    fold into exactly one entry. `hook_source` is the SessionStart condition
+    (`startup`, `resume`, or `compact`).
+  - It is a machine-origin entry, carrying `origin_kind: hook` in its history
+    metadata, never a `user_message`: a reader that does not know the event
+    type ignores it, so an older Client shows no user bubble and does not
+    break.
+  - Hook output adds no conversation control and never changes title, unread
+    state, notification state, or user-message count. Its content is bounded
+    to 50,000 characters with a visible truncation note; failed or empty hook
+    runs publish no event.
 - **Command: `get_background_tasks` (Client → Agent, Task 927)**
   - Payload: `{"request_id": "uuid", "session_id": "uuid", "limit": 10, "cursor": "opaque"}`.
     `limit` is optional (`1..50`, default `10`); `cursor` is the opaque

@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 
 import 'compaction_tail_selector.dart';
 
@@ -86,10 +87,12 @@ class CompactionContinuityValidator {
       }
 
       // Only user-authored text may establish semantic continuity anchors.
-      // Tool output and assistant content commonly quote source files, logs,
-      // and JSON containing labels such as `goal:` or `blocker:`; treating
-      // those incidental strings as user intent makes valid compactions fail.
-      if (entry.message.role == MessageRole.user) {
+      // Tool output, machine-origin hook or background entries, and assistant
+      // content commonly quote source files, logs, and JSON containing labels
+      // such as `goal:` or `blocker:`; treating those incidental strings as
+      // user intent makes valid compactions fail.
+      if (entry.message.role == MessageRole.user &&
+          !MessageHistoryIdentity.isMachineOrigin(entry.message)) {
         addLabeled('goal');
         addLabeled('constraints', critical: false);
         addLabeled('pending ask');

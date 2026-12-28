@@ -42,7 +42,7 @@ Every command and turn carries a daemon-derived `CommandAuthority`. User decisio
 - The governing policy is derived only from the validated tool root (`execution_root` when set, else the registered workspace path), never from workspace display metadata. The innermost registered workspace containing the root owns writes (durable grants), else the root's `exec_root:` key. Every containing registered workspace, plus the root's own `exec_root:` row when one exists, combines most restrictively: Full Access only when all grant it, Protected or disabled discovery when any requires it, denies from all scopes, allows only from the owning scope. Records of the same folder under different stored spellings (the daemon can register a session's raw path again at start-up) count as one scope: they share grants, the owning key is the lowest id, and only records with a stored policy combine, so an automatically created duplicate cannot cancel the owner's choice.
 - Clean defaults: `default` permission, `direct` execution, `owner_only` discovery, no grants.
 - Unknown stored values resolve to the restrictive posture (`protected`, `disabled`, `default`); a corrupt grant list grants nothing.
-- A workspace settings document is never read, seeded from, or written as policy: not the Home-owned `<SANAD_HOME>/workspaces/<workspace-id>/settings.json` and not the previous `<workspace>/.sanad/settings.json`. Legacy permission fields there are ignored and left untouched. There is no permission migration; the settings owner reads the previous folder once for its own settings migration, and that migration never yields policy.
+- A workspace settings document is never read, seeded from, or written as policy: not the Home-owned `<SANAD_HOME>/workspaces/<workspace-id>/settings.json` and not the previous `<workspace>/.sanad/settings.json`. Legacy permission fields there are ignored and left untouched. There is no permission migration; the settings owner reads the previous folder once for its own settings migration, and that migration never yields policy. SessionStart hooks are user configuration, never security policy: they are read only from the Home-owned general and workspace settings documents, never from the project folder, and the legacy migration drops project hooks.
 - The table is additive. An older Agent on the same Sanad Home ignores it; no column is renamed or dropped.
 
 ### Mutation rules
@@ -64,7 +64,7 @@ Every command and turn carries a daemon-derived `CommandAuthority`. User decisio
 
 ## 3. Child-process environment
 
-`ProcessEnvironmentPolicy` is the single owner of the environment handed to model-requested commands.
+`ProcessEnvironmentPolicy` is the single owner of the environment handed to model-requested commands and configured SessionStart hook commands.
 
 - Direct Developer starts from the inherited operator environment so `PATH`, SDK roots, caches, SSH agent, Docker and cloud selectors, proxies and CA roots keep working.
 - It removes credentials Sanad reads for itself: every provider registry `envApiKeyName` plus `LLM_API_KEY` and `SERPER_API_KEY`. Matching is case-insensitive.
@@ -74,6 +74,7 @@ Every command and turn carries a daemon-derived `CommandAuthority`. User decisio
 - User secrets (§10) are added only when the call names them in `secrets`; the default is none. They follow the same protected-key rule as request overrides.
 - Children are spawned with `includeParentEnvironment: false`; the policy-built map is the whole environment. Without it Dart merges the daemon environment, and every credential, back in.
 - Backend-generated values (`GIT_TERMINAL_PROMPT`, `GCM_INTERACTIVE`, `SSH_ASKPASS_REQUIRE`, `SANAD_REQUESTER_SESSION_ID`, `SANAD_REQUESTER_TOOL_CALL_ID`) are added after the policy.
+- Configured SessionStart hook commands use `ChildProcessPurpose.hook`: the same inherited operator environment with the same Sanad credential removal, never user secrets or request overrides. They are not model-requested tool calls and carry no tool approval; only the command the user configured in Home-owned settings launches, with its own process tree, timeout, cancellation, and no parent-environment merge. Its stdout is parsed into bounded hook output and never enters logs.
 - Other spawns keep their own owners: MCP stdio starts through `StrictStdioClientTransport` with exactly its allowlist (`PATH`, `HOME`, user, locale, `TMPDIR`, proxies, CA roots, and the Windows system variables) plus server-owned values; supervisor restart and update installers relaunch Sanad itself; automation helpers run fixed system binaries without model input.
 
 ## 4. Where commands run

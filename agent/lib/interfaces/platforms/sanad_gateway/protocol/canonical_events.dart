@@ -284,6 +284,12 @@ class CanonicalEventTypes {
   /// Client never renders it as a user bubble.
   static const String backgroundResult = 'background_result';
 
+  /// Output of a user-configured hook, saved once in the conversation and
+  /// published live with the same durable identity. A reader that does not
+  /// know it ignores the event, so an older Client still opens the
+  /// conversation.
+  static const String hookOutput = 'hook_output';
+
   // ── Task 927: the Client's background task source ───────────────────────
   /// Asks for one session's live background tasks and a page of its finished
   /// ones.

@@ -81,6 +81,16 @@ class CanonicalEvent {
   bool get isBackgroundResult =>
       metadata?['origin_kind']?.toString().trim() == 'background_result';
 
+  /// Whether this is a configured hook's output entry.
+  bool get isHookOutput =>
+      metadata?['origin_kind']?.toString().trim() == 'hook';
+
+  /// The hook event that produced a [isHookOutput] entry.
+  String get hookEvent => _metadataText('hook_event') ?? 'SessionStart';
+
+  /// The SessionStart condition that produced a [isHookOutput] entry.
+  String? get hookSource => _metadataText('hook_source');
+
   /// The task id of a [isBackgroundResult] entry, or the moved call's id.
   String? get backgroundTaskId =>
       _metadataText('background_task_id') ?? background?.taskId;

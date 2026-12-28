@@ -369,6 +369,23 @@ line when the boundary removed skills from the conversation:
 - The reminder is rendered only on the normal projection and the measurements that price it. The summary pass re-renders the marked prior-summary message from the typed previous summary without the line, and fit, send and repair share that one base, so a pass is never skipped for a line it would not send. Nothing is stripped from a summary's text.
 - No UI, setting, automatic reload, hook or schema migration is involved; manual, automatic and overflow compactions share the same path.
 
+### 4.7.2 SessionStart compact hook seat (Task 953)
+
+When a compaction finishes with `CompactionStatus.completed`, the runner runs
+matching configured `SessionStart` hooks with source `compact` before the
+canonical history refresh and the next model request. Automatic threshold
+compaction, overflow recovery, and manual compaction all use this seat; failed
+or cancelled compactions run no hook. The hook appends one machine-origin
+`hook` entry through the runner's own `appendMachineEntry` path, so it sits
+after the completed boundary and is outside the summary's source range; it is
+not summarized into the boundary that just completed. The entry's model
+projection uses the neutral hook label, and it does not alter the skill
+reminder line above. Manual compaction runs this hook under the manual
+reservation's cancellation scope: Stop during the hook cancels the command tree
+and appends no entry. A completed overflow or manual compaction also records
+the 30-second automatic-compaction cooldown, so the next request inside it does
+not compact again. See [SessionStart Hook Architecture](session_start_hooks.md).
+
 ### 4.8 Target Ratio and Tail Budgeting Semantics
 
 Compaction policy declares two primary thresholds:
@@ -381,7 +398,7 @@ Compaction policy declares two primary thresholds:
    - summary: the generated summary in the form the model projection transmits (`CompactionSummaryProjection.format`);
    - retained tail: the newest connected rows, transmitted verbatim with their media and replay.
 2. **Measurement before selection.** `ContextCompactionEngine.measureRequest` measures the fixed overhead and the complete current request. `CompactionCoordinator` gives the engine the active route's wire meter (`CompactionWireMeter`, the adapter's `WireInputUsageMeasurer` with the request's exact tools and options), so both are measured through the route's own codec (`fixed_overhead_measurement: wire_estimate`). A route without wire measurement falls back to the provider-neutral estimate (`estimate`). Selection and the claim stay synchronous after this await. Every path measures what the next ordinary request transmits: auto preflight measures the prospective request itself, overflow measures the failed request, and manual compaction first prepares its idle seed with the session's per-turn tool catalog and runtime context (`LocalRuntimeOrchestrator.prepareIdleRequest`, Task 118b D1). Before that fix, the manual seed carried neither, so live r1 recorded a fixed overhead of 1125 tokens while the follow-up request carried about 3863. The fixed overhead itself is measured by one helper for every trigger, `ContextCompactionEngine.measureRequest`: the leading system messages of the request's provider projection plus its provider tools (the explicit tool schemas when given). The same session state therefore reports the same `fixed_overhead_tokens` from manual and automatic compaction (Task 118b round 5 regression).
-3. **Tail budget.** `prepareSelection` gives the tail `targetRequestTokens − fixed overhead − summary reservation`, never below zero. The summary reservation is the previous summary's transmitted size when one exists, otherwise `CompactionTargetPolicy.summaryReservationTokens` (4096: 300 real completed compactions measured a median of 2374 summary tokens before the two required fields and 2939 after, p90 4825, so the old 2048 was already below the median). The reservation is a planning value only and never enters a reported measurement. The existing progress guard still caps the tail at 50% of the current history tokens. A zero budget keeps only the newest connected exchange (`CompactionTailSelector.minimalTailStart`).
+3. **Tail budget.** `prepareSelection` gives the tail `targetRequestTokens − fixed overhead − summary reservation`, never below zero. The summary reservation is the previous summary's transmitted size when one exists, otherwise `CompactionTargetPolicy.summaryReservationTokens` (4096: 300 real completed compactions measured a median of 2374 summary tokens before the two required fields and 2939 after, p90 4825, so the old 2048 was already below the median). The reservation is a planning value only and never enters a reported measurement. The existing progress guard still caps the tail at 50% of the current history tokens. A zero budget keeps only the newest connected exchange (`CompactionTailSelector.minimalTailStart`). Machine-origin entry lines (hooks and background results) never count as that exchange, never pair as its user row, and never establish continuity anchors; older hook text needs no retention because the compact hook runs again after every compaction.
 4. **Measured result.** After the summary is generated, `buildCandidate` measures summary and tail on the route's wire (or by estimate) and records in `decision_snapshot`: `fixed_overhead_tokens`, `summary_reservation_tokens`, `tail_budget_tokens`, `summary_tokens`, `retained_tail_tokens`, `estimated_request_tokens_after`, `estimated_target_outcome` (`met` / `not_met`) and `target_feasibility`. The target is `infeasible` when the intact overhead, the summary and the newest connected exchange alone exceed it. That case compacts normally and reports the measured result; nothing is trimmed, dropped or lowered to force a fit.
 5. **Hard bounds.** Only two conditions reject a candidate: the post-compaction request does not fit the usable input budget even after projection-only pruning, or it is not smaller than the request it replaces (no progress). Both fail with `projectionStillOverBudget`. A tail above the target is not a failure; it is a measured `not_met`.
 6. **Ranges are immutable after the claim.** The summary covers the whole visible conversation, but the source and tail ranges are persisted by the claim before the summarizer runs, and activation keeps them. The tail is therefore not reselected after the summary exists; a summary larger than its reservation is reported through the measured target outcome.

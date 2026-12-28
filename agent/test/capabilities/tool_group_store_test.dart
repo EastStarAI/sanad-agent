@@ -232,6 +232,37 @@ void main() {
       );
     });
 
+    test('tool group toggles keep hooks in both settings documents', () async {
+      final settings = SanadSettingsStore(homeDirectoryPath: homeDir.path);
+      final hooks = {
+        'SessionStart': [
+          {
+            'hooks': [
+              {'type': 'command', 'command': 'echo keep-me'},
+            ],
+          },
+        ],
+      };
+      await settings.saveAgentSettingsDocument({'hooks': hooks});
+      await settings.saveWorkspaceSettingsDocument(workspaceA.path, {
+        'hooks': hooks,
+      });
+
+      final store = storeAt(homeDir.path);
+      await store.setGlobalGroup(ToolGroups.shell, enabled: false);
+      await store.setGroup(
+        workspaceA.path,
+        groupId: ToolGroups.files,
+        enabled: false,
+      );
+
+      expect((await settings.readAgentSettingsDocument())['hooks'], hooks);
+      expect(
+        (await settings.readWorkspaceSettingsDocument(workspaceA.path))['hooks'],
+        hooks,
+      );
+    });
+
     test('the global baseline is the agent-level settings document', () async {
       final store = storeAt(homeDir.path);
       await store.setGlobalGroup(ToolGroups.shell, enabled: false);
