@@ -4,6 +4,7 @@ import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
 import 'package:sanad_agent/core/auth/agent_secret_namespaces.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:test/test.dart';
 
@@ -127,6 +128,22 @@ void main() {
       final none = UserSecretVault(vaults: () => null);
       expect(none.available, isFalse);
       expect(none.names(), isEmpty);
+    },
+  );
+
+  test(
+    'a stored value becomes known to the shared redactor without a key shape',
+    () async {
+      final vaults = await SecretVaults.open(store: store);
+      final secrets = UserSecretVault(vaults: () => vaults);
+      const canary = 'plain-canary-947-qz7';
+      await secrets.store({'DEMO_CANARY': canary});
+
+      final redacted = const SecretsRedactor().redact(
+        'echo $canary and prefix=$canary.',
+      );
+      expect(redacted, isNot(contains(canary)));
+      expect(redacted, contains('[REDACTED:DEMO_CANARY]'));
     },
   );
 

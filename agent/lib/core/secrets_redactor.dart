@@ -21,6 +21,19 @@
 class SecretsRedactor {
   const SecretsRedactor();
 
+  /// Verified user-secret values the shared redactor also masks by exact
+  /// match, so a value with no key shape is still scrubbed after it is stored.
+  static final Map<String, String> _storedValues = {};
+
+  /// Registers a verified stored value under its secret [name].
+  static void registerStoredValue({
+    required String name,
+    required String value,
+  }) {
+    if (value.isEmpty) return;
+    _storedValues[value] = name;
+  }
+
   // Pre-compiled patterns. Built once.
   static final RegExp _urlCredentials = RegExp(r'(://)[^/\s:@]+:[^/\s@]+@');
   static final RegExp _accountId = RegExp(r'\b(acct|org)_[A-Za-z0-9]{6,}\b');
@@ -108,6 +121,7 @@ class SecretsRedactor {
   /// - A named CLI flag with its value in the next word: `--token abc123`.
   /// - `Authorization: <scheme> <token>` headers.
   /// - JSON credential fields (`"api_key":"…"`).
+  /// - Exact verified user-secret values registered by `UserSecretVault.store`.
   String redact(String input) {
     if (input.isEmpty) return input;
     final streams = [
@@ -154,9 +168,21 @@ class SecretsRedactor {
         ..write(lead.mask);
       cursor = end;
     }
-    if (!hit) return input;
-    buffer.write(input.substring(cursor));
-    return buffer.toString();
+    final regexRedacted = hit
+        ? (buffer..write(input.substring(cursor))).toString()
+        : input;
+    return _redactStoredValues(regexRedacted);
+  }
+
+  static String _redactStoredValues(String text) {
+    if (_storedValues.isEmpty) return text;
+    final entries = _storedValues.entries.toList()
+      ..sort((a, b) => b.key.length.compareTo(a.key.length));
+    var out = text;
+    for (final entry in entries) {
+      out = out.replaceAll(entry.key, '[REDACTED:${entry.value}]');
+    }
+    return out;
   }
 
   /// Whether [a] is rendered before [b]: leftmost start, then the longer span,

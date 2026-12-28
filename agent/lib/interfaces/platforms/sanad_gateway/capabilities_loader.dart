@@ -85,6 +85,9 @@ const List<String> backgroundCapableToolNames = [
   'shell_execute',
   'system_ask_user',
   'system_secrets',
+  // Older Clients look for the Plan 84 name when drawing the secret form's
+  // background controls; the request action still keeps that tool name.
+  'system_request_secret',
 ];
 
 /// The tools this Agent can move to the background or cancel by request.

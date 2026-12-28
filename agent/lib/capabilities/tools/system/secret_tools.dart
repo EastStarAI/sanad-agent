@@ -271,7 +271,8 @@ class SystemSecretsTool extends SpecBackedTool {
     final rawValue = args['value'];
     if ((rawFile == null) == (rawValue == null)) {
       throw const FormatException(
-        'save needs exactly one of value_file or value.',
+        'save needs exactly one of value_file or value. If this call was '
+        'restored while waiting for approval, call save again.',
       );
     }
     if (rawValue != null) {
@@ -302,16 +303,25 @@ class SystemSecretsTool extends SpecBackedTool {
       arguments: {
         'action': SecretToolNames.actionSave,
         'name': name,
-        'value_file': ?rawFile,
-        'value': ?rawValue,
+        'replaces': [if (replaced) name],
       },
       context: context,
       approvalKeyOverride: approvalKey,
       permissionDisplayArguments: displayArguments,
     );
-    final value = filePath == null
-        ? rawValue! as String
-        : await _readValueFile(filePath, name);
+    final String value;
+    if (filePath == null) {
+      value = rawValue! as String;
+    } else {
+      final currentPath = await _resolveValueFile(_requirePathText(rawFile!));
+      if (!p.equals(currentPath, filePath)) {
+        throw const FormatException(
+          'value_file changed after approval and no longer resolves to the '
+          'approved path.',
+        );
+      }
+      value = await _readValueFile(currentPath, name);
+    }
     try {
       await _userSecrets.store({name: value});
     } catch (error) {
@@ -485,14 +495,33 @@ class SystemSecretsTool extends SpecBackedTool {
     }
   }
 
-  /// Reads the approved value file: one trailing line break is stripped, and
-  /// the vault's own value rules apply to what remains.
+  /// Reads the approved value file up to the limit plus one byte, so an
+  /// oversized file is refused without reading it whole. One trailing line
+  /// break is stripped, and the vault's own value rules apply to what remains.
   Future<String> _readValueFile(String resolvedPath, String name) async {
-    final List<int> bytes;
+    final RandomAccessFile handle;
     try {
-      bytes = await File(resolvedPath).readAsBytes();
+      handle = await File(resolvedPath).open();
     } on FileSystemException {
       throw const FormatException('value_file could not be read.');
+    }
+    final bytes = <int>[];
+    try {
+      while (bytes.length <= _maxValueFileBytes) {
+        final chunk = await handle.read(
+          _maxValueFileBytes + 1 - bytes.length,
+        );
+        if (chunk.isEmpty) break;
+        bytes.addAll(chunk);
+      }
+    } on FileSystemException {
+      throw const FormatException('value_file could not be read.');
+    } finally {
+      try {
+        await handle.close();
+      } on FileSystemException {
+        // The bounded read already completed; a close failure changes nothing.
+      }
     }
     if (bytes.length > _maxValueFileBytes) {
       throw FormatException(

@@ -14,6 +14,7 @@ import 'package:sanad_agent/capabilities/tools/system/shell_execute_tool.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/engine/tool_concurrency_evaluator.dart';
@@ -501,6 +502,171 @@ void main() {
       },
     );
 
+    test(
+      'refuses a value_file that no longer resolves to the approved path after approval',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('sanad-secret-swap');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final first = File('${temp.path}/first.txt')
+          ..writeAsStringSync('dummy-first\n');
+        final second = File('${temp.path}/second.txt')
+          ..writeAsStringSync('dummy-second\n');
+        final link = Link('${temp.path}/value.txt')..createSync(first.path);
+        decisions.afterRecording = () {
+          link.deleteSync();
+          link.createSync(second.path);
+        };
+
+        await expectLater(
+          toolUnderTest.executeResult({
+            'action': 'save',
+            'name': 'DEMO_SWAP',
+            'value_file': link.path,
+          }, context: context(ws: workspace)),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              contains('approved path'),
+            ),
+          ),
+        );
+        expect(decisions.requests, hasLength(1));
+        expect(userSecrets.names(), isNot(contains('DEMO_SWAP')));
+      },
+    );
+
+    test(
+      'refuses a value_file that becomes Sanad-owned or non-regular after approval',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('sanad-secret-swap');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        Directory('${workspace.path}/.sanad').createSync();
+        final sanadFile = File('${workspace.path}/.sanad/vault.txt')
+          ..writeAsStringSync('dummy-sanad');
+
+        final ownedSwap = File('${temp.path}/owned.txt')
+          ..writeAsStringSync('dummy\n');
+        decisions.afterRecording = () {
+          ownedSwap.deleteSync();
+          Link(ownedSwap.path).createSync(sanadFile.path);
+        };
+        await expectLater(
+          toolUnderTest.executeResult({
+            'action': 'save',
+            'name': 'DEMO_OWNED',
+            'value_file': ownedSwap.path,
+          }, context: context(ws: workspace)),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              contains('Sanad owns'),
+            ),
+          ),
+        );
+
+        final dirSwap = File('${temp.path}/dir.txt')
+          ..writeAsStringSync('dummy\n');
+        decisions.afterRecording = () {
+          dirSwap.deleteSync();
+          Directory(dirSwap.path).createSync();
+        };
+        await expectLater(
+          toolUnderTest.executeResult({
+            'action': 'save',
+            'name': 'DEMO_DIR',
+            'value_file': dirSwap.path,
+          }, context: context(ws: workspace)),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              contains('not a regular file'),
+            ),
+          ),
+        );
+        decisions.afterRecording = null;
+        expect(decisions.requests, hasLength(2));
+        expect(userSecrets.names(), isNot(contains('DEMO_OWNED')));
+        expect(userSecrets.names(), isNot(contains('DEMO_DIR')));
+      },
+    );
+
+    test(
+      'refuses a value_file that grows beyond the limit after approval',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('sanad-secret-swap');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final file = File('${temp.path}/grow.txt')
+          ..writeAsStringSync('dummy\n');
+        decisions.afterRecording = () {
+          file.writeAsStringSync(
+            'x' * (UserSecretVault.maxValueLength * 4 + 3),
+          );
+        };
+
+        await expectLater(
+          toolUnderTest.executeResult({
+            'action': 'save',
+            'name': 'DEMO_GROW',
+            'value_file': file.path,
+          }, context: context(ws: workspace)),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              contains('larger than'),
+            ),
+          ),
+        );
+        expect(decisions.requests, hasLength(1));
+        expect(userSecrets.names(), isNot(contains('DEMO_GROW')));
+      },
+    );
+
+    test(
+      'inline value stays out of approval storage and a restored call fails clearly',
+      () async {
+        final result = await toolUnderTest.executeResult({
+          'action': 'save',
+          'name': 'DEMO_INLINE_STORAGE',
+          'value': secretValue,
+        }, context: context(ws: workspace));
+
+        final payload = decisions.requests.single;
+        final checkpoint = checkpoints.saved.singleWhere(
+          (saved) => saved.requestId == payload['request_id'],
+        );
+        expect(jsonEncode(payload), isNot(contains(secretValue)));
+        expect(jsonEncode(checkpoint.permissionPayload), isNot(contains(secretValue)));
+        expect(jsonEncode(checkpoint.toolArguments), isNot(contains(secretValue)));
+        expect(checkpoint.toolArguments, {
+          'action': 'save',
+          'name': 'DEMO_INLINE_STORAGE',
+          'replaces': <String>[],
+        });
+        expect(payload['approval_key'], 'system_secrets::save::name=DEMO_INLINE_STORAGE');
+        expect(jsonDecode(result.displayText)['status'], 'saved');
+
+        await expectLater(
+          toolUnderTest.executeResult(
+            Map<String, dynamic>.from(checkpoint.toolArguments),
+            context: context(ws: workspace),
+          ),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              contains('call save again'),
+            ),
+          ),
+        );
+        expect(decisions.requests, hasLength(1));
+        expect(userSecrets.names(), ['DEMO_INLINE_STORAGE']);
+      },
+    );
+
     test('strips only one trailing line break from a value file', () async {
       File(
         '${workspace.path}/two-lines.txt',
@@ -553,6 +719,9 @@ void main() {
         userSecrets.resolve(['DEMO_INLINE']).values['DEMO_INLINE'],
         secretValue,
       );
+      final redacted = const SecretsRedactor().redact('echo $secretValue');
+      expect(redacted, isNot(contains(secretValue)));
+      expect(redacted, contains('[REDACTED:DEMO_INLINE]'));
     });
 
     test('needs exactly one value source and a valid bounded value', () async {
@@ -858,6 +1027,7 @@ class _RecordingCheckpointStore extends SuspendedCheckpointStore {
 class _DecidingBridge extends PlatformRuntimeBridge {
   bool allow = true;
   String scope = 'once';
+  void Function()? afterRecording;
   final requests = <Map<String, dynamic>>[];
 
   @override
@@ -867,6 +1037,7 @@ class _DecidingBridge extends PlatformRuntimeBridge {
     Duration timeout = const Duration(seconds: 60),
   }) async {
     requests.add(payload);
+    afterRecording?.call();
     return {'allowed': allow, 'scope': scope};
   }
 }
