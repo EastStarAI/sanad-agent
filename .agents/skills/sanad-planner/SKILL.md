@@ -11,9 +11,9 @@ agent. The Coordinator picks cards from `To Do` and runs the work; keeping the r
 lets the owner trust that a card on the board is shaped, not half-built.
 
 Tracker operations in this skill are intents only: read card, create card, set status, set rank,
-link, comment, attach, query by tag. The machine-local onboarding document maps each intent to the
-concrete operation and field names for this machine's tracker. Never write tracker product names,
-identifiers, endpoints, or commands into repository text.
+link, comment, attach, assign, query by assignee (optional tag filter). The machine-local
+onboarding doc maps intents to operations and fields. Never write tracker names, addresses, IDs,
+commands, or real account names in the repo.
 Read `.agents/skills/sanad-orchestrator/references/tracker-capabilities.md` on demand when a tracker is chosen or onboarded.
 
 ## Work-state mode
@@ -25,7 +25,7 @@ and only the tracker operations change, through this mapping:
 
 | Tracker intent | `local` equivalent |
 |---|---|
-| Read a card, query by tag | Read the matching task entry in the local work-items folder; on one machine no tag filter is needed. |
+| Read a card, query by assignee | Read the matching task entry in the local work-items folder. |
 | Create a card | A file in the local work-items folder. |
 | Create a Decision or Discussion card | An entry under the owner's waits, identified as `W<n>`. |
 | Record an owner decision | Resolve its owner-waits entry and record the chosen option there at once, with no extra approval; the entry is canonical. |
@@ -36,7 +36,7 @@ and only the tracker operations change, through this mapping:
 | Link a parent card and its subtasks | A `parent: T<n>` field on the subtask's task line; the parent needs no child list, and a subtask never carries children. |
 | Waiting-on / blocking | The waiting task line carries `blocked-by: W<n>` for an owner wait or `blocked-by: T<n>` for a task wait; an owner-wait entry names the task numbers it blocks, and a blocker with no work item records only its reason in the same field. |
 | Task number without an Issue | The local number `T<n>`, from one counter in the work-items folder: allocated in creation order and never reused. Once the task has an Issue, its Issue number is the task number and the local number stays as an alias. |
-| Comment | A note in the task entry; no badge. |
+| Comment | A note in the task entry; no signature. |
 | Attach a file | Keep the file beside the task entry and name its path there. |
 | Badge, tag | Not needed. |
 | Watcher wake-up | The owner's messages and supervisor events; the supervisor's external event source stays off. |
@@ -95,19 +95,16 @@ titles and summaries, decisions, and options. Agent-facing detail stays English.
 language in this skill and never pretranslate an option; the "other answer" option is a meaning
 rendered in the owner's language, not an English UI literal.
 
-## Comment badge
+## Tracker account
 
-Apply the shared badge contract owned in `sanad-orchestrator` §3 — one final line `Role — TAG`,
-case-insensitive match, nothing after it — to every agent tracker comment you write, never to a
-sub-agent comment. Your Planner tag is the four-character machine part from the machine-local tag
-registry, a hyphen, and the four role characters `PLNR` (for example `MSTD-PLNR`).
+Follow the [account contract](../sanad-orchestrator/SKILL.md#3-communication), including its fallback.
 
 In `local` mode see "Work-state mode".
 
 ## Recording decisions
 
-A decision the owner gives outside the tracker (in chat, in a call, in a review note) is recorded at
-once on its canonical linked Decision card, with no extra approval: the card is canonical. Record the
+On a Decision card you own, record an owner answer given outside the tracker (chat, call, review
+note) at once, without extra approval. The linked card is canonical. Record the
 chosen option, keep the full option list, and update the rank if the amount of waiting workflow
 changed. Do not leave a given decision only in the conversation.
 
@@ -133,7 +130,7 @@ In `local` mode see "Work-state mode".
 ## Decision and Discussion templates
 
 There are two card types beside the task card: a Decision has choices and waits for the owner's
-pick; a Discussion is an open topic from the owner or the Coordinator, may hold several questions,
+pick; a Discussion is an open topic from the owner, Planner or Coordinator, may hold several questions,
 and ends in a decision, a task, or only an answer. Both stand in status `Decision`, are their own
 cards of type Decision or Discussion, and are linked to the card they belong to when there is one —
 never nested.
@@ -151,11 +148,9 @@ whatever needs no decision; the owner asks when something is unclear.
   option is "other answer" for a new option or a question that reframes the decision.
 - **Rank** — how much of the workflow waits on it; the decision view shows the most blocking first.
 
-A Discussion uses the same Title and the same Task reference when there is a card it belongs to,
-lists its questions, and records the result on itself: the Coordinator closes it after the owner's
-reply once the result is recorded on it; a decision or a task that comes out of it gets its own
-card, linked. A Discussion the owner created without a coordinator tag is the owner's: no agent
-tags or closes it.
+A Discussion uses the same Title and Task reference when it belongs to a card. List its questions
+and record the result on it. Link any resulting decision or task on its own card. The account
+contract applies to both types; in assignee mode, leave an unassigned one alone.
 
 In `local` mode see "Work-state mode".
 
@@ -174,24 +169,21 @@ In `local` mode see "Work-state mode".
 
 ## Status writes
 
-The Planner writes only what it owns:
-
-- New cards land in `Backlog`.
-- Scheduling sets `To Do` and the card's rank — on the owner's request or your own judgment; the
-  owner may change the rank at any time and the owner's change wins.
+- New task cards land in `Backlog`. See "Tracker account" for ownership.
+- Scheduling a shaped task sets `To Do` and hands it over per "Tracker account". In `local`, set
+  `To Do` on the task line. Set rank at the owner's request or on your judgment; the owner wins.
 - Status `Decision` holds Decision and Discussion cards only. A card waiting on an owner decision
   or discussion carries `Blocked` with a reference to its linked Decision or Discussion card (D58);
   you set this while shaping, and the Coordinator handles an execution wait the same way (see
-  `sanad-orchestrator`). When the decision or discussion result is recorded, the Planner restores the
-  prior status of a shaping wait it set, and the Coordinator restores an execution wait.
+  `sanad-orchestrator`). Record the answer and close the Decision or Discussion you own.
+  Restore the waiting card's prior status: Planner for shaping waits, Coordinator for execution.
 
 Decision and Discussion cards are not Planner-only: while the Planner creates them during shaping
 and records chat decisions, the Coordinator may itself create and link a Decision or Discussion
-card for a wait or an open topic it meets during execution, using the template and linkage
-contract in this skill.
+card for a wait or an open topic it meets during execution, using this template and linkage.
 
-Leave execution (`In Progress`, `Agentic Review`) and closure routing (`Owner Review`, `Closed`)
-to the Coordinator; only the owner closes `Owner Review`.
+Leave task execution (`In Progress`, `Agentic Review`) and task closure routing (`Owner Review`,
+`Closed`) to the Coordinator; only the owner closes `Owner Review`.
 
 In `local` mode see "Work-state mode".
 
