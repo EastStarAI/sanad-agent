@@ -75,10 +75,12 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
     required this.sessionState,
     required this.repository,
     required this.supportsTaskSource,
+    Stream<void>? capabilityChanges,
     this.pageSize = 10,
   }) : super(BackgroundTaskSourceState.empty) {
     _agentSubscription = agentStates.listen(_onAgentState);
     _sessionSubscription = sessionStates.listen((_) => _bind());
+    _capabilitySubscription = capabilityChanges?.listen((_) => _bind());
     _bind();
   }
 
@@ -96,6 +98,7 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
 
   StreamSubscription? _agentSubscription;
   StreamSubscription? _sessionSubscription;
+  StreamSubscription<void>? _capabilitySubscription;
   StreamSubscription<String>? _changesSubscription;
   DeviceConfig? _agent;
   String? _sessionId;
@@ -125,7 +128,7 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
     _agent = agent;
     if (sameTarget) {
       // Same conversation: only a reconnect reads the list again.
-      if (supported && online && !wasOnline && state.hasLoaded) unawaited(refresh());
+      if (supported && online && !wasOnline) unawaited(refresh());
       return;
     }
     _sessionId = nextSessionId;
@@ -210,6 +213,7 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
     await _changesSubscription?.cancel();
     await _agentSubscription?.cancel();
     await _sessionSubscription?.cancel();
+    await _capabilitySubscription?.cancel();
     return super.close();
   }
 }

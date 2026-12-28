@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
@@ -49,8 +51,15 @@ void main() {
 
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
-  void build({bool supportsTaskSource = true, String? selectedSession = 's1'}) {
-    agentCubit = _TestCubit<DeviceState>(DeviceActive(activeAgent: agent(), agents: [agent()]));
+  void build({
+    bool supportsTaskSource = true,
+    String? selectedSession = 's1',
+    bool online = true,
+    bool Function(String)? readCapability,
+    Stream<void>? capabilityChanges,
+  }) {
+    final device = agent(online: online);
+    agentCubit = _TestCubit<DeviceState>(DeviceActive(activeAgent: device, agents: [device]));
     sessionCubit = _TestCubit<SessionState>(
       SessionState(selectedSession: selectedSession == null ? null : session(selectedSession)),
     );
@@ -60,7 +69,8 @@ void main() {
       sessionStates: sessionCubit.stream,
       sessionState: () => sessionCubit.state,
       repository: repository,
-      supportsTaskSource: (_) => supportsTaskSource,
+      supportsTaskSource: readCapability ?? (_) => supportsTaskSource,
+      capabilityChanges: capabilityChanges,
     );
   }
 
@@ -200,6 +210,27 @@ void main() {
     agentCubit.push(DeviceActive(activeAgent: agent(), agents: [agent()]));
     await settle();
     expect(repository.backgroundTaskListRequests.length, 2, reason: 'back online reads the list once');
+  });
+
+  test('a capability response enables the source without navigating away', () async {
+    final changes = StreamController<void>.broadcast();
+    addTearDown(changes.close);
+    var supported = false;
+    build(readCapability: (_) => supported, capabilityChanges: changes.stream);
+    expect(repository.backgroundTaskListRequests, isEmpty);
+
+    supported = true;
+    changes.add(null);
+    await settle();
+    expect(repository.backgroundTaskListRequests, [('s1', null)]);
+  });
+
+  test('an Agent first seen offline reads the list on its first reconnect', () async {
+    build(online: false);
+    await settle();
+    agentCubit.push(DeviceActive(activeAgent: agent(), agents: [agent()]));
+    await settle();
+    expect(repository.backgroundTaskListRequests, [('s1', null), ('s1', null)]);
   });
 
   test('an older Agent without task_source reads nothing and keeps the empty state', () async {

@@ -218,14 +218,15 @@ class _HomeScreenState extends State<HomeScreen> {
               create: (context) {
                 final deviceCubit = context.read<DeviceCubit>();
                 final sessionCubit = context.read<SessionCubit>();
+                final capabilities = getIt<DeviceCapabilitiesStore>();
                 return BackgroundTaskSourceCubit(
                   agentStates: deviceCubit.stream,
                   agentState: () => deviceCubit.state,
                   sessionStates: sessionCubit.stream,
                   sessionState: () => sessionCubit.state,
                   repository: context.read<ConversationRepository>(),
-                  supportsTaskSource: (deviceId) =>
-                      getIt<DeviceCapabilitiesStore>().getForAgent(deviceId).supportsBackgroundTaskSource,
+                  supportsTaskSource: (deviceId) => capabilities.getForAgent(deviceId).supportsBackgroundTaskSource,
+                  capabilityChanges: capabilities.onUpdate,
                 );
               },
             ),
