@@ -10,7 +10,6 @@ import 'package:sanad_client/utils/format_utils.dart';
 import 'package:sanad_client/utils/link_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/plan_task_list.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
-import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
@@ -602,40 +601,18 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       );
     }
 
-    final title = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: ToolPresentationHelper.buildTitleWidget(
-            context: context,
-            event: widget.event,
-            titleColor: _getTitleColor(context),
-            textDirection: textDirection,
-            isArabic: isArabic,
-          ),
-        ),
-        if (canExpand) ...[
-          const SizedBox(width: 4),
-          RotationTransition(
-            turns: _expansionAnimation.drive(
-              Tween<double>(begin: 0.0, end: 0.25),
-            ),
-            child: Icon(
-              Icons.chevron_right,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              size: 20,
-            ),
-          ),
-        ],
-        if (isError) ...[
-          const SizedBox(width: 6),
-          Icon(
-            Icons.error_outline_rounded,
-            size: 14,
-            color: Theme.of(context).colorScheme.error,
-          ),
-        ],
-      ],
+    final title = ToolRowTitle(
+      title: ToolPresentationHelper.buildTitleWidget(
+        context: context,
+        event: widget.event,
+        titleColor: _getTitleColor(context),
+        textDirection: textDirection,
+        isArabic: isArabic,
+      ),
+      expanded: _isExpanded,
+      expansionAnimation: _expansionAnimation,
+      showChevron: canExpand,
+      showError: isError,
     );
 
     final startControls = Row(
@@ -654,28 +631,12 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       ],
     );
 
-    return InkWell(
+    return ToolRowHeader(
       onTap: canExpand ? _toggleExpanded : null,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 12.0),
-        child: Directionality(
-          textDirection: textDirection,
-          child: Row(
-            children: [
-              _buildStatusIndicator(context),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ToolRowLayout(
-                  title: title,
-                  leading: startControls,
-                  duration: isToolCall ? _buildToolHeaderTimer(context) : null,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      statusMark: _buildStatusIndicator(context),
+      title: title,
+      leading: startControls,
+      duration: isToolCall ? _buildToolHeaderTimer(context) : null,
     );
   }
 
@@ -683,14 +644,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     if (widget.event.kind != EventKind.toolCall) {
       return null;
     }
-
-    final textStyle = AppTypography.text(
-      context,
-      fontSize: 11.5,
-      fontWeight: FontWeight.w500,
-      fontFeatures: const [FontFeature.tabularFigures()],
-      color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
-    );
 
     final background = widget.event.background;
     // A moved call that still runs or waits keeps moving on the same clock the
@@ -720,14 +673,11 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           return null;
         })();
     if (runtimeMs != null) {
-      final text = EventMetadataFormatter.formatRuntime(runtimeMs);
+      final text = ToolRowSettledDuration.format(runtimeMs);
       if (text.isNotEmpty) {
-        return Text(
-          text,
-          key: const Key('tool_header_runtime'),
-          maxLines: 1,
-          softWrap: false,
-          style: textStyle,
+        return ToolRowSettledDuration(
+          text: text,
+          textKey: const Key('tool_header_runtime'),
         );
       }
     }
@@ -764,25 +714,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       alignment: AlignmentDirectional.topStart,
       child: isClosed
           ? const SizedBox.shrink()
-          : Container(
-              margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 16),
-              decoration: BoxDecoration(
-                color: Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: SelectionArea(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 500),
-                    child: SingleChildScrollView(child: _buildEventContent()),
-                  ),
-                ),
-              ),
-            ),
+          : ToolRowExpandedBox(child: _buildEventContent()),
     );
   }
 
@@ -804,17 +736,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       );
     }
     if (widget.event.status == EventStatus.running && _effectiveToolName != 'system_ask_user') {
-      return Padding(
-        padding: const EdgeInsets.all(2),
-        child: SizedBox(
-          width: kActivityDotsInlineSize,
-          height: kActivityDotsInlineSize,
-          child: ActivityDotsIndicator(
-            key: const Key('tool_running_progress_indicator'),
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-      );
+      return const ToolRowRunningMark(indicatorKey: Key('tool_running_progress_indicator'));
     }
 
     final resolved = ToolPresentationHelper.resolveToolCall(widget.event);
@@ -825,12 +747,12 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           widget.event,
         );
         if (fileName.isNotEmpty) {
-          return FileExtensionIcon(fileName: fileName, size: 18);
+          return ToolRowFileMark(fileName);
         }
       } else if (cleanName == 'Ran' && !ToolPresentationHelper.wasNotRun(widget.event)) {
-        return const FileExtensionIcon(fileName: 'terminal', size: 18);
+        return const ToolRowFileMark('terminal');
       } else if (cleanName == 'Search' || cleanName == 'Grep') {
-        return const FileExtensionIcon(fileName: 'search', size: 18);
+        return const ToolRowFileMark('search');
       }
     }
 

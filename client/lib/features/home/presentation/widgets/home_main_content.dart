@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/message_delive
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/background_task_source_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
@@ -44,10 +45,15 @@ class HomeMainContent extends StatelessWidget {
   final PendingCardRevealController pendingCardReveal;
   final BackgroundTasksProjection backgroundTasksProjection;
 
+  /// The Agent's own task list of the shown conversation; `null` on an Agent
+  /// without `background_tools_v1.task_source`.
+  final BackgroundTaskSourceCubit? backgroundTaskSource;
+
   const HomeMainContent({
     required this.isMobile,
     required this.pendingCardReveal,
     required this.backgroundTasksProjection,
+    this.backgroundTaskSource,
     this.showRightPanelToggle = true,
     this.rightPanelController,
     this.onOpenFile,
@@ -79,7 +85,7 @@ class HomeMainContent extends StatelessWidget {
                       .backgroundCapableTools
                       .isNotEmpty,
                 );
-                final mainContent = _buildChat(
+                final mainContent = _buildChatWithSource(
                   context,
                   presentedDeviceId: presentedSession?.deviceId,
                   messagesState: messagesState,
@@ -177,12 +183,43 @@ class HomeMainContent extends StatelessWidget {
     return selectedSession;
   }
 
+  Widget _buildChatWithSource(
+    BuildContext context, {
+    required String? presentedDeviceId,
+    required SessionMessagesState messagesState,
+    required ConversationVisualState visualState,
+    required bool backgroundTasksAvailable,
+  }) {
+    final source = backgroundTaskSource;
+    if (source == null) {
+      return _buildChat(
+        context,
+        presentedDeviceId: presentedDeviceId,
+        messagesState: messagesState,
+        visualState: visualState,
+        backgroundTasksAvailable: backgroundTasksAvailable,
+      );
+    }
+    return BlocBuilder<BackgroundTaskSourceCubit, BackgroundTaskSourceState>(
+      bloc: source,
+      builder: (context, sourceState) => _buildChat(
+        context,
+        presentedDeviceId: presentedDeviceId,
+        messagesState: messagesState,
+        visualState: visualState,
+        backgroundTasksAvailable: backgroundTasksAvailable,
+        agentSource: sourceState,
+      ),
+    );
+  }
+
   Widget _buildChat(
     BuildContext context, {
     required String? presentedDeviceId,
     required SessionMessagesState messagesState,
     required ConversationVisualState visualState,
     required bool backgroundTasksAvailable,
+    BackgroundTaskSourceState? agentSource,
   }) {
     final inputCubit = context.read<ConversationInputCubit>();
     final messagesCubit = context.read<SessionMessagesCubit>();
@@ -197,12 +234,22 @@ class HomeMainContent extends StatelessWidget {
         messagesState.error == null &&
         messagesState.attentionState?.visualState == SessionAttentionVisualState.runningOrResuming;
     // The same projection the Background tasks tab renders: the indicator only
-    // reads its counts, so there is no second waiting list or store.
-    final backgroundTasks = backgroundTasksProjection.viewFor(
-      messagesState.messages,
-      pendingRequests: messagesState.effectivePendingSuspendedRequests,
-      sessionId: sessionId,
-    );
+    // reads its counts, so there is no second waiting list or store. With the
+    // Agent's own list the pill and the panel count the same Agent-sourced view.
+    final backgroundTasks =
+        agentSource != null && sessionId != null && agentSource.sessionId == sessionId
+        ? BackgroundTasksView.fromAgentTasks(
+            live: agentSource.live,
+            finished: agentSource.finished,
+            hasMoreFinished: agentSource.hasMore,
+            pendingRequests: messagesState.effectivePendingSuspendedRequests,
+            sessionId: sessionId,
+          )
+        : backgroundTasksProjection.viewFor(
+            messagesState.messages,
+            pendingRequests: messagesState.effectivePendingSuspendedRequests,
+            sessionId: sessionId,
+          );
     final waitingIndicator = !backgroundTasks.hasCounts
         ? null
         : BackgroundTasksStatusIndicator(

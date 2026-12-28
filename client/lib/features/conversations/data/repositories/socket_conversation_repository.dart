@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
@@ -639,6 +640,43 @@ class SocketConversationRepository
   @override
   Future<void> deleteFolder(DeviceConfig agent, {required String path}) {
     return _clientFor(agent).deleteFolder(path: path);
+  }
+
+  @override
+  Stream<String> watchBackgroundTasksChanged(DeviceConfig agent) {
+    final client = _clientFor(agent);
+    return client is BackgroundTaskSourceClient
+        ? (client as BackgroundTaskSourceClient).watchBackgroundTasksChanged(agent)
+        : const Stream<String>.empty();
+  }
+
+  @override
+  Future<AgentBackgroundTaskList?> loadBackgroundTasks(
+    DeviceConfig agent,
+    String sessionId, {
+    int limit = 10,
+    String? cursor,
+  }) {
+    final client = _clientFor(agent);
+    return client is BackgroundTaskSourceClient
+        ? (client as BackgroundTaskSourceClient).loadBackgroundTasks(agent, sessionId, limit: limit, cursor: cursor)
+        : Future.value(null);
+  }
+
+  @override
+  Future<AgentBackgroundTaskOutput?> loadBackgroundTaskOutput(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String taskId,
+  }) {
+    final client = _clientFor(agent);
+    return client is BackgroundTaskSourceClient
+        ? (client as BackgroundTaskSourceClient).loadBackgroundTaskOutput(
+            agent,
+            sessionId: sessionId,
+            taskId: taskId,
+          )
+        : Future.value(null);
   }
 
   @override

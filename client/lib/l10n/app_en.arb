@@ -3234,6 +3234,14 @@
   "openBackgroundTasksLink": "Open background tasks",
   "backgroundTasksWaitingSection": "Waiting for you",
   "backgroundTasksRunningSection": "Running in the background",
+  "backgroundTasksRunningTitle": "Running ({count})",
+  "@backgroundTasksRunningTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "backgroundTaskFinishedInBackground": "Finished in the background",
   "backgroundTasksSkipAll": "Skip all",
   "backgroundTasksStopAll": "Stop all",
@@ -3266,6 +3274,9 @@
     }
   },
   "backgroundTasksActionNotSent": "The request was not sent. Check the connection with the Agent and try again.",
+  "backgroundTasksFinishedSection": "Finished",
+  "backgroundTasksLoadMore": "Load more",
+  "backgroundTaskNoOutputYet": "No output yet",
   "backgroundTasksIndicatorSeparator": ", ",
   "rightPanelBackTooltip": "Back",
   "rightPanelResizeLabel": "Resize panel",

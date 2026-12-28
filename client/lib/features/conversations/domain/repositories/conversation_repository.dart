@@ -5,6 +5,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/suspended_request_response.dart';
@@ -20,6 +21,24 @@ import 'package:sanad_client/features/conversations/domain/models/pending_steer_
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
+
+/// The Agent's own background task source of one session (Task 927): the list,
+/// one task's output and the live counts signal. A Client without it answers as
+/// an older Agent does.
+abstract interface class BackgroundTaskSourceClient {
+  Stream<String> watchBackgroundTasksChanged(DeviceConfig agent);
+  Future<AgentBackgroundTaskList?> loadBackgroundTasks(
+    DeviceConfig agent,
+    String sessionId, {
+    int limit = 10,
+    String? cursor,
+  });
+  Future<AgentBackgroundTaskOutput?> loadBackgroundTaskOutput(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String taskId,
+  });
+}
 
 abstract interface class AttachmentSendClient {
   Future<String?> sendMessageWithAttachments(
@@ -113,6 +132,10 @@ abstract class ConversationRepository {
   Stream<Map<String, SessionRouteSnapshot>> watchRouteSnapshots(
     DeviceConfig agent,
   ) => const Stream<Map<String, SessionRouteSnapshot>>.empty();
+
+  /// Emits a session id whenever its Agent-reported background task counts
+  /// change (the live counts signal, Task 927).
+  Stream<String> watchBackgroundTasksChanged(DeviceConfig agent) => const Stream<String>.empty();
 
   List<CanonicalEvent> currentMessages(DeviceConfig agent);
   List<CanonicalEvent> currentQueuedMessages(DeviceConfig agent);
@@ -329,6 +352,23 @@ abstract class ConversationRepository {
     DeviceConfig agent,
     String sessionId,
   );
+
+  /// The Agent's own background task list for one session (Task 927); `null`
+  /// on an Agent without `background_tools_v1.task_source` or a failed read.
+  Future<AgentBackgroundTaskList?> loadBackgroundTasks(
+    DeviceConfig agent,
+    String sessionId, {
+    int limit = 10,
+    String? cursor,
+  }) async => null;
+
+  /// One task's partial output or delivered result; `null` when unsupported
+  /// or failed.
+  Future<AgentBackgroundTaskOutput?> loadBackgroundTaskOutput(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String taskId,
+  }) async => null;
 
   Future<void> querySessionHistory(
     DeviceConfig agent,

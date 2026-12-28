@@ -1,5 +1,6 @@
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_summary.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
@@ -197,6 +198,76 @@ void main() {
   );
 
   testWidgets(
+    'sidebar shows the pulse only for a stopped conversation with a running background task and keeps the question first',
+    (tester) async {
+      await pumpTestApp(
+        tester,
+        agentCubit: agentCubit,
+        sessionCubit: sessionCubit,
+        sessionSidebarCubit: sessionSidebarCubit,
+        capabilities: capabilities,
+        conversationCacheRepository: cacheRepository,
+        conversationRepository: conversationRepository,
+        child: const SessionSidebar(showChrome: false),
+      );
+      await tester.pump();
+
+      void attention(SessionAttentionState attention) {
+        sessionCubit.emitState(
+          sessionCubit.state.copyWith(attentionStates: {
+            agent.id: {firstSession.id: attention},
+          }),
+        );
+      }
+
+      Future<void> settle() async {
+        await tester.pump();
+        await tester.pump();
+      }
+
+      // Stopped conversation, Agent reports one running background task: pulse.
+      attention(
+        _attention(
+          firstSession.id,
+          SessionExecutionState.idle,
+          background: const BackgroundTaskSummary(running: 1),
+        ),
+      );
+      await settle();
+      expect(find.byKey(const Key('sidebar_session_busy_indicator')), findsOneWidget);
+
+      // Same stopped conversation with no background task: no pulse.
+      attention(_attention(firstSession.id, SessionExecutionState.idle));
+      await settle();
+      expect(find.byKey(const Key('sidebar_session_busy_indicator')), findsNothing);
+
+      // A waiting question keeps its indicator even with a running background task.
+      attention(
+        _attention(
+          firstSession.id,
+          SessionExecutionState.idle,
+          request: _request(firstSession.id, toolName: 'system_ask_user'),
+          background: const BackgroundTaskSummary(running: 1, awaiting: 1),
+        ),
+      );
+      await settle();
+      expect(find.byIcon(Icons.help_outline), findsOneWidget);
+      expect(find.byKey(const Key('sidebar_session_busy_indicator')), findsNothing);
+
+      // A running conversation stays as today.
+      attention(
+        _attention(
+          firstSession.id,
+          SessionExecutionState.running,
+          background: const BackgroundTaskSummary(running: 1),
+        ),
+      );
+      await settle();
+      expect(find.byKey(const Key('sidebar_session_busy_indicator')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'sidebar renders every authoritative state with one unified priority selector',
     (tester) async {
       await pumpTestApp(
@@ -386,6 +457,7 @@ SessionAttentionState _attention(
   String sessionId,
   SessionExecutionState state, {
   DeviceSuspendedRequest? request,
+  BackgroundTaskSummary background = BackgroundTaskSummary.zero,
 }) => SessionAttentionState(
   sessionId: sessionId,
   executionSnapshot: SessionExecutionSnapshot(
@@ -398,6 +470,7 @@ SessionAttentionState _attention(
   ),
   runtimeNotice: null,
   pendingSuspendedRequest: request,
+  backgroundSummary: background,
 );
 
 DeviceSuspendedRequest _request(

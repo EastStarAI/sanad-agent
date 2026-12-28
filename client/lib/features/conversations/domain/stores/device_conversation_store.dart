@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_convers
 import 'package:sanad_client/features/conversations/domain/models/device_processing_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/stores/background_task_summary_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/execution_apply_trace_ingress.dart';
@@ -77,6 +78,7 @@ class DeviceConversationStore {
   final ExecutionApplyTraceIngress _executionTrace;
   final PendingSuspendedRequestRegistry _pendingSuspendedRegistry = PendingSuspendedRequestRegistry();
   late final PendingCardLifecycle _pendingCards = PendingCardLifecycle(_pendingSuspendedRegistry);
+  final BackgroundTaskSummaryStore backgroundTaskSummaries = BackgroundTaskSummaryStore();
   final Map<String, RuntimeNotice> _runtimeNoticeBySessionId = {};
   final List<CanonicalEvent> _queuedMessages = [];
   late final PendingSteerProjection _pendingSteerProjection = PendingSteerProjection(
@@ -224,6 +226,7 @@ class DeviceConversationStore {
       ..._executionRegistry.snapshotsBySessionId.keys,
       ..._runtimeNoticeBySessionId.keys,
       ..._pendingSuspendedRegistry.sessionIds,
+      ...backgroundTaskSummaries.sessionIds,
     };
     return Map.unmodifiable({
       for (final sessionId in sessionIds) sessionId: attentionStateFor(sessionId),
@@ -239,7 +242,14 @@ class DeviceConversationStore {
       pendingSuspendedRequest: pending.firstOrNull,
       pendingSuspendedRequests: pending,
       pendingStateKnown: _pendingSuspendedRegistry.hasAuthoritativeSnapshot(sessionId),
+      backgroundSummary: backgroundTaskSummaries.forSession(sessionId),
     );
+  }
+
+  /// Applies one session's Agent-reported background counts, from a
+  /// `sessions_list` row or a `session.background_tasks_changed` event.
+  void applyBackgroundTaskSummary(String sessionId, dynamic raw) {
+    if (backgroundTaskSummaries.apply(sessionId, raw)) _emitAttention();
   }
 
   /// Drops loaded pending-ask snapshots so only a fresh authoritative reply can
@@ -921,6 +931,7 @@ class DeviceConversationStore {
     unawaited(_stopRecoveryController.close());
     unawaited(_stopRecoveryHistoryController.close());
     unawaited(_pendingSteerSendNowResultController.close());
+    backgroundTaskSummaries.dispose();
   }
 
   void _emitMessages() {

@@ -253,7 +253,9 @@ class _SidebarConversationRowState extends State<SidebarConversationRow> {
       SessionAttentionVisualState.stopping => _RowVisualState.stopping,
       SessionAttentionVisualState.runningOrResuming => _RowVisualState.running,
       SessionAttentionVisualState.queued => _RowVisualState.queued,
-      SessionAttentionVisualState.normal || null => _RowVisualState.normal,
+      SessionAttentionVisualState.normal || null => attention?.showsBackgroundPulse == true
+          ? _RowVisualState.running
+          : _RowVisualState.normal,
     };
   }
 }
