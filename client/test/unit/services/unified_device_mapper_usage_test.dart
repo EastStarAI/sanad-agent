@@ -28,6 +28,35 @@ void main() {
     expect(mapper.mapHistory([legacy]).single.tool?.containsKey('workspace_relative_path'), isFalse);
   });
 
+  test('maps background_move false on live and history tool rows', () {
+    final mapper = UnifiedDeviceMapper();
+    const row = {
+      'type': 'tool_use',
+      'tool': 'shell_execute',
+      'status': 'running',
+      'background_move': false,
+    };
+    expect(
+      mapper.mapLiveEvent({'event': 'tool_use', 'payload': row})!.backgroundMoveAllowed,
+      isFalse,
+      reason: 'live tool_use',
+    );
+    expect(
+      mapper.mapHistory([row]).single.backgroundMoveAllowed,
+      isFalse,
+      reason: 'history tool_use',
+    );
+    final allowed = mapper.mapLiveEvent({
+      'event': 'tool_use',
+      'payload': const {
+        'type': 'tool_use',
+        'tool': 'shell_execute',
+        'status': 'running',
+      },
+    })!;
+    expect(allowed.backgroundMoveAllowed, isTrue);
+  });
+
   test('maps latest context usage and cached input without cache write', () {
     final event = UnifiedDeviceMapper().mapLiveEvent({
       'event': 'tool_use',

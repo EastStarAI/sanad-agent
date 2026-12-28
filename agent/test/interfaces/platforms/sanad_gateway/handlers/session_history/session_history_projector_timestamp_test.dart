@@ -333,4 +333,65 @@ void main() {
       );
     });
   });
+
+  test('a still-running call reports background_move false from the active checkpoint', () {
+    const projector = SessionHistoryProjector(
+      toolCallOriginLookup: _noToolOrigin,
+    );
+    final projection = projector.project(
+      sessionId: 'session-1',
+      persistedMessages: [
+        PersistedMessage(
+          rowId: 1,
+          message: Message(
+            role: MessageRole.assistant,
+            content: 'Running',
+            toolCalls: [
+              ToolCall(id: 'call-1', name: 'shell_execute', arguments: const {}),
+            ],
+          ),
+        ),
+      ],
+      followingMessage: null,
+      baseTime: DateTime.utc(2026, 12, 23, 10),
+      sessionMetadata: null,
+      activeContinuation: const {
+        'currently_executing_tools': ['call-1'],
+        'tool_started_at': {'call-1': '2026-12-23T10:00:00.000Z'},
+        'tool_background_move': {'call-1': false},
+      },
+    );
+
+    final row = projection.messages.singleWhere(
+      (entry) => entry['type'] == 'tool_use',
+    );
+    expect(row['status'], 'running');
+    expect(row['background_move'], isFalse);
+
+    final allowed = projector.project(
+      sessionId: 'session-1',
+      persistedMessages: [
+        PersistedMessage(
+          rowId: 1,
+          message: Message(
+            role: MessageRole.assistant,
+            content: 'Running',
+            toolCalls: [
+              ToolCall(id: 'call-1', name: 'shell_execute', arguments: const {}),
+            ],
+          ),
+        ),
+      ],
+      followingMessage: null,
+      baseTime: DateTime.utc(2026, 12, 23, 10),
+      sessionMetadata: null,
+      activeContinuation: const {
+        'currently_executing_tools': ['call-1'],
+      },
+    );
+    final allowedRow = allowed.messages.singleWhere(
+      (entry) => entry['type'] == 'tool_use',
+    );
+    expect(allowedRow.containsKey('background_move'), isFalse);
+  });
 }

@@ -72,6 +72,7 @@ class _FailingCheckpointCoordinator extends ContinuationCheckpointCoordinator {
     Iterable<String>? removeDeferredToolCallIds,
     Iterable<String>? removeRestartTerminalizedToolCallIds,
     Iterable<String>? removeCompletedToolCallIds,
+    Iterable<String>? backgroundMoveBlockedToolCallIds,
     Map<String, bool>? toolReplaySafety,
     String? checkpointKind,
     int? resumeHistoryLength,
@@ -92,6 +93,7 @@ class _FailingCheckpointCoordinator extends ContinuationCheckpointCoordinator {
       removeRestartTerminalizedToolCallIds:
           removeRestartTerminalizedToolCallIds,
       removeCompletedToolCallIds: removeCompletedToolCallIds,
+      backgroundMoveBlockedToolCallIds: backgroundMoveBlockedToolCallIds,
       toolReplaySafety: toolReplaySafety,
       checkpointKind: checkpointKind,
       resumeHistoryLength: resumeHistoryLength,
@@ -236,6 +238,7 @@ void main() {
               int? runtimeMs,
               String? errorCode,
               Map<String, dynamic>? background,
+              bool? backgroundMove,
             }) async {
               if (isStart) return;
               completions.add(toolRunId!);
@@ -336,6 +339,7 @@ void main() {
               int? runtimeMs,
               String? errorCode,
               Map<String, dynamic>? background,
+              bool? backgroundMove,
             }) async {
               if (isStart) return;
               eventOutput = output;
@@ -407,6 +411,7 @@ void main() {
                 int? runtimeMs,
                 String? errorCode,
                 Map<String, dynamic>? background,
+                bool? backgroundMove,
               }) async {
                 if (isStart) return;
                 completionInvocations++;
@@ -496,6 +501,7 @@ void main() {
               int? runtimeMs,
               String? errorCode,
               Map<String, dynamic>? background,
+              bool? backgroundMove,
             }) async {
               if (!isStart) completions.add(toolRunId!);
             },
@@ -575,6 +581,7 @@ void main() {
               int? runtimeMs,
               String? errorCode,
               Map<String, dynamic>? background,
+              bool? backgroundMove,
             }) async {
               if (!isStart) completions.add(toolRunId!);
             },
@@ -664,6 +671,7 @@ void main() {
                   int? runtimeMs,
                   String? errorCode,
                   Map<String, dynamic>? background,
+                  bool? backgroundMove,
                 }) async {
                   if (isStart) starts.add(toolRunId!);
                 },
@@ -737,6 +745,7 @@ void main() {
                   int? runtimeMs,
                   String? errorCode,
                   Map<String, dynamic>? background,
+                  bool? backgroundMove,
                 }) async {
                   events.add((
                     id: toolRunId!,

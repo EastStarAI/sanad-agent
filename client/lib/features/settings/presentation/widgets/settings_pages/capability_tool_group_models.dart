@@ -118,6 +118,7 @@ String toolGroupTitle(
   'tool_group.web_search' => l10n.capabilitiesCoreGroupWebSearch,
   'tool_group.computer_use' => l10n.capabilitiesCoreGroupComputerUse,
   'tool_group.planning_memory' => l10n.capabilitiesGroupPlanningMemory,
+  'tool_group.background_tasks' => l10n.capabilitiesGroupBackgroundTasks,
   'tool_group.skills' => l10n.capabilitiesGroupSkills,
   'tool_group.interaction_secrets' => l10n.capabilitiesGroupInteractionSecrets,
   'tool_group.host_platform' => l10n.capabilitiesGroupHostPlatform,
@@ -138,6 +139,8 @@ String toolGroupDescription(
   'tool_group.web_search' => l10n.capabilitiesGroupWebSearchDescription,
   'tool_group.computer_use' => l10n.capabilitiesGroupComputerUseDescription,
   'tool_group.planning_memory' => l10n.capabilitiesGroupPlanningMemoryDescription,
+  'tool_group.background_tasks' =>
+    l10n.capabilitiesGroupBackgroundTasksDescription,
   'tool_group.skills' => l10n.capabilitiesGroupSkillsDescription,
   'tool_group.interaction_secrets' =>
     l10n.capabilitiesGroupInteractionSecretsDescription,
@@ -156,6 +159,7 @@ IconData toolGroupIcon(String daemonId, {bool connector = false}) {
     'web_search' => Icons.travel_explore_outlined,
     'computer_use' => Icons.desktop_windows_outlined,
     'planning_memory' => Icons.psychology_outlined,
+    'background_tasks' => Icons.layers_outlined,
     'skills' => Icons.auto_awesome_outlined,
     'interaction_secrets' => Icons.forum_outlined,
     'host_platform' => Icons.devices_other_outlined,

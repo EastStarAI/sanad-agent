@@ -93,6 +93,9 @@ class SessionHistoryProjector {
     final activeToolStartedAt = Map<String, dynamic>.from(
       activeContinuation['tool_started_at'] as Map? ?? const {},
     );
+    final activeToolBackgroundMove = Map<String, dynamic>.from(
+      activeContinuation['tool_background_move'] as Map? ?? const {},
+    );
     for (
       var messageIndex = 0;
       messageIndex < persistedMessages.length;
@@ -254,6 +257,8 @@ class SessionHistoryProjector {
             'model_step_id': ?modelStepId,
             'tool_call_id': toolCall.id,
             'workspace_relative_path': ?workspaceRelativePath,
+            if (isExecuting && activeToolBackgroundMove[toolCall.id] == false)
+              'background_move': false,
             if (message.metadata?['context_usage'] != null)
               'context_usage': message.metadata!['context_usage'],
             'created_at': toolCreatedAt,

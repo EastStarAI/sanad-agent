@@ -475,7 +475,8 @@ when the Background tasks panel is reachable and the scope advertises that tool,
 the mark is a tappable control keyed `tool_open_background_tasks_<callId>` that
 opens the panel, otherwise it is a quiet tooltip. The start controls are icon-only
 and only for live work: a foreground running call gets Send to background
-(`Icons.layers_outlined`, key `tool_send_to_background_<callId>`), a call whose
+(`Icons.layers_outlined`, key `tool_send_to_background_<callId>`) unless its
+event carries `background_move: false`, a call whose
 background task is running gets Stop (`Icons.stop_rounded`, key
 `tool_cancel_call_<callId>`) in the same muted action colour as Send, never the
 error or primary colour, and a settled call gets nothing. The Background tasks
@@ -546,6 +547,27 @@ minute) and clamps to `1000..600000`; its description states that default and
 range, built from the same constants. `timeout_ms` has no default and bounds
 the whole call, in the background too. Both durations are in milliseconds.
 
+## Background tools group
+
+`ToolGroups.backgroundTasks` is one all-together group holding `background_task`
+and the background arguments of every capable tool. Switching it off in the
+global baseline or a workspace makes `LocalRuntimeCatalog.buildTools` apply
+`turnAllowsBackgroundTools(request.metadata) && toolGroupPolicy.isGroupEnabled(ToolGroups.backgroundTasks)`
+to `ToolsRegistry.applyBackgroundToolsAllowed`. The model then sees neither
+`background_task` nor `background`/`background_after_ms` (description sentence
+included), `timeout_ms` stays, and the executor passes `allowMove: false` so
+arguments, the move timer, and manual move requests cannot move a call. Tasks
+already running keep running, deliver, and remain stoppable from the Background
+tasks panel. `background_tools_v1` stays advertised because it is device-level
+and also gates the panel list and Stop controls. Instead, a background-capable
+call's `tool_use` start event carries the additive `background_move: false` flag
+when the effective policy disallows moving (global or workspace group off, or a
+foreground-only turn); absent means allowed, so older peers keep their behavior.
+The Client hides only Send to background when the flag is false; Stop, the mark,
+the panel, its menu entry and the inline link stay. A still-running call rebuilt
+from history receives the same flag from the checkpoint's `tool_background_move`
+metadata.
+
 ## Delegated runs
 
 A turn started by `sanad run` completes on its first `turn_completed`, and a
@@ -556,7 +578,8 @@ receive a later background result.
   (`runCommandTurnMetadataKey`). `LocalRuntimeOrchestrator.buildSessionMetadata`
   strips it so it never persists as session metadata; a later owner turn in the
   same conversation keeps the full feature.
-- `LocalRuntimeCatalog.buildTools` applies `turnAllowsBackgroundTools(request.metadata)`
+- `LocalRuntimeCatalog.buildTools` applies
+  `turnAllowsBackgroundTools(request.metadata) && toolGroupPolicy.isGroupEnabled(ToolGroups.backgroundTasks)`
   to `ToolsRegistry.applyBackgroundToolsAllowed`; `DelegateTaskTool` sets it to
   `false` on its sub-runner's registry and attaches a `RunCancellationScope`
   around `subAgent.sendMessage`, so the production sub-turn arms `timeout_ms`
