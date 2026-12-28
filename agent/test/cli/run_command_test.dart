@@ -23,6 +23,7 @@ import 'package:test/test.dart';
 import '../../tool/configured_route_home.dart';
 import '../support/compiled_agent_cli.dart';
 import '../support/isolated_sanad_test_home.dart';
+import '../support/live_agent_process.dart';
 
 /// In-memory mock WebSocket implementing the minimal interface required by LocalGatewayCliClient.
 class MockWebSocket implements WebSocket {
@@ -2583,6 +2584,7 @@ void main() {
           healthDelay: Duration.zero,
           holdFirstHealthReplyUntilRetry: true,
         );
+        final owner = await LiveAgentProcess.start();
         SanadHomeFileLockLease? ownerLease;
         try {
           await cli.kernel();
@@ -2601,7 +2603,7 @@ void main() {
               'home_id': sanadHomeIdentity(defaultHome.path),
               'host': '127.0.0.1',
               'port': gateway.server.port,
-              'pid': pid,
+              'pid': owner.pid,
             }),
           );
           // Hold the state-root ownership lease a running daemon holds. A
@@ -2642,6 +2644,7 @@ void main() {
           expect(gateway.socketConnections, 1);
           expect(gateway.socketToken, 'home-token');
         } finally {
+          await owner.stop();
           await ownerLease?.release();
           await gateway.close();
           if (artifactDirectory.existsSync()) {
