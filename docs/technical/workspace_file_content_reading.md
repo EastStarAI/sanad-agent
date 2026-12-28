@@ -65,8 +65,13 @@ The wire path is workspace-relative. Before any bytes:
   canonical workspace root;
 - the canonical target is refused as `protected_path` if it is within the
   workspace's `.sanad` or a canonical protected root (default: Sanad state
-  home). These names are case-folded on all volumes to avoid relying on the
-  mount's case sensitivity;
+  home). The one exception is an authorized workspace whose canonical root is
+  strictly inside the state home's managed workspaces directory
+  (`SanadHomeBootstrap.managedWorkspacesDirectoryName`), because Sanad creates
+  those workspaces there: its own files are readable, while the state database,
+  any other state home folder, a workspace registered at the state home or
+  above it, and links leaving the workspace stay refused. These names are
+  case-folded on all volumes to avoid relying on the mount's case sensitivity;
 - one best-effort recheck after the read compares the resolved path and the
   size, modification and change time of the file; a visible difference is
   refused.
@@ -165,7 +170,10 @@ no-follow open.
 `agent/test/interfaces/runtime/workspace_file_content_reader_test.dart` covers
 caller refusals, a registered-untrusted workspace refused before any file I/O,
 table-driven traversal/rooted/drive-relative paths, out-of-workspace symlink
-files and ancestors, special files, protected state through a canonical alias,
+files and ancestors, special files, protected state through a canonical alias, a managed workspace
+file readable while the state database and other state home folders stay
+refused through a link or with the workspace registered at or above the state
+home,
 the over-cap refusal before open, the exact admitted read, short reads, growth
 during a read, a post-open failure, a slow open that keeps its slot until it
 closes, bounded jobs, paging, revision refusal, caps, binary states, multiline
