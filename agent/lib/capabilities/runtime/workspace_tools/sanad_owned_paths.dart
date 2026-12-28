@@ -7,8 +7,8 @@ import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 /// Paths Sanad owns: a workspace's `.sanad` folder and the Sanad state home.
 ///
 /// A workspace file reader and a secret value-file source refuse them even when
-/// they resolve inside the workspace, so Sanad's own state never becomes
-/// workspace data.
+/// they resolve inside the workspace or come from outside it, so Sanad's own
+/// state never becomes workspace or secret data.
 abstract final class SanadOwnedPaths {
   /// Whether [target] lies inside the workspace `.sanad` folder or one of
   /// [protectedRoots] (the Sanad state home by default).
@@ -21,10 +21,11 @@ abstract final class SanadOwnedPaths {
     Iterable<String>? protectedRoots,
   }) async {
     final foldedTarget = target.toLowerCase();
-    if (_isWithin(
-      p.join(workspaceRoot, '.sanad').toLowerCase(),
-      foldedTarget,
-    )) {
+    if (workspaceRoot.trim().isNotEmpty &&
+        _isWithin(
+          p.join(workspaceRoot, '.sanad').toLowerCase(),
+          foldedTarget,
+        )) {
       return true;
     }
     for (final root in protectedRoots ?? <String>[getSanadStateHome()]) {

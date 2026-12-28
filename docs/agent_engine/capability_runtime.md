@@ -92,7 +92,9 @@ outside the conversation (sharing the durable checkpoint path of
 `system_request_secret` tool name in its checkpoint and request payload so
 existing Clients and saved checkpoints keep working), `list` returns names
 only, `save` stores a value the model obtained (preferably by `value_file`,
-approval card first), and `delete` removes names after an explicit approval.
+approval card first; an absolute path such as one in the system temporary
+folder works with or without a workspace), and `delete` removes names after an
+explicit approval.
 The model receives names and an outcome, never a value, and uses a stored name
 only through `shell_execute` `secrets`.
 

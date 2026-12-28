@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
@@ -410,28 +411,45 @@ class SystemSecretsTool extends SpecBackedTool {
     }
   }
 
-  /// Resolves [inputPath] as the file tools do. The file must stay inside the
-  /// workspace, never name a path Sanad owns, and be a bounded regular file.
+  /// Resolves [inputPath]: an absolute path is used as it is and a relative
+  /// one resolves from the workspace. Links are resolved before the Sanad-owned
+  /// refusal; the file must be a bounded regular file.
   Future<String> _resolveValueFile(String inputPath) async {
-    final workspacePath = _workspacePath;
-    if (workspacePath == null || workspacePath.trim().isEmpty) {
-      throw const FormatException('value_file needs a selected workspace.');
+    final workspacePath = _workspacePath?.trim();
+    String? workspaceRoot;
+    if (workspacePath != null && workspacePath.isNotEmpty) {
+      try {
+        workspaceRoot = await _pathResolver.normalizeWorkspaceRootAsync(
+          workspacePath,
+        );
+      } on FileSystemException {
+        workspaceRoot = null;
+      }
     }
-    final WorkspacePathResolution resolution;
-    try {
-      resolution = await _pathResolver.classifyExistingPathAsync(
-        workspaceRoot: workspacePath,
-        inputPath: inputPath,
-      );
-    } on FileSystemException {
-      throw const FormatException('value_file does not exist.');
+    final String resolved;
+    if (p.isAbsolute(inputPath)) {
+      resolved = await _resolveAbsoluteExisting(inputPath);
+    } else {
+      if (workspaceRoot == null) {
+        throw const FormatException(
+          'value_file needs a workspace for a relative path; use an absolute '
+          'path.',
+        );
+      }
+      final WorkspacePathResolution resolution;
+      try {
+        resolution = await _pathResolver.classifyExistingPathAsync(
+          workspaceRoot: workspaceRoot,
+          inputPath: inputPath,
+        );
+      } on FileSystemException {
+        throw const FormatException('value_file does not exist.');
+      }
+      workspaceRoot = resolution.workspaceRoot;
+      resolved = resolution.resolvedPath;
     }
-    if (resolution.isExternal) {
-      throw const FormatException('value_file must be inside the workspace.');
-    }
-    final resolved = resolution.resolvedPath;
     if (await SanadOwnedPaths.isProtected(
-      workspaceRoot: resolution.workspaceRoot,
+      workspaceRoot: workspaceRoot ?? '',
       target: resolved,
     )) {
       throw const FormatException('value_file is a path Sanad owns.');
@@ -450,6 +468,21 @@ class SystemSecretsTool extends SpecBackedTool {
       );
     }
     return resolved;
+  }
+
+  static Future<String> _resolveAbsoluteExisting(String inputPath) async {
+    final candidate = p.normalize(inputPath);
+    final type = await FileSystemEntity.type(candidate, followLinks: true);
+    if (type == FileSystemEntityType.notFound) {
+      throw const FormatException('value_file does not exist.');
+    }
+    try {
+      return type == FileSystemEntityType.directory
+          ? await Directory(candidate).resolveSymbolicLinks()
+          : await File(candidate).resolveSymbolicLinks();
+    } on FileSystemException {
+      throw const FormatException('value_file does not exist.');
+    }
   }
 
   /// Reads the approved value file: one trailing line break is stripped, and

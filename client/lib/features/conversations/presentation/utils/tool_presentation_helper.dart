@@ -70,13 +70,21 @@ class ToolPresentationHelper {
 
   /// Resolves the real tool name and arguments of [event].
   /// A `system_secrets` request presents under the Plan 84 tool name every
-  /// existing secret row and waiting view was drawn for.
+  /// existing secret row and waiting view was drawn for; the other actions
+  /// present under action names that cleanToolTitle reads as their action.
   static String _presentedToolName(
     String name,
     Map<String, dynamic> arguments,
-  ) => name == 'system_secrets' && arguments['action'] == 'request'
-      ? DeviceSuspendedRequest.secretRequestToolName
-      : name;
+  ) {
+    if (name != 'system_secrets') return name;
+    return switch (arguments['action']) {
+      'request' => DeviceSuspendedRequest.secretRequestToolName,
+      'list' => 'list_secrets',
+      'save' => 'save_secret',
+      'delete' => 'delete_secret',
+      _ => name,
+    };
+  }
 
   static ResolvedToolCall resolveToolCall(CanonicalEvent event) {
     final rawName = event.toolName ?? '';

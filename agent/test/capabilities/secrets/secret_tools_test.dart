@@ -88,6 +88,7 @@ void main() {
     PermissionManager? permissionManager,
     UserSecretVault? vault,
     String? workspacePath,
+    bool withoutWorkspace = false,
   }) => SystemSecretsTool(
     userInput: InteractiveUserInput(
       bridge: bridge,
@@ -101,7 +102,7 @@ void main() {
           checkpointStore: checkpoints,
         ),
     userSecrets: vault ?? userSecrets,
-    workspacePath: workspacePath ?? workspace.path,
+    workspacePath: withoutWorkspace ? null : (workspacePath ?? workspace.path),
   );
 
   Map<String, dynamic> permissionRequest() {
@@ -367,6 +368,139 @@ void main() {
       },
     );
 
+    test(
+      'saves by an absolute value_file in the system temporary folder with a workspace',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('sanad-secret-value');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final file = File('${temp.path}/value.txt')
+          ..writeAsStringSync('tmp-dummy-secret\n');
+        final resolved = file.resolveSymbolicLinksSync();
+
+        final result = await toolUnderTest.executeResult({
+          'action': 'save',
+          'name': 'DEMO_TMP',
+          'value_file': file.path,
+        }, context: context(ws: workspace));
+
+        final payload = decisions.requests.single;
+        expect(payload['tool_input'], {
+          'name': 'DEMO_TMP',
+          'value_file': resolved,
+        });
+        expect(
+          payload['approval_key'],
+          'system_secrets::save::name=DEMO_TMP::file=$resolved',
+        );
+        expect(jsonEncode(payload), isNot(contains('tmp-dummy-secret')));
+        expect(jsonDecode(result.displayText), {
+          'status': 'saved',
+          'name': 'DEMO_TMP',
+          'replaced': false,
+        });
+        expect(
+          userSecrets.resolve(['DEMO_TMP']).values['DEMO_TMP'],
+          'tmp-dummy-secret',
+        );
+      },
+    );
+
+    test(
+      'saves by an absolute value_file in the system temporary folder without a workspace',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('sanad-secret-value');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final file = File('${temp.path}/value.txt')
+          ..writeAsStringSync('tmp-dummy-secret\n');
+        final resolved = file.resolveSymbolicLinksSync();
+        final noWorkspace = tool(
+          permissionBridge: decisions,
+          withoutWorkspace: true,
+        );
+
+        final result = await noWorkspace.executeResult({
+          'action': 'save',
+          'name': 'DEMO_NO_WS',
+          'value_file': file.path,
+        }, context: context());
+
+        final payload = decisions.requests.single;
+        expect(payload['tool_input'], {
+          'name': 'DEMO_NO_WS',
+          'value_file': resolved,
+        });
+        expect(
+          payload['approval_key'],
+          'system_secrets::save::name=DEMO_NO_WS::file=$resolved',
+        );
+        expect(jsonDecode(result.displayText), {
+          'status': 'saved',
+          'name': 'DEMO_NO_WS',
+          'replaced': false,
+        });
+        expect(
+          userSecrets.resolve(['DEMO_NO_WS']).values['DEMO_NO_WS'],
+          'tmp-dummy-secret',
+        );
+      },
+    );
+
+    test('a relative value_file without a workspace is a clear error', () async {
+      final noWorkspace = tool(
+        permissionBridge: decisions,
+        withoutWorkspace: true,
+      );
+      await expectLater(
+        noWorkspace.executeResult({
+          'action': 'save',
+          'name': 'DEMO_A',
+          'value_file': 'tmp.txt',
+        }, context: context()),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            contains('workspace'),
+          ),
+        ),
+      );
+      expect(decisions.requests, isEmpty);
+    });
+
+    test(
+      'refuses a Sanad-owned file outside the workspace after resolving links',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('sanad-secret-value');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final homeFile = File('${home.path}/state.txt')
+          ..writeAsStringSync('dummy');
+        final link = Link('${temp.path}/link.txt')
+          ..createSync(homeFile.path);
+
+        for (final subject in [
+          toolUnderTest,
+          tool(permissionBridge: decisions, withoutWorkspace: true),
+        ]) {
+          await expectLater(
+            subject.executeResult({
+              'action': 'save',
+              'name': 'DEMO_A',
+              'value_file': link.path,
+            }, context: context(ws: workspace)),
+            throwsA(
+              isA<FormatException>().having(
+                (error) => error.message,
+                'message',
+                contains('Sanad owns'),
+              ),
+            ),
+            reason: link.path,
+          );
+        }
+        expect(decisions.requests, isEmpty);
+      },
+    );
+
     test('strips only one trailing line break from a value file', () async {
       File(
         '${workspace.path}/two-lines.txt',
@@ -485,33 +619,8 @@ void main() {
         await refuses('empty.txt', message: 'empty');
         await refuses('huge.txt', message: 'larger than');
         await refuses('.sanad/vault.txt', message: 'Sanad owns');
-        await refuses('../outside.txt', message: 'inside the workspace');
-        await expectLater(
-          SystemSecretsTool(
-            userInput: InteractiveUserInput(
-              bridge: bridge,
-              checkpointStore: () => checkpoints,
-            ),
-            permissionManager: PermissionManager(
-              policyStore: MemoryWorkspacePolicyStore(),
-              platformRuntimeBridge: decisions,
-              checkpointStore: checkpoints,
-            ),
-            userSecrets: userSecrets,
-            workspacePath: root.path,
-          ).executeResult({
-            'action': 'save',
-            'name': 'DEMO_A',
-            'value_file': 'home/state.txt',
-          }, context: context(ws: workspace)),
-          throwsA(
-            isA<FormatException>().having(
-              (error) => error.message,
-              'message',
-              contains('Sanad owns'),
-            ),
-          ),
-        );
+        await refuses('${home.path}/state.txt', message: 'Sanad owns');
+        await refuses('.', message: 'not a regular file');
         expect(decisions.requests, isEmpty);
 
         // Content is read only after the approval: a file holding just a line
