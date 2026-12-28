@@ -304,9 +304,20 @@ class BackgroundTaskQueryHandler {
       final decoded = jsonDecode(trimmed);
       if (decoded is! Map || decoded['output'] is! String) return _tail(text);
       final envelope = Map<String, dynamic>.from(decoded);
-      final bounded = _tail(envelope['output'] as String);
+      final output = envelope['output'] as String;
+      final bounded = _tail(output);
       if (!bounded.truncated) return (output: text, truncated: false);
-      envelope['output'] = bounded.output;
+      const stderrMarker = 'STDERR:\n';
+      final stderr = output.indexOf(stderrMarker);
+      // If the cut reaches stderr, keep its marker so the Client still labels it.
+      envelope['output'] =
+          stderr >= 0 && stderr < output.length - bounded.output.length
+          ? stderrMarker +
+                _tail(
+                  output.substring(stderr + stderrMarker.length),
+                  limit: maxOutputChars - stderrMarker.length,
+                ).output
+          : bounded.output;
       return (output: jsonEncode(envelope), truncated: true);
     } catch (_) {
       return _tail(text);
@@ -326,11 +337,14 @@ class BackgroundTaskQueryHandler {
   }
 
   /// The last [maxOutputChars] of [text]; a cut never splits a surrogate pair.
-  static ({String output, bool truncated}) _tail(String text) {
-    if (text.length <= maxOutputChars) {
+  static ({String output, bool truncated}) _tail(
+    String text, {
+    int limit = maxOutputChars,
+  }) {
+    if (text.length <= limit) {
       return (output: text, truncated: false);
     }
-    var start = text.length - maxOutputChars;
+    var start = text.length - limit;
     final unit = text.codeUnitAt(start);
     if (unit >= 0xDC00 && unit <= 0xDFFF) start += 1;
     return (output: text.substring(start), truncated: true);

@@ -619,8 +619,10 @@ void main() {
       'a finished shell task keeps its JSON envelope and bounds only its output',
       () {
         final at = DateTime.utc(2026, 12, 28, 12);
-        final hugeOutput =
-            'build starts\n${'x' * (BackgroundTaskQueryHandler.maxOutputChars + 50)}END';
+        final stderr =
+            'diagnostic ${'x' * 30}😀'
+            '${'ي' * (BackgroundTaskQueryHandler.maxOutputChars - 12)}END';
+        final hugeOutput = 'build starts\nSTDERR:\n$stderr';
         final envelope = jsonEncode({
           'output': hugeOutput,
           'duration_ms': 25,
@@ -653,8 +655,14 @@ void main() {
         expect(decoded['duration_ms'], 25);
         expect(decoded['exit_code'], 0);
         final inner = decoded['output'] as String;
-        expect(inner.length, BackgroundTaskQueryHandler.maxOutputChars);
-        expect(inner.endsWith('END'), isTrue);
+        expect(
+          inner.length,
+          lessThanOrEqualTo(BackgroundTaskQueryHandler.maxOutputChars),
+        );
+        expect(
+          inner,
+          'STDERR:\n${'ي' * (BackgroundTaskQueryHandler.maxOutputChars - 12)}END',
+        );
         expect(
           payload[BackgroundTaskSourceWire.truncated],
           isTrue,
