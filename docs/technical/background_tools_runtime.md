@@ -71,6 +71,52 @@ contract as it is now, with the restart rules in one place.
   still lists the call in `currently_executing_tools`: session recovery owns it
   then.
 
+## The Client's task source
+
+Task 927 makes the Agent the Client's source of background tasks, so the panel
+and the sidebar never depend on the loaded history window. Everything is
+additive and announced by the `task_source` member of `background_tools_v1`;
+the wire shapes live in §4.7 of
+[communication_protocols.md](communication_protocols.md).
+
+- `BackgroundTaskQueryHandler`
+  (`interfaces/platforms/sanad_gateway/handlers/`) owns the two reads.
+  `get_background_tasks` answers the session's live tasks (`running` and
+  `awaiting_user`) from the durable rows plus the registry, and one keyset page
+  of finished command tasks, newest finish first (10 by default, 50 at most,
+  opaque session-bound cursor). A finished question or secret request is
+  filtered out by the page query (`commandsOnly`), so the page still has its
+  full size and the cursor is right with them in between; those tools appear
+  only in `live` while they wait, and the model's own `findListForSession` view
+  is unchanged. `get_background_task_output` answers a running task's
+  latest partial output from the registry (bounded to the last 8000
+  characters) and a finished task's delivered result from its stored second
+  entry: the pinned `Output:` section, or the entry text itself for a card
+  answer. Another session's task is `task_not_found`. Neither read reads the
+  loaded history page. While a finished task's second entry is still owed
+  (delivery waits for an active turn or a compaction), both reads take the
+  projection from the owning `BackgroundResultDeliveryService`
+  (`pendingSecondEntry`): the state, arguments and runtime that entry will
+  carry, and its rendered text bounded to the same 8000-character tail, so a
+  read during the wait and after delivery agree.
+- A finished task's outcome, arguments and runtime are found after a restart
+  from the two durable rows that survive it: the `background_tool_tasks` row
+  (`delivered`, its `result_message_id` = `background:<taskId>`, and the
+  move/finish instants) and the second-entry message row, whose metadata
+  carries `background_task_status`, `background_tool_arguments` (the same
+  display projection the ordinary row uses, names only for a secret request)
+  and `background_runtime_ms`. A restored terminal record with no pending
+  delivery answers from the record and claims no runtime.
+- `BackgroundTaskSummaryPublisher` (`interfaces/runtime/`) publishes a
+  session's new counts (`{running, awaiting}`) on the family channel as `session.background_tasks_changed`
+  whenever a committed `background_tool_tasks` write changes them;
+  the repository reports each committed write, and an unchanged count (a
+  deadline or fingerprint rewrite, the `delivered` transition) publishes
+  nothing. Ending the last task publishes zeros, so the Client can clear its
+  indicator.
+- `sessions_list` rows carry the same summary, read by one grouped query for
+  the whole page, and omit it when both counts are zero.
+
 ## Restart
 
 The registry is empty after a restart; the durable records are the only truth.
@@ -431,7 +477,10 @@ that the task was cancelled by the assistant and the request was not answered.
 The `list` action is bounded: every live task (running or awaiting the user),
 then the 5 most recently finished tasks, then one line with the count of older
 finished tasks when there are any. `BackgroundToolTaskRepository.findListForSession`
-reads only those rows and that count, never the whole table. `output` and
+builds that view from the same `findUnfinishedTasksForSession` live rows and the
+first `findFinishedPage` page (`updated_at`, `task_id` finish order) plus the
+finished count, so it never reads the whole table and the list action and the
+Client's paged source cannot disagree. `output` and
 `stop` still resolve any task id of the conversation, including an unlisted
 finished one.
 

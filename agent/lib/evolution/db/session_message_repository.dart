@@ -259,6 +259,36 @@ class SessionMessageRepository {
     ).map((entry) => entry.message).toList(growable: false);
   }
 
+  /// Active messages carrying any of [messageIds], keyed by message id.
+  ///
+  /// One bounded session-scoped query for a reader that already knows the
+  /// exact history rows it needs (a finished background task's second entry);
+  /// it never loads the session's history.
+  Map<String, Message> activeMessagesByMessageIds(
+    String sessionId,
+    Iterable<String> messageIds,
+  ) {
+    final ids = messageIds.where((id) => id.isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return const {};
+    final placeholders = List.filled(ids.length, '?').join(', ');
+    final rows = _db.select(
+      '''
+      SELECT * FROM messages
+      WHERE session_id = ? AND message_id IN ($placeholders)
+        AND (history_status = 'active' OR history_status IS NULL)
+      ORDER BY id DESC
+      ''',
+      [sessionId, ...ids],
+    );
+    final messages = <String, Message>{};
+    for (final row in rows) {
+      final id = row['message_id'] as String?;
+      if (id == null || id.isEmpty || messages.containsKey(id)) continue;
+      messages[id] = MessageHistoryIdentity.fromRow(row);
+    }
+    return messages;
+  }
+
   /// Whole-session projected history counts without reading a history page,
   /// projecting rows, decoding message objects, or retaining row content.
   SessionHistorySummary summarizeProjectedHistory(String sessionId) =>

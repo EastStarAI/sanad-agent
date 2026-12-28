@@ -102,6 +102,19 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   bool hasPendingDelivery(String sessionId) =>
       _pending[sessionId]?.isNotEmpty ?? false;
 
+  /// The second entry of [record] while it is settled and still owed, or null
+  /// when nothing waits for it. It is the delivered projection, so a Client
+  /// reading during the wait and after delivery sees the same result.
+  Message? pendingSecondEntry(BackgroundToolTaskRecord record) {
+    for (final pending
+        in _pending[record.sessionId] ?? const <_PendingResult>[]) {
+      if (pending.task.taskId == record.taskId) {
+        return _secondEntry(_Deliverable(record, pending));
+      }
+    }
+    return null;
+  }
+
   /// Schedules a kept delivery after a turn released its session (Stop, Send
   /// now, or any turn close).
   ///

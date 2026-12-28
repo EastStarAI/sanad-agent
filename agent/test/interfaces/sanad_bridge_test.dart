@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart';
@@ -1330,6 +1331,66 @@ void main() {
         );
         expect(row['route_revision'], 3);
         expect(row['route_updated_at'], '2026-07-15T01:00:00.000Z');
+        // Task 927: no background task, so the row carries no summary field.
+        expect(row.containsKey('background_tasks'), isFalse);
+      },
+    );
+
+    test(
+      'sessions_list carries the live background counts of its page only',
+      () async {
+        final bridge = SanadProtocolBridge();
+        final sessionManager = getIt<SessionManager>();
+        final now = DateTime.utc(2026, 7, 15);
+        for (final id in ['session-bg-busy', 'session-bg-quiet']) {
+          sessionManager.db.saveSession(
+            SessionState(
+              sessionId: id,
+              model: 'model-a',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+        }
+        final runtime = PersistedRuntimeStateRepository.fromState(
+          sessionManager.db.state,
+        );
+        getIt.registerSingleton<PersistedRuntimeStateRepository>(runtime);
+        BackgroundToolTaskRecord record(
+          String taskId,
+          BackgroundToolTaskStatus status,
+        ) => BackgroundToolTaskRecord(
+          taskId: taskId,
+          sessionId: 'session-bg-busy',
+          toolCallId: 'call-$taskId',
+          toolName: 'shell_execute',
+          runId: 'run-1',
+          generation: 1,
+          status: status,
+          movedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        );
+        runtime.backgroundTasks
+          ..insertTask(record('task-a', BackgroundToolTaskStatus.running))
+          ..insertTask(record('task-b', BackgroundToolTaskStatus.awaitingUser));
+
+        Map<String, dynamic>? emitted;
+        await bridge.handleCommand({
+          'command': 'get_sessions',
+          'payload': {'request_id': 'req-list-bg'},
+        }, (envelope) async => emitted = envelope);
+
+        final rows = (emitted?['payload']['sessions'] as List)
+            .cast<Map<String, dynamic>>();
+        final busy = rows.singleWhere(
+          (row) => row['session_id'] == 'session-bg-busy',
+        );
+        final quiet = rows.singleWhere(
+          (row) => row['session_id'] == 'session-bg-quiet',
+        );
+        expect(busy['background_tasks'], {'running': 1, 'awaiting': 1});
+        expect(quiet.containsKey('background_tasks'), isFalse);
       },
     );
 
