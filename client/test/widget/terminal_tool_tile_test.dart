@@ -177,6 +177,136 @@ void main() {
     expect(find.text('5s'), findsOneWidget);
   });
 
+  Widget tileHost(
+    CanonicalEvent event, {
+    Locale locale = const Locale('en'),
+    TextDirection direction = TextDirection.ltr,
+    VoidCallback? openBackgroundTasks,
+    bool capable = true,
+  }) => MaterialApp(
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Scaffold(
+      body: Directionality(
+        textDirection: direction,
+        child: RightPanelOpenIntent(
+          openFile: null,
+          openBackgroundTasks: openBackgroundTasks,
+          child: BackgroundToolControlsScope(
+            backgroundCapableTools: capable ? const {'shell_execute'} : const {},
+            onSendToBackground: (id) async {},
+            onCancelToolCall: (id) async {},
+            child: TerminalToolTile(event: event),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  CanonicalEvent movedCommand({String state = 'running', String output = ''}) => CanonicalEvent(
+    id: 'tool-moved-1',
+    kind: EventKind.toolCall,
+    status: EventStatus.done,
+    text: '',
+    timestamp: DateTime.utc(2026, 1, 1, 12),
+    toolCallId: 'call-1',
+    tool: {
+      'name': 'shell_execute',
+      'input': {'command': 'sleep 10', 'description': 'Wait briefly'},
+      'output': output,
+    },
+    metadata: {
+      'background': {
+        'state': state,
+        'task_id': 'task-1',
+        'moved_at': '2026-01-01T12:00:30.000Z',
+      },
+    },
+  );
+
+  testWidgets('a moved terminal body shows its state and an inline link, with earlier output above', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(
+      tileHost(movedCommand(output: 'partial output'), openBackgroundTasks: () => opened++),
+    );
+
+    expect(find.text('partial output'), findsOneWidget);
+    expect(find.text('No output returned.'), findsNothing);
+    expect(find.text('Running in the background'), findsOneWidget);
+    final link = find.text('Open background tasks');
+    expect(link, findsOneWidget);
+    expect(
+      tester.widget<Text>(link).style?.decoration,
+      TextDecoration.underline,
+    );
+    final statusCenter = tester.getCenter(find.text('Running in the background'));
+    final linkCenter = tester.getCenter(link);
+    expect(linkCenter.dy, closeTo(statusCenter.dy, 1));
+    expect(linkCenter.dx, greaterThan(statusCenter.dx));
+
+    await tester.tap(link);
+    await tester.pump();
+    expect(opened, 1);
+
+    await tester.pumpWidget(
+      tileHost(movedCommand(state: 'delivered', output: 'partial output'), openBackgroundTasks: () => opened++),
+    );
+    expect(find.text('Finished in the background'), findsOneWidget);
+    expect(find.text('Running in the background'), findsNothing);
+    expect(find.text('Open background tasks'), findsOneWidget);
+  });
+
+  testWidgets('a moved terminal keeps the outcome word for cancelled, timed out and interrupted tasks', (tester) async {
+    for (final (state, label) in const [
+      ('cancelled', 'Background task cancelled'),
+      ('timedOut', 'Background task timed out'),
+      ('interrupted', 'Background task interrupted'),
+    ]) {
+      await tester.pumpWidget(
+        tileHost(movedCommand(state: state), openBackgroundTasks: () {}),
+      );
+      expect(find.text(label), findsOneWidget, reason: state);
+      expect(find.text('Open background tasks'), findsOneWidget, reason: state);
+    }
+  });
+
+  testWidgets('a moved terminal without a reachable panel shows only its state line', (tester) async {
+    await tester.pumpWidget(tileHost(movedCommand()));
+    expect(find.text('Running in the background'), findsOneWidget);
+    expect(find.text('Open background tasks'), findsNothing);
+
+    await tester.pumpWidget(
+      tileHost(movedCommand(), capable: false, openBackgroundTasks: () {}),
+    );
+    expect(find.text('Running in the background'), findsOneWidget);
+    expect(find.text('Open background tasks'), findsNothing);
+  });
+
+  testWidgets('the moved terminal state line is Arabic and RTL at 360 px', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      tileHost(
+        movedCommand(output: 'partial output'),
+        locale: const Locale('ar'),
+        direction: TextDirection.rtl,
+        openBackgroundTasks: () {},
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('يعمل في الخلفية'), findsOneWidget);
+    expect(find.text('فتح مهام الخلفية'), findsOneWidget);
+    expect(
+      Directionality.of(tester.element(find.text('فتح مهام الخلفية'))),
+      TextDirection.rtl,
+    );
+  });
+
   Widget host(
     CanonicalEvent event, {
     Set<String> tools = const {'shell_execute'},
@@ -471,7 +601,12 @@ void main() {
             onCancelToolCall: (_) async {},
             child: Column(
               children: [
-                for (final item in items) EventTile(key: ValueKey(item.id), event: item.event),
+                for (final item in items)
+                  if (item.isToolGroup)
+                    for (final event in item.events)
+                      EventTile(key: ValueKey(event.id), event: event)
+                  else
+                    EventTile(key: ValueKey(item.id), event: item.event),
               ],
             ),
           ),

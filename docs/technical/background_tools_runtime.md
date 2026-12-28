@@ -297,7 +297,7 @@ sight. A finished task leaves both sections and stays in the conversation.
 
 The same `BackgroundTasksProjection` instance feeds the status indicator the
 activity bar shows beside the elapsed timer: it renders one compact pill of
-non-zero icon-plus-count pairs (sync icon + running count, raised-hand icon +
+non-zero icon-plus-count pairs (layers icon + running count, raised-hand icon +
 waiting count), carries the full localized sentence ("N running in the
 background", "M waiting for you") in semantics and tooltip instead of visible
 text, counts an unheld waiting task like a waiting card, keeps the bar visible
@@ -318,11 +318,19 @@ while it waits, with its waiting card unchanged and its own row collapsed until
 the reader taps it; an
 awaiting secret or permission row renders its localized waiting line in place
 of the tool body; and a cancelled, timed out or interrupted task renders its
-localized outcome. A parsed answer always wins over the state, so the row shows
+localized outcome. A moved terminal command's opened body replaces the
+empty-output placeholder with that background state line - running or finished
+in the background, or the cancelled, timed out or interrupted outcome - keeping
+any earlier output above it and placing the underlined `Open background tasks`
+link on the same line when the panel is reachable and the tool is advertised
+(text only otherwise, never a button or a separate line). A parsed answer always wins over the state, so the row shows
 the real answer live and after a reload, and an older row without the block
 keeps the neutral fallback instead of a new guess. A finished background tool
-appears again at the place where its result arrived, as the same ordinary tool
-row: the Client pairs the machine-origin `background_result` entry with its call
+joins the ordinary tool run at the place where its result arrived (grouped by
+the ordinary contiguous-tool rule; an entry the Client cannot name stays
+standalone), and its completed terminal title reads `Finished in the background`
+instead of `Ran`, while failed, cancelled and timed out keep their words: the
+Client pairs the machine-origin `background_result` entry with its call
 by task id and draws the entry through the ordinary tile (same icon, name,
 arguments, duration and expandable output; a question with its answer; secret
 names and outcome, never values), with the ordinary terminal states for failed,
