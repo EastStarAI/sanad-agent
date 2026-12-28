@@ -907,9 +907,14 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       return _message(context, l10n.connectorsOffline);
     }
     if (_loading) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 20),
-        child: LinearProgressIndicator(),
+      // Same strip as the Tools tab: stretched into the expanded body the
+      // indicator would paint the whole page.
+      return const Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(28, 16, 28, 0),
+          child: LinearProgressIndicator(),
+        ),
       );
     }
     if (_failed) {
