@@ -110,6 +110,9 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.getSessionHistory,
     CanonicalEventTypes.getSessionStatus,
     CanonicalEventTypes.sessionStreamState,
+    // Task 927: the Client's background task source reads, session-scoped.
+    CanonicalEventTypes.getBackgroundTasks,
+    CanonicalEventTypes.getBackgroundTaskOutput,
     CanonicalEventTypes.deleteSession,
     CanonicalEventTypes.updateSessionTitle,
     CanonicalEventTypes.updateSessionPreferences,

@@ -33,6 +33,7 @@ class AppMarkdownRenderer extends StatelessWidget {
 
   /// Disables link callbacks and image loading for untrusted file content.
   final bool safeMode;
+  final bool allowInlineImages;
 
   const AppMarkdownRenderer({
     super.key,
@@ -45,9 +46,10 @@ class AppMarkdownRenderer extends StatelessWidget {
     this.containsRtl,
     this.assistantProbe = false,
     this.safeMode = false,
+    this.allowInlineImages = true,
   });
 
-  static Widget _safeImageBuilder(Uri uri, String? title, String? alt) {
+  static Widget inlineImagePlaceholder(Uri uri, String? title, String? alt) {
     final label = alt?.trim();
     if (label == null || label.isEmpty) return const SizedBox.shrink();
     return Text(label);
@@ -88,7 +90,7 @@ class AppMarkdownRenderer extends StatelessWidget {
             data: data,
             styleSheet: markdownStyle,
             onTapLink: safeMode ? null : onTapLink,
-            imageBuilder: safeMode ? _safeImageBuilder : null,
+            imageBuilder: (safeMode || !allowInlineImages) ? inlineImagePlaceholder : null,
             builders: effectiveBuilders,
           );
         }
@@ -96,7 +98,7 @@ class AppMarkdownRenderer extends StatelessWidget {
           data: data,
           styleSheet: markdownStyle,
           onTapLink: safeMode ? null : onTapLink,
-          imageBuilder: safeMode ? _safeImageBuilder : null,
+          imageBuilder: (safeMode || !allowInlineImages) ? inlineImagePlaceholder : null,
           builders: effectiveBuilders,
           probe: scopeProbe,
         );

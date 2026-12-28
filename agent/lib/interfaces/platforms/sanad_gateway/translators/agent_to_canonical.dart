@@ -10,6 +10,35 @@ import '../protocol/failed_turn_event_projection.dart';
 
 /// Translates Sanad Agent GatewayResponses to Canonical Protocol events.
 class AgentToCanonical {
+  /// Translates one gateway response: a canonical event the response already
+  /// carries in metadata wins, and anything else falls back to [translate].
+  static CanonicalEvent translateResponse(GatewayResponse response) {
+    final metadata = response.message.metadata;
+    final canonicalEventType = metadata?['canonical_event_type'] as String?;
+    final rawCanonicalPayload = metadata?['canonical_payload'];
+    final canonicalPayload = rawCanonicalPayload is Map<String, dynamic>
+        ? rawCanonicalPayload
+        : rawCanonicalPayload is Map
+        ? Map<String, dynamic>.from(rawCanonicalPayload)
+        : null;
+    if (canonicalEventType != null && canonicalPayload != null) {
+      return CanonicalEvent(
+        type: canonicalEventType,
+        sessionId: response.sessionId,
+        runId: response.runId,
+        payload: {
+          ...canonicalPayload,
+          if (response.turnId != null &&
+              !canonicalPayload.containsKey('turn_id'))
+            'turn_id': response.turnId,
+        },
+        eventId: response.eventId,
+        delivery: response.delivery,
+      );
+    }
+    return translate(response);
+  }
+
   static CanonicalEvent translate(GatewayResponse response) {
     final String type;
     final Map<String, dynamic> payload;

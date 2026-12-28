@@ -109,6 +109,21 @@ void main() {
     );
   });
 
+  testWidgets('the group counts bridged and direct calls under the real service', (tester) async {
+    final item = projectConversationTimeline([
+      _tool('direct', 'mcp__clickup__get_task'),
+      _tool('bridged', 'tool_call', input: {
+        'name': 'mcp__clickup__get_task',
+        'arguments': {'task_id': 'TASK-12'},
+      }),
+    ]).single;
+
+    await tester.pumpWidget(_toolGroupApp(item));
+
+    expect(find.text('2 clickup tools'), findsOneWidget);
+    expect(find.text('1 tool call'), findsNothing);
+  });
+
   testWidgets('group reuses tool styling and caps its independent scroll body', (
     tester,
   ) async {
