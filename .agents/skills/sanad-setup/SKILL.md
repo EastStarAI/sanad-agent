@@ -153,9 +153,13 @@ Home's `mcp_config.json` stores metadata and opaque secret references only.
 ## SessionStart hooks
 
 Hooks are user-configured commands that run when a conversation starts,
-resumes, or compacts and add their stdout as one collapsed conversation entry.
-They have no settings screen: edit the `hooks.SessionStart` block in Agent
-Home's `settings.json` or `workspaces/<workspace-id>/settings.json`.
+resumes, or compacts. They run automatically without an approval card and add
+nonempty output as one collapsed conversation entry. There is no settings screen:
+edit `hooks.SessionStart` in Agent Home's `settings.json` or
+`workspaces/<workspace-id>/settings.json`.
+
+- Before writing, show the exact command, event and matcher, level, and target
+  file. Get a clear yes; an ordinary file approval does not replace this consent.
 
 - Follow [references/hooks.md](references/hooks.md) for the file locations,
   matcher/timeout format, command contract, safe JSON merge, and verification.
