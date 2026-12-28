@@ -436,7 +436,7 @@ The migration is one `CREATE TABLE IF NOT EXISTS` appended after every pre-exist
 - A verified vault write is **never** reported as a failure because the metadata write failed; the row is repaired on the next catalog read.
 - Metadata is never written for a value the vault refused, and never written when the vault is unavailable.
 - Upsert semantics: `created_at` is written at insert only, `updated_at` advances on every write, `source` describes the value stored now, and the passed description is authoritative — an explicit `NULL` or whitespace-only description clears the column.
-- `pruneExcept(names)` is the delete path used by the catalog: a metadata row cannot outlive its vault entry, so a `system_delete_secret` from the model also removes the row on the next read.
+- `pruneExcept(names)` is the delete path used by the catalog: a metadata row cannot outlive its vault entry, so a `system_secrets` delete action from the model also removes the row on the next read.
 
 #### Repair on read (Task 140 A2)
 

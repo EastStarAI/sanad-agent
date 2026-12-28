@@ -350,7 +350,7 @@ void main() {
       for (final name in [
         'shell_execute',
         'system_ask_user',
-        'system_request_secret',
+        'system_secrets',
       ]) {
         expect(propertiesOf(name), isNot(contains('background')), reason: name);
         expect(

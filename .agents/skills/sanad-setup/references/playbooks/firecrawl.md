@@ -72,7 +72,8 @@ pitfalls in `../mcp-setup.md`), then preflight once:
 
 On success, check `$SANAD_HOME/mcp_config.json`: the `firecrawl` entry must
 carry `secretEnv.FIRECRAWL_API_KEY` as a reference only, and a prefix scan
-for `fc-` must find nothing. Then delete the temporary file.
+for `fc-` must find nothing. Delete the temporary file unless `system_secrets`
+save already removed it.
 
 ## 6. Verify inside Sanad
 
