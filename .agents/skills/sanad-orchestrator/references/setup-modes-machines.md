@@ -20,10 +20,10 @@ The owner's two commands are the same in both modes: update the checklist before
 The work state follows the mode: `tracker` shares one board across machines, while `local` keeps one machine's work-items folder.
 
 - **Shared across machines:** the tracker board (`tracker` mode) and the plan branch (one coordinator owns its worktree at a time).
-- **Per machine:** environments and runtimes, the supervisor seat, the test-runner settings, and each coordinator's or planner's checklist, account profile, and tag.
+- **Machine-local:** environments, runtimes, supervisor seats and test-runner settings. Each coordinator has a checklist and resource tag.
 - **Per repository clone:** the worktrees and the local test queue (`<git-common-dir>/sanad-test-queue`), shared by that clone's worktrees and not across machines.
 
-Each coordinator and planner has its own tracker account and local profile (`../SKILL.md` §3), so several of them — several coordinators, or a coordinator and a planner — can work on one machine. Two coordinators that run tasks on one machine must also divide supervisor seats and environments, which these skills do not solve. A Remote Agent environment is an execution location, not a second work state: it stays usable when the owner's checklist authorizes the device.
+The [account contract](../SKILL.md#3-communication) allows several coordinators, or a coordinator and a planner, on one machine. Two coordinators running tasks on one machine must also divide supervisor seats and environments. These skills do not solve that split. A Remote Agent environment is an execution location, not a second work state: it stays usable when the owner's checklist authorizes the device.
 
 ## Tracker unreachable (D40)
 

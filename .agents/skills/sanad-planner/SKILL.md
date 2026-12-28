@@ -12,9 +12,8 @@ lets the owner trust that a card on the board is shaped, not half-built.
 
 Tracker operations in this skill are intents only: read card, create card, set status, set rank,
 link, comment, attach, assign, query by assignee (optional tag filter). The machine-local
-onboarding document maps each intent to the concrete operation and field names for this machine's
-tracker. Never write tracker product names, identifiers, endpoints, or commands into repository
-text.
+onboarding doc maps intents to operations and fields. Never write tracker names, addresses, IDs,
+commands, or real account names in the repo.
 Read `.agents/skills/sanad-orchestrator/references/tracker-capabilities.md` on demand when a tracker is chosen or onboarded.
 
 ## Work-state mode
@@ -26,7 +25,7 @@ and only the tracker operations change, through this mapping:
 
 | Tracker intent | `local` equivalent |
 |---|---|
-| Read a card, query by assignee | Read the matching task entry in the local work-items folder; on one machine no assignee filter is needed. |
+| Read a card, query by assignee | Read the matching task entry in the local work-items folder. |
 | Create a card | A file in the local work-items folder. |
 | Create a Decision or Discussion card | An entry under the owner's waits, identified as `W<n>`. |
 | Record an owner decision | Resolve its owner-waits entry and record the chosen option there at once, with no extra approval; the entry is canonical. |
@@ -37,7 +36,6 @@ and only the tracker operations change, through this mapping:
 | Link a parent card and its subtasks | A `parent: T<n>` field on the subtask's task line; the parent needs no child list, and a subtask never carries children. |
 | Waiting-on / blocking | The waiting task line carries `blocked-by: W<n>` for an owner wait or `blocked-by: T<n>` for a task wait; an owner-wait entry names the task numbers it blocks, and a blocker with no work item records only its reason in the same field. |
 | Task number without an Issue | The local number `T<n>`, from one counter in the work-items folder: allocated in creation order and never reused. Once the task has an Issue, its Issue number is the task number and the local number stays as an alias. |
-| Assign a card | An owner field on the task line, on one machine usually the same. |
 | Comment | A note in the task entry; no signature. |
 | Attach a file | Keep the file beside the task entry and name its path there. |
 | Badge, tag | Not needed. |
@@ -97,18 +95,16 @@ titles and summaries, decisions, and options. Agent-facing detail stays English.
 language in this skill and never pretranslate an option; the "other answer" option is a meaning
 rendered in the owner's language, not an English UI literal.
 
-## Comment account
+## Tracker account
 
-Apply the account contract owned in `sanad-orchestrator` §3: no signature line, the author is your
-account, and a card you create is assigned to the coordinator's account. Never comment as a
-sub-agent.
+Follow the [account contract](../sanad-orchestrator/SKILL.md#3-communication), including its fallback.
 
 In `local` mode see "Work-state mode".
 
 ## Recording decisions
 
-A decision the owner gives outside the tracker (in chat, in a call, in a review note) is recorded at
-once on its canonical linked Decision card, with no extra approval: the card is canonical. Record the
+On a Decision card you own, record an owner answer given outside the tracker (chat, call, review
+note) at once, without extra approval. The linked card is canonical. Record the
 chosen option, keep the full option list, and update the rank if the amount of waiting workflow
 changed. Do not leave a given decision only in the conversation.
 
@@ -152,11 +148,10 @@ whatever needs no decision; the owner asks when something is unclear.
   option is "other answer" for a new option or a question that reframes the decision.
 - **Rank** — how much of the workflow waits on it; the decision view shows the most blocking first.
 
-A Discussion uses the same Title and the same Task reference when there is a card it belongs to,
-lists its questions, and records the result on itself: the Coordinator closes it after the owner's
-reply once the result is recorded on it; a decision or a task that comes out of it gets its own
-card, linked. A Discussion the owner created without an assignee is the owner's: no agent takes
-it or closes it.
+A Discussion uses the same Title and Task reference when it belongs to a card. List its questions
+and record its result on it. The Coordinator closes its own Discussion once the owner's reply is
+recorded. Link any resulting decision or task on its own card. The account contract applies to
+both types; in assignee mode, leave an unassigned Decision or Discussion alone.
 
 In `local` mode see "Work-state mode".
 
