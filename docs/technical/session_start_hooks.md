@@ -28,9 +28,11 @@ in `agent/lib/capabilities/AGENTS.md` and the local contracts under `agent/`.
   singleton. It resolves a conversation's workspace path from session
   metadata (`workspace_path`, `execution_root`, then the registered workspace
   row) and publishes committed output through `GatewayManager.publishFamilyEvent`.
-- The runner is the only history writer: `AgentRunner` implements
-  `SessionStartHookHost` and appends through `appendMachineEntry`. The service
-  never persists a second history timeline or a duplicate row.
+- The runner is the only history writer: the `RunnerSessionStartHookHost`
+  mixin (`agent/lib/engine/runtime/runner_session_start_hook_host.dart`)
+  implements `SessionStartHookHost` on `AgentRunner` and appends through
+  `appendMachineEntry`. The service never persists a second history timeline
+  or a duplicate row.
 
 ## 2. Settings source and validation
 

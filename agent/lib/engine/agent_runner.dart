@@ -13,8 +13,6 @@ import 'runtime/tool_result_message.dart';
 import '../capabilities/registry/tools_registry.dart';
 import '../capabilities/models/tool_schema.dart';
 import '../capabilities/tools/memory_tool.dart';
-import '../capabilities/hooks/hook_settings.dart';
-import '../capabilities/hooks/session_start_hooks.dart';
 import 'adapters/llm_adapter.dart';
 import 'adapters/llm_request_options.dart';
 import '../core/di.dart';
@@ -43,6 +41,7 @@ import 'runtime/llm_route_snapshot.dart';
 import 'runtime/response_continuation_coordinator.dart';
 import 'runtime/steer_coordinator.dart' as steer_lib;
 import 'runtime/runner_pending_steer_bridge.dart';
+import 'runtime/runner_session_start_hook_host.dart';
 import 'runtime/runner_steer_callbacks.dart';
 import 'runtime/tool_execution_coordinator.dart';
 import 'runtime/run_cancellation_scope.dart';
@@ -78,14 +77,14 @@ export 'runtime/runner_compaction_orchestrator.dart'
 export 'runtime/runner_pending_steer_bridge.dart'
     show PendingSteerDeliveryCommit;
 
-class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry
+class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
+    RunnerSessionStartHookHost
     implements
         RunnerRecoveryHost,
         RunnerCompactionHost,
         RunnerResumeHost,
         RunnerContextHost,
-        RunnerStreamHost,
-        SessionStartHookHost {
+        RunnerStreamHost {
   static final Logger _logger = Logger('AgentRunner');
 
   final LLMAdapter adapter;
@@ -1453,21 +1452,6 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry
     runtimeSystemPrompt: runtimeSystemPrompt,
   );
 
-  /// Test-facing projection hook kept on the runner boundary; the context
-  /// projector owns the implementation the live provider path uses.
-  @visibleForTesting
-  static Future<List<Message>> projectUserAttachmentsForProvider({
-    required AttachmentStore store,
-    required String sessionId,
-    required List<Message> messages,
-    bool supportsImageInput = false,
-  }) => RunnerContextProjector.projectUserAttachmentsForProvider(
-    store: store,
-    sessionId: sessionId,
-    messages: messages,
-    supportsImageInput: supportsImageInput,
-  );
-
   Future<bool> _maybeRunPreflightCompaction({
     String? runtimeSystemPrompt,
     required List<Message> prospectiveHistory,
@@ -1701,27 +1685,6 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry
 
   @override
   set currentTurnStartIndex(int value) => _currentTurnStartIndex = value;
-
-  @override
-  Future<void> runSessionStartTurnHooks({required bool hasPriorHistory}) async {
-    if (!getIt.isRegistered<SessionStartHookService>()) return;
-    await getIt<SessionStartHookService>().runForTurn(
-      sessionId: sessionId,
-      source: hasPriorHistory ? HookSource.resume : HookSource.startup,
-      appendEntry: appendMachineEntry,
-      cancellationScope: cancellationScope,
-    );
-  }
-
-  @override
-  Future<void> runSessionStartCompactionHooks() async {
-    if (!getIt.isRegistered<SessionStartHookService>()) return;
-    await getIt<SessionStartHookService>().runForCompaction(
-      sessionId: sessionId,
-      appendEntry: appendMachineEntry,
-      cancellationScope: cancellationScope,
-    );
-  }
 
   @override
   bool consumeManualAmbiguousToolRecovery() {
