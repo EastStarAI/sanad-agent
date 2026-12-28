@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_summary.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
@@ -31,6 +32,43 @@ void main() {
       permission.visualState,
       SessionAttentionVisualState.userQuestionOrPermission,
     );
+  });
+
+  test('a running background task lifts only a stopped conversation to the pulse, never over a question', () {
+    final idle = _attention(SessionExecutionState.idle);
+    expect(idle.showsBackgroundPulse, isFalse);
+
+    final stoppedWithTask = SessionAttentionState(
+      sessionId: 'session-1',
+      executionSnapshot: idle.executionSnapshot,
+      runtimeNotice: null,
+      backgroundSummary: const BackgroundTaskSummary(running: 1),
+    );
+    expect(stoppedWithTask.visualState, SessionAttentionVisualState.normal);
+    expect(stoppedWithTask.showsBackgroundPulse, isTrue);
+
+    final runningWithTask = SessionAttentionState(
+      sessionId: 'session-1',
+      executionSnapshot: _attention(SessionExecutionState.running).executionSnapshot,
+      runtimeNotice: null,
+      backgroundSummary: const BackgroundTaskSummary(running: 1),
+    );
+    expect(runningWithTask.visualState, SessionAttentionVisualState.runningOrResuming);
+    expect(runningWithTask.showsBackgroundPulse, isFalse, reason: 'a running turn stays as today');
+
+    final questionWithTask = SessionAttentionState(
+      sessionId: 'session-1',
+      executionSnapshot: idle.executionSnapshot,
+      runtimeNotice: null,
+      pendingSuspendedRequest: DeviceSuspendedRequest.fromJson({
+        'session_id': 'session-1',
+        'request_id': 'question-1',
+        'tool_name': 'system_ask_user',
+      }),
+      backgroundSummary: const BackgroundTaskSummary(running: 1, awaiting: 1),
+    );
+    expect(questionWithTask.visualState, SessionAttentionVisualState.userQuestionOrPermission);
+    expect(questionWithTask.showsBackgroundPulse, isFalse, reason: 'the question keeps priority');
   });
 
   for (final entry in const {

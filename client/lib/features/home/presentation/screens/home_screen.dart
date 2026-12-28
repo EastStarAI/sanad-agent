@@ -182,8 +182,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final conversationRepository = getIt<ConversationRepository>();
     final conversationCacheRepository = getIt<ConversationCacheRepository>();
     final preferencesRepository = getIt<IDevicePreferencesRepository>();
-    final deviceCubit = context.read<DeviceCubit>();
-    final sessionCubit = context.read<SessionCubit>();
 
     return MultiBlocProvider(
       providers: [
@@ -217,15 +215,19 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             BlocProvider(
-              create: (context) => BackgroundTaskSourceCubit(
-                agentStates: deviceCubit.stream,
-                agentState: () => deviceCubit.state,
-                sessionStates: sessionCubit.stream,
-                sessionState: () => sessionCubit.state,
-                repository: context.read<ConversationRepository>(),
-                supportsTaskSource: (deviceId) =>
-                    getIt<DeviceCapabilitiesStore>().getForAgent(deviceId).supportsBackgroundTaskSource,
-              ),
+              create: (context) {
+                final deviceCubit = context.read<DeviceCubit>();
+                final sessionCubit = context.read<SessionCubit>();
+                return BackgroundTaskSourceCubit(
+                  agentStates: deviceCubit.stream,
+                  agentState: () => deviceCubit.state,
+                  sessionStates: sessionCubit.stream,
+                  sessionState: () => sessionCubit.state,
+                  repository: context.read<ConversationRepository>(),
+                  supportsTaskSource: (deviceId) =>
+                      getIt<DeviceCapabilitiesStore>().getForAgent(deviceId).supportsBackgroundTaskSource,
+                );
+              },
             ),
           ],
           child: NotificationPresenceReporter(
