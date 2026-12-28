@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
@@ -39,6 +41,7 @@ CanonicalEvent movedCall({
   required String taskId,
   String? toolCallId,
   String state = 'running',
+  String command = 'sleep 10',
   DateTime? at,
 }) {
   final movedAt = at ?? DateTime.utc(2026, 1, 1, 12);
@@ -51,7 +54,7 @@ CanonicalEvent movedCall({
     sessionId: 'session-1',
     tool: {
       'name': 'shell_execute',
-      'input': {'command': 'sleep 10'},
+      'input': {'command': command},
       'output': 'partial output',
     },
     metadata: {
@@ -188,6 +191,7 @@ void main() {
     Locale locale = const Locale('en'),
     TextDirection direction = TextDirection.ltr,
     Size size = const Size(360, 800),
+    ThemeData? theme,
   }) async {
     currentEvents = events;
     currentPending = pending;
@@ -199,6 +203,7 @@ void main() {
         value: inputCubit,
         child: MaterialApp(
           locale: locale,
+          theme: theme,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Directionality(
@@ -942,13 +947,22 @@ void main() {
     );
   });
 
-  testWidgets('360-wide Arabic RTL sheet is mirrored and shows the running command', (tester) async {
+  testWidgets('340-wide Arabic RTL sheet preserves the running word and truncates only the command', (tester) async {
+    await tester.runAsync(() async {
+      final loader = FontLoader('Cairo');
+      for (final weight in ['Regular', 'Medium', 'SemiBold']) {
+        loader.addFont(rootBundle.load('assets/fonts/Cairo-$weight.ttf'));
+      }
+      await loader.load();
+    });
+    final command = 'sleep 10 && ${List.filled(20, 'echo output').join(' && ')}';
     await pumpSheet(
       tester,
-      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a', command: command)],
       locale: const Locale('ar'),
       direction: TextDirection.rtl,
-      size: const Size(360, 800),
+      size: const Size(340, 800),
+      theme: ThemeData(fontFamily: 'Cairo'),
     );
 
     expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
@@ -958,7 +972,18 @@ void main() {
     );
     expect(find.text('المهام في الخلفية'), findsOneWidget);
     expect(find.byKey(const Key('background_task_id_task-a')), findsNothing);
-    expect(_titleText(tester, 'task-a'), contains('sleep 10'));
+    final title = find.byKey(const Key('background_task_title_task-a'));
+    final prefix = '${lookupAppLocalizations(const Locale('ar')).statusRunning}: ';
+    final paragraphs = tester.renderObjectList<RenderParagraph>(
+      find.descendant(of: title, matching: find.byType(RichText)),
+    ).toList();
+    final word = paragraphs.singleWhere((paragraph) => paragraph.text.toPlainText() == prefix);
+    final detail = paragraphs.singleWhere((paragraph) => paragraph.text.toPlainText() == command);
+    expect(word.size.width, closeTo(word.getMaxIntrinsicWidth(double.infinity), 0.01));
+    expect(word.didExceedMaxLines, isFalse);
+    expect(detail.didExceedMaxLines, isTrue);
+    expect(detail.textDirection, TextDirection.ltr);
+    expect(find.bySemanticsLabel(RegExp(RegExp.escape('$prefix$command'))), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('background_task_title_task-a')));
     await tester.pumpAndSettle();
@@ -1239,8 +1264,14 @@ void main() {
   });
 }
 
-String _titleText(WidgetTester tester, String taskId) =>
-    tester.widget<RichText>(find.byKey(Key('background_task_title_$taskId'))).text.toPlainText();
+String _titleText(WidgetTester tester, String taskId) {
+  final title = find.byKey(Key('background_task_title_$taskId'));
+  final parts = find.descendant(of: title, matching: find.byType(RichText));
+  if (parts.evaluate().isEmpty) {
+    return tester.widget<RichText>(title).text.toPlainText();
+  }
+  return tester.widgetList<RichText>(parts).map((rich) => rich.text.toPlainText()).join();
+}
 
 AgentBackgroundTask agentTask(
   String id, {
