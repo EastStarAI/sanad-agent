@@ -439,7 +439,8 @@ class ToolPresentationHelper {
       if (suffix.isNotEmpty) {
         listSpans.add(
           TextSpan(
-            text: '  $suffix',
+            // The mark keeps an English tool name first in an RTL row.
+            text: resolvedDirection == TextDirection.rtl ? '\u200F  $suffix' : '  $suffix',
             style: TextStyle(
               color: titleColor,
               fontWeight: FontWeight.w600,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1169,6 +1170,18 @@ void main() {
         direction: TextDirection.rtl,
       );
 
+      final title = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.byType(ToolRowLayout), matching: find.byType(RichText)).first,
+      );
+      final plain = title.text.toPlainText();
+      Rect boxOf(String part) {
+        final start = plain.indexOf(part);
+        return title
+            .getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: start + part.length))
+            .first
+            .toRect();
+      }
+      expect(boxOf('Get Task').left, greaterThan(boxOf('TASK-12').left));
       expect(find.text('عرض JSON الأصلي'), findsOneWidget);
       final label = find.text('Task id');
       final value = find.text('TASK-12');
