@@ -1025,7 +1025,10 @@ the partial-plus-interruption text; `duration_ms` is the non-negative integer
 elapsed time from durable `started_at` (`tool_started_at`) to `terminal_at`;
 `terminal_reason` is `cancelled_by_user` for `cancelled` and
 `agent_interrupted` for `interrupted`, while record metadata `reason` keeps
-`user_stop` / `daemon_interrupted`. `ToolTerminalRecord.resultContent` is the
+`user_stop` / `daemon_interrupted`. A `cancelled` record whose `reason` is
+`assistant_stop` (the model stopping its own background task) keeps its status
+and projects `stopped_by_assistant` with `Command stopped by the assistant.`
+as its message. `ToolTerminalRecord.resultContent` is the
 single serializer: checkpoint output, the committed history message, the live
 cancelled terminal, the recovered interrupted message, and late-result
 isolation all project it. `fromCheckpointOutput` restores the plain `message`

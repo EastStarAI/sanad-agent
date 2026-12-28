@@ -450,7 +450,7 @@ class _SummaryLine extends StatelessWidget {
       padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 2),
       child: Row(
         children: [
-          Icon(Icons.sync_rounded, size: 15, color: scheme.primary),
+          Icon(Icons.layers, size: 15, color: scheme.primary),
           const SizedBox(width: 6),
           Expanded(
             child: Text(

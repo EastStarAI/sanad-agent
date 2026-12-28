@@ -2,7 +2,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_tool_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class TerminalToolTile extends StatelessWidget {
@@ -156,7 +160,11 @@ class TerminalToolTile extends StatelessWidget {
                   ),
                 ),
               ],
-              if (stdoutText.isEmpty && stderrText.isEmpty)
+              if (background != null) ...[
+                if (stdoutText.isNotEmpty || stderrText.isNotEmpty)
+                  const SizedBox(height: 8),
+                _buildBackgroundLine(context, background),
+              ] else if (stdoutText.isEmpty && stderrText.isEmpty)
                 Text(
                   AppLocalizations.of(context)!.noOutputReturned,
                   style: AppTypography.mono(
@@ -169,6 +177,76 @@ class TerminalToolTile extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildBackgroundLine(
+    BuildContext context,
+    BackgroundToolState background,
+  ) {
+    final l10n = AppLocalizations.of(context)!;
+    final label = background.isCancelled
+        ? l10n.backgroundResultCancelled
+        : background.isTimedOut
+        ? l10n.backgroundResultTimedOut
+        : background.isInterrupted
+        ? l10n.backgroundResultInterrupted
+        : background.isFailed
+        ? l10n.backgroundResultFailed
+        : background.isRunning
+        ? l10n.backgroundTasksRunningSection
+        : l10n.backgroundTaskFinishedInBackground;
+    final openBackgroundTasks = RightPanelOpenIntent.maybeOpenBackgroundTasks(context);
+    final toolName = event.toolName;
+    final controlsScope = BackgroundToolControlsScope.maybeOf(context);
+    final canOpen =
+        openBackgroundTasks != null &&
+        controlsScope != null &&
+        toolName != null &&
+        controlsScope.supportsTool(toolName);
+    final textStyle = AppTypography.text(
+      context,
+      fontSize: 12,
+      color: Colors.grey.shade400,
+    );
+    final direction = TextUtils.getTextDirection(label);
+    return SizedBox(
+      width: double.infinity,
+      child: Directionality(
+        textDirection: direction,
+        child: Wrap(
+          key: Key('terminal_background_status_${background.taskId}'),
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          runSpacing: 2,
+          children: [
+            Text(
+              label,
+              key: Key('terminal_background_status_text_${background.taskId}'),
+              textDirection: direction,
+              style: textStyle,
+            ),
+            if (canOpen)
+              Semantics(
+                link: true,
+                child: InkWell(
+                  key: Key('terminal_open_background_tasks_${background.taskId}'),
+                  onTap: openBackgroundTasks,
+                  borderRadius: BorderRadius.circular(4),
+                  child: Text(
+                    l10n.openBackgroundTasksLink,
+                    textDirection: direction,
+                    style: textStyle.copyWith(
+                      color: Colors.lightBlue.shade200,
+                      decoration: TextDecoration.underline,
+                      decorationColor: Colors.lightBlue.shade200,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
