@@ -7,6 +7,7 @@ import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/tool_argument_display.dart';
 import 'package:sanad_agent/interfaces/wire_instant.dart';
 
@@ -32,16 +33,19 @@ class BackgroundTaskQueryHandler {
   final SanadProtocolBridge _bridge;
   final PersistedRuntimeStateRepository? _persistedState;
   final ToolBackgroundRegistry? _backgroundTasks;
+  final BackgroundResultDeliveryService? _delivery;
 
   BackgroundTaskQueryHandler({
     required SessionManager sessionManager,
     required SanadProtocolBridge bridge,
     PersistedRuntimeStateRepository? persistedState,
     ToolBackgroundRegistry? backgroundTasks,
+    BackgroundResultDeliveryService? delivery,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _persistedState = persistedState,
-       _backgroundTasks = backgroundTasks;
+       _backgroundTasks = backgroundTasks,
+       _delivery = delivery;
 
   BackgroundToolTaskRepository? get _records => _persistedState?.backgroundTasks;
 
@@ -106,7 +110,10 @@ class BackgroundTaskQueryHandler {
           ],
           BackgroundTaskSourceWire.finishedKey: [
             for (final record in page.records)
-              _finishedItem(record, entries[record.resultMessageId]),
+              _finishedItem(
+                record,
+                _entryFor(record, entries[record.resultMessageId]),
+              ),
           ],
           BackgroundTaskSourceWire.hasMoreKey: page.hasMore,
           BackgroundTaskSourceWire.nextCursorKey: ?nextCursor,
@@ -149,10 +156,13 @@ class BackgroundTaskQueryHandler {
       );
     }
     final messageId = record.resultMessageId;
-    final entry = messageId == null
-        ? null
-        : _sessionManager.db
-              .activeMessagesByMessageIds(sessionId, [messageId])[messageId];
+    final entry = _entryFor(
+      record,
+      messageId == null
+          ? null
+          : _sessionManager.db
+                .activeMessagesByMessageIds(sessionId, [messageId])[messageId],
+    );
     return _outputReply(
       requestId,
       sessionId,
@@ -162,6 +172,14 @@ class BackgroundTaskQueryHandler {
           record.status.storageName,
       output: entry == null ? '' : _deliveredOutput(entry),
     );
+  }
+
+  /// The delivered second entry of [record], or the one its delivery owner
+  /// already settled while an active turn defers the delivery. A restored
+  /// terminal record with neither answers empty.
+  Message? _entryFor(BackgroundToolTaskRecord record, Message? delivered) {
+    if (delivered != null || !record.status.isTerminal) return delivered;
+    return _delivery?.pendingSecondEntry(record);
   }
 
   /// One live task: its durable row with the live start and arguments when the

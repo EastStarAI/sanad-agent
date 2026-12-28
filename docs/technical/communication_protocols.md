@@ -1479,7 +1479,9 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
     `timedOut`, `interrupted`) for a finished one. A finished task's
     `finished_at` is its finish transition and `started_at` is that minus
     `runtime_ms` when the delivered entry carries the runtime, else the record's
-    move time.
+    move time. While the entry is still owed (delivery waits for an active
+    turn), the item already carries the state, arguments and runtime that entry
+    will hold.
   - Errors under `payload.error`: `invalid_request` (no `session_id`),
     `invalid_limit`, `invalid_cursor` (malformed or another session's cursor).
 - **Command: `get_background_task_output` (Client → Agent, Task 927)**
@@ -1492,7 +1494,9 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
   - A running task answers its latest partial output from the live registry,
     bounded to the last 8000 characters (`truncated: true` when cut). A finished
     task answers its delivered result from the stored second entry: the pinned
-    `Output:` section, and for a card answer the entry text itself. Another
+    `Output:` section, and for a card answer the entry text itself. While that
+    entry is still owed, the reply is the delivery owner's settled result
+    projected exactly as the entry will be, under the same bound. Another
     session's task or an unknown id answers `error` with code `task_not_found`;
     a missing `session_id` or `task_id` answers `invalid_request`.
   - A secret request never answers a value: its `arguments` are field names only

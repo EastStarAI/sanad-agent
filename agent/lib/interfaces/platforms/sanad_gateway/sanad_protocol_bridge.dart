@@ -48,6 +48,7 @@ import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
 import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
 
@@ -196,6 +197,9 @@ class SanadProtocolBridge {
             : null,
         backgroundTasks: getIt.isRegistered<ToolBackgroundRegistry>()
             ? getIt<ToolBackgroundRegistry>()
+            : null,
+        delivery: getIt.isRegistered<BackgroundResultDeliveryService>()
+            ? getIt<BackgroundResultDeliveryService>()
             : null,
       );
 

@@ -10,6 +10,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
@@ -20,7 +21,15 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/background_task_query_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:test/test.dart';
+
+/// No idle delivery may run while the deferred window is open.
+class _NoAppender implements MachineEntryAppender {
+  @override
+  Future<void> appendMachineEntry(Message message) async =>
+      throw StateError('unexpected delivery');
+}
 
 class _EnvelopeBridge extends SanadProtocolBridge {
   @override
@@ -153,6 +162,60 @@ void main() {
         },
       ),
     );
+  }
+
+  /// Settles one task whose second entry stays owed (a compaction holds
+  /// delivery), the ordinary window while a turn is active.
+  Future<({BackgroundTaskQueryHandler handler, String taskId})>
+  settleWithOwedEntry({String resultText = 'listening on :3000'}) async {
+    final delivery = BackgroundResultDeliveryService(
+      repository: () => persisted.backgroundTasks,
+      serializeOperation: <T>(String sessionId, Future<T> Function() action) =>
+          action(),
+      runnerFor: (_) => _NoAppender(),
+      activeRunnerFor: (_) => null,
+      isSessionBusy: (_) => false,
+      isCompacting: (_) => true,
+      hasQueued: (_) => false,
+      drainQueue: (_) {},
+      startWake: (_, _) async {},
+      retryAfterCompaction: (_, _) {},
+    );
+    final query = BackgroundTaskQueryHandler(
+      sessionManager: sessions,
+      bridge: _EnvelopeBridge(),
+      persistedState: persisted,
+      backgroundTasks: registry,
+      delivery: delivery,
+    );
+    const arguments = {
+      'command': 'serve --port 3000',
+      'description': 'run the server',
+    };
+    final task = registry.register(
+      sessionId: sessionId,
+      toolCall: ToolCall(
+        id: 'call-window',
+        name: 'shell_execute',
+        arguments: arguments,
+      ),
+      runId: 'run-1',
+      generation: 1,
+    );
+    registry.move(task, future: Completer<ToolExecutionResult>().future);
+    persisted.backgroundTasks.transition(
+      taskId: task.taskId,
+      to: BackgroundToolTaskStatus.done,
+      at: DateTime.utc(2026, 12, 28, 12),
+    );
+    delivery.onTaskSettled(
+      task,
+      ToolExecutionResult.text(resultText),
+      BackgroundToolTaskStatus.done,
+      runtime: const Duration(milliseconds: 1500),
+    );
+    await Future<void>.delayed(Duration.zero);
+    return (handler: query, taskId: task.taskId);
   }
 
   group('a session\'s task list', () {
@@ -296,6 +359,27 @@ void main() {
       );
     });
 
+    test('a settled task whose entry is owed lists its state and arguments', () async {
+      final pending = await settleWithOwedEntry();
+
+      final payload = payloadOf(pending.handler.buildListEnvelope(listEvent()));
+      final item =
+          ((payload[BackgroundTaskSourceWire.finishedKey] as List).single
+              as Map<String, dynamic>);
+
+      expect(item[BackgroundTaskSourceWire.state], 'done');
+      expect(item[BackgroundTaskSourceWire.arguments], {
+        'command': 'serve --port 3000',
+        'description': 'run the server',
+      });
+      expect(item[BackgroundTaskSourceWire.runtimeMs], 1500);
+      expect(
+        item[BackgroundTaskSourceWire.startedAt],
+        '2026-12-28T11:59:58.500Z',
+        reason: 'the call start is the finish minus the settled runtime',
+      );
+    });
+
     test('a cursor of another session is refused and a bad limit is typed', () {
       addFinishedTask(taskId: 'task-one', at: DateTime.utc(2026, 12, 28, 8));
       addFinishedTask(taskId: 'task-two', at: DateTime.utc(2026, 12, 28, 9));
@@ -381,6 +465,49 @@ void main() {
 
       expect(payload[BackgroundTaskSourceWire.state], 'running');
       expect(payload[BackgroundTaskSourceWire.taskId], task.taskId);
+      final output = payload[BackgroundTaskSourceWire.output] as String;
+      expect(output.length, BackgroundTaskQueryHandler.maxOutputChars);
+      expect(output.endsWith('END'), isTrue);
+      expect(payload[BackgroundTaskSourceWire.truncated], isTrue);
+    });
+
+    test('a settled task whose entry is owed still answers its output', () async {
+      final pending = await settleWithOwedEntry();
+
+      final payload = payloadOf(
+        pending.handler.buildOutputEnvelope(
+          CanonicalEvent(
+            type: CanonicalEventTypes.getBackgroundTaskOutput,
+            sessionId: sessionId,
+            payload: {
+              'request_id': 'req-owed',
+              'session_id': sessionId,
+              'task_id': pending.taskId,
+            },
+          ),
+        ),
+      );
+
+      expect(payload[BackgroundTaskSourceWire.state], 'done');
+      expect(payload[BackgroundTaskSourceWire.output], 'listening on :3000');
+      expect(payload.containsKey(BackgroundTaskSourceWire.truncated), isFalse);
+    });
+
+    test('a settled task whose entry is owed keeps the same output bound', () async {
+      final pending = await settleWithOwedEntry(
+        resultText: 'build line\n${'x' * 9000}END',
+      );
+
+      final payload = payloadOf(
+        pending.handler.buildOutputEnvelope(
+          CanonicalEvent(
+            type: CanonicalEventTypes.getBackgroundTaskOutput,
+            sessionId: sessionId,
+            payload: {'session_id': sessionId, 'task_id': pending.taskId},
+          ),
+        ),
+      );
+
       final output = payload[BackgroundTaskSourceWire.output] as String;
       expect(output.length, BackgroundTaskQueryHandler.maxOutputChars);
       expect(output.endsWith('END'), isTrue);

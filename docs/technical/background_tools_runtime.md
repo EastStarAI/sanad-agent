@@ -89,15 +89,20 @@ the wire shapes live in §4.7 of
   characters) and a finished task's delivered result from its stored second
   entry: the pinned `Output:` section, or the entry text itself for a card
   answer. Another session's task is `task_not_found`. Neither read reads the
-  loaded history page.
+  loaded history page. While a finished task's second entry is still owed
+  (delivery waits for an active turn or a compaction), both reads take the
+  projection from the owning `BackgroundResultDeliveryService`
+  (`pendingSecondEntry`): the state, arguments and runtime that entry will
+  carry, and its rendered text bounded to the same 8000-character tail, so a
+  read during the wait and after delivery agree.
 - A finished task's outcome, arguments and runtime are found after a restart
   from the two durable rows that survive it: the `background_tool_tasks` row
   (`delivered`, its `result_message_id` = `background:<taskId>`, and the
   move/finish instants) and the second-entry message row, whose metadata
   carries `background_task_status`, `background_tool_arguments` (the same
   display projection the ordinary row uses, names only for a secret request)
-  and `background_runtime_ms`. A terminal record whose entry is still owed
-  answers from the record and claims no runtime.
+  and `background_runtime_ms`. A restored terminal record with no pending
+  delivery answers from the record and claims no runtime.
 - `BackgroundTaskSummaryPublisher` (`interfaces/runtime/`) publishes a
   session's new counts (`{running, awaiting}`) on the family channel as `session.background_tasks_changed`
   whenever a committed `background_tool_tasks` write changes them;
