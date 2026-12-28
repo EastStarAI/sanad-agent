@@ -3,6 +3,7 @@ import 'package:sanad_client/features/conversations/data/mappers/unified_device_
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_expansion_state.dart';
 
 void main() {
   group('projectConversationTimeline', () {
@@ -374,11 +375,12 @@ void main() {
       expect(resolveConversationIsRtl([userEn]), isFalse);
     });
 
-    test('projects one background call and its later machine entry as two distinct items', () {
+    test('a finished background tool joins the tool run where it arrived and keeps its call identity', () {
       final first = _tool(
         'tool_call-bg',
         'shell_execute',
         toolCallId: 'call-bg',
+        input: const {'command': 'sleep 5'},
         output: 'Still running in the background as task task-bg.',
         metadata: {
           'background': {
@@ -405,14 +407,14 @@ void main() {
       final foreground = _tool('tool_call-fg', 'file_read', toolCallId: 'call-fg');
 
       final items = projectConversationTimeline([first, second, foreground]);
-      expect(items, hasLength(3));
-      expect(items[0].isToolGroup, isFalse);
-      expect(items[0].id, 'tool_call-bg');
-      expect(items[1].isToolGroup, isFalse);
-      expect(items[1].id, 'background:task-bg');
-      expect(items[2].isToolGroup, isFalse);
-      expect(items[2].id, 'tool_call-fg');
-      expect(items[0].id, isNot(items[1].id));
+      expect(items, hasLength(1));
+      expect(items.single.isToolGroup, isTrue);
+      expect(items.single.events, hasLength(3));
+      expect(items.single.events[0], first);
+      expect(items.single.events[1].id, 'background:task-bg:result');
+      expect(items.single.events[1].isBackgroundResult, isFalse);
+      expect(items.single.events[1].toolCallId, 'call-bg');
+      expect(items.single.events[2], foreground);
 
       final sibling = _tool(
         'tool_call-2',
@@ -420,20 +422,49 @@ void main() {
         toolCallId: 'call-2',
         input: const {'path': 'lib/a.dart'},
       );
-      final grouped = projectConversationTimeline([first, sibling, second]);
-      expect(grouped, hasLength(2));
-      expect(grouped[0].isToolGroup, isTrue);
-      expect(grouped[0].events, [first, sibling]);
+      final before = projectConversationTimeline([first, sibling]);
+      final expansion = TimelineExpansionState();
+      expansion.toggleToolGroup(before.single, true);
+      expansion.toggleEvent(first.id, true);
+      final grouped = projectConversationTimeline([first, sibling, second], previousItems: before);
+      expect(grouped, hasLength(1));
+      expect(grouped.single.id, before.single.id);
+      expect(expansion.isToolGroupExpanded(grouped.single), isTrue);
+      expect(expansion.isEventExpanded(grouped.single.events.first), isTrue);
+      expansion.toggleToolGroup(before.single, false);
+      expect(expansion.isToolGroupExpanded(grouped.single), isFalse);
+      expect(grouped.single.isToolGroup, isTrue);
+      expect(grouped.single.events, hasLength(3));
+      expect(grouped.single.events[0], first);
+      expect(grouped.single.events[1], sibling);
+      expect(grouped.single.events[2].id, 'background:task-bg:result');
       expect(
-        grouped[0].toolSummary!.toolCounts.values.fold<int>(0, (sum, v) => sum + v),
-        2,
+        grouped.single.toolSummary!.toolCounts.values.fold<int>(0, (sum, v) => sum + v),
+        3,
       );
       expect(
-        grouped[0].toolSummary!.headerMetrics.fold<int>(0, (sum, m) => sum + m.value),
-        2,
+        grouped.single.toolSummary!.headerMetrics.fold<int>(0, (sum, m) => sum + m.value),
+        3,
       );
-      expect(grouped[1].isToolGroup, isFalse);
-      expect(grouped[1].id, 'background:task-bg');
+    });
+
+    test('a background result the Client cannot name stays standalone', () {
+      final unnamed = CanonicalEvent(
+        id: 'background:task-x',
+        kind: EventKind.userMessage,
+        status: EventStatus.done,
+        text: 'Background task task-x finished.',
+        timestamp: DateTime.utc(2026, 12, 23, 10, 1),
+        metadata: const {
+          'origin_kind': 'background_result',
+          'background_task_id': 'task-x',
+          'background_task_status': 'done',
+        },
+      );
+      final items = projectConversationTimeline([unnamed]);
+      expect(items, hasLength(1));
+      expect(items.single.isToolGroup, isFalse);
+      expect(items.single.id, 'background:task-x');
     });
 
     test('machine background result never overrides Arabic RTL detection or turn start', () {
@@ -564,20 +595,24 @@ void main() {
 
       for (final timeline in [liveFolded, reloadedFolded, merged]) {
         final items = projectConversationTimeline(timeline);
-        expect(items, hasLength(2));
-        expect(items[0].id, 'tool_call-bg');
-        expect(items[0].event.kind, EventKind.toolCall);
-        expect(items[0].event.background?.taskId, 'task-bg');
-        expect(items[0].event.background?.movedAt, DateTime.utc(2026, 12, 23, 10, 0, 30));
+        expect(items, hasLength(1));
+        expect(items.single.isToolGroup, isTrue);
+        expect(items.single.events, hasLength(2));
+        final moved = items.single.events[0];
+        expect(moved.id, 'tool_call-bg');
+        expect(moved.kind, EventKind.toolCall);
+        expect(moved.background?.taskId, 'task-bg');
+        expect(moved.background?.movedAt, DateTime.utc(2026, 12, 23, 10, 0, 30));
 
         // The finished tool appears again as the same ordinary tool row, at the
         // place where its result arrived, never as the machine entry itself.
-        expect(items[1].id, 'background:task-bg:result');
-        expect(items[1].event.kind, EventKind.toolCall);
-        expect(items[1].event.isBackgroundResult, isFalse);
-        expect(items[1].event.toolName, 'shell_execute');
-        expect(items[1].event.toolInput, {'command': 'sleep 5'});
-        expect(items[1].event.toolOutput, 'Background task task-bg finished.');
+        final result = items.single.events[1];
+        expect(result.id, 'background:task-bg:result');
+        expect(result.kind, EventKind.toolCall);
+        expect(result.isBackgroundResult, isFalse);
+        expect(result.toolName, 'shell_execute');
+        expect(result.toolInput, {'command': 'sleep 5'});
+        expect(result.toolOutput, 'Background task task-bg finished.');
       }
     });
   });
