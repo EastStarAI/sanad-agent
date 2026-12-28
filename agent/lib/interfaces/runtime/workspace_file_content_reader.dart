@@ -427,7 +427,7 @@ class WorkspaceFileContentReader {
         WorkspaceFileReadErrorCode.protectedPath,
       );
     }
-    await _refuseProtected(target.toLowerCase(), root);
+    await _refuseProtected(target, root);
     if (cursor.toLowerCase() != target.toLowerCase()) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.symlinkRefused,
@@ -436,15 +436,14 @@ class WorkspaceFileContentReader {
     return target;
   }
 
-  Future<void> _refuseProtected(String foldedPath, String root) async {
-    // A managed workspace is a registered workspace strictly inside the state
-    // home's managed workspaces directory; only its own files stay readable.
-    if (_isManagedWorkspace(root)) return;
+  Future<void> _refuseProtected(String target, String root) async {
+    final foldedPath = target.toLowerCase();
     for (final protected in _protectedRoots()) {
       final trimmed = protected.trim();
       if (trimmed.isEmpty) continue;
       final canonical = await _canonicalRoot(trimmed);
-      if (_isWithin(canonical.toLowerCase(), foldedPath)) {
+      if (_isWithin(canonical.toLowerCase(), foldedPath) &&
+          !_allowsManagedFile(canonical, root, target)) {
         throw const WorkspaceFileReadException(
           WorkspaceFileReadErrorCode.protectedPath,
         );
@@ -561,22 +560,22 @@ class WorkspaceFileContentReader {
       '$relativePath|${stat.size}|${stat.modified.microsecondsSinceEpoch}|'
       '${stat.changed.microsecondsSinceEpoch}';
 
-  static bool _isManagedWorkspace(String root) {
-    final managed = _managedWorkspacesDirectory();
-    if (managed == null) return false;
-    return p.isWithin(managed.toLowerCase(), root.toLowerCase());
-  }
-
-  /// The canonical managed workspaces directory of the state home, or null
-  /// when the state home is not prepared.
-  static String? _managedWorkspacesDirectory() {
+  static bool _allowsManagedFile(String protected, String root, String target) {
     try {
-      return SanadHomeBootstrap.atRoot(
-        getSanadStateHome(),
-        scope: SanadHomeScope.state,
-      ).child(SanadHomeBootstrap.managedWorkspacesDirectoryName);
+      if (protected != SanadHomeBootstrap.state().canonicalRoot()) return false;
+      // Creation uses identity Home. Do not fold case for an allow rule.
+      final managed = SanadHomeBootstrap.identity().child(
+        SanadHomeBootstrap.managedWorkspacesDirectoryName,
+      );
+      if (p.dirname(managed) != protected) return false;
+      final prefix = '$managed${p.separator}';
+      return root.startsWith(prefix) &&
+          target.startsWith('$root${p.separator}') &&
+          !p
+              .split(target.substring(prefix.length).toLowerCase())
+              .contains('.sanad');
     } catch (_) {
-      return null;
+      return false;
     }
   }
 
