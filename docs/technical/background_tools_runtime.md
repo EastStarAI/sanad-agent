@@ -592,9 +592,9 @@ metadata.
 
 ## Delegated runs
 
-A turn started by `sanad run` completes on its first `turn_completed`, and a
-`delegate_task` sub-runner returns on its first final message, so neither can
-receive a later background result.
+`sanad run` and `delegate_task` finish on their first terminal answer. Neither
+starts background work. A `sanad run --session` turn can still receive the
+result of an already-running task started by an earlier turn in that session.
 
 - `sanad run` reuses its existing per-turn `run_command` metadata marker
   (`runCommandTurnMetadataKey`). `LocalRuntimeOrchestrator.buildSessionMetadata`
