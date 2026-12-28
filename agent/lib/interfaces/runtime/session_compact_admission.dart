@@ -125,9 +125,10 @@ class SessionCompactAdmission {
     if (reserved is! ManualCompactionReservation) {
       return reserved as Map<String, dynamic>;
     }
-    final compactionRunner = getIt<AgentRunner>(param1: sessionId);
+    late final AgentRunner compactionRunner;
     final CompactionEngineRequest? engineRequest;
     try {
+      compactionRunner = getIt<AgentRunner>(param1: sessionId);
       // Task 118b: the seed carries the next ordinary request's tools and
       // runtime context, so the summary pass keeps the ordinary tool list.
       final runtimeSystemPrompt = getIt.isRegistered<LocalRuntimeOrchestrator>()
