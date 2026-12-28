@@ -32,6 +32,10 @@ description: "توثيق شامل للألوان، الخطوط، الهيكل �
   منخفض الشدة مشتق من Primary. الألوان الدلالية، مثل أخضر النجاح، تبقى داخل
   عناصر الحالة ولا تستخدم كتدرج لخلفية الصفحة.
 
+**Flutter Client theme:** The applied default primary is `0xFF2563EB` in Light and Sepia (white on-primary text), and `0xFF60A5FA` in Dark and Midnight (black on-primary text). These are Client theme values, not changes to the shared web palette above.
+
+In the Client's Dark style, the scaffold, app bar, and `surfaceContainerHigh` are `0xFF252525`; `surfaceContainer` is `0xFF2A2A2A` and `surfaceContainerHighest` is `0xFF323232`. The sidebar surface is `0xFF141414` and the card background is `0xFF1A1A1A`. The outline is `0xFF3B3B3B`, outline variant `0xFF2D2D2D`, divider `0xFF333333`, and tooltip fill `0xFF2C2C2C`.
+
 ### ب. الخطوط (Typography)
 * The Client interface uses the font the user selects in Settings, and Cairo is the default for a profile with no saved choice. Widget code never names a font family: the selected family is resolved once from the theme, or through `AppTypography` in `client/lib/core/theme/app_typography.dart` for styles built by hand.
 * Code, diffs, terminals, paths, commands, and raw JSON stay monospace through the single `AppTypography.mono` constant; machine-readable text never follows the user's app font.

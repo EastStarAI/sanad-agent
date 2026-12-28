@@ -3,20 +3,16 @@ import 'package:flutter/material.dart';
 /// The four shipped color schemes.
 ///
 /// Each theme owns its whole palette. A role is never derived from another
-/// theme's value, and the neutral default primary is resolved per theme by
-/// `AppPrimaryColor.colorForStyle` instead of being copied into every scheme.
+/// theme's value.
 /// The surface ladder of one theme keeps a visible step between neighboring
 /// roles: two surfaces a user cannot tell apart are a bug, not a nuance.
 class AppColorScheme {
   AppColorScheme._();
 
-  /// Neutral charcoal default in the light theme: dark fill, white label.
-  static const Color neutralPrimary = Color(0xFF252525);
-
   static const ColorScheme light = ColorScheme(
     brightness: Brightness.light,
-    primary: neutralPrimary,
-    onPrimary: Colors.white,
+    primary: Color(0xFF60A5FA),
+    onPrimary: Color(0xFF0A0A0A),
     primaryContainer: Color(0xFFE6E6E6),
     onPrimaryContainer: Color(0xFF111111),
     secondary: Color(0xFF4B4B4B),
@@ -39,8 +35,8 @@ class AppColorScheme {
 
   static const ColorScheme dark = ColorScheme(
     brightness: Brightness.dark,
-    primary: neutralPrimary,
-    onPrimary: Colors.white,
+    primary: Color(0xFF60A5FA),
+    onPrimary: Color(0xFF0A0A0A),
     primaryContainer: Color(0xFF2E2E2E),
     onPrimaryContainer: Colors.white,
     secondary: Color(0xFFC9C9C9),
@@ -52,19 +48,19 @@ class AppColorScheme {
     surface: Color(0xFF141414), // Sidebar
     onSurface: Color(0xFFF4F4F4),
     onSurfaceVariant: Color(0xFFA9A9A9),
-    outline: Color(0xFF343434), // Border
-    outlineVariant: Color(0xFF262626),
+    outline: Color(0xFF3B3B3B), // Border
+    outlineVariant: Color(0xFF2D2D2D),
     surfaceContainerLowest: Color(0xFF0A0A0A),
     surfaceContainerLow: Color(0xFF181818),
-    surfaceContainer: Color(0xFF232323), // Selected/Hover
-    surfaceContainerHigh: Color(0xFF1E1E1E), // Matches main app background
-    surfaceContainerHighest: Color(0xFF2B2B2B),
+    surfaceContainer: Color(0xFF2A2A2A), // Selected/Hover
+    surfaceContainerHigh: Color(0xFF252525), // Matches main app background
+    surfaceContainerHighest: Color(0xFF323232),
   );
 
   static const ColorScheme midnight = ColorScheme(
     brightness: Brightness.dark,
-    primary: Color(0xFFE8E8E8), // Neutral default for this theme
-    onPrimary: Color(0xFF111111),
+    primary: Color(0xFF60A5FA),
+    onPrimary: Color(0xFF0A0A0A),
     primaryContainer: Color(0xFF2A2A2A),
     onPrimaryContainer: Colors.white,
     secondary: Color(0xFFBDBDBD),
@@ -87,7 +83,7 @@ class AppColorScheme {
 
   static const ColorScheme sepia = ColorScheme(
     brightness: Brightness.light,
-    primary: Color(0xFF3B2A18), // Warm neutral default for this theme
+    primary: Color(0xFFB45309),
     onPrimary: Colors.white,
     primaryContainer: Color(0xFFEADBC4),
     onPrimaryContainer: Color(0xFF2C2416),

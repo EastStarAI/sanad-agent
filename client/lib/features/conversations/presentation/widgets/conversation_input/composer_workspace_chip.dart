@@ -77,7 +77,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = selectedWorkspace?.name ?? (requiresWorkspace ? 'Choose Workspace' : 'Workspace');
     final color = selectedWorkspace == null && requiresWorkspace
-        ? Theme.of(context).colorScheme.error.withValues(alpha: 0.8)
+        ? Theme.of(context).colorScheme.error.withValues(alpha: 0.9)
         : dimTextColor;
 
     return PopupMenuButton<String>(

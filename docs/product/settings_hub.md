@@ -26,13 +26,13 @@ Compact layouts move the same navigation into a drawer. Destinations and capabil
 
 ## Appearance
 
-General holds the appearance controls: theme style, primary color, font family, font size scale, and background. The appearance state is device-scoped and client-owned; no appearance change emits an agent command.
+General holds the appearance controls: theme style, primary color, font family, font size scale, and background. Appearance is device-scoped and applied from the Client's local cache. The Client also syncs changes to the active Agent when connected, on a best-effort basis.
 
 The font family choice offers System Default, Cairo, Inter, and Roboto. **Cairo is the default**: a profile with no saved preference renders in Cairo, which ships with the Client and therefore works offline on the first launch on every platform. A profile that already carries a stored choice keeps it, including an explicit System Default, because a stored value is never migrated to the new default; a user who wants Cairo selects it in General.
 
 The selected font applies to every text surface in the Client: conversation content, tool cards, composer chips, dialogs, overlays, settings pages, and empty states. Code blocks, diffs, terminals, paths, shell commands, and raw JSON stay monospace by design and do not follow the selection. Cairo covers Arabic and Latin, so the same default serves the English and Arabic interfaces.
 
-The primary color defaults to **Neutral**, a near-black accent in the Light and Dark styles. Each theme style resolves its own palette instead of tinting one shared seed: Midnight keeps a light neutral accent on its dark surface, and Sepia keeps a warm brown one. A saved legacy `blue` choice maps to Neutral, so an existing profile is never left without a selection.
+The primary color defaults to **Blue**, the Sanad accent: `0xFF2563EB` on the light styles and `0xFF60A5FA` on the dark ones. A saved `neutral` id, or any unknown id, resolves to Blue without a migration, so an existing profile is never left without a selection. The Dark style uses `#252525` for the main background; Light, Midnight, and Sepia keep their own backgrounds.
 
 ## Notifications
 
