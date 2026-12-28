@@ -112,6 +112,9 @@ class ToolTerminalCommitCoordinator {
     final executingProgress = Map<String, dynamic>.from(
       metadata['executing_tool_progress'] as Map? ?? const {},
     );
+    final toolBackgroundMove = Map<String, dynamic>.from(
+      metadata['tool_background_move'] as Map? ?? const {},
+    );
     final persistedToolIds = <String>{};
     final persistedToolArguments = <String, Map<String, dynamic>>{};
     final rows = tx.db.select(
@@ -171,6 +174,7 @@ class ToolTerminalCommitCoordinator {
       executing.remove(toolCallId);
       toolStartedAt.remove(toolCallId);
       executingProgress.remove(toolCallId);
+      toolBackgroundMove.remove(toolCallId);
       MessageHistoryIdentity.persist(tx.db, sessionId, historyMessage);
       SessionHistoryRevisionRepository.bumpDatabase(tx.db, sessionId);
       SuspendedCheckpointRepository.deleteByToolCallId(tx.db, toolCallId);
@@ -198,9 +202,15 @@ class ToolTerminalCommitCoordinator {
       metadata.remove('currently_executing_tools');
       metadata.remove('tool_started_at');
       metadata.remove('executing_tool_progress');
+      metadata.remove('tool_background_move');
     } else {
       metadata['currently_executing_tools'] = executing.toList();
       metadata['tool_started_at'] = toolStartedAt;
+      if (toolBackgroundMove.isEmpty) {
+        metadata.remove('tool_background_move');
+      } else {
+        metadata['tool_background_move'] = toolBackgroundMove;
+      }
       if (executingProgress.isEmpty) {
         metadata.remove('executing_tool_progress');
       } else {

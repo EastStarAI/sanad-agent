@@ -253,6 +253,7 @@ void main() {
             int? runtimeMs,
             String? errorCode,
             Map<String, dynamic>? background,
+            bool? backgroundMove,
           }) async {
             events.add(
               event(
@@ -361,6 +362,7 @@ void main() {
               int? runtimeMs,
               String? errorCode,
               Map<String, dynamic>? background,
+              bool? backgroundMove,
             }) async {
               events.add(
                 event(
@@ -880,6 +882,7 @@ void main() {
             int? runtimeMs,
             String? errorCode,
             Map<String, dynamic>? background,
+            bool? backgroundMove,
           }) async {
             events.add({
               'is_start': isStart,
@@ -945,6 +948,7 @@ void main() {
             int? runtimeMs,
             String? errorCode,
             Map<String, dynamic>? background,
+            bool? backgroundMove,
           }) async {
             events.add({'is_start': isStart, 'background': background});
           },
@@ -1070,6 +1074,7 @@ void main() {
                 int? runtimeMs,
                 String? errorCode,
                 Map<String, dynamic>? background,
+                bool? backgroundMove,
               }) async {
                 events.add({
                   'is_start': isStart,

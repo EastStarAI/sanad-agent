@@ -433,7 +433,7 @@ requires transport-derived device-owner authority, and a Client-created schedule
 - **Event: `capabilities` (Backend → Client)**
   - Returns device capabilities (e.g. supported plugins, tools, file browsing).
   - `stream_sequence_v1` advertises that assistant deltas carry `stream_seq` and that the daemon answers `session.stream_state`. It is additive: a consumer that never reads it keeps arrival order, and an older Agent simply omits the key.
-  - `background_tools_v1` (`{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_request_secret"]}`) advertises the tools that accept `tool_background_request` and `tool_cancel_request` (§4.7). An older Agent omits it, and a current Agent omits it when the global `background_tasks` tool group is switched off; a Client that sees no list shows no background control and sends no move request, while a cancel request for an already-running task is still honored.
+  - `background_tools_v1` (`{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_request_secret"]}`) advertises the tools that accept `tool_background_request` and `tool_cancel_request` (§4.7). An older Agent omits it; a Client that sees no list shows no background control.
   - `agent_version` is the running Agent release version (for example `1.0.28`), additive inside the nested `capabilities` object and independent of the `bridge_version` protocol sentinel. Older Agents omit it; Clients treat absence as unknown and never substitute the Client version.
   - Must remain safe on first run with zero configured providers or zero legacy data. This event is not allowed to depend on default-provider resolution or live LLM adapter creation.
   - Provider model catalogs are not part of `capabilities`; they are queried through provider-runtime commands such as `model.snapshot` and `model.refresh`.
@@ -1389,10 +1389,10 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
   as before.
 - **Capability `background_tools_v1` (Agent → Client, inside `capabilities`):**
   `{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_request_secret"]}`.
-  `tools` lists the tools that accept the two commands. An older Agent omits the key, and a current Agent
-  omits it when the global `background_tasks` tool group is off (a workspace narrowing stays Agent-enforced);
-  a Client that sees no list shows no background control and sends no move request, but still sends a cancel
-  request for a task that was already running.
+  `tools` lists the tools that accept the two commands. An older Agent omits the key; a Client that sees no
+  list shows no background control and sends no request.
+- **Additive field `background_move` (Agent → Client, inside a `tool_use` payload and a still-running `session_history` `tool_use` row):**
+  `false` means this foreground call may not be moved to the background (`background_tasks` group off globally or for its workspace, or a foreground-only turn); absent means allowed for older Agents. An older Client ignores the key; a current Client hides only the Send-to-background control, keeping Stop, the background mark, the panel and its entry.
 - **Command: `tool_background_request` (Client → Agent)**
   - Payload: `{"request_id": "uuid", "session_id": "uuid", "tool_call_id": "call-id"}`.
   - Moves one still-running call to the background now instead of waiting for

@@ -195,6 +195,7 @@ class BackgroundToolControls extends StatelessWidget {
       );
     }
     if (!isRunning || event.background != null) return const SizedBox.shrink();
+    if (!event.backgroundMoveAllowed) return const SizedBox.shrink();
     return _actionButton(
       context,
       key: Key('tool_send_to_background_$toolCallId'),

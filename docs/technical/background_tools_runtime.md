@@ -402,7 +402,8 @@ when the Background tasks panel is reachable and the scope advertises that tool,
 the mark is a tappable control keyed `tool_open_background_tasks_<callId>` that
 opens the panel, otherwise it is a quiet tooltip. The start controls are icon-only
 and only for live work: a foreground running call gets Send to background
-(`Icons.layers_outlined`, key `tool_send_to_background_<callId>`), a call whose
+(`Icons.layers_outlined`, key `tool_send_to_background_<callId>`) unless its
+event carries `background_move: false`, a call whose
 background task is running gets Stop (`Icons.stop_rounded`, key
 `tool_cancel_call_<callId>`) in the same muted action colour as Send, never the
 error or primary colour, and a settled call gets nothing. The Background tasks
@@ -481,10 +482,15 @@ to `ToolsRegistry.applyBackgroundToolsAllowed`. The model then sees neither
 included), `timeout_ms` stays, and the executor passes `allowMove: false` so
 arguments, the move timer, and manual move requests cannot move a call. Tasks
 already running keep running, deliver, and remain stoppable from the Background
-tasks panel. When the global baseline switches the group off, the Agent also
-withholds the `background_tools_v1` capability so the Client offers no
-Send-to-background control; the Client does not require that capability to
-cancel an existing task.
+tasks panel. `background_tools_v1` stays advertised because it is device-level
+and also gates the panel list and Stop controls. Instead, a background-capable
+call's `tool_use` start event carries the additive `background_move: false` flag
+when the effective policy disallows moving (global or workspace group off, or a
+foreground-only turn); absent means allowed, so older peers keep their behavior.
+The Client hides only Send to background when the flag is false; Stop, the mark,
+the panel, its menu entry and the inline link stay. A still-running call rebuilt
+from history receives the same flag from the checkpoint's `tool_background_move`
+metadata.
 
 ## Delegated runs
 

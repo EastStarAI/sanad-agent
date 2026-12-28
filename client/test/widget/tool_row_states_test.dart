@@ -640,6 +640,46 @@ void main() {
     expect(find.byKey(const Key('tool_open_background_tasks_call-1')), findsNothing);
   });
 
+  testWidgets('background_move false hides Send but keeps Stop of a moved task', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(
+            status: EventStatus.running,
+            metadata: const {'background_move': false},
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+
+    await tester.pumpWidget(
+      _host(EventTile(event: _toolEvent(status: EventStatus.running))),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsOneWidget);
+
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(
+            metadata: const {
+              'background_move': false,
+              'background': {
+                'state': 'running',
+                'task_id': 'task-12345678-abcd',
+                'moved_at': '2026-01-01T12:00:30.000Z',
+              },
+            },
+          ),
+        ),
+        openBackgroundTasks: () {},
+      ),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsOneWidget);
+  });
+
   testWidgets('settled background row keeps the mark and open entry but no action', (tester) async {
     var opened = 0;
     final event = _toolEvent(

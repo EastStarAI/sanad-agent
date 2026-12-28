@@ -1,6 +1,29 @@
 import '../../core/models/tool_call.dart';
+import '../../core/models/view_image_media_metadata.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
+
+typedef ToolEventCallback =
+    Future<void> Function({
+      required String toolName,
+      String? input,
+      String? output,
+      ViewImageMediaMetadata? media,
+      required bool isError,
+      required bool isStart,
+      String? toolRunId,
+      DateTime? startedAt,
+      DateTime? terminalAt,
+      int? runtimeMs,
+      // Typed outcome wire value (for example `permission_denied`).
+      String? errorCode,
+      // Additive background state of a call that moved out of the turn. An
+      // older consumer ignores the unknown key.
+      Map<String, dynamic>? background,
+      // Additive start-event permission: false when this turn may not move a
+      // background-capable call; absent means allowed.
+      bool? backgroundMove,
+    });
 
 abstract interface class TypedToolExecutionCallbacks {
   Future<void> addTypedToolMessage(

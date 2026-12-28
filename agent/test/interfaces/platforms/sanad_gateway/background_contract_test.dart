@@ -1,7 +1,5 @@
 import 'dart:io';
 
-import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
-import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/registry/toolsets.dart';
 import 'package:sanad_agent/capabilities/tools/system/shell_execute_tool.dart';
@@ -79,25 +77,6 @@ void main() {
         advertised,
         contains(shell.schema.name),
         reason: 'every background-capable tool is advertised',
-      );
-    });
-
-    test('the background group switched off stops advertising background tools', () async {
-      getIt.registerSingleton<LocalWorkspaceRuntimeService>(
-        _EmptyWorkspaceRuntimeService(sanadHomePath: tempDir.path),
-      );
-      final store = ToolGroupStore(
-        settings: SanadSettingsStore(homeDirectoryPath: tempDir.path),
-      );
-      await store.setGlobalGroup('background_tasks', enabled: false);
-
-      final capabilities = await loadSanadCapabilities();
-
-      expect(
-        (capabilities.toJson()['capabilities'] as Map).containsKey(
-          'background_tools_v1',
-        ),
-        isFalse,
       );
     });
 

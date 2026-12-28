@@ -81,6 +81,9 @@ class AgentToCanonical {
         if (response.message.metadata?['workspace_relative_path'] != null)
           'workspace_relative_path':
               response.message.metadata!['workspace_relative_path'],
+        // Additive start-event permission: false withholds the move control.
+        if (response.message.metadata?['background_move'] == false)
+          'background_move': false,
       };
     } else if (response.isToolResult) {
       type = 'tool_result';

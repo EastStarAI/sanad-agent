@@ -375,6 +375,95 @@ void main() {
       expect(propertiesOf('shell_execute'), contains('background'));
     });
 
+    test('a background-capable start event carries background_move only when blocked', () async {
+      final state = AgentStateDatabase.inMemory();
+      getIt.registerSingleton<AgentStateDatabase>(state);
+      getIt.registerSingleton<PersistedRuntimeStateRepository>(
+        PersistedRuntimeStateRepository.fromState(state),
+      );
+      addTearDown(() {
+        state.dispose();
+        if (getIt.isRegistered<AgentStateDatabase>()) {
+          getIt.unregister<AgentStateDatabase>();
+        }
+        if (getIt.isRegistered<PersistedRuntimeStateRepository>()) {
+          getIt.unregister<PersistedRuntimeStateRepository>();
+        }
+      });
+      state.db.execute('''
+        INSERT INTO sessions (session_id, model, created_at, updated_at)
+        VALUES ('thread-event-flag', 'model-test', '2026-12-01', '2026-12-01')
+      ''');
+      final tool = _SlowBackgroundTool(
+        Future.value(ToolExecutionResult.text('ok')),
+      );
+      registry.registerTool(tool);
+
+      Future<bool?> startFlagFor(String callId) async {
+        bool? flag;
+        final coordinator = ToolExecutionCoordinator(
+          sessionId: 'thread-event-flag',
+          registry: registry,
+          sessionManager: SessionManager(),
+          pluginManager: PluginManager(),
+          checkpointCoordinator: ContinuationCheckpointCoordinator(
+            sessionId: 'thread-event-flag',
+          ),
+          deferredToolResultResolver: DeferredToolResultResolver(
+            environment: {'SANAD_HOME': homeDir.path},
+          ),
+        );
+        await coordinator.executeToolCalls(
+          [
+            ToolCall(
+              id: callId,
+              name: 'slow_bg',
+              arguments: const {'cmd': 'work'},
+            ),
+          ],
+          parallel: false,
+          callbacks: _RecordingCallbacks(),
+          ctx: (currentTurnStartIndex: 0, currentModelStepId: 'model-step-1'),
+          cancellationScope: RunCancellationScope(
+            sessionId: 'thread-event-flag',
+            runId: 'run-$callId',
+            workItemId: null,
+            generation: 1,
+          ),
+          onToolEvent:
+              ({
+                required String toolName,
+                String? input,
+                String? output,
+                dynamic media,
+                required bool isError,
+                required bool isStart,
+                String? toolRunId,
+                DateTime? startedAt,
+                DateTime? terminalAt,
+                int? runtimeMs,
+                String? errorCode,
+                Map<String, dynamic>? background,
+                bool? backgroundMove,
+              }) async {
+                if (isStart) flag = backgroundMove;
+              },
+        );
+        return flag;
+      }
+
+      await runTurn(workspaceA.path);
+      expect(await startFlagFor('call-allowed'), isNull);
+
+      await store.setGroup(
+        workspaceA.path,
+        groupId: 'background_tasks',
+        enabled: false,
+      );
+      await runTurn(workspaceA.path);
+      expect(await startFlagFor('call-blocked'), isFalse);
+    });
+
     test('no call moves and a manual move is refused while the group is off', () async {
       final state = AgentStateDatabase.inMemory();
       final persisted = PersistedRuntimeStateRepository.fromState(state);
@@ -543,6 +632,7 @@ void main() {
               int? runtimeMs,
               String? errorCode,
               Map<String, dynamic>? background,
+              bool? backgroundMove,
             }) async {
               if (!isStart) typedErrorCodes[toolRunId ?? ''] = errorCode;
             },

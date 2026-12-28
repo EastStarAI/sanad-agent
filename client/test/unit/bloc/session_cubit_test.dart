@@ -625,33 +625,6 @@ void main() {
     await cubit.close();
   });
 
-  test('a running background task stays cancellable without the capability advert', () async {
-    socket.setConnected(true);
-    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
-    final sessionCubit = SessionCubit(
-      agentCubit: agentCubit,
-      socketService: socket,
-      conversationRepository: conversationRepository,
-    );
-    final messagesCubit = SessionMessagesCubit(
-      agentCubit: agentCubit,
-      sessionCubit: sessionCubit,
-      conversationRepository: conversationRepository,
-      preferencesRepository: FakeDevicePreferencesRepository(),
-    );
-    await Future<void>.delayed(Duration.zero);
-    await sessionCubit.selectSession(session);
-    await Future<void>.delayed(Duration.zero);
-
-    // No capabilities store is attached, so the Agent does not advertise
-    // background_tools_v1; stopping an existing task must still go through.
-    expect(await messagesCubit.cancelToolCall(toolCallId: 'call-bg'), isTrue);
-    expect(client.cancelledToolCallIds, ['call-bg']);
-
-    await messagesCubit.close();
-    await sessionCubit.close();
-  });
-
   test('a response that was not sent keeps its waiting request', () async {
     socket.setConnected(true);
     agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
@@ -3360,7 +3333,6 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Map<String, SessionAttentionState> _currentAttentionStates = const {};
 
   int getSessionsCalls = 0;
-  final List<String> cancelledToolCallIds = [];
   String? activatedSessionId;
   final List<String> loadedHistorySessionIds = [];
   final List<String> loadedOlderHistorySessionIds = [];
@@ -3535,10 +3507,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Future<String?> cancelToolCall({
     required String sessionId,
     required String toolCallId,
-  }) async {
-    cancelledToolCallIds.add(toolCallId);
-    return toolCallId;
-  }
+  }) async => null;
 
   @override
   Future<String?> stop({

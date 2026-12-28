@@ -326,14 +326,12 @@ class SessionInterventionCoordinator {
   /// Cancels exactly one live tool call, foreground or background.
   ///
   /// Returns whether the cancel request left the Client; the row is never
-  /// removed here, so a failed send keeps it and the caller says so. The
-  /// background capability is not required: switching the background group off
-  /// withdraws the move control, while a task that was already running stays
-  /// stoppable from the Background tasks panel.
+  /// removed here, so a failed send keeps it and the caller says so.
   Future<bool> cancelToolCall({required String toolCallId}) async {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
     if (agent == null || sessionId == null || toolCallId.isEmpty) return false;
+    if (getSupportsBackgroundTools?.call() != true) return false;
     try {
       final requestId = await conversationRepository.cancelToolCall(
         agent,

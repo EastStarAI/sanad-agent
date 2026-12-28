@@ -159,10 +159,15 @@ tool while keeping `timeout_ms`. `ToolExecutionCoordinator` passes the same
 decision as `allowMove`, so neither an argument, the 60-second timer, nor a
 manual move request can move a call. Already-running background tasks keep
 running, deliver their results, and stay cancellable from the Background tasks
-panel. When the global baseline switches the group off, the Agent omits the
-`background_tools_v1` capability so the Client offers no move control; a
-per-workspace narrowing is enforced in the Agent because the capability advert
-is device-level.
+panel. The Agent keeps `background_tools_v1` advertised: it is a device
+capability and also gates the panel's task list and Stop controls. Instead, each
+background-capable call's `tool_use` start event carries the additive
+`background_move: false` flag whenever the effective policy (global baseline,
+workspace narrowing, or a foreground-only turn) disallows moving; absent means
+allowed for older Agents. The Client hides only the Send-to-background control
+when that flag is false, so Stop, the background mark, the panel, its menu entry,
+and the inline link stay available. A still-running call reopened from history
+gets the same flag from the active checkpoint projection.
 
 Skills and connectors are enforced at their own owners too:
 `SkillRegistry`, `SkillLoadService`, and the workspace runtime service report
