@@ -9,6 +9,7 @@ import 'package:sanad_agent/capabilities/runtime/workspace_tools/project_env_red
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/workspace_file_content_policy.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/workspace_tools_utils.dart';
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
 
 /// The authenticated caller of one workspace file read.
@@ -426,7 +427,7 @@ class WorkspaceFileContentReader {
         WorkspaceFileReadErrorCode.protectedPath,
       );
     }
-    await _refuseProtected(target.toLowerCase());
+    await _refuseProtected(target, root);
     if (cursor.toLowerCase() != target.toLowerCase()) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.symlinkRefused,
@@ -435,12 +436,14 @@ class WorkspaceFileContentReader {
     return target;
   }
 
-  Future<void> _refuseProtected(String foldedPath) async {
-    for (final root in _protectedRoots()) {
-      final trimmed = root.trim();
+  Future<void> _refuseProtected(String target, String root) async {
+    final foldedPath = target.toLowerCase();
+    for (final protected in _protectedRoots()) {
+      final trimmed = protected.trim();
       if (trimmed.isEmpty) continue;
       final canonical = await _canonicalRoot(trimmed);
-      if (_isWithin(canonical.toLowerCase(), foldedPath)) {
+      if (_isWithin(canonical.toLowerCase(), foldedPath) &&
+          !_allowsManagedFile(canonical, root, target)) {
         throw const WorkspaceFileReadException(
           WorkspaceFileReadErrorCode.protectedPath,
         );
@@ -556,6 +559,25 @@ class WorkspaceFileContentReader {
   static String _revision(String relativePath, FileStat stat) =>
       '$relativePath|${stat.size}|${stat.modified.microsecondsSinceEpoch}|'
       '${stat.changed.microsecondsSinceEpoch}';
+
+  static bool _allowsManagedFile(String protected, String root, String target) {
+    try {
+      if (protected != SanadHomeBootstrap.state().canonicalRoot()) return false;
+      // Creation uses identity Home. Do not fold case for an allow rule.
+      final managed = SanadHomeBootstrap.identity().child(
+        SanadHomeBootstrap.managedWorkspacesDirectoryName,
+      );
+      if (p.dirname(managed) != protected) return false;
+      final prefix = '$managed${p.separator}';
+      return root.startsWith(prefix) &&
+          target.startsWith('$root${p.separator}') &&
+          !p
+              .split(target.substring(prefix.length).toLowerCase())
+              .contains('.sanad');
+    } catch (_) {
+      return false;
+    }
+  }
 
   static Future<String> _canonicalRoot(String path) async {
     try {
