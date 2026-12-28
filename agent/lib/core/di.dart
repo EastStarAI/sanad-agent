@@ -81,6 +81,7 @@ import 'package:sanad_agent/interfaces/runtime/compaction_lifecycle_relay.dart';
 import 'package:sanad_agent/interfaces/runtime/background_card_answer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
+import 'package:sanad_agent/interfaces/runtime/background_task_summary_publisher.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
@@ -212,6 +213,22 @@ void setupDI() {
     () => PersistedRuntimeStateRepository.fromState(
       getIt<AgentStateDatabase>(),
       attachmentStore: getIt<AttachmentStore>(),
+      // Task 927: every committed background task write publishes the
+      // session's new live counts on the existing `session_updated` path.
+      onBackgroundTasksChanged: (sessionId) {
+        if (!getIt.isRegistered<BackgroundTaskSummaryPublisher>()) return;
+        getIt<BackgroundTaskSummaryPublisher>().publishFor(sessionId);
+      },
+    ),
+  );
+  getIt.registerLazySingleton<BackgroundTaskSummaryPublisher>(
+    () => BackgroundTaskSummaryPublisher(
+      repository: () =>
+          getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      publishFamilyEvent: (event) {
+        if (!getIt.isRegistered<GatewayManager>()) return;
+        getIt<GatewayManager>().publishFamilyEvent(event);
+      },
     ),
   );
   // The second entry of a finished background task: one delivery service in

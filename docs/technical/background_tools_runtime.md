@@ -71,6 +71,43 @@ contract as it is now, with the restart rules in one place.
   still lists the call in `currently_executing_tools`: session recovery owns it
   then.
 
+## The Client's task source
+
+Task 927 makes the Agent the Client's source of background tasks, so the panel
+and the sidebar never depend on the loaded history window. Everything is
+additive and announced by the `task_source` member of `background_tools_v1`;
+the wire shapes live in §4.7 of
+[communication_protocols.md](communication_protocols.md).
+
+- `BackgroundTaskQueryHandler`
+  (`interfaces/platforms/sanad_gateway/handlers/`) owns the two reads.
+  `get_background_tasks` answers the session's live tasks (`running` and
+  `awaiting_user`) from the durable rows plus the registry, and one keyset page
+  of finished tasks, newest finish first (10 by default, 50 at most, opaque
+  session-bound cursor). `get_background_task_output` answers a running task's
+  latest partial output from the registry (bounded to the last 8000
+  characters) and a finished task's delivered result from its stored second
+  entry: the pinned `Output:` section, or the entry text itself for a card
+  answer. Another session's task is `task_not_found`. Neither read reads the
+  loaded history page.
+- A finished task's outcome, arguments and runtime are found after a restart
+  from the two durable rows that survive it: the `background_tool_tasks` row
+  (`delivered`, its `result_message_id` = `background:<taskId>`, and the
+  move/finish instants) and the second-entry message row, whose metadata
+  carries `background_task_status`, `background_tool_arguments` (the same
+  display projection the ordinary row uses, names only for a secret request)
+  and `background_runtime_ms`. A terminal record whose entry is still owed
+  answers from the record and claims no runtime.
+- `BackgroundTaskSummaryPublisher` (`interfaces/runtime/`) publishes a
+  session's new counts (`{running, awaiting}`) on the existing `session_updated`
+  family path whenever a committed `background_tool_tasks` write changes them;
+  the repository reports each committed write, and an unchanged count (a
+  deadline or fingerprint rewrite, the `delivered` transition) publishes
+  nothing. Ending the last task publishes zeros, so the Client can clear its
+  indicator.
+- `sessions_list` rows carry the same summary, read by one grouped query for
+  the whole page, and omit it when both counts are zero.
+
 ## Restart
 
 The registry is empty after a restart; the durable records are the only truth.

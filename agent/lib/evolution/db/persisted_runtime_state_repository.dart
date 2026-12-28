@@ -59,6 +59,7 @@ class PersistedRuntimeStateRepository {
   PersistedRuntimeStateRepository.fromState(
     AgentStateDatabase state, {
     AttachmentStore? attachmentStore,
+    void Function(String sessionId)? onBackgroundTasksChanged,
   }) : _state = state,
        _db = state.db,
        _attachmentStore = attachmentStore {
@@ -76,6 +77,7 @@ class PersistedRuntimeStateRepository {
     _backgroundTasks = BackgroundToolTaskRepository(
       state,
       isOwnedBySessionRecovery: _workItems.isExecutingTool,
+      onSessionChanged: onBackgroundTasksChanged,
     );
     _legacy = LegacyRuntimeStateMigrator(_db);
     _cleanup = RuntimeStateCleanup(

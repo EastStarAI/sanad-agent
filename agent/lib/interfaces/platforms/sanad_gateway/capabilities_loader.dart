@@ -8,6 +8,7 @@ import 'package:sanad_agent/infrastructure/stt/hosted_dictation_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 
 import 'capabilities.dart';
+import 'protocol/canonical_events.dart';
 
 final _logger = Logger('SanadCapabilitiesLoader');
 
@@ -100,7 +101,14 @@ Map<String, dynamic>? _backgroundToolsCapability() {
           .map((tool) => tool.schema.name),
   };
   if (names.isEmpty) return null;
-  return {'version': 1, 'tools': names.toList(growable: false)};
+  return {
+    'version': 1,
+    'tools': names.toList(growable: false),
+    // Task 927: the Client may read this Agent's live and finished background
+    // tasks, one task's output, and its live per-session counts.
+    BackgroundTaskSourceWire.capabilityMember:
+        BackgroundTaskSourceWire.capabilityVersion,
+  };
 }
 
 /// Slash commands are a discovery convenience: a runtime that cannot enumerate

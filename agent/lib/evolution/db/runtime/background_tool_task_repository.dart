@@ -162,13 +162,19 @@ class BackgroundToolTaskRepository {
   final bool Function(String sessionId, String toolCallId)?
   _isOwnedBySessionRecovery;
 
+  /// Called after a committed write that can change a session's live counts:
+  /// a task moved, waited, resumed, ended or was removed.
+  final void Function(String sessionId)? _onSessionChanged;
+
   Database get _db => _state.db;
 
   BackgroundToolTaskRepository(
     this._state, {
     bool Function(String sessionId, String toolCallId)?
     isOwnedBySessionRecovery,
-  }) : _isOwnedBySessionRecovery = isOwnedBySessionRecovery;
+    void Function(String sessionId)? onSessionChanged,
+  }) : _isOwnedBySessionRecovery = isOwnedBySessionRecovery,
+       _onSessionChanged = onSessionChanged;
 
   @visibleForTesting
   Database get db => _db;
@@ -239,6 +245,7 @@ class BackgroundToolTaskRepository {
         record.updatedAt.toUtc().toIso8601String(),
       ],
     );
+    _onSessionChanged?.call(record.sessionId);
   }
 
   BackgroundToolTaskRecord? findTask(
@@ -284,6 +291,101 @@ class BackgroundToolTaskRepository {
     ];
   }
 
+  /// Live tasks of one session (running or awaiting the user), oldest first.
+  List<BackgroundToolTaskRecord> findUnfinishedTasksForSession(
+    String sessionId,
+  ) {
+    final rows = _db.select(
+      'SELECT * FROM $tableName WHERE session_id = ? AND status IN (?, ?) '
+      'ORDER BY created_at ASC, task_id ASC',
+      [
+        sessionId,
+        BackgroundToolTaskStatus.running.storageName,
+        BackgroundToolTaskStatus.awaitingUser.storageName,
+      ],
+    );
+    return [
+      for (final row in rows)
+        BackgroundToolTaskRecord.fromRow(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  /// Live (running and awaiting) task counts of every named session in one
+  /// query, so a session list page never counts per row.
+  Map<String, ({int running, int awaiting})> unfinishedCountsBySession(
+    Iterable<String> sessionIds,
+  ) {
+    final ids = sessionIds.toSet().toList(growable: false);
+    if (ids.isEmpty) return const {};
+    final placeholders = List.filled(ids.length, '?').join(', ');
+    final rows = _db.select(
+      '''
+      SELECT session_id,
+             SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS running,
+             SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS awaiting
+      FROM $tableName
+      WHERE session_id IN ($placeholders) AND status IN (?, ?)
+      GROUP BY session_id
+      ''',
+      [
+        BackgroundToolTaskStatus.running.storageName,
+        BackgroundToolTaskStatus.awaitingUser.storageName,
+        ...ids,
+        BackgroundToolTaskStatus.running.storageName,
+        BackgroundToolTaskStatus.awaitingUser.storageName,
+      ],
+    );
+    return {
+      for (final row in rows)
+        row['session_id'] as String: (
+          running: (row['running'] as int?) ?? 0,
+          awaiting: (row['awaiting'] as int?) ?? 0,
+        ),
+    };
+  }
+
+  /// Live counts of one session: the same reading
+  /// [unfinishedCountsBySession] makes for a page.
+  ({int running, int awaiting}) unfinishedCountsForSession(String sessionId) =>
+      unfinishedCountsBySession(<String>[sessionId])[sessionId] ??
+      (running: 0, awaiting: 0);
+
+  /// One page of finished tasks of [sessionId], newest finish first.
+  ///
+  /// A keyset page: [beforeUpdatedAt] and [beforeTaskId] are the finish pair
+  /// (`updated_at`, `task_id`) of the last row the caller already read. The
+  /// query reads [limit] plus one row to prove whether more exist.
+  ({List<BackgroundToolTaskRecord> records, bool hasMore}) findFinishedPage(
+    String sessionId, {
+    required int limit,
+    DateTime? beforeUpdatedAt,
+    String? beforeTaskId,
+  }) {
+    final keyset = beforeUpdatedAt != null && beforeTaskId != null;
+    final before = beforeUpdatedAt?.toUtc().toIso8601String();
+    final rows = _db.select(
+      '''
+      SELECT * FROM $tableName
+      WHERE session_id = ? AND status NOT IN (?, ?)
+      ${keyset ? 'AND (updated_at < ? OR (updated_at = ? AND task_id < ?))' : ''}
+      ORDER BY updated_at DESC, task_id DESC
+      LIMIT ?
+      ''',
+      [
+        sessionId,
+        BackgroundToolTaskStatus.running.storageName,
+        BackgroundToolTaskStatus.awaitingUser.storageName,
+        if (keyset) ...[before, before, beforeTaskId],
+        limit + 1,
+      ],
+    );
+    final records = [
+      for (final row in rows.take(limit))
+        BackgroundToolTaskRecord.fromRow(Map<String, dynamic>.from(row)),
+    ];
+    return (records: records, hasMore: rows.length > limit);
+  }
+
   /// Applies one validated status transition and returns the stored row.
   ///
   /// The read and the write share one transaction, so a concurrent writer
@@ -297,17 +399,21 @@ class BackgroundToolTaskRepository {
     String? resultMessageId,
     DateTime? deadlineAt,
     DateTime? at,
-  }) => _state.transaction(
-    (tx) => _transitionIn(
-      tx,
-      taskId: taskId,
-      to: to,
-      processFingerprint: processFingerprint,
-      resultMessageId: resultMessageId,
-      deadlineAt: deadlineAt,
-      at: at,
-    ),
-  );
+  }) {
+    final updated = _state.transaction(
+      (tx) => _transitionIn(
+        tx,
+        taskId: taskId,
+        to: to,
+        processFingerprint: processFingerprint,
+        resultMessageId: resultMessageId,
+        deadlineAt: deadlineAt,
+        at: at,
+      ),
+    );
+    if (updated != null) _onSessionChanged?.call(updated.sessionId);
+    return updated;
+  }
 
   BackgroundToolTaskRecord? _transitionIn(
     AgentStateTransaction tx, {
@@ -398,27 +504,28 @@ class BackgroundToolTaskRepository {
   /// was already resolved. The terminal write and the checkpoint removal
   /// commit together.
   ({BackgroundToolTaskRecord record, String? requestId})?
-  cancelWaitingTaskWithRequest(
-    String sessionId,
-    String toolCallId,
-  ) => _state.transaction((tx) {
-    final task = findUnfinishedTaskForToolCall(
-      sessionId,
-      toolCallId,
-      transaction: tx,
-    );
-    if (task == null) return null;
-    final wait = SuspendedCheckpointRepository
-        .cancelUnresolvedForSessionAndToolCall(tx.db, sessionId, toolCallId);
-    if (wait.outcome != WaitCancellationOutcome.cancelled) return null;
-    final record = _transitionIn(
-      tx,
-      taskId: task.taskId,
-      to: BackgroundToolTaskStatus.cancelled,
-    );
-    if (record == null) return null;
-    return (record: record, requestId: wait.requestId);
-  });
+  cancelWaitingTaskWithRequest(String sessionId, String toolCallId) {
+    final cancelled = _state.transaction((tx) {
+      final task = findUnfinishedTaskForToolCall(
+        sessionId,
+        toolCallId,
+        transaction: tx,
+      );
+      if (task == null) return null;
+      final wait = SuspendedCheckpointRepository
+          .cancelUnresolvedForSessionAndToolCall(tx.db, sessionId, toolCallId);
+      if (wait.outcome != WaitCancellationOutcome.cancelled) return null;
+      final record = _transitionIn(
+        tx,
+        taskId: task.taskId,
+        to: BackgroundToolTaskStatus.cancelled,
+      );
+      if (record == null) return null;
+      return (record: record, requestId: wait.requestId);
+    });
+    if (cancelled != null) _onSessionChanged?.call(cancelled.record.sessionId);
+    return cancelled;
+  }
 
   /// Ends a live call's wait through the same checkpoint row a claim uses.
   ///
@@ -457,10 +564,12 @@ class BackgroundToolTaskRepository {
   /// Deletes one task row and its checkpoint. Session deletion removes the
   /// rest through the foreign key; Stop never calls this.
   void deleteTask(String taskId) {
-    _state.transaction((tx) {
+    final sessionId = _state.transaction((tx) {
       final task = findTask(taskId, transaction: tx);
       if (task != null) _releaseCheckpoint(tx.db, task);
       tx.db.execute('DELETE FROM $tableName WHERE task_id = ?', [taskId]);
+      return task?.sessionId;
     });
+    if (sessionId != null) _onSessionChanged?.call(sessionId);
   }
 }
