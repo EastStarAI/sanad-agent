@@ -183,12 +183,7 @@ class ToolGroups {
           'Ask the user a question and manage the secrets stored in the vault.',
       kind: ToolGroupKind.perTool,
       categories: {'system'},
-      toolNames: {
-        'system_ask_user',
-        'system_request_secret',
-        'system_list_secrets',
-        'system_delete_secret',
-      },
+      toolNames: {'system_ask_user', 'system_secrets'},
     ),
     ToolGroupDefinition(
       id: hostPlatform,
@@ -313,6 +308,17 @@ class ToolGroups {
   static String? groupIdForSpec(LocalToolSpec spec) =>
       groupForSpec(spec)?.id;
 
+  /// The one secret tool the group lists as a member.
+  static const String secretTool = 'system_secrets';
+
+  /// Older per-tool secret names a stored settings document may hold. A
+  /// document that switched off all of them keeps [secretTool] off too.
+  static const List<String> legacySecretToolNames = <String>[
+    'system_request_secret',
+    'system_list_secrets',
+    'system_delete_secret',
+  ];
+
   /// The declared inventory, by tool name.
   ///
   /// This is the only hand-written list of built-in members, and it exists for
@@ -336,9 +342,7 @@ class ToolGroups {
     'background_task': 'system',
     'skill_load': 'skills',
     'system_ask_user': 'system',
-    'system_request_secret': 'system',
-    'system_list_secrets': 'system',
-    'system_delete_secret': 'system',
+    secretTool: 'system',
     'host_capability_discovery': 'host_discovery',
     'tool_search': 'tool_discovery',
     'tool_describe': 'tool_discovery',

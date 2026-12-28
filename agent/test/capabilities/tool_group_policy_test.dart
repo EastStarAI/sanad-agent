@@ -143,6 +143,35 @@ void main() {
       expect(ToolGroupKind.fromWire('made_up'), isNull);
     });
 
+    test('a document that switched off all three old secret tools keeps the one off', () {
+      const oldNames = [
+        'system_request_secret',
+        'system_list_secrets',
+        'system_delete_secret',
+      ];
+      ToolGroupPolicy read(List<String> disabled) =>
+          ToolGroupPolicy.fromDocument({
+            'tool_groups': {
+              'version': 3,
+              'disabled': <String>[],
+              'disabled_tools': disabled,
+            },
+          });
+
+      expect(read(oldNames).isToolKeyEnabled('system_secrets'), isFalse);
+      expect(read(oldNames.sublist(0, 2)).isToolKeyEnabled('system_secrets'), isTrue);
+      expect(read(const []).isToolKeyEnabled('system_secrets'), isTrue);
+
+      // Turning it back on clears the old names that would keep it off.
+      final on = read(oldNames).withTool('system_secrets', enabled: true);
+      expect(on.isToolKeyEnabled('system_secrets'), isTrue);
+      // The old decisions also narrow a new workspace to off until changed.
+      final narrowed = read(oldNames.sublist(0, 1)).narrowedBy(
+        read(oldNames.sublist(1)),
+      );
+      expect(narrowed.isToolKeyEnabled('system_secrets'), isFalse);
+    });
+
     test('background tools are one all-together group stored documents keep on', () {
       final group = ToolGroups.byId('background_tasks')!;
       expect(group.kind, ToolGroupKind.allTogether);
@@ -152,10 +181,11 @@ void main() {
       expect(ToolGroups.declaredToolCount('background_tasks'), 1);
       expect(
         ToolGroups.groupIdForSpec(
-          _spec(name: 'system_request_secret', category: 'system'),
+          _spec(name: 'system_secrets', category: 'system'),
         ),
         ToolGroups.interactionSecrets,
       );
+      expect(ToolGroups.declaredToolCount(ToolGroups.interactionSecrets), 2);
 
       // A stored document from before this group existed never mentions it and
       // must keep it on, at the same schema version.

@@ -5,6 +5,7 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/workspace_path_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
@@ -69,6 +70,23 @@ class ToolPresentationHelper {
   static const List<String> _preferredMainInputKeys = ['query', 'name', 'action', 'id'];
 
   /// Resolves the real tool name and arguments of [event].
+  /// A `system_secrets` request presents under the Plan 84 tool name every
+  /// existing secret row and waiting view was drawn for; the other actions
+  /// present under action names that cleanToolTitle reads as their action.
+  static String _presentedToolName(
+    String name,
+    Map<String, dynamic> arguments,
+  ) {
+    if (name != 'system_secrets') return name;
+    return switch (arguments['action']) {
+      'request' => DeviceSuspendedRequest.secretRequestToolName,
+      'list' => 'list_secrets',
+      'save' => 'save_secret',
+      'delete' => 'delete_secret',
+      _ => name,
+    };
+  }
+
   static ResolvedToolCall resolveToolCall(CanonicalEvent event) {
     final rawName = event.toolName ?? '';
     if (rawName == 'tool_call') {
@@ -81,7 +99,7 @@ class ToolPresentationHelper {
         return ResolvedToolCall(
           event: event,
           rawName: rawName,
-          name: innerName,
+          name: _presentedToolName(innerName, inner),
           arguments: inner,
           input: inner.isEmpty && rawArguments is! Map ? rawArguments : inner,
         );
@@ -94,11 +112,12 @@ class ToolPresentationHelper {
         input: event.toolInput,
       );
     }
+    final arguments = _decodeLooseMap(event.toolInput);
     return ResolvedToolCall(
       event: event,
       rawName: rawName,
-      name: rawName,
-      arguments: _decodeLooseMap(event.toolInput),
+      name: _presentedToolName(rawName, arguments),
+      arguments: arguments,
       input: event.toolInput,
     );
   }

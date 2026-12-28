@@ -554,7 +554,7 @@ wrapper that adds them to every background-capable tool's spec. Each capable
 tool supplies only its wording (`BaseTool.backgroundWording`): `shell_execute`
 speaks of the command and alone carries the sentence about `&`, `nohup` and
 repeated checks; `system_ask_user` speaks of the question card and its answer;
-`system_request_secret` speaks of the secret form and its result.
+the `request` action of `system_secrets` speaks of the secret form and its result; `save`, `delete` and `list` behave as non-background tools and never move.
 `system_ask_user` returns an answer received in the foreground to the same
 turn. With `background: true` the card shows and the turn continues at once;
 after `background_after_ms` a still-waiting card moves to the background.

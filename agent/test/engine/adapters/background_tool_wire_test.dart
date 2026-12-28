@@ -1,6 +1,6 @@
 /// Task 896: the background arguments advertised by the shared wrapper reach
 /// the real OpenAI-compatible request body for every capable tool, including
-/// `system_ask_user` and `system_request_secret`.
+/// `system_ask_user` and `system_secrets`.
 library;
 
 import 'dart:convert';
@@ -120,7 +120,7 @@ void main() {
     for (final name in [
       'shell_execute',
       'system_ask_user',
-      'system_request_secret',
+      'system_secrets',
     ]) {
       expect(
         propertiesOf(name).keys,
@@ -143,7 +143,7 @@ void main() {
       (askUser['background_after_ms'] as Map)['description'],
       isNot(contains('command')),
     );
-    final secret = propertiesOf('system_request_secret');
+    final secret = propertiesOf('system_secrets');
     expect(
       (secret['background'] as Map)['description'],
       contains('secret form'),
@@ -164,7 +164,7 @@ void main() {
       isNot(contains('&, nohup')),
     );
     expect(
-      byName['system_request_secret']!['description'],
+      byName['system_secrets']!['description'],
       isNot(contains('&, nohup')),
     );
   });
