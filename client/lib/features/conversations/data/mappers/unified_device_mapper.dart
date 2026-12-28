@@ -226,11 +226,31 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           eventId: eventId,
         );
 
+      case 'hook_output':
+        return _hookOutputEvent(
+          metadata: metadata,
+          text: text,
+          timestamp: timestamp,
+          sessionId: sessionId,
+          runId: runId,
+          eventId: eventId,
+        );
+
       case 'user_message':
       // Legacy rows persisted as 'text' before the refactor.
       case 'text':
         if (metadata?['origin_kind']?.toString().trim() == 'background_result') {
           return _backgroundResultEvent(
+            metadata: metadata,
+            text: text,
+            timestamp: timestamp,
+            sessionId: sessionId,
+            runId: runId,
+            eventId: eventId,
+          );
+        }
+        if (metadata?['origin_kind']?.toString().trim() == 'hook') {
+          return _hookOutputEvent(
             metadata: metadata,
             text: text,
             timestamp: timestamp,
@@ -797,6 +817,36 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
         'origin_kind': 'background_result',
         'informational': true,
         'informational_kind': 'background_result',
+      },
+    );
+  }
+
+  /// One configured hook's output, from a live event or a history row. Its id
+  /// is the durable `message_id` on both paths so live and reload fold into
+  /// one entry; the dedicated type lets an older Client ignore it.
+  CanonicalEvent _hookOutputEvent({
+    required Map<String, dynamic>? metadata,
+    required String text,
+    required DateTime timestamp,
+    required String? sessionId,
+    required String? runId,
+    required String? eventId,
+  }) {
+    final hookMessageId = _stringId(metadata?['message_id']);
+    return CanonicalEvent(
+      id: hookMessageId ?? eventId ?? 'hook_${timestamp.microsecondsSinceEpoch}',
+      kind: EventKind.informational,
+      status: EventStatus.done,
+      text: text,
+      timestamp: timestamp,
+      sessionId: sessionId,
+      runId: runId,
+      eventId: eventId,
+      metadata: {
+        ...?metadata,
+        'origin_kind': 'hook',
+        'informational': true,
+        'informational_kind': 'hook',
       },
     );
   }

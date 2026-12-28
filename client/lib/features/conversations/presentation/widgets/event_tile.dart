@@ -248,7 +248,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         onChangeModelProvider: widget.onChangeModelProvider,
       );
     }
-    if (widget.event.isBackgroundResult) {
+    if (widget.event.isHookOutput || widget.event.isBackgroundResult) {
       return BackgroundResultEventTile(event: widget.event);
     }
     switch (widget.event.kind) {

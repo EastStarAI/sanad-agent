@@ -22,6 +22,7 @@ class ConversationEventHandler {
     'tool_result',
     'user_message',
     'background_result',
+    'hook_output',
     'step_start',
     'final_answer',
     'stopped',

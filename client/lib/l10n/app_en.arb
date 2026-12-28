@@ -83,6 +83,15 @@
   "sendToBackground": "Send to background",
   "cancelToolCall": "Cancel this tool call",
   "backgroundChipLabel": "Background",
+  "hookOutputLabel": "{event} hook output",
+  "@hookOutputLabel": {
+    "description": "Summary row label of a configured hook's output entry, naming the hook event.",
+    "placeholders": {
+      "event": {
+        "type": "String"
+      }
+    }
+  },
   "backgroundResultFinished": "Background task finished",
   "backgroundResultFailed": "Background task failed",
   "backgroundResultTimedOut": "Background task timed out",
