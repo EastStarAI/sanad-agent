@@ -3,6 +3,6 @@
 - Open conversation details, workspace files and background tasks from a phone panel.
 - Long-running commands and unanswered questions can continue in the background. Results and answers appear in the conversation.
 - Add a hook: run a command when a conversation starts, resumes or compacts.
-- Ask Sanad to save, list or delete your secrets when you approve.
+- Ask Sanad to save or delete your secret keys, with your approval.
 - Browse connectors, sign in where supported and turn their tools on or off.
 - Clearer error messages and fixes for resuming conversations.
