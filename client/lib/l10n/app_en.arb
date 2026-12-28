@@ -256,7 +256,7 @@
   "capabilitiesGroupWebSearchDescription": "Search the web and fetch pages.",
   "capabilitiesGroupComputerUseDescription": "Screen capture, mouse, and keyboard control.",
   "capabilitiesGroupPlanningMemoryDescription": "Task plans and durable notes.",
-  "capabilitiesGroupBackgroundTasksDescription": "Let long commands and unanswered questions continue in the background.",
+  "capabilitiesGroupBackgroundTasksDescription": "Let the agent run tasks in the background and keep working while they finish.",
   "capabilitiesGroupSkillsDescription": "Load installed skills and run their scripts.",
   "capabilitiesGroupInteractionSecretsDescription": "Ask the user and manage stored secrets.",
   "capabilitiesGroupHostPlatformDescription": "Tools tied to the device's operating system.",

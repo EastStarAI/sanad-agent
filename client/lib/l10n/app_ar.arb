@@ -200,7 +200,7 @@
   "capabilitiesGroupWebSearchDescription": "البحث في الويب وجلب الصفحات.",
   "capabilitiesGroupComputerUseDescription": "لقطات الشاشة والتحكم بالفأرة ولوحة المفاتيح.",
   "capabilitiesGroupPlanningMemoryDescription": "خطط المهام والملاحظات الدائمة.",
-  "capabilitiesGroupBackgroundTasksDescription": "السماح للأوامر الطويلة والأسئلة التي لم تُجب عنها بالاستمرار في الخلفية.",
+  "capabilitiesGroupBackgroundTasksDescription": "إعطاء الوكيل القدرة على تشغيل المهام في الخلفية ومتابعة العمل حتى تنتهي.",
   "capabilitiesGroupSkillsDescription": "تحميل المهارات المثبّتة وتشغيل سكربتاتها.",
   "capabilitiesGroupInteractionSecretsDescription": "سؤال المستخدم وإدارة الأسرار المحفوظة.",
   "capabilitiesGroupHostPlatformDescription": "أدوات مرتبطة بنظام تشغيل الجهاز.",

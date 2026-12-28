@@ -550,7 +550,7 @@ void main() {
       await _pumpFrames(tester);
       expect(
         find.text(
-          'Let long commands and unanswered questions continue in the background.',
+          'Let the agent run tasks in the background and keep working while they finish.',
         ),
         findsOneWidget,
       );

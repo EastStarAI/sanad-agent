@@ -161,8 +161,8 @@ class ToolGroups {
       copyKey: 'tool_group.background_tasks',
       title: 'Background tasks',
       description:
-          'Let long commands and unanswered questions continue in the '
-          'background.',
+          'Let the agent run tasks in the background and keep working while '
+          'they finish.',
       kind: ToolGroupKind.allTogether,
       toolNames: {'background_task'},
     ),
