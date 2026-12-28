@@ -270,7 +270,6 @@ void main() {
     final title = find.text('Background tasks');
     final summary = find.byKey(const Key('background_tasks_summary'));
     expect(summary, findsOneWidget);
-    expect(find.text('2 running in the background, 1 waiting for you'), findsOneWidget);
     expect(
       find.descendant(of: summary, matching: find.byIcon(Icons.layers)),
       findsOneWidget,
@@ -306,6 +305,66 @@ void main() {
     await tester.tapAt(Offset(stop.center.dx, stop.top + 1));
     await tester.pump();
     expect(cancelled, ['call-a'], reason: 'the edge of the touch target stops the task');
+  });
+
+  testWidgets('the summary line shows one icon-and-text part per non-zero count', (tester) async {
+    const summaryKey = Key('background_tasks_summary');
+    const runningKey = Key('background_tasks_summary_running');
+    const waitingKey = Key('background_tasks_summary_waiting');
+    final running = agentTask('task-run', state: BackgroundTaskState.running);
+    final waiting = agentTask('task-wait', state: BackgroundTaskState.awaitingUser);
+
+    await pumpAgentTab(tester, view: agentView(live: [running]));
+    expect(find.byKey(summaryKey), findsOneWidget);
+    expect(find.byKey(runningKey), findsOneWidget);
+    expect(find.byKey(waitingKey), findsNothing);
+    expect(find.descendant(of: find.byKey(runningKey), matching: find.byIcon(Icons.layers)), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(runningKey), matching: find.text('1 running in the background')),
+      findsOneWidget,
+    );
+
+    await pumpAgentTab(tester, view: agentView(live: [waiting]));
+    expect(find.byKey(summaryKey), findsOneWidget);
+    expect(find.byKey(runningKey), findsNothing);
+    expect(find.byKey(waitingKey), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(waitingKey), matching: find.byIcon(Icons.front_hand_outlined)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byKey(waitingKey), matching: find.text('1 waiting for you')),
+      findsOneWidget,
+    );
+
+    await pumpAgentTab(tester, view: agentView(live: [running, waiting]), size: const Size(800, 1200));
+    expect(find.byKey(runningKey), findsOneWidget);
+    expect(find.byKey(waitingKey), findsOneWidget);
+    expect(find.text('1 running in the background, 1 waiting for you'), findsNothing);
+    expect(
+      tester.getRect(find.byKey(runningKey)).right,
+      lessThan(tester.getRect(find.byKey(waitingKey)).left),
+      reason: 'the running part comes first with a gap, no separator',
+    );
+    await pumpAgentTab(
+      tester,
+      view: agentView(live: [running, waiting]),
+      locale: const Locale('ar'),
+      direction: TextDirection.rtl,
+      size: const Size(800, 1200),
+    );
+    expect(
+      tester.getRect(find.byKey(waitingKey)).right,
+      lessThanOrEqualTo(tester.getRect(find.byKey(runningKey)).left),
+      reason: 'RTL puts the waiting part first',
+    );
+
+    await pumpAgentTab(
+      tester,
+      view: agentView(finished: [agentTask('task-done', state: BackgroundTaskState.done)]),
+    );
+    expect(find.byKey(const Key('background_tasks_finished_section')), findsOneWidget);
+    expect(find.byKey(summaryKey), findsNothing);
   });
 
   testWidgets('running Background tasks rows stay 28 high with or without Stop', (tester) async {

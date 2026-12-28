@@ -217,8 +217,7 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
     );
 
     List<Widget> rowsOf() => <Widget>[
-      if (waiting.isNotEmpty || waitingTasks.isNotEmpty || running.isNotEmpty || finished.isNotEmpty)
-        _SummaryLine(view: view),
+      if (view.hasCounts) _SummaryLine(view: view),
       if (waiting.isNotEmpty || waitingTasks.isNotEmpty) ...[
         _SectionHeader(
           key: const Key('background_tasks_waiting_section'),
@@ -407,10 +406,10 @@ class _SectionHeader extends StatelessWidget {
             key: ValueKey('background_tasks_section_title_$actionKey'),
             style: AppTypography.text(
               context,
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: FontWeight.w700,
               height: 1.25,
-              color: theme.colorScheme.onSurface,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           if (count != null)
@@ -451,8 +450,9 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-/// The one-line summary under the sheet title: how many tasks run and how
-/// many requests wait.
+/// The one-line summary under the sheet title: one icon-and-text part for the
+/// running tasks and one for the waiting requests; a part appears only when
+/// its count is above zero, and the whole line is absent when neither is.
 class _SummaryLine extends StatelessWidget {
   final BackgroundTasksView view;
 
@@ -462,30 +462,42 @@ class _SummaryLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final scheme = Theme.of(context).colorScheme;
-    final parts = <String>[
-      if (view.runningCount > 0) l10n.backgroundTasksRunningInBackground(view.runningCount),
-      if (view.waitingCount > 0) l10n.backgroundTasksWaitingForYou(view.waitingCount),
-    ];
+    final style = AppTypography.text(
+      context,
+      fontSize: 12,
+      fontWeight: FontWeight.w500,
+      height: 1.3,
+      color: scheme.onSurfaceVariant,
+    );
+    Widget part(Key key, IconData icon, String text) => Row(
+      key: key,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: scheme.primary),
+        const SizedBox(width: 6),
+        Flexible(child: Text(text, style: style)),
+      ],
+    );
     return Padding(
       key: const Key('background_tasks_summary'),
       padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 2),
-      child: Row(
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Icon(Icons.layers, size: 15, color: scheme.primary),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              parts.join(l10n.backgroundTasksIndicatorSeparator),
-              key: const Key('background_tasks_summary_text'),
-              style: AppTypography.text(
-                context,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                height: 1.3,
-                color: scheme.onSurfaceVariant,
-              ),
+          if (view.runningCount > 0)
+            part(
+              const Key('background_tasks_summary_running'),
+              Icons.layers,
+              l10n.backgroundTasksRunningInBackground(view.runningCount),
             ),
-          ),
+          if (view.waitingCount > 0)
+            part(
+              const Key('background_tasks_summary_waiting'),
+              Icons.front_hand_outlined,
+              l10n.backgroundTasksWaitingForYou(view.waitingCount),
+            ),
         ],
       ),
     );
