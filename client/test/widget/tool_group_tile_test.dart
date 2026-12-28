@@ -522,7 +522,7 @@ void main() {
 
     for (final locale in const [Locale('en'), Locale('ar')]) {
       for (final scenario in cases) {
-        for (final count in const [1, 2, 11]) {
+        for (final count in [1, 2, 3, 10, 11, if (scenario.kind == 'terminal run') 103]) {
           final events = <CanonicalEvent>[
             for (var index = 0; index < count; index++) eventFor(scenario.kind, index),
           ];
@@ -530,7 +530,8 @@ void main() {
           final item = projectConversationTimeline(events).single;
           await tester.pumpWidget(_toolGroupApp(item, locale: locale));
           await tester.pumpAndSettle();
-          final label = locale.languageCode == 'ar' ? scenario.ar[count]! : scenario.en[count]!;
+          final band = count == 1 ? 1 : (count <= 10 ? 2 : 11);
+          final label = locale.languageCode == 'ar' ? scenario.ar[band]! : scenario.en[band]!;
           expect(
             find.text('$count $label'),
             findsOneWidget,

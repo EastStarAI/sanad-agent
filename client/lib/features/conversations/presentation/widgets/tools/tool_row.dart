@@ -1,10 +1,13 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 /// Shared metrics of a one-line tool row: the same duration position at the end
@@ -214,61 +217,133 @@ class ToolRowTitleText extends StatelessWidget {
         TextSpan(text: detail, style: detailStyle(titleColor!)),
     ];
     final direction = textDirection ?? Directionality.of(context);
-    final detailSpans = spans.length > 1 ? spans.sublist(1) : const <InlineSpan>[];
-    final detailText = detailSpans.map(_plainText).join();
-    final detailDirection = TextUtils.getTextDirection(detailText);
-    // A lone RTL paragraph puts an LTR detail's closing punctuation and
-    // ellipsis at the left edge, so the detail reads in its own paragraph.
-    if (direction == TextDirection.rtl &&
-        detailDirection == TextDirection.ltr &&
-        detailText.trim().isNotEmpty) {
-      final prefixSpan = TextSpan(style: base, children: [spans.first]);
-      final detailSpan = TextSpan(style: base, children: detailSpans);
-      double measure(TextSpan span, TextDirection textDirection) {
-        final painter = TextPainter(
-          text: span,
-          textDirection: textDirection,
-          maxLines: 1,
-        )..layout();
-        final width = painter.width;
-        painter.dispose();
-        return width;
-      }
-      final prefixFlex = measure(prefixSpan, direction).ceil().clamp(1, 1 << 30);
-      final detailFlex = measure(detailSpan, detailDirection).ceil().clamp(1, 1 << 30);
-      return Row(
-        key: textKey,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            flex: prefixFlex,
-            child: RichText(
+    final titleSpan = TextSpan(style: base, children: spans);
+    if (direction == TextDirection.rtl && spans.length > 1) {
+      final detailSpans = spans.sublist(1);
+      final detailText = detailSpans.map(_plainText).join();
+      // A lone RTL paragraph puts an LTR detail's punctuation and ellipsis on the left.
+      if (detailText.trim().isNotEmpty &&
+          TextUtils.getTextDirection(detailText) == TextDirection.ltr &&
+          !TextUtils.containsRtl(detailText)) {
+        return Semantics(
+          key: textKey,
+          label: titleSpan.toPlainText(),
+          textDirection: direction,
+          excludeSemantics: true,
+          child: _RtlToolTitle(children: [
+            RichText(
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textDirection: direction,
-              text: prefixSpan,
+              text: TextSpan(style: base, children: [spans.first]),
             ),
-          ),
-          Flexible(
-            flex: detailFlex,
-            child: RichText(
+            RichText(
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              textDirection: detailDirection,
-              text: detailSpan,
+              textDirection: TextDirection.ltr,
+              text: TextSpan(style: base, children: detailSpans),
             ),
-          ),
-        ],
-      );
+          ]),
+        );
+      }
     }
     return RichText(
       key: textKey,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       textDirection: direction,
-      text: TextSpan(style: base, children: spans),
+      text: titleSpan,
     );
   }
+}
+
+class _RtlToolTitle extends MultiChildRenderObjectWidget {
+  const _RtlToolTitle({required super.children});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderRtlToolTitle();
+}
+
+class _ToolTitleParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderRtlToolTitle extends RenderBox
+    with ContainerRenderObjectMixin<RenderBox, _ToolTitleParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _ToolTitleParentData> {
+  RenderBox get _word => firstChild!;
+  RenderBox get _detail => lastChild!;
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _ToolTitleParentData) child.parentData = _ToolTitleParentData();
+  }
+
+  // Lay out the word once, bounded even when it takes the entire row. IntrinsicHeight
+  // uses the same constraints; there is no independent width measurement in build.
+  ({Size size, Offset word, Offset detail, double baseline}) _layout(
+    BoxConstraints constraints, {
+    required bool dry,
+  }) {
+    final wordConstraints = constraints.loosen();
+    final wordSize = dry
+        ? _word.getDryLayout(wordConstraints)
+        : ChildLayoutHelper.layoutChild(_word, wordConstraints);
+    final detailConstraints = wordConstraints.copyWith(maxWidth: constraints.maxWidth - wordSize.width);
+    final detailSize = dry
+        ? _detail.getDryLayout(detailConstraints)
+        : ChildLayoutHelper.layoutChild(_detail, detailConstraints);
+    double baseline(RenderBox child, BoxConstraints box, Size size) =>
+        (dry
+            ? child.getDryBaseline(box, TextBaseline.alphabetic)
+            : child.getDistanceToBaseline(TextBaseline.alphabetic, onlyReal: true)) ?? size.height;
+    final wordBaseline = baseline(_word, wordConstraints, wordSize);
+    final detailBaseline = baseline(_detail, detailConstraints, detailSize);
+    final ascent = math.max(wordBaseline, detailBaseline);
+    final height = ascent + math.max(wordSize.height - wordBaseline, detailSize.height - detailBaseline);
+    final size = constraints.constrain(Size(wordSize.width + detailSize.width, height));
+    final baselineY = ascent + (size.height - height) / 2;
+    final wordX = size.width - wordSize.width;
+    return (
+      size: size,
+      word: Offset(wordX, baselineY - wordBaseline),
+      detail: Offset(wordX - detailSize.width, baselineY - detailBaseline),
+      baseline: baselineY,
+    );
+  }
+
+  @override
+  void performLayout() {
+    final line = _layout(constraints, dry: false);
+    size = line.size;
+    (_word.parentData! as _ToolTitleParentData).offset = line.word;
+    (_detail.parentData! as _ToolTitleParentData).offset = line.detail;
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => _layout(constraints, dry: true).size;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      _word.getMaxIntrinsicWidth(height) + _detail.getMaxIntrinsicWidth(height);
+
+  @override
+  double computeMinIntrinsicHeight(double width) => getDryLayout(BoxConstraints(maxWidth: width)).height;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => computeMinIntrinsicHeight(width);
+
+  @override
+  double computeDryBaseline(BoxConstraints constraints, TextBaseline baseline) =>
+      _layout(constraints, dry: true).baseline;
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) => defaultComputeDistanceToHighestActualBaseline(baseline);
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }
 
 /// Title line of an ordinary tool row with its chevron and error adornments.

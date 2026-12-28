@@ -951,6 +951,70 @@ void main() {
     );
   });
 
+  testWidgets('RTL titles keep the single-paragraph height and baseline, even in IntrinsicHeight', (tester) async {
+    const word = 'تم التنفيذ: ';
+    const titleKey = Key('measured-tool-title');
+    const referenceKey = Key('single-paragraph-reference');
+    const prefixStyle = TextStyle(fontWeight: FontWeight.w500);
+    const detailStyle = TextStyle(fontWeight: FontWeight.w600);
+
+    Future<void> pumpTitle(String detail, double width) => tester.pumpWidget(
+      _host(
+        Builder(builder: (context) {
+          final spans = [TextSpan(text: word, style: prefixStyle), TextSpan(text: detail, style: detailStyle)];
+          return SizedBox(
+            width: width,
+            child: Column(children: [
+              IntrinsicHeight(child: ToolRowTitleText(textKey: titleKey, children: spans)),
+              RichText(
+                key: referenceKey,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textDirection: TextDirection.rtl,
+                text: TextSpan(style: ToolRowTitleText.baseStyle(context), children: spans),
+              ),
+            ]),
+          );
+        }),
+        locale: const Locale('ar'),
+        direction: TextDirection.rtl,
+        fontFamily: 'Cairo',
+      ),
+    );
+
+    final title = find.byKey(titleKey);
+    final reference = find.byKey(referenceKey);
+    for (final (detail, originalOrder) in const [
+      ('echo hello', false),
+      ('مرحبا', true),
+      ('تم تشغيل dart', true),
+      ('dart (الإصدار)', true),
+      ('main.dart#L1-L2', false),
+    ]) {
+      await pumpTitle(detail, 340);
+      expect(tester.getSize(title).height, tester.getSize(reference).height, reason: detail);
+      final original = tester.renderObject<RenderParagraph>(reference);
+      final referenceBaseline = original.getDryBaseline(original.constraints, TextBaseline.alphabetic)!;
+      final parts = find.descendant(of: title, matching: find.byType(RichText), matchRoot: true);
+      if (originalOrder) {
+        expect(parts, findsOneWidget, reason: 'Arabic and mixed details keep the original paragraph order');
+      }
+      for (final paragraph in tester.renderObjectList<RenderParagraph>(parts)) {
+        final baseline = paragraph.localToGlobal(Offset.zero).dy - tester.getTopLeft(title).dy +
+            paragraph.getDryBaseline(paragraph.constraints, TextBaseline.alphabetic)!;
+        expect(baseline, closeTo(referenceBaseline, 0.01), reason: detail);
+      }
+    }
+
+    await pumpTitle('echo hello', 12);
+    final parts = tester.renderObjectList<RenderParagraph>(
+      find.descendant(of: title, matching: find.byType(RichText)),
+    ).toList();
+    expect(parts.first.size.width, 12);
+    expect(parts.last.size.width, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   group('generic tool fields view (task 934)', () {
     CanonicalEvent genericTool({
       required String toolName,
