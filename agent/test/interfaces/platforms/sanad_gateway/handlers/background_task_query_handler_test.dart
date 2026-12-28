@@ -447,6 +447,38 @@ void main() {
       );
     });
 
+    test('output cannot outlive a deleted conversation', () {
+      final task = moveLiveTask();
+      registry.recordProgress(task.taskId, {'stdout': 'old output'});
+      sessions.deleteSession(sessionId);
+      final payload = payloadOf(
+        handler.buildOutputEnvelope(CanonicalEvent(
+          type: CanonicalEventTypes.getBackgroundTaskOutput,
+          sessionId: sessionId,
+          payload: {'task_id': task.taskId},
+        )),
+      );
+      expect(payload['error']?['code'], 'task_not_found');
+    });
+
+    test('a finished permission denial returns its recorded result', () {
+      const refusal = 'Permission denied by user.';
+      addFinishedTask(
+        taskId: 'task-denied',
+        at: DateTime.utc(2026, 12, 28, 12),
+        status: 'error',
+        body: refusal,
+      );
+      final payload = payloadOf(
+        handler.buildOutputEnvelope(CanonicalEvent(
+          type: CanonicalEventTypes.getBackgroundTaskOutput,
+          sessionId: sessionId,
+          payload: {'task_id': 'task-denied'},
+        )),
+      );
+      expect(payload['output'], refusal);
+    });
+
     test('a task of another session is not found, in either read', () {
       final foreign = moveLiveTask(
         toolCallId: 'call-foreign',

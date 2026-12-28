@@ -214,7 +214,7 @@ void setupDI() {
       getIt<AgentStateDatabase>(),
       attachmentStore: getIt<AttachmentStore>(),
       // Task 927: every committed background task write publishes the
-      // session's new live counts on the existing `session_updated` path.
+      // session's new live counts on the family channel.
       onBackgroundTasksChanged: (sessionId) {
         if (!getIt.isRegistered<BackgroundTaskSummaryPublisher>()) return;
         getIt<BackgroundTaskSummaryPublisher>().publishFor(sessionId);

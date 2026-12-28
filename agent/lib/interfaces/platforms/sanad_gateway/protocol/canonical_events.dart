@@ -298,6 +298,10 @@ class CanonicalEventTypes {
   /// The correlated answer of [getBackgroundTaskOutput].
   static const String backgroundTaskOutput = 'background_task_output';
 
+  /// Counts only; old Clients must not apply it as a session update.
+  static const String backgroundTasksChanged =
+      'session.background_tasks_changed';
+
   // ── Plan 174: Agent-owned notification delivery ────────────────────────
   /// One dispatch step of the notification policy, addressed to one target.
   static const String notificationDispatch = 'notification.dispatch';
@@ -563,7 +567,7 @@ abstract final class BackgroundToolWire {
 ///
 /// Its two reads answer from the durable task rows and the live registry, and
 /// the same per-session counts ride `sessions_list` rows and the live
-/// `session_updated` signal. Everything here is additive: an older peer omits
+/// `session.background_tasks_changed` signal. An older peer omits
 /// or ignores the capability member, the commands and the count field.
 abstract final class BackgroundTaskSourceWire {
   /// Member of `background_tools_v1` advertising both reads and the counts.

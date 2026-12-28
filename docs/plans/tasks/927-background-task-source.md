@@ -47,12 +47,12 @@ and read the output of one task without depending on the loaded messages.
 ## Gates
 
 ### G0 — Discovery
-- [x] Name the existing query/reply and live-update paths that are reused, Local and Cloud — proof: both reads ride the existing session-scoped request/response envelope (`_sessionScopedCommands` in `canonical_command_translator.dart`, dispatch in `sanad_protocol_bridge.dart`), counts ride the existing `session_updated` family channel, and `background_contract_test.dart` proves the capability member and both command/event names need no cloud relay change.
+- [x] Name the existing query/reply and live-update paths that are reused, Local and Cloud — proof: both reads ride the existing session-scoped request/response envelope (`_sessionScopedCommands` in `canonical_command_translator.dart`, dispatch in `sanad_protocol_bridge.dart`), counts ride the existing family channel as `session.background_tasks_changed`, and `background_contract_test.dart` proves the capability member and both command/event names need no cloud relay change.
 - [x] Record how a finished task's result, arguments and runtime are found after a restart — proof: `docs/technical/background_tools_runtime.md` "The Client's task source" records the `background_tool_tasks` row (`result_message_id` = `background:<taskId>`) plus second-entry metadata (`background_task_status`, `background_tool_arguments`, `background_runtime_ms`), proven by the restart test in `background_task_query_handler_test.dart`.
 
 ### G1 — Implement
 - [x] The two reads, their validation and session scoping — proof: `handlers/background_task_query_handler.dart` answers `get_background_tasks` and `get_background_task_output` with `invalid_request`, `invalid_limit`, `invalid_cursor` (session-bound) and `task_not_found`, reading durable rows and the live registry only.
-- [x] The live counts signal and the `sessions_list` field — proof: `interfaces/runtime/background_task_summary_publisher.dart` publishes deduped `session_updated {background_tasks:{running,awaiting}}` from the repository's committed-write report, and `SessionQueryHandler.buildThreadsEnvelope` adds the same summary from one grouped query, omitted at 0/0.
+- [x] The live counts signal and the `sessions_list` field — proof: `interfaces/runtime/background_task_summary_publisher.dart` publishes deduped `session.background_tasks_changed {background_tasks:{running,awaiting}}` from the repository's committed-write report, and `SessionQueryHandler.buildThreadsEnvelope` adds the same summary from one grouped query, omitted at 0/0.
 - [x] The additive capability member — proof: `capabilities_loader.dart` advertises `task_source: 1` inside `background_tools_v1`.
 
 ### G2 — Verify and document

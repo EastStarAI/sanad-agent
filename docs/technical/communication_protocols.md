@@ -1500,7 +1500,7 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
 - **Live counts signal (Agent → Client, Task 927):** every committed change to a
   session's `background_tool_tasks` rows (a task moves, waits, resumes, ends, is
   cancelled or is removed) publishes, only when the counts changed, one
-  additive `session_updated` on the same family channel as the conversation's
+  `session.background_tasks_changed` event on the same family channel as the conversation's
   other events:
   ```json
   {"session_id": "uuid", "background_tasks": {"running": 1, "awaiting": 0}}
@@ -1508,7 +1508,7 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
   It always carries both counts, so the last task ending publishes
   `{"running": 0, "awaiting": 0}` and the Client clears the count; a deadline,
   fingerprint or `delivered` rewrite changes no count and publishes nothing.
-  An older Client applies only its owned session fields and ignores the key.
+  An older Client ignores the event rather than treating it as conversation activity.
 - **`sessions_list` rows (Task 927):** each session row carries the same
   `background_tasks` summary, read in one query for the whole page, and omits
   the field when both counts are zero, so a session with no background task

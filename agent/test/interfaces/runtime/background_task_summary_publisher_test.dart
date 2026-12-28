@@ -1,5 +1,5 @@
 // Task 927: a background task that moves, waits, resumes or ends publishes the
-// session's new counts on the existing `session_updated` live path, and an
+// session's new counts on the family channel, and an
 // unchanged count publishes nothing.
 library;
 
@@ -66,9 +66,13 @@ void main() {
     registry.move(task, future: future.future);
 
     expect(published, hasLength(1));
-    expect(published.last.type, CanonicalEventTypes.sessionUpdated);
+    // Older Clients treat every `session_updated` as conversation activity.
+    expect(published.last.type, 'session.background_tasks_changed');
     expect(published.last.sessionId, sessionId);
-    expect(countsOf(published.last), {'running': 1, 'awaiting': 0});
+    expect(published.last.payload, {
+      'session_id': sessionId,
+      'background_tasks': {'running': 1, 'awaiting': 0},
+    });
 
     // The wait starts: the task is awaiting the user instead of running.
     registry.pauseDeadlineForApproval(sessionId, 'call-1');

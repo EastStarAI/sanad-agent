@@ -127,16 +127,6 @@ class BackgroundTaskQueryHandler {
         'session_id and task_id are required',
       );
     }
-    final live = _backgroundTasks?.task(taskId);
-    if (live != null && live.sessionId == sessionId) {
-      return _outputReply(
-        requestId,
-        sessionId,
-        taskId,
-        state: live.status.storageName,
-        output: live.partialOutput.trimRight(),
-      );
-    }
     final record = _records?.findTask(taskId);
     if (record == null || record.sessionId != sessionId) {
       return _error(
@@ -144,6 +134,18 @@ class BackgroundTaskQueryHandler {
         requestId,
         'task_not_found',
         'No background task with this id in this session.',
+      );
+    }
+    final live = _backgroundTasks?.task(taskId);
+    if (!record.status.isTerminal &&
+        live != null &&
+        live.sessionId == sessionId) {
+      return _outputReply(
+        requestId,
+        sessionId,
+        taskId,
+        state: live.status.storageName,
+        output: live.partialOutput.trimRight(),
       );
     }
     final messageId = record.resultMessageId;
@@ -158,7 +160,7 @@ class BackgroundTaskQueryHandler {
       state:
           entry?.metadata?['background_task_status']?.toString() ??
           record.status.storageName,
-      output: entry == null ? '' : _deliveredOutput(record, entry),
+      output: entry == null ? '' : _deliveredOutput(entry),
     );
   }
 
@@ -255,21 +257,14 @@ class BackgroundTaskQueryHandler {
     );
   }
 
-  /// The output a finished task's entry carries: the pinned `Output:` section,
-  /// and for a card answer the entry text itself (it carries no section). A
-  /// task without either produced no output.
-  static String _deliveredOutput(
-    BackgroundToolTaskRecord record,
-    Message entry,
-  ) {
+  /// Like the ordinary background result row, fall back to the whole entry
+  /// when there is no `Output:` section (for example a permission refusal).
+  static String _deliveredOutput(Message entry) {
     final text = entry.content ?? '';
     const marker = '\nOutput:\n';
     final index = text.indexOf(marker);
     if (index >= 0) return text.substring(index + marker.length).trimRight();
-    return InteractiveRequestAnswer.kindOf(record.toolName) ==
-            InteractiveRequestKind.permission
-        ? ''
-        : text.trimRight();
+    return text.trimRight();
   }
 
   /// The same display projection the ordinary tool row uses, names only for a

@@ -99,8 +99,8 @@ the wire shapes live in §4.7 of
   and `background_runtime_ms`. A terminal record whose entry is still owed
   answers from the record and claims no runtime.
 - `BackgroundTaskSummaryPublisher` (`interfaces/runtime/`) publishes a
-  session's new counts (`{running, awaiting}`) on the existing `session_updated`
-  family path whenever a committed `background_tool_tasks` write changes them;
+  session's new counts (`{running, awaiting}`) on the family channel as `session.background_tasks_changed`
+  whenever a committed `background_tool_tasks` write changes them;
   the repository reports each committed write, and an unchanged count (a
   deadline or fingerprint rewrite, the `delivered` transition) publishes
   nothing. Ending the last task publishes zeros, so the Client can clear its

@@ -19,8 +19,7 @@ abstract final class BackgroundTaskSummary {
       running == 0 && awaiting == 0 ? null : counts(running, awaiting);
 }
 
-/// Publishes a session's background counts on the existing `session_updated`
-/// live path whenever its running and awaiting counts change.
+/// Publishes a counts-only family event when running or awaiting counts change.
 ///
 /// The durable repository is the one writer of `background_tool_tasks` and
 /// reports every committed change, so one subscription covers a task that
@@ -53,7 +52,7 @@ class BackgroundTaskSummaryPublisher {
       _lastPublished[sessionId] = counts;
       _publishFamilyEvent(
         CanonicalEvent(
-          type: CanonicalEventTypes.sessionUpdated,
+          type: CanonicalEventTypes.backgroundTasksChanged,
           sessionId: sessionId,
           payload: {
             'session_id': sessionId,
