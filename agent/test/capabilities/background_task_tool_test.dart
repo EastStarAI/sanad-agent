@@ -11,6 +11,8 @@ import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:test/test.dart';
@@ -170,6 +172,29 @@ void main() {
     await Future<void>.delayed(Duration.zero);
   });
 
+  test('model stop resolves a restored wait by task id', () async {
+    final now = DateTime.utc(2026, 12, 23);
+    records.insertTask(BackgroundToolTaskRecord(
+      taskId: 'restored-task', sessionId: ownSession, toolCallId: 'restored-call',
+      toolName: 'system_ask_user', runId: 'run', generation: 1,
+      status: BackgroundToolTaskStatus.awaitingUser,
+      createdAt: now, updatedAt: now,
+    ));
+    final checkpoints = SuspendedCheckpointRepository(state);
+    checkpoints.saveSuspendedCheckpoint(SuspendedCheckpoint(
+      checkpointId: 'checkpoint', sessionId: ownSession, requestId: 'request',
+      toolCallId: 'restored-call', toolName: 'system_ask_user',
+      status: 'awaiting_permission', toolArguments: const {},
+      permissionPayload: const {}, createdAt: now, updatedAt: now,
+    ));
+
+    expect(await run({'action': 'stop', 'task_id': 'restored-task'}),
+        'Task restored-task stopped.');
+    expect(records.findTask('restored-task')!.status,
+        BackgroundToolTaskStatus.cancelled);
+    expect(checkpoints.listSuspendedCheckpoints(), isEmpty);
+  });
+
   /// Inserts one finished durable task with an increasing creation time.
   String finishedTask(int index) {
     final id = 'task-finished-$index';
@@ -185,7 +210,8 @@ void main() {
         status: BackgroundToolTaskStatus.done,
         movedAt: at,
         createdAt: at,
-        updatedAt: at,
+        // The oldest-started task finished last.
+        updatedAt: index == 1 ? DateTime.utc(2026, 12, 23, 12) : at,
       ),
     );
     return id;
@@ -219,19 +245,20 @@ void main() {
 
     expect(lines, contains(contains(running.$1.taskId)));
     expect(lines, contains(contains('task-waiting')));
-    for (var index = 3; index <= 7; index++) {
+    expect(lines, contains(contains('task-finished-1')));
+    for (var index = 4; index <= 7; index++) {
       expect(lines, contains(contains('task-finished-$index')));
     }
-    expect(listed, isNot(contains('task-finished-1')));
     expect(listed, isNot(contains('task-finished-2')));
+    expect(listed, isNot(contains('task-finished-3')));
     expect(lines.last, contains('2 older finished tasks'));
     expect(
       listed.indexOf(running.$1.taskId),
-      lessThan(listed.indexOf('task-finished-3')),
+      lessThan(listed.indexOf('task-finished-4')),
     );
     expect(
       listed.indexOf('task-waiting'),
-      lessThan(listed.indexOf('task-finished-3')),
+      lessThan(listed.indexOf('task-finished-4')),
     );
 
     running.$2.complete(ToolExecutionResult.text('done'));

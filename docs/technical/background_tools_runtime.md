@@ -416,6 +416,8 @@ The durable task state stays `cancelled`. The user's own Stop (tool-row x,
 panel stop icon, list Cancel), a timeout, session deletion and a restart keep
 their exact wording and state. A claimed call whose scope closes while it runs
 reports `Error: Command stopped by the assistant.` for that stop alone.
+A question or secret wait, including one restored after restart, instead says
+that the task was cancelled by the assistant and the request was not answered.
 
 The `list` action is bounded: every live task (running or awaiting the user),
 then the 5 most recently finished tasks, then one line with the count of older

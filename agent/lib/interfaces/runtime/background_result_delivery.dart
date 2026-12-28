@@ -395,9 +395,16 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     // restored paths give it: no status, task id, error code or warning is
     // woven into it, and no second raw command repeats it. Those stay in the
     // entry's metadata.
-    if (_isCardAnswer(record, result)) return result.displayText;
     final stoppedByAssistant =
         task.cancellationScope.reason == RunCancellationReason.assistantStop;
+    if (_isCardAnswer(record, result)) {
+      return status == BackgroundToolTaskStatus.cancelled && stoppedByAssistant
+          ? InteractiveRequestAnswer.forCancel(
+              toolName: record.toolName,
+              byAssistant: true,
+            ).resultText
+          : result.displayText;
+    }
     final state = switch (status) {
       BackgroundToolTaskStatus.done => 'finished',
       BackgroundToolTaskStatus.error => 'failed',

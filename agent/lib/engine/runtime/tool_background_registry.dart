@@ -300,12 +300,18 @@ class ToolBackgroundRegistry {
   claimedCancellationOutcome(BackgroundToolTask task) {
     final reason = task.cancellationScope.reason;
     final timedOut = reason == RunCancellationReason.timeout;
+    final byAssistant = reason == RunCancellationReason.assistantStop;
     return (
       result: ToolExecutionResult.text(
         timedOut
             ? 'Error: Tool execution timed out.'
-            : reason == RunCancellationReason.assistantStop
+            : byAssistant && task.toolName == 'shell_execute'
             ? 'Error: Command stopped by the assistant.'
+            : byAssistant
+            ? InteractiveRequestAnswer.forCancel(
+                toolName: task.toolName,
+                byAssistant: true,
+              ).text
             : 'Error: Tool execution cancelled.',
         isError: true,
         errorCode: timedOut
@@ -385,6 +391,7 @@ class ToolBackgroundRegistry {
     }
     final answer = InteractiveRequestAnswer.forCancel(
       toolName: cancelled.record.toolName,
+      byAssistant: reason == RunCancellationReason.assistantStop,
     );
     _delivery?.onTaskSettled(
       BackgroundToolTask.fromRecord(cancelled.record),

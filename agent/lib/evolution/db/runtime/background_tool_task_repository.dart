@@ -310,7 +310,7 @@ class BackgroundToolTaskRepository {
     final recentFinished = select(
       'SELECT * FROM $tableName WHERE session_id = ? '
       'AND status NOT IN ($placeholders) '
-      'ORDER BY created_at DESC, task_id DESC LIMIT ?',
+      'ORDER BY updated_at DESC, task_id DESC LIMIT ?',
       [sessionId, ...liveStatuses, recentFinishedLimit],
     );
     final finished = _db.select(
@@ -367,7 +367,10 @@ class BackgroundToolTaskRepository {
         '${to.name} for $taskId',
       );
     }
-    final updatedAt = (at ?? DateTime.now()).toUtc();
+    // Delivery changes the bookkeeping state, not when the task finished.
+    final updatedAt = to == BackgroundToolTaskStatus.delivered
+        ? current.updatedAt.toUtc()
+        : (at ?? DateTime.now()).toUtc();
     tx.db.execute(
       '''
       UPDATE $tableName SET

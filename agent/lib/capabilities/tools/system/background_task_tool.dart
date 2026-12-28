@@ -222,11 +222,16 @@ class BackgroundTaskTool extends SpecBackedTool {
 
   Future<String> _stop(String sessionId, String taskId) async {
     final live = _tasks?.task(taskId);
-    if (live != null) {
-      if (live.sessionId != sessionId) return _notFound(taskId);
-      final stopped = await _tasks!.cancelToolCall(
+    final record = live == null ? _records?.findTask(taskId) : null;
+    if ((live?.sessionId ?? record?.sessionId) != sessionId) {
+      return _notFound(taskId);
+    }
+    final registry = _tasks;
+    if (registry != null &&
+        (live != null || record?.status == BackgroundToolTaskStatus.awaitingUser)) {
+      final stopped = await registry.cancelToolCall(
         sessionId,
-        live.toolCallId,
+        live?.toolCallId ?? record!.toolCallId,
         reason: RunCancellationReason.assistantStop,
       );
       if (!stopped) {
@@ -234,10 +239,7 @@ class BackgroundTaskTool extends SpecBackedTool {
       }
       return 'Task $taskId stopped.';
     }
-    final record = _records?.findTask(taskId);
-    if (record == null || record.sessionId != sessionId) {
-      return _notFound(taskId);
-    }
+    if (record == null) return _notFound(taskId);
     if (record.status.isTerminal) {
       return 'Task $taskId is ${record.status.storageName}; it is not '
           'running.';
