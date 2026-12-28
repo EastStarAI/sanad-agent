@@ -2,27 +2,24 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_clock.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_permission_card.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/tools/running_duration_text.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
-import 'package:sanad_client/utils/format_utils.dart';
 
 import '../widgets/right_panel_sheet.dart';
 import 'background_task_body.dart';
+import 'background_task_row.dart';
 import 'background_tasks_projection.dart';
 
 /// The Background tasks tab of the right panel, in three sections: Waiting for
 /// you (every pending request of the conversation, rendered as the same
-/// answerable card as the timeline), Running in the background and Finished.
+/// answerable card as the timeline), the running section (`Running (N)`) and
+/// Finished.
 ///
 /// With an Agent that advertises `background_tools_v1.task_source`, the
 /// running and finished lists and the counts are the Agent's own list (Task
@@ -205,7 +202,7 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
       _ownedClock?.sync(hasRunningWork: false);
     }
 
-    Widget taskRow(BackgroundTaskEntry task, {required bool isFinished}) => _TaskRow(
+    Widget taskRow(BackgroundTaskEntry task, {required bool isFinished}) => BackgroundTaskRow(
       key: ValueKey('background_task_row_${task.taskId}'),
       task: task,
       finished: isFinished,
@@ -291,8 +288,7 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
       if (running.isNotEmpty) ...[
         _SectionHeader(
           key: const Key('background_tasks_running_section'),
-          title: l10n.backgroundTasksRunningSection,
-          count: running.length,
+          title: l10n.backgroundTasksRunningTitle(running.length),
           actionLabel: l10n.backgroundTasksStopAll,
           actionKey: const Key('background_tasks_stop_all'),
           onAction: widget.onCancelTask == null || !running.any((task) => task.toolCallId?.isNotEmpty == true)
@@ -352,25 +348,19 @@ class _BackgroundTasksTabState extends State<BackgroundTasksTab> {
         ),
       );
     } else {
-      body = ListView.separated(
+      body = ListView.builder(
         // The sheet reuses one controller across tabs; this key lets each tab
         // restore its own offset when it is switched back in.
         key: const PageStorageKey('background_tasks_list'),
         controller: sheetController,
         padding: const EdgeInsets.symmetric(vertical: 4),
         itemCount: rows.length,
-        findItemIndexCallback: (key) {
+        findChildIndexCallback: (key) {
           for (var i = 0; i < rows.length; i++) {
             if (rows[i].key == key) return i;
           }
           return null;
         },
-        separatorBuilder: (context, index) => index == 0
-            ? const SizedBox.shrink()
-            : Divider(
-                height: 1,
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
-              ),
         itemBuilder: (context, index) => rows[index],
       );
     }
@@ -498,195 +488,6 @@ class _SummaryLine extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// One task row: the ordinary terminal tool row (status mark, state word,
-/// description or command, chevron, stop for a live task, duration). Opened,
-/// with the Agent's own list it shows the command and its output; without it
-/// (an older Agent) it keeps the metadata details block.
-class _TaskRow extends StatelessWidget {
-  final BackgroundTaskEntry task;
-  final bool finished;
-  final bool expanded;
-  final VoidCallback onTap;
-  final Future<bool> Function(String)? onCancelTask;
-  final bool online;
-  final bool agentSourced;
-  final Future<AgentBackgroundTaskOutput?> Function(String taskId)? onReadOutput;
-
-  const _TaskRow({
-    super.key,
-    required this.task,
-    required this.finished,
-    required this.expanded,
-    required this.onTap,
-    required this.onCancelTask,
-    this.online = true,
-    required this.agentSourced,
-    required this.onReadOutput,
-  });
-
-  String _detail() => task.toolDetail.trim().isNotEmpty
-      ? task.toolDetail.trim()
-      : ToolPresentationHelper.cleanToolTitle(task.toolName);
-
-  String _word(BuildContext context, AppLocalizations l10n) {
-    if (!finished) {
-      return task.state == BackgroundTaskState.awaitingUser
-          ? l10n.backgroundTaskStateAwaiting
-          : l10n.statusRunning;
-    }
-    final isArabic = Directionality.of(context) == TextDirection.rtl;
-    return switch (task.state) {
-      BackgroundTaskState.cancelled => l10n.statusCancelled,
-      BackgroundTaskState.error => l10n.backgroundTaskStateFailed,
-      BackgroundTaskState.timedOut => l10n.backgroundTaskStateTimedOut,
-      BackgroundTaskState.interrupted => l10n.backgroundTaskStateInterrupted,
-      BackgroundTaskState.unknown => l10n.backgroundTaskStateUnknown,
-      _ => ToolPresentationHelper.localizedTitle(
-        ToolPresentationHelper.cleanToolTitle(task.toolName),
-        isArabic: isArabic,
-      ),
-    };
-  }
-
-  Widget _statusMark(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    if (!finished) {
-      return task.state == BackgroundTaskState.awaitingUser
-          ? Icon(Icons.front_hand_outlined, size: 16, color: scheme.primary)
-          : SizedBox.square(
-              dimension: 16,
-              child: ActivityDotsIndicator(color: scheme.primary),
-            );
-    }
-    return switch (task.state) {
-      BackgroundTaskState.error ||
-      BackgroundTaskState.timedOut ||
-      BackgroundTaskState.interrupted => Icon(Icons.error_outline, size: 16, color: scheme.error),
-      BackgroundTaskState.cancelled => Icon(Icons.cancel_outlined, size: 16, color: scheme.onSurfaceVariant),
-      _ => Icon(Icons.terminal, size: 16, color: scheme.onSurfaceVariant.withValues(alpha: 0.75)),
-    };
-  }
-
-  Widget? _duration(BuildContext context) {
-    final start = task.startedAt ?? task.movedAt;
-    if (!finished) {
-      if (start == null) return null;
-      return RunningDurationText(
-        start: start,
-        textKey: Key('background_task_duration_${task.taskId}'),
-      );
-    }
-    final runtimeMs =
-        task.runtimeMs ??
-        (start != null && task.finishedAt != null ? task.finishedAt!.difference(start).inMilliseconds : null);
-    if (runtimeMs == null) return null;
-    final text = EventMetadataFormatter.formatRuntime(runtimeMs < 0 ? 0 : runtimeMs);
-    if (text.isEmpty) return null;
-    return Text(
-      text,
-      key: Key('background_task_duration_${task.taskId}'),
-      maxLines: 1,
-      softWrap: false,
-      style: AppTypography.text(
-        context,
-        fontSize: 11.5,
-        fontWeight: FontWeight.w500,
-        fontFeatures: const [FontFeature.tabularFigures()],
-        color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
-    final scheme = theme.colorScheme;
-    final toolCallId = task.toolCallId;
-    final canStop = !finished && task.isLive && toolCallId != null && toolCallId.isNotEmpty && onCancelTask != null;
-    const actionWidth = 48.0;
-
-    final title = Row(
-      children: [
-        _statusMark(context),
-        const SizedBox(width: 8),
-        Expanded(
-          child: RichText(
-            key: Key('background_task_title_${task.taskId}'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textDirection: Directionality.of(context),
-            text: TextSpan(
-              style: AppTypography.text(context, fontSize: 13, letterSpacing: 0.5),
-              children: [
-                TextSpan(
-                  text: '${_word(context, l10n)}: ',
-                  style: TextStyle(
-                    color: scheme.onSurface.withValues(alpha: 0.55),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                TextSpan(
-                  text: _detail(),
-                  style: TextStyle(
-                    color: finished ? scheme.onSurface : scheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 4),
-        Icon(
-          expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-          size: 18,
-          color: scheme.onSurfaceVariant,
-        ),
-      ],
-    );
-
-    final stop = canStop
-        ? IconButton(
-            key: Key('background_task_stop_${task.taskId}'),
-            tooltip: online ? l10n.backgroundTaskStopTooltip : l10n.backgroundTaskStopOfflineTooltip,
-            onPressed: online ? () => onCancelTask!(toolCallId) : null,
-            icon: const Icon(Icons.stop_rounded, size: 20),
-            color: ConversationActionStyle.iconColor(context),
-            padding: EdgeInsets.zero,
-            style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-            visualDensity: VisualDensity.standard,
-            constraints: BoxConstraints.tightFor(width: actionWidth),
-          )
-        : null;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        InkWell(
-          key: Key('background_task_${task.taskId}'),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 6, 4),
-            child: ToolRowLayout(
-              title: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 20),
-                child: title,
-              ),
-              leading: stop,
-              duration: _duration(context),
-            ),
-          ),
-        ),
-        if (expanded)
-          agentSourced
-              ? BackgroundTaskOutputBody(task: task, onReadOutput: onReadOutput)
-              : BackgroundTaskDetails(task: task),
-      ],
     );
   }
 }

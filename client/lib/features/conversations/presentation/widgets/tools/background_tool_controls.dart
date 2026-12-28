@@ -4,13 +4,13 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
-import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
@@ -120,8 +120,6 @@ class BackgroundToolControls extends StatelessWidget {
     required this.slot,
   });
 
-  static const double _phoneActionWidth = 48.0;
-
   final CanonicalEvent event;
   final BackgroundToolControlSlot slot;
 
@@ -132,39 +130,13 @@ class BackgroundToolControls extends StatelessWidget {
     required IconData icon,
     required Color color,
     required VoidCallback? onPressed,
-  }) {
-    final isMobile = AppPlatform.isMobile;
-    // Width only: the row's content height is the control's height, so a
-    // control never makes its row taller than a plain one or reaches into the
-    // neighbouring rows.
-    final BoxConstraints constraints = BoxConstraints.tightFor(
-      width: isMobile ? _phoneActionWidth : ConversationActionStyle.buttonSize,
-    );
-    return Semantics(
-      button: true,
-      label: label,
-      child: IconButton(
-        key: key,
-        tooltip: label,
-        style: isMobile
-            ? IconButton.styleFrom(
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.standard,
-              )
-            : ConversationActionStyle.buttonStyle,
-        visualDensity: VisualDensity.standard,
-        constraints: constraints,
-        padding: EdgeInsets.zero,
-        onPressed: onPressed,
-        icon: Icon(
-          icon,
-          size: ConversationActionStyle.iconSize,
-          color: color,
-        ),
-      ),
-    );
-  }
+  }) => ToolRowActionButton(
+    buttonKey: key,
+    label: label,
+    icon: icon,
+    color: color,
+    onPressed: onPressed,
+  );
 
   @override
   Widget build(BuildContext context) {

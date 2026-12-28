@@ -2,13 +2,65 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/app_platform.dart';
-
 /// Shared metrics of a one-line tool row: the same duration position at the end
 /// keeps durations aligned on every row of a list.
 abstract final class ToolRowMetrics {
   /// The gap between the title and the duration at the row's end. The duration
   /// keeps its own text width, so a row without one reserves nothing.
   static const double titleDurationGap = 6.0;
+}
+
+/// The icon-only start-side action of a one-line tool row (Send to background,
+/// Stop): the one widget the conversation row and the Background tasks list
+/// both use, so both share its sizing, colour and touch target.
+class ToolRowActionButton extends StatelessWidget {
+  const ToolRowActionButton({
+    super.key,
+    required this.buttonKey,
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.onPressed,
+  });
+
+  static const double phoneActionWidth = 48.0;
+
+  final Key buttonKey;
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final isMobile = AppPlatform.isMobile;
+    // Width only: the row's content height is the control's height, so a
+    // control never makes its row taller than a plain one or reaches into the
+    // neighbouring rows.
+    final BoxConstraints constraints = BoxConstraints.tightFor(
+      width: isMobile ? phoneActionWidth : ConversationActionStyle.buttonSize,
+    );
+    return Semantics(
+      button: true,
+      label: label,
+      child: IconButton(
+        key: buttonKey,
+        tooltip: label,
+        style: isMobile
+            ? IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.standard,
+              )
+            : ConversationActionStyle.buttonStyle,
+        visualDensity: VisualDensity.standard,
+        constraints: constraints,
+        padding: EdgeInsets.zero,
+        onPressed: onPressed,
+        icon: Icon(icon, size: ConversationActionStyle.iconSize, color: color),
+      ),
+    );
+  }
 }
 
 /// One-line tool row: the title takes the remaining width with the start-side

@@ -31,6 +31,7 @@ import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../../helpers/fake_conversation_repository.dart';
 
@@ -233,6 +234,9 @@ void main() {
     // A live task offers a stop glyph, not an x.
     expect(find.byKey(const Key('background_task_stop_task-a')), findsOneWidget);
     expect(find.byKey(const Key('background_task_stop_task-b')), findsOneWidget);
+    expect(find.byType(ToolRowActionButton), findsNWidgets(2));
+    expect(find.byType(AnimatedRotation), findsNWidgets(2));
+    expect(find.byType(Divider), findsNothing);
     final stopIcon = tester.widget<Icon>(
       find.descendant(
         of: find.byKey(const Key('background_task_stop_task-a')),
@@ -282,11 +286,12 @@ void main() {
     expect(waitingAction.left - waitingCount.right, inInclusiveRange(0, 20), reason: 'Skip all follows the count');
     expect(waitingAction.left, lessThan(360 * 0.75), reason: 'the small action is not pushed to the far edge');
 
-    final runningCount = tester.getRect(
-      find.byKey(ValueKey('background_tasks_section_count_$stopActionKey')),
+    final runningTitle = tester.getRect(
+      find.byKey(ValueKey('background_tasks_section_title_$stopActionKey')),
     );
     final runningAction = tester.getRect(find.byKey(const Key('background_tasks_stop_all')));
-    expect(runningAction.left - runningCount.right, inInclusiveRange(0, 20), reason: 'Stop all follows the count');
+    expect(find.text('Running (2)'), findsOneWidget);
+    expect(runningAction.left - runningTitle.right, inInclusiveRange(0, 20), reason: 'Stop all follows the running title');
 
     expect(find.byKey(const Key('background_tasks_running_group')), findsNothing);
     expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
@@ -784,6 +789,8 @@ void main() {
   });
 
   testWidgets('360-wide Arabic RTL sheet keeps touch targets and never overflows', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
     const liveId = 'task-live-0123456789abcdefghijklmnop';
     const secondId = 'task-two-0123456789abcdefghijklmnop';
     await pumpSheet(
@@ -799,7 +806,7 @@ void main() {
     );
 
     final stopSize = tester.getSize(find.byKey(const Key('background_task_stop_$liveId')));
-    expect(stopSize.width, 48);
+    expect(stopSize.width, ToolRowActionButton.phoneActionWidth);
     expect(
       stopSize.height,
       tester
@@ -833,7 +840,7 @@ void main() {
         size: const Size(360, 800),
       );
       final l10n = lookupAppLocalizations(locale);
-      final title = find.text(l10n.backgroundTasksRunningSection);
+      final title = find.text(l10n.backgroundTasksRunningTitle(1));
       expect(title, findsOneWidget);
       final widget = tester.widget<Text>(title);
       expect(widget.overflow, isNot(TextOverflow.ellipsis));

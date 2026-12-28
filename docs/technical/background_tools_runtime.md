@@ -311,7 +311,11 @@ nothing while both live transitions update the row immediately. When the Agent
 advertises `background_tools_v1.task_source`, the tab and the status pill instead
 read the Agent list once through `BackgroundTaskSourceCubit`
 (`get_background_tasks`, keyset page of 10) and the history-only projection is
-only the fallback for an older Agent.
+only the fallback for an older Agent. A list-change refresh keeps every page
+already loaded: it re-reads enough rows to cover what the list currently shows
+(capped at the Agent's 50-row page), follows the cursor only while more loaded
+finished rows remain, and on a failed refresh leaves the loaded pages and
+`Load more` usable instead of clearing the list or disabling paging.
 
 The tab renders one list in three sections. "Waiting for you" holds every
 effective pending request - question, permission, or secret - whether or not
@@ -324,27 +328,35 @@ same `ConversationPermissionCard` answerable in place (card keyed
 `waiting_request_<id>`); tapping the item header closes the sheet first and
 reveals the timeline card through `PendingCardRevealController`. A one-line
 summary under the sheet title states the running and waiting counts from the
-same `BackgroundTasksView` the status pill reads. "Running in the background"
-holds live background tasks that have no waiting card and draws each as an
-ordinary terminal row: state word, the model's description (command fallback),
-chevron, Stop and the ticking duration, never a task id, `ToolGroupTile` frame
-or layers mark. Opening a running row shows its command and partial output,
-polled through `get_background_task_output` about every two seconds only while
-the row stays open and the task still runs; polling stops when the row closes,
-the task ends, the panel is hidden or the app goes to the background, with one
-final read when the task ends while open. Empty output reads `No output yet`.
-"Finished" holds the 10 newest finished terminal commands, newest finish first,
-with failed, cancelled, timed out and interrupted rows keeping their ordinary
-state words; an opened finished row shows the command and result through the
-reused `TerminalToolTile`. A `Load more` button appears only while the Agent
-reports `has_more`, and extends the same page by its opaque cursor. Finished
-questions and secrets never appear here: the Agent's finished page is commands
-only, and questions or secrets exist only in `live` while they wait. Section
-headers keep the complete localized
-title (wrapped when narrow, never ellipsized), the plain count, and the
-small-text Skip all / Stop all action directly after the title in reading order,
-never pushed to the far edge or overlapping; bulk Stop is disabled while the
-Agent is offline. Skip all sends `allowed: false` with
+same `BackgroundTasksView` the status pill reads. The running section title is
+the localized `Running (N)` title with the bulk Stop action directly
+after it; the finished section title is the localized `Finished`.
+"Running" holds live background tasks that have no waiting card. A terminal
+command (running or finished) uses the conversation's ordinary terminal row
+parts: the ordinary status mark and state word, the model's description
+(command fallback), the chevron that turns when opened, Stop directly after the
+chevron, the duration at the end, and the same colours, typography, time format
+and side inset, without row dividers or a layers mark. Non-terminal running
+kinds keep their compact previous row. A running row shows the same
+`Running (N)` header; opening a running row shows its command and partial
+output, polled through `get_background_task_output` about every two seconds
+only while the row stays open and the task still runs; polling stops when the
+row closes, the task ends, the panel is hidden or the app goes to the
+background, with one final read when the task ends while open. Empty output
+reads `No output yet`; the opened body uses the same boxed terminal wrapper as
+the conversation row. "Finished" holds the 10 newest finished terminal commands,
+newest finish first, with failed, cancelled, timed out and interrupted rows
+keeping their ordinary state words; an opened finished row shows the command
+and result through the reused `TerminalToolTile`. A `Load more` button appears
+only while the Agent reports `has_more`, and extends the same page by its opaque
+cursor. Finished questions and secrets never appear here: the Agent's finished
+page is commands only, and questions or secrets exist only in `live` while they
+wait. Waiting section headers keep the complete localized title (wrapped when
+narrow, never ellipsized) with the plain waiting count and the small-text Skip
+all action directly after it; the running header carries its count in the
+title and Stop all directly after it, never pushed to the far edge or
+overlapping. Bulk Stop is disabled while the Agent is offline. Skip all sends
+`allowed: false` with
 `decision: 'skip'` through the same suspended-request path as a single skip and
 never runs a skipped permission's command; for a question request it sends
 `allowed: true` with one `user skipped this questions` entry per question. A
@@ -372,7 +384,8 @@ clipping box, so a narrow bar or large text size never cuts it; section and
 activity rows never ellipsize its counts. There is one waiting list and one
 store for the tab, the indicator, and the timeline cards. On an older Agent
 without `background_tools_v1.task_source` the tab keeps the history-only
-projection with no Finished section, and the sidebar shows no background pulse.
+projection with the same ordinary terminal row look, no Finished section, and
+the sidebar shows no background pulse.
 
 The sidebar row of a stopped conversation whose Agent reports a running
 background task (`sessions_list` row or `session.background_tasks_changed`)

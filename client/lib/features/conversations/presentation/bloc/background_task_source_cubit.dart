@@ -96,6 +96,9 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
   final bool Function(String deviceId) supportsTaskSource;
   final int pageSize;
 
+  /// The Agent accepts at most 50 rows in one `get_background_tasks` page.
+  static const int agentPageCap = 50;
+
   StreamSubscription? _agentSubscription;
   StreamSubscription? _sessionSubscription;
   StreamSubscription<void>? _capabilitySubscription;
@@ -146,25 +149,54 @@ class BackgroundTaskSourceCubit extends Cubit<BackgroundTaskSourceState> {
     unawaited(refresh());
   }
 
-  /// Reads the first page of the shown conversation's list, replacing the
-  /// loaded finished pages. Called when the panel opens and on every trigger
-  /// the Agent supplies instead of polling.
+  /// Reads the shown conversation's list, keeping the finished pages already
+  /// loaded: it reads as many rows as are shown now, following the cursor
+  /// chain when the Agent's page cap splits the answer. Called when the panel
+  /// opens and on every trigger the Agent supplies instead of polling. A
+  /// failed read keeps the pages and clears Load more's in-flight flag.
   Future<void> refresh() async {
     final agent = _agent;
     final sessionId = _sessionId;
     if (agent == null || sessionId == null) return;
     final token = ++_listToken;
-    final page = await repository.loadBackgroundTasks(agent, sessionId, limit: pageSize);
-    if (isClosed || token != _listToken || page == null) return;
+    final preserve = state.finished.length;
+    final target = preserve > pageSize ? preserve : pageSize;
+    final finished = <AgentBackgroundTask>[];
+    final seen = <String>{};
+    var live = state.live;
+    var hasMore = false;
+    String? nextCursor;
+    String? cursor;
+    var first = true;
+    while (first || finished.length < target) {
+      final remaining = target - finished.length;
+      final limit = remaining > agentPageCap ? agentPageCap : (remaining < 1 ? 1 : remaining);
+      final page = await repository.loadBackgroundTasks(agent, sessionId, limit: limit, cursor: cursor);
+      if (isClosed || token != _listToken) return;
+      if (page == null) {
+        if (state.loadingMore) emit(state.copyWith(loadingMore: false));
+        return;
+      }
+      if (first) live = page.live;
+      first = false;
+      for (final task in page.finished) {
+        if (seen.add(task.taskId)) finished.add(task);
+      }
+      hasMore = page.hasMore;
+      nextCursor = page.nextCursor;
+      cursor = nextCursor;
+      if (preserve == 0 || !hasMore || cursor == null || page.finished.isEmpty) break;
+    }
+    if (isClosed || token != _listToken) return;
     emit(
       state.copyWith(
         sessionId: sessionId,
         hasLoaded: true,
-        live: page.live,
-        finished: page.finished,
-        hasMore: page.hasMore,
-        nextCursor: page.nextCursor,
-        clearCursor: page.nextCursor == null,
+        live: live,
+        finished: finished,
+        hasMore: hasMore,
+        nextCursor: nextCursor,
+        clearCursor: nextCursor == null,
         loadingMore: false,
       ),
     );

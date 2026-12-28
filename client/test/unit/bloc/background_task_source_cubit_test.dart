@@ -36,6 +36,22 @@ Session session(String id, {String deviceId = 'device-1'}) => Session(
   updatedAt: DateTime.utc(2026, 12, 1),
 );
 
+class _DelayedSecondPageRepository extends FakeConversationRepository {
+  final Completer<AgentBackgroundTaskList?> secondPage = Completer();
+
+  @override
+  Future<AgentBackgroundTaskList?> loadBackgroundTasks(
+    DeviceConfig agent,
+    String sessionId, {
+    int limit = 10,
+    String? cursor,
+  }) {
+    backgroundTaskListRequests.add((sessionId, cursor));
+    if (cursor != null) return secondPage.future;
+    return Future.value(backgroundTaskListResponse);
+  }
+}
+
 class _TestCubit<T> extends Cubit<T> {
   _TestCubit(super.initialState);
   void push(T next) => emit(next);
@@ -57,6 +73,7 @@ void main() {
     bool online = true,
     bool Function(String)? readCapability,
     Stream<void>? capabilityChanges,
+    int pageSize = 10,
   }) {
     final device = agent(online: online);
     agentCubit = _TestCubit<DeviceState>(DeviceActive(activeAgent: device, agents: [device]));
@@ -71,6 +88,7 @@ void main() {
       repository: repository,
       supportsTaskSource: readCapability ?? (_) => supportsTaskSource,
       capabilityChanges: capabilityChanges,
+      pageSize: pageSize,
     );
   }
 
@@ -238,6 +256,74 @@ void main() {
     await settle();
     expect(repository.backgroundTaskListRequests, isEmpty);
     expect(cubit.state, BackgroundTaskSourceState.empty);
+  });
+
+  test('a list change keeps every loaded page instead of truncating to the first page', () async {
+    repository.backgroundTaskListResponse = AgentBackgroundTaskList(
+      live: const [],
+      finished: [task('t0', state: BackgroundTaskState.done), task('t1', state: BackgroundTaskState.done)],
+      hasMore: true,
+      nextCursor: 'c1',
+    );
+    repository.backgroundTaskListResponseByCursor = {
+      'c1': AgentBackgroundTaskList(
+        live: const [],
+        finished: [task('t2', state: BackgroundTaskState.done), task('t3', state: BackgroundTaskState.done)],
+        hasMore: false,
+        nextCursor: null,
+      ),
+    };
+    build(pageSize: 2);
+    await settle();
+    await cubit.loadMore();
+    expect(cubit.state.finished.map((t) => t.taskId), ['t0', 't1', 't2', 't3']);
+
+    repository.emitBackgroundTasksChanged('s1');
+    await settle();
+    await settle();
+    await settle();
+
+    expect(cubit.state.finished.map((t) => t.taskId), ['t0', 't1', 't2', 't3']);
+    expect(cubit.state.hasMore, isFalse);
+  });
+
+  test('a failed refresh keeps the loaded pages and leaves Load more usable', () async {
+    repository = _DelayedSecondPageRepository();
+    repository.backgroundTaskListResponse = AgentBackgroundTaskList(
+      live: const [],
+      finished: [task('t0', state: BackgroundTaskState.done), task('t1', state: BackgroundTaskState.done)],
+      hasMore: true,
+      nextCursor: 'c1',
+    );
+    build(pageSize: 2);
+    await settle();
+
+    final more = cubit.loadMore();
+    await settle();
+    expect(cubit.state.loadingMore, isTrue);
+
+    // A list change whose refresh fails while Load more is in flight.
+    repository.backgroundTaskListResponse = null;
+    repository.emitBackgroundTasksChanged('s1');
+    await settle();
+    await settle();
+
+    expect(cubit.state.finished.map((t) => t.taskId), ['t0', 't1']);
+    expect(cubit.state.hasMore, isTrue);
+    expect(cubit.state.nextCursor, 'c1');
+    expect(cubit.state.loadingMore, isFalse, reason: 'the failed refresh settles Load more');
+
+    (repository as _DelayedSecondPageRepository).secondPage.complete(
+      AgentBackgroundTaskList(
+        live: const [],
+        finished: [task('t2', state: BackgroundTaskState.done)],
+        hasMore: false,
+        nextCursor: null,
+      ),
+    );
+    await more;
+    expect(cubit.state.loadingMore, isFalse);
+    expect(cubit.state.nextCursor, 'c1', reason: 'the superseded page did not replace the kept pages');
   });
 
   test('reads one task output for the shown session', () async {

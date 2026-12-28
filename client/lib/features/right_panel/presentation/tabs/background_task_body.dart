@@ -120,14 +120,32 @@ class BackgroundTaskOutputBodyState extends State<BackgroundTaskOutputBody> with
         'output': {'output': _output ?? ''},
       },
     );
+    final theme = Theme.of(context);
     return Padding(
       key: Key('background_task_output_${task.taskId}'),
-      padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 8),
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: TerminalToolTile(
-          event: event,
-          emptyOutputText: _isRunning ? l10n.backgroundTaskNoOutputYet : null,
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 16),
+      child: Container(
+        decoration: BoxDecoration(
+          color: theme.scaffoldBackgroundColor.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.05),
+          ),
+        ),
+        padding: const EdgeInsets.all(12),
+        child: SelectionArea(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 500),
+            child: SingleChildScrollView(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: TerminalToolTile(
+                  event: event,
+                  emptyOutputText: _isRunning ? l10n.backgroundTaskNoOutputYet : null,
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

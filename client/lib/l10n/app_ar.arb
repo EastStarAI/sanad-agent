@@ -1806,6 +1806,7 @@
   "openBackgroundTasksLink": "فتح مهام الخلفية",
   "backgroundTasksWaitingSection": "بانتظارك",
   "backgroundTasksRunningSection": "يعمل في الخلفية",
+  "backgroundTasksRunningTitle": "جارية ({count})",
   "backgroundTaskFinishedInBackground": "انتهى في الخلفية",
   "backgroundTasksSkipAll": "تخطي الكل",
   "backgroundTasksStopAll": "إيقاف الكل",
