@@ -1,4 +1,5 @@
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/core/appearance/appearance_store.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -59,7 +60,7 @@ Future<AgentCapabilities> loadSanadCapabilities({
         : null,
     modelSelectionScope: 'message',
     thinkingModeScope: 'message',
-    backgroundTools: _backgroundToolsCapability(),
+    backgroundTools: await _backgroundToolsCapability(runtimeService),
     appearance: appearance,
     slashCommands: slashCommands
         .map(
@@ -90,7 +91,14 @@ const List<String> backgroundCapableToolNames = [
 ///
 /// A host with no capable tool advertises nothing: the Client then shows no
 /// control and an older peer stays indistinguishable.
-Map<String, dynamic>? _backgroundToolsCapability() {
+Future<Map<String, dynamic>?> _backgroundToolsCapability(
+  LocalWorkspaceRuntimeService runtimeService,
+) async {
+  // Switching the background group off withdraws the capability so the Client
+  // stops offering background controls; the Agent enforces the same switch on
+  // every turn and on every move request.
+  final policy = await runtimeService.readGlobalToolGroupPolicy();
+  if (!policy.isGroupEnabled(ToolGroups.backgroundTasks)) return null;
   final names = <String>{
     ...backgroundCapableToolNames,
     if (getIt.isRegistered<ToolsRegistry>())

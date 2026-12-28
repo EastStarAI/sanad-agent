@@ -65,6 +65,12 @@ void main() {
       );
       expect(
         ToolGroups.groupIdForSpec(
+          _spec(name: 'background_task', category: 'system'),
+        ),
+        'background_tasks',
+      );
+      expect(
+        ToolGroups.groupIdForSpec(
           _spec(name: 'host_capability_discovery', category: 'host_discovery'),
         ),
         ToolGroups.hostPlatform,
@@ -123,16 +129,63 @@ void main() {
     });
 
     test('group kinds are agent-owned and fixed', () {
-      expect(
-        ToolGroups.byId(ToolGroups.discovery)!.kind,
-        ToolGroupKind.allTogether,
-      );
+      const allTogether = {ToolGroups.discovery, 'background_tasks'};
       for (final group in ToolGroups.catalog) {
-        if (group.id == ToolGroups.discovery) continue;
-        expect(group.kind, ToolGroupKind.perTool, reason: group.id);
+        expect(
+          group.kind,
+          allTogether.contains(group.id)
+              ? ToolGroupKind.allTogether
+              : ToolGroupKind.perTool,
+          reason: group.id,
+        );
       }
       expect(ToolGroupKind.fromWire('all_together'), ToolGroupKind.allTogether);
       expect(ToolGroupKind.fromWire('made_up'), isNull);
+    });
+
+    test('background tools are one all-together group stored documents keep on', () {
+      final group = ToolGroups.byId('background_tasks')!;
+      expect(group.kind, ToolGroupKind.allTogether);
+      expect(group.copyKey, 'tool_group.background_tasks');
+      expect(group.toolNames, {'background_task'});
+      expect(ToolGroups.declaredTools['background_task'], isNotNull);
+      expect(ToolGroups.declaredToolCount('background_tasks'), 1);
+      expect(
+        ToolGroups.groupIdForSpec(
+          _spec(name: 'system_request_secret', category: 'system'),
+        ),
+        ToolGroups.interactionSecrets,
+      );
+
+      // A stored document from before this group existed never mentions it and
+      // must keep it on, at the same schema version.
+      final stored = ToolGroupPolicy.fromDocument(const {
+        'tool_groups': {
+          'version': 3,
+          'disabled': ['shell'],
+        },
+      });
+      expect(stored.failClosed, isFalse);
+      expect(stored.isGroupEnabled('background_tasks'), isTrue);
+      expect(
+        stored.allowsSpec(_spec(name: 'background_task', category: 'system')),
+        isTrue,
+      );
+
+      // Switching it off is stored in the existing group set, so the version
+      // stays as it is and the round trip is exact.
+      final off = stored.withGroup('background_tasks', enabled: false);
+      expect(off.toDocument()['version'], 3);
+      final reread = ToolGroupPolicy.fromDocument({
+        'tool_groups': off.toDocument(),
+      });
+      expect(reread.failClosed, isFalse);
+      expect(reread.isGroupEnabled('background_tasks'), isFalse);
+      expect(
+        reread.allowsSpec(_spec(name: 'background_task', category: 'system')),
+        isFalse,
+      );
+      expect(reread.isGroupEnabled(ToolGroups.interactionSecrets), isTrue);
     });
 
     test('every group has a copy key, an English fallback, and members', () {

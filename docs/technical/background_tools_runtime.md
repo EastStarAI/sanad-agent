@@ -444,6 +444,22 @@ minute) and clamps to `1000..600000`; its description states that default and
 range, built from the same constants. `timeout_ms` has no default and bounds
 the whole call, in the background too. Both durations are in milliseconds.
 
+## Background tools group
+
+`ToolGroups.backgroundTasks` is one all-together group holding `background_task`
+and the background arguments of every capable tool. Switching it off in the
+global baseline or a workspace makes `LocalRuntimeCatalog.buildTools` apply
+`turnAllowsBackgroundTools(request.metadata) && toolGroupPolicy.isGroupEnabled(ToolGroups.backgroundTasks)`
+to `ToolsRegistry.applyBackgroundToolsAllowed`. The model then sees neither
+`background_task` nor `background`/`background_after_ms` (description sentence
+included), `timeout_ms` stays, and the executor passes `allowMove: false` so
+arguments, the move timer, and manual move requests cannot move a call. Tasks
+already running keep running, deliver, and remain stoppable from the Background
+tasks panel. When the global baseline switches the group off, the Agent also
+withholds the `background_tools_v1` capability so the Client offers no
+Send-to-background control; the Client does not require that capability to
+cancel an existing task.
+
 ## Delegated runs
 
 A turn started by `sanad run` completes on its first `turn_completed`, and a
@@ -454,7 +470,8 @@ receive a later background result.
   (`runCommandTurnMetadataKey`). `LocalRuntimeOrchestrator.buildSessionMetadata`
   strips it so it never persists as session metadata; a later owner turn in the
   same conversation keeps the full feature.
-- `LocalRuntimeCatalog.buildTools` applies `turnAllowsBackgroundTools(request.metadata)`
+- `LocalRuntimeCatalog.buildTools` applies
+  `turnAllowsBackgroundTools(request.metadata) && toolGroupPolicy.isGroupEnabled(ToolGroups.backgroundTasks)`
   to `ToolsRegistry.applyBackgroundToolsAllowed`; `DelegateTaskTool` sets it to
   `false` on its sub-runner's registry and attaches a `RunCancellationScope`
   around `subAgent.sendMessage`, so the production sub-turn arms `timeout_ms`

@@ -587,6 +587,13 @@ class LocalWorkspaceRuntimeService {
         .toList(growable: false);
   }
 
+  /// The Agent-level tool group baseline.
+  ///
+  /// A device-level surface reads this directly because it has no workspace
+  /// narrowing to apply.
+  Future<ToolGroupPolicy> readGlobalToolGroupPolicy() =>
+      _toolGroupStore.readGlobalPolicy();
+
   Future<Map<String, dynamic>> listSkills({
     String? workspaceId,
     bool includeShadowed = false,

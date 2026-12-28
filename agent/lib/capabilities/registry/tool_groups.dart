@@ -91,6 +91,7 @@ class ToolGroups {
   static const String webSearch = 'web_search';
   static const String computerUse = 'computer_use';
   static const String planningMemory = 'planning_memory';
+  static const String backgroundTasks = 'background_tasks';
   static const String skills = 'skills';
   static const String interactionSecrets = 'interaction_secrets';
   static const String hostPlatform = 'host_platform';
@@ -154,6 +155,16 @@ class ToolGroups {
       description: 'Persistent memory and scheduled tasks.',
       kind: ToolGroupKind.perTool,
       toolNames: {'memory', 'schedule_task'},
+    ),
+    ToolGroupDefinition(
+      id: backgroundTasks,
+      copyKey: 'tool_group.background_tasks',
+      title: 'Background tasks',
+      description:
+          'Let long commands and unanswered questions continue in the '
+          'background.',
+      kind: ToolGroupKind.allTogether,
+      toolNames: {'background_task'},
     ),
     ToolGroupDefinition(
       id: skills,
@@ -322,6 +333,7 @@ class ToolGroups {
     'system_keyboard': 'system_control',
     'memory': 'core',
     'schedule_task': 'core',
+    'background_task': 'system',
     'skill_load': 'skills',
     'system_ask_user': 'system',
     'system_request_secret': 'system',
