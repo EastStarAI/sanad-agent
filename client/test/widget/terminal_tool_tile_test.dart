@@ -225,6 +225,14 @@ void main() {
     },
   );
 
+  testWidgets('plain JSON and wrapped JSON both remain readable terminal output', (tester) async {
+    const json = '{"ready":true}';
+    for (final output in [json, jsonEncode({'output': json, 'duration_ms': 10, 'exit_code': 0})]) {
+      await tester.pumpWidget(tileHost(movedCommand(state: 'done', output: output)));
+      expect(find.text(json), findsOneWidget);
+    }
+  });
+
   testWidgets('a moved terminal body shows its state and an inline link, with earlier output above', (tester) async {
     var opened = 0;
     await tester.pumpWidget(

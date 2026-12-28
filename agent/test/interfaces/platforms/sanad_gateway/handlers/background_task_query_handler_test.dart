@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
@@ -613,6 +614,62 @@ void main() {
       expect(output.endsWith('END'), isTrue);
       expect(payload[BackgroundTaskSourceWire.truncated], isTrue);
     });
+
+    test(
+      'a finished shell task keeps its JSON envelope and bounds only its output',
+      () {
+        final at = DateTime.utc(2026, 12, 28, 12);
+        final stderr =
+            'diagnostic ${'x' * 30}😀'
+            '${'ي' * (BackgroundTaskQueryHandler.maxOutputChars - 12)}END';
+        final hugeOutput = 'build starts\nSTDERR:\n$stderr';
+        final envelope = jsonEncode({
+          'output': hugeOutput,
+          'duration_ms': 25,
+          'exit_code': 0,
+        });
+        addFinishedTask(
+          taskId: 'task-json-envelope',
+          at: at,
+          body:
+              'Background task task-json-envelope finished.\n'
+              'Tool: shell_execute\n\nOutput:\n$envelope',
+        );
+
+        final payload = payloadOf(
+          handler.buildOutputEnvelope(
+            CanonicalEvent(
+              type: CanonicalEventTypes.getBackgroundTaskOutput,
+              sessionId: sessionId,
+              payload: {
+                'request_id': 'req-json-envelope',
+                'session_id': sessionId,
+                'task_id': 'task-json-envelope',
+              },
+            ),
+          ),
+        );
+
+        final output = payload[BackgroundTaskSourceWire.output] as String;
+        final decoded = jsonDecode(output) as Map<String, dynamic>;
+        expect(decoded['duration_ms'], 25);
+        expect(decoded['exit_code'], 0);
+        final inner = decoded['output'] as String;
+        expect(
+          inner.length,
+          lessThanOrEqualTo(BackgroundTaskQueryHandler.maxOutputChars),
+        );
+        expect(
+          inner,
+          'STDERR:\n${'ي' * (BackgroundTaskQueryHandler.maxOutputChars - 12)}END',
+        );
+        expect(
+          payload[BackgroundTaskSourceWire.truncated],
+          isTrue,
+          reason: 'the wire marks that the extracted output was cut',
+        );
+      },
+    );
 
     test('a finished task answers its delivered result after a restart', () {
       final at = DateTime.utc(2026, 12, 28, 12);

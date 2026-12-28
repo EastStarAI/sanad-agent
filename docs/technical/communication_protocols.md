@@ -490,7 +490,7 @@ requires transport-derived device-owner authority, and a Client-created schedule
   - Supported sub-event names (`payload.event` or `event` type):
     - `user_message`: Acknowledges incoming message.
     - `step_start`: Begins processing a turn.
-    - `thought_stream` / `thought`: Real-time thought tokens.
+    - `thought_stream`: Streaming thought/answer text delta; `thought`: a completed non-terminal step carrying its full text (not a delta to append after its stream).
     - `tool_use`: Details of the tool being called.
     - `execute_tool`: Requests local agent command line / browser execution.
     - `tool_result`: The output of a tool run.
@@ -1502,7 +1502,11 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
     task answers its delivered result from the stored second entry: the pinned
     `Output:` section, and for a card answer the entry text itself (a finished
     question or secret request still answers by its task id, though the list
-    does not show it). While that
+    does not show it). A finished shell result carried as one JSON result
+    envelope keeps the whole envelope and applies the same 8000-character tail
+    bound to its `output` field (`truncated: true` when cut), so the Client can
+    still parse it; plain delivered text keeps the ordinary whole-text bound.
+    While that
     entry is still owed, the reply is the delivery owner's settled result
     projected exactly as the entry will be, under the same bound. Another
     session's task or an unknown id answers `error` with code `task_not_found`;
@@ -1669,7 +1673,7 @@ Canonical conversation events carry ownership and presentation identities indepe
 | `tool_use`, `tool_result` | `run_id` | `tool_call_id` |
 | every canonical envelope | unchanged | opaque string `event_id` |
 
-A model step begins before each LLM invocation. Deltas merge only within that step; a later invocation after a tool or steer creates a new step. Tool use/result merge only when their `tool_call_id` matches. A final answer replaces only the running projection for its own `model_step_id` and preserves earlier completed thoughts. In a parallel tool group, a finished non-media call publishes its live completion event after its own checkpoint write without waiting for slower siblings, while durable history rows still land in original call order when the batch commits.
+A model step begins before each LLM invocation. Deltas merge only within that step; a later invocation after a tool, a steer, or a flushed machine-entry continuation creates a new step. Tool use/result merge only when their `tool_call_id` matches. A final answer replaces only the running projection for its own `model_step_id` and preserves earlier completed thoughts. In a parallel tool group, a finished non-media call publishes its live completion event after its own checkpoint write without waiting for slower siblings, while durable history rows still land in original call order when the batch commits.
 
 `tool_use` also carries the `model_step_id` that produced the call and closes that thought projection as completed. An active-run `stopped` event carries `run_id + model_step_id`, plus `kept_request_ids` when it keeps the cards of background-owned calls; the client removes only that unfinished projection. Recovery-only Stop may omit `model_step_id` and must preserve every stored thought because it has no active model projection to cancel.
 

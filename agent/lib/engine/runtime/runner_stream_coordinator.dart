@@ -875,6 +875,7 @@ class RunnerStreamCoordinator {
         // more request reads the result instead of ending the turn blind.
         if (host.hasPendingMachineEntries) {
           _settleProviderRequest();
+          onSteerContinuation?.call();
           yield* streamNextResponse(
             runtimeSystemPrompt: runtimeSystemPrompt,
             onToolEvent: onToolEvent,
@@ -929,6 +930,7 @@ class RunnerStreamCoordinator {
       }
       if (host.hasPendingMachineEntries) {
         _settleProviderRequest();
+        onSteerContinuation?.call();
         yield* streamNextResponse(
           runtimeSystemPrompt: runtimeSystemPrompt,
           onToolEvent: onToolEvent,
