@@ -393,7 +393,8 @@ void main() {
         toolName: 'system_request_secret',
         arguments: const {'fields': <Object>[]},
       );
-      moveLiveTask(toolCallId: 'call-waiting');
+      final waiting = moveLiveTask(toolCallId: 'call-waiting');
+      registry.markAwaitingUser(waiting.taskId);
 
       final first = payloadOf(handler.buildListEnvelope(listEvent(limit: 10)));
       final firstFinished = (first[BackgroundTaskSourceWire.finishedKey] as List)
@@ -421,6 +422,16 @@ void main() {
         'system_ask_user',
         'system_request_secret',
       ]));
+
+      persisted.backgroundTasks.transition(
+        taskId: waiting.taskId,
+        to: BackgroundToolTaskStatus.done,
+        at: base.add(const Duration(hours: 1)),
+      );
+      final refreshed = payloadOf(handler.buildListEnvelope(listEvent(limit: 10)));
+      expect((refreshed['finished'] as List).first['task_id'], waiting.taskId);
+      expect((refreshed['live'] as List).map((item) => item['task_id']),
+          isNot(contains(waiting.taskId)));
 
       final second = payloadOf(
         handler.buildListEnvelope(listEvent(limit: 10, cursor: cursor)),

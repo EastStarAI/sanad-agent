@@ -3,8 +3,6 @@ import 'dart:convert';
 import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import '../../../capabilities/runtime/interactive_request_answer.dart';
-
 import '../agent_state_database.dart';
 import '../suspended_checkpoint_repository.dart';
 
@@ -357,9 +355,8 @@ class BackgroundToolTaskRepository {
   /// A keyset page: [beforeUpdatedAt] and [beforeTaskId] are the finish pair
   /// (`updated_at`, `task_id`) of the last row the caller already read. The
   /// query reads [limit] plus one row to prove whether more exist. With
-  /// [commandsOnly] the page holds terminal command tasks only: a finished
-  /// question or secret request is filtered out in the query, so the page
-  /// still fills to [limit] and `hasMore` stays right.
+  /// [commandsOnly] the query includes only terminal `shell_execute` rows,
+  /// so other tools cannot consume page slots or affect `hasMore`.
   ({List<BackgroundToolTaskRecord> records, bool hasMore}) findFinishedPage(
     String sessionId, {
     required int limit,
@@ -373,7 +370,7 @@ class BackgroundToolTaskRepository {
       '''
       SELECT * FROM $tableName
       WHERE session_id = ? AND status NOT IN (?, ?)
-      ${commandsOnly ? 'AND tool_name NOT IN (?, ?)' : ''}
+      ${commandsOnly ? "AND tool_name = 'shell_execute'" : ''}
       ${keyset ? 'AND (updated_at < ? OR (updated_at = ? AND task_id < ?))' : ''}
       ORDER BY updated_at DESC, task_id DESC
       LIMIT ?
@@ -382,10 +379,6 @@ class BackgroundToolTaskRepository {
         sessionId,
         BackgroundToolTaskStatus.running.storageName,
         BackgroundToolTaskStatus.awaitingUser.storageName,
-        if (commandsOnly) ...[
-          InteractiveRequestAnswer.askUserToolName,
-          InteractiveRequestAnswer.secretRequestToolName,
-        ],
         if (keyset) ...[before, before, beforeTaskId],
         limit + 1,
       ],

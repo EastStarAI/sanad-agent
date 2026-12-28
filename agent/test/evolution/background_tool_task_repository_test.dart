@@ -512,7 +512,7 @@ void main() {
       );
     });
 
-    test('a commands-only page skips interactive tasks; the model list keeps them', () {
+    test('a commands-only page filters tool names without changing the model list', () {
       final base = DateTime.utc(2026, 12, 28, 8);
       BackgroundToolTaskRecord finished(
         String taskId,
@@ -534,6 +534,7 @@ void main() {
       tasks.insertTask(finished('task-asked', 1, 'system_ask_user'));
       tasks.insertTask(finished('task-secret', 2, 'system_request_secret'));
       tasks.insertTask(finished('task-shell-b', 3, 'shell_execute'));
+      tasks.insertTask(finished('task-other', 4, 'other_tool'));
 
       final first = tasks.findFinishedPage(
         sessionId,
@@ -555,7 +556,7 @@ void main() {
       final modelList = tasks.findListForSession(sessionId);
       expect(
         modelList.recentFinished.map((task) => task.taskId),
-        ['task-shell-a', 'task-asked', 'task-secret', 'task-shell-b'],
+        ['task-shell-a', 'task-asked', 'task-secret', 'task-shell-b', 'task-other'],
       );
       expect(modelList.olderFinishedCount, 0);
     });
