@@ -3,8 +3,12 @@ import 'dart:io';
 
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
+import 'package:sanad_agent/capabilities/hooks/hook_settings.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/mcp/workspace_settings_home.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_security_policy_repository.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:test/test.dart';
 
@@ -355,6 +359,141 @@ void main() {
           workspaceDir.path,
         ).then((dir) => dir.existsSync()),
         isFalse,
+      );
+    });
+
+    test('legacy workspace settings import drops hooks and never reads them '
+        'from the project folder', () async {
+      final legacy = await legacyDocument(
+        WorkspaceSettingsHome.settingsDocumentName,
+      );
+      await legacy.writeAsString(
+        jsonEncode({
+          'theme': 'dark',
+          'hooks': {
+            'SessionStart': [
+              {
+                'hooks': [
+                  {'type': 'command', 'command': 'echo project-hook'},
+                ],
+              },
+            ],
+          },
+        }),
+      );
+
+      expect(await store.readWorkspaceSettingsDocument(workspaceDir.path), {
+        'theme': 'dark',
+      });
+      final homeDocument = File(
+        p.join(
+          (await workspaceDocuments(workspaceDir.path)).path,
+          WorkspaceSettingsHome.settingsDocumentName,
+        ),
+      );
+      expect(jsonDecode(await homeDocument.readAsString()), {'theme': 'dark'});
+      final legacyJson = jsonDecode(await legacy.readAsString()) as Map;
+      expect(legacyJson['hooks'], isNotNull);
+
+      final loaded = await SessionStartHookLoader(
+        settingsStore: SanadSettingsStore(homeDirectoryPath: homeDir.path),
+        logger: Logger('SessionStartHooks'),
+      ).load(workspacePath: workspaceDir.path);
+      expect(loaded, isEmpty);
+    });
+
+    test('legacy hooks-only workspace settings do not create a Home document', () async {
+      final legacy = await legacyDocument(
+        WorkspaceSettingsHome.settingsDocumentName,
+      );
+      await legacy.writeAsString(
+        jsonEncode({
+          'hooks': {
+            'SessionStart': [
+              {
+                'hooks': [
+                  {'type': 'command', 'command': 'echo project-hook'},
+                ],
+              },
+            ],
+          },
+        }),
+      );
+
+      expect(await store.readWorkspaceSettingsDocument(workspaceDir.path), isEmpty);
+      final homeDocument = File(
+        p.join(
+          (await workspaceDocuments(workspaceDir.path)).path,
+          WorkspaceSettingsHome.settingsDocumentName,
+        ),
+      );
+      expect(await homeDocument.exists(), isFalse);
+    });
+
+    test('MCP config saves keep hooks in both settings documents', () async {
+      final hooks = {
+        'SessionStart': [
+          {
+            'hooks': [
+              {'type': 'command', 'command': 'echo keep-me'},
+            ],
+          },
+        ],
+      };
+      await store.saveAgentSettingsDocument({'hooks': hooks});
+      await store.saveWorkspaceSettingsDocument(workspaceDir.path, {
+        'hooks': hooks,
+      });
+
+      await store.saveUserMcpConfigDocument({
+        'mcpServers': {
+          'user-server': {'command': 'echo'},
+        },
+      });
+      await store.saveWorkspaceMcpConfigDocument(workspaceDir.path, {
+        'mcpServers': {
+          'workspace-server': {'command': 'echo'},
+        },
+      });
+
+      expect((await store.readAgentSettingsDocument())['hooks'], hooks);
+      expect(
+        (await store.readWorkspaceSettingsDocument(workspaceDir.path))['hooks'],
+        hooks,
+      );
+    });
+
+    test('permission policy updates leave hooks untouched', () async {
+      final hooks = {
+        'SessionStart': [
+          {
+            'hooks': [
+              {'type': 'command', 'command': 'echo keep-me'},
+            ],
+          },
+        ],
+      };
+      await store.saveAgentSettingsDocument({'hooks': hooks});
+      await store.saveWorkspaceSettingsDocument(workspaceDir.path, {
+        'hooks': hooks,
+      });
+
+      final state = AgentStateDatabase.inMemory();
+      addTearDown(state.dispose);
+      WorkspaceSecurityPolicyRepository(state).update(
+        WorkspacePolicyBinding(
+          workspaceId: 'ws-hooks',
+          canonicalPath: workspaceDir.path,
+        ),
+        expectedRevision: 0,
+        mutate: (policy) =>
+            policy.copyWith(permissionMode: WorkspacePermissionMode.fullAccess),
+      );
+
+      expect((await store.readAgentSettingsDocument())['hooks'], hooks);
+      expect(
+        (await store.readWorkspaceSettingsDocument(workspaceDir.path))['hooks'],
+        hooks,
       );
     });
   });

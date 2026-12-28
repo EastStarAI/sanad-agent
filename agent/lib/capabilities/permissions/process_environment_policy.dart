@@ -49,7 +49,8 @@ class ProcessEnvironmentPolicy {
     void Function(RejectedEnvironmentOverride rejected)? onRejectedOverride,
   }) {
     final child = <String, String>{};
-    if (purpose == ChildProcessPurpose.directDeveloper) {
+    if (purpose == ChildProcessPurpose.directDeveloper ||
+        purpose == ChildProcessPurpose.hook) {
       final inherited = inheritedEnvironment ?? Platform.environment;
       for (final entry in inherited.entries) {
         if (ChildProcessSecurityContract.isSanadCredential(entry.key)) continue;

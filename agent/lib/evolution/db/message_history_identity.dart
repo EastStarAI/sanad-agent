@@ -24,6 +24,7 @@ class MessageHistoryIdentity {
   /// message that is not the user's words.
   static const String originKindKey = 'origin_kind';
   static const String backgroundResultOriginKind = 'background_result';
+  static const String hookOriginKind = 'hook';
 
   /// The wrapper the model reads around a machine entry: it is untrusted tool
   /// output, never a user instruction.
@@ -68,13 +69,38 @@ class MessageHistoryIdentity {
         !isMachineOrigin(message);
   }
 
-  /// True for a machine-authored entry (a finished background task result).
+  /// True for a machine-authored entry (a finished background task result or
+  /// a configured hook's output).
   ///
   /// It has no user authority: it is never a root or last user input, a title
-  /// or search source, or a fork root, and the model reads it as tool output.
-  static bool isMachineOrigin(Message message) =>
+  /// or search source, or a fork root.
+  static bool isMachineOrigin(Message message) {
+    final origin = message.metadata?[originKindKey]?.toString();
+    return origin == backgroundResultOriginKind || origin == hookOriginKind;
+  }
+
+  /// True for a finished background task result entry.
+  static bool isBackgroundResult(Message message) =>
       message.metadata?[originKindKey]?.toString() ==
       backgroundResultOriginKind;
+
+  /// True for a configured hook's output entry.
+  static bool isHookOutput(Message message) =>
+      message.metadata?[originKindKey]?.toString() == hookOriginKind;
+
+  /// Short neutral label for the model and the Client, naming the hook event
+  /// and source. Hook output is configured by the user, never wrapped as
+  /// untrusted tool output.
+  static String hookOutputLabel(Message message) {
+    final event =
+        message.metadata?['hook_event']?.toString().trim() ?? '';
+    final source =
+        message.metadata?['hook_source']?.toString().trim() ?? '';
+    final eventName = event.isEmpty ? 'SessionStart' : event;
+    return source.isEmpty
+        ? '[$eventName hook output]'
+        : '[$eventName hook output: $source]';
+  }
 
   /// True for a display-only failed-turn history row.
   ///
