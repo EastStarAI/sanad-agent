@@ -90,6 +90,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       // Agent attaches it to the first history row, and it must survive the
       // history decode exactly like it does the live one.
       'background': row['background'] ?? metadata['background'],
+      'background_move': row['background_move'] ?? metadata['background_move'],
       'previous_provider_display_name':
           row['previous_provider_display_name'] ?? metadata['previous_provider_display_name'],
       'provider_display_name': row['provider_display_name'] ?? metadata['provider_display_name'],
@@ -890,6 +891,9 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       // Additive background state of a moved call (Plan 252). An older Client
       // ignores the key and keeps the event's own status.
       if (event['background'] is Map) 'background': event['background'],
+      // Additive start-event move permission; absent means allowed.
+      if (event['background_move'] is bool)
+        'background_move': event['background_move'],
       if (event['origin_kind'] != null) 'origin_kind': event['origin_kind'],
       if (event['background_task_id'] != null)
         'background_task_id': event['background_task_id'],

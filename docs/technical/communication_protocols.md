@@ -1393,6 +1393,8 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
   additive) announces the Client's background task source below. An older Agent
   omits the key or the member; a Client that sees no
   list shows no background control and sends no request.
+- **Additive field `background_move` (Agent → Client, inside a `tool_use` payload and a still-running `session_history` `tool_use` row):**
+  `false` means this foreground call may not be moved to the background (`background_tasks` group off globally or for its workspace, or a foreground-only turn); absent means allowed for older Agents. An older Client ignores the key; a current Client hides only the Send-to-background control, keeping Stop, the background mark, the panel and its entry.
 - **Command: `tool_background_request` (Client → Agent)**
   - Payload: `{"request_id": "uuid", "session_id": "uuid", "tool_call_id": "call-id"}`.
   - Moves one still-running call to the background now instead of waiting for

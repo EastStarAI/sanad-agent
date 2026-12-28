@@ -26,25 +26,6 @@ import 'tool_rejection.dart';
 
 export 'tool_execution_callbacks.dart';
 
-typedef ToolEventCallback =
-    Future<void> Function({
-      required String toolName,
-      String? input,
-      String? output,
-      ViewImageMediaMetadata? media,
-      required bool isError,
-      required bool isStart,
-      String? toolRunId,
-      DateTime? startedAt,
-      DateTime? terminalAt,
-      int? runtimeMs,
-      // Typed outcome wire value (for example `permission_denied`).
-      String? errorCode,
-      // Additive background state of a call that moved out of the turn. An
-      // older consumer ignores the unknown key.
-      Map<String, dynamic>? background,
-    });
-
 /// Executes tool-call batches (sequential or parallel), persists per-tool
 /// completion checkpoints, and replays completed/interrupted tools safely on
 /// resume — all without owning the conversation history.
@@ -83,6 +64,13 @@ class ToolExecutionCoordinator {
   /// race persistence. Other tools keep their immediate completion event.
   static bool _defersMediaEvent(String toolName) =>
       ViewImageMediaMetadata.isMediaTool(toolName);
+
+  /// The additive start-event flag: false only for a background-capable call
+  /// whose turn may not move it. Absent (null) means the move is allowed.
+  bool? _backgroundMoveFlag(String toolName) {
+    if (registry.backgroundToolsAllowed) return null;
+    return registry.getTool(toolName)?.backgroundCapable == true ? false : null;
+  }
 
   static String _eventInputFor(ToolCall toolCall) {
     if (toolCall.name != 'view_image') return jsonEncode(toolCall.arguments);
@@ -480,6 +468,7 @@ class ToolExecutionCoordinator {
             isStart: true,
             toolRunId: toolCall.id,
             startedAt: startedAt,
+            backgroundMove: _backgroundMoveFlag(toolCall.name),
           ),
         );
       }
@@ -492,6 +481,9 @@ class ToolExecutionCoordinator {
         ctx: ctx,
         removeCompletedToolCallIds: [toolCall.id],
         currentlyExecutingToolCallIds: [toolCall.id],
+        backgroundMoveBlockedToolCallIds: [
+          if (_backgroundMoveFlag(toolCall.name) == false) toolCall.id,
+        ],
       );
 
       final execution = await _executeSingleToolCall(
@@ -619,6 +611,7 @@ class ToolExecutionCoordinator {
               isStart: true,
               toolRunId: toolCall.id,
               startedAt: startedAtByTool[toolCall.id],
+              backgroundMove: _backgroundMoveFlag(toolCall.name),
             ),
           );
         }),
@@ -634,6 +627,10 @@ class ToolExecutionCoordinator {
       ctx: ctx,
       removeCompletedToolCallIds: idsToRun,
       currentlyExecutingToolCallIds: idsToRun,
+      backgroundMoveBlockedToolCallIds: [
+        for (final tc in toolCallsToRun)
+          if (_backgroundMoveFlag(tc.name) == false) tc.id,
+      ],
     );
 
     final remainingExecuting = {...idsToRun};
@@ -806,6 +803,7 @@ class ToolExecutionCoordinator {
           isStart: true,
           toolRunId: toolCall.id,
           startedAt: startedAt,
+          backgroundMove: _backgroundMoveFlag(toolCall.name),
         ),
       );
     }
