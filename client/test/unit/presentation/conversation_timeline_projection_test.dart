@@ -3,6 +3,7 @@ import 'package:sanad_client/features/conversations/data/mappers/unified_device_
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_expansion_state.dart';
 
 void main() {
   group('projectConversationTimeline', () {
@@ -421,8 +422,17 @@ void main() {
         toolCallId: 'call-2',
         input: const {'path': 'lib/a.dart'},
       );
-      final grouped = projectConversationTimeline([first, sibling, second]);
+      final before = projectConversationTimeline([first, sibling]);
+      final expansion = TimelineExpansionState();
+      expansion.toggleToolGroup(before.single, true);
+      expansion.toggleEvent(first.id, true);
+      final grouped = projectConversationTimeline([first, sibling, second], previousItems: before);
       expect(grouped, hasLength(1));
+      expect(grouped.single.id, before.single.id);
+      expect(expansion.isToolGroupExpanded(grouped.single), isTrue);
+      expect(expansion.isEventExpanded(grouped.single.events.first), isTrue);
+      expansion.toggleToolGroup(before.single, false);
+      expect(expansion.isToolGroupExpanded(grouped.single), isFalse);
       expect(grouped.single.isToolGroup, isTrue);
       expect(grouped.single.events, hasLength(3));
       expect(grouped.single.events[0], first);

@@ -316,8 +316,8 @@ awaiting question renders its question with the localized waiting line and keeps
 the ordinary header, so it shows the same background mark and the same Stop
 while it waits, with its waiting card unchanged and its own row collapsed until
 the reader taps it; an
-awaiting secret or permission row renders its localized waiting line in place
-of the tool body; and a cancelled, timed out or interrupted task renders its
+awaiting secret or permission row renders its localized waiting line outside
+an opened terminal body; and a cancelled, timed out or interrupted task renders its
 localized outcome. A moved terminal command's opened body replaces the
 empty-output placeholder with that background state line - running or finished
 in the background, or the cancelled, timed out or interrupted outcome - keeping
@@ -325,10 +325,10 @@ any earlier output above it and placing the underlined `Open background tasks`
 link on the same line when the panel is reachable and the tool is advertised
 (text only otherwise, never a button or a separate line). A parsed answer always wins over the state, so the row shows
 the real answer live and after a reload, and an older row without the block
-keeps the neutral fallback instead of a new guess. A finished background tool
-joins the ordinary tool run at the place where its result arrived (grouped by
-the ordinary contiguous-tool rule; an entry the Client cannot name stays
-standalone), and its completed terminal title reads `Finished in the background`
+keeps the neutral fallback instead of a new guess. A finished background terminal
+command joins the ordinary contiguous tool run at the place where its result
+arrived. Non-terminal and unnamed results stay standalone. The completed terminal
+title reads `Finished in the background`
 instead of `Ran`, while failed, cancelled and timed out keep their words: the
 Client pairs the machine-origin `background_result` entry with its call
 by task id and draws the entry through the ordinary tile (same icon, name,

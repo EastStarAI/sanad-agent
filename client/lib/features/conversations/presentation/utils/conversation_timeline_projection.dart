@@ -171,12 +171,10 @@ List<ConversationTimelineItem> projectConversationTimeline(
 
   for (final event in events) {
     if (event.isBackgroundResult) {
-      // A finished background tool appears again as the same ordinary tool
-      // row, at the place where its result arrived, and joins the tool run
-      // there like any other tool; an entry with no tool identity keeps its
-      // plain standalone readable row.
+      // Only terminal results join the surrounding tool run. Other results
+      // keep their standalone presentation.
       final toolEvent = _backgroundResultToolEvent(event, callByTaskId[event.backgroundTaskId]);
-      if (toolEvent != null) {
+      if (toolEvent != null && toolEvent.toolName == 'shell_execute') {
         toolRun.add(toolEvent);
         if (toolEvent.toolCallId case final callId? when callId.isNotEmpty) {
           runCallIds.add(callId);
@@ -184,7 +182,7 @@ List<ConversationTimelineItem> projectConversationTimeline(
         continue;
       }
       flushTools();
-      items.add(reuseOrCreate([event], asGroup: false));
+      items.add(reuseOrCreate([toolEvent ?? event], asGroup: false));
       appendPendingCardsFor(event.toolCallId);
       continue;
     }
@@ -295,7 +293,7 @@ CanonicalEvent? _backgroundResultToolEvent(CanonicalEvent entry, CanonicalEvent?
     timestamp: entry.timestamp,
     sessionId: entry.sessionId,
     runId: entry.runId,
-    toolCallId: call?.toolCallId ?? entry.toolCallId,
+    toolCallId: toolName == 'shell_execute' ? call?.toolCallId ?? entry.toolCallId : null,
     metadata: completed ? const {'background_result_finished': true} : null,
     tool: {
       'name': toolName,

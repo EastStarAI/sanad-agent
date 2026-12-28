@@ -287,24 +287,25 @@ void main() {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
+    var opened = 0;
 
     await tester.pumpWidget(
       tileHost(
         movedCommand(output: 'partial output'),
         locale: const Locale('ar'),
         direction: TextDirection.rtl,
-        openBackgroundTasks: () {},
+        openBackgroundTasks: () => opened++,
       ),
     );
     await tester.pump();
 
     expect(tester.takeException(), isNull);
     expect(find.text('يعمل في الخلفية'), findsOneWidget);
-    expect(find.text('فتح مهام الخلفية'), findsOneWidget);
-    expect(
-      Directionality.of(tester.element(find.text('فتح مهام الخلفية'))),
-      TextDirection.rtl,
-    );
+    final link = find.text('فتح مهام الخلفية');
+    expect(link, findsOneWidget);
+    expect(Directionality.of(tester.element(link)), TextDirection.rtl);
+    await tester.tap(link);
+    expect(opened, 1);
   });
 
   Widget host(
@@ -333,6 +334,19 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('an awaiting moved shell call shows the background line when opened', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(
+      host(movedCommand(state: 'awaiting_user'), openBackgroundTasks: () => opened++),
+    );
+    expect(find.text('Running in the background'), findsNothing);
+    await tester.tap(find.byType(InkWell).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Running in the background'), findsOneWidget);
+    await tester.tap(find.text('Open background tasks'));
+    expect(opened, 1);
+  });
 
   CanonicalEvent runningEvent({String tool = 'shell_execute'}) => CanonicalEvent(
     id: 'tool-background-1',
@@ -534,7 +548,7 @@ void main() {
     expect(find.textContaining('task-123'), findsNothing);
   });
 
-  testWidgets('machine background result renders as a system row, never a user bubble, and leaves the first row unchanged', (
+  testWidgets('a background result settles the opened first row live and from reloaded history', (
     tester,
   ) async {
     final mapper = UnifiedDeviceMapper();
@@ -604,9 +618,9 @@ void main() {
                 for (final item in items)
                   if (item.isToolGroup)
                     for (final event in item.events)
-                      EventTile(key: ValueKey(event.id), event: event)
+                      EventTile(key: ValueKey(event.id), event: event, isExpanded: event.background != null ? true : null)
                   else
-                    EventTile(key: ValueKey(item.id), event: item.event),
+                    EventTile(key: ValueKey(item.id), event: item.event, isExpanded: item.event.background != null ? true : null),
               ],
             ),
           ),
@@ -624,6 +638,7 @@ void main() {
     expect(find.byKey(const Key('tool_background_task_id_task-99')), findsNothing);
     expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsOneWidget);
     expect(find.byType(UserMessageTile), findsNothing);
+    expect(find.text('Running in the background'), findsOneWidget);
 
     // Second row arrives: the first row keeps its mark but a finished task has
     // no stop control, live as after a reload.
@@ -639,10 +654,12 @@ void main() {
     // own expandable output.
     final secondRow = find.byKey(const ValueKey('background:task-99:result'));
     expect(secondRow, findsOneWidget);
-    expect(find.byType(TerminalToolTile), findsNothing);
+    expect(find.text('Running in the background'), findsNothing);
+    expect(find.text('Finished in the background'), findsOneWidget);
+    expect(find.byType(TerminalToolTile), findsOneWidget);
     await tester.tap(find.descendant(of: secondRow, matching: find.byType(InkWell)).first);
     await tester.pumpAndSettle();
-    expect(find.byType(TerminalToolTile), findsOneWidget);
+    expect(find.byType(TerminalToolTile), findsNWidgets(2));
     expect(find.text('done'), findsOneWidget);
 
     // Reloaded history produces the exact same two rendered rows.
@@ -693,7 +710,10 @@ void main() {
         },
       ]),
     );
+    await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(buildList(reloaded));
+    expect(find.text('Running in the background'), findsNothing);
+    expect(find.text('Finished in the background'), findsOneWidget);
     expect(find.byType(UserMessageTile), findsNothing);
     expect(find.byKey(const Key('tool_background_mark_task-99')), findsOneWidget);
     expect(find.byKey(const Key('tool_background_task_id_task-99')), findsNothing);

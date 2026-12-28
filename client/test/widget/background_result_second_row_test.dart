@@ -154,8 +154,15 @@ void main() {
       final live = projectConversationTimeline(CanonicalTimelineReconciler.fold(liveEvents(tool, answer)));
       final reloaded = projectConversationTimeline(CanonicalTimelineReconciler.fold(historyEvents(tool, answer)));
 
-      expect(live.expand((item) => item.events), hasLength(2));
-      expect(reloaded.expand((item) => item.events), hasLength(2));
+      for (final timeline in [live, reloaded]) {
+        if (tool == 'shell_execute') {
+          expect(timeline.single.isToolGroup, isTrue);
+          expect(timeline.single.events, hasLength(2));
+        } else {
+          expect(timeline, hasLength(2));
+          expect(timeline.last.isToolGroup, isFalse);
+        }
+      }
       final liveSecond = live.last.events.last;
       final reloadedSecond = reloaded.last.events.last;
       expect(liveSecond.id, reloadedSecond.id);

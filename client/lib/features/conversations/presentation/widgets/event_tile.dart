@@ -733,10 +733,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
   Widget _buildEventBody() {
     // A moved call's first entry is written for the model. While the durable
-    // task waits for the user, the row says so; the question row owns its own
-    // waiting layout in AskUserToolTile.
-    final background = widget.event.background;
-    if (background != null && background.isAwaitingUser && widget.event.toolName != 'system_ask_user') {
+    // task waits, keep the waiting line except in the opened terminal body;
+    // the question row owns its own waiting layout in AskUserToolTile.
+    final tool = widget.event.toolName;
+    if (widget.event.background?.isAwaitingUser == true && tool != 'system_ask_user' && (tool != 'shell_execute' || !_isExpanded)) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
         child: MovedToolWaitingView(event: widget.event),
