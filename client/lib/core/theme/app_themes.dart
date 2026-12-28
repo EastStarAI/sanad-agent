@@ -42,10 +42,10 @@ class _ThemeChrome {
   static const dark = _ThemeChrome(
     scaffold: Color(0xFF252525),
     appBar: Color(0xFF252525),
-    divider: Color(0xFF2C2C2C),
+    divider: Color(0xFF333333),
     card: Color(0xFF1A1A1A),
     dialog: Color(0xFF202020),
-    tooltip: Color(0xFF252525),
+    tooltip: Color(0xFF2C2C2C),
     tooltipText: Colors.white,
   );
 

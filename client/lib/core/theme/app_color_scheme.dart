@@ -48,8 +48,8 @@ class AppColorScheme {
     surface: Color(0xFF141414), // Sidebar
     onSurface: Color(0xFFF4F4F4),
     onSurfaceVariant: Color(0xFFA9A9A9),
-    outline: Color(0xFF343434), // Border
-    outlineVariant: Color(0xFF262626),
+    outline: Color(0xFF3B3B3B), // Border
+    outlineVariant: Color(0xFF2D2D2D),
     surfaceContainerLowest: Color(0xFF0A0A0A),
     surfaceContainerLow: Color(0xFF181818),
     surfaceContainer: Color(0xFF2A2A2A), // Selected/Hover

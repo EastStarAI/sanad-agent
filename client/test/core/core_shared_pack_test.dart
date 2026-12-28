@@ -124,8 +124,8 @@ void main() {
     expect(dark.surfaceContainer, const Color(0xFF2A2A2A));
     expect(dark.surfaceContainerHighest, const Color(0xFF323232));
     expect(dark.surface, const Color(0xFF141414));
-    expect(dark.outline, const Color(0xFF343434));
-    expect(theme.dividerTheme.color, const Color(0xFF2C2C2C));
+    expect(dark.outline, const Color(0xFF3B3B3B));
+    expect(theme.dividerTheme.color, const Color(0xFF333333));
   });
 
   group('AppThemes TooltipTheme', () {

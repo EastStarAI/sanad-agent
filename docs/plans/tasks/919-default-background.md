@@ -35,6 +35,9 @@ dark style's main background is `#252525`, with no other look change.
 - `surfaceContainerHigh` follows the background to `0xFF252525`;
   `surfaceContainer` `0xFF232323` -> `0xFF2A2A2A` and `surfaceContainerHighest`
   `0xFF2B2B2B` -> `0xFF323232` move by the same +7 step and no further.
+- The dark border roles take the same +7 step, because they sit on that background and on
+  those surfaces: `outline` `0xFF3B3B3B`, `outlineVariant` `0xFF2D2D2D`, divider `0xFF333333`,
+  tooltip `0xFF2C2C2C`. Without it the thumb of a switched-off switch disappears.
 - Secondary colours no longer follow the primary since `31501e0f1`; their
   visible readers are reported, not changed.
 - The Agent side has no neutral reference: `agent/lib/core/appearance/appearance_store.dart`
