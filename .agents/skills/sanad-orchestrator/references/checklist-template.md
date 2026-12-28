@@ -17,7 +17,7 @@ _Change rules: `sanad-orchestrator` (`references/delegation-and-briefs.md` "Role
 | Writer | `graphify`; `ponytail`; `sanad-agentic-developer`; `sanad-pull-request-lifecycle` | own worktree; commit; open a pull request; no merge | `sanad` | `<provider-id>` / `<model>` | max |
 | Reviewer | `graphify`; `ponytail`; `sanad-pull-request-review` | read; repairs a weight-1/2 blocking set itself (`review:` commit, small, clear, low-risk) under `sanad-pull-request-review` (D56) | `sanad` | `<provider-id>` / `<model>` | medium |
 | Merge | `sanad-pull-request-lifecycle`; `sanad-repository-maintainer` | update the branch, resolve conflicts, run the landing sequence (`sanad-pull-request-lifecycle`), which removes the plan worktree | `sanad` | `<provider-id>` / `<model>` | max |
-| Planner | `sanad-agentic-developer`; `sanad-planner` | shape cards and decisions on the tracker (in `local` mode the local work items); set rank; comment and badge; never execute, touch a branch, or run an agent | `sanad` | `<provider-id>` / `<model>` | max |
+| Planner | `sanad-agentic-developer`; `sanad-planner` | shape cards and decisions on the tracker (in `local` mode the local work items); set rank; comment; never execute, touch a branch, or run an agent | `sanad` | `<provider-id>` / `<model>` | max |
 | Coordinator | `delegate-task-supervisor`; `sanad-agentic-developer`; `sanad-delegate`; `sanad-orchestrator`; `sanad-planner`; `sanad-pull-request-lifecycle`; `sanad-repository-maintainer` | small simple edits; clean task→plan merges; task worktree cleanup; delegate the rest; never do task work | `sanad` | `<provider-id>` / `<model>` | max |
 | Critic | `ponytail`; `sanad-agentic-developer`; `sanad-pull-request-review` | read-only review of the study or design; reports findings, never edits | `sanad` | `<provider-id>` / `<model>` | max |
 | Tester | `agent-browser`; `jev-dual-brain-automation`; `ponytail`; `sanad-tester` | run tests and live environments it owns; start or stop only a runtime it started or one carrying its tag; no product edits | `sanad` | `<provider-id>` / `<model>` | max |
@@ -65,7 +65,7 @@ memory, and each Test Home gets its own port and worktree._
 
 ## User & machine
 
-- **Coordinator tag:** `<tag>` (D52: the tag names the coordinator first, the machine second). Registry of coordinator tags in use: `<tag>` → `<coordinator> / <machine>`, one line each.
+- **Tracker account:** `<account>` and local profile `<path>`. **Coordinator tag:** `<tag>` (names the coordinator first, the machine second). Registry of coordinator tags in use: `<tag>` → `<coordinator> / <machine>`, one line each.
 - **Language & refs:** `<owner's language; how references are cited>`.
 - **Status form:** `<the owner's language and wording preferences for status reports>` (the form itself: coordinator skill §3).
 - **Agents:** `<which agent each role runs on, and any agent that is forbidden or retired>`.

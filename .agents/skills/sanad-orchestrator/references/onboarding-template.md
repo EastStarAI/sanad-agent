@@ -11,8 +11,8 @@ Record one section per row. The right column names where the value comes from; n
 | Section | What it records | Where the value comes from |
 |---|---|---|
 | Tracker and board | The tracker in use and the board or project this coordinator works on. | The owner names them; the installed tracker CLI shows what exists. |
-| Intent to command | For each intent this skill uses (read card, create card, set status, set rank, link, comment, attach, update description, query by tag): the concrete operation, its arguments, and the field names it reads or writes. | The tracker CLI's own help and README, with the owner confirming names and field types. |
-| Account | The dedicated tracker account for this machine, one account per machine, so the watcher can recognise the coordinator's own changes. | The owner creates it; record only its name, never a credential. |
+| Intent to command | For each intent this skill uses (read card, create card, set status, set rank, link, comment, attach, assign, update description, query by assignee with an optional tag filter): the concrete operation, its arguments, and the field names it reads or writes. | The tracker CLI's own help and README, with the owner confirming names and field types. |
+| Account | The dedicated tracker account and local profile of this coordinator or planner, so the watcher recognises my own changes and the cards assigned to me; several agents can work on one machine. | The owner creates it; record only its name, never a credential. |
 | Credential location | The file that holds the account's credential, its owner-only permissions, and how a prompt is answered. | The owner's installation; record the path, never the value. |
 | Inbox | The reader name and the file holding the inbox read key. | The owner creates the key; record the path, never the value. |
 | Tunnel | The SSH host alias that reaches the inbox through loopback. | The owner; the alias stays in the SSH configuration. |
@@ -33,8 +33,8 @@ The agent does itself:
 
 The agent asks the owner for:
 
-- The tracker account for this machine and its credential.
-- The tag: the agent proposes one when none is registered, and the owner approves it or gives another value (D52).
+- My tracker account and its credential; the owner creates accounts.
+- The tag, naming the coordinator's local resources: the agent proposes one when none is registered, and the owner approves it or gives another value.
 - The inbox read key and the tunnel host.
 - Any value the CLI cannot show, and confirmation of every field name.
 
@@ -50,7 +50,7 @@ The agent never:
 # Onboarding - <machine>
 
 - Tracker / board: <names>
-- Account: <account name> (dedicated to this machine)
+- Account: <account name> (one per coordinator or planner)
 - Credential file: <path>, owner-only
 - Inbox reader: <reader>; key file <path>
 - Tunnel host: <alias>
@@ -69,7 +69,8 @@ The agent never:
 | comment | <operation> | <fields> |
 | attach | <operation> | <fields> |
 | update description | <operation> | <fields> |
-| query by tag | <operation> | <fields> |
+| assign | <operation> | <fields> |
+| query by assignee (optional tag filter) | <operation> | <fields> |
 
 ## Capabilities
 

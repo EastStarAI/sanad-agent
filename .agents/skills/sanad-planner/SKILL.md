@@ -11,9 +11,10 @@ agent. The Coordinator picks cards from `To Do` and runs the work; keeping the r
 lets the owner trust that a card on the board is shaped, not half-built.
 
 Tracker operations in this skill are intents only: read card, create card, set status, set rank,
-link, comment, attach, query by tag. The machine-local onboarding document maps each intent to the
-concrete operation and field names for this machine's tracker. Never write tracker product names,
-identifiers, endpoints, or commands into repository text.
+link, comment, attach, assign, query by assignee (optional tag filter). The machine-local
+onboarding document maps each intent to the concrete operation and field names for this machine's
+tracker. Never write tracker product names, identifiers, endpoints, or commands into repository
+text.
 Read `.agents/skills/sanad-orchestrator/references/tracker-capabilities.md` on demand when a tracker is chosen or onboarded.
 
 ## Work-state mode
@@ -25,7 +26,7 @@ and only the tracker operations change, through this mapping:
 
 | Tracker intent | `local` equivalent |
 |---|---|
-| Read a card, query by tag | Read the matching task entry in the local work-items folder; on one machine no tag filter is needed. |
+| Read a card, query by assignee | Read the matching task entry in the local work-items folder; on one machine no assignee filter is needed. |
 | Create a card | A file in the local work-items folder. |
 | Create a Decision or Discussion card | An entry under the owner's waits, identified as `W<n>`. |
 | Record an owner decision | Resolve its owner-waits entry and record the chosen option there at once, with no extra approval; the entry is canonical. |
@@ -36,7 +37,8 @@ and only the tracker operations change, through this mapping:
 | Link a parent card and its subtasks | A `parent: T<n>` field on the subtask's task line; the parent needs no child list, and a subtask never carries children. |
 | Waiting-on / blocking | The waiting task line carries `blocked-by: W<n>` for an owner wait or `blocked-by: T<n>` for a task wait; an owner-wait entry names the task numbers it blocks, and a blocker with no work item records only its reason in the same field. |
 | Task number without an Issue | The local number `T<n>`, from one counter in the work-items folder: allocated in creation order and never reused. Once the task has an Issue, its Issue number is the task number and the local number stays as an alias. |
-| Comment | A note in the task entry; no badge. |
+| Assign a card | An owner field on the task line, on one machine usually the same. |
+| Comment | A note in the task entry; no signature. |
 | Attach a file | Keep the file beside the task entry and name its path there. |
 | Badge, tag | Not needed. |
 | Watcher wake-up | The owner's messages and supervisor events; the supervisor's external event source stays off. |
@@ -95,12 +97,11 @@ titles and summaries, decisions, and options. Agent-facing detail stays English.
 language in this skill and never pretranslate an option; the "other answer" option is a meaning
 rendered in the owner's language, not an English UI literal.
 
-## Comment badge
+## Comment account
 
-Apply the shared badge contract owned in `sanad-orchestrator` §3 — one final line `Role — TAG`,
-case-insensitive match, nothing after it — to every agent tracker comment you write, never to a
-sub-agent comment. Your Planner tag is the four-character machine part from the machine-local tag
-registry, a hyphen, and the four role characters `PLNR` (for example `MSTD-PLNR`).
+Apply the account contract owned in `sanad-orchestrator` §3: no signature line, the author is your
+account, and a card you create is assigned to the coordinator's account. Never comment as a
+sub-agent.
 
 In `local` mode see "Work-state mode".
 
@@ -154,8 +155,8 @@ whatever needs no decision; the owner asks when something is unclear.
 A Discussion uses the same Title and the same Task reference when there is a card it belongs to,
 lists its questions, and records the result on itself: the Coordinator closes it after the owner's
 reply once the result is recorded on it; a decision or a task that comes out of it gets its own
-card, linked. A Discussion the owner created without a coordinator tag is the owner's: no agent
-tags or closes it.
+card, linked. A Discussion the owner created without an assignee is the owner's: no agent takes
+it or closes it.
 
 In `local` mode see "Work-state mode".
 
