@@ -121,12 +121,13 @@ and fixes across the phone apps.
   unavailable model is retried once, also across a restart.
 - **Secrets.** The Agent uses one owner-only tool to list stored secret names,
   ask you for a value in the secure form, save a value kept in a file, and
-  delete names. Listing never asks; a save asks you to approve the secret name
-  and the exact file path, and whether it replaces an existing secret, reads
-  the file only after that approval, and deletes the file when it lies in the
-  system temporary folder; a delete asks you to approve the exact names. One
-  approval covers only that exact save or delete. Results carry names and
-  outcomes, never values.
+  delete names. Listing never asks. A save asks you to approve the secret name
+  and the exact file path, and whether it replaces an existing secret; it reads
+  the file only after that approval, then tries to delete the file when it lies
+  in the system temporary folder. A delete asks you to approve the exact names.
+  Allow once covers that one request, Allow always covers later requests with
+  the same names and path, and Full access does not ask. Results carry names
+  and outcomes, never values.
 - **Approvals.** A one-time approval belongs to the exact call that asked
   rather than the whole session, the approval wait is not counted in the
   tool's timeout, and a pending permission card survives a restart.
