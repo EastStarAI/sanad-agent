@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -105,10 +107,13 @@ void main() {
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en'), Locale('ar')],
             home: Scaffold(
-              body: ConnectorsTabScreen(
-                device: target ?? device,
-                workspaceId: workspaceId,
-                workspaceName: workspaceName,
+              // Tight, like the expanded body of the Capabilities page.
+              body: SizedBox.expand(
+                child: ConnectorsTabScreen(
+                  device: target ?? device,
+                  workspaceId: workspaceId,
+                  workspaceName: workspaceName,
+                ),
               ),
             ),
           ),
@@ -119,6 +124,23 @@ void main() {
   }
 
   group('directory', () {
+    testWidgets('a pending read paints a strip, not the whole page', (
+      tester,
+    ) async {
+      final pending = Completer<void>();
+      client.pendingCatalog = pending;
+      await pumpTab(tester);
+
+      final indicator = find.byType(LinearProgressIndicator);
+      expect(indicator, findsOneWidget);
+      expect(tester.getSize(indicator).height, lessThanOrEqualTo(8));
+      expect(tester.getTopLeft(indicator).dy, lessThan(40));
+
+      pending.complete();
+      await _pumpFrames(tester);
+      expect(indicator, findsNothing);
+    });
+
     testWidgets(
       'Google Drive row resolves its real catalog id to a bundled icon',
       (tester) async {
@@ -2030,6 +2052,7 @@ class _StubMcpClient extends McpRuntimeClient {
 
   List<McpRuntimeTool> tools = _tools;
   bool failCatalog = false;
+  Completer<void>? pendingCatalog;
   bool failInspection = false;
   bool preserveOtherServersOnSave = false;
   int catalogCalls = 0;
@@ -2065,6 +2088,7 @@ class _StubMcpClient extends McpRuntimeClient {
   }) async {
     catalogCalls++;
     lastCatalogWorkspaceId = workspaceId;
+    await pendingCatalog?.future;
     if (failCatalog) throw StateError('catalog unavailable');
     return catalog;
   }
