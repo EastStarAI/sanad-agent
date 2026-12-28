@@ -11,6 +11,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
+import 'package:sanad_client/features/conversations/data/transport/conversation_background_task_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
@@ -18,6 +19,7 @@ import 'package:sanad_client/features/conversations/data/clients/conversation_re
 import 'package:sanad_client/features/conversations/data/clients/conversation_sessions_owner.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
@@ -42,7 +44,8 @@ class SocketConversationClient
         ConversationClient,
         ConversationOpenHistoryRefreshClient,
         AttachmentSendClient,
-        AttachmentReplayClient {
+        AttachmentReplayClient,
+        BackgroundTaskSourceClient {
   DeviceConfig _config;
   final DeviceEventMapper _mapper;
   final DeviceConversationStore _store;
@@ -50,6 +53,7 @@ class SocketConversationClient
   final _sessionCreatedController = StreamController<Session>.broadcast();
   ConversationCommandGateway? _gateway;
   ConversationCommands? _commands;
+  BackgroundTaskCommands? _backgroundCommands;
   ConversationEventHandler? _eventHandler;
   StreamSubscription<Map<String, dynamic>>? _sessionEventsSubscription;
   StreamSubscription<SocketLifecycleState>? _socketLifecycleSubscription;
@@ -693,6 +697,7 @@ class SocketConversationClient
       controller: socketService,
     );
     _gateway = gateway;
+    _backgroundCommands = BackgroundTaskCommands(gateway: gateway);
     _commands = ConversationCommands(
       gateway: gateway,
       conversationStore: _store,
@@ -744,6 +749,7 @@ class SocketConversationClient
         final sessionPayload = Map<String, dynamic>.from(session as Map);
         final sessionId = (sessionPayload['session_id'] ?? sessionPayload['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
+          _store.applyBackgroundTaskSummary(sessionId, sessionPayload['background_tasks']);
           _store.hydrateSessionState(
             sessionPayload,
             sessionId: sessionId,
@@ -758,6 +764,16 @@ class SocketConversationClient
         nextCursor: payload['next_cursor']?.toString(),
         hasMore: payload['has_more'] == true,
       );
+      return;
+    }
+
+    if (eventName == 'session.background_tasks_changed') {
+      // Live counts of one session: never conversation activity, only the
+      // sidebar summary and the panel's refresh trigger.
+      final sessionId = payload['session_id']?.toString() ?? event['session_id']?.toString();
+      if (sessionId != null && sessionId.isNotEmpty) {
+        _store.applyBackgroundTaskSummary(sessionId, payload['background_tasks']);
+      }
       return;
     }
 
@@ -806,7 +822,26 @@ class SocketConversationClient
     }
     _gateway = null;
     _commands = null;
+    _backgroundCommands = null;
   }
+
+  @override
+  Stream<String> watchBackgroundTasksChanged(DeviceConfig agent) => _store.backgroundTaskSummaries.changed;
+
+  @override
+  Future<AgentBackgroundTaskList?> loadBackgroundTasks(
+    DeviceConfig agent,
+    String sessionId, {
+    int limit = 10,
+    String? cursor,
+  }) async => _backgroundCommands?.readList(sessionId: sessionId, limit: limit, cursor: cursor);
+
+  @override
+  Future<AgentBackgroundTaskOutput?> loadBackgroundTaskOutput(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String taskId,
+  }) async => _backgroundCommands?.readOutput(sessionId: sessionId, taskId: taskId);
 
   @override
   Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) async {

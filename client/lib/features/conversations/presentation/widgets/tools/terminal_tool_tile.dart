@@ -12,9 +12,14 @@ import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.
 class TerminalToolTile extends StatelessWidget {
   final CanonicalEvent event;
 
+  /// The placeholder when the command produced no output; defaults to the
+  /// ordinary "No output returned." line.
+  final String? emptyOutputText;
+
   const TerminalToolTile({
     super.key,
     required this.event,
+    this.emptyOutputText,
   });
 
   @override
@@ -166,7 +171,7 @@ class TerminalToolTile extends StatelessWidget {
                 _buildBackgroundLine(context, background),
               ] else if (stdoutText.isEmpty && stderrText.isEmpty)
                 Text(
-                  AppLocalizations.of(context)!.noOutputReturned,
+                  emptyOutputText ?? AppLocalizations.of(context)!.noOutputReturned,
                   style: AppTypography.mono(
                     fontSize: 11,
                     color: Colors.grey.shade500,

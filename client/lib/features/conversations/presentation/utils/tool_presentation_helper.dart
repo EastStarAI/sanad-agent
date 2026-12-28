@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/workspace_path_utils.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 
 /// The tool call an event really describes.
 ///
@@ -446,10 +447,7 @@ class ToolPresentationHelper {
     listSpans.add(
       TextSpan(
         text: fieldsView ? displayTitle : '$displayTitle: ',
-        style: TextStyle(
-          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
-          fontWeight: FontWeight.w500,
-        ),
+        style: ToolRowTitleText.prefixStyle(context),
       ),
     );
 
@@ -460,10 +458,7 @@ class ToolPresentationHelper {
           TextSpan(
             // The mark keeps an English tool name first in an RTL row.
             text: resolvedDirection == TextDirection.rtl ? '\u200F  $suffix' : '  $suffix',
-            style: TextStyle(
-              color: titleColor,
-              fontWeight: FontWeight.w600,
-            ),
+            style: ToolRowTitleText.detailStyle(titleColor),
           ),
         );
       }
@@ -473,10 +468,7 @@ class ToolPresentationHelper {
       listSpans.add(
         TextSpan(
           text: fileName,
-          style: TextStyle(
-            color: titleColor,
-            fontWeight: FontWeight.w600,
-          ),
+          style: ToolRowTitleText.detailStyle(titleColor),
         ),
       );
 
@@ -510,10 +502,7 @@ class ToolPresentationHelper {
       listSpans.add(
         TextSpan(
           text: fileName,
-          style: TextStyle(
-            color: titleColor,
-            fontWeight: FontWeight.w600,
-          ),
+          style: ToolRowTitleText.detailStyle(titleColor),
         ),
       );
 
@@ -536,10 +525,7 @@ class ToolPresentationHelper {
       listSpans.add(
         TextSpan(
           text: fileName,
-          style: TextStyle(
-            color: titleColor,
-            fontWeight: FontWeight.w600,
-          ),
+          style: ToolRowTitleText.detailStyle(titleColor),
         ),
       );
 
@@ -598,10 +584,7 @@ class ToolPresentationHelper {
       listSpans.add(
         TextSpan(
           text: cleanTitle == 'Grep' ? '"$pattern"' : pattern.toString(),
-          style: TextStyle(
-            color: titleColor,
-            fontWeight: FontWeight.w600,
-          ),
+          style: ToolRowTitleText.detailStyle(titleColor),
         ),
       );
 
@@ -618,10 +601,7 @@ class ToolPresentationHelper {
         listSpans.add(
           TextSpan(
             text: relPath,
-            style: TextStyle(
-              color: titleColor,
-              fontWeight: FontWeight.w600,
-            ),
+            style: ToolRowTitleText.detailStyle(titleColor),
           ),
         );
       }
@@ -632,26 +612,15 @@ class ToolPresentationHelper {
         listSpans.add(
           TextSpan(
             text: details,
-            style: TextStyle(
-              color: titleColor,
-              fontWeight: FontWeight.w600,
-            ),
+            style: ToolRowTitleText.detailStyle(titleColor),
           ),
         );
       }
     }
 
-    return RichText(
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+    return ToolRowTitleText(
+      children: listSpans,
       textDirection: resolvedDirection,
-      text: TextSpan(
-        style: AppTypography.text(context,
-          fontSize: 13,
-          letterSpacing: 0.5,
-        ),
-        children: listSpans,
-      ),
     );
   }
 
