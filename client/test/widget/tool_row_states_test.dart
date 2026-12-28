@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -12,8 +14,10 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_capabilit
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/file_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -828,5 +832,355 @@ void main() {
         reason: 'the duration is the end side',
       );
     }
+  });
+
+  group('generic tool fields view (task 934)', () {
+    CanonicalEvent genericTool({
+      required String toolName,
+      Object? input,
+      Object? output,
+      EventStatus status = EventStatus.done,
+      String id = 'fields-1',
+      int? runtimeMs = 1500,
+    }) => CanonicalEvent(
+      id: id,
+      kind: EventKind.toolCall,
+      status: status,
+      timestamp: DateTime.utc(2026, 1, 1, 12),
+      runtimeMs: runtimeMs,
+      tool: {'name': toolName, 'input': input, 'output': output},
+    );
+
+    CanonicalEvent bridgeCall({
+      String name = 'mcp__clickup__clickup_get_task',
+      Object? arguments,
+      Object? input,
+      Object? output,
+      EventStatus status = EventStatus.done,
+    }) => genericTool(
+      toolName: 'tool_call',
+      input: input ?? {'name': name, 'arguments': arguments},
+      output: output,
+      status: status,
+    );
+
+    Future<void> pumpOpen(
+      WidgetTester tester,
+      CanonicalEvent event, {
+      Locale locale = const Locale('en'),
+      TextDirection? direction,
+      Size? size,
+    }) async {
+      if (size != null) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+      }
+      await tester.pumpWidget(
+        _host(
+          SingleChildScrollView(
+            child: EventTile(event: event, isExpanded: true),
+          ),
+          locale: locale,
+          direction: direction,
+        ),
+      );
+      await tester.pump();
+    }
+
+    String titleOf(WidgetTester tester) => tester
+        .widget<RichText>(
+          find
+              .descendant(
+                of: find.byType(ToolRowLayout),
+                matching: find.byType(RichText),
+              )
+              .first,
+        )
+        .text
+        .toPlainText();
+
+    testWidgets('a bridge call shows the real service and tool with ordered fields instead of JSON', (
+      tester,
+    ) async {
+      final event = bridgeCall(
+        arguments: {
+          'task_id': 'TASK-12',
+          'include': ['comments'],
+        },
+        output: jsonEncode({
+          'id': 'TASK-12',
+          'name': 'Fix the login page',
+          'status': {'status': 'in progress'},
+          'assignees': [
+            {'username': 'Sara'},
+          ],
+          'description': 'The button does not answer...',
+        }),
+      );
+      await pumpOpen(tester, event);
+
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(titleOf(tester), isNot(contains('Tool Call')));
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('Include'), findsOneWidget);
+      expect(find.text('comments'), findsOneWidget);
+      expect(find.text('Name'), findsOneWidget);
+      expect(find.text('Fix the login page'), findsOneWidget);
+      expect(find.text('Status'), findsOneWidget);
+      expect(find.text('in progress'), findsOneWidget);
+      expect(find.text('Assignees'), findsOneWidget);
+      expect(find.text('Sara'), findsOneWidget);
+      expect(find.text('Description'), findsOneWidget);
+      expect(find.text('The button does not answer...'), findsOneWidget);
+      expect(find.text('Input Parameters'), findsNothing);
+      expect(find.text('Output Result'), findsNothing);
+      expect(find.textContaining('{'), findsNothing);
+      expect(find.textContaining('"task_id"'), findsNothing);
+    });
+
+    testWidgets('a bridge input JSON string resolves complete and streaming calls', (tester) async {
+      final complete = genericTool(
+        toolName: 'tool_call',
+        input: jsonEncode({
+          'name': 'mcp__clickup__clickup_get_task',
+          'arguments': {'task_id': 'TASK-12'},
+        }),
+        output: 'All good',
+      );
+      await pumpOpen(tester, complete);
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('TASK-12'), findsOneWidget);
+
+      final streaming = genericTool(
+        toolName: 'tool_call',
+        input:
+            '{"name": "mcp__clickup__clickup_get_task", "arguments": {"task_id": "TASK-12", "include": ["comm',
+        status: EventStatus.running,
+      );
+      await pumpOpen(tester, streaming);
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(find.text('Input Parameters'), findsOneWidget);
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('TASK-12'), findsOneWidget);
+      expect(find.text('Executing tool...'), findsOneWidget);
+      expect(find.textContaining('"arguments"'), findsNothing);
+    });
+
+    testWidgets('a direct MCP call does not repeat the server name and unwraps content blocks', (
+      tester,
+    ) async {
+      final event = genericTool(
+        toolName: 'mcp__clickup__clickup_get_task',
+        input: {
+          'task_id': 'TASK-12',
+          'include': ['comments'],
+        },
+        output: jsonEncode({
+          'content': [
+            {'type': 'text', 'text': 'Task TASK-12: Fix the login page'},
+          ],
+          'isError': false,
+        }),
+      );
+      await pumpOpen(tester, event);
+
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(titleOf(tester), isNot(contains('Clickup')));
+      expect(find.text('Task TASK-12: Fix the login page'), findsOneWidget);
+      expect(find.textContaining('"content"'), findsNothing);
+      expect(find.textContaining('"isError"'), findsNothing);
+    });
+
+    testWidgets('an internal tool uses the fields view with a rule-based main input', (tester) async {
+      final event = genericTool(
+        toolName: 'memory',
+        input: {
+          'action': 'add',
+          'target': 'memory',
+          'content': 'Always answer briefly',
+        },
+        output: 'Saved to project memory',
+      );
+      await pumpOpen(tester, event);
+
+      expect(titleOf(tester), 'Memory  add');
+      expect(find.text('Action'), findsOneWidget);
+      expect(find.text('add'), findsOneWidget);
+      expect(find.text('Target'), findsOneWidget);
+      expect(find.text('memory'), findsOneWidget);
+      expect(find.text('Content'), findsOneWidget);
+      expect(find.text('Always answer briefly'), findsOneWidget);
+      expect(find.text('Saved to project memory'), findsOneWidget);
+      expect(find.textContaining('"action"'), findsNothing);
+    });
+
+    testWidgets('nested objects show a telling value or indented fields and a list is one line per item', (
+      tester,
+    ) async {
+      final event = genericTool(
+        toolName: 'mcp__clickup__get_task',
+        input: {'task_id': 'TASK-12'},
+        output: jsonEncode({
+          'name': 'Fix the login page',
+          'status': {'status': 'in progress'},
+          'assignees': [
+            {'username': 'Sara'},
+            {'username': 'Omar'},
+          ],
+          'tags': ['bug', 'ui'],
+          'meta': {'priority': 'high', 'story_points': 3},
+        }),
+      );
+      await pumpOpen(tester, event);
+
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(find.text('Status'), findsOneWidget);
+      expect(find.text('in progress'), findsOneWidget);
+      expect(find.text('Sara'), findsOneWidget);
+      expect(find.text('Omar'), findsOneWidget);
+      expect(find.text('bug'), findsOneWidget);
+      expect(find.text('ui'), findsOneWidget);
+      expect(find.text('Priority'), findsOneWidget);
+      expect(find.text('high'), findsOneWidget);
+      expect(find.text('Story points'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
+      expect(tester.getCenter(find.text('Sara')).dy, lessThan(tester.getCenter(find.text('Omar')).dy));
+      expect(tester.getCenter(find.text('bug')).dy, lessThan(tester.getCenter(find.text('ui')).dy));
+      expect(find.textContaining('{'), findsNothing);
+      expect(find.textContaining('"'), findsNothing);
+    });
+
+    testWidgets('a plain or unparsable result is shown as text and long text uses the markdown renderer', (
+      tester,
+    ) async {
+      await pumpOpen(
+        tester,
+        genericTool(
+          toolName: 'memory',
+          input: {'action': 'read'},
+          output: '{not valid json',
+        ),
+      );
+      expect(find.text('{not valid json'), findsOneWidget);
+      expect(find.text('Input Parameters'), findsNothing);
+
+      final longText =
+          '${'A long descriptive line that explains the outcome. ' * 3}\n\n- first point\n- second point';
+      await pumpOpen(
+        tester,
+        genericTool(
+          toolName: 'memory',
+          input: {'action': 'read'},
+          output: longText,
+        ),
+      );
+      expect(find.byType(AppMarkdownRenderer), findsOneWidget);
+    });
+
+    testWidgets('Show original JSON switches to the raw input and output and back', (tester) async {
+      final event = bridgeCall(
+        arguments: {'task_id': 'TASK-12'},
+        output: jsonEncode({'name': 'Fix the login page'}),
+      );
+      await pumpOpen(tester, event);
+
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('Show original JSON'), findsOneWidget);
+      await tester.tap(find.text('Show original JSON'));
+      await tester.pump();
+
+      expect(find.text('Hide original JSON'), findsOneWidget);
+      expect(find.text('Input Parameters'), findsOneWidget);
+      expect(find.text('Output Result'), findsOneWidget);
+      expect(find.textContaining('"name": "mcp__clickup__clickup_get_task"'), findsOneWidget);
+      expect(find.textContaining('"task_id": "TASK-12"'), findsOneWidget);
+      expect(find.textContaining('{\n  "name": "Fix the login page"\n}'), findsOneWidget);
+      expect(find.text('Task id'), findsNothing);
+
+      await tester.tap(find.text('Hide original JSON'));
+      await tester.pump();
+      expect(find.text('Show original JSON'), findsOneWidget);
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('Input Parameters'), findsNothing);
+    });
+
+    testWidgets('the fields view fits a 360 px phone without overflow', (tester) async {
+      await pumpOpen(
+        tester,
+        bridgeCall(
+          arguments: {
+            'task_id': 'TASK-12',
+            'description':
+                'A very long description that must wrap inside the value column at a phone width without overflowing the row.',
+            'include': ['comments', 'attachments', 'custom_fields'],
+          },
+          output: jsonEncode({
+            'name': 'Fix the login page',
+            'description': 'The button does not answer on the first tap and the form stays open.',
+          }),
+        ),
+        size: const Size(360, 800),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('Task id'), findsOneWidget);
+
+      await tester.tap(find.text('Show original JSON'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Hide original JSON'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Arabic keeps field names at the start while values keep their own direction', (
+      tester,
+    ) async {
+      const arabicValue = 'الزر لا يستجيب عند أول لمسة';
+      await pumpOpen(
+        tester,
+        genericTool(
+          toolName: 'mcp__clickup__get_task',
+          input: {'task_id': 'TASK-12', 'description': arabicValue},
+          output: 'تم',
+        ),
+        locale: const Locale('ar'),
+        direction: TextDirection.rtl,
+      );
+
+      expect(find.text('عرض JSON الأصلي'), findsOneWidget);
+      final label = find.text('Task id');
+      final value = find.text('TASK-12');
+      expect(label, findsOneWidget);
+      expect(tester.getRect(label).left, lessThan(tester.getRect(value).left));
+      expect(Directionality.of(tester.element(label)), TextDirection.ltr);
+      expect(
+        tester.widget<Text>(find.text(arabicValue)).textDirection,
+        TextDirection.rtl,
+      );
+
+      await tester.tap(find.text('عرض JSON الأصلي'));
+      await tester.pump();
+      expect(find.text('إخفاء JSON الأصلي'), findsOneWidget);
+      expect(find.text('معطيات الإدخال'), findsOneWidget);
+      await tester.tap(find.text('إخفاء JSON الأصلي'));
+      await tester.pump();
+      expect(find.text('عرض JSON الأصلي'), findsOneWidget);
+    });
+
+    testWidgets('a bridged file tool keeps its own file view', (tester) async {
+      final event = bridgeCall(
+        input: {'name': 'file_read', 'arguments': {'path': '/repo/notes.txt'}},
+        output: jsonEncode({
+          'type': 'text',
+          'file': {'content': 'hello'},
+        }),
+      );
+      await pumpOpen(tester, event);
+
+      expect(find.byType(FileToolTile), findsOneWidget);
+      expect(titleOf(tester), 'Read: notes.txt');
+    });
   });
 }

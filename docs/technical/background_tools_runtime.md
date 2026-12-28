@@ -319,7 +319,8 @@ the reader taps it; an
 awaiting secret or permission row renders its localized waiting line outside
 an opened terminal body; and a cancelled, timed out or interrupted task renders its
 localized outcome. A moved terminal command's opened body replaces the
-empty-output placeholder with that background state line - running or finished
+empty-output placeholder with that background state line - `Waiting for you`
+while the command awaits permission, running or finished
 in the background, or the cancelled, timed out or interrupted outcome - keeping
 any earlier output above it and placing the underlined `Open background tasks`
 link on the same line when the panel is reachable and the tool is advertised

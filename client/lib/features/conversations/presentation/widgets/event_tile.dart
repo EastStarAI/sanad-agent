@@ -170,7 +170,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       _isExpanded =
           widget.event.kind == EventKind.userMessage ||
           widget.event.kind == EventKind.finalAnswer ||
-          widget.event.isMediaToolEvent;
+          widget.event.isMediaToolEvent ||
+          ToolPresentationHelper.rendersAsMediaCard(widget.event);
     }
 
     if (_isExpanded) {
@@ -733,8 +734,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
   Widget _buildEventBody() {
     // A moved call's first entry is written for the model. While the durable
-    // task waits, keep the waiting line except in the opened terminal body;
-    // the question row owns its own waiting layout in AskUserToolTile.
+    // task waits, keep the waiting line except in the opened terminal body,
+    // which shows its own waiting line; the question row owns its waiting
+    // layout in AskUserToolTile.
     final tool = widget.event.toolName;
     if (widget.event.background?.isAwaitingUser == true && tool != 'system_ask_user' && (tool != 'shell_execute' || !_isExpanded)) {
       return Padding(
@@ -812,8 +814,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       );
     }
 
-    final rawName = widget.event.toolName ?? '';
-    final cleanName = ToolPresentationHelper.cleanToolTitle(rawName);
+    final resolved = ToolPresentationHelper.resolveToolCall(widget.event);
+    final cleanName = ToolPresentationHelper.cleanToolTitle(resolved.name);
     if (widget.event.kind == EventKind.toolCall) {
       if (cleanName == 'Read' || cleanName == 'Write' || cleanName == 'Edit') {
         final fileName = ToolPresentationHelper.getToolDetailSuffix(
@@ -856,14 +858,15 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   }
 
   Widget _buildToolContent() {
-    final toolName = widget.event.toolName ?? '';
-    final category = ToolPresentationHelper.cleanToolTitle(toolName);
+    final event = widget.event;
+    final resolved = ToolPresentationHelper.resolveToolCall(event);
+    final category = ToolPresentationHelper.cleanToolTitle(resolved.name);
     // A completed `system_screenshot` without media metadata is a text-only
     // outcome (route without image input, or a capture rejected by the image
     // policy) and keeps the regular tool presentation below.
-    if (widget.event.rendersAsMediaCard) {
+    if (ToolPresentationHelper.rendersAsMediaCard(event)) {
       return ViewImageToolCard(
-        event: widget.event,
+        event: resolved.effectiveEvent,
         loader: widget.viewImageMediaLoader,
       );
     }
@@ -874,20 +877,22 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     if (category == 'Ran') {
       return Directionality(
         textDirection: TextDirection.ltr,
-        child: TerminalToolTile(event: widget.event),
+        child: TerminalToolTile(event: resolved.effectiveEvent),
       );
     }
 
-    final details = ToolPresentationHelper.getToolDetailSuffix(widget.event);
+    final details = ToolPresentationHelper.getToolDetailSuffix(event);
 
-    // If we could not extract any suffix details, fall back to the old GenericToolTile (input/output JSON)
+    // No suffix details: a tool with no dedicated view, or a bridged tool that
+    // cannot present itself, uses the fields view.
     if (details.isEmpty) {
       return Directionality(
         textDirection: TextDirection.ltr,
-        child: GenericToolTile(event: widget.event),
+        child: GenericToolTile(event: event),
       );
     }
 
+    final effectiveEvent = resolved.effectiveEvent;
     switch (category) {
       case 'Read':
       case 'Write':
@@ -897,7 +902,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         return Directionality(
           textDirection: TextDirection.ltr,
           child: FileToolTile(
-            event: widget.event,
+            event: effectiveEvent,
             isFullyExpanded: _isExpanded && _expansionController.isCompleted,
             // A tool row's path is untrusted conversation text; the panel's
             // open intent only forwards it to the viewer's Agent request.
@@ -906,18 +911,15 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         );
       case 'Search Web':
       case 'Fetch':
-        return WebToolTile(event: widget.event);
+        return WebToolTile(event: effectiveEvent);
       case 'Ask':
-        return AskUserToolTile(event: widget.event);
+        return AskUserToolTile(event: effectiveEvent);
       case 'Skill Load':
-        return SkillLoadToolTile(event: widget.event);
-      // todo : Memory presentation remains suspended until its UI is fixed.
-      // case 'Memory':
-      //   return MemoryToolTile(event: widget.event);
+        return SkillLoadToolTile(event: effectiveEvent);
       default:
         return Directionality(
           textDirection: TextDirection.ltr,
-          child: GenericToolTile(event: widget.event),
+          child: GenericToolTile(event: event),
         );
     }
   }
