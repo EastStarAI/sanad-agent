@@ -83,8 +83,12 @@ the wire shapes live in §4.7 of
   (`interfaces/platforms/sanad_gateway/handlers/`) owns the two reads.
   `get_background_tasks` answers the session's live tasks (`running` and
   `awaiting_user`) from the durable rows plus the registry, and one keyset page
-  of finished tasks, newest finish first (10 by default, 50 at most, opaque
-  session-bound cursor). `get_background_task_output` answers a running task's
+  of finished command tasks, newest finish first (10 by default, 50 at most,
+  opaque session-bound cursor). A finished question or secret request is
+  filtered out by the page query (`commandsOnly`), so the page still has its
+  full size and the cursor is right with them in between; those tools appear
+  only in `live` while they wait, and the model's own `findListForSession` view
+  is unchanged. `get_background_task_output` answers a running task's
   latest partial output from the registry (bounded to the last 8000
   characters) and a finished task's delivered result from its stored second
   entry: the pinned `Output:` section, or the entry text itself for a card

@@ -1469,8 +1469,12 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
     from the durable `background_tool_tasks` rows plus the live registry. It is
     the same on every page and never reads the loaded history window, so a task
     that moved more than 100 messages ago is still listed.
-  - `finished` is one page of the session's finished tasks, newest finish first;
-    `has_more` with `next_cursor` walks it with no gap and no repeat.
+  - `finished` is one page of the session's finished command tasks, newest
+    finish first; `has_more` with `next_cursor` walks it with no gap and no
+    repeat. A finished question or secret request never appears there: the
+    query filters those tool names out, so the page still fills to `limit` and
+    the cursor stays right with them in between. They are listed only in
+    `live` while they wait.
   - One item carries `task_id`, `tool_call_id`, `tool_name`, `arguments` (the
     display projection the ordinary row uses, names only for a secret request),
     `state`, `started_at`, optional `moved_at`/`finished_at`/`runtime_ms` and no
@@ -1494,7 +1498,9 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
   - A running task answers its latest partial output from the live registry,
     bounded to the last 8000 characters (`truncated: true` when cut). A finished
     task answers its delivered result from the stored second entry: the pinned
-    `Output:` section, and for a card answer the entry text itself. While that
+    `    Output:` section, and for a card answer the entry text itself (a finished
+    question or secret request still answers by its task id, though the list
+    does not show it). While that
     entry is still owed, the reply is the delivery owner's settled result
     projected exactly as the entry will be, under the same bound. Another
     session's task or an unknown id answers `error` with code `task_not_found`;

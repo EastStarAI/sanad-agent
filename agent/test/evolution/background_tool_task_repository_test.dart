@@ -512,6 +512,54 @@ void main() {
       );
     });
 
+    test('a commands-only page skips interactive tasks; the model list keeps them', () {
+      final base = DateTime.utc(2026, 12, 28, 8);
+      BackgroundToolTaskRecord finished(
+        String taskId,
+        int minute,
+        String toolName,
+      ) => BackgroundToolTaskRecord(
+        taskId: taskId,
+        sessionId: sessionId,
+        toolCallId: 'call-$taskId',
+        toolName: toolName,
+        runId: 'run-1',
+        generation: 3,
+        status: BackgroundToolTaskStatus.delivered,
+        movedAt: base,
+        createdAt: base,
+        updatedAt: base.add(Duration(minutes: minute)),
+      );
+      tasks.insertTask(finished('task-shell-a', 0, 'shell_execute'));
+      tasks.insertTask(finished('task-asked', 1, 'system_ask_user'));
+      tasks.insertTask(finished('task-secret', 2, 'system_request_secret'));
+      tasks.insertTask(finished('task-shell-b', 3, 'shell_execute'));
+
+      final first = tasks.findFinishedPage(
+        sessionId,
+        limit: 1,
+        commandsOnly: true,
+      );
+      expect(first.records.single.taskId, 'task-shell-b');
+      expect(first.hasMore, isTrue);
+      final rest = tasks.findFinishedPage(
+        sessionId,
+        limit: 10,
+        beforeUpdatedAt: first.records.single.updatedAt,
+        beforeTaskId: first.records.single.taskId,
+        commandsOnly: true,
+      );
+      expect(rest.records.map((task) => task.taskId), ['task-shell-a']);
+      expect(rest.hasMore, isFalse);
+
+      final modelList = tasks.findListForSession(sessionId);
+      expect(
+        modelList.recentFinished.map((task) => task.taskId),
+        ['task-shell-a', 'task-asked', 'task-secret', 'task-shell-b'],
+      );
+      expect(modelList.olderFinishedCount, 0);
+    });
+
     test('delivery keeps the finish place and the list view reads the same rows', () {
       final base = DateTime.utc(2026, 12, 28, 9);
       BackgroundToolTaskRecord finished(String taskId, int minute) =>

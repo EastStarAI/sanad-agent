@@ -81,11 +81,14 @@ class BackgroundTaskQueryHandler {
     }
     final records = _records;
     final live = records?.findUnfinishedTasksForSession(sessionId) ?? const [];
+    // The finished section lists terminal command tasks only; a question or a
+    // secret request is shown while it waits, never among finished tasks.
     final page = records?.findFinishedPage(
           sessionId,
           limit: limit,
           beforeUpdatedAt: pageCursor?.updatedAt,
           beforeTaskId: pageCursor?.taskId,
+          commandsOnly: true,
         ) ??
         (records: const <BackgroundToolTaskRecord>[], hasMore: false);
     final entries = _sessionManager.db.activeMessagesByMessageIds(

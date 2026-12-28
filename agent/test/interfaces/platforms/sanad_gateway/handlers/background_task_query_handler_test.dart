@@ -359,6 +359,95 @@ void main() {
       );
     });
 
+    test('finished holds shell tasks only, full pages across two pages', () {
+      final base = DateTime.utc(2026, 12, 28, 8);
+      final shellIds = <String>[];
+      final interactiveIds = <String>[];
+      // Every third finish is a question or a secret request.
+      for (var index = 0; index < 25; index++) {
+        final at = base.add(Duration(minutes: index));
+        if (index % 3 == 1) {
+          final id = 'task-asked-$index';
+          interactiveIds.add(id);
+          addFinishedTask(
+            taskId: id,
+            at: at,
+            toolName: index.isEven
+                ? 'system_ask_user'
+                : 'system_request_secret',
+            body: 'answered',
+          );
+        } else {
+          final id = 'task-shell-$index';
+          shellIds.add(id);
+          addFinishedTask(taskId: id, at: at, runtimeMs: 1000);
+        }
+      }
+      moveLiveTask(
+        toolCallId: 'call-question',
+        toolName: 'system_ask_user',
+        arguments: const {'question': 'Which branch?'},
+      );
+      moveLiveTask(
+        toolCallId: 'call-secret',
+        toolName: 'system_request_secret',
+        arguments: const {'fields': <Object>[]},
+      );
+      moveLiveTask(toolCallId: 'call-waiting');
+
+      final first = payloadOf(handler.buildListEnvelope(listEvent(limit: 10)));
+      final firstFinished = (first[BackgroundTaskSourceWire.finishedKey] as List)
+          .cast<Map<String, dynamic>>();
+      expect(
+        firstFinished.map(
+          (item) => item[BackgroundTaskSourceWire.taskId],
+        ),
+        shellIds.reversed.take(10),
+      );
+      expect(first[BackgroundTaskSourceWire.hasMoreKey], isTrue);
+      final cursor = first[BackgroundTaskSourceWire.nextCursorKey];
+      expect(cursor, isA<String>());
+      expect(
+        firstFinished.every(
+          (item) => item[BackgroundTaskSourceWire.toolName] == 'shell_execute',
+        ),
+        isTrue,
+      );
+      final liveNames = (first[BackgroundTaskSourceWire.liveKey] as List)
+          .cast<Map<String, dynamic>>()
+          .map((item) => item[BackgroundTaskSourceWire.toolName]);
+      expect(liveNames, containsAll(<String>[
+        'shell_execute',
+        'system_ask_user',
+        'system_request_secret',
+      ]));
+
+      final second = payloadOf(
+        handler.buildListEnvelope(listEvent(limit: 10, cursor: cursor)),
+      );
+      final secondFinished =
+          (second[BackgroundTaskSourceWire.finishedKey] as List)
+              .cast<Map<String, dynamic>>();
+      expect(
+        secondFinished.map(
+          (item) => item[BackgroundTaskSourceWire.taskId],
+        ),
+        shellIds.reversed.skip(10),
+      );
+      expect(secondFinished, hasLength(7));
+      expect(second[BackgroundTaskSourceWire.hasMoreKey], isFalse);
+      expect(
+        second.containsKey(BackgroundTaskSourceWire.nextCursorKey),
+        isFalse,
+      );
+      final listed = {
+        ...firstFinished.map((item) => item[BackgroundTaskSourceWire.taskId]),
+        ...secondFinished.map((item) => item[BackgroundTaskSourceWire.taskId]),
+      };
+      expect(listed.intersection(interactiveIds.toSet()), isEmpty);
+      expect(listed, hasLength(shellIds.length));
+    });
+
     test('a settled task whose entry is owed lists its state and arguments', () async {
       final pending = await settleWithOwedEntry();
 
