@@ -15,6 +15,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_cre
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 
 import '../support/isolated_sanad_test_home.dart';
+import '../support/live_agent_process.dart';
 
 /// Records every probed URL and answers from an in-memory endpoint map.
 ///
@@ -85,43 +86,11 @@ void main() {
   late Directory home;
   late Directory otherHome;
   late _RecordingHttpClient client;
-  late Process liveOwner;
-  late int liveOwnerPid;
-  Directory? liveOwnerLinkRoot;
+  late LiveAgentProcess liveOwner;
 
-  setUpAll(() async {
-    if (Platform.isWindows) {
-      liveOwner = await Process.start('powershell', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Start-Sleep 3600 # sanad',
-      ]);
-    } else {
-      final located = Process.runSync('which', ['sleep']);
-      final sleep = located.exitCode == 0
-          ? (located.stdout as String).trim()
-          : (Platform.isMacOS ? '/bin/sleep' : '/usr/bin/sleep');
-      liveOwnerLinkRoot = Directory.systemTemp.createTempSync('sanad-owner-');
-      final link = p.join(liveOwnerLinkRoot!.path, 'sanad-sleep');
-      Link(link).createSync(sleep);
-      liveOwner = await Process.start(link, ['3600']);
-    }
-    liveOwnerPid = liveOwner.pid;
-    unawaited(liveOwner.stdout.drain<void>());
-    unawaited(liveOwner.stderr.drain<void>());
-  });
+  setUpAll(() async => liveOwner = await LiveAgentProcess.start());
 
-  tearDownAll(() async {
-    liveOwner.kill(ProcessSignal.sigkill);
-    await liveOwner.exitCode.timeout(
-      const Duration(seconds: 2),
-      onTimeout: () => -1,
-    );
-    if (liveOwnerLinkRoot?.existsSync() ?? false) {
-      liveOwnerLinkRoot!.deleteSync(recursive: true);
-    }
-  });
+  tearDownAll(() => liveOwner.stop());
 
   /// Writes [contents], then restricts the file to 0600 on POSIX so the readers
   /// that now require owner-only files accept it.
@@ -147,7 +116,7 @@ void main() {
         'home_id': homeId ?? sanadHomeIdentity(selected.path),
         'host': host,
         'port': port,
-        'pid': ownerProcessId ?? liveOwnerPid,
+        'pid': ownerProcessId ?? liveOwner.pid,
       }),
     );
   }
