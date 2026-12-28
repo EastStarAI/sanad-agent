@@ -191,8 +191,10 @@ Delivery has two equivalent representations sharing the same `message_id`,
 
 On the Client, `UnifiedDeviceMapper` maps `hook_output` (and legacy user rows
 whose metadata has `origin_kind: hook`) to an informational event with the
-durable message id, and `EventTile` draws it through the collapsed
-`BackgroundResultEventTile` layout with the terminal icon, localized
-`SessionStart hook output` label, and source suffix. Expanding reveals the raw
-output. The Client adds `hook_output` to the streaming event types so a live
-delivery reaches an open conversation.
+durable message id, and `EventTile` draws it with `HookOutputEventTile` using the
+ordinary finished tool-row parts: `Icons.phishing_rounded` in the tool icon size
+and colour, the localized `Hook: SessionStart` title with the source suffix as
+muted detail, and no timer, status mark, extra control, or end-side item. Expanding reveals the plain output as selectable text
+in `ToolRowExpandedBox`. The row stays standalone between tool groups with no
+background controls. The Client adds `hook_output` to the streaming event types
+so a live delivery reaches an open conversation.

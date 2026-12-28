@@ -212,21 +212,17 @@ class _BackgroundResultEventTileState extends State<BackgroundResultEventTile> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context)!;
-    final isHook = widget.event.isHookOutput;
     final taskId = widget.event.backgroundTaskId;
-    final keyId = isHook ? (widget.event.messageId ?? widget.event.id) : (taskId ?? widget.event.id);
-    final statusLabel = isHook ? l10n.hookOutputLabel(widget.event.hookEvent) : _statusLabel(l10n);
-    final hookSource = isHook ? widget.event.hookSource : null;
-    final (icon, iconColor) = isHook
-        ? (Icons.terminal_rounded, colorScheme.onSurfaceVariant)
-        : switch (widget.event.status) {
-            EventStatus.error => (Icons.error_outline, colorScheme.error),
-            EventStatus.cancelled => (
-              Icons.cancel_outlined,
-              colorScheme.onSurfaceVariant,
-            ),
-            _ => (Icons.check_circle_outline, colorScheme.primary),
-          };
+    final keyId = taskId ?? widget.event.id;
+    final statusLabel = _statusLabel(l10n);
+    final (icon, iconColor) = switch (widget.event.status) {
+      EventStatus.error => (Icons.error_outline, colorScheme.error),
+      EventStatus.cancelled => (
+        Icons.cancel_outlined,
+        colorScheme.onSurfaceVariant,
+      ),
+      _ => (Icons.check_circle_outline, colorScheme.primary),
+    };
     final timestampText = EventMetadataFormatter.timestampText(
       widget.event.timestamp,
       context,
@@ -250,7 +246,7 @@ class _BackgroundResultEventTileState extends State<BackgroundResultEventTile> {
                     label: statusLabel,
                     button: body.isNotEmpty,
                     child: InkWell(
-                      key: Key(isHook ? 'hook-output-event-$keyId' : 'background-result-event-$keyId'),
+                      key: Key('background-result-event-$keyId'),
                       onTap: body.isEmpty ? null : () => setState(() => _expanded = !_expanded),
                       borderRadius: BorderRadius.circular(8),
                       child: Padding(
@@ -278,18 +274,7 @@ class _BackgroundResultEventTileState extends State<BackgroundResultEventTile> {
                                 ),
                               ),
                             ),
-                            if (hookSource != null && hookSource.isNotEmpty) ...[
-                              const SizedBox(width: 6),
-                              Text(
-                                hookSource,
-                                key: Key('hook-output-source-$keyId'),
-                                style: AppTypography.mono(
-                                  fontSize: 10.5,
-                                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
-                                ),
-                              ),
-                            ],
-                            if (!isHook && taskId != null && taskId.isNotEmpty) ...[
+                            if (taskId != null && taskId.isNotEmpty) ...[
                               const SizedBox(width: 6),
                               Tooltip(
                                 message: taskId,

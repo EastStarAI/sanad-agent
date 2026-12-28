@@ -83,7 +83,7 @@
   "sendToBackground": "أرسل إلى الخلفية",
   "cancelToolCall": "إلغاء استدعاء الأداة",
   "backgroundChipLabel": "في الخلفية",
-  "hookOutputLabel": "مخرجات خطاف {event}",
+  "hookTitlePrefix": "خطاف: ",
   "backgroundResultFinished": "انتهت المهمة الخلفية",
   "backgroundResultFailed": "فشلت المهمة الخلفية",
   "backgroundResultTimedOut": "انتهت مهلة المهمة الخلفية",

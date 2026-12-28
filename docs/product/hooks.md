@@ -110,13 +110,15 @@ omitted.
 
 ## Viewing the result
 
-When a hook produces output, the conversation shows one collapsed entry labelled
-`SessionStart hook output` with its condition (`startup`, `resume`, or `compact`)
-beside it. Expand the entry to read the output. It does not replace or appear as
-a user message, does not change the conversation title, unread state,
-notification state, or user-message count, and remains readable in an older
-Client; a Client that does not know the hook entry type safely shows nothing for
-it.
+When a hook produces output, the conversation shows one collapsed row with the
+ordinary finished tool-row look: the hook icon, the localized title
+`Hook: SessionStart`, and its condition (`startup`, `resume`, or `compact`) as
+muted detail. Expand the row to read the output as plain selectable
+text in the shared tool expanded box. It is not a tool call, takes its own row
+between tool groups, and does not replace or appear as a user message, does not
+change the conversation title, unread state, notification state, or user-message
+count, and remains readable in an older Client; a Client that does not know the
+hook entry type safely shows nothing for it.
 
 Startup and resume hooks run at most once per conversation for the lifetime of
 the running Agent process. Compact hooks run after every completed compaction;

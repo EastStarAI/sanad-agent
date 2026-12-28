@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
@@ -16,6 +18,56 @@ void main() {
     'hook_source': 'compact',
     'received_at': '2026-12-28T10:00:00.000Z',
   };
+
+  CanonicalEvent hookEvent({String text = content}) => mapper.mapLiveEvent({
+    'event': 'hook_output',
+    'payload': {
+      'session_id': 's1',
+      'content': text,
+      'timestamp': '2026-12-28T10:00:00.000Z',
+      'message_id': messageId,
+      'origin_kind': 'hook',
+      'hook_event': 'SessionStart',
+      'hook_source': 'compact',
+      'metadata': metadata,
+    },
+  })!;
+
+  CanonicalEvent toolEvent({required String id, String toolCallId = 'call'}) => CanonicalEvent(
+    id: id,
+    kind: EventKind.toolCall,
+    status: EventStatus.done,
+    timestamp: DateTime.utc(2026, 12, 28, 10),
+    toolCallId: toolCallId,
+    tool: {
+      'name': 'shell_execute',
+      'input': {'command': 'echo finished'},
+      'output': 'finished',
+    },
+    runtimeMs: 400,
+  );
+
+  Widget host(
+    CanonicalEvent event, {
+    Locale locale = const Locale('en'),
+  }) => MaterialApp(
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Scaffold(
+      body: SingleChildScrollView(child: EventTile(event: event)),
+    ),
+  );
+
+  String hookTitle(WidgetTester tester) => tester
+      .widget<RichText>(
+        find.descendant(
+          of: find.byType(ToolRowTitleText),
+          matching: find.byType(RichText),
+        ),
+      )
+      .text
+      .toPlainText();
 
   test('live and reloaded hook entries share one collapsed canonical entry', () {
     final live = mapper.mapLiveEvent({
@@ -56,36 +108,105 @@ void main() {
     }
   });
 
-  testWidgets('hook output starts collapsed and expands on tap', (tester) async {
-    final event = mapper.mapLiveEvent({
-      'event': 'hook_output',
-      'payload': {
-        'session_id': 's1',
-        'content': content,
-        'timestamp': '2026-12-28T10:00:00.000Z',
-        'message_id': messageId,
-        'origin_kind': 'hook',
-        'hook_event': 'SessionStart',
-        'hook_source': 'compact',
-        'metadata': metadata,
-      },
-    })!;
+  testWidgets('hook row matches a finished shell row height and uses its own icon', (
+    tester,
+  ) async {
+    final hook = hookEvent();
 
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(body: EventTile(event: event)),
-      ),
-    );
+    await tester.pumpWidget(host(hook));
+    final hookHeight = tester.getSize(find.byType(EventTile)).height;
+    await tester.pumpWidget(host(toolEvent(id: 'shell', toolCallId: 'call-shell')));
+    final shellHeight = tester.getSize(find.byType(EventTile)).height;
+    expect(hookHeight, shellHeight);
 
-    expect(find.text('SessionStart hook output'), findsOneWidget);
-    expect(find.text('compact'), findsOneWidget);
-    expect(find.text(content), findsNothing);
+    await tester.pumpWidget(host(hook));
+    final iconFinder = find.byIcon(Icons.phishing_rounded);
+    expect(iconFinder, findsOneWidget);
+    final icon = tester.widget<Icon>(iconFinder);
+    expect(icon.icon, Icons.phishing_rounded);
+    expect(icon.size, 18);
+    expect(icon.color, Colors.grey.withValues(alpha: 0.7));
+    expect(hookTitle(tester), 'Hook: SessionStart compact');
+    expect(find.byType(ToolRowHeader), findsOneWidget);
+    expect(find.byType(Divider), findsNothing);
+    expect(find.byType(ToolRowRunningMark), findsNothing);
+    expect(find.byType(ToolBackgroundMark), findsNothing);
+    expect(find.byType(ToolRowActionButton), findsNothing);
+    expect(find.byKey(const Key('tool_header_runtime')), findsNothing);
+    expect(find.byKey(const Key('tool_header_timer')), findsNothing);
+  });
 
-    await tester.tap(find.byKey(const Key('hook-output-event-$messageId')));
+  testWidgets('hook output opens and closes as a bounded selectable text box', (
+    tester,
+  ) async {
+    final longContent = List.generate(
+      80,
+      (index) => 'line ${index + 1}: hook output',
+    ).join('\n');
+    await tester.pumpWidget(host(hookEvent(text: longContent)));
+    final closedHeight = tester.getSize(find.byType(EventTile)).height;
+    final toggle = find.byKey(const Key('hook-output-event-$messageId'));
+
+    expect(find.text(longContent), findsNothing);
+    expect(toggle, findsOneWidget);
+
+    await tester.tap(toggle);
     await tester.pumpAndSettle();
 
-    expect(find.text(content), findsOneWidget);
+    expect(find.text(longContent), findsOneWidget);
+    final box = find.byType(ToolRowExpandedBox);
+    expect(box, findsOneWidget);
+    expect(
+      tester.getSize(box).width,
+      tester.getSize(find.byType(ToolRowHeader)).width,
+    );
+    expect(
+      find.descendant(of: box, matching: find.byType(SelectionArea)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: box, matching: find.byType(SingleChildScrollView)),
+      findsOneWidget,
+    );
+    expect(tester.getSize(box).height, lessThanOrEqualTo(540));
+    expect(tester.getSize(find.byType(EventTile)).height, greaterThan(closedHeight));
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    expect(find.text(longContent), findsNothing);
+    expect(box, findsNothing);
+    expect(tester.getSize(find.byType(EventTile)).height, closedHeight);
+  });
+
+  testWidgets('hook row title is localized in Arabic', (tester) async {
+    final ar = lookupAppLocalizations(const Locale('ar'));
+
+    await tester.pumpWidget(host(hookEvent(), locale: const Locale('ar')));
+
+    expect(hookTitle(tester), '${ar.hookTitlePrefix}SessionStart compact');
+    expect(
+      Directionality.of(tester.element(find.byType(ToolRowLayout))),
+      TextDirection.rtl,
+    );
+  });
+
+  test('hook output stays its own row between consecutive tool groups', () {
+    final items = projectConversationTimeline([
+      toolEvent(id: 'tool-1', toolCallId: 'call-1'),
+      toolEvent(id: 'tool-2', toolCallId: 'call-2'),
+      hookEvent(),
+      toolEvent(id: 'tool-3', toolCallId: 'call-3'),
+      toolEvent(id: 'tool-4', toolCallId: 'call-4'),
+    ]);
+
+    expect(items, hasLength(3));
+    expect(items[0].isToolGroup, isTrue);
+    expect(items[0].events.map((event) => event.id), ['tool-1', 'tool-2']);
+    expect(items[1].isToolGroup, isFalse);
+    expect(items[1].event.isHookOutput, isTrue);
+    expect(items[2].isToolGroup, isTrue);
+    expect(items[2].events.map((event) => event.id), ['tool-3', 'tool-4']);
   });
 }

@@ -22,6 +22,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/w
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/ask_user_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/generic_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/hook_output_event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/moved_tool_waiting_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/running_duration_text.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart';
@@ -247,7 +248,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         onChangeModelProvider: widget.onChangeModelProvider,
       );
     }
-    if (widget.event.isHookOutput || widget.event.isBackgroundResult) {
+    if (widget.event.isHookOutput) {
+      return HookOutputEventTile(event: widget.event);
+    }
+    if (widget.event.isBackgroundResult) {
       return BackgroundResultEventTile(event: widget.event);
     }
     switch (widget.event.kind) {
