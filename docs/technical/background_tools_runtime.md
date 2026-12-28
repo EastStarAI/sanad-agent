@@ -330,9 +330,14 @@ same `ConversationPermissionCard` answerable in place (card keyed
 `waiting_request_card_<id>` inside the request-keyed list item
 `waiting_request_item_<id>`, shared `WaitingCardFrame`, reveal target keyed
 `waiting_request_<id>`); tapping the item header closes the sheet first and
-reveals the timeline card through `PendingCardRevealController`. A one-line
-summary under the sheet title states the running and waiting counts from the
-same `BackgroundTasksView` the status pill reads. The running section title is
+reveals the timeline card through `PendingCardRevealController`. The summary
+under the sheet title states the running and waiting counts from the
+same `BackgroundTasksView` the status pill reads, as two icon-and-text parts
+(`background_tasks_summary_running` with the layers icon,
+`background_tasks_summary_waiting` with the raised-hand icon) separated only
+by a gap and wrapping on a narrow panel in the text direction's order; a part
+appears only while its count is above zero, and with both counts at zero the
+summary and its padding are absent. The running section title is
 the localized `Running (N)` title with the bulk Stop action directly
 after it; the finished section title is the localized `Finished`.
 "Running" holds live background tasks that have no waiting card. A terminal
