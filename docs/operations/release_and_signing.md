@@ -9,7 +9,7 @@ description: "The stable release pipeline, protected signing boundaries, artifac
 
 The public `EastStarAI/sanad-agent` repository owns CI, artifact construction,
 signing orchestration, the release manifest, update-feed generation, and the
-canonical installer sources. The current patch release uses marketing version `1.0.29` and build number `29` for both Sanad Agent and Sanad Client. RC tags use `v1.0.29-rc.N`; Stable uses `v1.0.29`. The unpublished `v1.0.3` candidate tag is retained as failed provenance after its Windows smoke gate rejected a PowerShell reserved-variable collision; it owns no GitHub Release or Production asset. Each later candidate records its increasing build number in the checked-in contract.
+canonical installer sources. The current patch release uses marketing version `1.0.30` and build number `30` for both Sanad Agent and Sanad Client. RC tags use `v1.0.30-rc.N`; Stable uses `v1.0.30`. The unpublished `v1.0.3` candidate tag is retained as failed provenance after its Windows smoke gate rejected a PowerShell reserved-variable collision; it owns no GitHub Release or Production asset. Each later candidate records its increasing build number in the checked-in contract.
 
 Pull-request CI is read-only and never receives signing or deployment credentials. A protected validation-only dispatch from `main` can build the complete signed Agent/Client matrix, including a private IPA, as retained private artifacts without a tag, Draft, Release, TestFlight upload, or deployment. Signing jobs use protected GitHub Environments. Assembly remains contents-read; only the separate Draft and publication jobs receive contents-write.
 
@@ -53,7 +53,10 @@ be ancestors, and identifies the release workflow by both tag and source SHA.
 It uses bounded polling and stops on any failed or ambiguous prerequisite. The
 one final human decision is requested only when the complete signed candidate,
 metadata, attestations, and private Draft have succeeded and the sole pending
-protected deployment is `release-publication`.
+protected deployment is `release-publication`. While the temporary publication
+gate below is in force, that final decision is the owner's decision-card
+approval obtained before the tag is pushed, and the `publish` job runs on the
+tag push without a pending Environment deployment.
 
 ### The tag run publishes the validated candidate
 
@@ -97,8 +100,10 @@ candidate job to succeed; rebuild assembly instead requires every producing
 Agent and Client job explicitly, so selector failure cannot suppress the normal
 release. Deleting the variable is the instant rollback and needs
 no pull request. Because the credential scan, the tag-equals-commit check, the
-macOS full-suite gate, `--verify-tag`, the single `release-publication` approval,
-the alias verification and every `deploy.yml` check still run, promotion removes
+macOS full-suite gate, `--verify-tag`, the single publication decision (the
+`release-publication` approval, or the owner's decision-card approval while the
+temporary publication gate is in force), the alias verification and every
+`deploy.yml` check still run, promotion removes
 a duplicate build rather than a gate.
 
 ## Platform-stable release surface gates
@@ -216,8 +221,9 @@ Three details matter for reading the failure:
 
 `validation_only` dispatches publish nothing and are the normal way to build the
 matrix before a tag exists, so for them the external evidence is reported as a
-warning. A tagged run and publication from a dispatch (`request_publication`)
-are the paths the gate enforces.
+warning. A tagged run and a dispatch that requests publication
+(`request_publication`) still require that evidence. While the temporary gate
+below is in force, no dispatch can publish, regardless of that input.
 
 ### Release run concurrency
 
@@ -498,14 +504,36 @@ proving the publisher.
 | `windows-update-signing` | WinSparkle DSA update signing only; it does not provide Authenticode publisher identity |
 | `android-signing` | Android APK/AAB release signing |
 | `google-play-publishing` | Google Play Developer API upload to a testing or production track |
-| `release-publication` | Atomic publication of an already reviewed Draft RC or Stable Release |
+| `release-publication` | Atomic publication of an already reviewed Draft RC or Stable Release (temporarily not entered; see Temporary publication gate) |
 | `client-downloads-production` | Restricted Production deployment of Stable Client redirects, Web, Appcast, and canonical installer sources |
 
 No environment is added for store publication: `.github/workflows/release-stores.yml`
 reuses `google-play-publishing` and `apple-testflight`, and the job that dispatches
 it enters none of them.
 
-Signing Environments keep signing secrets isolated and accept deployments only from their exact custom release refs, but they do not require a human reviewer. The one human release decision belongs to `release-publication`, which requires the repository owner after the complete signed candidate, metadata, checksums, SBOM, attestations, and private Draft exist. The release owner may additionally add required reviewers to any signing Environment outside Git; that remains an optional protection and no workflow depends on it. `release-build` has no signing responsibility. Repository secret scanning and push protection are enabled. Signing secrets were transferred directly from the validated local signing store to their owning Environments without exposing values in Git, logs, or durable temporary files. The restricted SSH deployment credential set belongs only to `client-downloads-production`; that Environment remains non-interactive and tag-restricted so the already approved Stable release can deploy aliases and Production assets without a second approval. Separate per-surface Environment names must not be introduced without provisioning and protecting them first. Fork, pull-request, and Dependabot workflows remain read-only and cannot trigger the tag/manual release workflow or enter protected environments.
+Signing Environments keep signing secrets isolated and accept deployments only from their exact custom release refs, but they do not require a human reviewer. The one human release decision belongs to `release-publication`, which requires the repository owner after the complete signed candidate, metadata, checksums, SBOM, attestations, and private Draft exist; while the temporary publication gate below is in force, that decision is the owner's approval on a decision card before the tag is pushed. The release owner may additionally add required reviewers to any signing Environment outside Git; that remains an optional protection and no workflow depends on it. `release-build` has no signing responsibility. Repository secret scanning and push protection are enabled. Signing secrets were transferred directly from the validated local signing store to their owning Environments without exposing values in Git, logs, or durable temporary files. The restricted SSH deployment credential set belongs only to `client-downloads-production`; that Environment remains non-interactive and tag-restricted so the already approved Stable release can deploy aliases and Production assets without a second approval. Separate per-surface Environment names must not be introduced without provisioning and protecting them first. Fork, pull-request, and Dependabot workflows remain read-only and cannot trigger the tag/manual release workflow or enter protected environments.
+
+### Temporary publication gate (2026-12-28)
+
+The required reviewer is temporarily unavailable, so the release workflow's
+`publish` job does not enter `release-publication`. Until the reviewer returns,
+the repository owner approves each release on a decision card before the tag
+is pushed. Only a tag push in the canonical repository can publish; no manual
+dispatch or fork can publish. Every other gate — Draft creation, checks,
+attestations, aliases, Production assets, and store publication — is unchanged,
+and no other release path is loosened.
+
+Restore the gate before the next release after the reviewer returns:
+
+1. In GitHub settings, confirm `release-publication` requires exactly the
+   available owner reviewer and allows only branch `main` and tags matching `v*`.
+2. Revert the standalone temporary gate commit, not the version or store-copy
+   commits. If the release PR was squash-merged, reverse only the gate diff
+   from that commit. This restores `environment: release-publication`, the
+   protected tag-or-explicit-dispatch condition, both original guard assertions,
+   and the pre-exception procedures. Preserve newer edits and completed task history.
+3. After the restore lands on `main`, run `Probe release publication guard`
+   there and verify the owner is prompted before any guarded step runs.
 
 ## Secret inventory
 
@@ -790,7 +818,9 @@ never reused, every dispatch must pick a number above the highest uploaded one.
 
 A published Stable release is also published to both stores, with no manual
 dispatch. It is still one deliberate step with one owner approval: nothing reaches
-a store before the `release-publication` Environment has made the Draft public.
+a store before publication has made the Draft public (normally through the
+`release-publication` Environment; through the tag push while the temporary
+publication gate is in force).
 
 `.github/workflows/release.yml` ends with a short `store-publication-dispatch` job
 that shares the Production Web deploy's publication prerequisites — a successful
@@ -916,9 +946,11 @@ A separate read-only publication-guard probe may enter the protected
 `release-publication` Environment only to verify approval or rejection behavior.
 It requires an exact public `main` commit, inventories existing `v1` tags and
 Releases before the gate, has no write permission, and never creates a candidate.
-Probe approval is not Release publication approval.
+Probe approval is not Release publication approval. While the temporary
+publication gate is in force, the required reviewer is temporarily unavailable;
+do not run the probe until the reviewer returns.
 
-The candidate workflow creates a private Draft and fails if the tag already owns any Draft or published Release. On a tag whose commit already carries a proved `workflow_dispatch` candidate, the Draft is built from that candidate's exact bytes (see [The tag run publishes the validated candidate](#the-tag-run-publishes-the-validated-candidate)); otherwise the tag run builds them itself. A separate least-privilege publication job can make that reviewed Draft public only after the required owner approval on `release-publication`. Rejected or cancelled approval leaves no partial public Release. Public release files use published checksums. After an approved Stable publication, the protected Client-download job downloads the public manifest, checksum file, and three desktop Client artifacts; verifies canonical URLs, byte sizes, SHA-256 values, and GitHub attestations; generates a deterministic Nginx redirect include; and uploads only that bounded include through the Production forced-command deployment broker. The broker verifies the exact byte count and digest, and the root-owned controller invokes the fixed alias validator with the verified payload. The Stable release then calls the reusable Production asset workflow with Web, Appcast, and installers enabled and its own release run ID. This ordering serializes the redirect deployment before the remaining Production assets and prevents an asset handoff when publication or redirect verification fails. RC and validation-only runs never enter either Production path. The server remains a redirector rather than an artifact mirror and owns candidate validation, atomic activation, public regression verification, and automatic rollback.
+The candidate workflow creates a private Draft and fails if the tag already owns any Draft or published Release. On a tag whose commit already carries a proved `workflow_dispatch` candidate, the Draft is built from that candidate's exact bytes (see [The tag run publishes the validated candidate](#the-tag-run-publishes-the-validated-candidate)); otherwise the tag run builds them itself. A separate least-privilege publication job can make that reviewed Draft public only after the required owner approval on `release-publication`; while the temporary publication gate is in force, that job enters no Environment and runs only on a tag push, after the owner's decision-card approval obtained before the tag was pushed. Rejected or cancelled approval leaves no partial public Release. Public release files use published checksums. After an approved Stable publication, the protected Client-download job downloads the public manifest, checksum file, and three desktop Client artifacts; verifies canonical URLs, byte sizes, SHA-256 values, and GitHub attestations; generates a deterministic Nginx redirect include; and uploads only that bounded include through the Production forced-command deployment broker. The broker verifies the exact byte count and digest, and the root-owned controller invokes the fixed alias validator with the verified payload. The Stable release then calls the reusable Production asset workflow with Web, Appcast, and installers enabled and its own release run ID. This ordering serializes the redirect deployment before the remaining Production assets and prevents an asset handoff when publication or redirect verification fails. RC and validation-only runs never enter either Production path. The server remains a redirector rather than an artifact mirror and owns candidate validation, atomic activation, public regression verification, and automatic rollback.
 
 Every static-surface job captures the preceding identity before activation and
 must enter the same verified rollback path when the controller activation
