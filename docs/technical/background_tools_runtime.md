@@ -343,8 +343,8 @@ output, polled through `get_background_task_output` about every two seconds
 only while the row stays open and the task still runs; polling stops when the
 row closes, the task ends, the panel is hidden or the app goes to the
 background, with one final read when the task ends while open. Empty output
-reads `No output yet`; the opened body uses the same boxed terminal wrapper as
-the conversation row. "Finished" holds the 10 newest finished terminal commands,
+reads `No output yet`; the opened body uses the same `ToolRowExpandedBox`
+terminal wrapper as the conversation row. "Finished" holds the 10 newest finished terminal commands,
 newest finish first, with failed, cancelled, timed out and interrupted rows
 keeping their ordinary state words; an opened finished row shows the command
 and result through the reused `TerminalToolTile`. A `Load more` button appears
@@ -493,7 +493,12 @@ event carries `background_move: false`, a call whose
 background task is running gets Stop (`Icons.stop_rounded`, key
 `tool_cancel_call_<callId>`) in the same muted action colour as Send, never the
 error or primary colour, and a settled call gets nothing. The Background tasks
-list renders the same row with the same heights. No phone row wraps the task id. While
+list reuses the conversation row's shared parts in `tool_row.dart` - the
+`ToolRowHeader` shell, `ToolRowRunningMark`/`ToolRowFileMark` status marks,
+`ToolRowTitle`/`ToolRowTitleText` title styling with chevron and error
+adornments, `ToolRowSettledDuration`, and the `ToolRowExpandedBox`
+terminal wrapper - so both rows keep the same heights and appearance; the
+panel passes no background mark. No phone row wraps the task id. While
 the Agent is offline the Background tasks list disables its stop icon with a
 localized offline tooltip, live and in the phone sheet, instead of dropping a
 cancel request on a closed connection. The plus-menu availability check

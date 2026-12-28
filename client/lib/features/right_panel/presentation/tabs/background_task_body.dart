@@ -6,6 +6,7 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 
@@ -120,32 +121,13 @@ class BackgroundTaskOutputBodyState extends State<BackgroundTaskOutputBody> with
         'output': {'output': _output ?? ''},
       },
     );
-    final theme = Theme.of(context);
-    return Padding(
+    return ToolRowExpandedBox(
       key: Key('background_task_output_${task.taskId}'),
-      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 16),
-      child: Container(
-        decoration: BoxDecoration(
-          color: theme.scaffoldBackgroundColor.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.05),
-          ),
-        ),
-        padding: const EdgeInsets.all(12),
-        child: SelectionArea(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 500),
-            child: SingleChildScrollView(
-              child: Directionality(
-                textDirection: TextDirection.ltr,
-                child: TerminalToolTile(
-                  event: event,
-                  emptyOutputText: _isRunning ? l10n.backgroundTaskNoOutputYet : null,
-                ),
-              ),
-            ),
-          ),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: TerminalToolTile(
+          event: event,
+          emptyOutputText: _isRunning ? l10n.backgroundTaskNoOutputYet : null,
         ),
       ),
     );

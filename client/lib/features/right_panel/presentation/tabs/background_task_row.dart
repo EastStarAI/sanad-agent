@@ -9,8 +9,6 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/t
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
-import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
-import 'package:sanad_client/utils/format_utils.dart';
 
 import 'background_task_body.dart';
 
@@ -104,20 +102,6 @@ class BackgroundTaskRow extends StatelessWidget {
     };
   }
 
-  Widget _ordinaryStatusMark(BuildContext context) {
-    if (!finished) {
-      return Padding(
-        padding: const EdgeInsets.all(2),
-        child: SizedBox(
-          width: kActivityDotsInlineSize,
-          height: kActivityDotsInlineSize,
-          child: ActivityDotsIndicator(color: Theme.of(context).colorScheme.primary),
-        ),
-      );
-    }
-    return const FileExtensionIcon(fileName: 'terminal', size: 18);
-  }
-
   Widget? _duration(BuildContext context) {
     final start = task.startedAt ?? task.movedAt;
     if (!finished) {
@@ -131,20 +115,11 @@ class BackgroundTaskRow extends StatelessWidget {
         task.runtimeMs ??
         (start != null && task.finishedAt != null ? task.finishedAt!.difference(start).inMilliseconds : null);
     if (runtimeMs == null) return null;
-    final text = EventMetadataFormatter.formatRuntime(runtimeMs < 0 ? 0 : runtimeMs);
+    final text = ToolRowSettledDuration.format(runtimeMs < 0 ? 0 : runtimeMs);
     if (text.isEmpty) return null;
-    return Text(
-      text,
-      key: Key('background_task_duration_${task.taskId}'),
-      maxLines: 1,
-      softWrap: false,
-      style: AppTypography.text(
-        context,
-        fontSize: 11.5,
-        fontWeight: FontWeight.w500,
-        fontFeatures: const [FontFeature.tabularFigures()],
-        color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
-      ),
+    return ToolRowSettledDuration(
+      text: text,
+      textKey: Key('background_task_duration_${task.taskId}'),
     );
   }
 
@@ -164,93 +139,32 @@ class BackgroundTaskRow extends StatelessWidget {
         : null;
 
     if (_usesOrdinaryTerminalLook) {
-      final scheme = Theme.of(context).colorScheme;
       final isError =
           finished &&
           (task.state == BackgroundTaskState.error ||
               task.state == BackgroundTaskState.timedOut ||
               task.state == BackgroundTaskState.interrupted);
-      final title = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: RichText(
-              key: Key('background_task_title_${task.taskId}'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textDirection: Directionality.of(context),
-              text: TextSpan(
-                style: AppTypography.text(context, fontSize: 13, letterSpacing: 0.5),
-                children: [
-                  TextSpan(
-                    text: '${_word(context, l10n)}: ',
-                    style: TextStyle(
-                      color: scheme.onSurface.withValues(alpha: 0.4),
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  TextSpan(
-                    text: _detail(),
-                    style: TextStyle(
-                      color: _titleColor(context),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-          AnimatedRotation(
-            turns: expanded ? 0.25 : 0.0,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeInOut,
-            child: Icon(
-              Icons.chevron_right,
-              color: scheme.onSurfaceVariant,
-              size: 20,
-            ),
-          ),
-          if (isError) ...[
-            const SizedBox(width: 6),
-            Icon(
-              Icons.error_outline_rounded,
-              size: 14,
-              color: scheme.error,
-            ),
-          ],
-        ],
-      );
-
+      final titlePrefix = '${_word(context, l10n)}: ';
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          InkWell(
-            key: Key('background_task_${task.taskId}'),
+          ToolRowHeader(
+            inkWellKey: Key('background_task_${task.taskId}'),
             onTap: onTap,
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
-              child: Directionality(
+            statusMark: finished ? const ToolRowFileMark('terminal') : const ToolRowRunningMark(),
+            title: ToolRowTitle(
+              title: ToolRowTitleText.parts(
+                prefix: titlePrefix,
+                detail: _detail(),
+                titleColor: _titleColor(context),
                 textDirection: Directionality.of(context),
-                child: Row(
-                  children: [
-                    _ordinaryStatusMark(context),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ToolRowLayout(
-                        title: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 20),
-                          child: title,
-                        ),
-                        leading: stop,
-                        duration: _duration(context),
-                      ),
-                    ),
-                  ],
-                ),
+                textKey: Key('background_task_title_${task.taskId}'),
               ),
+              expanded: expanded,
+              showError: isError,
             ),
+            leading: stop,
+            duration: _duration(context),
           ),
           if (expanded)
             agentSourced
