@@ -246,6 +246,20 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
     );
   }
 
+  String _metricLabel(BuildContext context, ToolGroupCountMetric metric) {
+    final l10n = AppLocalizations.of(context)!;
+    return switch (metric.key) {
+      'terminal run' => l10n.toolGroupTerminalRunLabel(metric.value),
+      'file-search' => l10n.toolGroupFileSearchLabel(metric.value),
+      'file-read' => l10n.toolGroupFileExploreLabel(metric.value),
+      'modified-files' => l10n.toolGroupFileModifiedLabel(metric.value),
+      'web search' => l10n.toolGroupWebSearchLabel(metric.value),
+      'web fetch' => l10n.toolGroupWebFetchLabel(metric.value),
+      'skill-load' => l10n.toolGroupSkillLoadLabel(metric.value),
+      _ => metric.value == 1 ? metric.singularLabel : metric.pluralLabel,
+    };
+  }
+
   Widget _buildTitleSummary(BuildContext context, ToolGroupSummary summary) {
     return _buildSummary(
       context,
@@ -313,7 +327,7 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
             key: ValueKey(regularMetrics[index].key),
             metricKey: regularMetrics[index].key,
             value: regularMetrics[index].value,
-            suffix: regularMetrics[index].suffix,
+            suffix: ' ${_metricLabel(context, regularMetrics[index])}',
             style: baseStyle,
           ),
         ],
@@ -329,7 +343,7 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
                 key: ValueKey(modifiedFileMetric.key),
                 metricKey: modifiedFileMetric.key,
                 value: modifiedFileMetric.value,
-                suffix: modifiedFileMetric.suffix,
+                suffix: ' ${_metricLabel(context, modifiedFileMetric)}',
                 style: baseStyle,
               ),
               if (hasLineImpact) ...[

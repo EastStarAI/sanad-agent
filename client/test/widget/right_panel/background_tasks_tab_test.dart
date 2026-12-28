@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
@@ -900,6 +901,23 @@ void main() {
     expect(find.text('المهام في الخلفية'), findsOneWidget);
     expect(find.byKey(const Key('background_task_id_task-a')), findsNothing);
     expect(_titleText(tester, 'task-a'), contains('sleep 10'));
+    expect(
+      tester
+          .renderObjectList<RenderParagraph>(
+            find.descendant(
+              of: find.byKey(const Key('background_task_title_task-a')),
+              matching: find.byType(RichText),
+            ),
+          )
+          .where(
+            (paragraph) =>
+                paragraph.textDirection == TextDirection.ltr &&
+                paragraph.text.toPlainText().contains('sleep 10'),
+          )
+          .length,
+      1,
+      reason: 'the English detail keeps its own LTR paragraph so its punctuation and ellipsis stay after it',
+    );
 
     await tester.tap(find.byKey(const Key('background_task_title_task-a')));
     await tester.pumpAndSettle();
@@ -1180,8 +1198,14 @@ void main() {
   });
 }
 
-String _titleText(WidgetTester tester, String taskId) =>
-    tester.widget<RichText>(find.byKey(Key('background_task_title_$taskId'))).text.toPlainText();
+String _titleText(WidgetTester tester, String taskId) {
+  final title = find.byKey(Key('background_task_title_$taskId'));
+  final parts = find.descendant(of: title, matching: find.byType(RichText));
+  if (parts.evaluate().isEmpty) {
+    return tester.widget<RichText>(title).text.toPlainText();
+  }
+  return tester.widgetList<RichText>(parts).map((rich) => rich.text.toPlainText()).join();
+}
 
 AgentBackgroundTask agentTask(
   String id, {

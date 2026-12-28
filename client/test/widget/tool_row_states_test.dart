@@ -896,6 +896,61 @@ void main() {
     }
   });
 
+  testWidgets('an Arabic tool row keeps an English detail question mark and ellipsis after its last word', (tester) async {
+    RenderParagraph detailParagraph(String token) => tester
+        .renderObjectList<RenderParagraph>(
+          find.descendant(of: find.byType(ToolRowLayout), matching: find.byType(RichText)),
+        )
+        .firstWhere((paragraph) => paragraph.text.toPlainText().contains(token));
+    Rect localBox(RenderParagraph paragraph, String part) {
+      final plain = paragraph.text.toPlainText();
+      final start = plain.indexOf(part);
+      return paragraph
+          .getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: start + part.length))
+          .first
+          .toRect();
+    }
+
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 700,
+          child: EventTile(event: _toolEvent(command: 'Which colour do you prefer?')),
+        ),
+        locale: const Locale('ar'),
+        direction: TextDirection.rtl,
+      ),
+    );
+    final question = detailParagraph('prefer');
+    expect(
+      localBox(question, '?').left,
+      greaterThan(localBox(question, 'prefer').right - 1),
+      reason: 'the question mark follows its last word instead of sitting at the left edge',
+    );
+
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 400,
+          child: EventTile(
+            event: _toolEvent(
+              command: 'Stream 400 slow with a very long tail that has to ellipsize',
+            ),
+          ),
+        ),
+        locale: const Locale('ar'),
+        direction: TextDirection.rtl,
+      ),
+    );
+    final truncated = detailParagraph('Stream');
+    expect(truncated.didExceedMaxLines, isTrue);
+    expect(
+      localBox(truncated, 'Stream').left,
+      lessThan(5.0),
+      reason: 'the ellipsis follows the last visible word instead of sitting before the detail',
+    );
+  });
+
   group('generic tool fields view (task 934)', () {
     CanonicalEvent genericTool({
       required String toolName,
@@ -1230,16 +1285,20 @@ void main() {
         direction: TextDirection.rtl,
       );
 
-      final title = tester.renderObject<RenderParagraph>(
-        find.descendant(of: find.byType(ToolRowLayout), matching: find.byType(RichText)).first,
-      );
-      final plain = title.text.toPlainText();
+      RenderParagraph paragraphOf(String part) => tester
+          .renderObjectList<RenderParagraph>(
+            find.descendant(of: find.byType(ToolRowLayout), matching: find.byType(RichText)),
+          )
+          .firstWhere((paragraph) => paragraph.text.toPlainText().contains(part));
       Rect boxOf(String part) {
+        final paragraph = paragraphOf(part);
+        final plain = paragraph.text.toPlainText();
         final start = plain.indexOf(part);
-        return title
+        final local = paragraph
             .getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: start + part.length))
             .first
             .toRect();
+        return local.shift(paragraph.localToGlobal(Offset.zero));
       }
       expect(boxOf('Get Task').left, greaterThan(boxOf('TASK-12').left));
       expect(find.text('عرض JSON الأصلي'), findsOneWidget);

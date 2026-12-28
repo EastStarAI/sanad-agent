@@ -2951,6 +2951,62 @@
   "restoreWindowSize": "Restore window size",
   "useCompactWindow": "Use compact window",
   "toolsLabel": "Tools",
+  "toolGroupTerminalRunLabel": "{count, plural, one{terminal run} other{terminal runs}}",
+  "@toolGroupTerminalRunLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupFileSearchLabel": "{count, plural, one{file search} other{file searches}}",
+  "@toolGroupFileSearchLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupFileExploreLabel": "{count, plural, one{file explore} other{file explores}}",
+  "@toolGroupFileExploreLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupFileModifiedLabel": "{count, plural, one{file modified} other{files modified}}",
+  "@toolGroupFileModifiedLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupWebSearchLabel": "{count, plural, one{web search} other{web searches}}",
+  "@toolGroupWebSearchLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupWebFetchLabel": "{count, plural, one{web fetch} other{web fetches}}",
+  "@toolGroupWebFetchLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupSkillLoadLabel": "{count, plural, one{skill load} other{skill loads}}",
+  "@toolGroupSkillLoadLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "loadingSkill": "Loading skill...",
   "failedToLoadSkill": "Failed to load skill.",
   "pageNotFound": "Page Not Found",

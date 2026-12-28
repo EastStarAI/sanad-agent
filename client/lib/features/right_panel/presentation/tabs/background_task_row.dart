@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
-import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/running_duration_text.dart';
@@ -185,30 +184,13 @@ class BackgroundTaskRow extends StatelessWidget {
         _statusMark(context),
         const SizedBox(width: 8),
         Expanded(
-          child: RichText(
-            key: Key('background_task_title_${task.taskId}'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: ToolRowTitleText.parts(
+            prefix: '${_word(context, l10n)}: ',
+            detail: _detail(),
+            titleColor: finished ? scheme.onSurface : scheme.primary,
+            prefixColor: scheme.onSurface.withValues(alpha: 0.55),
             textDirection: Directionality.of(context),
-            text: TextSpan(
-              style: AppTypography.text(context, fontSize: 13, letterSpacing: 0.5),
-              children: [
-                TextSpan(
-                  text: '${_word(context, l10n)}: ',
-                  style: TextStyle(
-                    color: scheme.onSurface.withValues(alpha: 0.55),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                TextSpan(
-                  text: _detail(),
-                  style: TextStyle(
-                    color: finished ? scheme.onSurface : scheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
+            textKey: Key('background_task_title_${task.taskId}'),
           ),
         ),
         const SizedBox(width: 4),

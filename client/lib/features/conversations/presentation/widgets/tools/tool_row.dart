@@ -4,6 +4,7 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 /// Shared metrics of a one-line tool row: the same duration position at the end
@@ -156,13 +157,15 @@ class ToolRowTitleText extends StatelessWidget {
     this.textKey,
   }) : prefix = null,
        detail = null,
-       titleColor = null;
+       titleColor = null,
+       prefixColor = null;
 
   const ToolRowTitleText.parts({
     super.key,
     required this.prefix,
     required this.detail,
     required this.titleColor,
+    this.prefixColor,
     this.textDirection,
     this.textKey,
   }) : children = null;
@@ -171,6 +174,9 @@ class ToolRowTitleText extends StatelessWidget {
   final String? prefix;
   final String? detail;
   final Color? titleColor;
+
+  /// Overrides the shared prefix colour, for a row that mutes its word more.
+  final Color? prefixColor;
   final TextDirection? textDirection;
   final Key? textKey;
 
@@ -187,19 +193,80 @@ class ToolRowTitleText extends StatelessWidget {
     fontWeight: FontWeight.w600,
   );
 
+  static String _plainText(InlineSpan span) {
+    if (span is! TextSpan) return '';
+    final buffer = StringBuffer(span.text ?? '');
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      buffer.write(_plainText(child));
+    }
+    return buffer.toString();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final base = baseStyle(context);
     final spans = children ?? <InlineSpan>[
-      TextSpan(text: prefix, style: prefixStyle(context)),
+      TextSpan(
+        text: prefix,
+        style: prefixColor == null ? prefixStyle(context) : prefixStyle(context).copyWith(color: prefixColor),
+      ),
       if (detail != null && detail!.isNotEmpty)
         TextSpan(text: detail, style: detailStyle(titleColor!)),
     ];
+    final direction = textDirection ?? Directionality.of(context);
+    final detailSpans = spans.length > 1 ? spans.sublist(1) : const <InlineSpan>[];
+    final detailText = detailSpans.map(_plainText).join();
+    final detailDirection = TextUtils.getTextDirection(detailText);
+    // A lone RTL paragraph puts an LTR detail's closing punctuation and
+    // ellipsis at the left edge, so the detail reads in its own paragraph.
+    if (direction == TextDirection.rtl &&
+        detailDirection == TextDirection.ltr &&
+        detailText.trim().isNotEmpty) {
+      final prefixSpan = TextSpan(style: base, children: [spans.first]);
+      final detailSpan = TextSpan(style: base, children: detailSpans);
+      double measure(TextSpan span, TextDirection textDirection) {
+        final painter = TextPainter(
+          text: span,
+          textDirection: textDirection,
+          maxLines: 1,
+        )..layout();
+        final width = painter.width;
+        painter.dispose();
+        return width;
+      }
+      final prefixFlex = measure(prefixSpan, direction).ceil().clamp(1, 1 << 30);
+      final detailFlex = measure(detailSpan, detailDirection).ceil().clamp(1, 1 << 30);
+      return Row(
+        key: textKey,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            flex: prefixFlex,
+            child: RichText(
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textDirection: direction,
+              text: prefixSpan,
+            ),
+          ),
+          Flexible(
+            flex: detailFlex,
+            child: RichText(
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textDirection: detailDirection,
+              text: detailSpan,
+            ),
+          ),
+        ],
+      );
+    }
     return RichText(
       key: textKey,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      textDirection: textDirection ?? Directionality.of(context),
-      text: TextSpan(style: baseStyle(context), children: spans),
+      textDirection: direction,
+      text: TextSpan(style: base, children: spans),
     );
   }
 }

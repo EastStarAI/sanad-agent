@@ -60,14 +60,14 @@ void main() {
   );
 
   String hookTitle(WidgetTester tester) => tester
-      .widget<RichText>(
+      .widgetList<RichText>(
         find.descendant(
           of: find.byType(ToolRowTitleText),
           matching: find.byType(RichText),
         ),
       )
-      .text
-      .toPlainText();
+      .map((rich) => rich.text.toPlainText())
+      .join();
 
   test('live and reloaded hook entries share one collapsed canonical entry', () {
     final live = mapper.mapLiveEvent({
