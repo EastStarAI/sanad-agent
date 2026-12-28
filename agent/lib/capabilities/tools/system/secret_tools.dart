@@ -96,7 +96,7 @@ class SystemSecretsTool extends SpecBackedTool {
         'a secret you already have: put the value in a temporary file with a '
         'command that does not print it, save by value_file, then delete the '
         'file. delete removes names the user approves. Values are never shown '
-        'to you.',
+        'to you. Use background options only with request.',
     inputSchema: {
       'type': 'object',
       'properties': {
