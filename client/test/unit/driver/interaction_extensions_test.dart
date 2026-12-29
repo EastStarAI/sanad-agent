@@ -799,6 +799,43 @@ void main() {
       expect(metaV, 1);
       expect(character, 'v');
     });
+
+    testWidgets('letters and digits type into a focused field and shortcuts still fire', (
+      tester,
+    ) async {
+      final controller = TextEditingController();
+      final focusNode = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focusNode.dispose);
+      var pasteShortcut = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.keyV, meta: true):
+                    () => pasteShortcut++,
+              },
+              child: TextField(controller: controller, focusNode: focusNode),
+            ),
+          ),
+        ),
+      );
+      focusNode.requestFocus();
+      await tester.pump();
+      expect(focusNode.hasFocus, isTrue);
+
+      dispatchSyntheticKeyPress('a', {});
+      dispatchSyntheticKeyPress('7', {});
+      dispatchSyntheticKeyPress('z', {'shift'});
+      await tester.pump();
+      expect(controller.text, 'a7Z');
+
+      dispatchSyntheticKeyPress('v', {'meta'});
+      await tester.pump();
+      expect(pasteShortcut, 1);
+      expect(controller.text, 'a7Z');
+    });
   });
 
   group('blocker probing', () {

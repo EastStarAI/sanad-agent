@@ -203,6 +203,52 @@ void main() {
     }
   });
 
+  test('a system note after a tool result does not repeat the call', () async {
+    final client = HttpClient();
+    try {
+      final response = await postChat(
+        fixture,
+        client,
+        messages: [
+          {'role': 'user', 'content': 'Call $toolCallMarker'},
+          {
+            'role': 'assistant',
+            'content': null,
+            'tool_calls': [
+              {
+                'id': 'call_scripted_1',
+                'type': 'function',
+                'function': {
+                  'name': 'mcp__filesystem__read_file',
+                  'arguments': '{}',
+                },
+              },
+            ],
+          },
+          {
+            'role': 'tool',
+            'tool_call_id': 'call_scripted_1',
+            'content': 'tool result',
+          },
+          {'role': 'system', 'content': 'note from the runtime'},
+        ],
+        tools: [toolWire('mcp__filesystem__read_file')],
+      );
+      expect(response.status, HttpStatus.ok);
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final choice =
+          (decoded['choices'] as List).single as Map<String, dynamic>;
+      expect(choice['finish_reason'], 'stop');
+      expect(
+        (choice['message'] as Map<String, dynamic>)['content'],
+        ordinaryAnswer,
+      );
+      expect(fixture.requests.first, contains('ordinary messages=4'));
+    } finally {
+      client.close(force: true);
+    }
+  });
+
   test('tool name and arguments can be forced from the fixture', () async {
     final forced = await ScriptedProviderFixture.start(
       toolName: 'mcp__custom__echo',

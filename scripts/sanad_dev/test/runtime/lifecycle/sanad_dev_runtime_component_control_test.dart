@@ -45,9 +45,12 @@ void main() {
       RuntimeComponentAction.restart,
       RuntimeComponentAction.reload,
     ]) {
-      final notice = clientDeveloperActionNotice(action);
+      final notice = clientDeveloperActionNotice(
+        action,
+        vmServicePort: 51084,
+      );
       expect(notice, contains('did not wait'));
-      expect(notice, contains('sanad-dev logs client'));
+      expect(notice, contains('sanad-dev logs client --port 51084'));
     }
   });
 

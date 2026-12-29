@@ -1080,9 +1080,11 @@ Agent/Client logs).
 A managed Client `restart client` or `reload client` only writes `R` or `r` to the
 owning Flutter process and returns as soon as the launcher flushes it; the build
 or hot reload continues inside Flutter. The command therefore prints plainly that
-it did not wait for the rebuild to finish and points at `sanad-dev logs client`,
-so a caller never mistakes acceptance for a live new build and does not edit
-source while a rebuild is in flight.
+it did not wait for the rebuild to finish and points at
+`sanad-dev logs client --port <selected VM service port>`, so a caller never
+mistakes acceptance for a live new build, sees the exact Client that accepted the
+key even when an explicit `--port` selected a non-default Client, and does not
+edit source while a rebuild is in flight.
 
 `restart client`, `reload client`, `restart agent`, and the restart actions of
 `apply` first check for a foreign build or test in the same worktree: one `ps`

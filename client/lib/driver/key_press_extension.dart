@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 /// One key a debug-only press may synthesize: its logical identity and the
 /// physical key whose pressed state the framework tracks.
@@ -147,10 +148,53 @@ void dispatchSyntheticKeyPress(String keyName, Set<String> modifiers) {
     _dispatchKey(modifier, down: true);
   }
   _dispatchKey(key, down: true, character: character);
+  if (character != null && !_hasTextBlockingModifier(modifiers)) {
+    _insertIntoFocusedField(character);
+  }
   _dispatchKey(key, down: false);
   for (final modifier in held.reversed) {
     _dispatchKey(modifier, down: false);
   }
+}
+
+bool _hasTextBlockingModifier(Set<String> modifiers) =>
+    modifiers.contains('control') ||
+    modifiers.contains('meta') ||
+    modifiers.contains('alt');
+
+/// Inserts [character] at the caret of the focused text field.
+///
+/// A synthetic key event reaches focus and shortcuts but the framework's text
+/// input path is not driven by `KeyEventManager.handleKeyData`; without this
+/// step a batch `press_key` letter would be seen by `Shortcuts` and ignored by
+/// an `EditableText`. Only the focused `EditableTextState` is touched, and
+/// only for unmodified/shift text keys, so shortcuts such as Cmd+V keep their
+/// normal path.
+void _insertIntoFocusedField(String character) {
+  final focus = FocusManager.instance.primaryFocus;
+  final context = focus?.context;
+  if (context == null) return;
+  final state = context.findAncestorStateOfType<EditableTextState>();
+  if (state == null) return;
+  final value = state.textEditingValue;
+  final selection = value.selection.isValid
+      ? value.selection
+      : TextSelection.collapsed(offset: value.text.length);
+  final newText = value.text.replaceRange(
+    selection.start,
+    selection.end,
+    character,
+  );
+  state.userUpdateTextEditingValue(
+    value.copyWith(
+      text: newText,
+      selection: TextSelection.collapsed(
+        offset: selection.start + character.length,
+      ),
+      composing: TextRange.empty,
+    ),
+    SelectionChangedCause.keyboard,
+  );
 }
 
 /// Registers `ext.sanad_client.press_key`.

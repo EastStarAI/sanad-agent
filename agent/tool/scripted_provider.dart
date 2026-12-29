@@ -12,7 +12,8 @@
 /// one OpenAI tool call ([twoToolCallsMarker] answers with two), choosing the
 /// request's `mcp__*` connector tool first and otherwise its first tool, unless
 /// `--tool` overrides the name; the call's arguments are `--tool-args` JSON
-/// (default `{}`). Once the request ends in a `tool` result the fixture returns
+/// (default `{}`). Once the current marked turn already has a scripted tool call
+/// or a `tool` result — even when a system note follows it — the fixture returns
 /// [ordinaryAnswer], so the loop terminates. The answer follows the request's
 /// `stream` flag: a JSON completion for `stream: false` (the compaction summary
 /// pass) and SSE chunks otherwise.
@@ -171,6 +172,22 @@ class ScriptedProviderFixture {
     return 'ordinary';
   }
 
+  /// Whether [message] in the current marked turn already shows tool use.
+  ///
+  /// A returned `call_scripted_*` result, or an assistant tool call with that
+  /// id, proves the fixture already answered this turn with a call, even when
+  /// a system note now sits at the tail of the request.
+  static bool _isToolActivity(Map message) {
+    if (message['role'] == 'tool') return true;
+    final calls = message['tool_calls'];
+    if (calls is! List) return false;
+    return calls.any((call) {
+      if (call is! Map) return false;
+      final id = call['id']?.toString() ?? '';
+      return id.startsWith('call_scripted_');
+    });
+  }
+
   Future<void> _handle(HttpRequest request) async {
     var body = '';
     var messages = 0;
@@ -189,18 +206,21 @@ class ScriptedProviderFixture {
       final decoded = jsonDecode(body) as Map<String, dynamic>;
       final payload = (decoded['messages'] as List? ?? const []).cast<Map>();
       messages = payload.length;
-      final users = payload
-          .where((message) => message['role'] == 'user')
-          .toList();
-      final latest = users.isEmpty
+      var lastUserIndex = -1;
+      for (var index = 0; index < payload.length; index++) {
+        if (payload[index]['role'] == 'user') lastUserIndex = index;
+      }
+      final latest = lastUserIndex < 0
           ? ''
-          : users.last['content']?.toString() ?? '';
+          : payload[lastUserIndex]['content']?.toString() ?? '';
       final summary = latest.contains(summaryMarker);
       final summaryLimited = summary && summaryRateLimitFile.existsSync();
-      final lastRole = payload.isEmpty
-          ? ''
-          : payload.last['role']?.toString() ?? '';
-      final toolCount = summary || lastRole == 'tool'
+      final lastRole =
+          payload.isEmpty ? '' : payload.last['role']?.toString() ?? '';
+      final hasPriorToolActivity =
+          lastUserIndex >= 0 &&
+          payload.skip(lastUserIndex + 1).any(_isToolActivity);
+      final toolCount = summary || lastRole == 'tool' || hasPriorToolActivity
           ? 0
           : latest.contains(twoToolCallsMarker)
           ? 2

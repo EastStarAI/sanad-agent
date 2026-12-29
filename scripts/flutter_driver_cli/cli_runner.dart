@@ -1175,9 +1175,10 @@ Commands:
   batch          Execute a sequence of actions from a JSON recipe file
                  Options: --file <path>, --json-steps '<json>', --var <name=value> (repeatable),
                           --report-file <path>, --json, --timeout <sec> (default per-step deadline)
-                 Steps: tap, hover, enter_text, press_key, drag, find, texts, scroll, wait_for, snapshot, screenshot, message_bodies, sleep.
-                 press_key takes "key" (enter, escape, tab, space, backspace, arrows, or one letter a-z / digit 0-9) and "modifiers" (shift, control, alt, meta).
+                 Steps: tap, hover, enter_text, press_key, drag, resize_window, find, texts, scroll, wait_for, snapshot, screenshot, message_bodies, sleep.
+                 press_key takes "key" (enter, escape, tab, space, backspace, arrows, or one letter a-z / digit 0-9) and "modifiers" (shift, control, alt, meta); a letter or digit types into the focused text field.
                  drag takes a selector or "x"/"y", a non-zero "dx"/"dy" in pixels, and optional "duration_ms" (default 300, max 5000).
+                 resize_window takes positive "width" and "height" pixels and optional "x"/"y"; desktop only (macOS, Windows, Linux).
                  find takes "key"/"text"/"type"/"query" with optional "within"; an empty match fails with target_absent.
                  texts takes "key" naming a row/subtree and optional "max_length" (default 200, max 10000) per text.
                  scroll offsets are positive down/right; "dx"/"dy" default to one 300 px step down unless "dx" is given alone.
