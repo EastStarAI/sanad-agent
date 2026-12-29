@@ -369,11 +369,11 @@ The CLI's restart transport is `POST /restart`. `force`, `permanent`, and
 `invalid_permanent`, `invalid_timeout`), `timeout_seconds` is bounded to
 1–3600, and an omitted timeout falls back to
 `SessionRunOrchestrator.controlledRestartCheckpointTimeout` — two minutes, which
-is also the default of `sanad-dev restart agent --timeout`. The CLI waits for
-the HTTP response for `timeout + 5` s and then for the authenticated `/health`
-endpoint of the same port and workspace hash for at most that timeout, so its
-wait covers the whole freeze and a restart that never returns is reported
-instead of assumed. The one exception is a requester-bound request
+is also the default for `sanad-dev restart agent` and the supervisor's `r`.
+The CLI waits for the ordinary restart response even past the freeze, so a
+provider can finish; for explicit force, the response bound is `timeout + 5` s.
+After acceptance it waits for authenticated `/health` on the same port and
+workspace for at most `timeout`. The one exception is a requester-bound request
 whose active Home matches the requester's `SANAD_HOME`, discussed above; a
 tool-origin request targeting another Home waits on that target's probe.
 

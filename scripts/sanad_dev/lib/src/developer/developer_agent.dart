@@ -133,7 +133,9 @@ Future<bool> handleAgentRestart(
             'timeout_seconds': timeoutSeconds.toString(),
           },
         );
-    final request = await client.postUrl(restartUri);
+    final request = await client
+        .postUrl(restartUri)
+        .timeout(Duration(seconds: timeoutSeconds));
     await authorizeLocalGatewayRequest(request, activeHome);
     final requesterSessionId =
         Platform.environment['SANAD_REQUESTER_SESSION_ID'];
@@ -148,9 +150,10 @@ Future<bool> handleAgentRestart(
         requesterToolCallId!,
       );
     }
-    final response = await request.close().timeout(
-      Duration(seconds: timeoutSeconds + 5),
-    );
+    final responseFuture = request.close();
+    final response = force
+        ? await responseFuture.timeout(Duration(seconds: timeoutSeconds + 5))
+        : await responseFuture;
     final body = await response.transform(utf8.decoder).join();
     Map<String, dynamic>? data;
     try {
