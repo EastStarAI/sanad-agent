@@ -86,9 +86,11 @@ cat >"$temp/bin/gh" <<'FAKE_GH'
 set -uo pipefail
 url=""
 jq_filter=""
+paginate=false
 while (( $# > 0 )); do
   case "$1" in
-    api | --paginate) shift ;;
+    api) shift ;;
+    --paginate) paginate=true; shift ;;
     --jq) jq_filter="${2:-}"; shift 2 ;;
     --jq=*) jq_filter="${1#--jq=}"; shift ;;
     --method | --header | -H | --hostname) shift 2 ;;
@@ -110,12 +112,22 @@ if [[ "$(jq -r '.error // false' <<<"$route")" == "true" ]]; then
   echo "gh: Not Found (HTTP 404)" >&2
   exit 1
 fi
-body="$(jq -c '.body' <<<"$route")"
-if [[ -n "$jq_filter" ]]; then
-  jq -r "$jq_filter" <<<"$body"
-else
-  jq -c . <<<"$body"
-fi
+# A route carries one `body` or several `pages`. Like the real CLI,
+# `--paginate` walks every page and applies `--jq` to each page separately.
+page_count="$(jq '.pages // [.body] | length' <<<"$route")"
+for (( p = 0; p < page_count; p++ )); do
+  [[ "$paginate" == true || $p -eq 0 ]] || break
+  if [[ "$p" == "$(jq -r '.error_at_page // empty' <<<"$route")" ]]; then
+    echo "gh: Not Found (HTTP 404)" >&2
+    exit 1
+  fi
+  body="$(jq -c "(.pages // [.body])[$p]" <<<"$route")" || exit 1
+  if [[ -n "$jq_filter" ]]; then
+    jq -r "$jq_filter" <<<"$body" || exit 1
+  else
+    jq -c . <<<"$body" || exit 1
+  fi
+done
 FAKE_GH
 chmod +x "$temp/bin/gh"
 
