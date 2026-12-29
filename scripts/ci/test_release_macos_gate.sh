@@ -4,7 +4,8 @@
 # Extracts the real `Require a green macOS full suite on this commit` step and
 # runs it against the case fixtures with a fake `gh`. The tag path must verify
 # the current run's actual macOS test jobs, and the dispatch path must reject a
-# successful run that only ran the gate. Also checks the reusable workflow
+# successful run that only ran the gate. Rerun fixtures check when a newer
+# expansion supersedes a matrix placeholder. Also checks the reusable workflow
 # wiring that sequences a tag release behind the suite.
 #
 # Usage: scripts/ci/test_release_macos_gate.sh

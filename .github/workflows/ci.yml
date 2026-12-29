@@ -9,8 +9,6 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-    # A release tag runs the full matrix alongside the release pipeline.
-    tags: ['v*']
   # The merge queue is disabled in favour of "require branches to be up to date".
   # This trigger and the merge-group paths below are kept dormant so a rollback to
   # the queue needs no workflow change (see docs/operations/continuous_integration.md).
@@ -109,10 +107,7 @@ jobs:
               fi
               ;;
             push)
-              if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-                # A tag is a full-matrix run; the classifier below forces every lane.
-                : > "$RUNNER_TEMP/changed"
-              elif [[ -z "$PUSH_BEFORE" || -z "$PUSH_AFTER" ||
+              if [[ -z "$PUSH_BEFORE" || -z "$PUSH_AFTER" ||
                 "$PUSH_BEFORE" == 0000000000000000000000000000000000000000 ]] ||
                 ! git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null ||
                 ! git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER" > "$RUNNER_TEMP/changed"; then
@@ -249,9 +244,9 @@ jobs:
             echo "Classifier fallback: running every validation lane."
             every_lane=true
           fi
-          # The full OS matrix is reserved for release tags, manual dispatch, the
-          # daily schedule, platform-path pushes to `main`, and a pull request
-          # that opts in with the `ci-full` label. A pull-request label is read at
+          # The full OS matrix is reserved for manual dispatch, the daily
+          # schedule, platform-path pushes to `main`, and a pull request that
+          # opts in with the `ci-full` label. A pull-request label is read at
           # run time so a re-run sees the current labels; governance keeps Public
           # CI from restarting on label events.
           full=false
@@ -269,7 +264,7 @@ jobs:
               esac
               ;;
             push)
-              if [[ "$GITHUB_REF" == refs/tags/* || "$platform_changed" == true || "$classification_failed" == true ]]; then
+              if [[ "$platform_changed" == true || "$classification_failed" == true ]]; then
                 full=true
               fi
               ;;
@@ -462,7 +457,7 @@ jobs:
           if [[ "$EVENT_NAME" == push ]]; then
             proof=""
             if [[ "$full" == true ]]; then
-              # A full-matrix push (tag, platform path, or classifier fallback)
+              # A full-matrix push (platform path or classifier fallback)
               # runs every OS lane; a light pull-request proof must never reduce
               # it to its Linux subset.
               echo "Full-matrix push runs every lane; not reusing a proof."
