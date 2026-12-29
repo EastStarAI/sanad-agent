@@ -692,7 +692,7 @@ test jobs executed and succeeded, as the
 [release gate](release_and_signing.md#release-gate-on-the-macos-full-suite)
 describes. An ordinary non-platform commit on `main` may have no standalone
 macOS full-suite run, and that does not block cutting a tag because the tag run
-produces and requires it automatically.
+runs and verifies the suite itself if preflight finds no proof.
 
 The split is safe in one direction only: a macOS-only regression is caught by a
 full-matrix macOS run (a platform-path push to `main`, an opt-in pull request,

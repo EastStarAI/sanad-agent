@@ -177,7 +177,7 @@ jobs:
     permissions:
       contents: read
       # The release gate reads the `macOS full suite` runs for this commit on a
-      # dispatch, and the current run's jobs on a tag.
+      # dispatch or proof reuse, and the current run's jobs on tag fallback.
       actions: read
     outputs:
       version: ${{ needs.preflight.outputs.version }}
@@ -205,11 +205,12 @@ jobs:
       # built. A `validation_only` run publishes nothing, so for it missing
       # external evidence is reported and not enforced - that is the one path
       # where a missing suite is a warning.
-      # The shared external-proof rule lives in
-      # scripts/ci/check_macos_suite_proof.sh, used here and by the preflight
-      # decision step; checking out the repository makes that one rule the only
-      # copy.
+      # Load the shared rule from the commit that supplied this workflow,
+      # never from the dispatch release_tag input or a moving ref.
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
       - name: Require a green macOS full suite on this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -217,54 +218,10 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
           MACOS_SUITE_RESULT: ${{ needs.macos-full-suite.result }}
+          PREFLIGHT_MACOS_PROOF: ${{ needs.preflight.outputs.macos_proof }}
           VALIDATION_ONLY: ${{ needs.preflight.outputs.validation_only }}
         run: |
           set -euo pipefail
-          # Require the actual macOS test jobs, not only the workflow conclusion:
-          # both test families must contain at least one successful job and no
-          # skipped/failed job. A gate-only run has neither test family.
-          run_has_macos_jobs() {
-            local run_id="$1" pages
-            if ! pages="$(gh api --paginate \
-              "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=all&per_page=100" \
-              2>"$RUNNER_TEMP/macos-jobs.err")"; then
-              cat "$RUNNER_TEMP/macos-jobs.err" >&2 || true
-              return 1
-            fi
-            # Slurp all pages before selecting attempts; gh --jq runs per page.
-            # Keep names in JSON and compare decimal IDs by length then digits
-            # so delimiter characters and floating-point rounding cannot change the winner.
-            jq -es '
-              def positive_integer: type == "number" and (tostring | test("^[1-9][0-9]*$"));
-              def job_name: .name | split(" / ") | last;
-              # Escape the opener so Actions cannot interpolate it.
-              def placeholder($family):
-                "\\$\\{\\{ matrix\\.[A-Za-z_][A-Za-z0-9_-]* \\}\\}" as $expr
-                | job_name | ltrimstr($family)
-                | test("\\A" + $expr + "( " + $expr + "/[0-9]+)?\\)\\z");
-              def green($family):
-                map(select(job_name | startswith($family))) as $jobs
-                | $jobs
-                | map(select(. as $job | (
-                    .conclusion != "success" and placeholder($family) and
-                    any($jobs[]; (placeholder($family) | not) and .run_attempt > $job.run_attempt)
-                  ) | not))
-                | length > 0 and all(.[]; .conclusion == "success");
-              . as $pages
-              | if all(.[]; (.jobs | type == "array")) then [.[].jobs[]]
-                else error("Unreadable macOS job page") end
-              | length as $count
-              | if all($pages[]; .total_count == $count) and all(.[];
-                  (.name | type == "string" and length > 0) and
-                  (.run_attempt | positive_integer) and (.id | positive_integer))
-                then . else error("Incomplete macOS job list") end
-              | if (unique_by(.id | tostring) | length) == $count then .
-                else error("Duplicate macOS job ID") end
-              | group_by(.name)
-              | map(max_by([.run_attempt, (.id | tostring | [length, .])]))
-              | green("Test agent macOS (") and green("Test CWD-sensitive suites macOS (")
-            ' >/dev/null <<< "$pages"
-          }
           if [[ "$EVENT_NAME" == push ]]; then
             # A tagged release: when no complete same-commit proof existed,
             # the reusable workflow ran on the tag commit in this run and
@@ -272,7 +229,7 @@ jobs:
             # jobs themselves so a skipped gate cannot pass. A `skipped` suite
             # is accepted only after the external proof is verified below.
             if [[ "$MACOS_SUITE_RESULT" == success ]]; then
-              if ! run_has_macos_jobs "$RUN_ID"; then
+              if ! scripts/ci/check_macos_suite_proof.sh --run-id "$RUN_ID"; then
                 echo "::error::Refusing to release: macOS test jobs did not execute and succeed in this run for $HEAD_SHA."
                 exit 1
               fi
@@ -281,6 +238,10 @@ jobs:
             fi
             if [[ "$MACOS_SUITE_RESULT" != skipped ]]; then
               echo "::error::Refusing to release: the macOS full suite did not succeed in this run (${MACOS_SUITE_RESULT:-missing})."
+              exit 1
+            fi
+            if [[ "$PREFLIGHT_MACOS_PROOF" != true ]]; then
+              echo "::error::Refusing to release: the macOS full suite was skipped without a successful preflight proof decision."
               exit 1
             fi
           fi
@@ -299,7 +260,7 @@ jobs:
           fi
           if [[ "$proof_status" == 2 ]]; then
             cat "$RUNNER_TEMP/macos-suite.err" >&2 || true
-            if [[ "$VALIDATION_ONLY" == true ]]; then
+            if [[ "$EVENT_NAME" == workflow_dispatch && "$VALIDATION_ONLY" == true ]]; then
               echo "::warning::Could not read the macOS full suite runs for $HEAD_SHA; a validation_only run reports this instead of failing."
               exit 0
             fi
@@ -307,7 +268,7 @@ jobs:
             exit 1
           fi
           reason="$proof_output"
-          if [[ "$VALIDATION_ONLY" == true ]]; then
+          if [[ "$EVENT_NAME" == workflow_dispatch && "$VALIDATION_ONLY" == true ]]; then
             echo "::warning::macOS full suite evidence is not satisfied: $reason. This run publishes nothing, so it is reported and not enforced."
             exit 0
           fi

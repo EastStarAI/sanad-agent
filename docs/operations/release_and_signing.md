@@ -131,13 +131,13 @@ and `.github/workflows/macos-full-suite.yml` runs the same complete suite on
   requests carrying the `ci-full` opt-in label;
 - as a reusable job in the daily scheduled Public CI run, bound to that
   scheduled run's exact commit and required by `All required checks pass`;
-- as a reusable job in `release.yml` on a tag commit, before `validate` and
-  every artifact job.
+- as a reusable job in `release.yml` on a tag commit without complete
+  same-commit proof, before `validate` and every artifact job.
 
 That workflow is deliberately not a branch-protection required check for pull
 requests — standalone runs report on the requested commit and are fixed forward
-— so a red standalone `macOS full suite` run blocks the next release even
-though it does not block a merge. A tag release does **not** wait for a
+— so a red standalone `macOS full suite` run is not release proof, but does
+not block a merge. A tag release does **not** wait for a
 pre-existing standalone run: when no complete same-commit proof already exists,
 `release.yml` runs the complete suite itself on the tag commit and requires its
 macOS test jobs before any artifact is built; when such proof exists, the
@@ -153,8 +153,8 @@ wrong:
 
 - "The release is green" is never evidence that the whole macOS suite is green.
   Only the platform subset runs in the release Agent job; the complete suite is
-  the reusable `macOS full suite` job (tag) or the verified same-commit run
-  (publishing dispatch).
+  the reusable `macOS full suite` job (tag fallback) or a verified external
+  same-commit run (tag reuse or publishing dispatch).
 - A macOS-only regression stops a tag release before any artifact is built: the
   tag run requires complete macOS proof, running the complete suite on the tag
   commit when no complete same-commit proof already exists. If a
@@ -188,11 +188,13 @@ plus the warning-only validation dispatch:
   attempt only. The suite runs in the same workflow run on the tag SHA, so
   there is no race, and the proof lookup never waits or polls.
 - **Publishing dispatch:** `validate` queries the Actions API by `head_sha`,
-  accepts only a **successful same-commit run**, and checks that run's job list:
+  accepts only a **completed, successful same-commit run**, and checks that run's job list:
   both macOS test families must contain successful jobs, and every test job's
-  last attempt must have succeeded. A gate-only PR run that concludes
-  `success` with both test jobs skipped is refused. A run for a nearby commit, a later `main`, or the
-  candidate's own release lanes is never accepted.
+  last attempt must have succeeded. External proof comes from a push or manual
+  dispatch of `macos-full-suite.yml`. Pull-request runs report the PR head SHA
+  but check out a synthetic merge commit, so even green PR jobs are not proof
+  of the reported SHA. A gate-only run, a run for another commit, or the
+  candidate's own release lanes never count.
 - **`validation_only` dispatch:** publishes nothing, so missing or unsatisfied
   external evidence is reported as a warning and not enforced.
 
@@ -204,12 +206,12 @@ artifact is built. It refuses on every state that is not proof:
 | --- | --- | --- | --- |
 | Complete macOS test jobs succeed on this commit | same-run reusable job passes and current-run jobs are verified, or with pre-existing proof the suite job is skipped and `validate` re-verifies that proof | passes | passes |
 | An earlier attempt was cancelled, but the last attempt of every macOS test job succeeded and both families are present | passes once the reusable suite succeeds, or with that proof the suite job is skipped and `validate` re-verifies it | passes if the same-commit run concluded `success` | passes if the same-commit run concluded `success`; otherwise warning only |
-| Gate-only run, or both macOS test jobs skipped/failed | **fails** (not proof: the reusable suite runs and cannot skip; current-run jobs verified) | **fails** | warning only |
+| Gate-only external run, or no external run with green macOS test jobs | not proof: the reusable suite runs and its jobs must pass | **fails** | warning only |
 | No run for this commit | **fails** unless the reusable suite runs and passes in this run (not proof, so the suite is not skipped) | **fails** | warning only |
 | Run still queued or in progress | not applicable: no proof, so the reusable suite runs and `validate` waits for that same-run job | **fails** | warning only |
 | Run concluded `failure`, `cancelled`, or `timed_out` | **fails** unless the reusable suite runs and passes in this run (that run is not proof) | **fails** | warning only |
 | Actions API or job list unreadable, with no other qualifying evidence | **fails** unless the reusable suite runs and passes in this run (unreadable proof means the suite runs) | **fails** | warning only |
-| Suite job skipped without complete same-commit proof | **fails** (`validate` re-verifies the external proof itself and refuses) | not applicable | not applicable |
+| Suite job skipped without a successful preflight proof decision or fresh complete same-commit proof | **fails** | not applicable | not applicable |
 
 Five details matter for reading the failure:
 
@@ -219,8 +221,11 @@ Five details matter for reading the failure:
   complete proof skips the reusable suite; no proof, another commit, a gate-only
   run, an incomplete job list, a run still in progress, or an unreadable API
   leaves the suite running as before, and the lookup never waits or polls.
-  `validate` re-verifies the external proof itself whenever the suite job was
-  skipped, so a skipped suite without proof still refuses the release.
+  `validate` requires the preflight decision for a skipped tag suite and
+  independently rechecks the paginated external run and job lists, even on a
+  failed-job rerun that reuses preflight output. For tag fallback it calls the
+  same job rule on the current run. `validate` loads that rule from the commit
+  that supplied the workflow, not from the dispatch `release_tag` input.
 - **The last attempt of each job is what counts.** The gate reads every job of
   every attempt (`filter=all`, paginated). It requires a readable, complete
   list and keeps, for each full job name (including the runner in matrix job
@@ -234,16 +239,15 @@ Five details matter for reading the failure:
   `gh run rerun <run> --failed` on that release run.
   This reruns unsuccessful jobs and their downstream jobs in the same run,
   not the already-successful independent shards.
-- **A cancelled duplicate does not un-prove the commit.** On the dispatch path,
-  any successful same-commit run whose macOS test jobs actually succeeded is
-  accepted even when a later run on the same commit was cancelled.
+- **A cancelled duplicate does not un-prove the commit.** For external proof,
+  any qualifying completed, successful same-commit run is accepted even when
+  a later run on the same commit was cancelled.
   `macos-full-suite.yml` keys every run by ref and commit SHA with
   `cancel-in-progress: false`, so a later `main` push cannot cancel an earlier
   commit's suite; the failure message names the newest run so the operator can
   see what happened.
 - **"Still running" is a refusal for a publishing dispatch, not a wait.** The
-  gate does not poll, because a release candidate's macOS jobs compete for the
-  same account cap. Wait for the external suite to finish, then re-run the
+  gate does not poll. Wait for the external suite to finish, then re-run the
   dispatch; a tag release never waits either: a run still in progress is not
   proof, so the reusable suite runs in the same run and `validate` waits for
   that job.
@@ -252,7 +256,7 @@ Five details matter for reading the failure:
   the suite on a ref whose head is exactly that commit (`gh workflow run
   macos-full-suite.yml --ref <tag>`); its concurrency group includes the commit
   SHA, so it cannot replace or be cancelled by another `main` push. Then re-run
-  the   release dispatch. A tag push needs no manual dispatch: its release run
+  the release dispatch. A tag push needs no manual dispatch: its release run
   invokes the suite automatically before `validate` when no complete
   same-commit proof exists.
 

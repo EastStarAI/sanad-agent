@@ -60,6 +60,7 @@ problems << 'macos-full-suite does not wait for the cheap preflight' unless call
 needs = Array(validate['needs'])
 problems << 'validate does not wait for preflight' unless needs.include?('preflight')
 problems << 'validate does not wait for macos-full-suite' unless needs.include?('macos-full-suite')
+problems << 'validate can run after failed preflight' unless validate['if'].to_s.include?("always() && needs.preflight.result == 'success' &&")
 problems << 'validate condition does not accept a skipped macOS call for dispatch' unless validate['if'].to_s.include?("needs.macos-full-suite.result == 'skipped'")
 problems << 'validate condition does not require a successful macOS call on a tag' unless validate['if'].to_s.include?("needs.macos-full-suite.result == 'success'")
 preflight_steps = Array(preflight['steps'])
@@ -73,14 +74,19 @@ decide_step = preflight_steps.find { |entry| entry['id'] == 'macos-proof' }
 problems << "preflight is missing the '#{decide_step_name}' step" unless decide_step && decide_step['run']
 problems << 'preflight proof decision does not use the shared proof rule' unless decide_step && decide_step['run'].to_s.include?(proof_script)
 validate_steps = Array(validate['steps'])
-problems << 'validate does not check out the shared proof script' unless validate_steps.any? { |entry| entry['uses'].to_s.start_with?('actions/checkout') }
+checkout = validate_steps.find { |entry| entry['uses'].to_s.start_with?('actions/checkout@') }
+problems << 'validate does not load proof code from the workflow commit' unless checkout &&
+  checkout.dig('with', 'ref') == '${{ github.workflow_sha }}' && checkout.dig('with', 'persist-credentials') == false
 problems << 'release contract check moved back out of preflight' if validate_steps.any? { |entry| entry['id'] == 'contract' }
 on_key = macos.key?('on') ? 'on' : true
 triggers = macos[on_key]
 problems << 'macos-full-suite.yml has no workflow_call trigger' unless triggers.is_a?(Hash) && triggers.key?('workflow_call')
 step = validate_steps.find { |entry| entry['name'] == step_name }
 problems << "release.yml is missing the '#{step_name}' step" unless step && step['run']
-problems << 'validate gate does not use the shared proof rule' unless step && step['run'].to_s.include?(proof_script)
+problems << 'validate gate does not use the shared proof rule' unless step && step['run'].to_s.include?(proof_script) &&
+  step['run'].to_s.include?(%Q(#{proof_script} --run-id "$RUN_ID"))
+problems << 'validate gate is not wired to the preflight skip decision' unless
+  step&.dig('env', 'PREFLIGHT_MACOS_PROOF') == '${{ needs.preflight.outputs.macos_proof }}'
 unless problems.empty?
   problems.each { |problem| warn "release macOS gate test: #{problem}" }
   exit 2
@@ -172,6 +178,7 @@ for (( i = 0; i < total_cases; i++ )); do
   head_sha="$(jq -r '.head_sha' "$case_file")"
   suite_result="$(jq -r '.macos_suite_result' "$case_file")"
   validation_only="$(jq -r '.validation_only' "$case_file")"
+  preflight_proof="$(jq -r '.preflight_proof // .expect.proof // ""' "$case_file")"
 
   mkdir -p "$temp/runner"
   reason=""
@@ -216,6 +223,7 @@ for (( i = 0; i < total_cases; i++ )); do
         EVENT_NAME="$event_name" \
         RUN_ID="$run_id" \
         MACOS_SUITE_RESULT="$suite_result" \
+        PREFLIGHT_MACOS_PROOF="$preflight_proof" \
         VALIDATION_ONLY="$validation_only" \
         RUNNER_TEMP="$temp/runner" \
         bash "$gate_script" 2>&1

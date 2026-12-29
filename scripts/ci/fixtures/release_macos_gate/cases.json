@@ -251,6 +251,7 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
               {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
@@ -281,8 +282,9 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
-              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "pull_request", "created_at": "2026-11-10T10:00:00Z"}
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
           }
         },
@@ -315,8 +317,9 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
-              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "pull_request", "created_at": "2026-11-10T10:00:00Z"}
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
           }
         },
@@ -816,6 +819,7 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
               {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
@@ -846,8 +850,9 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
-              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "schedule", "created_at": "2026-11-10T10:00:00Z"}
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "push", "created_at": "2026-11-10T10:00:00Z"}
             ]
           }
         },
@@ -877,6 +882,7 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
               {"id": 700, "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
@@ -907,8 +913,9 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
-              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "pull_request", "created_at": "2026-11-10T10:00:00Z"}
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
           }
         },
@@ -936,6 +943,7 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
               {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
@@ -967,6 +975,7 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
               {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
@@ -998,6 +1007,7 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
               {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "in_progress", "conclusion": null, "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
@@ -1017,7 +1027,7 @@
       "routes": [
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
-          "body": {"workflow_runs": []}
+          "body": {"total_count": 0, "workflow_runs": []}
         }
       ],
       "expect": {"proof": "false"}
@@ -1034,6 +1044,7 @@
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
               {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
@@ -1076,12 +1087,14 @@
       "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "macos_suite_result": "skipped",
       "validation_only": "false",
+      "preflight_proof": "true",
       "routes": [
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
           "body": {
+            "total_count": 1,
             "workflow_runs": [
-              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "pull_request", "created_at": "2026-11-10T10:00:00Z"}
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
             ]
           }
         },
@@ -1108,6 +1121,7 @@
       "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "macos_suite_result": "skipped",
       "validation_only": "false",
+      "preflight_proof": "true",
       "routes": [
         {
           "match": "workflows/macos-full-suite[.]yml/runs",
@@ -1118,6 +1132,234 @@
         "status": 1,
         "stderr_contains": ["::error::", "Could not read the macOS full suite runs"]
       }
+    },
+    {
+      "name": "tag-stale-proof-in-progress",
+      "description": "an older preflight output cannot authorize a rerun while the external suite is in progress, even with stale success metadata",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "total_count": 1,
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "in_progress", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 2,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1401},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1402}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "proof": "false",
+        "status": 1,
+        "stderr_contains": [
+          "::error::"
+        ]
+      },
+      "preflight_proof": "true"
+    },
+    {
+      "name": "tag-proof-duplicate-job-ids",
+      "description": "duplicate job IDs are not proof even when both families are green",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "total_count": 1,
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 2,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1401},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1401}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "proof": "false",
+        "status": 1,
+        "stderr_contains": [
+          "::error::"
+        ]
+      },
+      "preflight_proof": "true"
+    },
+    {
+      "name": "tag-proof-truncated-run-list",
+      "description": "a truncated run list is not proof even when a listed run is green",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "total_count": 2,
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 2,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1401},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1402}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "proof": "false",
+        "status": 1,
+        "stderr_contains": [
+          "::error::"
+        ]
+      },
+      "preflight_proof": "true"
+    },
+    {
+      "name": "tag-suite-unexpected-skip",
+      "description": "a skipped tag suite is refused without a preflight reuse decision, even if external proof exists",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "total_count": 1,
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 2,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1401},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1402}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "status": 1,
+        "stderr_contains": [
+          "::error::",
+          "without a successful preflight proof decision"
+        ]
+      }
+    },
+    {
+      "name": "tag-proof-on-later-run-page",
+      "description": "a complete run list may contain qualifying evidence on a later page",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "pages": [
+            {
+              "total_count": 2,
+              "workflow_runs": [
+                {"id": 701, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "failure", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+              ]
+            },
+            {
+              "total_count": 2,
+              "workflow_runs": [
+                {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+              ]
+            }
+          ]
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 2,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1401},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1402}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "proof": "true",
+        "status": 0,
+        "stdout_contains": [
+          "is green on"
+        ]
+      }
+    },
+    {
+      "name": "tag-proof-pr-merge-is-not-head",
+      "description": "a green pull-request suite on the synthetic merge commit cannot prove its reported head SHA",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "preflight_proof": "true",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "total_count": 1,
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "pull_request", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 2,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1401},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1402}
+            ]
+          }
+        }
+      ],
+      "expect": {"proof": "false", "status": 1, "stderr_contains": ["::error::"]}
     }
   ]
 }

@@ -9,17 +9,12 @@
 # re-verifies the external proof for a publishing dispatch and for a tag whose
 # suite job was skipped).
 #
-# Usage: scripts/ci/check_macos_suite_proof.sh <head_sha>
-# Exit:  0 proof found (message and link on stdout)
-#        1 no proof (one-line reason on stdout)
-#        2 the Actions API or the job list could not be read
+# Usage: scripts/ci/check_macos_suite_proof.sh <head_sha> | --run-id <run_id>
+# --run-id checks only jobs; validate already requires the same-run suite job
+# to have succeeded, but the enclosing release run is still in progress.
+# External lookup: 0 proof found, 1 no qualifying run, 2 unreadable run list.
+# --run-id: 0 qualifying jobs, nonzero otherwise.
 set -uo pipefail
-
-sha="${1:-}"
-if [[ -z "$sha" ]]; then
-  echo "usage: check_macos_suite_proof.sh <head_sha>" >&2
-  exit 2
-fi
 
 # Require the actual macOS test jobs, not only the workflow conclusion:
 # both test families must contain at least one successful job and no
@@ -68,18 +63,32 @@ run_has_macos_jobs() {
   ' >/dev/null <<< "$pages"
 }
 
-runs_url="repos/$GITHUB_REPOSITORY/actions/workflows/macos-full-suite.yml/runs?head_sha=$sha&per_page=100"
-# An unreadable API and a reply that is not a run list are the same missing
-# evidence: the caller refuses (or warns for a validation_only dispatch), and a
-# tag preflight treats it as no proof so the suite runs as before.
-if ! runs_json="$(gh api "$runs_url")" ||
-  ! jq -e '.workflow_runs | type == "array"' >/dev/null <<< "$runs_json"; then
+if [[ $# == 2 && "$1" == --run-id && "$2" =~ ^[1-9][0-9]*$ ]]; then
+  run_has_macos_jobs "$2"
+  exit $?
+fi
+if [[ $# != 1 || ! "$1" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "usage: check_macos_suite_proof.sh <head_sha> | --run-id <run_id>" >&2
   exit 2
 fi
-# Any successful run on this exact commit that executed the actual macOS test
-# jobs is evidence, even when a later run on the same commit was cancelled:
-# cancelling a duplicate does not un-prove the commit. A gate-only run has no
-# test jobs and is skipped here.
+sha="$1"
+runs_url="repos/$GITHUB_REPOSITORY/actions/workflows/macos-full-suite.yml/runs?head_sha=$sha&per_page=100"
+# A missing, truncated, or duplicate run list is not proof. Do not poll.
+if ! run_pages="$(gh api --paginate "$runs_url")" ||
+  ! runs_json="$(jq -ces '
+    . as $pages
+    | if length > 0 and all(.[]; (.workflow_runs | type == "array"))
+      then [.[].workflow_runs[]] else error("Unreadable macOS run page") end
+    | length as $count
+    | if all($pages[]; .total_count == $count) and
+        all(.[]; .id | type == "number" and (tostring | test("^[1-9][0-9]*$"))) and
+        (unique_by(.id | tostring) | length) == $count
+      then . else error("Incomplete or duplicate macOS run list") end
+  ' <<< "$run_pages")"; then
+  exit 2
+fi
+# Push and dispatch check out the reported head. A pull_request run reports
+# the PR head SHA but checks out the synthetic merge commit instead.
 green=""
 while IFS=$'\t' read -r run_id url; do
   [[ -n "$run_id" ]] || continue
@@ -88,7 +97,8 @@ while IFS=$'\t' read -r run_id url; do
     break
   fi
 done < <(jq -r --arg sha "$sha" '
-  [.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")]
+  [.[] | select(.head_sha == $sha and .status == "completed" and .conclusion == "success" and
+    (.event == "push" or .event == "workflow_dispatch"))]
   | sort_by(.created_at) | reverse
   | .[] | "\(.id)\t\(.html_url // empty)"' <<< "$runs_json")
 if [[ -n "$green" ]]; then
@@ -96,7 +106,7 @@ if [[ -n "$green" ]]; then
   exit 0
 fi
 read -r status conclusion url event <<< "$(jq -r --arg sha "$sha" '
-  [.workflow_runs[] | select(.head_sha == $sha)]
+  [.[] | select(.head_sha == $sha)]
   | sort_by(.created_at) | reverse | (.[0] // {})
   | "\(.status // "missing") \(.conclusion // "none") \(.html_url // "none") \(.event // "none")"' <<< "$runs_json")"
 if [[ "$status" == missing ]]; then
@@ -104,7 +114,7 @@ if [[ "$status" == missing ]]; then
 elif [[ "$status" != completed ]]; then
   reason="the macOS full suite run for $sha is still $status ($event, $url)"
 elif [[ "$conclusion" == success ]]; then
-  reason="the newest successful macOS full suite run for $sha has no successful macOS test jobs ($event, $url)"
+  reason="the newest successful macOS full suite run for $sha has no successful macOS test jobs proven on that exact commit ($event, $url)"
 else
   reason="the newest macOS full suite run for $sha concluded $conclusion ($event, $url)"
 fi
