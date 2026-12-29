@@ -10,6 +10,7 @@ import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
+import 'package:sanad_agent/core/models/llm_provider_state.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
@@ -32,6 +33,7 @@ class _ScriptedAdapter implements LLMAdapter {
   final List<List<Message>> histories = [];
   void Function(int call)? onCall;
   int callCount = 0;
+  int silentStreamCalls = 0;
 
   _ScriptedAdapter(this.responses);
 
@@ -67,6 +69,13 @@ class _ScriptedAdapter implements LLMAdapter {
     String? modelOverride,
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
+    if (silentStreamCalls > 0) {
+      silentStreamCalls -= 1;
+      histories.add(List<Message>.from(history));
+      callCount += 1;
+      onCall?.call(callCount);
+      return;
+    }
     yield await generateResponse(
       history,
       tools: tools,
@@ -119,6 +128,37 @@ AgentResponse _text(String text, {Map<String, dynamic>? usage}) =>
       usage: usage,
       finishReason: LLMFinishReason.stop,
     );
+
+AgentResponse _leakAttempt() => AgentResponse(
+  message: Message(
+    role: MessageRole.assistant,
+    content: 'Leaked partial',
+    metadata: const {'incomplete_cause': 'tool_call_leak'},
+  ),
+  finishReason: LLMFinishReason.incomplete,
+);
+
+AgentResponse _mediaOnly() => AgentResponse(
+  message: Message(
+    role: MessageRole.assistant,
+    metadata: const {
+      'media': {'media_id': 'img-1'},
+    },
+  ),
+);
+
+AgentResponse _reasoningWithState() => AgentResponse(
+  message: Message(
+    role: MessageRole.assistant,
+    reasoning: 'Thinking',
+    providerState: const LLMProviderState(
+      namespace: 'test',
+      issuer: 'test',
+      data: {'reply_id': 'r-1'},
+    ),
+  ),
+  finishReason: LLMFinishReason.stop,
+);
 
 AgentResponse _toolCall(String id) => AgentResponse(
   message: Message(
@@ -357,12 +397,12 @@ void main() {
     },
   );
 
-  test('Stop during a repeat sends no further provider request', () async {
+  test('Stop during a repeat sends no third request and no card', () async {
     for (final streaming in [true, false]) {
       late AgentRunner runner;
-      final adapter = _ScriptedAdapter([_empty(), _text('Never')]);
+      final adapter = _ScriptedAdapter([_empty(), _empty(), _text('Never')]);
       adapter.onCall = (call) {
-        if (call == 1) runner.requestStop();
+        if (call == 2) runner.requestStop();
       };
       runner = AgentRunner(adapter, registry, sessionManager);
 
@@ -372,13 +412,135 @@ void main() {
         await runner.sendMessage('hello');
       }
 
-      expect(adapter.callCount, 1, reason: 'streaming=$streaming');
+      expect(adapter.callCount, 2, reason: 'streaming=$streaming');
       expect(recovery.activeNotice(runner.sessionId), isNull);
       expect(
         runner.history.any((m) => m.role == MessageRole.assistant),
         isFalse,
       );
     }
+  });
+
+  test('empty reply after a leak corrective request repeats the instruction', () async {
+    for (final streaming in [true, false]) {
+      final adapter = _ScriptedAdapter([
+        _leakAttempt(),
+        _empty(),
+        _text('Done'),
+      ]);
+      final runner = AgentRunner(adapter, registry, sessionManager);
+
+      if (streaming) {
+        await runner.streamMessage('list files').toList();
+      } else {
+        await runner.sendMessage('list files');
+      }
+
+      expect(adapter.callCount, 3, reason: 'streaming=$streaming');
+      expect(adapter.histories[1].last.content, contains('structured tool call'));
+      expect(adapter.histories[2].last.content, contains('structured tool call'));
+      expect(
+        _requestContents(adapter.histories[2]),
+        _requestContents(adapter.histories[1]),
+      );
+      expect(runner.history.last.content, 'Done');
+      expect(
+        runner.history.any(
+          (m) => (m.content ?? '').contains('structured tool call'),
+        ),
+        isFalse,
+      );
+    }
+  });
+
+  test('empty length reply shares the incomplete continuation budget', () async {
+    for (final streaming in [true, false]) {
+      final adapter = _ScriptedAdapter([
+        _empty(finishReason: LLMFinishReason.length),
+        _empty(finishReason: LLMFinishReason.length),
+        _empty(finishReason: LLMFinishReason.length),
+        _empty(finishReason: LLMFinishReason.length),
+      ]);
+      final runner = AgentRunner(adapter, registry, sessionManager);
+
+      Object? caught;
+      try {
+        if (streaming) {
+          await runner.streamMessage('hello').toList();
+        } else {
+          await runner.sendMessage('hello');
+        }
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught, isA<RuntimeRecoveryRequired>(), reason: 'streaming=$streaming');
+      expect(adapter.callCount, 4, reason: 'streaming=$streaming');
+      final notice = recovery.activeNotice(runner.sessionId);
+      expect(notice?.reason, RuntimeFailureReason.emptyReply);
+      expect(runner.history.where(_isEmptyStoredAssistant), isEmpty);
+    }
+  });
+
+  test('media-only reply with unknown finish reason is kept and not repeated', () async {
+    for (final streaming in [true, false]) {
+      final adapter = _ScriptedAdapter([_mediaOnly()]);
+      final runner = AgentRunner(adapter, registry, sessionManager);
+
+      if (streaming) {
+        await runner.streamMessage('describe').toList();
+      } else {
+        await runner.sendMessage('describe');
+      }
+
+      expect(adapter.callCount, 1, reason: 'streaming=$streaming');
+      expect(recovery.activeNotice(runner.sessionId), isNull);
+      final assistant = runner.history.singleWhere(
+        (m) => m.role == MessageRole.assistant,
+      );
+      expect(assistant.metadata?['media'], isNotNull);
+    }
+  });
+
+  test('reasoning with supplied provider state is kept, not treated as empty', () async {
+    for (final streaming in [true, false]) {
+      final adapter = _ScriptedAdapter([_reasoningWithState()]);
+      final runner = AgentRunner(adapter, registry, sessionManager);
+
+      if (streaming) {
+        await runner.streamMessage('think').toList();
+      } else {
+        await runner.sendMessage('think');
+      }
+
+      expect(adapter.callCount, 1, reason: 'streaming=$streaming');
+      expect(recovery.activeNotice(runner.sessionId), isNull);
+      final assistant = runner.history.singleWhere(
+        (m) => m.role == MessageRole.assistant,
+      );
+      expect(assistant.providerState, isNotNull);
+      expect(assistant.reasoning, 'Thinking');
+    }
+  });
+
+  test('clean stream with no events counts as an empty reply', () async {
+    final adapter = _ScriptedAdapter([])..silentStreamCalls = 3;
+    final runner = AgentRunner(adapter, registry, sessionManager);
+
+    Object? caught;
+    try {
+      await runner.streamMessage('hello').toList();
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught, isA<RuntimeRecoveryRequired>());
+    expect(adapter.callCount, 3);
+    expect(
+      recovery.activeNotice(runner.sessionId)?.reason,
+      RuntimeFailureReason.emptyReply,
+    );
+    expect(runner.history.where(_isEmptyStoredAssistant), isEmpty);
   });
 
   test(

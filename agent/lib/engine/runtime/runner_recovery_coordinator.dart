@@ -9,7 +9,6 @@ import '../../capabilities/models/tool_schema.dart';
 import '../../core/agent_runtime_service.dart';
 import '../../core/config.dart';
 import '../../core/di.dart';
-import '../../core/models/llm_finish_reason.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/message.dart';
 import '../../core/provider_runtime/provider_error_envelope.dart';
@@ -305,13 +304,13 @@ class RunnerRecoveryCoordinator {
   }
 
   /// Returns whether a non-stream reply needs another provider request:
-  /// incomplete continuations keep their own budget, and an empty reply gets
-  /// its bounded repeats before the failure card ends the turn.
+  /// incomplete and empty length continuations keep their own budget, and an
+  /// empty reply gets its bounded repeats before the failure card ends the turn.
   bool continueAfterReply(
     ResponseContinuationCoordinator continuation,
     Message reply,
   ) {
-    if (reply.finishReason == LLMFinishReason.incomplete &&
+    if (ResponseContinuationCoordinator.claimsContinuationBudget(reply) &&
         continuation.claimIncompleteContinuation()) {
       return true;
     }

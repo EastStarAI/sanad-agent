@@ -151,6 +151,7 @@ class RunnerStreamCoordinator {
         (message.toolCalls?.isNotEmpty ?? false) ||
         (message.thought?.isNotEmpty ?? false) ||
         (message.reasoning?.isNotEmpty ?? false) ||
+        ResponseContinuationCoordinator.hasMediaAnswer(message) ||
         message.providerState != null ||
         message.finishReason != LLMFinishReason.unknown;
   }
@@ -779,6 +780,9 @@ class RunnerStreamCoordinator {
 
     if (host.admissionGate.stopRequested) return;
 
+    if (lastMessage == null && fullContent.isEmpty) {
+      lastMessage = Message(role: MessageRole.assistant);
+    }
     if (lastMessage != null) {
       if (lastMessage.metadata?[ToolCallLeak.causeMetadataKey] ==
           ToolCallLeak.causeMetadataValue) {
@@ -853,7 +857,9 @@ class RunnerStreamCoordinator {
             return;
           }
         }
-        if (assistantMessage.finishReason == LLMFinishReason.incomplete &&
+        if (ResponseContinuationCoordinator.claimsContinuationBudget(
+              assistantMessage,
+            ) &&
             continuation.claimIncompleteContinuation()) {
           _settleProviderRequest();
           yield* nextResponse();
