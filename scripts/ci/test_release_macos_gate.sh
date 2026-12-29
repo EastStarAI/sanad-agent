@@ -117,11 +117,15 @@ fi
 page_count="$(jq '.pages // [.body] | length' <<<"$route")"
 for (( p = 0; p < page_count; p++ )); do
   [[ "$paginate" == true || $p -eq 0 ]] || break
-  body="$(jq -c "(.pages // [.body])[$p]" <<<"$route")"
+  if [[ "$p" == "$(jq -r '.error_at_page // empty' <<<"$route")" ]]; then
+    echo "gh: Not Found (HTTP 404)" >&2
+    exit 1
+  fi
+  body="$(jq -c "(.pages // [.body])[$p]" <<<"$route")" || exit 1
   if [[ -n "$jq_filter" ]]; then
-    jq -r "$jq_filter" <<<"$body"
+    jq -r "$jq_filter" <<<"$body" || exit 1
   else
-    jq -c . <<<"$body"
+    jq -c . <<<"$body" || exit 1
   fi
 done
 FAKE_GH

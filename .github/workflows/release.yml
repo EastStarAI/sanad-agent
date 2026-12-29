@@ -194,42 +194,35 @@ jobs:
           # both test families must contain at least one successful job and no
           # skipped/failed job. A gate-only run has neither test family.
           run_has_macos_jobs() {
-            local run_id="$1" jobs job_name conclusion
-            local agent_ok=false isolated_ok=false agent_failed=false isolated_failed=false
-            if ! jobs="$(gh api --paginate \
+            local run_id="$1" pages
+            if ! pages="$(gh api --paginate \
               "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=all&per_page=100" \
-              --jq '.jobs[] | "\(.name)|\(.run_attempt // 1)|\(.id // 0)|\(.conclusion)"' 2>"$RUNNER_TEMP/macos-jobs.err")"; then
+              2>"$RUNNER_TEMP/macos-jobs.err")"; then
               cat "$RUNNER_TEMP/macos-jobs.err" >&2 || true
               return 1
             fi
-            # `--paginate` applies `--jq` per page, so each job is judged by its
-            # last attempt after all pages are joined: for each job name keep
-            # the entry with the highest run_attempt, the newer id on a tie.
-            # A shard cancelled in attempt 1 and rerun green in attempt 2 counts
-            # as that successful rerun, and attempts are never dropped by page.
-            jobs="$(awk -F'|' '
-              {
-                name=$1; attempt=$2+0; id=$3+0
-                if (!(name in attempt_of) || attempt > attempt_of[name] ||
-                    (attempt == attempt_of[name] && id >= id_of[name])) {
-                  attempt_of[name]=attempt; id_of[name]=id; last[name]=$1 "|" $4
-                }
-              }
-              END { for (name in last) print last[name] }
-            ' <<< "$jobs")"
-            while IFS='|' read -r job_name conclusion; do
-              [[ -n "$job_name" ]] || continue
-              case "$job_name" in
-                *"Test agent macOS ("*)
-                  if [[ "$conclusion" == success ]]; then agent_ok=true; else agent_failed=true; fi
-                  ;;
-                *"Test CWD-sensitive suites macOS ("*)
-                  if [[ "$conclusion" == success ]]; then isolated_ok=true; else isolated_failed=true; fi
-                  ;;
-              esac
-            done <<< "$jobs"
-            [[ "$agent_ok" == true && "$isolated_ok" == true &&
-              "$agent_failed" != true && "$isolated_failed" != true ]]
+            # Slurp all pages before selecting attempts; gh --jq runs per page.
+            # Keep names in JSON and compare decimal IDs by length then digits
+            # so delimiter characters and floating-point rounding cannot change the winner.
+            jq -es '
+              def positive_integer: type == "number" and (tostring | test("^[1-9][0-9]*$"));
+              def green($family):
+                map(select(.name | split(" / ") | last | startswith($family)))
+                | length > 0 and all(.[]; .conclusion == "success");
+              . as $pages
+              | if all(.[]; (.jobs | type == "array")) then [.[].jobs[]]
+                else error("Unreadable macOS job page") end
+              | length as $count
+              | if all($pages[]; .total_count == $count) and all(.[];
+                  (.name | type == "string" and length > 0) and
+                  (.run_attempt | positive_integer) and (.id | positive_integer))
+                then . else error("Incomplete macOS job list") end
+              | if (unique_by(.id | tostring) | length) == $count then .
+                else error("Duplicate macOS job ID") end
+              | group_by(.name)
+              | map(max_by([.run_attempt, (.id | tostring | [length, .])]))
+              | green("Test agent macOS (") and green("Test CWD-sensitive suites macOS (")
+            ' >/dev/null <<< "$pages"
           }
           if [[ "$EVENT_NAME" == push ]]; then
             # A tagged release: the reusable workflow ran on the tag commit in
