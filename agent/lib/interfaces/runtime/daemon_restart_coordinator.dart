@@ -133,8 +133,8 @@ class DaemonRestartCoordinator {
     }
     late ControlledRestartCheckpointResult checkpoint;
     var toolsStopped = false;
-    while (true) {
-      try {
+    try {
+      while (true) {
         checkpoint =
             await orchestrator?.waitForControlledRestartCheckpoint(
               timeout: timeout,
@@ -142,59 +142,57 @@ class DaemonRestartCoordinator {
               requesterToolCallId: requesterToolCallId,
             ) ??
             ControlledRestartCheckpointResult.safe;
-      } on Object catch (error, stackTrace) {
-        _logger.severe('Restart safety evaluation failed.', error, stackTrace);
-        if (restartEpoch == _restartEpoch) {
-          orchestrator?.cancelControlledRestartDrain();
-          _restartInProgress = false;
+
+        if (restartEpoch != _restartEpoch) break;
+        if (checkpoint.isSafe || force) break;
+
+        final runningTools = checkpoint.blockers
+            .where((blocker) => blocker.toolCallIds.isNotEmpty)
+            .toList(growable: false);
+        if (stopToolsAtFreezeDeadline &&
+            !toolsStopped &&
+            runningTools.isNotEmpty) {
+          toolsStopped = true;
+          _logger.info(
+            'Restart freeze expired; stopping commands still running in '
+            '${runningTools.length} session(s).',
+          );
+          await _quiesceTools(
+            stopBlockers: runningTools,
+            requesterSessionId: requesterSessionId,
+          );
+          if (restartEpoch != _restartEpoch) break;
+          checkpoint =
+              await orchestrator?.waitForControlledRestartCheckpoint(
+                timeout: SessionRestartCheckpointManager
+                    .restartToolSettlementTimeout,
+                requesterSessionId: requesterSessionId,
+                requesterToolCallId: requesterToolCallId,
+              ) ??
+              ControlledRestartCheckpointResult.safe;
+          if (restartEpoch != _restartEpoch) break;
+          if (checkpoint.isSafe) break;
         }
-        return DaemonRestartPreparation(
-          accepted: false,
-          force: force,
-          timeout: timeout,
-          requesterSessionId: requesterSessionId,
-          requesterToolCallId: requesterToolCallId,
-          outcome: restartEpoch == _restartEpoch
-              ? 'internal_error'
-              : 'cancelled',
-        );
-      }
-
-      if (restartEpoch != _restartEpoch) break;
-      if (checkpoint.isSafe || force) break;
-
-      final runningTools = checkpoint.blockers
-          .where((blocker) => blocker.toolCallIds.isNotEmpty)
-          .toList(growable: false);
-      if (stopToolsAtFreezeDeadline &&
-          !toolsStopped &&
-          runningTools.isNotEmpty) {
-        toolsStopped = true;
+        if (!_awaitsProviderRequest(checkpoint)) break;
         _logger.info(
-          'Restart freeze expired; stopping commands still running in '
-          '${runningTools.length} session(s).',
+          'Ordinary restart is still waiting for '
+          '${checkpoint.blockers.where((blocker) => blocker.providerRequestInFlight).length} '
+          'provider request(s) to reach a safe checkpoint.',
         );
-        await _quiesceTools(
-          stopBlockers: runningTools,
-          requesterSessionId: requesterSessionId,
-        );
-        if (restartEpoch != _restartEpoch) break;
-        checkpoint =
-            await orchestrator?.waitForControlledRestartCheckpoint(
-              timeout:
-                  SessionRestartCheckpointManager.restartToolSettlementTimeout,
-              requesterSessionId: requesterSessionId,
-              requesterToolCallId: requesterToolCallId,
-            ) ??
-            ControlledRestartCheckpointResult.safe;
-        if (restartEpoch != _restartEpoch) break;
-        if (checkpoint.isSafe) break;
       }
-      if (!_awaitsProviderRequest(checkpoint)) break;
-      _logger.info(
-        'Ordinary restart is still waiting for '
-        '${checkpoint.blockers.where((blocker) => blocker.providerRequestInFlight).length} '
-        'provider request(s) to reach a safe checkpoint.',
+    } on Object catch (error, stackTrace) {
+      _logger.severe('Restart safety evaluation failed.', error, stackTrace);
+      if (restartEpoch == _restartEpoch) {
+        orchestrator?.cancelControlledRestartDrain();
+        _restartInProgress = false;
+      }
+      return DaemonRestartPreparation(
+        accepted: false,
+        force: force,
+        timeout: timeout,
+        requesterSessionId: requesterSessionId,
+        requesterToolCallId: requesterToolCallId,
+        outcome: restartEpoch == _restartEpoch ? 'internal_error' : 'cancelled',
       );
     }
 

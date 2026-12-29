@@ -38,25 +38,22 @@ void main() {
     expect(exitCode, 0);
   });
 
-  test(
-    'a drain failure releases the restart guard',
-    () async {
-      final orchestrator = _ThrowingDrainOrchestrator();
-      final coordinator = DaemonRestartCoordinator(
-        sessionOrchestrator: orchestrator,
-        exitDaemon: (_) {},
-      );
+  test('a drain failure releases the restart guard', () async {
+    final orchestrator = _ThrowingDrainOrchestrator();
+    final coordinator = DaemonRestartCoordinator(
+      sessionOrchestrator: orchestrator,
+      exitDaemon: (_) {},
+    );
 
-      final failed = await coordinator.prepareRestart();
+    final failed = await coordinator.prepareRestart();
 
-      expect(failed.accepted, isFalse);
-      expect(failed.outcome, 'internal_error');
-      expect(orchestrator.drainCancelled, isTrue);
+    expect(failed.accepted, isFalse);
+    expect(failed.outcome, 'internal_error');
+    expect(orchestrator.drainCancelled, isTrue);
 
-      final retried = await coordinator.prepareRestart();
-      expect(retried.accepted, isTrue);
-    },
-  );
+    final retried = await coordinator.prepareRestart();
+    expect(retried.accepted, isTrue);
+  });
 
   test(
     'controlled-exit maintenance runs after drain and before exit',
@@ -331,37 +328,62 @@ void main() {
     },
   );
 
-  test(
-    'a prepared pause keeps rejecting at its freeze deadline',
-    () async {
-      int? exitCode;
-      const toolBlocker = ControlledRestartBlocker(
-        sessionId: 'tool-session',
-        toolCallIds: ['unsafe-tool'],
-        checkpointRecognized: true,
-      );
-      final orchestrator = _DeadlineBoundaryOrchestrator([
-        const ControlledRestartCheckpointResult(
-          isSafe: false,
-          blockers: [toolBlocker],
-        ),
-      ]);
-      final coordinator = DaemonRestartCoordinator(
-        sessionOrchestrator: orchestrator,
-        exitDaemon: (code) => exitCode = code,
-      );
+  test('a failure after interrupting tools reopens the drain', () async {
+    final orchestrator = _DeadlineBoundaryOrchestrator([
+      const ControlledRestartCheckpointResult(
+        isSafe: false,
+        blockers: [
+          ControlledRestartBlocker(
+            sessionId: 'tool-session',
+            toolCallIds: ['running-tool'],
+            checkpointRecognized: true,
+          ),
+        ],
+      ),
+      null,
+    ]);
+    final coordinator = DaemonRestartCoordinator(
+      sessionOrchestrator: orchestrator,
+      exitDaemon: (_) => fail('A failed preparation must not exit'),
+    );
 
-      final preparation = await coordinator.prepareRestart(
-        timeout: const Duration(seconds: 7),
-        stopToolsAtFreezeDeadline: false,
-      );
+    final failed = await coordinator.prepareRestart();
 
-      expect(preparation.accepted, isFalse);
-      expect(preparation.outcome, 'timeout');
-      expect(orchestrator.quiescedBlockers, isEmpty);
-      expect(exitCode, isNull);
-    },
-  );
+    expect(failed.outcome, 'internal_error');
+    expect(orchestrator.drainCancelled, isTrue);
+    final retry = await coordinator.prepareRestart();
+    expect(retry.accepted, isTrue);
+    coordinator.abandonPreparedRestart(retry);
+  });
+
+  test('a prepared pause keeps rejecting at its freeze deadline', () async {
+    int? exitCode;
+    const toolBlocker = ControlledRestartBlocker(
+      sessionId: 'tool-session',
+      toolCallIds: ['unsafe-tool'],
+      checkpointRecognized: true,
+    );
+    final orchestrator = _DeadlineBoundaryOrchestrator([
+      const ControlledRestartCheckpointResult(
+        isSafe: false,
+        blockers: [toolBlocker],
+      ),
+    ]);
+    final coordinator = DaemonRestartCoordinator(
+      sessionOrchestrator: orchestrator,
+      exitDaemon: (code) => exitCode = code,
+    );
+
+    final preparation = await coordinator.prepareRestart(
+      timeout: const Duration(seconds: 7),
+      stopToolsAtFreezeDeadline: false,
+    );
+
+    expect(preparation.accepted, isFalse);
+    expect(preparation.outcome, 'timeout');
+    expect(orchestrator.quiescedBlockers, isEmpty);
+    expect(exitCode, isNull);
+  });
 
   test(
     'concurrent restart is rejected until active preparation completes',
@@ -435,38 +457,32 @@ void main() {
     },
   );
 
-  test(
-    'prepared pause removes the runtime record before its exit',
-    () async {
-      final steps = <String>[];
-      final coordinator = DaemonRestartCoordinator(
-        sessionOrchestrator: _BoundaryOrchestrator(),
-        beforeDaemonExit: () async => steps.add('cleanup'),
-        exitDaemon: (code) => steps.add('exit $code'),
-      );
+  test('prepared pause removes the runtime record before its exit', () async {
+    final steps = <String>[];
+    final coordinator = DaemonRestartCoordinator(
+      sessionOrchestrator: _BoundaryOrchestrator(),
+      beforeDaemonExit: () async => steps.add('cleanup'),
+      exitDaemon: (code) => steps.add('exit $code'),
+    );
 
-      final preparation = await coordinator.prepareRestart();
-      await coordinator.completePreparedPause(preparation);
+    final preparation = await coordinator.prepareRestart();
+    await coordinator.completePreparedPause(preparation);
 
-      expect(steps, ['cleanup', 'exit 123']);
-    },
-  );
+    expect(steps, ['cleanup', 'exit 123']);
+  });
 
-  test(
-    'a permanent stop removes the runtime record before its exit',
-    () async {
-      final steps = <String>[];
-      final coordinator = DaemonRestartCoordinator(
-        sessionOrchestrator: _BoundaryOrchestrator(),
-        beforeDaemonExit: () async => steps.add('cleanup'),
-        exitDaemon: (code) => steps.add('exit $code'),
-      );
+  test('a permanent stop removes the runtime record before its exit', () async {
+    final steps = <String>[];
+    final coordinator = DaemonRestartCoordinator(
+      sessionOrchestrator: _BoundaryOrchestrator(),
+      beforeDaemonExit: () async => steps.add('cleanup'),
+      exitDaemon: (code) => steps.add('exit $code'),
+    );
 
-      await coordinator.stop(acknowledgementDelay: Duration.zero);
+    await coordinator.stop(acknowledgementDelay: Duration.zero);
 
-      expect(steps, ['cleanup', 'exit 123']);
-    },
-  );
+    expect(steps, ['cleanup', 'exit 123']);
+  });
 
   test(
     'a prepared permanent stop removes the runtime record before its exit',
@@ -563,22 +579,25 @@ void main() {
     expect(exitCodes, isEmpty);
   });
 
-  test('an abandoned restart keeps the record and leaves the daemon up', () async {
-    var cleanups = 0;
-    final exitCodes = <int>[];
-    final coordinator = DaemonRestartCoordinator(
-      sessionOrchestrator: _BoundaryOrchestrator(),
-      beforeDaemonExit: () async => cleanups++,
-      exitDaemon: exitCodes.add,
-    );
+  test(
+    'an abandoned restart keeps the record and leaves the daemon up',
+    () async {
+      var cleanups = 0;
+      final exitCodes = <int>[];
+      final coordinator = DaemonRestartCoordinator(
+        sessionOrchestrator: _BoundaryOrchestrator(),
+        beforeDaemonExit: () async => cleanups++,
+        exitDaemon: exitCodes.add,
+      );
 
-    final preparation = await coordinator.prepareRestart();
-    coordinator.abandonPreparedRestart(preparation);
+      final preparation = await coordinator.prepareRestart();
+      coordinator.abandonPreparedRestart(preparation);
 
-    expect(preparation.accepted, isTrue);
-    expect(cleanups, 0);
-    expect(exitCodes, isEmpty);
-  });
+      expect(preparation.accepted, isTrue);
+      expect(cleanups, 0);
+      expect(exitCodes, isEmpty);
+    },
+  );
 
   test(
     'a managed stop removes the real runtime record before its exit',
@@ -588,7 +607,9 @@ void main() {
       // the Home's record itself; `dispose()` is never reached on that path.
       await LocalGatewayEndpointRecord.write(host: '127.0.0.1', port: 58136);
       final recordFile = File(
-        SanadHomeBootstrap.resolveChild(LocalGatewayEndpointRecord.relativePath),
+        SanadHomeBootstrap.resolveChild(
+          LocalGatewayEndpointRecord.relativePath,
+        ),
       );
       expect(recordFile.existsSync(), isTrue);
 
@@ -611,7 +632,9 @@ void main() {
       // involved, so the record must be gone once the pause completes.
       await LocalGatewayEndpointRecord.write(host: '127.0.0.1', port: 58137);
       final recordFile = File(
-        SanadHomeBootstrap.resolveChild(LocalGatewayEndpointRecord.relativePath),
+        SanadHomeBootstrap.resolveChild(
+          LocalGatewayEndpointRecord.relativePath,
+        ),
       );
       final coordinator = DaemonRestartCoordinator(
         sessionOrchestrator: _BoundaryOrchestrator(),
@@ -852,7 +875,8 @@ class _StopBoundaryOrchestrator extends SessionRunOrchestrator {
 class _DeadlineBoundaryOrchestrator extends SessionRunOrchestrator {
   _DeadlineBoundaryOrchestrator(this.results);
 
-  final List<ControlledRestartCheckpointResult> results;
+  final List<ControlledRestartCheckpointResult?> results;
+  bool drainCancelled = false;
   final List<ControlledRestartBlocker> quiescedBlockers = [];
   final List<ControlledRestartBlocker> interruptedBlockers = [];
   final List<Duration> timeouts = [];
@@ -862,7 +886,7 @@ class _DeadlineBoundaryOrchestrator extends SessionRunOrchestrator {
   Future<void> beginControlledRestartDrain() async {}
 
   @override
-  void cancelControlledRestartDrain() {}
+  void cancelControlledRestartDrain() => drainCancelled = true;
 
   @override
   Future<void> interruptProviderRequestsForRestart(
@@ -891,6 +915,6 @@ class _DeadlineBoundaryOrchestrator extends SessionRunOrchestrator {
   }) async {
     timeouts.add(timeout);
     if (calls >= results.length) return ControlledRestartCheckpointResult.safe;
-    return results[calls++];
+    return results[calls++] ?? (throw StateError('checkpoint read failed'));
   }
 }
