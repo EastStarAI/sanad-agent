@@ -482,8 +482,10 @@ command; no new authorization path exists for mobile.
   plain `open`, while an Allow/Deny press with the right secret cancels its own
   `(tag, 0)` entry at once. Plugin fallback intents (`SELECT_NOTIFICATION` with
   `payload`/`actionId` and no `sanad_envelope`) still reach the plugin
-  untouched because its `PendingIntent`s cannot carry this secret; moving
-  plugin fallback decisions off the exported activity remains tracked.
+  untouched because its `PendingIntent`s cannot carry this secret; that
+  fallback offers no approval buttons, and any action it reports on Android
+  only opens the conversation, so a forged plugin intent cannot answer a
+  decision.
 - **Early token & sign-out status:** An `onNewToken` callback fired before the
   first bridge attach is dropped (`SanadPushBridge.kt`) and recovered by the
   SDK token fetch inside `ensureRegistration` at sign-in. Sign-out and terminal
