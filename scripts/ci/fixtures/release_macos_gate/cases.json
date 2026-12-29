@@ -1,10 +1,13 @@
 {
   "about": [
     "Fixtures for scripts/ci/test_release_macos_gate.sh, which extracts the",
-    "real `Require a green macOS full suite on this commit` step from release.yml",
-    "and runs it with a fake gh. A tag release checks the current run's actual",
-    "macOS test jobs; a dispatch checks external runs for the same commit and",
-    "never accepts a gate-only run as evidence."
+    "real `Require a green macOS full suite on this commit` step and the preflight",
+    "`Decide whether the complete macOS suite is already proven` step from",
+    "release.yml and runs them with a fake gh. A tag release checks the current",
+    "run's actual macOS test jobs or, when the suite job is skipped, re-verifies",
+    "the external same-commit proof; preflight skips the suite only on complete",
+    "proof of that exact commit. A dispatch checks external runs for the same",
+    "commit and never accepts a gate-only run as evidence."
   ],
   "cases": [
     {
@@ -799,6 +802,321 @@
       "expect": {
         "status": 1,
         "stderr_contains": ["::error::", "did not execute and succeed in this run"]
+      }
+    },
+    {
+      "name": "tag-proof-reuses-suite",
+      "description": "a tag skips the reusable suite and passes when the same commit already has complete green macOS test jobs",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 2,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1401},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1402}
+            ]
+          }
+        }
+      ],
+      "expect": {"proof": "true", "status": 0, "stdout_contains": ["is green on"]}
+    },
+    {
+      "name": "tag-proof-placeholder-superseded",
+      "description": "a complete external proof uses the same placeholder rule when a rerun expansion supersedes a skipped placeholder",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "schedule", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 3,
+            "jobs": [
+              {"name": "Test agent macOS (${{ matrix.shard }})", "conclusion": "skipped", "run_attempt": 1, "id": 1411},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 2, "id": 1412},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 2, "id": 1413}
+            ]
+          }
+        }
+      ],
+      "expect": {"proof": "true", "status": 0, "stdout_contains": ["is green on"]}
+    },
+    {
+      "name": "tag-proof-other-commit-requires-suite",
+      "description": "a complete suite for another commit is not proof and leaves the suite required",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 2,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1421},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1422}
+            ]
+          }
+        }
+      ],
+      "expect": {"proof": "false"}
+    },
+    {
+      "name": "tag-proof-gate-only-requires-suite",
+      "description": "a gate-only run on the commit is not proof and leaves the suite required",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "pull_request", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 1,
+            "jobs": [
+              {"name": "Decide whether the full macOS suite runs", "conclusion": "success", "run_attempt": 1, "id": 1431}
+            ]
+          }
+        }
+      ],
+      "expect": {"proof": "false"}
+    },
+    {
+      "name": "tag-proof-failed-last-attempt-requires-suite",
+      "description": "a successful run whose macOS shard failed its last attempt is not proof",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 3,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1441},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "failure", "run_attempt": 2, "id": 1442},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1443}
+            ]
+          }
+        }
+      ],
+      "expect": {"proof": "false"}
+    },
+    {
+      "name": "tag-proof-cancelled-last-attempt-requires-suite",
+      "description": "a successful run whose macOS shard was cancelled on its last attempt is not proof",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 3,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1451},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "cancelled", "run_attempt": 2, "id": 1452},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1453}
+            ]
+          }
+        }
+      ],
+      "expect": {"proof": "false"}
+    },
+    {
+      "name": "tag-proof-in-progress-requires-suite",
+      "description": "a run still in progress is not proof and never waited for; the suite runs",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "in_progress", "conclusion": null, "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        }
+      ],
+      "expect": {"proof": "false"}
+    },
+    {
+      "name": "tag-proof-no-run-requires-suite",
+      "description": "an empty run list is not proof and leaves the suite required",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {"workflow_runs": []}
+        }
+      ],
+      "expect": {"proof": "false"}
+    },
+    {
+      "name": "tag-proof-incomplete-job-list-requires-suite",
+      "description": "a truncated external job list is not proof and leaves the suite required",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 3,
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1461},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1462}
+            ]
+          }
+        }
+      ],
+      "expect": {"proof": "false"}
+    },
+    {
+      "name": "tag-proof-unreadable-api-requires-suite",
+      "description": "an unreadable Actions API is not proof and leaves the suite required",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "error": true
+        }
+      ],
+      "expect": {"proof": "false"}
+    },
+    {
+      "name": "tag-suite-skipped-without-proof-refused",
+      "description": "a tag refuses the release when the suite job was skipped and no complete same-commit proof exists",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "pull_request", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "total_count": 1,
+            "jobs": [
+              {"name": "Decide whether the full macOS suite runs", "conclusion": "success", "run_attempt": 1, "id": 1471}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "status": 1,
+        "stderr_contains": ["::error::", "Refusing to release", "has no successful macOS test jobs"]
+      }
+    },
+    {
+      "name": "tag-suite-skipped-unreadable-api-refused",
+      "description": "a tag refuses a skipped suite when the proof API cannot be read",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "error": true
+        }
+      ],
+      "expect": {
+        "status": 1,
+        "stderr_contains": ["::error::", "Could not read the macOS full suite runs"]
       }
     }
   ]

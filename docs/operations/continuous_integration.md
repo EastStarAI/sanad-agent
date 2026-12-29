@@ -38,8 +38,9 @@ lane, and `macos-full-suite.yml` — runs only for:
 | Push to `main` touching a platform path | `platform_changed=true` in `classify`; forces every lane and `full=true` |
 | Pull request with the opt-in label `ci-full` | Label read at run time through `GET /pulls/{number}` `.labels` by the shared `scripts/ci/pr_label_check.sh`; an API or response error fails the run instead of assuming no label; forces every lane and `full=true` |
 
-Pushing a release tag starts `release.yml`, not Public CI. The release runs
-its own macOS full suite on the tagged commit.
+Pushing a release tag starts `release.yml`, not Public CI. The release reuses a
+complete same-commit `macOS full suite` proof when one already exists; otherwise
+it runs the suite itself on the tagged commit before `validate`.
 
 The platform paths are defined once in
 [`scripts/ci/platform_paths.txt`](../../scripts/ci/platform_paths.txt) for
@@ -383,9 +384,10 @@ lane the pull request's proof run skipped because the change did not select it
 still runs on `push` to `main` when the pushed diff selects it (a platform-path
 push selects every lane and never reuses a partial proof), and the release
 workflow additionally proves macOS on the exact commit: a tag runs the complete
-suite as a reusable job in the release run before `validate`, and a publishing
-dispatch refuses a same-commit run whose macOS test jobs did not execute and
-succeed (see
+suite as a reusable job in the release run before `validate` unless a complete
+same-commit proof already exists (in which case the suite job is skipped and
+`validate` re-verifies that proof), and a publishing dispatch refuses a
+same-commit run whose macOS test jobs did not execute and succeed (see
 [Release, Signing, and Deployment Architecture](release_and_signing.md#release-gate-on-the-macos-full-suite)).
 
 The selector itself is guarded, because a weakened selector silently drops
@@ -663,7 +665,7 @@ So the coverage is split instead of duplicated:
 | --- | --- |
 | Public CI (`ci.yml`, light pull requests and non-platform pushes; full matrix on platform pushes, dispatch, opt-in, and the daily run) | The complete agent suite on four Ubuntu shards when the Agent lane is selected, the CWD-sensitive suites alone, and the full OS/native matrix when the full matrix is selected |
 | Release (`release.yml`) | The complete agent suite on Linux x64 and arm64, and the `--platform-macos` subset plus the isolated suites on macOS arm64 and x64 — the platform-sensitive behavior a Linux lane cannot prove, on the same runners that build the shipped artifacts |
-| `macos-full-suite.yml` (standalone on platform-path pushes to `main`, `workflow_dispatch`, and `ci-full` pull requests; reusable from the daily Public CI schedule and from a tag release) | The complete agent suite on `macos-26` and `macos-15-intel`, four file shards each, plus the CWD-sensitive suites alone on both |
+| `macos-full-suite.yml` (standalone on platform-path pushes to `main`, `workflow_dispatch`, and `ci-full` pull requests; reusable from the daily Public CI schedule and from a tag release without a complete same-commit proof) | The complete agent suite on `macos-26` and `macos-15-intel`, four file shards each, plus the CWD-sensitive suites alone on both |
 
 `macos-full-suite.yml` is deliberately **not** a branch-protection required
 check for pull requests. Its standalone runs report on the requested commit and
@@ -680,11 +682,14 @@ The **daily Public CI schedule** calls `macos-full-suite.yml` as a reusable job
 on the scheduled run's exact commit, inside `All required checks pass`; it does
 not dispatch a detached workflow run that could pick up a newer `main`. A
 **tag release** calls the same workflow as a reusable job in `release.yml`
-before `validate` and every artifact job, so the tag commit's macOS proof is
-produced in the same run without racing or polling. A tag is therefore never
-published without complete macOS test jobs succeeding; a dispatch publication
-requires a same-commit run whose actual macOS test jobs executed and succeeded,
-as the [release gate](release_and_signing.md#release-gate-on-the-macos-full-suite)
+before `validate` and every artifact job when no complete same-commit proof
+already exists; when such proof exists, the suite job is skipped and `validate`
+re-verifies that external proof itself through the shared rule, so the tag
+commit's macOS proof is always verified in the same run without racing or
+polling. A tag is therefore never published without complete macOS test jobs
+succeeding; a dispatch publication requires a same-commit run whose actual macOS
+test jobs executed and succeeded, as the
+[release gate](release_and_signing.md#release-gate-on-the-macos-full-suite)
 describes. An ordinary non-platform commit on `main` may have no standalone
 macOS full-suite run, and that does not block cutting a tag because the tag run
 produces and requires it automatically.
