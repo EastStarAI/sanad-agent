@@ -77,10 +77,11 @@ holds cards, decisions and status; each machine holds only its own disposable st
   the change after it lands on `main`, for a task found inside a plan but owned by `main`).
 - **D14 — Hosted CI.** Pull requests run a light check (analyzer plus tests of the affected
   packages, Linux only, short timeouts, path filters, cancel-in-progress). The full build and test
-  matrix runs for releases, for platform-path changes detected automatically (native platform
-  folders, dependency manifests and lockfiles, build and signing configuration, workflows,
-  install and upgrade scripts), and when a card flags "needs testing on <OS>". At most one
-  scheduled full run per day. No schedule faster than hourly.
+  matrix runs for platform-path changes detected automatically (native platform folders,
+  dependency manifests and lockfiles, build and signing configuration, workflows, install
+  and upgrade scripts), and when a card flags "needs testing on <OS>". Release tags run the
+  separate release workflow. At most one scheduled full run per day. No schedule faster
+  than hourly.
 - **D15 — CI following.** Only the agent landing the change follows CI, with one bounded watch
   command at an interval of at least 30 seconds. No shell loops around hosting-CLI calls; writers
   and reviewers never poll CI.
@@ -393,7 +394,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 
 | # | Task | Where | Roles | Depends on |
 |---|---|---|---|---|
-| T1 | Lighten hosted CI: drop the half-hourly schedule, light PR check, full matrix only for releases and platform paths, one daily full run | repository (`main`) | writer → reviewer | — |
+| T1 | Lighten hosted CI: drop the half-hourly schedule, light PR check, full matrix for platform-path pushes and one daily run; tag releases run their own macOS suite | repository (`main`) | writer → reviewer | — |
 | T2 | CI-following rule and tool: align the PR-checks watcher with D15 (interval, bounds) and point the skills to it | repository (`main`) | one agent | — |
 | T3 | Board setup: statuses, card types, tags, decision view, fields; verify reading and setting the order | machine-local | one agent | — |
 | T4 | Watcher: local Git repository, case-insensitive tags, badge skipping, inbox health check and catch-up, per-user read keys, event lines per D38, one inbox endpoint kept (D37) | machine-local | writer → reviewer (security) | T3 |
@@ -441,7 +442,8 @@ portability report for other projects.
 - [ ] Given a badged comment, when the watcher sees it, then it does not wake; an owner comment
   wakes it.
 - [ ] Given an ordinary pull request, when CI runs, then only the light check runs; a platform-path
-  change or release runs the full matrix.
+  push to `main` runs the full matrix. A release tag starts the release workflow and its macOS
+  suite, not Public CI.
 - [ ] Given parallel agents with the queue switched on, when they run tests, then runs never exceed
   the machine limit.
 - [ ] Given a tracker change, when the coordinator wakes through the supervisor, then the event line

@@ -33,11 +33,13 @@ lane, and `macos-full-suite.yml` — runs only for:
 
 | Trigger | How it is recognised |
 | --- | --- |
-| Release tag (`push` of `v*`) | `push.tags`; a tag push forces every lane and `full=true`; `release.yml` also calls `macos-full-suite.yml` as a reusable job on the tag commit before `validate` |
 | `workflow_dispatch` | Every lane and `full=true` |
 | Daily schedule on `main` | `schedule` at `0 3 * * *`; every lane and `full=true`; the `macos-full-suite` reusable job runs the complete macOS suite on the scheduled commit inside `All required checks pass` |
 | Push to `main` touching a platform path | `platform_changed=true` in `classify`; forces every lane and `full=true` |
 | Pull request with the opt-in label `ci-full` | Label read at run time through `GET /pulls/{number}` `.labels` by the shared `scripts/ci/pr_label_check.sh`; an API or response error fails the run instead of assuming no label; forces every lane and `full=true` |
+
+Pushing a release tag starts `release.yml`, not Public CI. The release runs
+its own macOS full suite on the tagged commit.
 
 The platform paths are defined once in
 [`scripts/ci/platform_paths.txt`](../../scripts/ci/platform_paths.txt) for
@@ -82,10 +84,10 @@ every lane, so a broken classifier can never silently skip validation. On a
 `push` to `main` that also fails closed to the full matrix (`full=true`). A
 `push` to `main` classifies its pushed diff and then reduces the selected lanes
 to the complement described in the next section, which is the only reduction a
-`push` ever applies — except a full-matrix push (a release tag, platform path,
-or classifier fallback), which runs every lane and never reuses a light
-pull-request proof. A `merge_group` run is classified by changed paths like a
-pull request; the trigger stays dormant as the queue rollback path.
+`push` ever applies — except a full-matrix push (platform path or classifier
+fallback), which runs every lane and never reuses a light pull-request proof. A
+`merge_group` run is classified by changed paths like a pull request; the
+trigger stays dormant as the queue rollback path.
 
 The opt-in label name is `ci-full`; it is read at run time from
 `GET /pulls/{number}` `.labels` by `scripts/ci/pr_label_check.sh`, shared by
@@ -659,7 +661,7 @@ So the coverage is split instead of duplicated:
 
 | Where | What it proves |
 | --- | --- |
-| Public CI (`ci.yml`, light pull requests and non-platform pushes; full matrix on platform pushes, tags, dispatch, opt-in, and the daily run) | The complete agent suite on four Ubuntu shards when the Agent lane is selected, the CWD-sensitive suites alone, and the full OS/native matrix when the full matrix is selected |
+| Public CI (`ci.yml`, light pull requests and non-platform pushes; full matrix on platform pushes, dispatch, opt-in, and the daily run) | The complete agent suite on four Ubuntu shards when the Agent lane is selected, the CWD-sensitive suites alone, and the full OS/native matrix when the full matrix is selected |
 | Release (`release.yml`) | The complete agent suite on Linux x64 and arm64, and the `--platform-macos` subset plus the isolated suites on macOS arm64 and x64 — the platform-sensitive behavior a Linux lane cannot prove, on the same runners that build the shipped artifacts |
 | `macos-full-suite.yml` (standalone on platform-path pushes to `main`, `workflow_dispatch`, and `ci-full` pull requests; reusable from the daily Public CI schedule and from a tag release) | The complete agent suite on `macos-26` and `macos-15-intel`, four file shards each, plus the CWD-sensitive suites alone on both |
 
