@@ -113,12 +113,12 @@ omitted.
 There is no separate conversation level yet: hooks live only in the general and
 workspace files. To serve one conversation, put the hook in the general
 `<Agent Home>/settings.json` and make its command check the `session_id` in the
-JSON it receives on standard input. It runs and prints only for that
-conversation; for every other conversation it prints nothing, so nothing is
-added.
+JSON it receives on standard input. The configured hook is invoked in every
+conversation that matches `compact`, but the command inside the check runs only
+for the chosen id.
 
-Find the conversation id with `sanad session list`, then use this complete
-example:
+Find the full conversation id with `sanad session list`. Merge the hook group
+below into `hooks.SessionStart` without replacing existing settings or hooks:
 
 ```json
 {
@@ -129,7 +129,7 @@ example:
         "hooks": [
           {
             "type": "command",
-            "command": "I=$(cat); case \"$I\" in *11111111-1111-1111-1111-111111111111*) git status --short ;; esac",
+            "command": "I=$(cat); case \"$I\" in *'\"session_id\":\"11111111-1111-1111-1111-111111111111\"'*) printf '%s\\n' 'Hook ran' ;; esac",
             "timeout": 30
           }
         ]
@@ -139,9 +139,11 @@ example:
 }
 ```
 
-Replace the example id and `git status --short` with your id and command. To
-check it, run the command once with this id on standard input and once with
-another id: the first prints, the second prints nothing.
+To check the example, pipe `{"session_id":"11111111-1111-1111-1111-111111111111"}`
+into the shell command (use the decoded `command` value, not the JSON escapes).
+It prints `Hook ran`. Change the id in the input and run it again; it prints
+nothing. Use compact JSON (no spaces around `:`), as Sanad does. Once verified,
+replace the example id and `printf` with your id and command.
 
 When the conversation is finished, remove the entry from
 `<Agent Home>/settings.json` and keep the rest of the file.
