@@ -38,7 +38,7 @@ class DaemonRestartPreparation {
       'safe' => 'Daemon reached a safe restart checkpoint.',
       'forced' => 'Restart timeout expired. Forced daemon restart accepted.',
       'tools_interrupted' =>
-        'Restart freeze expired. Running commands were interrupted with an unknown outcome and the daemon restarted.',
+        'Restart freeze expired. Running commands were interrupted with an unknown outcome; restart accepted.',
       'provider_requests_interrupted' =>
         'Provider requests exceeded the restart timeout and were cancelled without automatic replay.',
       'already_in_progress' => 'Another daemon restart is already in progress.',

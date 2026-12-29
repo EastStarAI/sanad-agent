@@ -317,7 +317,7 @@ void main() {
 
       expect(preparation.accepted, isTrue);
       expect(preparation.outcome, 'tools_interrupted');
-      expect(preparation.outcome, isNot('timeout'));
+      expect(preparation.toJson()['message'], contains('restart accepted'));
       expect(preparation.blockers, isEmpty);
       expect(orchestrator.quiescedBlockers, [toolBlocker]);
       expect(orchestrator.interruptedBlockers, isEmpty);

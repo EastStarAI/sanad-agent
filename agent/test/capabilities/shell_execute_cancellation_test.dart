@@ -133,7 +133,7 @@ void main() {
         expect(result['isError'], isTrue);
         expect(
           result['output'],
-          contains('the agent restarted after the restart freeze expired'),
+          contains('interrupted when the restart freeze expired'),
         );
         expect(
           result['output'],
