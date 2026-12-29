@@ -26,7 +26,23 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/plugins/base_plugin.dart';
+import 'package:sanad_agent/plugins/plugin_manager.dart';
 import 'package:test/test.dart';
+
+class _ChangingContext extends BasePlugin {
+  @override
+  String get name => 'changing_context';
+  @override
+  String get description => 'Adds fresh provider-only context';
+  int _projection = 0;
+
+  @override
+  Future<List<Message>> preExecution(List<Message> history) async => [
+    ...history,
+    Message(role: MessageRole.system, content: 'Context ${++_projection}'),
+  ];
+}
 
 class _ScriptedAdapter implements LLMAdapter {
   final List<AgentResponse> responses;
@@ -219,7 +235,7 @@ void main() {
   });
 
   test(
-    'stream empty reply repeats the identical request then commits text',
+    'stream empty reply makes one more request then commits text',
     () async {
       final adapter = _ScriptedAdapter([
         _empty(reasoning: 'thinking'),
@@ -246,7 +262,7 @@ void main() {
   );
 
   test(
-    'plain empty reply repeats the identical request then commits text',
+    'plain empty reply makes one more request then commits text',
     () async {
       final adapter = _ScriptedAdapter([_empty(), _text('Done')]);
       final runner = AgentRunner(adapter, registry, sessionManager);
@@ -290,7 +306,7 @@ void main() {
   });
 
   test(
-    'three empty replies park on the failure card, Retry repeats one request without tools',
+    'three empty replies park on the failure card, Retry resumes at the provider step',
     () async {
       for (final streaming in [true, false]) {
         tool.executions = 0;
@@ -369,7 +385,7 @@ void main() {
   );
 
   test(
-    'empty reply after a tool result repeats without re-running the tool',
+    'empty reply after a tool result reprojects context without adding history or rerunning the tool',
     () async {
       for (final streaming in [true, false]) {
         tool.executions = 0;
@@ -378,7 +394,13 @@ void main() {
           _empty(),
           _text('Done'),
         ]);
-        final runner = AgentRunner(adapter, registry, sessionManager);
+        final plugins = PluginManager()..registerPlugin(_ChangingContext());
+        final runner = AgentRunner(
+          adapter,
+          registry,
+          sessionManager,
+          pluginManager: plugins,
+        );
 
         if (streaming) {
           await runner.streamMessage('use tool').toList();
@@ -388,9 +410,21 @@ void main() {
 
         expect(adapter.callCount, 3, reason: 'streaming=$streaming');
         expect(tool.executions, 1, reason: 'streaming=$streaming');
+        expect(adapter.histories[1].last.content, 'Context 2');
+        expect(adapter.histories[2].last.content, 'Context 3');
         expect(
-          _requestContents(adapter.histories[2]),
-          _requestContents(adapter.histories[1]),
+          runner.history
+              .where((m) => m.role == MessageRole.user)
+              .map((m) => m.content),
+          ['use tool'],
+        );
+        expect(
+          runner.history.where((m) => m.role == MessageRole.tool),
+          hasLength(1),
+        );
+        expect(
+          runner.history.any((m) => m.content?.startsWith('Context ') ?? false),
+          isFalse,
         );
         expect(runner.history.last.content, 'Done');
       }

@@ -66,7 +66,7 @@ class ResponseContinuationCoordinator {
           isEmptyReply(message));
 
   /// Decides the repeat for [message]: an empty reply gets at most
-  /// [maxEmptyReplyRepeats] immediate repeats of the dispatched request. An
+  /// [maxEmptyReplyRepeats] additional requests through normal projection. An
   /// empty reply under the incomplete/length continuation budget keeps that
   /// budget's own continuation, so it ends the turn here instead of spending
   /// another.

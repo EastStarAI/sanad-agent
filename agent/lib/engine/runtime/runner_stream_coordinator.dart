@@ -866,7 +866,7 @@ class RunnerStreamCoordinator {
           return;
         }
         final emptyDecision = continuation.claimEmptyReply(assistantMessage);
-        // An empty reply repeats the same request at most twice; a pending
+        // An empty reply can trigger up to two more requests; a pending
         // machine entry still takes its existing turn first.
         if (host.hasPendingMachineEntries ||
             emptyDecision == EmptyReplyDecision.retry) {
