@@ -57,15 +57,26 @@ bool _isAddressInUse(SocketException error) {
   if (osError != null && _addressInUseCodes.contains(osError.errorCode)) {
     return true;
   }
-  return _mentionsAddressInUse(error.message) ||
-      _mentionsAddressInUse(osError?.message ?? '');
+  return mentionsAddressInUse(error.message) ||
+      mentionsAddressInUse(osError?.message ?? '');
 }
 
-bool _mentionsAddressInUse(String message) {
+/// Whether [message] reports a bind collision rather than another failure.
+///
+/// Accepts the platform messages for "address already in use" and an errno
+/// naming one of the three OS codes: macOS/BSD 48, Linux 98, Windows 10048.
+bool mentionsAddressInUse(String message) {
   final normalized = message.toLowerCase();
-  return normalized.contains('address already in use') ||
+  if (normalized.contains('address already in use') ||
       normalized.contains('only one usage of each socket address') ||
       // macOS refuses a repeat bind of an exclusively held port with this hint
       // instead of the POSIX EADDRINUSE text, and reports `errorCode == -1`.
-      normalized.contains('shared flag to bind() needs to be');
+      normalized.contains('shared flag to bind() needs to be')) {
+    return true;
+  }
+  return _errnoAddressInUse.hasMatch(normalized);
 }
+
+final RegExp _errnoAddressInUse = RegExp(
+  r'\berrno\s*[:=]?\s*(?:48|98|10048)\b',
+);

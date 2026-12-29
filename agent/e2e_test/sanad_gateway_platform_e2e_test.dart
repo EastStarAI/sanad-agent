@@ -63,15 +63,41 @@ class MockConfig extends Config {
 }
 
 class TestLocalConfig extends MockConfig {
-  TestLocalConfig(this._port);
+  TestLocalConfig(this.port);
 
-  final int _port;
-
-  @override
-  int get localGatewayPort => _port;
+  int port;
 
   @override
-  String get localGatewayUrl => 'http://127.0.0.1:$_port';
+  int get localGatewayPort => port;
+
+  @override
+  String get localGatewayUrl => 'http://127.0.0.1:$port';
+}
+
+class _SingleInitializeLocalPlatform extends LocalDaemonServerPlatform {
+  var _initialized = false;
+
+  @override
+  Future<void> initialize() async {
+    if (_initialized) return;
+    await super.initialize();
+    _initialized = true;
+  }
+}
+
+Future<({int port, LocalDaemonServerPlatform platform})>
+_initializeLocalPlatform(TestLocalConfig config) {
+  return bindOnReservedLoopbackPort((port) async {
+    config.port = port;
+    final platform = LocalDaemonServerPlatform();
+    try {
+      await platform.initialize();
+    } catch (_) {
+      await platform.dispose();
+      rethrow;
+    }
+    return (port: port, platform: platform);
+  });
 }
 
 class BlockingRestartCoordinator extends DaemonRestartCoordinator {
@@ -334,8 +360,22 @@ Future<T> _waitForValue<T>(
   throw TimeoutException('Timed out waiting for value.', timeout);
 }
 
-Future<({GatewayManager gatewayManager, LocalDaemonServerPlatform platform})>
+Future<({GatewayManager gatewayManager, LocalDaemonServerPlatform platform, int port})>
 _startResumeRuntime({
+  required String workspacePath,
+  required LLMAdapter adapter,
+}) {
+  return bindOnReservedLoopbackPort(
+    (port) => _startResumeRuntimeOnPort(
+      port: port,
+      workspacePath: workspacePath,
+      adapter: adapter,
+    ),
+  );
+}
+
+Future<({GatewayManager gatewayManager, LocalDaemonServerPlatform platform, int port})>
+_startResumeRuntimeOnPort({
   required int port,
   required String workspacePath,
   required LLMAdapter adapter,
@@ -423,16 +463,20 @@ _startResumeRuntime({
     ),
   );
   getIt.registerSingleton<SessionRunOrchestrator>(SessionRunOrchestrator());
-  getIt.registerSingleton<LocalDaemonServerPlatform>(
-    LocalDaemonServerPlatform(),
-  );
+  final platform = _SingleInitializeLocalPlatform();
+  getIt.registerSingleton<LocalDaemonServerPlatform>(platform);
+  try {
+    await platform.initialize();
+  } catch (_) {
+    await platform.dispose();
+    rethrow;
+  }
 
   final gatewayManager = GatewayManager();
-  final platform = getIt<LocalDaemonServerPlatform>();
   gatewayManager.registerPlatform(platform);
   await getIt<SessionRunOrchestrator>().restorePersistedState();
   await gatewayManager.start();
-  return (gatewayManager: gatewayManager, platform: platform);
+  return (gatewayManager: gatewayManager, platform: platform, port: port);
 }
 
 Future<int> _reserveFreePort() => reserveFreeLoopbackPort();
@@ -480,7 +524,7 @@ void main() {
   test(
     'LocalDaemonServerPlatform serves health and routes protocol commands',
     () async {
-      final port = await _reserveFreePort();
+      final config = TestLocalConfig(0);
       await getIt.reset();
       tempSanadHome = Directory.systemTemp.createTempSync(
         'sanad-agent-gateway-test',
@@ -488,7 +532,7 @@ void main() {
       setSanadHomeOverride(tempSanadHome.path);
       setSanadStateHomeOverride(tempSanadHome.path);
       getIt.registerSingleton<AuthManager>(MockAuthManager());
-      getIt.registerSingleton<Config>(TestLocalConfig(port));
+      getIt.registerSingleton<Config>(config);
       getIt.registerSingleton<SessionManager>(SessionManager());
       getIt.registerSingleton<LLMAdapter>(FakeLlmAdapter());
       getIt.registerSingleton<SanadProtocolBridge>(SanadProtocolBridge());
@@ -498,8 +542,9 @@ void main() {
       final session = sessionManager.createSession('ollama/gemma:2b');
       sessionManager.updateSessionTitle(session.sessionId, 'Local Session');
 
-      final platform = LocalDaemonServerPlatform();
-      await platform.initialize();
+      final started = await _initializeLocalPlatform(config);
+      final port = started.port;
+      final platform = started.platform;
 
       final healthRequest = await HttpClient().getUrl(
         Uri.parse('http://127.0.0.1:$port/health'),
@@ -547,7 +592,7 @@ void main() {
   );
 
   test('restart safety wait does not block health requests', () async {
-    final port = await _reserveFreePort();
+    final config = TestLocalConfig(0);
     await getIt.reset();
     tempSanadHome = Directory.systemTemp.createTempSync(
       'sanad-agent-gateway-test',
@@ -555,15 +600,16 @@ void main() {
     setSanadHomeOverride(tempSanadHome.path);
     setSanadStateHomeOverride(tempSanadHome.path);
     getIt.registerSingleton<AuthManager>(AuthManager());
-    getIt.registerSingleton<Config>(TestLocalConfig(port));
+    getIt.registerSingleton<Config>(config);
     getIt.registerSingleton<SanadProtocolBridge>(SanadProtocolBridge());
     getIt.registerSingleton<PlatformRuntimeBridge>(PlatformRuntimeBridge());
     final pendingPreparation = Completer<DaemonRestartPreparation>();
     final restartCoordinator = BlockingRestartCoordinator(pendingPreparation);
     getIt.registerSingleton<DaemonRestartCoordinator>(restartCoordinator);
 
-    final platform = LocalDaemonServerPlatform();
-    await platform.initialize();
+    final started = await _initializeLocalPlatform(config);
+    final port = started.port;
+    final platform = started.platform;
     final client = HttpClient();
     final restartRequest = await client.postUrl(
       Uri.parse('http://127.0.0.1:$port/restart?timeout_seconds=60'),
@@ -599,14 +645,13 @@ void main() {
   test(
     'local daemon replays an edited latest turn across the idle boundary',
     () async {
-      final port = await _reserveFreePort();
       final workspaceDir = Directory('${tempSanadHome.path}/replay-workspace')
         ..createSync(recursive: true);
       final runtime = await _startResumeRuntime(
-        port: port,
         workspacePath: workspaceDir.path,
         adapter: ReplayScenarioLlmAdapter(),
       );
+      final port = runtime.port;
       final sessions = getIt<SessionManager>();
       final session = sessions.createSession('ollama/gemma:2b');
       sessions.saveSessionHistory(session.sessionId, [
@@ -745,14 +790,13 @@ void main() {
   test(
     'local daemon forks a middle final answer into an independent child',
     () async {
-      final port = await _reserveFreePort();
       final workspaceDir = Directory('${tempSanadHome.path}/fork-workspace')
         ..createSync(recursive: true);
       final runtime = await _startResumeRuntime(
-        port: port,
         workspacePath: workspaceDir.path,
         adapter: ReplayScenarioLlmAdapter(),
       );
+      final port = runtime.port;
       final sessions = getIt<SessionManager>();
       final session = sessions.createSession('ollama/gemma:2b');
       sessions.updateSessionTitle(session.sessionId, 'Refactor auth');
@@ -892,7 +936,7 @@ void main() {
   );
 
   test('local family broadcast preserves session device_id', () async {
-    final port = await _reserveFreePort();
+    final config = TestLocalConfig(0);
     await getIt.reset();
     tempSanadHome = Directory.systemTemp.createTempSync(
       'sanad-agent-gateway-test',
@@ -900,14 +944,15 @@ void main() {
     setSanadHomeOverride(tempSanadHome.path);
     setSanadStateHomeOverride(tempSanadHome.path);
     getIt.registerSingleton<AuthManager>(MockAuthManager());
-    getIt.registerSingleton<Config>(TestLocalConfig(port));
+    getIt.registerSingleton<Config>(config);
     getIt.registerSingleton<SessionManager>(SessionManager());
     getIt.registerSingleton<LLMAdapter>(FakeLlmAdapter());
     getIt.registerSingleton<SanadProtocolBridge>(SanadProtocolBridge());
     getIt.registerSingleton<PlatformRuntimeBridge>(PlatformRuntimeBridge());
 
-    final platform = LocalDaemonServerPlatform();
-    await platform.initialize();
+    final started = await _initializeLocalPlatform(config);
+    final port = started.port;
+    final platform = started.platform;
 
     final socket = await connectAuthenticatedLocalGateway(
       port: port,
@@ -1027,7 +1072,7 @@ void main() {
   test(
     'Local daemon bridge round-trips permission and platform tool responses',
     () async {
-      final port = await _reserveFreePort();
+      final config = TestLocalConfig(0);
       await getIt.reset();
       tempSanadHome = Directory.systemTemp.createTempSync(
         'sanad-agent-gateway-test',
@@ -1035,14 +1080,15 @@ void main() {
       setSanadHomeOverride(tempSanadHome.path);
       setSanadStateHomeOverride(tempSanadHome.path);
       getIt.registerSingleton<AuthManager>(MockAuthManager());
-      getIt.registerSingleton<Config>(TestLocalConfig(port));
+      getIt.registerSingleton<Config>(config);
       getIt.registerSingleton<SessionManager>(SessionManager());
       getIt.registerSingleton<LLMAdapter>(FakeLlmAdapter());
       getIt.registerSingleton<SanadProtocolBridge>(SanadProtocolBridge());
       getIt.registerSingleton<PlatformRuntimeBridge>(PlatformRuntimeBridge());
 
-      final platform = LocalDaemonServerPlatform();
-      await platform.initialize();
+      final started = await _initializeLocalPlatform(config);
+      final port = started.port;
+      final platform = started.platform;
 
       final socket = await connectAuthenticatedLocalGateway(
         port: port,
@@ -1141,16 +1187,15 @@ void main() {
   test(
     'live root message matches durable history before model completion',
     () async {
-      final port = await _reserveFreePort();
       final workspaceDir = Directory(
         '${tempSanadHome.path}/live-user-workspace',
       )..createSync(recursive: true);
       final sessionId = 'session-live-user-parity';
       final runtime = await _startResumeRuntime(
-        port: port,
         workspacePath: workspaceDir.path,
         adapter: ResumeScenarioLlmAdapter(),
       );
+      final port = runtime.port;
       final socket = await connectAuthenticatedLocalGateway(
         port: port,
         sanadHomePath: tempSanadHome.path,
@@ -1215,20 +1260,18 @@ void main() {
   test(
     'Local daemon resumes pending permission-gated tool call after runtime restart',
     () async {
-      final port = await _reserveFreePort();
       final workspaceDir = Directory('${tempSanadHome.path}/workspace')
         ..createSync(recursive: true);
       final sessionId = 'session-resume-e2e';
       final adapter = ResumeScenarioLlmAdapter();
 
       final firstRuntime = await _startResumeRuntime(
-        port: port,
         workspacePath: workspaceDir.path,
         adapter: adapter,
       );
 
       final firstSocket = await connectAuthenticatedLocalGateway(
-        port: port,
+        port: firstRuntime.port,
         sanadHomePath: tempSanadHome.path,
       );
       final firstFrames = StreamIterator<dynamic>(firstSocket);
@@ -1288,13 +1331,12 @@ void main() {
       SessionManager.resetForTesting();
 
       final secondRuntime = await _startResumeRuntime(
-        port: port,
         workspacePath: workspaceDir.path,
         adapter: adapter,
       );
 
       final secondSocket = await connectAuthenticatedLocalGateway(
-        port: port,
+        port: secondRuntime.port,
         sanadHomePath: tempSanadHome.path,
       );
       final secondFrames = StreamIterator<dynamic>(secondSocket);

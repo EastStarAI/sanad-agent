@@ -1804,20 +1804,6 @@ model_capabilities:
           },
         );
         _daemon = proc;
-        unawaited(
-          proc.stdout
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen((line) => stderr.writeln('[daemon] $line'))
-              .asFuture<void>(),
-        );
-        unawaited(
-          proc.stderr
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen((line) => stderr.writeln('[daemon!] $line'))
-              .asFuture<void>(),
-        );
         return proc;
       },
       waitForHealth: (port, proc) => waitForLocalGatewayHealth(
@@ -1826,6 +1812,8 @@ model_capabilities:
         process: proc,
         timeout: const Duration(seconds: 25),
       ),
+      onStdoutLine: (line) => stderr.writeln('[daemon] $line'),
+      onStderrLine: (line) => stderr.writeln('[daemon!] $line'),
     );
     return _CompactionClient.connect(
       port: started.port,
@@ -2486,4 +2474,3 @@ class _CompactionClient {
 
 int _unique() =>
     DateTime.now().microsecondsSinceEpoch ^ Random().nextInt(1 << 20);
-

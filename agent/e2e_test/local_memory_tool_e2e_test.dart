@@ -281,4 +281,3 @@ Future<Map<String, dynamic>> _awaitEvent({
     'Timed out waiting for event $eventType on session $sessionId',
   );
 }
-

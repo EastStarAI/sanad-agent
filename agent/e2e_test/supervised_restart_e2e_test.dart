@@ -70,24 +70,12 @@ Future<void> _verifySupervisedRestart({
             'LOG_LEVEL': 'INFO',
           },
         );
-        unawaited(
-          process.stdout
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen(logs.add)
-              .asFuture<void>(),
-        );
-        unawaited(
-          process.stderr
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen((line) => logs.add('STDERR: $line'))
-              .asFuture<void>(),
-        );
         return process;
       },
       waitForHealth: (port, process) =>
           _waitForHealth(port, sanadHomePath, logs: logs),
+      onStdoutLine: logs.add,
+      onStderrLine: (line) => logs.add('STDERR: $line'),
     );
     port = started.port;
     supervisor = started.process;

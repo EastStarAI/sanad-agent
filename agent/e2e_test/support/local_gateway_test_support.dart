@@ -42,31 +42,17 @@ Future<WebSocket> connectAuthenticatedLocalGateway({
   );
 }
 
-/// Forwards a daemon child's output to the test logs with a `[daemon]` prefix.
-void forwardDaemonLogs(Process process) {
-  unawaited(
-    process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) => stdout.writeln('[daemon] $line'))
-        .asFuture<void>(),
-  );
-  unawaited(
-    process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) => stderr.writeln('[daemon] $line'))
-        .asFuture<void>(),
-  );
-}
-
 /// Waits until the authenticated health endpoint on [port] reports `ok`.
+///
+/// Every request phase is bounded so a stalled listener cannot defeat the
+/// readiness deadline; a timeout is recorded and the next poll still runs.
 Future<void> waitForLocalGatewayHealth({
   required int port,
   required String sanadHomePath,
   Process? process,
   Duration timeout = const Duration(seconds: 20),
   Duration pollInterval = const Duration(milliseconds: 300),
+  Duration requestTimeout = const Duration(seconds: 2),
 }) async {
   final client = HttpClient();
   final deadline = DateTime.now().add(timeout);
@@ -83,12 +69,15 @@ Future<void> waitForLocalGatewayHealth({
   try {
     while (DateTime.now().isBefore(deadline) && !exited) {
       try {
-        final request = await client.getUrl(
-          Uri.parse('http://127.0.0.1:$port/health'),
-        );
+        final request = await client
+            .getUrl(Uri.parse('http://127.0.0.1:$port/health'))
+            .timeout(requestTimeout);
         authorizeLocalGatewayTestRequest(request, sanadHomePath);
-        final response = await request.close();
-        final body = await response.transform(utf8.decoder).join();
+        final response = await request.close().timeout(requestTimeout);
+        final body = await response
+            .transform(utf8.decoder)
+            .join()
+            .timeout(requestTimeout);
         if (response.statusCode == HttpStatus.ok) {
           final decoded = jsonDecode(body) as Map<String, dynamic>;
           if (decoded['status'] == 'ok') return;
@@ -112,41 +101,181 @@ Future<void> waitForLocalGatewayHealth({
   );
 }
 
+/// Output observed from a daemon child during startup.
+class DaemonProcessOutput {
+  final StringBuffer _buffer = StringBuffer();
+  final Completer<void> _bindConflict = Completer<void>();
+  final Completer<void> _stdoutDone = Completer<void>();
+  final Completer<void> _stderrDone = Completer<void>();
+
+  String get text => _buffer.toString();
+
+  /// Completes as soon as the child itself reports a bind collision.
+  Future<void> get bindConflict => _bindConflict.future;
+
+  void addLine(String line, {bool stderr = false}) {
+    _buffer
+      ..write(stderr ? 'STDERR: ' : '')
+      ..writeln(line);
+    _noteConflict(line);
+  }
+
+  void addError(Object error) {
+    final text = 'STDERR: $error';
+    _buffer.writeln(text);
+    _noteConflict(error.toString());
+  }
+
+  void _noteConflict(String text) {
+    if (!_bindConflict.isCompleted && mentionsAddressInUse(text)) {
+      _bindConflict.complete();
+    }
+  }
+
+  void markStdoutDone() {
+    if (!_stdoutDone.isCompleted) _stdoutDone.complete();
+  }
+
+  void markStderrDone() {
+    if (!_stderrDone.isCompleted) _stderrDone.complete();
+  }
+
+  /// Lets already-written output reach the buffer without hanging on a stream
+  /// that never closes.
+  Future<void> drain(Duration timeout) async {
+    try {
+      await Future.wait<void>(<Future<void>>[
+        _stdoutDone.future,
+        _stderrDone.future,
+      ]).timeout(timeout);
+    } on TimeoutException {
+      // Keep the output captured so far.
+    }
+  }
+}
+
+/// A child-reported bind collision, used only to interrupt the health wait.
+class _LoopbackBindConflict implements Exception {
+  const _LoopbackBindConflict();
+}
+
 /// Runs [spawn] on a freshly reserved ephemeral loopback port and waits for
 /// health.
 ///
-/// A released probe port is never owned: if another process claims the
-/// reserved port before the daemon binds it, the failed child is stopped, a
-/// new ephemeral port is reserved, and the attempt runs again. Any failure
-/// that is not a port collision is rethrown immediately, so a real startup
-/// defect is never masked by a retry.
+/// A retry happens only when the started child itself reports a bind collision:
+/// a line in its own output, or a failure error, naming "address already in
+/// use" or errno 48, 98, or 10048. No later probe of the port decides a retry.
+/// Every other failure is thrown immediately, with the child's captured output.
 Future<({int port, Process process})> startDaemonOnReservedLoopbackPort({
   required Future<Process> Function(int port) spawn,
   required Future<void> Function(int port, Process process) waitForHealth,
   Future<void> Function(Process process)? stopFailedAttempt,
+  Future<int> Function() reserve = reserveFreeLoopbackPort,
+  void Function(String line)? onStdoutLine,
+  void Function(String line)? onStderrLine,
   int maxAttempts = defaultPortReservationAttempts,
 }) async {
   assert(maxAttempts > 0, 'A port reservation needs at least one attempt.');
   Object? lastError;
   StackTrace? lastStackTrace;
+  var lastPort = 0;
+  var lastOutput = '';
   for (var attempt = 0; attempt < maxAttempts; attempt++) {
-    final port = await reserveFreeLoopbackPort();
+    final port = await reserve();
     final process = await spawn(port);
+    final output = DaemonProcessOutput();
+    _forwardProcessOutputStreams(
+      process,
+      output,
+      onStdoutLine: onStdoutLine,
+      onStderrLine: onStderrLine,
+    );
+    final conflict = output.bindConflict.then<void>(
+      (_) => throw const _LoopbackBindConflict(),
+    )..ignore();
     try {
-      await waitForHealth(port, process);
+      await Future.any<void>([
+        waitForHealth(port, process),
+        conflict,
+      ]);
       return (port: port, process: process);
     } catch (error, stackTrace) {
       lastError = error;
       lastStackTrace = stackTrace;
+      lastPort = port;
       if (stopFailedAttempt != null) {
-        await stopFailedAttempt(process);
+        try {
+          await stopFailedAttempt(process);
+        } catch (_) {}
       } else {
         await killDaemonProcess(process);
       }
-      if (!await _loopbackPortIsTaken(port)) rethrow;
+      await output.drain(const Duration(seconds: 1));
+      lastOutput = output.text;
+      final reportedCollision = error is _LoopbackBindConflict ||
+          mentionsAddressInUse(error.toString()) ||
+          mentionsAddressInUse(lastOutput);
+      if (!reportedCollision) {
+        _throwStartFailure(port, error, stackTrace, lastOutput);
+      }
     }
   }
-  Error.throwWithStackTrace(lastError!, lastStackTrace!);
+  if (lastError == null) {
+    throw StateError('Daemon did not start on a reserved loopback port.');
+  }
+  _throwStartFailure(lastPort, lastError, lastStackTrace!, lastOutput);
+}
+
+void _forwardProcessOutputStreams(
+  Process process,
+  DaemonProcessOutput output, {
+  void Function(String line)? onStdoutLine,
+  void Function(String line)? onStderrLine,
+}) {
+  unawaited(
+    process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(
+          (line) {
+            output.addLine(line);
+            onStdoutLine?.call(line);
+          },
+          onError: output.addError,
+          onDone: output.markStdoutDone,
+        )
+        .asFuture<void>()
+        .catchError((Object _) {}),
+  );
+  unawaited(
+    process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(
+          (line) {
+            output.addLine(line, stderr: true);
+            onStderrLine?.call(line);
+          },
+          onError: output.addError,
+          onDone: output.markStderrDone,
+        )
+        .asFuture<void>()
+        .catchError((Object _) {}),
+  );
+}
+
+Never _throwStartFailure(
+  int port,
+  Object error,
+  StackTrace stackTrace,
+  String output,
+) {
+  final detail = output.trim();
+  final message = detail.isEmpty
+      ? 'Daemon start failed on port $port: $error'
+      : 'Daemon start failed on port $port: $error\n'
+            '--- child output ---\n$detail';
+  Error.throwWithStackTrace(StateError(message), stackTrace);
 }
 
 /// Stops a daemon child after a failed start or at test teardown.
@@ -158,18 +287,9 @@ Future<void> killDaemonProcess(Process process) async {
   );
 }
 
-Future<bool> _loopbackPortIsTaken(int port) async {
-  try {
-    final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
-    await socket.close();
-    return false;
-  } on SocketException {
-    return true;
-  }
-}
-
 /// Spawns the standard local-gateway daemon on a fresh ephemeral port and
-/// waits for health, re-reserving on a port collision.
+/// waits for health, re-reserving only when the daemon itself reports a bind
+/// collision.
 Future<({int port, Process process})> startLocalGatewayDaemonOnReservedPort({
   required Directory sanadagentLocalDir,
   required Directory sanadHome,
@@ -179,31 +299,29 @@ Future<({int port, Process process})> startLocalGatewayDaemonOnReservedPort({
   Map<String, String> extraEnvironment = const <String, String>{},
 }) {
   return startDaemonOnReservedLoopbackPort(
-    spawn: (port) async {
-      final process = await Process.start(
-        Platform.resolvedExecutable,
-        const ['bin/daemon.dart'],
-        workingDirectory: sanadagentLocalDir.path,
-        environment: <String, String>{
-          ...Platform.environment,
-          'SANAD_HOME': sanadHome.path,
-          'SANAD_STATE_HOME': sanadStateHome.path,
-          if (e2eTestMode) 'SANAD_E2E_TEST_MODE': 'true',
-          'ENABLE_GATEWAY': 'false',
-          'ENABLE_LOCAL_GATEWAY': 'true',
-          'LOCAL_GATEWAY_PORT': '$port',
-          'LLM_BASE_URL': llmBaseUrl,
-          'LLM_MODEL': 'e2e-model',
-          ...extraEnvironment,
-        },
-      );
-      forwardDaemonLogs(process);
-      return process;
-    },
+    spawn: (port) => Process.start(
+      Platform.resolvedExecutable,
+      const ['bin/daemon.dart'],
+      workingDirectory: sanadagentLocalDir.path,
+      environment: <String, String>{
+        ...Platform.environment,
+        'SANAD_HOME': sanadHome.path,
+        'SANAD_STATE_HOME': sanadStateHome.path,
+        if (e2eTestMode) 'SANAD_E2E_TEST_MODE': 'true',
+        'ENABLE_GATEWAY': 'false',
+        'ENABLE_LOCAL_GATEWAY': 'true',
+        'LOCAL_GATEWAY_PORT': '$port',
+        'LLM_BASE_URL': llmBaseUrl,
+        'LLM_MODEL': 'e2e-model',
+        ...extraEnvironment,
+      },
+    ),
     waitForHealth: (port, process) => waitForLocalGatewayHealth(
       port: port,
       sanadHomePath: sanadHome.path,
       process: process,
     ),
+    onStdoutLine: (line) => stdout.writeln('[daemon] $line'),
+    onStderrLine: (line) => stderr.writeln('[daemon] $line'),
   );
 }

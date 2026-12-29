@@ -448,20 +448,6 @@ PROVIDER_AUTO_FAILOVER=false
           environment: environment,
         );
         _daemon = proc;
-        unawaited(
-          proc.stdout
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen((line) => stderr.writeln('[daemon] $line'))
-              .asFuture<void>(),
-        );
-        unawaited(
-          proc.stderr
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen((line) => stderr.writeln('[daemon!] $line'))
-              .asFuture<void>(),
-        );
         return proc;
       },
       waitForHealth: (port, proc) => waitForLocalGatewayHealth(
@@ -469,7 +455,10 @@ PROVIDER_AUTO_FAILOVER=false
         sanadHomePath: sanadHome.path,
         process: proc,
         timeout: const Duration(seconds: 25),
+        pollInterval: const Duration(milliseconds: 200),
       ),
+      onStdoutLine: (line) => stderr.writeln('[daemon] $line'),
+      onStderrLine: (line) => stderr.writeln('[daemon!] $line'),
     );
     return _ThinkingTestClient.connect(
       port: started.port,
@@ -868,4 +857,3 @@ class _ThinkingTestClient {
 
 int _unique() =>
     DateTime.now().microsecondsSinceEpoch ^ Random().nextInt(1 << 20);
-

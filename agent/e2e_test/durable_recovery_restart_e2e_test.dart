@@ -1248,27 +1248,12 @@ class _RecoveryHarness {
           'LOG_LEVEL': 'INFO',
           'PROVIDER_AUTO_FAILOVER': '$autoFailover',
         };
-        final proc = await Process.start(
+        return Process.start(
           Platform.resolvedExecutable,
           <String>['bin/daemon.dart'],
           workingDirectory: worktreeDir.path,
           environment: environment,
         );
-        unawaited(
-          proc.stdout
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen((line) => stderr.writeln('[daemon] $line'))
-              .asFuture<void>(),
-        );
-        unawaited(
-          proc.stderr
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .listen((line) => stderr.writeln('[daemon!] $line'))
-              .asFuture<void>(),
-        );
-        return proc;
       },
       waitForHealth: (port, proc) => waitForLocalGatewayHealth(
         port: port,
@@ -1276,6 +1261,8 @@ class _RecoveryHarness {
         process: proc,
         timeout: const Duration(seconds: 25),
       ),
+      onStdoutLine: (line) => stderr.writeln('[daemon] $line'),
+      onStderrLine: (line) => stderr.writeln('[daemon!] $line'),
     );
     return started.process;
   }

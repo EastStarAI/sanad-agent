@@ -157,4 +157,3 @@ Future<String> _sendThinkAndAwaitFinalAnswer({
 
   throw StateError('Timed out waiting for final_answer for session $sessionId');
 }
-

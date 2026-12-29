@@ -68,8 +68,6 @@ void main() {
               'SANAD_E2E_PROJECT_MARKER': 'developer-value',
             },
           );
-          unawaited(process.stdout.drain<void>());
-          unawaited(process.stderr.drain<void>());
           return process;
         },
         waitForHealth: (port, process) => waitForLocalGatewayHealth(
@@ -130,4 +128,3 @@ void main() {
     skip: Platform.isWindows ? 'uses the POSIX env command' : false,
   );
 }
-

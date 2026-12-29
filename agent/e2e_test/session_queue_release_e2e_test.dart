@@ -281,81 +281,33 @@ class _Harness {
     }
   }
 
-  /// Starts the daemon on a freshly reserved loopback port, re-reserving when
-  /// another process took the port before the daemon bound it.
+  /// Starts the daemon on a freshly reserved loopback port, retrying only when
+  /// the started daemon itself reports that the reserved port was taken.
   Future<_GatewayClient> startDaemon() async {
-    Object? lastError;
-    for (var attempt = 0; attempt < _startAttempts; attempt++) {
-      final port = await reserveFreeLoopbackPort();
-      final proc = await Process.start(
+    final started = await startDaemonOnReservedLoopbackPort(
+      spawn: (port) => Process.start(
         Platform.resolvedExecutable,
         <String>['bin/daemon.dart'],
         workingDirectory: Directory.current.path,
         environment: {..._environment, 'LOCAL_GATEWAY_PORT': '$port'},
-      );
-      unawaited(
-        proc.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) => stderr.writeln('[daemon] $line'))
-            .asFuture<void>(),
-      );
-      unawaited(
-        proc.stderr
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) => stderr.writeln('[daemon!] $line'))
-            .asFuture<void>(),
-      );
-      try {
-        await _waitForHealth(port, proc);
-        _daemon = proc;
-        _port = port;
-        return await _GatewayClient.connect(
-          port: port,
-          sanadHomePath: sanadHome.path,
-        );
-      } catch (error) {
-        lastError = error;
-        proc.kill(ProcessSignal.sigkill);
-        await proc.exitCode.timeout(
-          const Duration(seconds: 6),
-          onTimeout: () => -1,
-        );
-      }
-    }
-    throw StateError('Daemon did not start: $lastError');
-  }
-
-  Future<void> _waitForHealth(int port, Process proc) async {
-    var exited = false;
-    unawaited(proc.exitCode.then((_) => exited = true));
-    final client = HttpClient();
-    final deadline = DateTime.now().add(const Duration(seconds: 40));
-    Object? lastError;
-    try {
-      while (DateTime.now().isBefore(deadline) && !exited) {
-        try {
-          final request = await client.getUrl(
-            Uri.parse('http://127.0.0.1:$port/health'),
-          );
-          authorizeLocalGatewayTestRequest(request, sanadHome.path);
-          final response = await request.close();
-          final body = await response.transform(utf8.decoder).join();
-          if (response.statusCode == 200 &&
-              (jsonDecode(body) as Map<String, dynamic>)['status'] == 'ok') {
-            return;
-          }
-          lastError = StateError('Unexpected health response: $body');
-        } catch (error) {
-          lastError = error;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 400));
-      }
-    } finally {
-      client.close(force: true);
-    }
-    throw StateError('Daemon health did not become ready: $lastError');
+      ),
+      waitForHealth: (port, proc) => waitForLocalGatewayHealth(
+        port: port,
+        sanadHomePath: sanadHome.path,
+        process: proc,
+        timeout: const Duration(seconds: 40),
+        pollInterval: const Duration(milliseconds: 400),
+      ),
+      onStdoutLine: (line) => stderr.writeln('[daemon] $line'),
+      onStderrLine: (line) => stderr.writeln('[daemon!] $line'),
+      maxAttempts: _startAttempts,
+    );
+    _daemon = started.process;
+    _port = started.port;
+    return _GatewayClient.connect(
+      port: started.port,
+      sanadHomePath: sanadHome.path,
+    );
   }
 
   /// Runs the real `sanad` CLI from source, attached to this harness daemon
