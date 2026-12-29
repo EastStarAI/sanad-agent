@@ -175,7 +175,7 @@ void _insertIntoFocusedField(String character) {
   final context = focus?.context;
   if (context == null) return;
   final state = context.findAncestorStateOfType<EditableTextState>();
-  if (state == null) return;
+  if (state == null || state.widget.readOnly) return;
   final value = state.textEditingValue;
   final selection = value.selection.isValid
       ? value.selection

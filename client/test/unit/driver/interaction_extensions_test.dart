@@ -800,6 +800,28 @@ void main() {
       expect(character, 'v');
     });
 
+    testWidgets(
+      'printable keys do not edit a focused read-only field',
+      (tester) async {
+        final controller = TextEditingController(text: 'read only');
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: TextField(controller: controller, readOnly: true),
+            ),
+          ),
+        );
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        final field = tester.widget<EditableText>(find.byType(EditableText));
+        expect(field.focusNode.hasFocus, isTrue);
+
+        dispatchSyntheticKeyPress('7', {});
+        expect(controller.text, 'read only');
+      },
+    );
+
     testWidgets('letters and digits type into a focused field and shortcuts still fire', (
       tester,
     ) async {
