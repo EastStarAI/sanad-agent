@@ -37,8 +37,8 @@ For every added or changed test, confirm that it protects a named defect or cont
 
 Sort every finding into one of two classes and give the verdict from the first class alone:
 
-- **Blocks the merge:** data loss, a security hole or exposed secret, an application that crashes or stops, or an acceptance criterion of the card that does not work.
-- **After the merge:** everything else, however useful. The Coordinator turns each one into a card; it never holds the merge. When unsure, name the concrete user-visible harm; without one, the finding belongs here.
+- **Blocks the merge:** a problem an ordinary user reaches through ordinary steps; the reviewer writes those steps. Data loss and a secret leaving the device always block, and an acceptance criterion of the card that does not work still blocks.
+- **After the merge:** everything else, however useful; it becomes one line on the same card and never holds the merge. When unsure, name the concrete user-visible harm; without one, the finding belongs here.
 
 A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A later review round checks only whether the previous round's blocking findings are fixed and what those fixes changed.
 
