@@ -63,7 +63,7 @@ holds cards, decisions and status; each machine holds only its own disposable st
   them; the owner's decision view shows the most blocking first. The Planner creates decision
   cards while shaping work; the Coordinator creates them too when execution meets a choice that
   needs the owner, and moves the waiting card to `Blocked` (D58).
-- **D9 replaced (owner, 2026-12-29):** a Coordinator Decision card is only for the product or its
+- **D9 Coordinator scope replaced (owner, 2026-12-29):** a Coordinator Decision card is only for the product or its
   user experience, production, the owner's devices and accounts, money, or deletion; every other
   decision the Coordinator takes alone and records as a comment on the card (`sanad-orchestrator` §2).
 - **D10 — Plans on the tracker.** A plan is a parent card and its tasks are subtasks; subtasks

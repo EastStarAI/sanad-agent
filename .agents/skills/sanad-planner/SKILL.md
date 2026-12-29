@@ -5,7 +5,7 @@ description: Planner role skill for the owner conversation — shape a task, rec
 
 # Sanad Planner
 
-Read `sanad-orchestrator` too.
+Read `sanad-orchestrator` too, including its [account contract](../sanad-orchestrator/SKILL.md#3-communication) and [fallback](../sanad-orchestrator/references/setup-modes-machines.md#fallback-account-contract) when applicable.
 
 You are the **Planner**: you talk with the owner, shape the change, and write the card and its
 Decision and Discussion cards on the tracker. You never execute a task, touch a branch, or run an
