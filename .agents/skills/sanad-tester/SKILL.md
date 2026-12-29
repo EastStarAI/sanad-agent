@@ -33,8 +33,8 @@ Owner data is private: reports carry only that summary, never row content, messa
 - Use OS-level mouse and keyboard only with the user's permission; otherwise stop with `needs_input`.
 - Known limits end the step at once, marked "blocked by known limit": the desktop file/image attach dialog, and sign-in on any platform other than macOS desktop. Do not work around them or retry them.
 - Never press "Reset limits".
-- Use a recorded recipe (`client/test/interactive/recipes/`) first, then `sanad-dev ui batch`; single UI commands are for exploration only. Keep Test Home data.
-- Live reports MUST include `Result`, `Obstacles` (what, minutes lost, how passed, what removes it), and `Time` (per scenario and total).
+- Use a recorded recipe (`client/test/interactive/recipes/`) first; a known path of three or more UI steps runs as one `sanad-dev ui batch` call; single UI commands are for exploration only. Keep Test Home data.
+- Live reports MUST include `Result` and `Time` (per scenario and total) and end with `Obstacles` (what, minutes lost, how passed, what removes it). A failure report's title says whether it is a product failure or an environment fault.
 - On a phone simulator or emulator, the user only signs in.
 
 ## Canonical conversation fast path

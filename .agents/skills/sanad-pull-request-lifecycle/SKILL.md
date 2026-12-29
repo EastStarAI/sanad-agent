@@ -49,6 +49,9 @@ An unlabeled pull request is an incomplete deliverable, not a cosmetic gap: with
 7. Use a Conventional Commits pull-request title. The human PR will be squash merged, so the title must describe the final commit.
 8. Write the pull request with Problem/Goal, linked `Closes #...`, Changes, Verification (including any large deviation from the task file's size estimate), risk, cross-platform impact, documentation, and rollback.
 9. Apply the mandatory labels before creating the pull request, following the Label Gate above: exactly one `type/*` and at least one `comp/*`, plus `platform/*` only when the scope is platform-specific and `size/*` when the size is material. For any required protected positive-review label (`maintainer-reviewed`, `security-reviewed`, or `release-reviewed`), report why it is required and ask the responsible maintainer for explicit authorization after presenting the review evidence; never add a protected label merely to make CI pass. If authorization is withheld or unavailable, leave the label absent and report the merge blocker.
+10. Never use `git stash`: its list is shared by every worktree.
+
+Before the report, run the landing checks once: `test/guards` of every changed package, and from the root with `LC_ALL=en_US.UTF-8`: `ruby scripts/ci/check_plan_numbers.rb` and `ruby scripts/ci/check_done_gates.rb main`.
 
 ## Release Delivery Route
 

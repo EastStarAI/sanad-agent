@@ -4,7 +4,7 @@ Read on demand when creating or restructuring the private coordinator checklist,
 
 ## Private checklist
 
-The coordinator keeps one private checklist outside the public repository. Generic standing rules live in `sanad-orchestrator` and change through a pull request; the checklist repeats no rule and states no rule of its own — a generic standing rule that needs permission says "unless a decision in force covers it". Owner-changeable operating choices (for example the plan merge method) live in the checklist's Decisions in force; a permanent generic rule lives in this skill, and a decision is never moved into the skill (D54). The owner's language and reply preferences (for example replying in Arabic) live in the checklist's user section.
+The coordinator keeps one private checklist outside the public repository. Generic standing rules live in `sanad-orchestrator` and change through a pull request; the checklist repeats no rule and states no rule of its own — a generic standing rule that needs permission says "unless a decision in force covers it". Owner-changeable operating choices (for example the plan merge method) live in the checklist's Decisions in force; a permanent generic rule lives in this skill, and a decision is never moved into the skill (D54). The owner's language and reply preferences (for example replying in Arabic) live in the checklist's user section. The checklist may point to a second local file of rarely needed machine facts, read on demand.
 
 ## Work-state modes
 
