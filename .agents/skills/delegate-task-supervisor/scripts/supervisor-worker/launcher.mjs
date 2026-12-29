@@ -385,12 +385,12 @@ function lastDiagnosticLine(path) {
     // never see a finished task without its final attempt.
     const terminalCause = launchError
       ? 'spawn_failed'
-      : remoteCaptureMissing
-        ? 'missing_result_envelope'
-        : remoteExit
-          ? remoteExit.cause
-          : cancellationRequested
-            ? 'cancelled'
+      : cancellationRequested
+        ? 'cancelled'
+        : remoteCaptureMissing
+          ? 'missing_result_envelope'
+          : remoteExit
+            ? remoteExit.cause
             : (ctx.manifest.tasks[task.id]?.cause ?? null);
     const terminalState = ctx.manifest.tasks[task.id];
     const attemptNumber = terminalState?.attempt ?? 1;
