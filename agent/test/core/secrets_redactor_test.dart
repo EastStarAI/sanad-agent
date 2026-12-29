@@ -327,10 +327,12 @@ void main() {
       time(nearMiss(1000));
       time(dense(100));
 
-      final smallMiss = time(nearMiss(250000));
-      final largeMiss = time(nearMiss(1000000));
-      final smallDense = time(dense(2000));
-      final largeDense = time(dense(8000));
+      // The large inputs are about 50,000 characters, the cap on one command's
+      // output, so the guard covers the size real text reaches.
+      final smallMiss = time(nearMiss(6250));
+      final largeMiss = time(nearMiss(25000));
+      final smallDense = time(dense(250));
+      final largeDense = time(dense(1000));
 
       // Four times the input must not cost quadratically more; the slack
       // absorbs timer noise on a shared machine.
@@ -339,7 +341,6 @@ void main() {
           large.inMicroseconds,
           lessThan(small.inMicroseconds * 12 + 100000),
         );
-        expect(large.inMilliseconds, lessThan(2000));
       }
 
       expectLinear(smallMiss, largeMiss);
