@@ -646,6 +646,7 @@ class ConversationCommands {
         }
         final sessionId = (sessionMap['session_id'] ?? sessionMap['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
+          _conversationStore.applyBackgroundTaskSummary(sessionId, sessionMap['background_tasks']);
           _conversationStore.hydrateSessionState(
             sessionMap,
             sessionId: sessionId,

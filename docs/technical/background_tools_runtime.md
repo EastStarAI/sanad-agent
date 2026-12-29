@@ -402,7 +402,10 @@ shows the same working pulse as a running turn; a waiting question or
 permission keeps its own indicator first, a running conversation stays as
 today, and a session from an older Agent never pulses. Each Agent-reported
 session summary is stored per session beside the execution snapshot so the
-pulse and the list stay in step.
+pulse and the list stay in step. Both the correlated `get_sessions` reply
+(`ConversationCommands.getSessions`) and an uncorrelated `sessions_list` event
+apply the row's summary, including an omitted summary as zero, so a reconnect
+or cold start clears a count whose live zero event was missed.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An
