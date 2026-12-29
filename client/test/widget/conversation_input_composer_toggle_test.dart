@@ -634,7 +634,11 @@ void main() {
     await tester.enterText(find.byKey(const Key('chat_input')), 'follow up');
     await tester.pump();
 
-    expect(find.byTooltip('Press Enter to steer • Ctrl/Cmd+Enter to queue'), findsOneWidget);
+    expect(find.byTooltip('Enter: steer the reply\n${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue\nShift+Enter: new line'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Enter: steer the reply, ${AppPlatform.isMacOS ? 'Cmd' : 'Ctrl'}+Enter: add to queue, Shift+Enter: new line'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('hides voice button when supportsVoiceCall is false', (
@@ -980,7 +984,7 @@ void main() {
     );
     expect(sendSize.width, 32);
     expect(sendSize.height, 32);
-    expect(find.byTooltip('Send message'), findsOneWidget);
+    expect(find.byTooltip('Enter: send message\nShift+Enter: new line'), findsOneWidget);
   });
 
   testWidgets('send button keeps its 32x32 target when stop is supported', (tester) async {

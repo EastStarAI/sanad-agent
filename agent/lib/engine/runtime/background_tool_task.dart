@@ -64,9 +64,9 @@ class BackgroundToolTask {
   /// Whether this task currently holds its session's queue.
   ///
   /// A task started by the model with `background: true` never holds it (a
-  /// server or watcher does not block the next message), and an interactive
-  /// task releases it as soon as it waits for the user. Send now releases it
-  /// without cancelling the task.
+  /// server or watcher does not block the next message), a moved task releases
+  /// it on the move, and an interactive task releases it as soon as it waits
+  /// for the user. Send now releases it without cancelling the task.
   bool holdsQueue;
 
   /// Whether the model started this call directly in the background.
