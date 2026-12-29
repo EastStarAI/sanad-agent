@@ -87,6 +87,7 @@ class BlockingRestartCoordinator extends DaemonRestartCoordinator {
         SessionRunOrchestrator.controlledRestartCheckpointTimeout,
     String? requesterSessionId,
     String? requesterToolCallId,
+    bool stopToolsAtFreezeDeadline = true,
   }) {
     if (!started.isCompleted) started.complete();
     return preparation.future;

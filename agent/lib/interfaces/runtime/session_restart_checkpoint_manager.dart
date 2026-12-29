@@ -7,6 +7,9 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/deferred_tool_result.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/engine/runtime/tool_start_freeze.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 
@@ -58,7 +61,8 @@ class ControlledRestartCheckpointResult {
 /// Manages controlled daemon restart draining, safe checkpoint polling,
 /// and interrupted provider request cancellation across sessions.
 class SessionRestartCheckpointManager {
-  static const controlledRestartCheckpointTimeout = Duration(minutes: 1);
+  static const controlledRestartCheckpointTimeout = Duration(minutes: 2);
+  static const restartToolSettlementTimeout = Duration(seconds: 10);
   static const providerRestartCancellationTimeout = Duration(seconds: 5);
   static const controlledRestartCheckpointPollInterval = Duration(
     milliseconds: 25,
@@ -216,6 +220,58 @@ class SessionRestartCheckpointManager {
       }
       await Future<void>.delayed(pollInterval);
     }
+  }
+
+  /// Stops the tools a restart freeze deadline found running and releases every
+  /// held tool start as a durable "did not run" result.
+  ///
+  /// A stopped command reports an interrupted unknown outcome, so the model
+  /// checks whether it took effect before running it again; it is never re-run.
+  /// Completes once the affected tool batches committed their results and
+  /// checkpoint, bounded by [timeout]. The requester's own session is skipped:
+  /// its batch settles only after its restart tool result returns.
+  Future<void> quiesceToolsForRestart({
+    Iterable<ControlledRestartBlocker> stopBlockers = const [],
+    String? requesterSessionId,
+    Duration timeout = restartToolSettlementTimeout,
+  }) async {
+    for (final blocker in stopBlockers) {
+      for (final toolCallId in blocker.toolCallIds) {
+        await _interruptRunningToolForRestart(blocker.sessionId, toolCallId);
+      }
+    }
+    final waits = <Future<void>>[];
+    for (final activeRun in turnExecutor.activeRuns.values.toList()) {
+      if (!turnExecutor.ownsRun(activeRun)) continue;
+      final freeze = activeRun.agentRunner.admissionGate.toolStartFreeze;
+      freeze.release(ToolStartAdmission.notRun);
+      if (activeRun.sessionId != requesterSessionId) {
+        waits.add(freeze.waitForBatchesSettled());
+      }
+    }
+    if (waits.isEmpty || timeout <= Duration.zero) return;
+    try {
+      await Future.wait(waits).timeout(timeout);
+    } on TimeoutException {
+      _logger.warning(
+        'Restart tool settlement exceeded the deadline for ${waits.length} '
+        'session(s); continuing with the restart.',
+      );
+    }
+  }
+
+  /// Cancels one running tool through the background registry, so its result
+  /// states that the command was interrupted with an unknown outcome.
+  Future<void> _interruptRunningToolForRestart(
+    String sessionId,
+    String toolCallId,
+  ) async {
+    final registry = getIt.isRegistered<ToolBackgroundRegistry>()
+        ? getIt<ToolBackgroundRegistry>()
+        : null;
+    final task = registry?.taskForToolCall(sessionId, toolCallId);
+    if (registry == null || task == null) return;
+    await registry.cancel(task.taskId, reason: RunCancellationReason.restart);
   }
 
   Future<void> interruptProviderRequestsForRestart(

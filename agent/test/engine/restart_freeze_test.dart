@@ -15,13 +15,17 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/engine/runtime/tool_start_freeze.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
+import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:test/test.dart';
 
 class _Adapter implements LLMAdapter {
   _Adapter(this.responses);
 
   final List<Future<AgentResponse> Function()> responses;
+  final List<List<Message>> histories = [];
   int calls = 0;
 
   @override
@@ -37,6 +41,7 @@ class _Adapter implements LLMAdapter {
     String? modelOverride,
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async {
+    histories.add(List<Message>.of(history));
     final index = calls++;
     if (index >= responses.length) {
       return AgentResponse(
@@ -280,4 +285,185 @@ void main() {
     tool.finish();
     await streaming;
   });
+
+  test(
+    'a held tool the restart kept from starting reports that it did not run',
+    () async {
+      final registry = ToolsRegistry();
+      final first = _GateTool('tool_a', restartReplaySafe: true);
+      final second = _GateTool('tool_b', restartReplaySafe: true);
+      registry.registerTool(first);
+      registry.registerTool(second);
+      final adapter = _Adapter([
+        () async => _toolReply(['tool_a', 'tool_b']),
+        () async => AgentResponse(
+          message: Message(role: MessageRole.assistant, content: 'done'),
+        ),
+      ]);
+      final runner = AgentRunner(adapter, registry, sessionManager);
+
+      final streaming = runner.streamMessage('start').toList();
+      await first.started.future;
+      runner.beginControlledRestartDrain();
+      first.finish('first ok');
+      await _pump();
+
+      expect(second.calls, 0);
+      runner.admissionGate.toolStartFreeze.release(ToolStartAdmission.notRun);
+      await _pump();
+
+      expect(second.calls, 0);
+      final notRunResult = runner.history.lastWhere(
+        (message) =>
+            message.role == MessageRole.tool &&
+            message.toolCallId == 'tool_b' &&
+            (message.content ?? '').contains('did not run'),
+      );
+      expect(notRunResult.content ?? '', contains('did not run'));
+      expect(notRunResult.content ?? '', isNot(contains('interrupted')));
+      expect(notRunResult.metadata?['is_error'], isTrue);
+      runner.cancelControlledRestartDrain();
+      await streaming;
+      expect(second.calls, 0);
+    },
+  );
+
+  test(
+    'restart quiesce releases a held tool as a did-not-run result',
+    () async {
+      final registry = ToolsRegistry();
+      final first = _GateTool('tool_a', restartReplaySafe: true);
+      final second = _GateTool('tool_b', restartReplaySafe: true);
+      registry.registerTool(first);
+      registry.registerTool(second);
+      final runner = AgentRunner(
+        _Adapter([
+          () async => _toolReply(['tool_a', 'tool_b']),
+          () async => AgentResponse(
+            message: Message(role: MessageRole.assistant, content: 'done'),
+          ),
+        ]),
+        registry,
+        sessionManager,
+      );
+      final orchestrator = SessionRunOrchestrator();
+      GetIt.I.registerSingleton<SessionManager>(sessionManager);
+      orchestrator.adoptPersistedSuspendedRun(
+        sessionId: 'restart-session',
+        workItemId: 'restart-work',
+        runId: 'restart-run',
+        generation: 1,
+        agentRunner: runner,
+      );
+
+      final streaming = runner.streamMessage('start').toList();
+      await first.started.future;
+      await orchestrator.beginControlledRestartDrain();
+      first.finish('first ok');
+      await _pump();
+
+      expect(second.calls, 0);
+      await orchestrator.quiesceToolsForRestart(
+        stopBlockers: const [
+          ControlledRestartBlocker(
+            sessionId: 'restart-session',
+            toolCallIds: ['tool_a'],
+            checkpointRecognized: true,
+          ),
+        ],
+      );
+
+      expect(second.calls, 0);
+      expect(
+        runner.history.where(
+          (message) =>
+              message.toolCallId == 'tool_b' &&
+              (message.content ?? '').contains('did not run'),
+        ),
+        hasLength(1),
+      );
+      orchestrator.cancelControlledRestartDrain();
+      await streaming;
+      expect(second.calls, 0);
+    },
+  );
+
+  test(
+    'cancelling a prepared restart releases the held tool to run',
+    () async {
+      final registry = ToolsRegistry();
+      final first = _GateTool('tool_a', restartReplaySafe: true);
+      final second = _GateTool('tool_b', restartReplaySafe: true);
+      registry.registerTool(first);
+      registry.registerTool(second);
+      final runner = AgentRunner(
+        _Adapter([
+          () async => _toolReply(['tool_a', 'tool_b']),
+          () async => AgentResponse(
+            message: Message(role: MessageRole.assistant, content: 'done'),
+          ),
+        ]),
+        registry,
+        sessionManager,
+      );
+      final orchestrator = _RunnerDrainOrchestrator(runner);
+      final coordinator = DaemonRestartCoordinator(
+        sessionOrchestrator: orchestrator,
+        exitDaemon: (_) {},
+      );
+
+      final streaming = runner.streamMessage('start').toList();
+      await first.started.future;
+      final preparing = coordinator.prepareRestart(
+        timeout: const Duration(seconds: 30),
+      );
+      await _pump();
+      first.finish('first ok');
+      await _pump();
+
+      expect(second.calls, 0);
+
+      orchestrator.checkpoint.complete(ControlledRestartCheckpointResult.safe);
+      final preparation = await preparing;
+      expect(preparation.accepted, isTrue);
+
+      coordinator.abandonPreparedRestart(preparation);
+      await second.started.future;
+      second.finish('second ok');
+      await streaming;
+
+      expect(second.calls, 1);
+    },
+  );
+}
+
+/// Forwards the coordinator's drain to one runner and answers its checkpoint
+/// read only when the test completes [checkpoint].
+class _RunnerDrainOrchestrator extends SessionRunOrchestrator {
+  _RunnerDrainOrchestrator(this.runner);
+
+  final AgentRunner runner;
+  final Completer<ControlledRestartCheckpointResult> checkpoint =
+      Completer<ControlledRestartCheckpointResult>();
+
+  @override
+  Future<void> beginControlledRestartDrain() async {
+    runner.beginControlledRestartDrain();
+  }
+
+  @override
+  void cancelControlledRestartDrain() {
+    runner.cancelControlledRestartDrain();
+  }
+
+  @override
+  Future<ControlledRestartCheckpointResult> waitForControlledRestartCheckpoint({
+    Duration timeout =
+        SessionRunOrchestrator.controlledRestartCheckpointTimeout,
+    Duration pollInterval =
+        SessionRunOrchestrator.controlledRestartCheckpointPollInterval,
+    String? requesterSessionId,
+    String? requesterToolCallId,
+    bool requireRequesterCompletion = false,
+  }) => checkpoint.future;
 }
