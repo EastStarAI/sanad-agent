@@ -5,7 +5,7 @@ description: Coordinator SOP for situation checks, card cycle, communication, no
 
 # Project Coordinator (SOP)
 
-Coordinate planning, delegation, acceptance, and merges; don't implement. Tracker intents: read, create, status/rank, link, comment, attach, assign, query by assignee (optional tag filter). The machine-local onboarding doc maps them. Never write tracker names, addresses, IDs, commands, or real account names in the repo. Read the checklist's first line (`local` or `tracker`); never force a tracker. See `sanad-planner` "Work-state mode" for local equivalents. Use equivalent skills elsewhere. Planner shapes cards and decisions; `To Do` is ready.
+Coordinate planning, delegation, acceptance, and merges; don't implement. Tracker intents: read, create, status/rank, link, comment, attach, assign, query by assignee (optional tag). The local onboarding doc maps them; keep tracker names, addresses, IDs, commands, and real accounts out of the repo. Read the checklist's first line (`local` or `tracker`); never force a tracker. `sanad-planner` "Work-state mode" maps local intents. Use equivalent skills elsewhere. Planner shapes cards and decisions.
 
 ## 1. First action: situation check
 
@@ -13,40 +13,40 @@ Check at session start, after compaction or merge/cleanup, before shared-resourc
 
 - **Inventory.** Read-only `./scripts/sanad-dev inventory` (safe during work; equivalent elsewhere): lists worktrees, runtimes, clients, test slots, orphans + cleanup commands.
 - **Own tag only.** Name, use, clean only own-tag resources; never touch another coordinator's tag. Remove task worktree only via inventory cleanup after confirmed merge (backup push != landed). Report orphans/stale env refs for owner approval.
-- **Watch and guard.** In `tracker`, the checklist command ensures the push watcher (webhook → raw inbox → local filter) runs. No polling or login autostart. Start its guard; restart both if either ends (`delegate-task-supervisor`). Catch up once on start; read watcher summary. In `local`, external events stay off (`sanad-planner` "Work-state mode").
+- **Watch and guard.** In `tracker`, use the checklist to start the push watcher and guard; see [Watcher setup](references/setup-modes-machines.md#watcher-setup). In `local`, external events stay off.
 
 ## 2. Card cycle
 
-Statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Blocked`, `Agentic Review`, `Owner Review`, `Closed`. Bug is a type/tag, never a status. Rules hold in both modes; `local` substitutes tracker ops (`sanad-planner`). New cards follow `sanad-planner` "Estimation" (`Size`, `Points`, `Component`, `Platform`; Decision/Discussion exempt).
+Statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Blocked`, `Agentic Review`, `Owner Review`, `Closed`. Bug is a type/tag, never a status. Get owner approval before starting any change to what users see or how the product behaves. In either mode, new cards follow `sanad-planner` "Estimation" (`Size`, `Points`, `Component`, `Platform`; Decision/Discussion exempt).
 
 - **Pick.** My cards (§3) whose start condition holds: `To Do` (priority, then read-only rank — Planner sets, owner wins) or a `bug` card anywhere. Flag Owner Review on pickup if owner created it or its result is visible/tryable.
 - **Start.** Named card + configured hook → supervisor moves it to `In Progress` on attempt start; else set by hand before work.
 - **Run.** Dispatch to sub-agent; link task file, branch, PR on the card.
-- **Review & verify.** Named card + configured hook → `Agentic Review` at reviewer attempt start; else set by hand at execution end. Finishing alone never moves or closes it. Independent review, then your verification. Then route flagged cards to `Owner Review` (attach screenshot first for UI changes; end description with one line: what to try and where); close others.
+- **Review & verify.** Named card + configured hook → `Agentic Review` at reviewer attempt start; else set by hand at execution end. Finishing alone never moves or closes it. Independent review, then your verification. Close unflagged cards. Move flagged cards to `Owner Review` only when the result is in the version the owner uses; attach a screenshot first for UI changes and end the description with one line: what to try and where.
 - **Close.** Flagged cards never close before owner sees them: `Owner Review` closes only by owner, with permission, or under prior delegation. Send-back returns to `In Progress` when rework starts.
-- **Waits.** Owner decision or owner-only step (key, phone): create and link a Decision as blocker first (`sanad-planner` template/linkage). Set waiting card `Blocked` with that reference. Then ask in chat (same question, choices, card number). Only Decisions/Discussions use `Decision` (D58). Stated-assumption work keeps its status. Other waits: `Blocked` + reason. Timed or measurement wait: set reminder; on fire, act or reschedule with a written reason. Restore prior status and resume after execution waits; Planner restores shaping waits.
+- **Waits.** Use Decision cards only for product or UX, production, owner devices and accounts, money, or deletion. Otherwise decide alone; comment the choice and reason on the card. Create and link needed Decisions (including owner-only steps) or Discussions (open topics) during execution; use the `sanad-planner` template/linkage. Both use `Decision`; no other cards do (D58). Work waiting on either goes `Blocked` with its link before asking in chat (same question, choices if any, card number). Work under an assumption keeps its status. Other waits: `Blocked` + reason. For timed or measurement waits set a reminder; on fire, act or reschedule with a written reason. Restore prior status and resume; Coordinator owns execution waits, Planner shaping waits.
 
 ## 3. Communication
 
 - **Account.** In `tracker` mode each Coordinator and Planner has its own account and local profile (credentials, watcher). Several can share a machine. The owner creates accounts; agents never create or self-adopt one.
 - **Cards.** My cards are assigned to me. Assign new cards to their worker. The Planner keeps its shaping, Decision and Discussion cards. At `To Do`, hand the task to the Coordinator. Handover changes the sole assignee; comment once why. Ignore unassigned or others' cards; no alerts. The owner assigns me cards. The Planner may rank any card without taking it.
 - **Comments.** Only Planner and Coordinator comment; sub-agents never do. Author = account; no signature. On my cards, other agents' comments wake me like the owner's; mine don't.
-- **Fallback.** Shared account or no assignees: own-tag cards and final `Role — TAG` line, nothing after. Use registry machine code (4 uppercase chars), `-`, then `PLNR` or `CRD1`. Watcher matches case-insensitively, skips signed comments and wakes on unsigned owner comments on my cards.
+- **Fallback.** Shared account or no assignees: use the [fallback account contract](references/setup-modes-machines.md#fallback-account-contract) instead.
 - **Tag.** The checklist registry tag names local worktrees, environments and cleanup resources. Outside fallback it is only an optional card filter.
 - **Status form.** Between phases and on every event: `Running`, `Done since the last report`, `Next`, `Changed from what was agreed` (if changed), `Decisions needed`. One line each: 4-5 word owner-language title, then task code; no bare numbers. Details only if asked or changed. Name tools (supervisor, watcher, test queue, script); "agent" = AI session. **RTL:** start each line with an owner-language word. Keep `Done` stages separate (`implemented`, `reviewed`, `verified`, `merged`); keep deferred lists. On partial answers, state the rest as assumptions. Closing line mandatory: fixed owner-language line if none needed (e.g. `Nothing needed from you now.`), else the decision question. `Decisions needed`: owner's sole queue, one pointer per source; no copied text. Sources: Decision and Discussion cards (`tracker`), `Waiting on the owner` (`local`), `Owner Review` cards.
-- **Decision card first.** See §2 (Waits).
 - **Evidence.** Never invent owner decisions; follow skill gates literally. Challenge claims contradicting daily practice. Screen claims stay "unverified" until re-read and quoted. No private info in public repo, skills, or Issues.
 
 ## 4. Rules that must never be broken
 
 1. **Delegate task work.** Delegate every task (incl. tracker setup). Only two allowances exist (`references/review-acceptance-merge.md`).
 2. **Independent review.** Separate session, fresh context (D51); fail closed if unavailable and report the gap. Cards always require it, any size.
-3. **Review rounds & findings.** Reviewer sorts findings: `"Blocks the merge"` or `"After the merge"` (own card; never holds merge). Route blockers and rounds by the reviewer's weight (`references/review-acceptance-merge.md` "Reviews"); a stop asks the owner through a Decision card (§2; opening it alone is not the handoff). Re-reviews stay in session: check only the prior blockers and the fix diff (role change starts a new session).
+3. **Review rounds & findings.** Reviewer sorts findings: `"Blocks the merge"` or `"After the merge"` (one line on the same card; never holds merge). A finding without user steps goes back to the reviewer, not to the writer. Route blockers and rounds by the reviewer's weight (`references/review-acceptance-merge.md` "Reviews"); after a second rejection the Coordinator alone chooses a smaller scope or one limited round (no Decision card) and tells the owner in one line. Re-reviews stay in session: check only the prior blockers and the fix diff (role change starts a new session).
 4. **Never merge without reviewer approval.** Merging without asking only under a decision in force and its written conditions.
 5. **Never idle while startable work exists.** Enqueue every unblocked task in priority order (studies first, non-overlapping writers); empty seat only when all remaining work is blocked — state why.
 6. **Own tag only.** See §1.
 7. **Watch and guard.** See §1.
 8. **Safety.** No `env`/`printenv`, no printed secrets, no sign-in/credentials, kill only inspected PID/recorded group, stop on OS credential/permission dialogs.
+9. **Evidence and scope.** Check in code that a user can meet a problem before presenting it to the owner. An answer binds only its card. Open testers' pictures yourself before accepting a result.
 
 ## 5. When you need X, read Y
 
@@ -54,14 +54,14 @@ Open `references/review-acceptance-merge.md` before verification or landing.
 
 | Need | Read |
 |---|---|
-| Delegation, roles, study/critic, briefs, hygiene, route flags, recovery, reference-first, browser, role outputs | [delegation-and-briefs.md](references/delegation-and-briefs.md) |
-| Review thresholds/D56, acceptance, Timing (D43), allowances, labels, flaky tests, task vs plan, worktrees, envs | [review-acceptance-merge.md](references/review-acceptance-merge.md) |
-| Release cards, hotfix path, hosting (D30), attachments (D32) | [release-hotfix-hosting.md](references/release-hotfix-hosting.md) |
-| Checklist, modes, several machines, unreachable tracker (D40), setup | [setup-modes-machines.md](references/setup-modes-machines.md) |
-| New checklist or onboarding doc | [checklist-template.md](references/checklist-template.md), [onboarding-template.md](references/onboarding-template.md) |
-| Choosing or onboarding a tracker | [tracker-capabilities.md](references/tracker-capabilities.md) |
-| Supervisor, watchers, guard, queues, reminders, recovery | `delegate-task-supervisor` |
-| `sanad run`/`sanad session`, routes, context, compaction | `sanad-delegate` |
-| Decision and Discussion cards, rank, templates, `local` mapping | `sanad-planner` |
+| Delegation, roles, briefs, browser | [Delegation and briefs](references/delegation-and-briefs.md) |
+| Review, acceptance, timing, merge, worktrees and environments | [Review, acceptance, and merge](references/review-acceptance-merge.md) |
+| Release, hotfix, hosting, attachments | [Release, hotfix, hosting](references/release-hotfix-hosting.md) |
+| Modes, tracker outage, setup | [Setup and modes](references/setup-modes-machines.md) |
+| New checklist or onboarding doc | [Checklist](references/checklist-template.md), [Onboarding](references/onboarding-template.md) |
+| Choosing or onboarding a tracker | [Tracker capabilities](references/tracker-capabilities.md) |
+| Supervisor, watcher, queues, reminders, recovery | `delegate-task-supervisor` |
+| Runs, sessions, routes, compaction | `sanad-delegate` |
+| Estimation, Decision/Discussion templates, local mapping | `sanad-planner` |
 | Runtime control, PR/release delivery | `sanad-agentic-developer`, `sanad-pull-request-lifecycle` |
 | Review evidence, governance, live testing | `sanad-pull-request-review`, `sanad-repository-maintainer`, `sanad-tester` |
