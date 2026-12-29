@@ -176,6 +176,29 @@
       "expect": {"status": 1, "stderr_contains": ["::error::", "did not execute and succeed in this run"]}
     },
     {
+      "name": "tag-failed-job-with-placeholder-like-name",
+      "description": "a literal-looking prefix does not hide a failed job with a different full name",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "total_count": 3,
+            "jobs": [
+              {"name": "macOS full suite / Test CWD-sensitive suites macOS (${{ matrix.runner }} compatibility)", "conclusion": "failure", "run_attempt": 1, "id": 1},
+              {"name": "macOS full suite / Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 2, "id": 2},
+              {"name": "macOS full suite / Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 2, "id": 3}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 1, "stderr_contains": ["::error::", "did not execute and succeed in this run"]}
+    },
+    {
       "name": "tag-gate-only",
       "description": "a tag release is refused when the called workflow only ran its gate",
       "event": "push",

@@ -206,11 +206,12 @@ Four details matter for reading the failure:
   list and keeps, for each full job name (including the runner in matrix job
   names), the entry with the highest `run_attempt` (the larger job ID on a tie).
   Shards not rerun still count from their earlier attempt. The gate ignores a
-  non-successful unexpanded matrix placeholder only if the same test family
-  has an expanded job with a strictly higher `run_attempt`. Every remaining
-  macOS test job must conclude `success`; failure, cancellation, timeout,
-  skipping, or no conclusion is not proof. If a hosted runner never acquired
-  a shard in a tag run, use `gh run rerun <run> --failed` on that release run.
+  non-successful job only if its name ends in the test family's unexpanded
+  matrix placeholder and that family has an expanded job with a strictly
+  higher `run_attempt`. Every remaining macOS test job must conclude `success`;
+  failure, cancellation, timeout, skipping, or no conclusion is not proof.
+  If a hosted runner never acquired a shard in a tag run, use
+  `gh run rerun <run> --failed` on that release run.
   This reruns unsuccessful jobs and their downstream jobs in the same run,
   not the already-successful independent shards.
 - **A cancelled duplicate does not un-prove the commit.** On the dispatch path,

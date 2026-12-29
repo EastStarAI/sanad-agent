@@ -207,8 +207,11 @@ jobs:
             jq -es '
               def positive_integer: type == "number" and (tostring | test("^[1-9][0-9]*$"));
               def job_name: .name | split(" / ") | last;
-              # Split the literal opener so Actions does not interpolate it.
-              def placeholder($family): job_name | startswith($family + "$" + "{{ matrix.");
+              # Escape the opener so Actions cannot interpolate it.
+              def placeholder($family):
+                "\\$\\{\\{ matrix\\.[A-Za-z_][A-Za-z0-9_-]* \\}\\}" as $expr
+                | job_name | ltrimstr($family)
+                | test("\\A" + $expr + "( " + $expr + "/[0-9]+)?\\)\\z");
               def green($family):
                 map(select(job_name | startswith($family))) as $jobs
                 | $jobs
