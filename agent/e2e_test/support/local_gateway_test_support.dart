@@ -102,12 +102,18 @@ Future<void> waitForLocalGatewayHealth({
 }
 
 /// Output observed from a daemon child during startup.
-class DaemonProcessOutput {
+class _DaemonProcessOutput {
+  _DaemonProcessOutput(this.port);
+
+  final int port;
   final StringBuffer _buffer = StringBuffer();
   final Completer<void> _bindConflict = Completer<void>();
   final Completer<void> _stdoutDone = Completer<void>();
   final Completer<void> _stderrDone = Completer<void>();
+  var _stdoutBindDiagnostic = false;
+  var _stderrBindDiagnostic = false;
 
+  bool get reportedBindConflict => _bindConflict.isCompleted;
   String get text => _buffer.toString();
 
   /// Completes as soon as the child itself reports a bind collision.
@@ -117,20 +123,28 @@ class DaemonProcessOutput {
     _buffer
       ..write(stderr ? 'STDERR: ' : '')
       ..writeln(line);
-    _noteConflict(line);
-  }
-
-  void addError(Object error) {
-    final text = 'STDERR: $error';
-    _buffer.writeln(text);
-    _noteConflict(error.toString());
-  }
-
-  void _noteConflict(String text) {
-    if (!_bindConflict.isCompleted && mentionsAddressInUse(text)) {
+    final bindDiagnostic = line.contains(
+      'Failed to bind local gateway on http://127.0.0.1:$port.',
+    );
+    final followsBindDiagnostic = stderr
+        ? _stderrBindDiagnostic
+        : _stdoutBindDiagnostic;
+    // The logger prints the SocketException on the next line of the same stream.
+    if (!reportedBindConflict &&
+        followsBindDiagnostic &&
+        line.contains('Error Details:') &&
+        line.contains('SocketException:') &&
+        mentionsAddressInUse(line)) {
       _bindConflict.complete();
     }
+    if (stderr) {
+      _stderrBindDiagnostic = bindDiagnostic;
+    } else {
+      _stdoutBindDiagnostic = bindDiagnostic;
+    }
   }
+
+  void addError(Object error) => _buffer.writeln('STDERR: $error');
 
   void markStdoutDone() {
     if (!_stdoutDone.isCompleted) _stdoutDone.complete();
@@ -162,9 +176,8 @@ class _LoopbackBindConflict implements Exception {
 /// Runs [spawn] on a freshly reserved ephemeral loopback port and waits for
 /// health.
 ///
-/// A retry happens only when the started child itself reports a bind collision:
-/// a line in its own output, or a failure error, naming "address already in
-/// use" or errno 48, 98, or 10048. No later probe of the port decides a retry.
+/// Retry only when the child's gateway bind diagnostic identifies this port
+/// and its SocketException reports address-in-use.
 /// Every other failure is thrown immediately, with the child's captured output.
 Future<({int port, Process process})> startDaemonOnReservedLoopbackPort({
   required Future<Process> Function(int port) spawn,
@@ -183,7 +196,7 @@ Future<({int port, Process process})> startDaemonOnReservedLoopbackPort({
   for (var attempt = 0; attempt < maxAttempts; attempt++) {
     final port = await reserve();
     final process = await spawn(port);
-    final output = DaemonProcessOutput();
+    final output = _DaemonProcessOutput(port);
     _forwardProcessOutputStreams(
       process,
       output,
@@ -194,10 +207,7 @@ Future<({int port, Process process})> startDaemonOnReservedLoopbackPort({
       (_) => throw const _LoopbackBindConflict(),
     )..ignore();
     try {
-      await Future.any<void>([
-        waitForHealth(port, process),
-        conflict,
-      ]);
+      await Future.any<void>([waitForHealth(port, process), conflict]);
       return (port: port, process: process);
     } catch (error, stackTrace) {
       lastError = error;
@@ -212,10 +222,7 @@ Future<({int port, Process process})> startDaemonOnReservedLoopbackPort({
       }
       await output.drain(const Duration(seconds: 1));
       lastOutput = output.text;
-      final reportedCollision = error is _LoopbackBindConflict ||
-          mentionsAddressInUse(error.toString()) ||
-          mentionsAddressInUse(lastOutput);
-      if (!reportedCollision) {
+      if (!output.reportedBindConflict) {
         _throwStartFailure(port, error, stackTrace, lastOutput);
       }
     }
@@ -228,40 +235,32 @@ Future<({int port, Process process})> startDaemonOnReservedLoopbackPort({
 
 void _forwardProcessOutputStreams(
   Process process,
-  DaemonProcessOutput output, {
+  _DaemonProcessOutput output, {
   void Function(String line)? onStdoutLine,
   void Function(String line)? onStderrLine,
 }) {
-  unawaited(
-    process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(
-          (line) {
-            output.addLine(line);
-            onStdoutLine?.call(line);
-          },
-          onError: output.addError,
-          onDone: output.markStdoutDone,
-        )
-        .asFuture<void>()
-        .catchError((Object _) {}),
-  );
-  unawaited(
-    process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(
-          (line) {
-            output.addLine(line, stderr: true);
-            onStderrLine?.call(line);
-          },
-          onError: output.addError,
-          onDone: output.markStderrDone,
-        )
-        .asFuture<void>()
-        .catchError((Object _) {}),
-  );
+  process.stdout
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .listen(
+        (line) {
+          output.addLine(line);
+          onStdoutLine?.call(line);
+        },
+        onError: output.addError,
+        onDone: output.markStdoutDone,
+      );
+  process.stderr
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .listen(
+        (line) {
+          output.addLine(line, stderr: true);
+          onStderrLine?.call(line);
+        },
+        onError: output.addError,
+        onDone: output.markStderrDone,
+      );
 }
 
 Never _throwStartFailure(
