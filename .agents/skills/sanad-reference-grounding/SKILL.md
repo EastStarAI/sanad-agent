@@ -9,6 +9,8 @@ Use one completion-oriented workflow for both evidence authoring and implementat
 acknowledge that Sanad learns from external reference projects while keeping source-specific
 navigation details in the ignored local evidence store.
 
+On delegated study tasks, never start a runtime, an environment, or a copy of the app with any Home, even a temporary one; list what only a live run can prove in the report for the live test.
+
 ## Choose the mode
 
 Skip grounding when the task has no concrete reference or external-evidence question; do not search references by default (D20 least effort, D23).

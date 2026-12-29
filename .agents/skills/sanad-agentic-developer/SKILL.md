@@ -231,7 +231,7 @@ Before invoking source handoff:
 
 ### Live Verification Environments
 
-Run live checks only on designated test environments, from their own worktrees, with an explicit `--home`; never on a task worktree, the primary user home, or a scratch home. Create no new environment without the user's approval. Start an agent/client pair together and never run two builds at once. Prefer the lightest restart that proves the change: reload client < restart client < restart agent < stop/run, and use a full start only when dependencies changed. A non-tester role never starts a runtime, an environment, or a copy of the app, with any Home, not even a temporary one; what only a live run can prove goes into the report as a list for the live test.
+Run live checks only on designated test environments, from their own worktrees, with an explicit `--home`; never on a task worktree, the primary user home, or a scratch home. Create no new environment without the user's approval. Start an agent/client pair together and never run two builds at once. Prefer the lightest restart that proves the change: reload client < restart client < restart agent < stop/run, and use a full start only when dependencies changed. On delegated writer and planner tasks, never start a runtime, an environment, or a copy of the app with any Home, even a temporary one; list what only a live run can prove in the report for the live test.
 
 ### Manual Runtime Overrides
 

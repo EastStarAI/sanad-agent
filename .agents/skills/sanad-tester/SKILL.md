@@ -18,7 +18,7 @@ Use this skill to select and execute the smallest reliable verification surface 
 - Before a UI action, inspect current state and resolve a unique stable key. Do not fall back to coordinates while a keyed target can be added or discovered.
 - Treat create, send, delete, submit, and similar effects as one-shot phases. Never retry an ambiguous irreversible action automatically.
 - Wait on lifecycle or UI events rather than snapshot/model polling, then verify the resulting state deterministically.
-- Do not stop, restart, or mutate a runtime not proven to be owned by the current worktree. Runtime source switching requires explicit user authorization under the repository contract.
+- Stop only processes you started. Do not stop, restart, or mutate a runtime not proven to be owned by the current worktree. Runtime source switching requires explicit user authorization under the repository contract.
 - Keep logs bounded and free of secrets or entered values.
 
 ## Database upgrade rehearsal
@@ -33,8 +33,9 @@ Owner data is private: reports carry only that summary, never row content, messa
 - Use OS-level mouse and keyboard only with the user's permission; otherwise stop with `needs_input`.
 - Known limits end the step at once, marked "blocked by known limit": the desktop file/image attach dialog, and sign-in on any platform other than macOS desktop. Do not work around them or retry them.
 - Never press "Reset limits".
-- Use a recorded recipe (`client/test/interactive/recipes/`) first; a known path of three or more UI steps runs as one `sanad-dev ui batch` call; single UI commands are for exploration only. Keep Test Home data.
-- Live reports MUST include `Result` and `Time` (per scenario and total) and end with `Obstacles` (what, minutes lost, how passed, what removes it). A failure report's title says whether it is a product failure or an environment fault.
+- Read the test-data index first and reuse saved data and scripted servers; add new servers to the same collection. Keep Test Home data even during cleanup; a deletion test deletes only its own entry.
+- Look for a recorded recipe before the first UI step; run a known path of three or more steps as one `sanad-dev ui batch` call; use single UI commands only for exploration. Save reusable paths in the recipe collection (`client/test/interactive/recipes/` for repository recipes) and index them. Report recipes used and added, and estimate single and batched commands from memory.
+- Live reports MUST include `Result` and `Time` (per scenario and total) and end with `Obstacles`, outside the line limit: one line per testing obstacle (what, minutes lost, how passed, what removes it), or `none`; exclude product defects. A failure report's title says whether it is a product failure or an environment fault.
 - On a phone simulator or emulator, the user only signs in.
 
 ## Canonical conversation fast path
