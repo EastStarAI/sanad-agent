@@ -75,7 +75,10 @@ class _GatedCommandTool extends BaseTool {
   }) async {
     if (!started.isCompleted) started.complete();
     final scope = context?.cancellationScope;
-    await Future.any<void>([release.future, if (scope != null) scope.whenCancelled]);
+    await Future.any<void>([
+      release.future,
+      if (scope != null) scope.whenCancelled,
+    ]);
     if (scope != null && !scope.isPublicationOpen) {
       return ToolExecutionResult.text('cancelled while running', isError: true);
     }
@@ -129,12 +132,13 @@ class _ScriptedAdapter implements LLMAdapter {
         message: Message(role: MessageRole.assistant, content: 'first answer'),
       );
     }
-    final lastUser = history.reversed
-        .firstWhere(
-          (message) => message.role == MessageRole.user,
-          orElse: () => Message(role: MessageRole.user, content: ''),
-        )
-        .content ??
+    final lastUser =
+        history.reversed
+            .firstWhere(
+              (message) => message.role == MessageRole.user,
+              orElse: () => Message(role: MessageRole.user, content: ''),
+            )
+            .content ??
         '';
     if (lastUser == 'run tool in background') {
       return AgentResponse(
@@ -157,7 +161,11 @@ class _ScriptedAdapter implements LLMAdapter {
         message: Message(
           role: MessageRole.assistant,
           toolCalls: [
-            ToolCall(id: 'call-long', name: 'long_command', arguments: const {}),
+            ToolCall(
+              id: 'call-long',
+              name: 'long_command',
+              arguments: const {},
+            ),
           ],
         ),
       );
@@ -306,7 +314,11 @@ void main() {
     }
   });
 
-  GatewayEvent message(String requestId, String text) => GatewayEvent(
+  GatewayEvent message(
+    String requestId,
+    String text, {
+    MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+  }) => GatewayEvent(
     sessionId: sessionId,
     platformId: 'client',
     type: 'think',
@@ -318,6 +330,7 @@ void main() {
       providerInstanceId: providerId,
       model: modelId,
       requestId: requestId,
+      deliveryIntent: intent,
     ),
     metadata: {
       'command': 'think',
@@ -429,7 +442,9 @@ void main() {
                 'turn ended, the same as a command started in the background',
           );
 
-          await orchestrator.handleEvent(message('req-next', 'second question'));
+          await orchestrator.handleEvent(
+            message('req-next', 'second question'),
+          );
           await waitFor(
             () => adapter.calls >= 3,
             reason: 'the idle session to start the next turn at once',
@@ -439,6 +454,54 @@ void main() {
           tool.release.complete();
         },
       );
+    },
+  );
+
+  test(
+    'a move drains already queued messages once and in FIFO order',
+    () async {
+      const queued = ['first queued', 'second queued'];
+      await runForegroundTurn(
+        'req-moved',
+        'run tool in foreground',
+        whileRunning: (_) async {
+          for (var i = 0; i < queued.length; i++) {
+            await orchestrator.handleEvent(
+              message(
+                'req-queued-$i',
+                queued[i],
+                intent: MessageDeliveryIntent.queue,
+              ),
+            );
+          }
+          expect(
+            orchestrator
+                .getQueuedEvents(sessionId)
+                .map((event) => event.message.content),
+            queued,
+          );
+          expect(registry.requestMove(sessionId, 'call-long'), isTrue);
+        },
+      );
+      await waitFor(
+        () =>
+            adapter.providerRequests.length >= 4 &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'both queued messages to finish before the command does',
+      );
+      expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+      expect(tool.release.isCompleted, isFalse);
+      expect(
+        adapter.providerRequests
+            .skip(2)
+            .map(
+              (history) => history
+                  .lastWhere((entry) => entry.role == MessageRole.user)
+                  .content,
+            ),
+        queued,
+      );
+      tool.release.complete();
     },
   );
 
@@ -458,7 +521,9 @@ void main() {
             reason: 'the turn to continue past the move',
           );
 
-          await orchestrator.handleEvent(message('req-steer', 'steer question'));
+          await orchestrator.handleEvent(
+            message('req-steer', 'steer question'),
+          );
           await waitFor(
             () => classifications().contains('steer'),
             reason: 'the message to steer the running turn',

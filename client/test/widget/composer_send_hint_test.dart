@@ -3,16 +3,12 @@
 /// label for screen readers. Phones without a keyboard keep the short text.
 library;
 
-import 'dart:io';
-import 'dart:ui' as ui;
-
-import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
+import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
@@ -79,7 +75,7 @@ void main() {
     required Capability capabilities,
     Locale? locale,
     String text = 'hello',
-    Key? boundaryKey,
+    ThemeData? theme,
   }) async {
     chatController.text = text;
     final button = ComposerSendStopButton(
@@ -91,19 +87,16 @@ void main() {
       onStop: () {},
       dimTextColor: Colors.black54,
     );
-    Widget app = MultiBlocProvider(
+    final app = MultiBlocProvider(
       providers: [BlocProvider<VoiceStreamCubit>.value(value: voiceCubit)],
       child: MaterialApp(
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: kSupportedLocales,
-        theme: ThemeData(fontFamily: 'Cairo'),
+        theme: theme,
         home: Scaffold(body: Center(child: button)),
       ),
     );
-    if (boundaryKey != null) {
-      app = RepaintBoundary(key: boundaryKey, child: app);
-    }
     await tester.pumpWidget(app);
     await tester.pump();
   }
@@ -123,8 +116,8 @@ void main() {
     );
     expect(hintOf(tester), 'Enter: send message\nShift+Enter: new line');
     expect(
-      find.bySemanticsLabel('Enter: send message, Shift+Enter: new line'),
-      findsOneWidget,
+      tester.getSemantics(find.byKey(const Key('send_message_btn'))).label,
+      'Enter: send message, Shift+Enter: new line',
     );
 
     await pumpSendButton(
@@ -188,7 +181,7 @@ void main() {
       capabilities: const Capability(supportsVoiceCall: false, supportsStop: true),
       locale: const Locale('en'),
     );
-    expect(hintOf(tester), 'Press Enter to steer • Ctrl/Cmd+Enter to queue');
+    expect(hintOf(tester), 'Send message');
   });
 
   testWidgets('an empty composer while a reply runs shows Stop, not the send hint', (tester) async {
@@ -232,62 +225,30 @@ void main() {
     expect(hintOf(tester), 'Enter: send message\nShift+Enter: new line');
   });
 
-  // Real glyph widths: the default test font is a fixed square, so the rendered
-  // pictures would not show the app's own type.
-  setUpAll(() async {
-    final loader = FontLoader('Cairo');
-    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
-      loader.addFont(rootBundle.load('assets/fonts/Cairo-$weight.ttf'));
-    }
-    await loader.load();
-    final flutterRoot = Platform.environment['FLUTTER_ROOT'];
-    final icons = flutterRoot == null
-        ? null
-        : File('$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');
-    if (icons != null && icons.existsSync()) {
-      final iconLoader = FontLoader('MaterialIcons')
-        ..addFont(Future.value(ByteData.sublistView(icons.readAsBytesSync())));
-      await iconLoader.load();
-    }
-  });
-
-  testWidgets('renders the running hint in English and Arabic', (tester) async {
-    final outDir = Directory(
-      '/Volumes/Storage/development/sanad-delegate/runs/live-tooling/batch-20261215-p1/write-1004-queued-messages',
-    );
-    if (!outDir.existsSync()) return;
-    tester.view.physicalSize = const Size(1000, 560);
-    tester.view.devicePixelRatio = 2.0;
-    addTearDown(tester.view.reset);
-    final boundaryKey = GlobalKey();
-    final hover = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await hover.addPointer(location: Offset.zero);
-    addTearDown(hover.removePointer);
-    for (final locale in const [Locale('en'), Locale('ar')]) {
+  for (final theme in [AppThemes.light, AppThemes.dark]) {
+    testWidgets('hover renders the RTL hint in ${theme.brightness.name} mode', (tester) async {
       await pumpSendButton(
         tester,
         inputSlice: slice(executionSnapshot: runningSnapshot()),
         capabilities: const Capability(supportsVoiceCall: false, supportsStop: true),
-        locale: locale,
-        text: locale.languageCode == 'ar' ? 'مرحبا' : 'hello',
-        boundaryKey: boundaryKey,
+        locale: const Locale('ar'),
+        text: 'مرحبا',
+        theme: theme,
       );
+      final hover = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await hover.addPointer(location: Offset.zero);
+      addTearDown(hover.removePointer);
       await hover.moveTo(tester.getCenter(find.byKey(const Key('send_message_btn'))));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(Tooltip), findsOneWidget);
-      final boundary = tester.renderObject<RenderRepaintBoundary>(
-        find.byKey(boundaryKey),
+      final hint = hintOf(tester);
+      final rendered = tester.widget<RichText>(
+        find.byWidgetPredicate(
+          (widget) => widget is RichText && widget.text.toPlainText() == hint,
+        ),
       );
-      await tester.runAsync(() async {
-        final image = await boundary.toImage(pixelRatio: 1);
-        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        File('${outDir.path}/send_hint_${locale.languageCode}.png')
-            .writeAsBytesSync(bytes!.buffer.asUint8List());
-        image.dispose();
-      });
-      await hover.moveTo(Offset.zero);
-      await tester.pump(const Duration(milliseconds: 300));
-    }
-  });
+      expect(rendered.textDirection, TextDirection.rtl);
+      expect(rendered.text.style?.color, theme.tooltipTheme.textStyle?.color);
+    });
+  }
 }

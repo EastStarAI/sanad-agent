@@ -29,7 +29,8 @@ class ComposerSendStopButton extends StatelessWidget {
   final void Function({
     MessageDeliveryIntent intent,
     SendLatencyStamp? sendStamp,
-  }) onSendAttempt;
+  })
+  onSendAttempt;
   final VoidCallback? onStop;
   final Color dimTextColor;
 
@@ -68,6 +69,7 @@ class ComposerSendStopButton extends StatelessWidget {
       final cubit = maybeInputCubit(context);
       return cubit != null && cubit.state.draftAttachments.isNotEmpty;
     }
+
     if (isDictating && dictation != null) {
       final settled = await dictation.sendWhenSettled();
       if (!context.mounted) return;
@@ -101,11 +103,7 @@ class ComposerSendStopButton extends StatelessWidget {
     final dictating = dictation?.state.isActive ?? false;
     final awaitingTranscript = dictation?.state.awaitingSend ?? false;
     final canSend =
-        !awaitingTranscript &&
-        agentSlice.isOnline &&
-        (hasContent || dictating) &&
-        attachmentsReady &&
-        hasWorkspace;
+        !awaitingTranscript && agentSlice.isOnline && (hasContent || dictating) && attachmentsReady && hasWorkspace;
 
     final executionSnapshot = inputSlice.executionSnapshot;
     final isStopping = executionSnapshot?.isStopping ?? false;
@@ -138,7 +136,8 @@ class ComposerSendStopButton extends StatelessWidget {
         width: 32,
         height: 32,
         child: Tooltip(
-          message: AppLocalizations.of(context)?.dictationAwaitingTranscriptTooltip ??
+          message:
+              AppLocalizations.of(context)?.dictationAwaitingTranscriptTooltip ??
               AppLocalizations.of(context)!.pressToStop,
           child: Material(
             color: Theme.of(context).colorScheme.onSurface,
@@ -261,11 +260,10 @@ class ComposerSendStopButton extends StatelessWidget {
         button: true,
         child: Tooltip(
           message: hint,
+          excludeFromSemantics: true,
           child: IconButton(
             key: const Key('send_message_btn'),
-            onPressed: canSend
-                ? () => _send(context, isDictating: dictating)
-                : null,
+            onPressed: canSend ? () => _send(context, isDictating: dictating) : null,
             style: IconButton.styleFrom(
               backgroundColor: canSend ? Theme.of(context).colorScheme.onSurface : dimTextColor.withValues(alpha: 0.1),
               disabledBackgroundColor: dimTextColor.withValues(alpha: 0.1),
@@ -288,14 +286,9 @@ class ComposerSendStopButton extends StatelessWidget {
   /// inserts a newline and Cmd/Ctrl+Enter queues the message. A phone has no
   /// keyboard, so it keeps the short text.
   String _sendHint(AppLocalizations l10n, {required bool executing}) {
-    if (AppPlatform.isMobile) {
-      return executing ? l10n.composerSendSteerTooltip : l10n.composerSendTooltip;
-    }
+    if (AppPlatform.isMobile) return l10n.composerSendTooltip;
     if (!executing) return l10n.composerSendHintIdle;
-    final modifier = AppPlatform.isMacOS
-        ? l10n.composerKeyModifierMac
-        : l10n.composerKeyModifierCtrl;
+    final modifier = AppPlatform.isMacOS ? l10n.composerKeyModifierMac : l10n.composerKeyModifierCtrl;
     return l10n.composerSendHintSteer(modifier);
   }
 }
-

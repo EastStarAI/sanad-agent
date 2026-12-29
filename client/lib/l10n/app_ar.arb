@@ -76,7 +76,6 @@
   "retry": "إعادة المحاولة",
   "send": "إرسال",
   "composerSendTooltip": "إرسال الرسالة",
-  "composerSendSteerTooltip": "اضغط Enter لتوجيه الرد • Ctrl/Cmd+Enter لإضافته إلى قائمة الانتظار",
   "composerSendHintIdle": "Enter: إرسال الرسالة\nShift+Enter: سطر جديد",
   "composerSendHintSteer": "Enter: توجيه الرد\n{modifier}+Enter: إضافته إلى قائمة الانتظار\nShift+Enter: سطر جديد",
   "composerKeyModifierMac": "Cmd",

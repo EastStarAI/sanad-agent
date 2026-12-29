@@ -401,7 +401,7 @@ While the agent is working:
 - a normal send can steer the active run at the next safe boundary;
 - `Ctrl+Enter` or `Cmd+Enter` explicitly adds work to the queue;
 - `Shift+Enter` inserts a new line;
-- the send button's hint lists the shortcuts one per line - `Enter` sends while idle or steers while a reply runs, the current platform's `Cmd` or `Ctrl` with `Enter` queues, and `Shift+Enter` starts a new line - with one single-line label for screen readers; a phone without a keyboard keeps the short text;
+- the send button's hint lists the shortcuts one per line - `Enter` sends while idle or steers while a reply runs, the current platform's `Cmd` or `Ctrl` with `Enter` queues, and `Shift+Enter` starts a new line - with one single-line label for screen readers; a phone without a keyboard shows only “Send message”, including during a reply;
 - queued work can be promoted to steering or removed, except that Steer is hidden while the conversation is parked or blocked and no live turn can accept it;
 - Stop cancels active generation and restores unexecuted input to the draft;
 - reconnect and restart restore the authoritative session state.
