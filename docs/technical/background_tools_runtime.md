@@ -158,6 +158,16 @@ The registry is empty after a restart; the durable records are the only truth.
    A session whose existing entry was never processed (no later assistant
    message) is woken once, and only while it is idle with no queued events.
 
+When a controlled restart freeze expires with a command still running, the
+daemon stops it before the process exits (`RunCancellationReason.restart`). The
+command's result reports `agent_interrupted`: the command was interrupted
+because the agent restarted after the restart freeze expired, its outcome is
+unknown, and it must be checked before it is run again. That result is recorded
+like any other interrupted result and the command is never re-run automatically;
+the background task settlement above is unchanged. A tool call the freeze held
+and never started is not a background task: it becomes a plain "did not run"
+result on the turn's tool-result checkpoint instead.
+
 Nothing is adopted or reattached: no PID is revived, no command is re-run from
 a record, and no process is signalled without the fingerprint's start
 identity.

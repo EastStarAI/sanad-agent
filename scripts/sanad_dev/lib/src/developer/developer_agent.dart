@@ -40,7 +40,7 @@ Future<void> _sendManagedAgentInteractiveKey({
 Future<bool> handleAgentRestart(
   int? portOverride, {
   bool force = false,
-  int timeoutSeconds = 60,
+  int timeoutSeconds = 120,
   String? sanadHomePath,
   bool exitOnError = true,
   bool guardForeignActivity = true,
