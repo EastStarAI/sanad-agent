@@ -10,6 +10,10 @@ merge_into: main
 
 # Task 142-T1 — Lighten hosted CI
 
+This record describes the original rollout. Release tags no longer start Public CI;
+they still start the release workflow and its macOS suite. See the
+[active trigger contract](../../../operations/continuous_integration.md).
+
 ## Goal
 
 Make hosted CI spend proportional to risk: pull requests run a light Linux check

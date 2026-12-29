@@ -38,6 +38,9 @@ lane, and `macos-full-suite.yml` — runs only for:
 | Push to `main` touching a platform path | `platform_changed=true` in `classify`; forces every lane and `full=true` |
 | Pull request with the opt-in label `ci-full` | Label read at run time through `GET /pulls/{number}` `.labels` by the shared `scripts/ci/pr_label_check.sh`; an API or response error fails the run instead of assuming no label; forces every lane and `full=true` |
 
+Pushing a release tag starts `release.yml`, not Public CI. The release runs
+its own macOS full suite on the tagged commit.
+
 The platform paths are defined once in
 [`scripts/ci/platform_paths.txt`](../../scripts/ci/platform_paths.txt) for
 `classify`; because GitHub trigger filters cannot read a repository file,
