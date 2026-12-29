@@ -358,6 +358,21 @@ The temporary ladder is seeded once on an automatic resume and dropped for
 any other class: a usage-window or rate-limit wait, a manual Retry, a new
 message or a model-not-found failure starts at zero.
 
+An empty provider reply—no text, no tool call, no attachment or media answer,
+no tool result, and not a provider-state-only or terminal refusal response—is
+repeated immediately with the same request and history, at most twice per
+request; the empty reply is never stored, reasoning deltas already streamed
+still reach the Client, and its usage still counts toward the turn totals.
+`ResponseContinuationCoordinator` owns that bounded allowance. A reply with
+text or a tool call resets the next request's allowance, and Stop, restart
+drain, and provider waits still apply to repeats. When the third empty reply
+exhausts it, the turn parks on the ordinary retryable failure card (reason
+`emptyReply`, wire `empty_reply`, blocked, Retry only) with no second waiting
+ladder and no automatic failover; Retry and `sanad session retry` repeat the
+last request only. Incomplete and length continuations keep their own budgets,
+and an empty reply after that budget also ends on the failure card. A
+system-started turn repeats the same way but ends quietly without a card.
+
 To achieve runtime hardening and durable state, the local agent daemon uses SQLite as a first-class state machine:
 
 ### 5.1. Session Work Items Table
