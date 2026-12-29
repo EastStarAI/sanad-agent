@@ -108,6 +108,47 @@ Hook output is bounded to 50,000 characters across the matching commands. Longer
 output is cut with a visible truncation note stating how many characters were
 omitted.
 
+## Run a hook in one conversation only
+
+There is no separate conversation level yet: hooks live only in the general and
+workspace files. To serve one conversation, put the hook in the general
+`<Agent Home>/settings.json` and make its command check the `session_id` in the
+JSON it receives on standard input. It runs and prints only for that
+conversation; for every other conversation it prints nothing, so nothing is
+added.
+
+Find the conversation id with `sanad session list`, then use this complete
+example:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "I=$(cat); case \"$I\" in *11111111-1111-1111-1111-111111111111*) git status --short ;; esac",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Replace the example id and `git status --short` with your id and command. To
+check it, run the command once with this id on standard input and once with
+another id: the first prints, the second prints nothing.
+
+When the conversation is finished, remove the entry from
+`<Agent Home>/settings.json` and keep the rest of the file.
+
+This example is for macOS and Linux, where hooks run with `sh -c`. On Windows,
+hooks run with `cmd.exe`, which does not accept this shell syntax.
+
 ## Viewing the result
 
 When a hook produces output, the conversation shows one collapsed row with the
