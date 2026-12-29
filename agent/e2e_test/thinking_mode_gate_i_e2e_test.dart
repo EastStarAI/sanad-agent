@@ -227,7 +227,7 @@ class _ThinkingHarness {
 
   final Directory sanadHome;
   final Directory sanadStateHome;
-  final int gatewayPort;
+  int gatewayPort;
   final _CapturingFakeLlmServer fakeLlm;
   final String instanceId;
   final Directory worktreeDir;
@@ -241,7 +241,7 @@ class _ThinkingHarness {
     final sanadStateHome = await Directory.systemTemp.createTemp(
       'sanad-i-state-',
     );
-    final gatewayPort = await _allocateLoopbackPort();
+    final gatewayPort = await reserveFreeLoopbackPort();
     final fake = await _CapturingFakeLlmServer.start();
     final instanceId = 'gate-i-inst-${_unique()}';
 
@@ -421,46 +421,47 @@ PROVIDER_AUTO_FAILOVER=false
   }
 
   Future<_ThinkingTestClient> startDaemon() async {
-    final environment = <String, String>{
-      ...Platform.environment,
-      'SANAD_HOME': sanadHome.path,
-      'SANAD_STATE_HOME': sanadStateHome.path,
-      'ENABLE_LOCAL_GATEWAY': 'true',
-      'ENABLE_GATEWAY': 'false',
-      'LOCAL_GATEWAY_PORT': '$gatewayPort',
-      'LOCAL_GATEWAY_HOST': '127.0.0.1',
-      'LLM_API_KEY': 'fake-gate-i-test-key',
-      'OPENAI_API_KEY': 'fake-gate-i-test-key',
-      'LLM_MODEL': 'o3',
-      'OPENAI_MODEL': 'o3',
-      'OPENAI_API_BASE': 'http://127.0.0.1:${fakeLlm.port}/v1',
-      'LLM_BASE_URL': 'http://127.0.0.1:${fakeLlm.port}/v1',
-      'LOG_LEVEL': 'INFO',
-    };
-    final proc = await Process.start(
-      Platform.resolvedExecutable,
-      <String>['bin/daemon.dart'],
-      workingDirectory: worktreeDir.path,
-      environment: environment,
+    final started = await startDaemonOnReservedLoopbackPort(
+      spawn: (port) async {
+        gatewayPort = port;
+        await _writeEnv();
+        final environment = <String, String>{
+          ...Platform.environment,
+          'SANAD_HOME': sanadHome.path,
+          'SANAD_STATE_HOME': sanadStateHome.path,
+          'ENABLE_LOCAL_GATEWAY': 'true',
+          'ENABLE_GATEWAY': 'false',
+          'LOCAL_GATEWAY_PORT': '$port',
+          'LOCAL_GATEWAY_HOST': '127.0.0.1',
+          'LLM_API_KEY': 'fake-gate-i-test-key',
+          'OPENAI_API_KEY': 'fake-gate-i-test-key',
+          'LLM_MODEL': 'o3',
+          'OPENAI_MODEL': 'o3',
+          'OPENAI_API_BASE': 'http://127.0.0.1:${fakeLlm.port}/v1',
+          'LLM_BASE_URL': 'http://127.0.0.1:${fakeLlm.port}/v1',
+          'LOG_LEVEL': 'INFO',
+        };
+        final proc = await Process.start(
+          Platform.resolvedExecutable,
+          <String>['bin/daemon.dart'],
+          workingDirectory: worktreeDir.path,
+          environment: environment,
+        );
+        _daemon = proc;
+        return proc;
+      },
+      waitForHealth: (port, proc) => waitForLocalGatewayHealth(
+        port: port,
+        sanadHomePath: sanadHome.path,
+        process: proc,
+        timeout: const Duration(seconds: 25),
+        pollInterval: const Duration(milliseconds: 200),
+      ),
+      onStdoutLine: (line) => stderr.writeln('[daemon] $line'),
+      onStderrLine: (line) => stderr.writeln('[daemon!] $line'),
     );
-    _daemon = proc;
-    unawaited(
-      proc.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) => stderr.writeln('[daemon] $line'))
-          .asFuture<void>(),
-    );
-    unawaited(
-      proc.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) => stderr.writeln('[daemon!] $line'))
-          .asFuture<void>(),
-    );
-    await _waitForHealth(gatewayPort, sanadHome.path);
     return _ThinkingTestClient.connect(
-      port: gatewayPort,
+      port: started.port,
       sanadHomePath: sanadHome.path,
     );
   }
@@ -856,43 +857,3 @@ class _ThinkingTestClient {
 
 int _unique() =>
     DateTime.now().microsecondsSinceEpoch ^ Random().nextInt(1 << 20);
-
-Future<int> _allocateLoopbackPort() async {
-  final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-  final port = socket.port;
-  await socket.close();
-  return port;
-}
-
-Future<void> _waitForHealth(int port, String sanadHomePath) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 25));
-  Object? lastError;
-  while (DateTime.now().isBefore(deadline)) {
-    final client = HttpClient();
-    try {
-      final request = await client
-          .getUrl(Uri.parse('http://127.0.0.1:$port/health'))
-          .timeout(const Duration(seconds: 2));
-      authorizeLocalGatewayTestRequest(request, sanadHomePath);
-      final response = await request.close().timeout(
-        const Duration(seconds: 2),
-      );
-      final body = await response.transform(utf8.decoder).join();
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(body) as Map<String, dynamic>;
-        if (decoded['status'] == 'ok') return;
-      }
-      lastError = StateError(
-        'Unexpected health response (${response.statusCode}): $body',
-      );
-    } catch (error) {
-      lastError = error;
-    } finally {
-      client.close(force: true);
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-  }
-  throw StateError(
-    'Local daemon health endpoint did not become ready: $lastError',
-  );
-}
