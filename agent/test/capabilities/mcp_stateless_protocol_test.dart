@@ -616,8 +616,8 @@ void main() {
         ).absolute.path;
         // Compile the probe script before the stopwatch starts. The product
         // bound is the probe timeout plus legacy fallback, not the Dart VM's
-        // source compilation time, which is machine-dependent and previously
-        // pushed a slow host past the 4 s ceiling (card 992).
+        // source compilation time, which can push slow hosts past the 4 s
+        // ceiling.
         final kernelDir = await Directory.systemTemp.createTemp(
           'sanad-mcp-legacy-kernel-',
         );

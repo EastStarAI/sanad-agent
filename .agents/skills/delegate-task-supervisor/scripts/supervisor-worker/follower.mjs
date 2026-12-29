@@ -133,9 +133,8 @@ export function createFollower(ctx) {
       ? routeEnd(state.route)
       : null;
     const attemptDigest = settledRoute ? { ...(digest ?? {}), ...settledRoute } : digest;
-    // Written before the transition so the manifest carries the follow verdict
-    // and the attempt history in one atomic write; a second persist after the
-    // transition exposes a half-settled task to a concurrent reader (card 992).
+    // Persist the follow verdict and attempt history together so readers never
+    // see a settled task without its final attempt.
     state.attempts = [
       ...(state.attempts ?? []).filter((entry) => entry.attempt !== attemptNumber),
       {

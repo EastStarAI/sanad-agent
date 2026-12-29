@@ -381,9 +381,8 @@ function lastDiagnosticLine(path) {
       launchAvailable();
       return;
     }
-    // The attempt verdict is part of the same manifest write as the terminal
-    // transition. Written after it, a reader of the manifest could observe the
-    // finished attempt without its history entry (card 992 incident test).
+    // Persist the attempt verdict with the terminal transition so readers
+    // never see a finished task without its final attempt.
     const terminalCause = launchError
       ? 'spawn_failed'
       : remoteCaptureMissing
