@@ -34,6 +34,148 @@
       "expect": {"status": 0, "stdout_contains": ["ran and passed in this run"]}
     },
     {
+      "name": "tag-rerun-expands-skipped-cwd-matrix",
+      "description": "a failed shard rerun succeeds and the previously skipped dependent matrix expands on both runners",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "total_count": 6,
+            "jobs": [
+              {"name": "macOS full suite / Test agent macOS (macos-15-intel 4/4)", "conclusion": "failure", "run_attempt": 1, "id": 1},
+              {"name": "macOS full suite / Test CWD-sensitive suites macOS (${{ matrix.runner }})", "conclusion": "skipped", "run_attempt": 1, "id": 2},
+              {"name": "macOS full suite / Test agent macOS (macos-15-intel 4/4)", "conclusion": "success", "run_attempt": 2, "id": 3},
+              {"name": "macOS full suite / Test CWD-sensitive suites macOS (macos-26)", "conclusion": "cancelled", "run_attempt": 2, "id": 4},
+              {"name": "macOS full suite / Test CWD-sensitive suites macOS (macos-15-intel)", "conclusion": "success", "run_attempt": 2, "id": 5},
+              {"name": "macOS full suite / Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 3, "id": 6}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 0, "stdout_contains": ["ran and passed in this run"]}
+    },
+    {
+      "name": "tag-rerun-expands-cancelled-shard-matrix",
+      "description": "a later expanded shard supersedes a cancelled shard placeholder",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "total_count": 3,
+            "jobs": [
+              {"name": "Test agent macOS (${{ matrix.runner }} ${{ matrix.shard }}/4)", "conclusion": "cancelled", "run_attempt": 1, "id": 1},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 2, "id": 2},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 2, "id": 3}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 0, "stdout_contains": ["ran and passed in this run"]}
+    },
+    {
+      "name": "tag-placeholder-in-newest-family-attempt",
+      "description": "an expanded job in the same attempt and a later job in another family cannot supersede the placeholder",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "total_count": 3,
+            "jobs": [
+              {"name": "Test CWD-sensitive suites macOS (${{ matrix.runner }})", "conclusion": "skipped", "run_attempt": 2, "id": 1},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 2, "id": 2},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 3, "id": 3}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 1, "stderr_contains": ["::error::", "did not execute and succeed in this run"]}
+    },
+    {
+      "name": "tag-family-with-only-placeholder",
+      "description": "a family with only a skipped placeholder cannot prove coverage",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "total_count": 2,
+            "jobs": [
+              {"name": "Test agent macOS (${{ matrix.shard }})", "conclusion": "skipped", "run_attempt": 1, "id": 1},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 2, "id": 2}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 1, "stderr_contains": ["::error::", "did not execute and succeed in this run"]}
+    },
+    {
+      "name": "tag-expanded-shard-fails-last-attempt-after-placeholder",
+      "description": "superseding a placeholder does not hide a shard whose last attempt failed",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "total_count": 4,
+            "jobs": [
+              {"name": "Test agent macOS (${{ matrix.shard }})", "conclusion": "skipped", "run_attempt": 1, "id": 1},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 2, "id": 2},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 2, "id": 3},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "failure", "run_attempt": 3, "id": 4}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 1, "stderr_contains": ["::error::", "did not execute and succeed in this run"]}
+    },
+    {
+      "name": "tag-expanded-cwd-cancelled-last-attempt-after-placeholder",
+      "description": "superseding a placeholder does not hide an expanded CWD job whose last attempt was cancelled",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "total_count": 4,
+            "jobs": [
+              {"name": "Test CWD-sensitive suites macOS (${{ matrix.runner }})", "conclusion": "skipped", "run_attempt": 1, "id": 1},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 2, "id": 2},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 2, "id": 3},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "cancelled", "run_attempt": 3, "id": 4}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 1, "stderr_contains": ["::error::", "did not execute and succeed in this run"]}
+    },
+    {
       "name": "tag-gate-only",
       "description": "a tag release is refused when the called workflow only ran its gate",
       "event": "push",

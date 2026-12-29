@@ -206,8 +206,16 @@ jobs:
             # so delimiter characters and floating-point rounding cannot change the winner.
             jq -es '
               def positive_integer: type == "number" and (tostring | test("^[1-9][0-9]*$"));
+              def job_name: .name | split(" / ") | last;
+              # Split the literal opener so Actions does not interpolate it.
+              def placeholder($family): job_name | startswith($family + "$" + "{{ matrix.");
               def green($family):
-                map(select(.name | split(" / ") | last | startswith($family)))
+                map(select(job_name | startswith($family))) as $jobs
+                | $jobs
+                | map(select(. as $job | (
+                    .conclusion != "success" and placeholder($family) and
+                    any($jobs[]; (placeholder($family) | not) and .run_attempt > $job.run_attempt)
+                  ) | not))
                 | length > 0 and all(.[]; .conclusion == "success");
               . as $pages
               | if all(.[]; (.jobs | type == "array")) then [.[].jobs[]]
