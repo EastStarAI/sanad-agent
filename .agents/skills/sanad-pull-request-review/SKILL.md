@@ -37,8 +37,8 @@ For every added or changed test, confirm that it protects a named defect or cont
 
 Sort every finding into one of two classes and give the verdict from the first class alone:
 
-- **Blocks the merge:** data loss, a security hole or exposed secret, an application that crashes or stops, or an acceptance criterion of the card that does not work.
-- **After the merge:** everything else, however useful. The Coordinator turns each one into a card; it never holds the merge. When unsure, name the concrete user-visible harm; without one, the finding belongs here.
+- **Blocks the merge:** a problem an ordinary user reaches through ordinary steps; the reviewer writes those steps. Data loss and a secret leaving the device always block, and an acceptance criterion of the card that does not work still blocks.
+- **After the merge:** everything else, however useful; record each finding as one line on the same card. It never holds the merge.
 
 A failed or missing required check and missing mandatory labels stop the landing by themselves (steps 5 and 8); report them, they are not review findings to repair in another round. A later review round checks only whether the previous round's blocking findings are fixed and what those fixes changed.
 
@@ -48,7 +48,7 @@ The findings go to one destination: the review report file `<out-dir>/review.md`
 
 ## Repair Authority (Delegated Workflow)
 
-Inside the delegated workflow, if there are blocking findings, weigh them together on the D44 scale (the Fibonacci scale 1, 2, 3, 5, 8, 13 of effort, complexity, uncertainty and risk; 1–2 means a small, clear, low-risk fix). When they weigh 1 or 2, need no design or owner decision, and you can test them, you MUST repair them yourself in the same round with a `review:` commit and a failing-then-passing test where code changes (D56), then approve. If blockers remain, reject with one fixed report line, `Weight left: <n>`, the weight of all remaining blocking repairs together as you judge it. Give the report to the coordinator for dispatch (or to the writer if no coordinator owns dispatch). For self-repairs, keep the fix scoped to the reviewed change, re-run affected focused checks, then push and update the Draft PR so CI re-validates. The critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
+Inside the delegated workflow, if there are blocking findings, weigh them together on the D44 scale (the Fibonacci scale 1, 2, 3, 5, 8, 13 of effort, complexity, uncertainty and risk; 1–2 means a small, clear, low-risk fix). When they weigh 1 or 2, need no design or owner decision, and you can test them, you MUST repair them yourself in the same round with a `review:` commit and a failing-then-passing test where code changes (D56), then approve. If blockers remain, reject with the fixed second line of the report, `Weight left: <n>`, the weight of all remaining blocking repairs together as you judge it. Give the report to the coordinator for dispatch (or to the writer if no coordinator owns dispatch). For self-repairs, keep the fix scoped to the reviewed change, re-run affected focused checks, then push and update the Draft PR so CI re-validates. The critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
 
 ## Maintainability Findings
 
@@ -57,3 +57,7 @@ Route measurable maintainability, SRP, or large-file findings to the coordinator
 ## Mutation Boundary
 
 Do not merge, close linked work, dismiss reviews, approve your own sensitive change, or apply protected labels without explicit authorization from the responsible maintainer. Delivery and landing are owned by `sanad-pull-request-lifecycle`; this skill is not the landing entry point.
+
+On delegated reviews and critiques, never start a runtime, an environment, or a copy of the app with any Home, even a temporary one; list what only a live run can prove in the report for the live test.
+
+Never use `git stash` during review: its list is shared by every worktree.
