@@ -150,6 +150,19 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
   void cancelControlledRestartDrain() =>
       _admissionGate.cancelControlledRestartDrain();
 
+  /// Releases every tool start held by the restart freeze as not run and
+  /// returns once those not-run results reached their durable checkpoint.
+  Future<void> releaseHeldToolsForRestart() =>
+      _admissionGate.releaseHeldToolStarts(ToolStartAdmission.notRun);
+
+  /// Completes when every tool batch in flight committed its results.
+  Future<void> waitForToolBatchesSettled() =>
+      _toolExecutionCoordinator.waitForBatchesSettled();
+
+  /// Stops one running tool at the restart freeze deadline.
+  Future<void> interruptToolForRestart(String toolCallId) =>
+      _toolExecutionCoordinator.interruptToolForRestart(toolCallId);
+
   /// Atomically claims permission to invoke the provider after any restart
   /// drain has been released.
   Future<bool> _claimProviderRequestAfterRestartDrain() =>
@@ -538,6 +551,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
       pluginManager: pluginManager,
       checkpointCoordinator: _checkpointCoordinator,
       deferredToolResultResolver: _deferredToolResultResolver,
+      admissionGate: _admissionGate,
     );
     _steerCoordinator = steer_lib.SteerCoordinator(sessionId: sessionId);
   }

@@ -368,6 +368,13 @@ class DirectExecutionBackend implements ExecutionBackend {
       message:
           'The command was interrupted because the agent stopped. Its final outcome is unknown.',
     ),
+    RunCancellationReason.restart => (
+      reason: 'agent_interrupted',
+      message:
+          'The command was interrupted because the agent restarted after the '
+          'restart freeze expired. Its outcome is unknown. Check whether the '
+          'command took effect before running it again.',
+    ),
     RunCancellationReason.superseded => (
       reason: 'superseded',
       message: 'The command was interrupted by a newer execution owner.',

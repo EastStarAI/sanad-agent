@@ -4,7 +4,14 @@ import 'dart:async';
 ///
 /// `assistantStop` is the model ending one of its own background tasks; the
 /// other reasons keep their existing wording and state.
-enum RunCancellationReason { userStop, timeout, shutdown, superseded, assistantStop }
+enum RunCancellationReason {
+  userStop,
+  timeout,
+  shutdown,
+  superseded,
+  assistantStop,
+  restart,
+}
 
 /// Lifecycle of a run-scoped cancellation owner.
 enum RunCancellationState {

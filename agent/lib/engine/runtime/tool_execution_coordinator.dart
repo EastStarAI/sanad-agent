@@ -18,6 +18,7 @@ import '../../plugins/plugin_manager.dart';
 import 'continuation_checkpoint_coordinator.dart';
 import 'deferred_tool_result.dart';
 import 'run_cancellation_scope.dart';
+import 'runner_admission_gate.dart';
 import 'tool_background_registry.dart';
 import 'tool_call_move_gate.dart';
 import 'tool_execution_callbacks.dart';
@@ -43,12 +44,22 @@ export 'tool_execution_callbacks.dart';
 class ToolExecutionCoordinator {
   static final Logger _logger = Logger('ToolExecutionCoordinator');
 
+  /// Plain result the model receives when a restart freeze held a tool call
+  /// that never started, so the call is not lost or reported as interrupted.
+  static const String restartHeldToolNotRunMessage =
+      'Error: This tool call did not run. The daemon restarted while it waited '
+      'for the restart freeze to end, so the tool was never started and no '
+      'result exists. Call it again if it is still needed.';
+
   final String sessionId;
   final ToolsRegistry registry;
   final SessionManager sessionManager;
   final PluginManager pluginManager;
   final ContinuationCheckpointCoordinator checkpointCoordinator;
   final DeferredToolResultResolver deferredToolResultResolver;
+  final RunnerAdmissionGate? admissionGate;
+  int _activeBatches = 0;
+  final Set<Completer<void>> _batchSettledWaiters = {};
 
   ToolExecutionCoordinator({
     required this.sessionId,
@@ -57,8 +68,92 @@ class ToolExecutionCoordinator {
     required this.pluginManager,
     required this.checkpointCoordinator,
     DeferredToolResultResolver? deferredToolResultResolver,
+    this.admissionGate,
   }) : deferredToolResultResolver =
            deferredToolResultResolver ?? const DeferredToolResultResolver();
+
+  /// Completes when every executeToolCalls batch currently in flight has
+  /// finished committing its tool results and checkpoint.
+  Future<void> waitForBatchesSettled() {
+    if (_activeBatches == 0) return Future<void>.value();
+    final waiter = Completer<void>();
+    _batchSettledWaiters.add(waiter);
+    return waiter.future;
+  }
+
+  void _beginBatch() {
+    _activeBatches += 1;
+  }
+
+  void _endBatch() {
+    if (_activeBatches > 0) _activeBatches -= 1;
+    if (_activeBatches != 0) return;
+    final waiters = List<Completer<void>>.of(_batchSettledWaiters);
+    _batchSettledWaiters.clear();
+    for (final waiter in waiters) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+  }
+
+  /// Stops one running tool at the restart freeze deadline without closing
+  /// the turn's publication, so its interrupted result can be checkpointed.
+  Future<void> interruptToolForRestart(String toolCallId) async {
+    final registry = _backgroundRegistry;
+    final task = registry?.taskForToolCall(sessionId, toolCallId);
+    if (registry == null || task == null) return;
+    await registry.cancel(task.taskId, reason: RunCancellationReason.restart);
+  }
+
+  Future<ToolStartLease> _acquireToolStart(List<ToolStartLease> leases) async {
+    final gate = admissionGate;
+    if (gate == null) {
+      return ToolStartLease.immediate(ToolStartAdmission.proceed);
+    }
+    final lease = await gate.acquireToolStart();
+    leases.add(lease);
+    return lease;
+  }
+
+  void _recordNotRunTool({
+    required ToolCall toolCall,
+    required CheckpointContext ctx,
+    required Map<String, ToolExecutionResult> typedResults,
+    required Map<String, String> results,
+    required Map<String, ({DateTime startedAt, DateTime terminalAt, int runtimeMs})>?
+    toolTiming,
+    List<String>? currentlyExecutingToolCallIds,
+    bool removePriorResult = true,
+  }) {
+    final now = DateTime.now().toUtc();
+    final typed = ToolExecutionResult.text(
+      restartHeldToolNotRunMessage,
+      isError: true,
+      errorCode: ToolResultErrorCode.executionFailed,
+    );
+    typedResults[toolCall.id] = typed;
+    results[toolCall.id] = typed.displayText;
+    toolTiming?[toolCall.id] = (
+      startedAt: now,
+      terminalAt: now,
+      runtimeMs: 0,
+    );
+    checkpointCoordinator.saveCheckpoint(
+      ctx: ctx,
+      removeCompletedToolCallIds: removePriorResult ? [toolCall.id] : null,
+      additionalToolResults: {toolCall.id: typed.displayText},
+      additionalToolResultsV2: {toolCall.id: typed},
+      additionalToolOutputs: {
+        toolCall.id: checkpointCoordinator.toolOutputRecord(
+          toolCall,
+          typed.displayText,
+          isError: true,
+          sentToProvider: false,
+        ),
+      },
+      currentlyExecutingToolCallIds:
+          currentlyExecutingToolCallIds ?? const [],
+    );
+  }
 
   /// Media-bearing tools whose image event must be published only after the
   /// durable tool-result write, so a client fetch triggered by the event cannot
@@ -89,6 +184,35 @@ class ToolExecutionCoordinator {
     required CheckpointContext ctx,
     RunCancellationScope? cancellationScope,
     ToolEventCallback? onToolEvent,
+  }) async {
+    final heldLeases = <ToolStartLease>[];
+    _beginBatch();
+    try {
+      await _executeToolCallsBatch(
+        toolCalls,
+        parallel: parallel,
+        callbacks: callbacks,
+        ctx: ctx,
+        cancellationScope: cancellationScope,
+        onToolEvent: onToolEvent,
+        heldLeases: heldLeases,
+      );
+    } finally {
+      for (final lease in heldLeases) {
+        lease.markSettled();
+      }
+      _endBatch();
+    }
+  }
+
+  Future<void> _executeToolCallsBatch(
+    List<ToolCall> toolCalls, {
+    required bool parallel,
+    required ToolExecutionCallbacks callbacks,
+    required CheckpointContext ctx,
+    RunCancellationScope? cancellationScope,
+    ToolEventCallback? onToolEvent,
+    required List<ToolStartLease> heldLeases,
   }) async {
     if (!_canPublishToolEvents(cancellationScope)) return;
     final repo = getIt.isRegistered<PersistedRuntimeStateRepository>()
@@ -249,6 +373,7 @@ class ToolExecutionCoordinator {
               cancellationScope: cancellationScope,
               onToolEvent: onToolEvent,
               toolTiming: toolTiming,
+              heldLeases: heldLeases,
             )
           : await _executeSequential(
               toolCallsToRun,
@@ -258,6 +383,7 @@ class ToolExecutionCoordinator {
               cancellationScope: cancellationScope,
               onToolEvent: onToolEvent,
               toolTiming: toolTiming,
+              heldLeases: heldLeases,
             );
       finalResults.addAll(executedResults);
     }
@@ -442,10 +568,26 @@ class ToolExecutionCoordinator {
     ToolEventCallback? onToolEvent,
     Map<String, ({DateTime startedAt, DateTime terminalAt, int runtimeMs})>?
     toolTiming,
+    required List<ToolStartLease> heldLeases,
   }) async {
     final results = <String, String>{};
     for (final toolCall in toolCallsToRun) {
       if (!_canPublishToolEvents(cancellationScope)) return results;
+      final lease = await _acquireToolStart(heldLeases);
+      if (lease.admission == ToolStartAdmission.cancelled ||
+          !_canPublishToolEvents(cancellationScope)) {
+        return results;
+      }
+      if (lease.admission == ToolStartAdmission.notRun) {
+        _recordNotRunTool(
+          toolCall: toolCall,
+          ctx: ctx,
+          typedResults: typedResults,
+          results: results,
+          toolTiming: toolTiming,
+        );
+        continue;
+      }
       // Reserved background arguments never reach the tool or the event.
       final effectiveCall = BackgroundCallArguments.withoutReserved(toolCall);
       final argumentsString = _eventInputFor(effectiveCall);
@@ -582,17 +724,57 @@ class ToolExecutionCoordinator {
     ToolEventCallback? onToolEvent,
     Map<String, ({DateTime startedAt, DateTime terminalAt, int runtimeMs})>?
     toolTiming,
+    required List<ToolStartLease> heldLeases,
   }) async {
     _logger.info(
       '⚡ Executing ${toolCallsToRun.length} tool calls concurrently: ${toolCallsToRun.map((tc) => tc.name).join(', ')}',
     );
 
+    final leasesByTool = <String, ToolStartLease>{};
+    final gate = admissionGate;
+    if (gate != null) {
+      // The batch starts atomically while the freeze is open; the synchronous
+      // claim loop cannot be interleaved by a drain that begins later.
+      var blocked = false;
+      for (final toolCall in toolCallsToRun) {
+        final lease = gate.tryAcquireToolStart();
+        if (lease == null) {
+          blocked = true;
+          break;
+        }
+        leasesByTool[toolCall.id] = lease;
+        heldLeases.add(lease);
+      }
+      if (blocked) {
+        leasesByTool.clear();
+        for (final toolCall in toolCallsToRun) {
+          final lease = await _acquireToolStart(heldLeases);
+          if (lease.admission == ToolStartAdmission.cancelled) {
+            return const {};
+          }
+          leasesByTool[toolCall.id] = lease;
+        }
+      }
+    }
+    final runnableCalls = <ToolCall>[];
+    final notRunCalls = <ToolCall>[];
+    for (final toolCall in toolCallsToRun) {
+      final admission =
+          leasesByTool[toolCall.id]?.admission ?? ToolStartAdmission.proceed;
+      if (admission == ToolStartAdmission.cancelled) return const {};
+      if (admission == ToolStartAdmission.notRun) {
+        notRunCalls.add(toolCall);
+      } else {
+        runnableCalls.add(toolCall);
+      }
+    }
+
     final startedAtByTool = <String, DateTime>{
-      for (final tc in toolCallsToRun) tc.id: DateTime.now().toUtc(),
+      for (final tc in runnableCalls) tc.id: DateTime.now().toUtc(),
     };
-    if (onToolEvent != null) {
+    if (onToolEvent != null && runnableCalls.isNotEmpty) {
       await Future.wait(
-        toolCallsToRun.map((toolCall) {
+        runnableCalls.map((toolCall) {
           return _maybeEmitToolEvent(
             cancellationScope,
             emit: () => onToolEvent(
@@ -612,21 +794,51 @@ class ToolExecutionCoordinator {
     }
     if (!_canPublishToolEvents(cancellationScope)) return const {};
 
-    // Mark all as currently executing. Purging prior-step entries for these ids
-    // guarantees a crash during any of them is never masked by an older step's
-    // completed outcome.
-    final idsToRun = toolCallsToRun.map((tc) => tc.id).toList();
+    final executionResults = <String, String>{};
+    final notRunResults = <String, String>{};
+    final notRunTyped = <String, ToolExecutionResult>{};
+    final notRunOutputs = <String, Map<String, dynamic>>{};
+    for (final toolCall in notRunCalls) {
+      final now = DateTime.now().toUtc();
+      final typed = ToolExecutionResult.text(
+        restartHeldToolNotRunMessage,
+        isError: true,
+        errorCode: ToolResultErrorCode.executionFailed,
+      );
+      typedResults[toolCall.id] = typed;
+      executionResults[toolCall.id] = typed.displayText;
+      notRunResults[toolCall.id] = typed.displayText;
+      notRunTyped[toolCall.id] = typed;
+      notRunOutputs[toolCall.id] = checkpointCoordinator.toolOutputRecord(
+        toolCall,
+        typed.displayText,
+        isError: true,
+        sentToProvider: false,
+      );
+      toolTiming?[toolCall.id] = (
+        startedAt: now,
+        terminalAt: now,
+        runtimeMs: 0,
+      );
+    }
+
+    // Mark runnable calls as currently executing and purge prior-step entries
+    // for every batch id so a crash is never masked by an older outcome.
+    final allIds = toolCallsToRun.map((tc) => tc.id).toList();
+    final idsToRun = runnableCalls.map((tc) => tc.id).toList();
     checkpointCoordinator.saveCheckpoint(
       ctx: ctx,
-      removeCompletedToolCallIds: idsToRun,
+      removeCompletedToolCallIds: allIds,
+      additionalToolResults: notRunResults.isEmpty ? null : notRunResults,
+      additionalToolResultsV2: notRunTyped.isEmpty ? null : notRunTyped,
+      additionalToolOutputs: notRunOutputs.isEmpty ? null : notRunOutputs,
       currentlyExecutingToolCallIds: idsToRun,
       backgroundMoveBlockedToolCallIds: _moveGate.backgroundMoveBlockedIds(
-        toolCallsToRun,
+        runnableCalls,
       ),
     );
 
     final remainingExecuting = {...idsToRun};
-    final executionResults = <String, String>{};
 
     // Settle one sibling: persist its checkpoint, then publish its non-media
     // completion descriptor (media stays deferred past the group history commit).
@@ -692,7 +904,7 @@ class ToolExecutionCoordinator {
     }
 
     await Future.wait(
-      toolCallsToRun.map((toolCall) async {
+      runnableCalls.map((toolCall) async {
         _logger.info(
           '🛠️ [Agent] Concurrent request: ${toolCall.name} (arguments: ${toolCall.arguments})',
         );
@@ -742,20 +954,38 @@ class ToolExecutionCoordinator {
     ToolResultErrorCode? forcedErrorCode,
     bool adoptClaimedBackgroundTask = false,
   }) async {
-    final execution = await _executeSingleToolCall(
-      toolCall,
-      callbacks: callbacks,
-      cancellationScope: cancellationScope,
-      onToolEvent: onToolEvent,
-      emitStartEvent: emitStartEvent,
-      forcedOutput: forcedOutput,
-      forcedIsError: forcedIsError,
-      forcedErrorCode: forcedErrorCode,
-      appendToHistory: true,
-      allowBackgroundMove: true,
-      adoptClaimedBackgroundTask: adoptClaimedBackgroundTask,
-    );
-    return execution.result.displayText;
+    final leases = <ToolStartLease>[];
+    final lease = await _acquireToolStart(leases);
+    try {
+      if (lease.admission == ToolStartAdmission.cancelled) {
+        return 'Error: Tool execution cancelled.';
+      }
+      final heldNotRun = lease.admission == ToolStartAdmission.notRun;
+      final execution = await _executeSingleToolCall(
+        toolCall,
+        callbacks: callbacks,
+        cancellationScope: cancellationScope,
+        onToolEvent: onToolEvent,
+        emitStartEvent: heldNotRun ? false : emitStartEvent,
+        forcedOutput: heldNotRun
+            ? restartHeldToolNotRunMessage
+            : forcedOutput,
+        forcedIsError: heldNotRun ? true : forcedIsError,
+        forcedErrorCode: heldNotRun
+            ? ToolResultErrorCode.executionFailed
+            : forcedErrorCode,
+        appendToHistory: true,
+        allowBackgroundMove: !heldNotRun,
+        adoptClaimedBackgroundTask: heldNotRun
+            ? false
+            : adoptClaimedBackgroundTask,
+      );
+      return execution.result.displayText;
+    } finally {
+      for (final held in leases) {
+        held.markSettled();
+      }
+    }
   }
 
   Future<({ToolExecutionResult result, BackgroundToolTask? moved})>
