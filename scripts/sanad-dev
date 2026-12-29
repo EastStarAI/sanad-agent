@@ -517,12 +517,12 @@ require_runtime_cli() {
       local prepared
       prepared="$artifact_root/sanad-dev-runtime-$(cat "$stamp")"
       if [ -x "$prepared" ]; then
-        echo 'Project runtime is stale; running the last prepared CLI. Run: sanad-dev setup' >&2
+        echo "Project runtime is stale for $PROJECT_DIR; running the last prepared CLI. Run: sanad-dev setup" >&2
         RUNTIME_CLI="$prepared"
         return 0
       fi
     fi
-    echo 'Project runtime is stale. Run: sanad-dev setup' >&2
+    echo "Project runtime is stale for $PROJECT_DIR. Run: sanad-dev setup" >&2
     return 1
   fi
   RUNTIME_CLI="$artifact_root/sanad-dev-runtime-$fingerprint"

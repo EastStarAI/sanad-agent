@@ -765,6 +765,40 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    testWidgets('letters and digits press like named keys', (tester) async {
+      var lowerA = 0;
+      var metaV = 0;
+      String? character;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyA): () => lowerA++,
+              const SingleActivator(LogicalKeyboardKey.keyV, meta: true):
+                  () => metaV++,
+            },
+            child: Focus(
+              autofocus: true,
+              onKeyEvent: (node, event) {
+                if (event is KeyDownEvent) character = event.character;
+                return KeyEventResult.ignored;
+              },
+              child: const SizedBox(),
+            ),
+          ),
+        ),
+      );
+
+      dispatchSyntheticKeyPress('a', {});
+      expect(lowerA, 1);
+      expect(character, 'a');
+
+      dispatchSyntheticKeyPress('a', {'meta'});
+      dispatchSyntheticKeyPress('v', {'meta'});
+      expect(metaV, 1);
+      expect(character, 'v');
+    });
   });
 
   group('blocker probing', () {

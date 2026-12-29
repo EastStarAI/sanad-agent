@@ -1176,7 +1176,7 @@ Commands:
                  Options: --file <path>, --json-steps '<json>', --var <name=value> (repeatable),
                           --report-file <path>, --json, --timeout <sec> (default per-step deadline)
                  Steps: tap, hover, enter_text, press_key, drag, find, texts, scroll, wait_for, snapshot, screenshot, message_bodies, sleep.
-                 press_key takes "key" (enter, escape, tab, space, backspace, arrows) and "modifiers" (shift, control, alt, meta).
+                 press_key takes "key" (enter, escape, tab, space, backspace, arrows, or one letter a-z / digit 0-9) and "modifiers" (shift, control, alt, meta).
                  drag takes a selector or "x"/"y", a non-zero "dx"/"dy" in pixels, and optional "duration_ms" (default 300, max 5000).
                  find takes "key"/"text"/"type"/"query" with optional "within"; an empty match fails with target_absent.
                  texts takes "key" naming a row/subtree and optional "max_length" (default 200, max 10000) per text.

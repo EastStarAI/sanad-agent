@@ -25,6 +25,25 @@ Future<void> _sendManagedClientDeveloperKey({
   if (!succeeded) exitCode = 1;
 }
 
+/// Plain disclosure for a managed Client reload/restart.
+///
+/// The launcher only flushes the interactive key to the Flutter process; it
+/// never observes the rebuild, so the command says it did not wait instead of
+/// letting the caller assume the new build is already live.
+String clientDeveloperActionNotice(
+  RuntimeComponentAction action,
+) => switch (action) {
+  RuntimeComponentAction.restart =>
+    'Client restart requested. This command did not wait for the Flutter '
+        'rebuild to finish; check "sanad-dev logs client" before assuming the '
+        'new build is live.',
+  RuntimeComponentAction.reload =>
+    'Client reload requested. This command did not wait for the hot reload to '
+        'finish; check "sanad-dev logs client" before assuming the new code is '
+        'live.',
+  _ => 'Client ${action.name} requested.',
+};
+
 Future<void> handleClientDeveloperAction(
   String action,
   int? portOverride, {
@@ -159,6 +178,7 @@ Future<void> handleClientDeveloperAction(
     vmServicePort: instance.port,
     openClientTerminal: false,
   );
+  if (succeeded) print(clientDeveloperActionNotice(componentAction));
   if (!succeeded) exitCode = 1;
 }
 

@@ -505,11 +505,11 @@ function Require-RuntimeCli {
     if (Test-RuntimeCommandToleratesStaleCli $Command) {
       $prepared = Join-Path $artifactRoot "sanad-dev-runtime-$recorded.exe"
       if (Test-Path $prepared) {
-        Write-Warning 'Project runtime is stale; running the last prepared CLI. Run: sanad-dev setup'
+        Write-Warning "Project runtime is stale for $ProjectDir; running the last prepared CLI. Run: sanad-dev setup"
         return $prepared
       }
     }
-    throw 'Project runtime is stale. Run: sanad-dev setup'
+    throw "Project runtime is stale for $ProjectDir. Run: sanad-dev setup"
   }
   $artifact = Join-Path $artifactRoot "sanad-dev-runtime-$fingerprint.exe"
   if (-not (Test-Path $artifact)) {

@@ -12,7 +12,8 @@ typedef PressKey = ({LogicalKeyboardKey logical, PhysicalKeyboardKey physical});
 ///
 /// This is a debug seam for shortcuts the typed commands cannot express (for
 /// example Cmd+Enter to queue a message); it is registered only by the driver
-/// entry point, never by the release Client.
+/// entry point, never by the release Client. Single ASCII letters and digits are
+/// also accepted through [_pressKeyFor].
 const Map<String, PressKey> pressableKeys = {
   'enter': (
     logical: LogicalKeyboardKey.enter,
@@ -74,7 +75,7 @@ const Map<String, PressKey> pressKeyModifiers = {
 /// message handler, exactly as a hardware keyboard does. The framework's own
 /// key simulation uses the same API; `HardwareKeyboard.handleKeyEvent` alone
 /// skips focus and would never reach a `Shortcuts` binding.
-void _dispatchKey(PressKey key, {required bool down}) {
+void _dispatchKey(PressKey key, {required bool down, String? character}) {
   // ignore: deprecated_member_use
   ServicesBinding.instance.keyEventManager.handleKeyData(
     ui.KeyData(
@@ -82,9 +83,36 @@ void _dispatchKey(PressKey key, {required bool down}) {
       physical: key.physical.usbHidUsage,
       logical: key.logical.keyId,
       timeStamp: Duration.zero,
-      character: down ? key.logical.keyLabel : null,
+      character: down ? (character ?? key.logical.keyLabel) : null,
       synthesized: true,
     ),
+  );
+}
+
+/// Resolves a named key, or one ASCII letter/digit to its identity.
+///
+/// Letters use their ASCII code point as the logical key id and the USB HID
+/// keyboard usage (`0x04`–`0x1D` for `a`–`z`, `0x1E`–`0x27` for `1`–`0`),
+/// matching Flutter's fixed `LogicalKeyboardKey` and `PhysicalKeyboardKey`
+/// values for those keys.
+PressKey? _pressKeyFor(String name) {
+  final named = pressableKeys[name];
+  if (named != null) return named;
+  if (name.length != 1) return null;
+  final unit = name.codeUnitAt(0);
+  int physical;
+  if (unit >= 0x61 && unit <= 0x7a) {
+    physical = 0x00070004 + (unit - 0x61);
+  } else if (unit >= 0x31 && unit <= 0x39) {
+    physical = 0x0007001e + (unit - 0x31);
+  } else if (unit == 0x30) {
+    physical = 0x00070027;
+  } else {
+    return null;
+  }
+  return (
+    logical: LogicalKeyboardKey(unit),
+    physical: PhysicalKeyboardKey(physical),
   );
 }
 
@@ -94,12 +122,12 @@ void _dispatchKey(PressKey key, {required bool down}) {
 /// effect. An unknown key or modifier throws [ArgumentError] before any event
 /// is dispatched, so a typo cannot half-press a modifier.
 void dispatchSyntheticKeyPress(String keyName, Set<String> modifiers) {
-  final key = pressableKeys[keyName];
+  final key = _pressKeyFor(keyName);
   if (key == null) {
     throw ArgumentError.value(
       keyName,
       'key',
-      'one of ${pressableKeys.keys.join(', ')}',
+      'one of ${pressableKeys.keys.join(', ')}, or one letter a-z / digit 0-9',
     );
   }
   final unknown = modifiers.difference(pressKeyModifiers.keys.toSet());
@@ -114,10 +142,11 @@ void dispatchSyntheticKeyPress(String keyName, Set<String> modifiers) {
     for (final name in pressKeyModifiers.keys)
       if (modifiers.contains(name)) pressKeyModifiers[name]!,
   ];
+  final character = keyName.length == 1 ? (modifiers.contains('shift') ? keyName.toUpperCase() : keyName) : null;
   for (final modifier in held) {
     _dispatchKey(modifier, down: true);
   }
-  _dispatchKey(key, down: true);
+  _dispatchKey(key, down: true, character: character);
   _dispatchKey(key, down: false);
   for (final modifier in held.reversed) {
     _dispatchKey(modifier, down: false);
