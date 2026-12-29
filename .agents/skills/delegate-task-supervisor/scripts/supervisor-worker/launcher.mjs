@@ -381,6 +381,36 @@ function lastDiagnosticLine(path) {
       launchAvailable();
       return;
     }
+    // Persist the attempt verdict with the terminal transition so readers
+    // never see a finished task without its final attempt.
+    const terminalCause = launchError
+      ? 'spawn_failed'
+      : cancellationRequested
+        ? 'cancelled'
+        : remoteCaptureMissing
+          ? 'missing_result_envelope'
+          : remoteExit
+            ? remoteExit.cause
+            : (ctx.manifest.tasks[task.id]?.cause ?? null);
+    const terminalState = ctx.manifest.tasks[task.id];
+    const attemptNumber = terminalState?.attempt ?? 1;
+    const attemptDigest = readResultDigest(terminalState?.resultPath);
+    if (terminalState) {
+      terminalState.attempts = [
+        ...(terminalState.attempts || []).filter((entry) => entry.attempt !== attemptNumber),
+        {
+          attempt: attemptNumber,
+          startedAt: terminalState.startedAt ?? null,
+          finishedAt,
+          status,
+          exitCode: code,
+          signal,
+          cause: terminalCause,
+          sessionId: terminalState.sessionId ?? null,
+          result: attemptDigest,
+        },
+      ];
+    }
     ctx.transition(task, status, {
       pid: ctx.manifest.tasks[task.id]?.pid ?? null,
       finishedAt,
@@ -412,31 +442,12 @@ function lastDiagnosticLine(path) {
       ...(launchError ? { error: launchError.message, cause: 'spawn_failed' } : {}),
     });
 
-    // Attempt history: a continued task keeps the outcome of every attempt, so
-    // one task identity can be re-scoped without losing what happened before.
-    const finishedState = ctx.manifest.tasks[task.id];
-    if (finishedState) {
-      const attemptNumber = finishedState.attempt ?? 1;
-      const digest = readResultDigest(finishedState.resultPath);
-      finishedState.attempts = [
-        ...(finishedState.attempts || []).filter((entry) => entry.attempt !== attemptNumber),
-        {
-          attempt: attemptNumber,
-          startedAt: finishedState.startedAt ?? null,
-          finishedAt,
-          status,
-          exitCode: code,
-          signal,
-          cause: finishedState.cause ?? null,
-          sessionId: finishedState.sessionId ?? null,
-          result: digest,
-        },
-      ];
-      // A continued attempt resends no route flags, so a result naming another
-      // route is the only local evidence of a switch. The shared owner journals
-      // both ends and keeps the change visible in status.
-      ctx.recordRouteChange(task, { attempt: attemptNumber, digest, finishedAt });
-      ctx.persist();
+    // A continued attempt resends no route flags, so a result naming another
+    // route is the only local evidence of a switch. The shared owner journals
+    // both ends and keeps the change visible in status; the attempt history is
+    // already persisted with the transition above.
+    if (terminalState) {
+      ctx.recordRouteChange(task, { attempt: attemptNumber, digest: attemptDigest, finishedAt });
     }
 
     ctx.checkRunCompletion();

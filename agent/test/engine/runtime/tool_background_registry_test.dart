@@ -129,6 +129,44 @@ void main() {
   );
 
   test(
+    'a move releases only its own hold and a foreground sibling stays held',
+    () async {
+      final moved = register(toolCallId: 'call-moved');
+      final sibling = register(toolCallId: 'call-sibling');
+      final pending = Completer<ToolExecutionResult>();
+      registry.move(moved, future: pending.future);
+
+      expect(
+        busySessions,
+        contains(sessionId),
+        reason: 'the sibling still runs in the foreground of its turn',
+      );
+
+      registry.release(sibling);
+      expect(busySessions, isNot(contains(sessionId)));
+
+      pending.complete(ToolExecutionResult.text('done'));
+      await moved.settled.future;
+    },
+  );
+
+  test('moving every command of a session leaves no queue hold behind',
+      () async {
+    final first = register(toolCallId: 'call-a');
+    final second = register(toolCallId: 'call-b');
+    final pending = Completer<ToolExecutionResult>();
+
+    registry.move(first, future: pending.future);
+    expect(busySessions, contains(sessionId));
+
+    registry.move(second, future: pending.future);
+    expect(busySessions, isNot(contains(sessionId)));
+
+    pending.complete(ToolExecutionResult.text('done'));
+    await Future.wait([first.settled.future, second.settled.future]);
+  });
+
+  test(
     'a moved task persists running then records its terminal outcome',
     () async {
       final task = register();
@@ -145,7 +183,12 @@ void main() {
         'start_identity': 'start-11',
       });
       expect(running.movedAt, isNotNull);
-      expect(busySessions, contains(sessionId));
+      expect(
+        busySessions,
+        isNot(contains(sessionId)),
+        reason: 'a move releases the hold: a moved call no longer blocks the '
+            'queue, the same as a background start',
+      );
 
       result.complete(ToolExecutionResult.text('done in background'));
       await task.settled.future;

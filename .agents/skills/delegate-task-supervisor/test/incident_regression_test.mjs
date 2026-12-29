@@ -1890,3 +1890,107 @@ test('2026-12-22/card-253-last-attempt: a last-cycle event is a success and a co
   closeRun(runDir, env);
 });
 
+// ===========================================================================
+// 2026-12-30 — a remote attempt cancelled as it exits kept two verdicts
+//
+// `cancel` marks cancellationRequested before the relay exits. A relay that
+// exits without a terminal envelope (0) or with a remote exit code (124) then
+// settled the task as cancelled while its attempt history recorded
+// missing_result_envelope or timeout. The promise: the task and its attempt
+// entry carry the same cause for the same exit.
+// ===========================================================================
+function writeRemoteCancelFixture(root) {
+  const scriptPath = join(root, 'remote_cancel_fixture.mjs');
+  writeFileSync(scriptPath, `
+    import {readFileSync, writeFileSync} from 'node:fs';
+
+    const args = process.argv.slice(2);
+    const sessionIndex = args.indexOf('--session');
+    const session = sessionIndex >= 0 ? args[sessionIndex + 1] : 'remote-cancel';
+    const manifestPath = process.env.MOCK_MANIFEST_PATH;
+    const readyPath = process.env.MOCK_REMOTE_READY + '.' + session;
+    const exitCode = session.endsWith('-timeout') ? 124 : 0;
+    // Ignore the supervisor's cancellation signal so the fixture exits only
+    // after the cancelled task is visible in the manifest: the overlap is the
+    // point of the scenario, not a race against signal delivery.
+    process.on('SIGTERM', () => {});
+    writeFileSync(readyPath, 'ready');
+    const timer = setInterval(() => {
+      let task = null;
+      try {
+        task = JSON.parse(readFileSync(manifestPath, 'utf8')).tasks?.[session] ?? null;
+      } catch {}
+      if (task?.cancellationRequested === true) {
+        clearInterval(timer);
+        process.exit(exitCode);
+      }
+    }, 20);
+  `, 'utf8');
+  const wrapperPath = join(root, process.platform === 'win32' ? 'sanad-client.cmd' : 'sanad-client');
+  if (process.platform === 'win32') {
+    writeFileSync(wrapperPath, `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`, 'utf8');
+  } else {
+    writeFileSync(wrapperPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, 'utf8');
+    chmodSync(wrapperPath, 0o755);
+  }
+  return wrapperPath;
+}
+
+test('2026-12-30/cancelled-remote-exit-cause: the task and attempt share the cancelled cause', async () => {
+  const root = incidentRoot('delegate-incident-remote-cancel-');
+  const runDir = join(root, 'run');
+  const manifestPath = join(runDir, 'manifest.json');
+  const readyPrefix = join(root, 'remote-ready');
+  const command = writeRemoteCancelFixture(root);
+  const brief = writeBrief(root, 'brief-remote-cancel.md', 'Cancel a remote attempt\n');
+  const env = fixtureEnv(root, {
+    MOCK_MANIFEST_PATH: manifestPath,
+    MOCK_REMOTE_READY: readyPrefix,
+  });
+  const remoteTask = (id) => ({
+    id,
+    implementer: 'sanad',
+    workspace: root,
+    command,
+    args: [
+      '-d', 'dev-cancel', 'run',
+      '--workspace', 'ws-remote-cancel',
+      '--execution-root', '/srv/remote/cancel',
+      '--brief-file', brief,
+      '--session', id,
+      '--events', '--json',
+    ],
+  });
+  const spec = writeSpec(root, [
+    remoteTask('remote-cancel-silent'),
+    remoteTask('remote-cancel-timeout'),
+  ], 'tasks-remote-cancel.json');
+
+  startRun(runDir, spec, env);
+  for (const id of ['remote-cancel-silent', 'remote-cancel-timeout']) {
+    await waitForCondition(
+      () => existsSync(`${readyPrefix}.${id}`),
+      20_000,
+      `the running remote fixture ${id}`,
+    );
+    runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', id, '--json'], env);
+    const task = await waitForCondition(() => {
+      const state = readJsonFile(manifestPath).tasks[id];
+      return TERMINAL_STATUSES.has(state?.status) ? state : null;
+    }, 20_000, `the cancelled remote task ${id}`);
+    const attempt = (task.attempts ?? []).find(
+      (entry) => entry.attempt === (task.attempt ?? 1),
+    );
+    assert.ok(attempt, `${id} records its attempt history`);
+    assert.equal(task.status, 'cancelled');
+    assert.equal(task.cause, 'cancelled');
+    assert.equal(attempt.cause, task.cause, `${id} attempt and task name one cause`);
+    const terminal = readJournal(runDir).find(
+      (event) => event.taskId === id && event.to === 'cancelled',
+    );
+    assert.ok(terminal, `${id} terminal transition is journaled`);
+    assert.equal(terminal.cause, task.cause, `${id} journal and manifest name one cause`);
+  }
+  closeRun(runDir, env);
+});
+

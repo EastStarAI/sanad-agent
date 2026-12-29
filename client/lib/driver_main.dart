@@ -15,6 +15,7 @@ import 'package:sanad_client/driver/frame_stats_extension.dart';
 import 'package:sanad_client/driver/inspect_ui_extension.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
 import 'package:sanad_client/driver/key_press_extension.dart';
+import 'package:sanad_client/driver/window_resize_extension.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 
@@ -146,9 +147,10 @@ void main() {
   // 7. ext.sanad_client.hover
   // 8. ext.sanad_client.press_key
   // 9. ext.sanad_client.drag
-  // 10. ext.sanad_client.attach
-  // 11. the dictation capture/probe/control group
-  // 12. ext.sanad_client.frame_stats
+  // 10. ext.sanad_client.resize_window
+  // 11. ext.sanad_client.attach
+  // 12. the dictation capture/probe/control group
+  // 13. ext.sanad_client.frame_stats
   registerAuthUrlExtension();
   registerInspectUiExtension();
   registerEnterTextExtension();
@@ -158,6 +160,7 @@ void main() {
   registerHoverExtension();
   registerPressKeyExtension();
   registerDragExtension();
+  registerWindowResizeExtension();
   registerAttachExtension();
   registerDictationDriverExtensions();
   registerFrameStatsExtension();

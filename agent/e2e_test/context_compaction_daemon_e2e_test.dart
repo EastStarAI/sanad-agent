@@ -1370,7 +1370,7 @@ class _CompactionHarness {
 
   final Directory sanadHome;
   final Directory sanadStateHome;
-  final int gatewayPort;
+  int gatewayPort;
   final String providerInstanceId;
   final Directory worktreeDir;
 
@@ -1381,16 +1381,13 @@ class _CompactionHarness {
   Process? _daemon;
   bool _disposed = false;
 
-  static const _baseGatewayPort = 58980;
-
   static Future<_CompactionHarness> create({String? providerBaseUrl}) async {
     final worktreeDir = Directory.current;
     final sanadHome = await Directory.systemTemp.createTemp('sanad-53-home-');
     final sanadStateHome = await Directory.systemTemp.createTemp(
       'sanad-53-state-',
     );
-    final gatewayPort =
-        _baseGatewayPort + (DateTime.now().microsecondsSinceEpoch % 200);
+    final gatewayPort = await reserveFreeLoopbackPort();
     final providerInstanceId = 'plan53-inst-${_unique()}';
 
     final harness = _CompactionHarness._(
@@ -1786,40 +1783,40 @@ model_capabilities:
   }
 
   Future<_CompactionClient> startDaemon() async {
-    final proc = await Process.start(
-      Platform.resolvedExecutable,
-      <String>['bin/daemon.dart'],
-      workingDirectory: worktreeDir.path,
-      environment: <String, String>{
-        ...Platform.environment,
-        'SANAD_HOME': sanadHome.path,
-        'SANAD_STATE_HOME': sanadStateHome.path,
-        if (_e2eFixtureMode) 'SANAD_E2E_TEST_MODE': 'true',
-        'ENABLE_LOCAL_GATEWAY': 'true',
-        'ENABLE_GATEWAY': 'false',
-        'LOCAL_GATEWAY_PORT': '$gatewayPort',
-        'LOCAL_GATEWAY_HOST': '127.0.0.1',
-        'LOG_LEVEL': 'INFO',
+    final started = await startDaemonOnReservedLoopbackPort(
+      spawn: (port) async {
+        gatewayPort = port;
+        await _writeEnv();
+        final proc = await Process.start(
+          Platform.resolvedExecutable,
+          <String>['bin/daemon.dart'],
+          workingDirectory: worktreeDir.path,
+          environment: <String, String>{
+            ...Platform.environment,
+            'SANAD_HOME': sanadHome.path,
+            'SANAD_STATE_HOME': sanadStateHome.path,
+            if (_e2eFixtureMode) 'SANAD_E2E_TEST_MODE': 'true',
+            'ENABLE_LOCAL_GATEWAY': 'true',
+            'ENABLE_GATEWAY': 'false',
+            'LOCAL_GATEWAY_PORT': '$port',
+            'LOCAL_GATEWAY_HOST': '127.0.0.1',
+            'LOG_LEVEL': 'INFO',
+          },
+        );
+        _daemon = proc;
+        return proc;
       },
+      waitForHealth: (port, proc) => waitForLocalGatewayHealth(
+        port: port,
+        sanadHomePath: sanadHome.path,
+        process: proc,
+        timeout: const Duration(seconds: 25),
+      ),
+      onStdoutLine: (line) => stderr.writeln('[daemon] $line'),
+      onStderrLine: (line) => stderr.writeln('[daemon!] $line'),
     );
-    _daemon = proc;
-    unawaited(
-      proc.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) => stderr.writeln('[daemon] $line'))
-          .asFuture<void>(),
-    );
-    unawaited(
-      proc.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) => stderr.writeln('[daemon!] $line'))
-          .asFuture<void>(),
-    );
-    await _waitForHealth(gatewayPort, sanadHome.path);
     return _CompactionClient.connect(
-      port: gatewayPort,
+      port: started.port,
       sanadHomePath: sanadHome.path,
     );
   }
@@ -2477,34 +2474,3 @@ class _CompactionClient {
 
 int _unique() =>
     DateTime.now().microsecondsSinceEpoch ^ Random().nextInt(1 << 20);
-
-Future<void> _waitForHealth(int port, String sanadHomePath) async {
-  final client = HttpClient();
-  final deadline = DateTime.now().add(const Duration(seconds: 25));
-  Object? lastError;
-  try {
-    while (DateTime.now().isBefore(deadline)) {
-      try {
-        final request = await client.getUrl(
-          Uri.parse('http://127.0.0.1:$port/health'),
-        );
-        authorizeLocalGatewayTestRequest(request, sanadHomePath);
-        final response = await request.close();
-        final body = await response.transform(utf8.decoder).join();
-        if (response.statusCode == 200) {
-          final decoded = jsonDecode(body) as Map<String, dynamic>;
-          if (decoded['status'] == 'ok') return;
-        }
-        lastError = StateError('Unexpected health response: $body');
-      } catch (error) {
-        lastError = error;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-    }
-  } finally {
-    client.close(force: true);
-  }
-  throw StateError(
-    'Local daemon health endpoint did not become ready: $lastError',
-  );
-}
