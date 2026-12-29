@@ -254,27 +254,23 @@ class ComposerSendStopButton extends StatelessWidget {
     return SizedBox(
       width: 32,
       height: 32,
-      child: Semantics(
-        // Screen readers get the same hint on one line.
-        label: hint.replaceAll(_lineBreak, ', '),
-        button: true,
-        child: Tooltip(
-          message: hint,
-          excludeFromSemantics: true,
-          child: IconButton(
-            key: const Key('send_message_btn'),
-            onPressed: canSend ? () => _send(context, isDictating: dictating) : null,
-            style: IconButton.styleFrom(
-              backgroundColor: canSend ? Theme.of(context).colorScheme.onSurface : dimTextColor.withValues(alpha: 0.1),
-              disabledBackgroundColor: dimTextColor.withValues(alpha: 0.1),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              padding: EdgeInsets.zero,
-            ),
-            icon: Icon(
-              Icons.arrow_upward_rounded,
-              size: 16,
-              color: canSend ? Theme.of(context).colorScheme.surface : dimTextColor.withValues(alpha: 0.3),
-            ),
+      child: Tooltip(
+        message: hint,
+        excludeFromSemantics: true,
+        child: IconButton(
+          key: const Key('send_message_btn'),
+          onPressed: canSend ? () => _send(context, isDictating: dictating) : null,
+          style: IconButton.styleFrom(
+            backgroundColor: canSend ? Theme.of(context).colorScheme.onSurface : dimTextColor.withValues(alpha: 0.1),
+            disabledBackgroundColor: dimTextColor.withValues(alpha: 0.1),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            padding: EdgeInsets.zero,
+          ),
+          icon: Icon(
+            Icons.arrow_upward_rounded,
+            semanticLabel: hint.replaceAll(_lineBreak, ', '),
+            size: 16,
+            color: canSend ? Theme.of(context).colorScheme.surface : dimTextColor.withValues(alpha: 0.3),
           ),
         ),
       ),

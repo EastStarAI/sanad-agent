@@ -5,6 +5,7 @@ library;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
@@ -115,10 +116,9 @@ void main() {
       locale: const Locale('en'),
     );
     expect(hintOf(tester), 'Enter: send message\nShift+Enter: new line');
-    expect(
-      tester.getSemantics(find.byKey(const Key('send_message_btn'))).label,
-      'Enter: send message, Shift+Enter: new line',
-    );
+    final send = tester.getSemantics(find.byKey(const Key('send_message_btn')));
+    expect(send.label, 'Enter: send message, Shift+Enter: new line');
+    expect(send.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
 
     await pumpSendButton(
       tester,
@@ -242,7 +242,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       final hint = hintOf(tester);
-      final rendered = tester.widget<RichText>(
+      final rendered = tester.renderObject<RenderParagraph>(
         find.byWidgetPredicate(
           (widget) => widget is RichText && widget.text.toPlainText() == hint,
         ),
