@@ -353,7 +353,7 @@ final class _ViewImageHarness {
   final Directory sanadStateHome;
   final Directory workspace;
   final Directory external;
-  final int port;
+  int port;
   Process daemon;
   WebSocket socket;
   _FrameProbe probe;
@@ -383,19 +383,26 @@ model_capabilities:
   ${E2eFixtureAdapter.modelId}:
     supports_image_input: true
 ''');
-    final port = await _reserveFreePort();
     final pauseFile = pauseAfterResult
         ? File('${sanadStateHome.path}/view-image-result-ready')
         : null;
-    final daemon = await _startDaemon(
-      sanadHome: sanadHome,
-      sanadStateHome: sanadStateHome,
-      port: port,
-      textOnly: textOnly,
-      pauseFile: pauseFile,
+    final started = await startDaemonOnReservedLoopbackPort(
+      spawn: (port) => _startDaemon(
+        sanadHome: sanadHome,
+        sanadStateHome: sanadStateHome,
+        port: port,
+        textOnly: textOnly,
+        pauseFile: pauseFile,
+      ),
+      waitForHealth: (port, daemon) => waitForLocalGatewayHealth(
+        port: port,
+        sanadHomePath: sanadHome.path,
+        process: daemon,
+      ),
     );
+    final port = started.port;
+    final daemon = started.process;
     try {
-      await _waitForHealth(port, sanadHome.path);
       final socket = await connectAuthenticatedLocalGateway(
         port: port,
         sanadHomePath: sanadHome.path,
@@ -415,7 +422,7 @@ model_capabilities:
         pauseFile: pauseFile,
       );
     } catch (_) {
-      daemon.kill(ProcessSignal.sigkill);
+      await killDaemonProcess(daemon);
       rethrow;
     }
   }
@@ -590,14 +597,22 @@ model_capabilities:
         return -1;
       },
     );
-    daemon = await _startDaemon(
-      sanadHome: sanadHome,
-      sanadStateHome: sanadStateHome,
-      port: port,
-      textOnly: false,
-      pauseFile: null,
+    final restarted = await startDaemonOnReservedLoopbackPort(
+      spawn: (port) => _startDaemon(
+        sanadHome: sanadHome,
+        sanadStateHome: sanadStateHome,
+        port: port,
+        textOnly: false,
+        pauseFile: null,
+      ),
+      waitForHealth: (port, daemon) => waitForLocalGatewayHealth(
+        port: port,
+        sanadHomePath: sanadHome.path,
+        process: daemon,
+      ),
     );
-    await _waitForHealth(port, sanadHome.path);
+    daemon = restarted.process;
+    port = restarted.port;
     socket = await connectAuthenticatedLocalGateway(
       port: port,
       sanadHomePath: sanadHome.path,
@@ -727,12 +742,6 @@ final class _FrameProbe {
   }
 }
 
-Future<int> _reserveFreePort() async {
-  final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-  final port = socket.port;
-  await socket.close();
-  return port;
-}
 
 Future<Process> _startDaemon({
   required Directory sanadHome,
@@ -765,30 +774,3 @@ Future<Process> _startDaemon({
   return process;
 }
 
-Future<void> _waitForHealth(int port, String sanadHomePath) async {
-  final client = HttpClient();
-  final deadline = DateTime.now().add(const Duration(seconds: 20));
-  Object? lastError;
-  try {
-    while (DateTime.now().isBefore(deadline)) {
-      try {
-        final request = await client.getUrl(
-          Uri.parse('http://127.0.0.1:$port/health'),
-        );
-        authorizeLocalGatewayTestRequest(request, sanadHomePath);
-        final response = await request.close();
-        final body = await response.transform(utf8.decoder).join();
-        if (response.statusCode == HttpStatus.ok &&
-            (jsonDecode(body) as Map<String, dynamic>)['status'] == 'ok') {
-          return;
-        }
-      } catch (error) {
-        lastError = error;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    }
-  } finally {
-    client.close(force: true);
-  }
-  throw StateError('Daemon health check failed: $lastError');
-}

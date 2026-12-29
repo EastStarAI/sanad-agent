@@ -435,12 +435,7 @@ _startResumeRuntime({
   return (gatewayManager: gatewayManager, platform: platform);
 }
 
-Future<int> _reserveFreePort() async {
-  final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-  final port = socket.port;
-  await socket.close();
-  return port;
-}
+Future<int> _reserveFreePort() => reserveFreeLoopbackPort();
 
 void main() {
   late Directory tempSanadHome;

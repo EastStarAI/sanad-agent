@@ -22,7 +22,6 @@ import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:test/test.dart';
 
-import '../test/support/ephemeral_loopback_port.dart';
 import 'support/local_gateway_test_support.dart';
 
 const _providerInstanceId = 'e2e-provider';
