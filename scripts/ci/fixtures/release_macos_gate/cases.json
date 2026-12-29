@@ -161,6 +161,134 @@
         "status": 0,
         "stdout_contains": ["::warning::", "has no successful macOS test jobs"]
       }
+    },
+    {
+      "name": "attempt-cancelled-then-rerun-green",
+      "description": "a macOS shard cancelled in attempt 1 and rerun green in attempt 2 counts as that successful last attempt",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "jobs": [
+              {"name": "Decide whether the full macOS suite runs", "conclusion": "success", "run_attempt": 1, "id": 1000},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "cancelled", "run_attempt": 1, "id": 1001},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 2, "id": 1002},
+              {"name": "Test agent macOS (macos-15-intel 4/4)", "conclusion": "success", "run_attempt": 1, "id": 1003},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1004},
+              {"name": "Test CWD-sensitive suites macOS (macos-15-intel)", "conclusion": "success", "run_attempt": 1, "id": 1005}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 0, "stdout_contains": ["ran and passed in this run"]}
+    },
+    {
+      "name": "attempt-green-then-failed-last",
+      "description": "a shard whose last attempt failed refuses the release even after an earlier success",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1101},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "failure", "run_attempt": 2, "id": 1102},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1103}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "status": 1,
+        "stderr_contains": ["::error::", "did not execute and succeed in this run"]
+      }
+    },
+    {
+      "name": "attempt-green-then-cancelled-last",
+      "description": "a shard whose last attempt was cancelled refuses the release even after an earlier success",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1111},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "cancelled", "run_attempt": 2, "id": 1112},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1113}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "status": 1,
+        "stderr_contains": ["::error::", "did not execute and succeed in this run"]
+      }
+    },
+    {
+      "name": "partial-rerun-keeps-earlier-attempt-shards",
+      "description": "a partial rerun that lists the other shards only under attempt 1 still accepts the run",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 1, "id": 1201},
+              {"name": "Test agent macOS (macos-26 2/4)", "conclusion": "cancelled", "run_attempt": 1, "id": 1202},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1203},
+              {"name": "Test CWD-sensitive suites macOS (macos-15-intel)", "conclusion": "success", "run_attempt": 1, "id": 1204},
+              {"name": "Test agent macOS (macos-26 2/4)", "conclusion": "success", "run_attempt": 2, "id": 1205}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 0, "stdout_contains": ["ran and passed in this run"]}
+    },
+    {
+      "name": "attempts-split-across-pages",
+      "description": "the attempts of one shard on different paginated job pages are judged together by the last attempt",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "pages": [
+            {
+              "jobs": [
+                {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "cancelled", "run_attempt": 1, "id": 1301},
+                {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success", "run_attempt": 1, "id": 1302}
+              ]
+            },
+            {
+              "jobs": [
+                {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success", "run_attempt": 2, "id": 1303},
+                {"name": "Test CWD-sensitive suites macOS (macos-15-intel)", "conclusion": "success", "run_attempt": 1, "id": 1304}
+              ]
+            }
+          ]
+        }
+      ],
+      "expect": {"status": 0, "stdout_contains": ["ran and passed in this run"]}
     }
   ]
 }

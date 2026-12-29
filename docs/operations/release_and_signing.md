@@ -173,12 +173,13 @@ plus the warning-only validation dispatch:
   and isolated macOS jobs cannot all skip while the workflow reports success.
   After the reusable job succeeds, `validate` also reads the current run's jobs
   and requires successful jobs in both test families (`Test agent macOS (...)`
-  and `Test CWD-sensitive suites macOS (...)`). The suite runs in the same
+  and `Test CWD-sensitive suites macOS (...)`), judging every macOS job by its
+  last attempt only. The suite runs in the same
   workflow run on the tag SHA, so there is no race and no polling.
 - **Publishing dispatch:** `validate` queries the Actions API by `head_sha`,
   accepts only a **successful same-commit run**, and checks that run's job list:
   both macOS test families must contain successful jobs and no skipped or failed
-  test job. A gate-only PR run that concludes `success` with both test jobs
+  test job, judged by each job's last attempt only. A gate-only PR run that concludes `success` with both test jobs
   skipped is refused. A run for a nearby commit, a later `main`, or the
   candidate's own release lanes is never accepted.
 - **`validation_only` dispatch:** publishes nothing, so missing or unsatisfied
@@ -191,14 +192,26 @@ artifact is built. It refuses on every state that is not proof:
 | Observed state | Tagged release | Publishing dispatch | `validation_only` dispatch |
 | --- | --- | --- | --- |
 | Complete macOS test jobs succeed on this commit | same-run reusable job passes and current-run jobs are verified | passes | passes |
+| A macOS shard was cancelled in an earlier attempt and its last attempt succeeded | passes (each job judged by its last attempt) | passes | passes |
 | Gate-only run, or both macOS test jobs skipped/failed | **fails** (reusable suite cannot skip; current-run jobs verified) | **fails** | warning only |
 | No run for this commit | **fails** (reusable suite job fails or does not complete) | **fails** | warning only |
 | Run still queued or in progress | not applicable: `validate` waits for the same-run job | **fails** | warning only |
 | Run concluded `failure`, `cancelled`, or `timed_out` | **fails** | **fails** | warning only |
 | Actions API or job list unreadable | **fails** | **fails** | warning only |
 
-Three details matter for reading the failure:
+Four details matter for reading the failure:
 
+- **The last attempt of each job is what counts.** The gate reads every job of
+  every attempt (`filter=all`, paginated) and keeps, for each job name, the
+  entry with the highest `run_attempt` (the newer id on a tie). A shard that a
+  hosted-runner shortage cancelled (`job was not acquired by Runner`) and that
+  was rerun green in the same run is therefore accepted, and the shards that
+  ran only in an earlier attempt of a partial rerun still count. The last
+  attempt must still be `success`: failed, cancelled, timed-out, skipped, or
+  not-concluded refuses the release. To rerun only the cancelled shard of a tag
+  run, run `gh run rerun <run> --failed` on that release run; the rerun gives
+  the cancelled shards and `validate` a new attempt in the same run, and that
+  later attempt is the evidence the gate reads.
 - **A cancelled duplicate does not un-prove the commit.** On the dispatch path,
   any successful same-commit run whose macOS test jobs actually succeeded is
   accepted even when a later run on the same commit was cancelled.
