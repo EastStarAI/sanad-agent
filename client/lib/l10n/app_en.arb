@@ -77,6 +77,17 @@
   "send": "Send",
   "composerSendTooltip": "Send message",
   "composerSendSteerTooltip": "Press Enter to steer • Ctrl/Cmd+Enter to queue",
+  "composerSendHintIdle": "Enter: send message\nShift+Enter: new line",
+  "composerSendHintSteer": "Enter: steer the reply\n{modifier}+Enter: add to queue\nShift+Enter: new line",
+  "@composerSendHintSteer": {
+    "placeholders": {
+      "modifier": {
+        "type": "String"
+      }
+    }
+  },
+  "composerKeyModifierMac": "Cmd",
+  "composerKeyModifierCtrl": "Ctrl",
   "composerStopTooltip": "Stop response",
   "composerStoppingTooltip": "Stopping response",
   "stop": "Stop",

@@ -13,8 +13,12 @@ import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import 'composer_helpers.dart';
+
+/// Single-line separator used when a multi-line hint becomes an a11y label.
+const String _lineBreak = '\n';
 
 /// Trail action: stop, acceptance, voice, or send, in that precedence.
 class ComposerSendStopButton extends StatelessWidget {
@@ -243,30 +247,55 @@ class ComposerSendStopButton extends StatelessWidget {
       );
     }
 
+    final l10n = AppLocalizations.of(context)!;
+    final hint = _sendHint(
+      l10n,
+      executing: executionSnapshot?.isExecuting == true,
+    );
     return SizedBox(
       width: 32,
       height: 32,
-      child: IconButton(
-        key: const Key('send_message_btn'),
-        tooltip: executionSnapshot?.isExecuting == true
-            ? AppLocalizations.of(context)!.composerSendSteerTooltip
-            : AppLocalizations.of(context)!.composerSendTooltip,
-        onPressed: canSend
-            ? () => _send(context, isDictating: dictating)
-            : null,
-        style: IconButton.styleFrom(
-          backgroundColor: canSend ? Theme.of(context).colorScheme.onSurface : dimTextColor.withValues(alpha: 0.1),
-          disabledBackgroundColor: dimTextColor.withValues(alpha: 0.1),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          padding: EdgeInsets.zero,
-        ),
-        icon: Icon(
-          Icons.arrow_upward_rounded,
-          size: 16,
-          color: canSend ? Theme.of(context).colorScheme.surface : dimTextColor.withValues(alpha: 0.3),
+      child: Semantics(
+        // Screen readers get the same hint on one line.
+        label: hint.replaceAll(_lineBreak, ', '),
+        button: true,
+        child: Tooltip(
+          message: hint,
+          child: IconButton(
+            key: const Key('send_message_btn'),
+            onPressed: canSend
+                ? () => _send(context, isDictating: dictating)
+                : null,
+            style: IconButton.styleFrom(
+              backgroundColor: canSend ? Theme.of(context).colorScheme.onSurface : dimTextColor.withValues(alpha: 0.1),
+              disabledBackgroundColor: dimTextColor.withValues(alpha: 0.1),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              padding: EdgeInsets.zero,
+            ),
+            icon: Icon(
+              Icons.arrow_upward_rounded,
+              size: 16,
+              color: canSend ? Theme.of(context).colorScheme.surface : dimTextColor.withValues(alpha: 0.3),
+            ),
+          ),
         ),
       ),
     );
+  }
+
+  /// The send button's hint: one line per keyboard shortcut the composer
+  /// really handles - Enter submits (it steers while a reply runs), Shift+Enter
+  /// inserts a newline and Cmd/Ctrl+Enter queues the message. A phone has no
+  /// keyboard, so it keeps the short text.
+  String _sendHint(AppLocalizations l10n, {required bool executing}) {
+    if (AppPlatform.isMobile) {
+      return executing ? l10n.composerSendSteerTooltip : l10n.composerSendTooltip;
+    }
+    if (!executing) return l10n.composerSendHintIdle;
+    final modifier = AppPlatform.isMacOS
+        ? l10n.composerKeyModifierMac
+        : l10n.composerKeyModifierCtrl;
+    return l10n.composerSendHintSteer(modifier);
   }
 }
 
