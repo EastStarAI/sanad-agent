@@ -284,6 +284,30 @@ class CanonicalEventTypes {
   /// Client never renders it as a user bubble.
   static const String backgroundResult = 'background_result';
 
+  /// Output of a user-configured hook, saved once in the conversation and
+  /// published live with the same durable identity. A reader that does not
+  /// know it ignores the event, so an older Client still opens the
+  /// conversation.
+  static const String hookOutput = 'hook_output';
+
+  // ── Task 927: the Client's background task source ───────────────────────
+  /// Asks for one session's live background tasks and a page of its finished
+  /// ones.
+  static const String getBackgroundTasks = 'get_background_tasks';
+
+  /// The correlated answer of [getBackgroundTasks].
+  static const String backgroundTasksList = 'background_tasks_list';
+
+  /// Asks for the output of one background task.
+  static const String getBackgroundTaskOutput = 'get_background_task_output';
+
+  /// The correlated answer of [getBackgroundTaskOutput].
+  static const String backgroundTaskOutput = 'background_task_output';
+
+  /// Counts only; old Clients must not apply it as a session update.
+  static const String backgroundTasksChanged =
+      'session.background_tasks_changed';
+
   // ── Plan 174: Agent-owned notification delivery ────────────────────────
   /// One dispatch step of the notification policy, addressed to one target.
   static const String notificationDispatch = 'notification.dispatch';
@@ -543,4 +567,59 @@ abstract final class BackgroundToolWire {
   static const Set<String> requiredKeys = {state, taskId};
   static const Set<String> optionalKeys = {movedAt, deadlineAt};
   static const Set<String> keys = {...requiredKeys, ...optionalKeys};
+}
+
+/// The additive Client-facing background task source (Task 927).
+///
+/// Its two reads answer from the durable task rows and the live registry, and
+/// the same per-session counts ride `sessions_list` rows and the live
+/// `session.background_tasks_changed` signal. An older peer omits
+/// or ignores the capability member, the commands and the count field.
+abstract final class BackgroundTaskSourceWire {
+  /// Member of `background_tools_v1` advertising both reads and the counts.
+  static const String capabilityMember = 'task_source';
+  static const int capabilityVersion = 1;
+
+  /// Per-session counts, `{running, awaiting}`. On a `sessions_list` row the
+  /// field is omitted when both counts are zero; the live signal always
+  /// carries both so ending the last task clears them.
+  static const String summaryKey = 'background_tasks';
+  static const String running = 'running';
+  static const String awaiting = 'awaiting';
+
+  /// The list reply's two arrays, and the finished page's cursor pair.
+  static const String liveKey = 'live';
+  static const String finishedKey = 'finished';
+  static const String hasMoreKey = 'has_more';
+  static const String nextCursorKey = 'next_cursor';
+
+  /// One item of either array.
+  static const String taskId = 'task_id';
+  static const String toolCallId = 'tool_call_id';
+  static const String toolName = 'tool_name';
+  static const String arguments = 'arguments';
+  static const String state = 'state';
+  static const String startedAt = 'started_at';
+  static const String movedAt = 'moved_at';
+  static const String finishedAt = 'finished_at';
+  static const String runtimeMs = 'runtime_ms';
+
+  /// The output reply: the bounded tail of the task's output.
+  static const String output = 'output';
+  static const String truncated = 'truncated';
+
+  /// Required/optional item keys, pinned by a contract test.
+  static const Set<String> requiredItemKeys = {
+    taskId,
+    toolCallId,
+    toolName,
+    arguments,
+    state,
+    startedAt,
+  };
+  static const Set<String> optionalItemKeys = {
+    movedAt,
+    finishedAt,
+    runtimeMs,
+  };
 }

@@ -59,7 +59,9 @@ The block is versioned so a downgrade never widens access:
   one's write.
 
 Version 3 stores four sets plus the `disabled_connector_tools` map under the
-same block:
+same block. Adding a group does not change this version: an id absent from the
+stored document is enabled by default, and the `disabled` set already keeps
+ids this build cannot name, so `background_tasks` needed no schema bump:
 
 ```json
 {
@@ -110,6 +112,7 @@ tool is ever invisible to the surface.
 | `web_search` | per tool | `web_search`, `web_fetch` |
 | `computer_use` | per tool | screenshot, mouse, and keyboard tools |
 | `planning_memory` | per tool | memory and scheduled tasks |
+| `background_tasks` | all together | `background_task`, the background arguments on capable tools, and moves |
 | `skills` | per tool | `skill_load` plus each installed skill |
 | `interaction_secrets` | per tool | ask-user and secret-vault tools |
 | `host_platform` | per tool | host discovery and client-provided platform tools |
@@ -147,6 +150,24 @@ in an earlier turn is still reachable through the registry:
    model-facing payload is built from. `ToolExecutionCoordinator` rejects a call
    to a blocked name with a typed `permission_denied` result naming the group, so
    an invocation that arrives anyway fails closed instead of running.
+
+`background_tasks` is one all-together switch. `LocalRuntimeCatalog.buildTools`
+combines `turnAllowsBackgroundTools(request.metadata)` with the effective policy,
+so switching the group off withdraws `background_task` and removes the shared
+`background` and `background_after_ms` arguments from every background-capable
+tool while keeping `timeout_ms`. `ToolExecutionCoordinator` passes the same
+decision as `allowMove`, so neither an argument, the 60-second timer, nor a
+manual move request can move a call. Already-running background tasks keep
+running, deliver their results, and stay cancellable from the Background tasks
+panel. The Agent keeps `background_tools_v1` advertised: it is a device
+capability and also gates the panel's task list and Stop controls. Instead, each
+background-capable call's `tool_use` start event carries the additive
+`background_move: false` flag whenever the effective policy (global baseline,
+workspace narrowing, or a foreground-only turn) disallows moving; absent means
+allowed for older Agents. The Client hides only the Send-to-background control
+when that flag is false, so Stop, the background mark, the panel, its menu entry,
+and the inline link stay available. A still-running call reopened from history
+gets the same flag from the active checkpoint projection.
 
 Skills and connectors are enforced at their own owners too:
 `SkillRegistry`, `SkillLoadService`, and the workspace runtime service report

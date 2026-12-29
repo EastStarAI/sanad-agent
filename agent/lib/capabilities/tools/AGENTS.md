@@ -21,7 +21,7 @@ This contract applies to `agent/lib/capabilities/tools/`.
 - Enforce workspace/path and permission policy before execution.
 - Use native Windows command/PATHEXT behavior on Windows and shell behavior on Unix-like systems.
 - Apply `timeout_ms` with a 60-second default and terminate the wrapper plus process group where supported.
-- Preserve bounded stdout/stderr on timeout and non-user interruption. Only an explicit user Stop may report `cancelled_by_user`; timeout reports `timed_out`, while daemon shutdown/crash recovery reports `agent_interrupted` with outcome and cleanup metadata.
+- Preserve bounded stdout/stderr on timeout and non-user interruption. Only an explicit user Stop may report `cancelled_by_user`; a model stop of its own background task reports `stopped_by_assistant` with `Command stopped by the assistant.`, timeout reports `timed_out`, while daemon shutdown/crash recovery reports `agent_interrupted` with outcome and cleanup metadata.
 - Persist a redacted shell process fingerprint and bounded output progress while the command runs so startup can verify and reclaim the exact orphan containment without signaling a reused PID.
 - Propagate session and tool-call identity to child processes through the reserved restart-request environment boundary; never expose message content or tool arguments there.
 - Build the child environment only through `ProcessEnvironmentPolicy` and spawn with `includeParentEnvironment: false`; Dart otherwise merges the daemon environment back in.
@@ -37,7 +37,11 @@ This contract applies to `agent/lib/capabilities/tools/`.
 - Shell typed error status comes from terminal execution state, never output-string parsing; preserve the legacy encoded payload as the text projection.
 
 ## User Secret Tools
-- Secret tools return names and outcomes only and refuse non-owner turns. `system_request_secret` never stores values itself; it trusts only the bridge-sanitized decision. `system_delete_secret` is sensitive and asks every time.
+- One owner-only tool `system_secrets` takes `action`: `list | request | save | delete`. It returns names and outcomes only and refuses non-owner turns.
+- `request` suspends through `InteractiveUserInput` on the Client form and never stores values itself; it trusts only the bridge-sanitized decision. Its pending checkpoint and request payload keep the Plan 84 `system_request_secret` tool name so existing Clients, older phone apps and saved checkpoints keep working.
+- `save` takes `name` and `value_file` only; an inline `value` is refused by the argument check without repeating it. An absolute value-file path is used as it is (the system temporary folder is normal) and a relative one resolves from the workspace (clear error without a workspace). Links are resolved and Sanad-owned paths are refused for external files too; after approval the path is resolved again and must still reach the approved regular file, and the bounded handle reads at most the limit plus one byte. One trailing line break is stripped and the value is bounded by `UserSecretVault.maxValueLength`; the value never appears in a result, card, checkpoint or error, and the approval arguments keep only `action`, `name` and `replaces` (a restored save fails clearly for the model to call again). After a successful store the tool deletes the file only when the approved, resolved path lies inside a system temporary folder (`Directory.systemTemp`, plus `/tmp` on macOS and Linux), never a link that resolves elsewhere or its target or any other file; a failed store keeps it, and a deletion-only failure still saves the secret and reports that the file remains. The result always reports `file_deleted`.
+- `save` and `delete` are sensitive (`permission_class: secret_management`) and ask through `PermissionManager.ensureAuthorized` on every call. The approval key names the action and sorted names (and the resolved file path for a save), never a value; each card carries its own display name (`Save Secret`, `Delete Secret`) and clear display arguments. `list` never asks; `request` shows the form in both modes.
+- Only `request` may move to the background and only `list` is restart-replay safe.
 
 ## Workspace Search
 - `search_glob` and `search_grep` execute through focused workspace handlers.

@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,9 +15,12 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_capabilit
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/file_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_row.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/web_tool_tile.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
@@ -131,6 +137,26 @@ Widget _host(
 }
 
 void main() {
+  testWidgets('the conversation chevron stays synchronized when expansion reverses', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: EventTile(event: _toolEvent()))));
+    final chevron = find.byIcon(Icons.chevron_right);
+    await tester.tap(chevron);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.tap(chevron);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 75));
+
+    final rotation = tester.widget<RotationTransition>(
+      find.ancestor(of: chevron, matching: find.byType(RotationTransition)),
+    );
+    final body = tester.widget<SizeTransition>(
+      find.descendant(of: find.byType(EventTile), matching: find.byType(SizeTransition)).first,
+    );
+    expect(body.sizeFactor.value, greaterThan(0));
+    expect(rotation.turns.value, closeTo(body.sizeFactor.value / 4, 0.001));
+  });
+
   // Real glyph widths: the default test font is a fixed square, so a tick that
   // gains a digit could never show the shift this suite pins.
   setUpAll(() async {
@@ -640,6 +666,46 @@ void main() {
     expect(find.byKey(const Key('tool_open_background_tasks_call-1')), findsNothing);
   });
 
+  testWidgets('background_move false hides Send but keeps Stop of a moved task', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(
+            status: EventStatus.running,
+            metadata: const {'background_move': false},
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsNothing);
+
+    await tester.pumpWidget(
+      _host(EventTile(event: _toolEvent(status: EventStatus.running))),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsOneWidget);
+
+    await tester.pumpWidget(
+      _host(
+        EventTile(
+          event: _toolEvent(
+            metadata: const {
+              'background_move': false,
+              'background': {
+                'state': 'running',
+                'task_id': 'task-12345678-abcd',
+                'moved_at': '2026-01-01T12:00:30.000Z',
+              },
+            },
+          ),
+        ),
+        openBackgroundTasks: () {},
+      ),
+    );
+    expect(find.byKey(const Key('tool_send_to_background_call-1')), findsNothing);
+    expect(find.byKey(const Key('tool_cancel_call_call-1')), findsOneWidget);
+  });
+
   testWidgets('settled background row keeps the mark and open entry but no action', (tester) async {
     var opened = 0;
     final event = _toolEvent(
@@ -828,5 +894,585 @@ void main() {
         reason: 'the duration is the end side',
       );
     }
+  });
+
+  testWidgets('an Arabic tool row keeps an English detail question mark and ellipsis after its last word', (tester) async {
+    RenderParagraph detailParagraph(String token) => tester
+        .renderObjectList<RenderParagraph>(
+          find.descendant(of: find.byType(ToolRowLayout), matching: find.byType(RichText)),
+        )
+        .firstWhere((paragraph) => paragraph.text.toPlainText().contains(token));
+    Rect localBox(RenderParagraph paragraph, String part) {
+      final plain = paragraph.text.toPlainText();
+      final start = plain.indexOf(part);
+      return paragraph
+          .getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: start + part.length))
+          .first
+          .toRect();
+    }
+
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 700,
+          child: EventTile(event: _toolEvent(command: 'Which colour do you prefer?')),
+        ),
+        locale: const Locale('ar'),
+        direction: TextDirection.rtl,
+      ),
+    );
+    final question = detailParagraph('prefer');
+    expect(
+      localBox(question, '?').left,
+      greaterThan(localBox(question, 'prefer').right - 1),
+      reason: 'the question mark follows its last word instead of sitting at the left edge',
+    );
+
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 400,
+          child: EventTile(
+            event: _toolEvent(
+              command: 'Stream 400 slow with a very long tail that has to ellipsize',
+            ),
+          ),
+        ),
+        locale: const Locale('ar'),
+        direction: TextDirection.rtl,
+      ),
+    );
+    final truncated = detailParagraph('Stream');
+    expect(truncated.didExceedMaxLines, isTrue);
+    expect(
+      localBox(truncated, 'Stream').left,
+      lessThan(5.0),
+      reason: 'the ellipsis follows the last visible word instead of sitting before the detail',
+    );
+  });
+
+  testWidgets('RTL titles keep the single-paragraph height and baseline, even in IntrinsicHeight', (tester) async {
+    const word = 'تم التنفيذ: ';
+    const titleKey = Key('measured-tool-title');
+    const referenceKey = Key('single-paragraph-reference');
+    const prefixStyle = TextStyle(fontWeight: FontWeight.w500);
+    const detailStyle = TextStyle(fontWeight: FontWeight.w600);
+
+    Future<void> pumpTitle(String detail, double width) => tester.pumpWidget(
+      _host(
+        Builder(builder: (context) {
+          final spans = [TextSpan(text: word, style: prefixStyle), TextSpan(text: detail, style: detailStyle)];
+          return SizedBox(
+            width: width,
+            child: Column(children: [
+              IntrinsicHeight(child: ToolRowTitleText(textKey: titleKey, children: spans)),
+              RichText(
+                key: referenceKey,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textDirection: TextDirection.rtl,
+                text: TextSpan(style: ToolRowTitleText.baseStyle(context), children: spans),
+              ),
+            ]),
+          );
+        }),
+        locale: const Locale('ar'),
+        direction: TextDirection.rtl,
+        fontFamily: 'Cairo',
+      ),
+    );
+
+    final title = find.byKey(titleKey);
+    final reference = find.byKey(referenceKey);
+    for (final (detail, originalOrder) in const [
+      ('echo hello', false),
+      ('مرحبا', true),
+      ('تم تشغيل dart', true),
+      ('dart (الإصدار)', true),
+      ('main.dart#L1-L2', false),
+    ]) {
+      await pumpTitle(detail, 340);
+      expect(tester.getSize(title).height, tester.getSize(reference).height, reason: detail);
+      final original = tester.renderObject<RenderParagraph>(reference);
+      final referenceBaseline = original.getDryBaseline(original.constraints, TextBaseline.alphabetic)!;
+      final parts = find.descendant(of: title, matching: find.byType(RichText), matchRoot: true);
+      if (originalOrder) {
+        expect(parts, findsOneWidget, reason: 'Arabic and mixed details keep the original paragraph order');
+      }
+      for (final paragraph in tester.renderObjectList<RenderParagraph>(parts)) {
+        final baseline = paragraph.localToGlobal(Offset.zero).dy - tester.getTopLeft(title).dy +
+            paragraph.getDryBaseline(paragraph.constraints, TextBaseline.alphabetic)!;
+        expect(baseline, closeTo(referenceBaseline, 0.01), reason: detail);
+      }
+    }
+
+    await pumpTitle('echo hello', 12);
+    final parts = tester.renderObjectList<RenderParagraph>(
+      find.descendant(of: title, matching: find.byType(RichText)),
+    ).toList();
+    expect(parts.first.size.width, 12);
+    expect(parts.last.size.width, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  group('generic tool fields view (task 934)', () {
+    CanonicalEvent genericTool({
+      required String toolName,
+      Object? input,
+      Object? output,
+      EventStatus status = EventStatus.done,
+      String id = 'fields-1',
+      int? runtimeMs = 1500,
+    }) => CanonicalEvent(
+      id: id,
+      kind: EventKind.toolCall,
+      status: status,
+      timestamp: DateTime.utc(2026, 1, 1, 12),
+      runtimeMs: runtimeMs,
+      tool: {'name': toolName, 'input': input, 'output': output},
+    );
+
+    CanonicalEvent bridgeCall({
+      String name = 'mcp__clickup__clickup_get_task',
+      Object? arguments,
+      Object? input,
+      Object? output,
+      EventStatus status = EventStatus.done,
+    }) => genericTool(
+      toolName: 'tool_call',
+      input: input ?? {'name': name, 'arguments': arguments},
+      output: output,
+      status: status,
+    );
+
+    Future<void> pumpOpen(
+      WidgetTester tester,
+      CanonicalEvent event, {
+      Locale locale = const Locale('en'),
+      TextDirection? direction,
+      Size? size,
+    }) async {
+      if (size != null) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+      }
+      await tester.pumpWidget(
+        _host(
+          SingleChildScrollView(
+            child: EventTile(event: event, isExpanded: true),
+          ),
+          locale: locale,
+          direction: direction,
+        ),
+      );
+      await tester.pump();
+    }
+
+    String titleOf(WidgetTester tester) => tester
+        .widget<RichText>(
+          find
+              .descendant(
+                of: find.byType(ToolRowLayout),
+                matching: find.byType(RichText),
+              )
+              .first,
+        )
+        .text
+        .toPlainText();
+
+    testWidgets('a bridge call shows the real service and tool with ordered fields instead of JSON', (
+      tester,
+    ) async {
+      final event = bridgeCall(
+        arguments: {
+          'task_id': 'TASK-12',
+          'include': ['comments'],
+        },
+        output: jsonEncode({
+          'id': 'TASK-12',
+          'name': 'Fix the login page',
+          'status': {'status': 'in progress'},
+          'assignees': [
+            {'username': 'Sara'},
+          ],
+          'description': 'The button does not answer...',
+        }),
+      );
+      await pumpOpen(tester, event);
+
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(titleOf(tester), isNot(contains('Tool Call')));
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('Include'), findsOneWidget);
+      expect(find.text('comments'), findsOneWidget);
+      expect(find.text('Name'), findsOneWidget);
+      expect(find.text('Fix the login page'), findsOneWidget);
+      expect(find.text('Status'), findsOneWidget);
+      expect(find.text('in progress'), findsOneWidget);
+      expect(find.text('Assignees'), findsOneWidget);
+      expect(find.text('Sara'), findsOneWidget);
+      expect(find.text('Description'), findsOneWidget);
+      expect(find.text('The button does not answer...'), findsOneWidget);
+      expect(find.text('Input Parameters'), findsNothing);
+      expect(find.text('Output Result'), findsNothing);
+      expect(find.textContaining('{'), findsNothing);
+      expect(find.textContaining('"task_id"'), findsNothing);
+    });
+
+    testWidgets('a bridge input JSON string resolves complete and streaming calls', (tester) async {
+      final complete = genericTool(
+        toolName: 'tool_call',
+        input: jsonEncode({
+          'name': 'mcp__clickup__clickup_get_task',
+          'arguments': {'task_id': 'TASK-12'},
+        }),
+        output: 'All good',
+      );
+      await pumpOpen(tester, complete);
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('TASK-12'), findsOneWidget);
+
+      final streaming = genericTool(
+        toolName: 'tool_call',
+        input:
+            '{"name": "mcp__clickup__clickup_get_task", "arguments": {"task_id": "TASK-12", "include": ["comm',
+        status: EventStatus.running,
+      );
+      await pumpOpen(tester, streaming);
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(find.text('Input Parameters'), findsOneWidget);
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('TASK-12'), findsOneWidget);
+      expect(find.text('Executing tool...'), findsOneWidget);
+      expect(find.textContaining('"arguments"'), findsNothing);
+    });
+
+    testWidgets('a direct MCP call does not repeat the server name and unwraps content blocks', (
+      tester,
+    ) async {
+      final event = genericTool(
+        toolName: 'mcp__clickup__clickup_get_task',
+        input: {
+          'task_id': 'TASK-12',
+          'include': ['comments'],
+        },
+        output: jsonEncode({
+          'content': [
+            {'type': 'text', 'text': 'Task TASK-12: Fix the login page'},
+          ],
+          'isError': false,
+        }),
+      );
+      await pumpOpen(tester, event);
+
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(titleOf(tester), isNot(contains('Clickup')));
+      expect(find.text('Task TASK-12: Fix the login page'), findsOneWidget);
+      expect(find.textContaining('"content"'), findsNothing);
+      expect(find.textContaining('"isError"'), findsNothing);
+    });
+
+    testWidgets('an internal tool uses the fields view with a rule-based main input', (tester) async {
+      final event = genericTool(
+        toolName: 'memory',
+        input: {
+          'action': 'add',
+          'target': 'memory',
+          'content': 'Always answer briefly',
+        },
+        output: 'Saved to project memory',
+      );
+      await pumpOpen(tester, event);
+
+      expect(titleOf(tester), 'Memory  add');
+      expect(find.text('Action'), findsOneWidget);
+      expect(find.text('add'), findsOneWidget);
+      expect(find.text('Target'), findsOneWidget);
+      expect(find.text('memory'), findsOneWidget);
+      expect(find.text('Content'), findsOneWidget);
+      expect(find.text('Always answer briefly'), findsOneWidget);
+      expect(find.text('Saved to project memory'), findsOneWidget);
+      expect(find.textContaining('"action"'), findsNothing);
+    });
+
+    testWidgets('nested objects show a telling value or indented fields and a list is one line per item', (
+      tester,
+    ) async {
+      final event = genericTool(
+        toolName: 'mcp__clickup__get_task',
+        input: {'task_id': 'TASK-12'},
+        output: jsonEncode({
+          'name': 'Fix the login page',
+          'status': {'status': 'in progress'},
+          'assignees': [
+            {'username': 'Sara'},
+            {'username': 'Omar'},
+          ],
+          'tags': ['bug', 'ui'],
+          'meta': {'priority': 'high', 'story_points': 3},
+        }),
+      );
+      await pumpOpen(tester, event);
+
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(find.text('Status'), findsOneWidget);
+      expect(find.text('in progress'), findsOneWidget);
+      expect(find.text('Sara'), findsOneWidget);
+      expect(find.text('Omar'), findsOneWidget);
+      expect(find.text('bug'), findsOneWidget);
+      expect(find.text('ui'), findsOneWidget);
+      expect(find.text('Priority'), findsOneWidget);
+      expect(find.text('high'), findsOneWidget);
+      expect(find.text('Story points'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
+      expect(tester.getCenter(find.text('Sara')).dy, lessThan(tester.getCenter(find.text('Omar')).dy));
+      expect(tester.getCenter(find.text('bug')).dy, lessThan(tester.getCenter(find.text('ui')).dy));
+      expect(find.textContaining('{'), findsNothing);
+      expect(find.textContaining('"'), findsNothing);
+    });
+
+    testWidgets('a plain or unparsable result is shown as text and long text uses the markdown renderer', (
+      tester,
+    ) async {
+      await pumpOpen(
+        tester,
+        genericTool(
+          toolName: 'memory',
+          input: {'action': 'read'},
+          output: '{not valid json',
+        ),
+      );
+      expect(find.text('{not valid json'), findsOneWidget);
+      expect(find.text('Input Parameters'), findsNothing);
+
+      final longText =
+          '${'A long descriptive line that explains the outcome. ' * 3}\n\n- first point\n- second point';
+      await pumpOpen(
+        tester,
+        genericTool(
+          toolName: 'memory',
+          input: {'action': 'read'},
+          output: longText,
+        ),
+      );
+      expect(find.byType(AppMarkdownRenderer), findsOneWidget);
+      await pumpOpen(tester, genericTool(
+        toolName: 'memory', input: {'action': 'read'},
+        output: '![preview](https://example.invalid/image.png)\n\n[visit](https://example.invalid/page)',
+      ));
+      expect(find.text('preview'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+      expect(tester.widget<AppMarkdownRenderer>(find.byType(AppMarkdownRenderer)).onTapLink, isNull);
+    });
+
+    testWidgets('Show original JSON switches to the raw input and output and back', (tester) async {
+      final longValue = '${'a' * 3200} complete tail';
+      final event = bridgeCall(
+        arguments: {'task_id': 'TASK-12'},
+        output: jsonEncode({'name': 'Fix the login page', 'description': longValue}),
+      );
+      await pumpOpen(tester, event);
+
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('Show original JSON'), findsOneWidget);
+      await tester.ensureVisible(find.text('Show original JSON'));
+      await tester.tap(find.text('Show original JSON'));
+      await tester.pump();
+
+      expect(find.text('Hide original JSON'), findsOneWidget);
+      expect(find.text('Input Parameters'), findsOneWidget);
+      expect(find.text('Output Result'), findsOneWidget);
+      expect(find.text('''{
+  "name": "mcp__clickup__clickup_get_task",
+  "arguments": {
+    "task_id": "TASK-12"
+  }
+}'''), findsOneWidget);
+      expect(find.text('''{
+  "name": "Fix the login page",
+  "description": "$longValue"
+}'''), findsOneWidget);
+      expect(find.text('Task id'), findsNothing);
+
+      await tester.ensureVisible(find.text('Hide original JSON'));
+      await tester.tap(find.text('Hide original JSON'));
+      await tester.pump();
+      expect(find.text('Show original JSON'), findsOneWidget);
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('Input Parameters'), findsNothing);
+    });
+
+    testWidgets('the fields view fits a 360 px phone without overflow', (tester) async {
+      await pumpOpen(
+        tester,
+        bridgeCall(
+          arguments: {
+            'task_id': 'TASK-12',
+            'description':
+                'A very long description that must wrap inside the value column at a phone width without overflowing the row.',
+            'include': ['comments', 'attachments', 'custom_fields'],
+          },
+          output: jsonEncode({
+            'name': 'Fix the login page',
+            'description': 'The button does not answer on the first tap and the form stays open.',
+          }),
+        ),
+        size: const Size(360, 800),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('Task id'), findsOneWidget);
+
+      await tester.tap(find.text('Show original JSON'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('Hide original JSON'));
+      await tester.tap(find.text('Hide original JSON'));
+      await tester.pump();
+      expect(find.text('Show original JSON'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Arabic keeps field names at the start while values keep their own direction', (
+      tester,
+    ) async {
+      const arabicValue = 'الزر لا يستجيب عند أول لمسة';
+      await pumpOpen(
+        tester,
+        genericTool(
+          toolName: 'mcp__clickup__get_task',
+          input: {'task_id': 'TASK-12', 'description': arabicValue},
+          output: 'تم',
+        ),
+        locale: const Locale('ar'),
+        direction: TextDirection.rtl,
+      );
+
+      RenderParagraph paragraphOf(String part) => tester
+          .renderObjectList<RenderParagraph>(
+            find.descendant(of: find.byType(ToolRowLayout), matching: find.byType(RichText)),
+          )
+          .firstWhere((paragraph) => paragraph.text.toPlainText().contains(part));
+      Rect boxOf(String part) {
+        final paragraph = paragraphOf(part);
+        final plain = paragraph.text.toPlainText();
+        final start = plain.indexOf(part);
+        final local = paragraph
+            .getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: start + part.length))
+            .first
+            .toRect();
+        return local.shift(paragraph.localToGlobal(Offset.zero));
+      }
+      expect(boxOf('Get Task').left, greaterThan(boxOf('TASK-12').left));
+      expect(find.text('عرض JSON الأصلي'), findsOneWidget);
+      final label = find.text('Task id');
+      final value = find.text('TASK-12');
+      expect(label, findsOneWidget);
+      expect(tester.getRect(label).left, lessThan(tester.getRect(value).left));
+      expect(Directionality.of(tester.element(label)), TextDirection.ltr);
+      expect(
+        tester.widget<Text>(find.text(arabicValue)).textDirection,
+        TextDirection.rtl,
+      );
+
+      await tester.tap(find.text('عرض JSON الأصلي'));
+      await tester.pump();
+      expect(find.text('إخفاء JSON الأصلي'), findsOneWidget);
+      expect(find.text('معطيات الإدخال'), findsOneWidget);
+      await tester.tap(find.text('إخفاء JSON الأصلي'));
+      await tester.pump();
+      expect(find.text('عرض JSON الأصلي'), findsOneWidget);
+    });
+
+    testWidgets('bridged shell retains send, stop, and the moved waiting body', (tester) async {
+      CanonicalEvent shell(CanonicalEvent event) => event.copyWith(tool: {
+        ...event.tool!,
+        'name': 'tool_call',
+        'input': {'name': 'shell_execute', 'arguments': event.toolInput},
+      });
+      String? action;
+      await tester.pumpWidget(_host(
+        EventTile(event: shell(_toolEvent(status: EventStatus.running)), isExpanded: true),
+        onSend: (id) => action = id,
+      ));
+      final send = find.byKey(const Key('tool_send_to_background_call-1'));
+      expect(send, findsOneWidget);
+      await tester.tap(send);
+      expect(action, 'call-1');
+      await tester.pumpWidget(_host(
+        EventTile(event: shell(_backgroundEvent(state: 'awaiting_user')), isExpanded: true),
+        openBackgroundTasks: () {},
+        onCancel: (id) => action = 'stop:$id',
+      ));
+      await tester.pump();
+      expect(find.text('Waiting for you'), findsOneWidget);
+      expect(find.text('Open background tasks'), findsOneWidget);
+      final stop = find.byKey(const Key('tool_cancel_call_call-1'));
+      expect(stop, findsOneWidget);
+      await tester.tap(stop);
+      expect(action, 'stop:call-1');
+    });
+
+    testWidgets('streamed and malformed arguments retain the bridge name and usable input', (tester) async {
+      await pumpOpen(tester, bridgeCall(
+        input: '{"name":"mcp__clickup__get_task","arguments":{"task_id":"TASK-12","flag":tru',
+        status: EventStatus.running,
+      ));
+      expect(titleOf(tester), 'ClickUp: Get Task  TASK-12');
+      expect(find.text('Task id'), findsOneWidget);
+      await pumpOpen(tester, bridgeCall(arguments: 'not valid JSON'));
+      expect(titleOf(tester), 'ClickUp: Get Task');
+      expect(find.text('not valid JSON'), findsOneWidget);
+      await pumpOpen(tester, bridgeCall(arguments: {'taskId': 'TASK-12', 'values': [null, false, 7]}));
+      expect(find.text('Task id'), findsOneWidget);
+      expect(find.text('—'), findsOneWidget);
+      expect(find.text('false'), findsOneWidget);
+      expect(find.text('7'), findsOneWidget);
+    });
+
+    testWidgets('large result trees stay bounded and fit a phone', (tester) async {
+      final branch = List.filled(8, List.filled(8, List.filled(8, 'leaf')));
+      await pumpOpen(tester, genericTool(
+        toolName: 'memory',
+        input: {'action': 'read'},
+        output: {'entries': branch},
+      ), size: const Size(360, 800));
+      expect(find.text('leaf').evaluate().length, lessThan(150));
+      expect(tester.takeException(), isNull);
+      await pumpOpen(tester, genericTool(
+        toolName: 'memory',
+        input: {'action': 'read'},
+        output: {'outer': {'middle': {'inner': {'one': true, 'two': 7}}, 'other': null}},
+      ));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('bridged web keeps the fetched page without auto-loading Markdown images', (tester) async {
+      await pumpOpen(tester, bridgeCall(
+        name: 'web_fetch',
+        arguments: {'urls': ['https://example.invalid/page']},
+        output: {'results': [{'url': 'https://example.invalid/page', 'result': '![preview](https://example.invalid/image.png)'}]},
+      ));
+      expect(find.byType(WebToolTile), findsOneWidget);
+      expect(find.text('preview'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+    });
+
+    testWidgets('a bridged file tool keeps its own file view', (tester) async {
+      final event = bridgeCall(
+        input: {'name': 'file_read', 'arguments': {'path': '/repo/notes.md'}},
+        output: jsonEncode({
+          'type': 'text',
+          'file': {'content': '![file preview](https://example.invalid/image.png)'},
+        }),
+      );
+      await pumpOpen(tester, event);
+
+      expect(find.byType(FileToolTile), findsOneWidget);
+      expect(titleOf(tester), 'Read: notes.md');
+      expect(find.text('file preview'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+    });
   });
 }

@@ -83,6 +83,10 @@
   "sendToBackground": "Send to background",
   "cancelToolCall": "Cancel this tool call",
   "backgroundChipLabel": "Background",
+  "hookTitlePrefix": "Hook: ",
+  "@hookTitlePrefix": {
+    "description": "Title prefix of a configured hook's timeline row, before the hook event name."
+  },
   "backgroundResultFinished": "Background task finished",
   "backgroundResultFailed": "Background task failed",
   "backgroundResultTimedOut": "Background task timed out",
@@ -245,6 +249,7 @@
   "capabilitiesConnectorToolsUnavailable": "This connector's tools could not be refreshed. Showing the tools already known; connector setup stays in the Connectors tab.",
   "capabilitiesToolGroupMembersMirrored": "Tools in this group (mirroring the switch)",
   "capabilitiesGroupPlanningMemory": "Planning and memory",
+  "capabilitiesGroupBackgroundTasks": "Background tasks",
   "capabilitiesGroupSkills": "Skills",
   "capabilitiesGroupInteractionSecrets": "Interaction and secrets",
   "capabilitiesGroupHostPlatform": "Host and platform",
@@ -255,6 +260,7 @@
   "capabilitiesGroupWebSearchDescription": "Search the web and fetch pages.",
   "capabilitiesGroupComputerUseDescription": "Screen capture, mouse, and keyboard control.",
   "capabilitiesGroupPlanningMemoryDescription": "Task plans and durable notes.",
+  "capabilitiesGroupBackgroundTasksDescription": "Let the agent run tasks in the background and keep working while they finish.",
   "capabilitiesGroupSkillsDescription": "Load installed skills and run their scripts.",
   "capabilitiesGroupInteractionSecretsDescription": "Ask the user and manage stored secrets.",
   "capabilitiesGroupHostPlatformDescription": "Tools tied to the device's operating system.",
@@ -920,6 +926,8 @@
   "toolEditingFile": "Editing file...",
   "toolSearchingFiles": "Searching files...",
   "toolExecuting": "Executing tool...",
+  "showOriginalJson": "Show original JSON",
+  "hideOriginalJson": "Hide original JSON",
   "clientCli": "Client CLI",
   "clientCliDescription": "Allow command-line tools to relay Sanad commands to remote devices through this Client.",
   "enableClientCli": "Enable Client CLI",
@@ -2943,6 +2951,62 @@
   "restoreWindowSize": "Restore window size",
   "useCompactWindow": "Use compact window",
   "toolsLabel": "Tools",
+  "toolGroupTerminalRunLabel": "{count, plural, one{terminal run} other{terminal runs}}",
+  "@toolGroupTerminalRunLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupFileSearchLabel": "{count, plural, one{file search} other{file searches}}",
+  "@toolGroupFileSearchLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupFileExploreLabel": "{count, plural, one{file explore} other{file explores}}",
+  "@toolGroupFileExploreLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupFileModifiedLabel": "{count, plural, one{file modified} other{files modified}}",
+  "@toolGroupFileModifiedLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupWebSearchLabel": "{count, plural, one{web search} other{web searches}}",
+  "@toolGroupWebSearchLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupWebFetchLabel": "{count, plural, one{web fetch} other{web fetches}}",
+  "@toolGroupWebFetchLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupSkillLoadLabel": "{count, plural, one{skill load} other{skill loads}}",
+  "@toolGroupSkillLoadLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "loadingSkill": "Loading skill...",
   "failedToLoadSkill": "Failed to load skill.",
   "pageNotFound": "Page Not Found",
@@ -3227,8 +3291,18 @@
   "backgroundTaskStatusLabel": "Status",
   "backgroundTaskResultLabel": "Result",
   "openBackgroundTasksTooltip": "Open background tasks",
+  "openBackgroundTasksLink": "Open background tasks",
   "backgroundTasksWaitingSection": "Waiting for you",
   "backgroundTasksRunningSection": "Running in the background",
+  "backgroundTasksRunningTitle": "Running ({count})",
+  "@backgroundTasksRunningTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backgroundTaskFinishedInBackground": "Finished in the background",
   "backgroundTasksSkipAll": "Skip all",
   "backgroundTasksStopAll": "Stop all",
   "backgroundTasksSkipAllConfirmTitle": "Skip all waiting requests?",
@@ -3260,6 +3334,9 @@
     }
   },
   "backgroundTasksActionNotSent": "The request was not sent. Check the connection with the Agent and try again.",
+  "backgroundTasksFinishedSection": "Finished",
+  "backgroundTasksLoadMore": "Load more",
+  "backgroundTaskNoOutputYet": "No output yet",
   "backgroundTasksIndicatorSeparator": ", ",
   "rightPanelBackTooltip": "Back",
   "rightPanelResizeLabel": "Resize panel",

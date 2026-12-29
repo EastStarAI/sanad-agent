@@ -116,11 +116,20 @@ final class InteractiveRequestAnswer {
   ///
   /// A cancel is its own typed outcome, never a denial and never a timeout, so
   /// every path asks the owner for one text.
-  static InteractiveRequestAnswer forCancel({required String toolName}) =>
-      forDecision(
-        toolName: toolName,
-        decision: const {'cancelled': true, 'allowed': false},
-      );
+  static InteractiveRequestAnswer forCancel({
+    required String toolName,
+    bool byAssistant = false,
+  }) {
+    final kind = kindOf(toolName);
+    return InteractiveRequestAnswer(
+      kind: kind,
+      outcome: InteractiveRequestOutcome.cancelled,
+      text: byAssistant
+          ? 'The task was cancelled by the assistant; the request was not answered.'
+          : cancelledText,
+      isError: kind == InteractiveRequestKind.permission,
+    );
+  }
 
   /// The answer to one decision.
   ///

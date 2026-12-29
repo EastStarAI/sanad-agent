@@ -109,6 +109,21 @@ void main() {
     );
   });
 
+  testWidgets('the group counts bridged and direct calls under the real service', (tester) async {
+    final item = projectConversationTimeline([
+      _tool('direct', 'mcp__clickup__get_task'),
+      _tool('bridged', 'tool_call', input: {
+        'name': 'mcp__clickup__get_task',
+        'arguments': {'task_id': 'TASK-12'},
+      }),
+    ]).single;
+
+    await tester.pumpWidget(_toolGroupApp(item));
+
+    expect(find.text('2 clickup tools'), findsOneWidget);
+    expect(find.text('1 tool call'), findsNothing);
+  });
+
   testWidgets('group reuses tool styling and caps its independent scroll body', (
     tester,
   ) async {
@@ -473,6 +488,60 @@ void main() {
     expect(find.text('1 file modified'), findsOneWidget);
   });
 
+  testWidgets('group header labels follow the locale and count while English stays unchanged', (tester) async {
+    CanonicalEvent eventFor(String kind, int index) => switch (kind) {
+      'terminal run' => _tool('terminal-$index', 'shell_execute', input: {'command': 'echo $index'}, output: 'done'),
+      'file search' => _tool('search-$index', 'search_glob', input: {'pattern': 'x$index'}, output: 'lib/a.dart'),
+      'file explore' => _tool(
+        'read-$index',
+        'file_read',
+        input: {'path': 'lib/a$index.dart'},
+        output: jsonEncode({'type': 'text', 'file': {'content': 'x'}}),
+      ),
+      'file modified' => _tool(
+        'edit-$index',
+        'file_edit',
+        input: {'path': 'lib/a$index.dart', 'old_string': 'old', 'new_string': 'new'},
+        output: '',
+      ),
+      'web search' => _tool('web-search-$index', 'web_search', input: {'query': 'q$index'}, output: 'done'),
+      'web fetch' => _tool('web-fetch-$index', 'web_fetch', input: {'url': 'https://example.invalid/$index'}, output: 'done'),
+      'skill load' => _tool('skill-$index', 'skill_load', input: {'name': 'skill-$index'}, output: 'done'),
+      _ => throw StateError(kind),
+    };
+    final filler = _tool('filler', 'memory', input: {'action': 'read'}, output: 'done');
+    final cases = <({String kind, Map<int, String> en, Map<int, String> ar})>[
+      (kind: 'terminal run', en: {1: 'terminal run', 2: 'terminal runs', 11: 'terminal runs'}, ar: {1: 'أمر طرفية', 2: 'أوامر طرفية', 11: 'أمر طرفية'}),
+      (kind: 'file search', en: {1: 'file search', 2: 'file searches', 11: 'file searches'}, ar: {1: 'بحث في الملفات', 2: 'بحث في الملفات', 11: 'بحث في الملفات'}),
+      (kind: 'file explore', en: {1: 'file explore', 2: 'file explores', 11: 'file explores'}, ar: {1: 'قراءة ملف', 2: 'قراءات ملفات', 11: 'قراءة ملف'}),
+      (kind: 'file modified', en: {1: 'file modified', 2: 'files modified', 11: 'files modified'}, ar: {1: 'ملف معدّل', 2: 'ملفات معدّلة', 11: 'ملفًا معدّلًا'}),
+      (kind: 'web search', en: {1: 'web search', 2: 'web searches', 11: 'web searches'}, ar: {1: 'بحث في الويب', 2: 'بحث في الويب', 11: 'بحث في الويب'}),
+      (kind: 'web fetch', en: {1: 'web fetch', 2: 'web fetches', 11: 'web fetches'}, ar: {1: 'صفحة ويب', 2: 'صفحات ويب', 11: 'صفحة ويب'}),
+      (kind: 'skill load', en: {1: 'skill load', 2: 'skill loads', 11: 'skill loads'}, ar: {1: 'مهارة', 2: 'مهارات', 11: 'مهارة'}),
+    ];
+
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      for (final scenario in cases) {
+        for (final count in [1, 2, 3, 10, 11, if (scenario.kind == 'terminal run') 103]) {
+          final events = <CanonicalEvent>[
+            for (var index = 0; index < count; index++) eventFor(scenario.kind, index),
+          ];
+          if (events.length < 2) events.add(filler);
+          final item = projectConversationTimeline(events).single;
+          await tester.pumpWidget(_toolGroupApp(item, locale: locale));
+          await tester.pumpAndSettle();
+          final band = count == 1 ? 1 : (count <= 10 ? 2 : 11);
+          final label = locale.languageCode == 'ar' ? scenario.ar[band]! : scenario.en[band]!;
+          expect(
+            find.text('$count $label'),
+            findsOneWidget,
+            reason: '$count ${scenario.kind} in ${locale.languageCode}',
+          );
+        }
+      }
+    }
+  });
+
   test('view-image metadata maps identically from live and history', () {
     final media = _mediaJson('a');
     final mapper = UnifiedDeviceMapper();
@@ -821,17 +890,23 @@ void main() {
   });
 }
 
-Widget _app(Widget child, {double width = 800}) => MaterialApp(
+Widget _app(Widget child, {double width = 800, Locale locale = const Locale('en')}) => MaterialApp(
+  locale: locale,
   localizationsDelegates: AppLocalizations.localizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
   home: Scaffold(
     body: SizedBox(width: width, height: 700, child: child),
   ),
 );
-Widget _toolGroupApp(ConversationTimelineItem item, {double width = 800, ValueChanged<String>? onOpenFile}) =>
+Widget _toolGroupApp(
+  ConversationTimelineItem item, {
+  double width = 800,
+  ValueChanged<String>? onOpenFile,
+  Locale locale = const Locale('en'),
+}) =>
     RightPanelOpenIntent(
       openFile: onOpenFile,
-      child: _app(_ToolGroupHarness(item: item), width: width),
+      child: _app(_ToolGroupHarness(item: item), width: width, locale: locale),
     );
 
 class _ToolGroupHarness extends StatefulWidget {

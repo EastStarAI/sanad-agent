@@ -73,9 +73,23 @@ class CanonicalEvent {
   BackgroundToolState? get background =>
       BackgroundToolState.fromJson(metadata?['background']);
 
+  /// Whether a running call may be moved to the background. Absent means
+  /// allowed for older Agents; false withdraws only the move control.
+  bool get backgroundMoveAllowed => metadata?['background_move'] != false;
+
   /// Whether this is the machine-origin second entry of a background tool call.
   bool get isBackgroundResult =>
       metadata?['origin_kind']?.toString().trim() == 'background_result';
+
+  /// Whether this is a configured hook's output entry.
+  bool get isHookOutput =>
+      metadata?['origin_kind']?.toString().trim() == 'hook';
+
+  /// The hook event that produced a [isHookOutput] entry.
+  String get hookEvent => _metadataText('hook_event') ?? 'SessionStart';
+
+  /// The SessionStart condition that produced a [isHookOutput] entry.
+  String? get hookSource => _metadataText('hook_source');
 
   /// The task id of a [isBackgroundResult] entry, or the moved call's id.
   String? get backgroundTaskId =>

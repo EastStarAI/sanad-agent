@@ -40,12 +40,12 @@ class _ThemeChrome {
   );
 
   static const dark = _ThemeChrome(
-    scaffold: Color(0xFF1E1E1E),
-    appBar: Color(0xFF1E1E1E),
-    divider: Color(0xFF2C2C2C),
+    scaffold: Color(0xFF252525),
+    appBar: Color(0xFF252525),
+    divider: Color(0xFF333333),
     card: Color(0xFF1A1A1A),
     dialog: Color(0xFF202020),
-    tooltip: Color(0xFF252525),
+    tooltip: Color(0xFF2C2C2C),
     tooltipText: Colors.white,
   );
 
@@ -79,7 +79,7 @@ class AppThemes {
   static ThemeData themeForStyle(
     AppThemeStyle style, {
     AppFontFamily fontFamily = AppFontFamily.system,
-    AppPrimaryColor primaryColor = AppPrimaryColor.neutral,
+    AppPrimaryColor primaryColor = AppPrimaryColor.blue,
   }) {
     final base = switch (style) {
       AppThemeStyle.light => _buildLight(fontFamily),
@@ -87,15 +87,14 @@ class AppThemes {
       AppThemeStyle.midnight => _buildMidnight(fontFamily),
       AppThemeStyle.sepia => _buildSepia(fontFamily),
     };
-    return _applyPrimaryColor(base, primaryColor, style);
+    return _applyPrimaryColor(base, primaryColor);
   }
 
   static ThemeData _applyPrimaryColor(
     ThemeData theme,
     AppPrimaryColor primaryColor,
-    AppThemeStyle style,
   ) {
-    final primary = primaryColor.colorForStyle(style);
+    final primary = primaryColor.colorForBrightness(theme.brightness);
     final onPrimary = ThemeData.estimateBrightnessForColor(primary) ==
             Brightness.dark
         ? Colors.white
@@ -121,7 +120,7 @@ class AppThemes {
     );
 
     // The tab strip paints its active label and indicator in primary by
-    // default. A neutral primary nearly matches a dark surface, so each token
+    // default, which is not always readable on the surface, so each token
     // falls back to onSurface unless it really is readable there. The palette
     // hexes do not change; only the role a shared control reads from.
     final tabSurface = theme.scaffoldBackgroundColor;
@@ -145,7 +144,7 @@ class AppThemes {
         indicatorColor: tabIndicator,
         dividerColor: updatedColorScheme.outline,
       ),
-      // A neutral fill can sit close to a surface, so a filled control keeps a
+      // A fill can sit close to a surface, so a filled control keeps a
       // hairline edge instead of relying on color difference alone.
       filledButtonTheme: FilledButtonThemeData(
         style: ButtonStyle(

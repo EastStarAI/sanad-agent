@@ -89,6 +89,27 @@ void main() {
       expect(event.payload['path'], 'notes.txt');
     });
 
+    test('translates the background task reads as session-scoped commands', () {
+      for (final command in [
+        CanonicalEventTypes.getBackgroundTasks,
+        CanonicalEventTypes.getBackgroundTaskOutput,
+      ]) {
+        final event = CanonicalCommandTranslator.translate({
+          'command': command,
+          'payload': {
+            'request_id': 'req-1',
+            'session_id': 'session-1',
+            'task_id': 'task-1',
+          },
+        });
+
+        expect(event, isNotNull, reason: command);
+        expect(event!.type, command);
+        expect(event.sessionId, 'session-1');
+        expect(event.payload['task_id'], 'task-1');
+      }
+    });
+
     test('returns null for unhandled commands', () {
       final event = CanonicalCommandTranslator.translate({
         'command': 'secret.get',

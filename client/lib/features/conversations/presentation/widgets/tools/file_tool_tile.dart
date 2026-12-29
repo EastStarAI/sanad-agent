@@ -26,12 +26,14 @@ class FileToolTile extends StatefulWidget {
   /// conversation, so it is only ever handed to the Agent through the viewer's
   /// request; nothing here reads it locally.
   final ValueChanged<String>? onOpenFile;
+  final bool allowInlineImages;
 
   const FileToolTile({
     super.key,
     required this.event,
     this.isFullyExpanded = true,
     this.onOpenFile,
+    this.allowInlineImages = true,
   });
 
   @override
@@ -372,6 +374,7 @@ class _FileToolTileState extends State<FileToolTile> {
                   key: const Key('file_read_markdown_body'),
                   child: AppMarkdownRenderer(
                     data: content,
+                    allowInlineImages: widget.allowInlineImages,
                     isFinal: true,
                     onTapLink: (text, href, title) {
                       unawaited(openExternalUrl(href));

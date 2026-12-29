@@ -246,6 +246,22 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
     );
   }
 
+  String _metricLabel(BuildContext context, ToolGroupCountMetric metric) {
+    final l10n = AppLocalizations.of(context)!;
+    // The label band is 11+, including counts that ICU otherwise treats as few (103).
+    final count = metric.value.clamp(1, 11);
+    return switch (metric.key) {
+      'terminal run' => l10n.toolGroupTerminalRunLabel(count),
+      'file-search' => l10n.toolGroupFileSearchLabel(count),
+      'file-read' => l10n.toolGroupFileExploreLabel(count),
+      'modified-files' => l10n.toolGroupFileModifiedLabel(count),
+      'web search' => l10n.toolGroupWebSearchLabel(count),
+      'web fetch' => l10n.toolGroupWebFetchLabel(count),
+      'skill-load' => l10n.toolGroupSkillLoadLabel(count),
+      _ => metric.value == 1 ? metric.singularLabel : metric.pluralLabel,
+    };
+  }
+
   Widget _buildTitleSummary(BuildContext context, ToolGroupSummary summary) {
     return _buildSummary(
       context,
@@ -313,7 +329,7 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
             key: ValueKey(regularMetrics[index].key),
             metricKey: regularMetrics[index].key,
             value: regularMetrics[index].value,
-            suffix: regularMetrics[index].suffix,
+            suffix: ' ${_metricLabel(context, regularMetrics[index])}',
             style: baseStyle,
           ),
         ],
@@ -329,7 +345,7 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
                 key: ValueKey(modifiedFileMetric.key),
                 metricKey: modifiedFileMetric.key,
                 value: modifiedFileMetric.value,
-                suffix: modifiedFileMetric.suffix,
+                suffix: ' ${_metricLabel(context, modifiedFileMetric)}',
                 style: baseStyle,
               ),
               if (hasLineImpact) ...[

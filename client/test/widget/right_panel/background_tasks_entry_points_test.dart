@@ -228,6 +228,8 @@ void main() {
     );
     expect(find.byKey(const Key('background_tasks_status_indicator_waiting_count')), findsNothing);
     expect(find.byTooltip('1 running in the background'), findsOneWidget);
+    expect(find.byIcon(Icons.layers), findsOneWidget);
+    expect(find.byIcon(Icons.sync_rounded), findsNothing);
 
     await tester.tap(find.byKey(const Key('background_tasks_status_indicator')));
     expect(opened, 1);

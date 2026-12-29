@@ -2,6 +2,7 @@ import 'package:logging/logging.dart';
 
 import '../../../core/di.dart';
 import '../../../core/models/tool_execution_result.dart';
+import '../../../engine/runtime/run_cancellation_scope.dart';
 import '../../../engine/runtime/tool_background_registry.dart';
 import '../../../evolution/db/persisted_runtime_state_repository.dart';
 import '../../../evolution/db/runtime/background_tool_task_repository.dart';
@@ -51,8 +52,9 @@ class BackgroundTaskTool extends SpecBackedTool {
     displayName: 'Background Task',
     description:
         'Follow or stop a call that is running in the background of this '
-        'conversation. `list` shows every task, `output` reads the latest '
-        'output of one task, and `stop` cancels one task. A finished result '
+        'conversation. `list` shows every live task and the most recent '
+        'finished ones, `output` reads the latest '
+        'output of one task, and `stop` stops one task. A finished result '
         'arrives in the conversation by itself; there is no wait action.',
     inputSchema: {
       'type': 'object',
@@ -120,6 +122,7 @@ class BackgroundTaskTool extends SpecBackedTool {
     final lines = <String>[];
     final seen = <String>{};
     for (final task in _tasks?.tasksFor(sessionId) ?? const <BackgroundToolTask>[]) {
+      if (task.status.isTerminal) continue;
       seen.add(task.taskId);
       lines.add(_describe(
         taskId: task.taskId,
@@ -129,9 +132,9 @@ class BackgroundTaskTool extends SpecBackedTool {
         deadlineAt: task.deadlineAt,
       ));
     }
-    for (final record in _records?.findTasksForSession(sessionId) ??
-        const <BackgroundToolTaskRecord>[]) {
-      if (seen.contains(record.taskId)) continue;
+    final durable = _records?.findListForSession(sessionId);
+    for (final record in durable?.live ?? const <BackgroundToolTaskRecord>[]) {
+      if (!seen.add(record.taskId)) continue;
       lines.add(_describe(
         taskId: record.taskId,
         toolName: record.toolName,
@@ -139,6 +142,24 @@ class BackgroundTaskTool extends SpecBackedTool {
         startedAt: record.createdAt,
         deadlineAt: record.deadlineAt,
       ));
+    }
+    for (final record
+        in durable?.recentFinished ?? const <BackgroundToolTaskRecord>[]) {
+      if (!seen.add(record.taskId)) continue;
+      lines.add(_describe(
+        taskId: record.taskId,
+        toolName: record.toolName,
+        status: record.status.storageName,
+        startedAt: record.createdAt,
+        deadlineAt: record.deadlineAt,
+      ));
+    }
+    final older = durable?.olderFinishedCount ?? 0;
+    if (older > 0) {
+      lines.add(
+        '$older older finished ${older == 1 ? 'task is' : 'tasks are'} not '
+        'shown; `output` and `stop` still accept their task ids.',
+      );
     }
     if (lines.isEmpty) return 'No background tasks in this conversation.';
     return lines.join('\n');
@@ -201,18 +222,24 @@ class BackgroundTaskTool extends SpecBackedTool {
 
   Future<String> _stop(String sessionId, String taskId) async {
     final live = _tasks?.task(taskId);
-    if (live != null) {
-      if (live.sessionId != sessionId) return _notFound(taskId);
-      final stopped = await _tasks!.cancelToolCall(sessionId, live.toolCallId);
+    final record = live == null ? _records?.findTask(taskId) : null;
+    if ((live?.sessionId ?? record?.sessionId) != sessionId) {
+      return _notFound(taskId);
+    }
+    final registry = _tasks;
+    if (registry != null &&
+        (live != null || record?.status == BackgroundToolTaskStatus.awaitingUser)) {
+      final stopped = await registry.cancelToolCall(
+        sessionId,
+        live?.toolCallId ?? record!.toolCallId,
+        reason: RunCancellationReason.assistantStop,
+      );
       if (!stopped) {
         return 'Task $taskId is already answering; its result is on the way.';
       }
       return 'Task $taskId stopped.';
     }
-    final record = _records?.findTask(taskId);
-    if (record == null || record.sessionId != sessionId) {
-      return _notFound(taskId);
-    }
+    if (record == null) return _notFound(taskId);
     if (record.status.isTerminal) {
       return 'Task $taskId is ${record.status.storageName}; it is not '
           'running.';

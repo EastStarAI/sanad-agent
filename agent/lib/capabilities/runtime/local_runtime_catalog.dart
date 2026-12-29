@@ -145,7 +145,8 @@ class LocalRuntimeCatalog {
     final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
     registry.applyToolGroupPolicy(toolGroupPolicy);
     registry.applyBackgroundToolsAllowed(
-      turnAllowsBackgroundTools(request.metadata),
+      turnAllowsBackgroundTools(request.metadata) &&
+          toolGroupPolicy.isGroupEnabled(ToolGroups.backgroundTasks),
     );
     bool allowed(BaseTool tool) =>
         !registry.isToolBlocked(tool.schema.name) &&
@@ -201,6 +202,8 @@ class LocalRuntimeCatalog {
         userInput: _userInput,
         userSecrets: _userSecrets,
         permissionManager: _permissionManager,
+        workspacePath: workspacePath,
+        pathResolver: _pathResolver,
       ),
     ];
 

@@ -127,12 +127,17 @@ class InteractiveUserInput {
       if (decision['cancelled'] == true) {
         final timedOut = scope?.reason == RunCancellationReason.timeout;
         throw InteractiveInputCancelled(
-          InteractiveRequestAnswer.forDecision(
-            toolName: toolName,
-            arguments: args,
-            decision: decision,
-            timedOut: timedOut,
-          ).text,
+          scope?.reason == RunCancellationReason.assistantStop
+              ? InteractiveRequestAnswer.forCancel(
+                  toolName: toolName,
+                  byAssistant: true,
+                ).text
+              : InteractiveRequestAnswer.forDecision(
+                  toolName: toolName,
+                  arguments: args,
+                  decision: decision,
+                  timedOut: timedOut,
+                ).text,
           timedOut: timedOut,
         );
       }

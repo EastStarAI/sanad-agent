@@ -8,6 +8,7 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/runtime/background_entry_handoff.dart';
 import 'package:sanad_agent/engine/runtime/background_tool_task.dart';
 import 'package:sanad_agent/engine/runtime/machine_entry_appender.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -100,6 +101,19 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
   /// point.
   bool hasPendingDelivery(String sessionId) =>
       _pending[sessionId]?.isNotEmpty ?? false;
+
+  /// The second entry of [record] while it is settled and still owed, or null
+  /// when nothing waits for it. It is the delivered projection, so a Client
+  /// reading during the wait and after delivery sees the same result.
+  Message? pendingSecondEntry(BackgroundToolTaskRecord record) {
+    for (final pending
+        in _pending[record.sessionId] ?? const <_PendingResult>[]) {
+      if (pending.task.taskId == record.taskId) {
+        return _secondEntry(_Deliverable(record, pending));
+      }
+    }
+    return null;
+  }
 
   /// Schedules a kept delivery after a turn released its session (Stop, Send
   /// now, or any turn close).
@@ -394,12 +408,23 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     // restored paths give it: no status, task id, error code or warning is
     // woven into it, and no second raw command repeats it. Those stay in the
     // entry's metadata.
-    if (_isCardAnswer(record, result)) return result.displayText;
+    final stoppedByAssistant =
+        task.cancellationScope.reason == RunCancellationReason.assistantStop;
+    if (_isCardAnswer(record, result)) {
+      return status == BackgroundToolTaskStatus.cancelled && stoppedByAssistant
+          ? InteractiveRequestAnswer.forCancel(
+              toolName: record.toolName,
+              byAssistant: true,
+            ).resultText
+          : result.displayText;
+    }
     final state = switch (status) {
       BackgroundToolTaskStatus.done => 'finished',
       BackgroundToolTaskStatus.error => 'failed',
       BackgroundToolTaskStatus.timedOut => 'timed out',
-      BackgroundToolTaskStatus.cancelled => 'cancelled by the user',
+      BackgroundToolTaskStatus.cancelled => stoppedByAssistant
+          ? 'cancelled by the assistant'
+          : 'cancelled by the user',
       BackgroundToolTaskStatus.interrupted => 'interrupted by a restart',
       _ => status.storageName,
     };

@@ -92,17 +92,7 @@ enum AppBackgroundOption {
 }
 
 enum AppPrimaryColor {
-  neutral(
-    'Default',
-    Color(0xFF252525),
-    Color(0xFF252525),
-    themed: {
-      // Each theme keeps its own palette: a near-black fill would vanish on
-      // midnight's pure-black canvas, and sepia stays warm.
-      AppThemeStyle.midnight: Color(0xFFE8E8E8),
-      AppThemeStyle.sepia: Color(0xFF3B2A18),
-    },
-  ),
+  blue('Default', Color(0xFF2563EB), Color(0xFF60A5FA)),
   teal('Teal', Color(0xFF0D9488), Color(0xFF03DAC6)),
   green('Green', Color(0xFF059669), Color(0xFF34D399)),
   cyan('Cyan', Color(0xFF0284C7), Color(0xFF38BDF8)),
@@ -115,39 +105,19 @@ enum AppPrimaryColor {
   final Color lightColor;
   final Color darkColor;
 
-  /// Per-theme overrides for the neutral default, so one palette is never
-  /// applied to every theme.
-  final Map<AppThemeStyle, Color> themed;
-
-  const AppPrimaryColor(
-    this.displayName,
-    this.lightColor,
-    this.darkColor, {
-    this.themed = const <AppThemeStyle, Color>{},
-  });
+  const AppPrimaryColor(this.displayName, this.lightColor, this.darkColor);
 
   String get id => name;
 
   static AppPrimaryColor fromId(String? id) {
-    // `blue` was the previous default. An explicitly stored blue has no
-    // successor swatch, so it resolves to the neutral default instead of
-    // silently selecting an unrelated color.
-    if (id == 'blue') return AppPrimaryColor.neutral;
     return AppPrimaryColor.values.firstWhere(
       (e) => e.name == id,
-      orElse: () => AppPrimaryColor.neutral,
+      orElse: () => AppPrimaryColor.blue,
     );
   }
 
   Color colorForBrightness(Brightness brightness) =>
       brightness == Brightness.dark ? darkColor : lightColor;
-
-  /// The swatch this color resolves to in [style].
-  Color colorForStyle(AppThemeStyle style) =>
-      themed[style] ??
-      colorForBrightness(
-        style.themeMode == ThemeMode.dark ? Brightness.dark : Brightness.light,
-      );
 }
 
 class AppearanceState extends Equatable {
@@ -159,7 +129,7 @@ class AppearanceState extends Equatable {
 
   const AppearanceState({
     this.themeStyle = AppThemeStyle.dark,
-    this.primaryColor = AppPrimaryColor.neutral,
+    this.primaryColor = AppPrimaryColor.blue,
     this.fontFamily = AppFontFamily.defaultFamily,
     this.fontSizeScale = AppFontSizeScale.normal,
     this.backgroundOption = AppBackgroundOption.defaultTheme,

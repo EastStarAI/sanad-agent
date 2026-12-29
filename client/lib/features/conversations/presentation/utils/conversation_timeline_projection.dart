@@ -171,13 +171,17 @@ List<ConversationTimelineItem> projectConversationTimeline(
 
   for (final event in events) {
     if (event.isBackgroundResult) {
-      // A machine-origin background result is a standalone row, never
-      // collapsed into a tool group or replaced by running activity. A finished
-      // background tool appears again as the same ordinary tool row, at the
-      // place where its result arrived; an entry with no tool identity keeps
-      // its plain readable row.
-      flushTools();
+      // Only terminal results join the surrounding tool run. Other results
+      // keep their standalone presentation.
       final toolEvent = _backgroundResultToolEvent(event, callByTaskId[event.backgroundTaskId]);
+      if (toolEvent != null && toolEvent.toolName == 'shell_execute') {
+        toolRun.add(toolEvent);
+        if (toolEvent.toolCallId case final callId? when callId.isNotEmpty) {
+          runCallIds.add(callId);
+        }
+        continue;
+      }
+      flushTools();
       items.add(reuseOrCreate([toolEvent ?? event], asGroup: false));
       appendPendingCardsFor(event.toolCallId);
       continue;
@@ -277,6 +281,11 @@ CanonicalEvent? _backgroundResultToolEvent(CanonicalEvent entry, CanonicalEvent?
   // move. The Agent carries the settlement duration on the entry (live and
   // reloaded); a still-loaded call row keeps its own recorded runtime.
   final runtimeMs = _entryRuntimeMs(entry) ?? call?.runtimeMs;
+  final statusToken = (entry.backgroundTaskStatus ?? '').replaceAll('_', '').toLowerCase();
+  final completed =
+      entry.status == EventStatus.done &&
+      (statusToken.isEmpty ||
+          const {'done', 'delivered', 'finished', 'completed'}.contains(statusToken));
   return CanonicalEvent(
     id: '${entry.id}:result',
     kind: EventKind.toolCall,
@@ -284,6 +293,8 @@ CanonicalEvent? _backgroundResultToolEvent(CanonicalEvent entry, CanonicalEvent?
     timestamp: entry.timestamp,
     sessionId: entry.sessionId,
     runId: entry.runId,
+    toolCallId: toolName == 'shell_execute' ? call?.toolCallId ?? entry.toolCallId : null,
+    metadata: completed ? const {'background_result_finished': true} : null,
     tool: {
       'name': toolName,
       'input': input,
@@ -500,11 +511,13 @@ class ToolGroupSummary {
     var removedLines = 0;
 
     for (final event in events) {
-      final name = event.toolName ?? 'tool';
+      final resolved = ToolPresentationHelper.resolveToolCall(event);
+      final name = resolved.name.isEmpty ? 'tool' : resolved.name;
       final label = _summaryLabel(name);
       toolCounts[label] = (toolCounts[label] ?? 0) + 1;
 
-      final input = _mapValue(event.toolInput);
+      if (!_isFileRead(name) && !_isFileMutation(name)) continue;
+      final input = _mapValue(resolved.input);
       final output = _mapValue(event.toolOutput);
       final path = _canonicalPath(
         input['path'] ?? input['file_path'] ?? output['filePath'] ?? output['path'] ?? _nestedFilePath(output['file']),

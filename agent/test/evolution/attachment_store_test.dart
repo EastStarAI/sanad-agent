@@ -7,7 +7,7 @@ import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
-import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/runner_context_projector.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/canonical_to_agent.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -139,7 +139,7 @@ void main() {
       );
       expect(await File(path).readAsBytes(), bytes);
       final providerProjection =
-          await AgentRunner.projectUserAttachmentsForProvider(
+          await RunnerContextProjector.projectUserAttachmentsForProvider(
             store: store,
             sessionId: 'session-a',
             messages: [
@@ -211,7 +211,7 @@ void main() {
       );
 
       for (final supportsImageInput in [true, false]) {
-        final projected = await AgentRunner.projectUserAttachmentsForProvider(
+        final projected = await RunnerContextProjector.projectUserAttachmentsForProvider(
           store: store,
           sessionId: 'session-a',
           messages: [

@@ -2439,6 +2439,7 @@ void main() {
                 int? runtimeMs,
                 String? errorCode,
                 Map<String, dynamic>? background,
+                bool? backgroundMove,
               }) async {
                 if (isStart) return;
                 callbacks.order.add('event');
@@ -2551,6 +2552,7 @@ void main() {
                   int? runtimeMs,
                   String? errorCode,
                   Map<String, dynamic>? background,
+                  bool? backgroundMove,
                 }) async {
                   if (isStart) return;
                   callbacks.order.add('event');
@@ -3004,6 +3006,7 @@ class _RecordingTypedCallbacks extends ToolExecutionCallbacks
     DateTime? terminalAt,
     int? runtimeMs,
     Map<String, dynamic>? background,
+    bool? backgroundMove,
   }) async {
     order.add('append');
     rows.add(

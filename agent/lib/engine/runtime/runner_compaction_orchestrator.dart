@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 
+import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../capabilities/models/tool_schema.dart';
 import '../../capabilities/registry/tools_registry.dart';
 import '../../core/agent_runtime_service.dart';
@@ -119,6 +120,11 @@ class RunnerCompactionOrchestrator {
   bool _promotedBatchStepActive = false;
 
   RunnerCompactionOrchestrator(this.host);
+
+  /// Records one completed compaction for the automatic-compaction cooldown.
+  void noteCompactionCompleted() {
+    lastCompactionCompletedAt = DateTime.now().toUtc();
+  }
 
   /// Opens the per-run automatic-compaction breaker.
   void markCompactionFailure() {
@@ -652,7 +658,11 @@ class RunnerCompactionOrchestrator {
         force: true,
       );
       if (outcome?.status == CompactionStatus.completed) {
-        lastCompactionCompletedAt = DateTime.now().toUtc();
+        switch (host) {
+          case final SessionStartHookHost hookHost:
+            await hookHost.runSessionStartCompactionHooks();
+        }
+        noteCompactionCompleted();
         autoCompactionBlockedForRun = false;
         CompactionFailureNotice.clear(_noticeStore, sessionId: host.sessionId);
         refreshCanonicalHistoryAfterCompaction();

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 
+import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../capabilities/registry/tools_registry.dart';
 import '../../capabilities/image/image_worker.dart';
 import '../../core/models/tool_execution_result.dart';
@@ -277,6 +278,9 @@ class RunnerStreamCoordinator {
     final machineContinuation = host.machineContinuation;
     if (machineContinuation) host.endMachineContinuation();
     if (!machineContinuation) {
+      final hasPriorHistory = host.history.any(
+        (message) => message.metadata?['root_precommitted'] != true,
+      );
       final durableRoot = await host.commitUserMessage(
         userContent,
         requestId: effectiveRequestId,
@@ -285,6 +289,12 @@ class RunnerStreamCoordinator {
       final onRootMessageCommitted = host.onRootMessageCommitted;
       if (onRootMessageCommitted != null) {
         await onRootMessageCommitted(durableRoot);
+      }
+      switch (host) {
+        case final SessionStartHookHost hookHost:
+          await hookHost.runSessionStartTurnHooks(
+            hasPriorHistory: hasPriorHistory,
+          );
       }
     }
     host.beginModelStep();
@@ -875,6 +885,7 @@ class RunnerStreamCoordinator {
         // more request reads the result instead of ending the turn blind.
         if (host.hasPendingMachineEntries) {
           _settleProviderRequest();
+          onSteerContinuation?.call();
           yield* streamNextResponse(
             runtimeSystemPrompt: runtimeSystemPrompt,
             onToolEvent: onToolEvent,
@@ -929,6 +940,7 @@ class RunnerStreamCoordinator {
       }
       if (host.hasPendingMachineEntries) {
         _settleProviderRequest();
+        onSteerContinuation?.call();
         yield* streamNextResponse(
           runtimeSystemPrompt: runtimeSystemPrompt,
           onToolEvent: onToolEvent,

@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/data/mappers/unified_device_
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/ask_user_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/generic_tool_tile.dart';
@@ -153,10 +154,17 @@ void main() {
       final live = projectConversationTimeline(CanonicalTimelineReconciler.fold(liveEvents(tool, answer)));
       final reloaded = projectConversationTimeline(CanonicalTimelineReconciler.fold(historyEvents(tool, answer)));
 
-      expect(live, hasLength(2));
-      expect(reloaded, hasLength(2));
-      final liveSecond = live[1].event;
-      final reloadedSecond = reloaded[1].event;
+      for (final timeline in [live, reloaded]) {
+        if (tool == 'shell_execute') {
+          expect(timeline.single.isToolGroup, isTrue);
+          expect(timeline.single.events, hasLength(2));
+        } else {
+          expect(timeline, hasLength(2));
+          expect(timeline.last.isToolGroup, isFalse);
+        }
+      }
+      final liveSecond = live.last.events.last;
+      final reloadedSecond = reloaded.last.events.last;
       expect(liveSecond.id, reloadedSecond.id);
       expect(liveSecond.isBackgroundResult, isFalse);
       expect(liveSecond.kind, EventKind.toolCall);
@@ -175,6 +183,10 @@ void main() {
         case 'shell_execute':
           expect(find.byType(TerminalToolTile), findsOneWidget);
           expect(find.text(answer), findsOneWidget);
+          expect(
+            find.text('Finished in the background: echo second', findRichText: true),
+            findsOneWidget,
+          );
         case 'system_request_secret':
           expect(find.byType(GenericToolTile), findsOneWidget);
           expect(find.textContaining(answer), findsOneWidget);
@@ -240,6 +252,24 @@ void main() {
 
     expect(find.text('Background task cancelled'), findsOneWidget);
     expect(find.text('Fast'), findsNothing);
+  });
+
+  test('the finished terminal title says Finished in the background, other outcomes keep their words', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+    final ar = lookupAppLocalizations(const Locale('ar'));
+
+    CanonicalEvent resultOf(String token) =>
+        projectConversationTimeline([liveEvents('shell_execute', 'x', status: token).last]).single.event;
+
+    final done = resultOf('done');
+    expect(ToolPresentationHelper.displayToolTitle(done, l10n: en), 'Finished in the background');
+    expect(
+      ToolPresentationHelper.displayToolTitle(done, l10n: ar, isArabic: true),
+      'انتهى في الخلفية',
+    );
+    expect(ToolPresentationHelper.displayToolTitle(resultOf('error'), l10n: en), 'Ran');
+    expect(ToolPresentationHelper.displayToolTitle(resultOf('cancelled'), l10n: en), 'Cancelled');
+    expect(ToolPresentationHelper.displayToolTitle(resultOf('timedOut'), l10n: en), 'Ran');
   });
 
   test('terminal tokens use the ordinary tool states', () {

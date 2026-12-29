@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
+import 'package:sanad_agent/capabilities/tools/system/background_task_tool.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
@@ -387,6 +389,25 @@ void main() {
           expect(wait.result.isCompleted, isTrue);
         },
       );
+    }
+
+    if (template.toolName != 'shell_execute') {
+      test('model stop of a restored ${template.toolName} names the assistant', () async {
+        final restored = await saveRestoredWait(template);
+        final tool = BackgroundTaskTool(
+          registry: registry,
+          repository: persisted.backgroundTasks,
+        );
+        await tool.executeResult(
+          {'action': 'stop', 'task_id': restored.taskId},
+          context: ToolContext(sessionId: sessionId),
+        );
+
+        final settled = delivery.settled.single;
+        expect(settled.status, BackgroundToolTaskStatus.cancelled);
+        expect(settled.result.displayText,
+            'The task was cancelled by the assistant; the request was not answered.');
+      });
     }
 
     test(

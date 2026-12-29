@@ -22,6 +22,7 @@ import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/runtime/background_task_summary_publisher.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/session_payload_builder.dart';
@@ -496,6 +497,12 @@ class SessionQueryHandler {
       };
       final executionSnapshots = _persistedState?.executionSnapshots
           .findSnapshots(result.sessions.map((session) => session.sessionId));
+      // One query for the whole page: a zero summary is omitted from the row.
+      final backgroundCounts =
+          _persistedState?.backgroundTasks.unfinishedCountsBySession(
+            result.sessions.map((session) => session.sessionId),
+          ) ??
+          const <String, ({int running, int awaiting})>{};
 
       final serializedSessions = result.sessions.map((session) {
         final runtimeNotice = _runtimeRecovery?.activeNotice(session.sessionId);
@@ -517,6 +524,11 @@ class SessionQueryHandler {
             (executionSnapshots?[session.sessionId] ??
                     SessionExecutionSnapshot.virtualIdle(session.sessionId))
                 .toPayload();
+        final counts = backgroundCounts[session.sessionId];
+        final summary = counts == null
+            ? null
+            : BackgroundTaskSummary.whenLive(counts.running, counts.awaiting);
+        if (summary != null) payload[BackgroundTaskSummary.key] = summary;
         return payload;
       }).toList();
 

@@ -402,11 +402,13 @@ void main() {
                   int? runtimeMs,
                   String? errorCode,
                   Map<String, dynamic>? background,
+                  bool? backgroundMove,
                 }) async {
                   timeoutEvents.add({
                     'is_start': isStart,
                     'error_code': errorCode,
                     'background': background,
+                    'background_move': backgroundMove,
                   });
                 },
           )
@@ -417,6 +419,10 @@ void main() {
       );
       expect(doneEvent['error_code'], 'timed_out');
       expect(doneEvent['background'], isNull);
+      final startEvent = timeoutEvents.singleWhere(
+        (event) => event['is_start'] == true,
+      );
+      expect(startEvent['background_move'], isFalse);
       expect(persisted.backgroundTasks.findTasksForSession(sessionId), isEmpty);
     },
   );
@@ -440,7 +446,7 @@ void main() {
         isNot(contains('background_task')),
       );
       expect(registry.getSpec('background_task'), isNull);
-      for (final name in ['shell_execute', 'system_ask_user', 'system_request_secret']) {
+      for (final name in ['shell_execute', 'system_ask_user', 'system_secrets']) {
         final spec = registry.payloadSchemas.singleWhere((s) => s.name == name);
         final properties =
             spec.parameters['properties'] as Map<String, dynamic>;
@@ -480,7 +486,7 @@ void main() {
         registry.payloadSchemas.map((s) => s.name),
         contains('background_task'),
       );
-      for (final name in ['shell_execute', 'system_ask_user', 'system_request_secret']) {
+      for (final name in ['shell_execute', 'system_ask_user', 'system_secrets']) {
         final spec = registry.payloadSchemas.singleWhere((s) => s.name == name);
         final properties =
             spec.parameters['properties'] as Map<String, dynamic>;
@@ -743,7 +749,7 @@ void main() {
       for (final name in [
         'shell_execute',
         'system_ask_user',
-        'system_request_secret',
+        'system_secrets',
       ]) {
         final schema = registry.payloadSchemas.singleWhere(
           (candidate) => candidate.name == name,
@@ -860,11 +866,13 @@ void main() {
                       int? runtimeMs,
                       String? errorCode,
                       Map<String, dynamic>? background,
+                      bool? backgroundMove,
                     }) async {
                       timeoutEvents.add({
                         'is_start': isStart,
                         'error_code': errorCode,
                         'background': background,
+                        'background_move': backgroundMove,
                       });
                     },
               )
@@ -898,6 +906,10 @@ void main() {
       );
       expect(doneEvent['error_code'], 'timed_out');
       expect(doneEvent['background'], isNull);
+      final startEvent = timeoutEvents.singleWhere(
+        (event) => event['is_start'] == true,
+      );
+      expect(startEvent['background_move'], isFalse);
       expect(persisted.backgroundTasks.findTasksForSession(sessionId), isEmpty);
     },
   );

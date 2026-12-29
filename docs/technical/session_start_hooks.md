@@ -1,0 +1,200 @@
+---
+title: "SessionStart Hook Architecture"
+description: "Owner boundaries, settings loading, command execution, compaction seats, and durable machine-entry delivery for configured SessionStart hooks."
+---
+
+# SessionStart Hook Architecture
+
+Owner: Task 953. This page records the technical contract behind the
+user-facing [SessionStart Hooks](../product/hooks.md) page. Runtime laws remain
+in `agent/lib/capabilities/AGENTS.md` and the local contracts under `agent/`.
+
+## 1. Ownership boundaries
+
+- `agent/lib/capabilities/hooks/hook_settings.dart` owns the `SessionStart`
+  settings vocabulary (`HookEvent`, `HookSource`, `HookGroup`, `HookCommand`),
+  the parser, and the two-level loader. The default timeout is 60 seconds and
+  the combined output cap is 50,000 characters.
+- `agent/lib/capabilities/hooks/hook_command_runner.dart` runs one command
+  through the shared shell launcher (`ShellCommandLaunch`), the Direct
+  environment policy (`ChildProcessPurpose.hook`), its own process tree, and
+  the active cancellation scope. It owns the stdout capture limit (1,000,000
+  characters) and the JSON/plain-text parsing rule.
+- `agent/lib/capabilities/hooks/session_start_hooks.dart` owns the
+  once-per-conversation turn gate, source matching, stdin payload, command
+  sequencing, combined-output truncation, and the machine-origin `Message`
+  plus its live `hook_output` canonical copy.
+- `agent/lib/core/di.dart` registers one process-wide `SessionStartHookService`
+  singleton. It resolves a conversation's workspace path from session
+  metadata (`workspace_path`, `execution_root`, then the registered workspace
+  row) and publishes committed output through `GatewayManager.publishFamilyEvent`.
+- The runner is the only history writer: the `RunnerSessionStartHookHost`
+  mixin (`agent/lib/engine/runtime/runner_session_start_hook_host.dart`)
+  implements `SessionStartHookHost` on `AgentRunner` and appends through
+  `appendMachineEntry`. The service never persists a second history timeline
+  or a duplicate row.
+
+## 2. Settings source and validation
+
+Hooks are loaded on demand for each event from the two Home-owned documents:
+
+1. `<SANAD_HOME>/settings.json` (general), then
+2. `<SANAD_HOME>/workspaces/<workspace-id>/settings.json` (workspace).
+
+`WorkspaceSettingsHome` resolves the workspace document; the legacy
+`<workspace>/.sanad/settings.json` is read at most once by its migration and
+that migration strips `hooks` before writing the Home copy. A hooks-only legacy
+document produces no Home document. No hook path reads project settings, so
+project-folder hooks never run. Existing settings writers keep unknown
+top-level keys such as `hooks` through their read-modify-write updates.
+
+Parsing rules:
+
+- Only `hooks.SessionStart` is supported; every other event key is skipped with
+  one warning.
+- Each group accepts only `matcher` and `hooks`; `hooks` must be a non-empty
+  list. Each entry accepts only `type`, `command`, and optional `timeout`.
+- `type` must be `command`; `command` must be a non-empty string.
+- `matcher` is an optional string split on `|` with trimmed tokens. An omitted,
+  empty, or `*` matcher matches all sources. Tokens are matched case-sensitively
+  against `startup`, `resume`, and `compact`; unknown tokens match no source.
+- `timeout` must be a finite positive number of seconds and is converted to
+  milliseconds. The default is 60 seconds.
+- Unknown events, unknown fields, and malformed groups or entries are skipped
+  with one warning each; remaining valid entries still parse. A malformed JSON
+  document at one level warns once and the other level still contributes.
+
+## 3. Conditions and runner seats
+
+- **startup / resume:** `RunnerStreamCoordinator` computes
+  `hasPriorHistory` from the runner's loaded history before committing an
+  ordinary root message (ignoring `root_precommitted` placeholders), then calls
+  `runSessionStartTurnHooks`. The host selects `startup` when no prior history
+  exists and `resume` otherwise. Only `streamMessage`-style turns reach this
+  seat; the `sendMessage` sub-agent path is not hooked.
+- The service admits at most one startup or resume run per conversation id per
+  Agent process, across runner rebuilds and evictions. A compact source is
+  ignored by the turn gate.
+- **compact:** the compact seat runs only when a compaction reports
+  `CompactionStatus.completed`:
+  - automatic threshold compaction in `RunnerCompactionOrchestrator`, before
+    `refreshCanonicalHistoryAfterCompaction`;
+  - overflow recovery in `RunnerRecoveryCoordinator`, before the history refresh
+    and pending-steer delivery;
+  - manual compaction in `SessionCompactAdmission._execute`, after the
+    compaction runner finishes and before the accepted reply. That call runs
+    under the manual reservation's cancellation scope, so Stop during the hook
+    cancels it, kills its process tree, and appends nothing; the reservation
+    settles the session as idle for the next input.
+
+  The hook entry is appended after the committed summary boundary and before
+  the next model request, so it sits past the boundary rather than inside the
+  summarized source range. Failed or cancelled compactions run no compact hook.
+  A completed overflow or manual compaction records the orchestrator's
+  30-second automatic-compaction cooldown, so the request right after it does
+  not trigger another automatic compaction.
+
+All matching commands run in group order across the general then workspace
+documents, and in file order within a document. Every matching command still
+runs if an earlier one fails; only successful non-empty outputs are combined,
+joined with a blank line, then bounded to 50,000 characters with the visible
+note `... [hook output truncated: N characters omitted] ...`.
+
+## 4. Command execution boundary
+
+The runner receives a stdin JSON object with `session_id`, `cwd`,
+`hook_event_name` (always `SessionStart`), and `source`. Working directory is
+the canonical workspace folder when it exists, otherwise the user's home
+folder; without either, the hook is skipped with one warning.
+
+Execution reuses the shell launcher and process-tree ownership of shell tools:
+Windows uses the ASCII gate plus UTF-8 payload, POSIX uses the shell's process
+group, and cancellation/timeout terminate the whole process tree. Stdin is
+closed after the JSON object. Stderr is drained and ignored.
+
+The environment is built by `ProcessEnvironmentPolicy` with
+`ChildProcessPurpose.hook`: the inherited Direct Developer environment minus
+the credentials Sanad reads itself (`envApiKeyName` names, `LLM_API_KEY`,
+`SERPER_API_KEY`, case-insensitive), with request overrides and user secrets
+unavailable. It also sets non-interactive Git/SSH prompt guards. The command is
+launched with `includeParentEnvironment: false`.
+
+Stdout is decoded as UTF-8 with malformed bytes allowed and captured up to the
+runner limit. A command that exceeds the limit while emitting JSON, or exits
+nonzero, times out, is cancelled, or fails to start returns a failed result
+without text and logs one warning containing no output, stderr, or secret
+values. A zero-exit command whose trimmed stdout is empty adds nothing. If
+trimmed stdout starts with `{`, it is decoded as JSON: an object's string
+`hookSpecificOutput.additionalContext` (trimmed) is used, and any other parsed
+object yields no output. Invalid JSON beginning with `{` falls back to plain
+text. All other stdout is used as trimmed plain text.
+
+## 5. Machine entry, model projection, and wire protocol
+
+A non-empty result becomes one `Message` with `role: user` on the wire but
+marked as machine origin, never as a user input:
+
+- `message_id: hook:<uuid>`
+- `origin_kind: hook`
+- `hook_event: SessionStart`
+- `hook_source: startup | resume | compact`
+- `received_at` UTC ISO-8601, and `replay_eligible` false on the durable
+  identity projection.
+
+The entry is appended and saved through the runner's own
+`appendMachineEntry` path. `MessageHistoryIdentity.isMachineOrigin` covers
+both `background_result` and `hook`; `isRootUser`, terminal-assistant next-row
+classification, root/last-user lookups, route-notch lookups, title/search/fork
+roots, and history summary user counts exclude machine rows. Machine rows still
+count in `messageCount` and in the timeline. A hook row has no `input_kind`; it
+is never a root or last user, does not change title, search, unread state, or
+notifications, and does not affect the user-message count. Compaction selection
+applies the same machine-entry rule: a hook row is never the newest retained
+exchange, never pairs as the user row of a retained assistant message, and
+never establishes continuity anchors such as `goal:`. The hook runs again
+after every compaction, so older hook text needs no retention.
+
+Model projection (`RunnerContextProjector.wrapMachineOriginForModel`) treats
+hook output as user-configured context: it prepends the neutral label
+`[SessionStart hook output]` or `[SessionStart hook output: <source>]` (never
+the untrusted tool-output wrapper used for background results). The durable row
+keeps the plain output text for display and replay.
+
+Delivery has two equivalent representations sharing the same `message_id`,
+`origin_kind`, `hook_event`, `hook_source`, and `received_at`:
+
+- **Live canonical event:** `CanonicalEventTypes.hookOutput` (`hook_output`)
+  published after the entry is saved, with payload:
+  ```json
+  {
+    "content": "...",
+    "timestamp": "...",
+    "message_id": "hook:<uuid>",
+    "history_status": "active",
+    "replay_eligible": false,
+    "origin_kind": "hook",
+    "hook_event": "SessionStart",
+    "hook_source": "resume",
+    "metadata": {
+      "message_id": "hook:<uuid>",
+      "origin_kind": "hook",
+      "hook_event": "SessionStart",
+      "hook_source": "resume",
+      "received_at": "..."
+    }
+  }
+  ```
+- **History projection:** `SessionHistoryProjector` emits the user-role row
+  with `type: hook_output` and the same metadata, so live, reload, reconnect,
+  and second-device views fold into one canonical entry. An older Client that
+  does not know `hook_output` ignores it and never renders a user bubble.
+
+On the Client, `UnifiedDeviceMapper` maps `hook_output` (and legacy user rows
+whose metadata has `origin_kind: hook`) to an informational event with the
+durable message id, and `EventTile` draws it with `HookOutputEventTile` using the
+ordinary finished tool-row parts: `Icons.phishing_rounded` in the tool icon size
+and colour, the localized `Hook: SessionStart` title with the source suffix as
+muted detail, and no timer, status mark, extra control, or end-side item. Expanding reveals the plain output as selectable text
+in `ToolRowExpandedBox`. The row stays standalone between tool groups with no
+background controls. The Client adds `hook_output` to the streaming event types
+so a live delivery reaches an open conversation.

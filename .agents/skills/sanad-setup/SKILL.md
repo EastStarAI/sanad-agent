@@ -1,6 +1,6 @@
 ---
 name: sanad-setup
-description: Set up, configure, and personalize Sanad Agent on a device. Use when the user asks to install or update Sanad, complete first-run setup, configure Sanad settings, write or repair user and memory records, prepare the agent's own browser profile and dedicated Google account, choose connectors or add an MCP server, install skills, or verify that newly configured tools are available.
+description: Set up, configure, and personalize Sanad Agent on a device. Use when the user asks to install or update Sanad, complete first-run setup, configure Sanad settings, write or repair user and memory records, prepare the agent's own browser profile and dedicated Google account, choose connectors or add an MCP server, configure SessionStart hooks, install skills, or verify that newly configured tools are available.
 ---
 
 <!-- TODO(sanad-setup): review this skill after issue 546 (connectors) merges; remove this line after reviewing the Connectors and MCP sections and the referenced docs. -->
@@ -41,7 +41,11 @@ its catalog are present in the installed release.
 - Never overwrite, reset, clean, stash, commit, or discard a dirty repository
   unless the user explicitly authorizes that exact action.
 - Credentials that must reach the Agent are collected with
-  `system_request_secret` or the Client's secret form; never through chat.
+  `system_secrets`: use `action: "request"` (or the Client's secret form) when
+  the user has the value or typed it in the conversation; never through chat.
+  If the value is already in a temporary file, use `action: "save"` with
+  `value_file` only; the tool deletes that file when it is inside the system
+  temporary folder. Never print a value.
 - Never disable operating-system security controls and never overwrite Sanad
   Home, user workspaces, repositories, or unrelated local files.
 - Read the release notes before describing current signing or platform support.
@@ -150,6 +154,25 @@ Home's `mcp_config.json` stores metadata and opaque secret references only.
 - A stored secret is shown only as `configured`. Never print a secret value,
   a bearer token, or a secret-bearing argument back to the conversation.
 
+## SessionStart hooks
+
+Hooks are user-configured commands that run when a conversation starts,
+resumes, or compacts. They run automatically without an approval card and add
+nonempty output as one collapsed conversation entry. There is no settings screen:
+edit `hooks.SessionStart` in Agent Home's `settings.json` or
+`workspaces/<workspace-id>/settings.json`.
+
+- Before writing, show the exact command, event and matcher, level, and target
+  file. Get a clear yes; an ordinary file approval does not replace this consent.
+
+- Follow [references/hooks.md](references/hooks.md) for the file locations,
+  matcher/timeout format, command contract, safe JSON merge, and verification.
+- Hook files are outside the workspace, so `file_read`/`file_write`/`file_edit`
+  go through the ordinary external-path approval card. Never bypass approval or
+  lower permissions to edit them.
+- Never read or write `<workspace>/.sanad/settings.json` for hooks; project
+  hooks are ignored and dropped by migration. Never put secrets in settings.
+
 ## Install skills
 
 - Commands: `sanad skills add <owner/repo | github-url | local-path>`,
@@ -176,6 +199,9 @@ Home's `mcp_config.json` stores metadata and opaque secret references only.
 - **Startup only:** bundled product bundles reconcile when the Agent process
   starts. That is a source-development restart concern, not a normal user
   configuration step.
+- **Hooks:** the next matching condition reads the settings files again; a
+  saved hook needs no Agent restart, and an already-fired startup or resume hook
+  does not repeat in the same conversation and process.
 - Tool groups can withhold tools: if a known tool is missing, check the
   connector's own enable/tool switches and the workspace core group switches
   in **Capabilities → Tools**.
@@ -211,12 +237,16 @@ matches the installed version (same release tag as `sanad --version`) from
 - `docs/technical/tool_groups.md` — group storage and enforcement.
 - `docs/technical/sanad_cli_architecture.md` — CLI and daemon boundary.
 - `docs/product/settings_hub.md` — Capabilities page and Connectors tab.
+- `docs/product/hooks.md` — SessionStart hook format, levels, conditions,
+  output, and limits.
 - `docs/qa_maintenance/bundled_product_skills_qa.md` — bundled skill lifecycle.
 
 Bundled procedural references:
 
 - [references/mcp-setup.md](references/mcp-setup.md) — daemon MCP commands,
   secret handling, and known pitfalls.
+- [references/hooks.md](references/hooks.md) — SessionStart hook settings
+  merge, approval path, command contract, testing, and removal.
 - [references/playbooks/README.md](references/playbooks/README.md) — reusable
   platform walkthrough template.
 - [references/playbooks/firecrawl.md](references/playbooks/firecrawl.md) —

@@ -103,6 +103,7 @@ class ContinuationCheckpointCoordinator {
     Iterable<String>? removeDeferredToolCallIds,
     Iterable<String>? removeRestartTerminalizedToolCallIds,
     Iterable<String>? removeCompletedToolCallIds,
+    Iterable<String>? backgroundMoveBlockedToolCallIds,
     Map<String, bool>? toolReplaySafety,
     String? checkpointKind,
     int? resumeHistoryLength,
@@ -239,10 +240,32 @@ class ContinuationCheckpointCoordinator {
         (toolCallId, _) => !currentlyExecutingToolCallIds.contains(toolCallId),
       );
       meta['tool_started_at'] = startedAt;
+      final backgroundMove = Map<String, dynamic>.from(
+        meta['tool_background_move'] as Map? ?? const {},
+      );
+      for (final toolCallId in removeCompletedToolCallIds ?? const <String>[]) {
+        backgroundMove.remove(toolCallId);
+      }
+      for (final toolCallId
+          in backgroundMoveBlockedToolCallIds ?? const <String>[]) {
+        if (currentlyExecutingToolCallIds.contains(toolCallId)) {
+          backgroundMove[toolCallId] = false;
+        }
+      }
+      backgroundMove.removeWhere(
+        (toolCallId, _) =>
+            !currentlyExecutingToolCallIds.contains(toolCallId),
+      );
+      if (backgroundMove.isEmpty) {
+        meta.remove('tool_background_move');
+      } else {
+        meta['tool_background_move'] = backgroundMove;
+      }
     } else {
       meta.remove('currently_executing_tools');
       if (currentlyExecutingToolCallIds != null) {
         meta.remove('tool_started_at');
+        meta.remove('tool_background_move');
       }
     }
 

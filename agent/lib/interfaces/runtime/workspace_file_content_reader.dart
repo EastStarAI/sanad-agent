@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/project_env_redactor.dart';
+import 'package:sanad_agent/capabilities/runtime/workspace_tools/sanad_owned_paths.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/workspace_file_content_policy.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/workspace_tools_utils.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -421,31 +422,21 @@ class WorkspaceFileContentReader {
       );
     }
     // Fold protected names even on sensitive volumes; do not guess the mount's rules.
-    if (_isWithin(p.join(root, '.sanad').toLowerCase(), target.toLowerCase())) {
+    if (await SanadOwnedPaths.isProtected(
+      workspaceRoot: root,
+      target: target,
+      protectedRoots: _protectedRoots(),
+    )) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.protectedPath,
       );
     }
-    await _refuseProtected(target.toLowerCase());
     if (cursor.toLowerCase() != target.toLowerCase()) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.symlinkRefused,
       );
     }
     return target;
-  }
-
-  Future<void> _refuseProtected(String foldedPath) async {
-    for (final root in _protectedRoots()) {
-      final trimmed = root.trim();
-      if (trimmed.isEmpty) continue;
-      final canonical = await _canonicalRoot(trimmed);
-      if (_isWithin(canonical.toLowerCase(), foldedPath)) {
-        throw const WorkspaceFileReadException(
-          WorkspaceFileReadErrorCode.protectedPath,
-        );
-      }
-    }
   }
 
   /// The one best-effort recheck: visible path and stat changes are refused.
@@ -557,14 +548,4 @@ class WorkspaceFileContentReader {
       '$relativePath|${stat.size}|${stat.modified.microsecondsSinceEpoch}|'
       '${stat.changed.microsecondsSinceEpoch}';
 
-  static Future<String> _canonicalRoot(String path) async {
-    try {
-      return await Directory(path).resolveSymbolicLinks();
-    } on FileSystemException {
-      return p.normalize(p.absolute(path));
-    }
-  }
-
-  static bool _isWithin(String root, String target) =>
-      p.equals(root, target) || p.isWithin(root, target);
 }

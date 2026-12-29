@@ -257,7 +257,7 @@ class RunnerContextProjector {
 
   List<Message> _requestConversation(List<Message> messages) {
     final withoutPending = _withoutPendingPrecommittedRoots(messages)
-        .map(_wrapMachineOrigin)
+        .map(wrapMachineOriginForModel)
         .toList(growable: false);
     if (!withoutPending.any(MessageHistoryIdentity.isDisplayOnlyFailedTurn)) {
       return withoutPending;
@@ -269,12 +269,19 @@ class RunnerContextProjector {
         .toList(growable: false);
   }
 
-  /// A machine entry is untrusted tool output for the model, never a user
-  /// instruction. The wrapping is request-only: the canonical row keeps the
-  /// plain result text for display and replay.
-  static Message _wrapMachineOrigin(Message message) {
+  /// A background result is untrusted tool output for the model, never a user
+  /// instruction. A configured hook's output comes from the user, so it gets
+  /// a short neutral label naming the hook event instead. The wrapping is
+  /// request-only: the canonical row keeps the plain text for display and
+  /// replay.
+  static Message wrapMachineOriginForModel(Message message) {
     if (!MessageHistoryIdentity.isMachineOrigin(message)) return message;
     final content = message.content ?? '';
+    if (MessageHistoryIdentity.isHookOutput(message)) {
+      final label = MessageHistoryIdentity.hookOutputLabel(message);
+      if (content.startsWith(label)) return message;
+      return message.copyWith(content: '$label\n$content');
+    }
     if (content.startsWith(MessageHistoryIdentity.machineEntryOpen)) {
       return message;
     }

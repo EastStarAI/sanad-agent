@@ -91,6 +91,7 @@ class ToolGroups {
   static const String webSearch = 'web_search';
   static const String computerUse = 'computer_use';
   static const String planningMemory = 'planning_memory';
+  static const String backgroundTasks = 'background_tasks';
   static const String skills = 'skills';
   static const String interactionSecrets = 'interaction_secrets';
   static const String hostPlatform = 'host_platform';
@@ -156,6 +157,16 @@ class ToolGroups {
       toolNames: {'memory', 'schedule_task'},
     ),
     ToolGroupDefinition(
+      id: backgroundTasks,
+      copyKey: 'tool_group.background_tasks',
+      title: 'Background tasks',
+      description:
+          'Let the agent run tasks in the background and keep working while '
+          'they finish.',
+      kind: ToolGroupKind.allTogether,
+      toolNames: {'background_task'},
+    ),
+    ToolGroupDefinition(
       id: skills,
       copyKey: 'tool_group.skills',
       title: 'Skills',
@@ -172,12 +183,7 @@ class ToolGroups {
           'Ask the user a question and manage the secrets stored in the vault.',
       kind: ToolGroupKind.perTool,
       categories: {'system'},
-      toolNames: {
-        'system_ask_user',
-        'system_request_secret',
-        'system_list_secrets',
-        'system_delete_secret',
-      },
+      toolNames: {'system_ask_user', 'system_secrets'},
     ),
     ToolGroupDefinition(
       id: hostPlatform,
@@ -302,6 +308,17 @@ class ToolGroups {
   static String? groupIdForSpec(LocalToolSpec spec) =>
       groupForSpec(spec)?.id;
 
+  /// The one secret tool the group lists as a member.
+  static const String secretTool = 'system_secrets';
+
+  /// Older per-tool secret names a stored settings document may hold. A
+  /// document that switched off all of them keeps [secretTool] off too.
+  static const List<String> legacySecretToolNames = <String>[
+    'system_request_secret',
+    'system_list_secrets',
+    'system_delete_secret',
+  ];
+
   /// The declared inventory, by tool name.
   ///
   /// This is the only hand-written list of built-in members, and it exists for
@@ -322,11 +339,10 @@ class ToolGroups {
     'system_keyboard': 'system_control',
     'memory': 'core',
     'schedule_task': 'core',
+    'background_task': 'system',
     'skill_load': 'skills',
     'system_ask_user': 'system',
-    'system_request_secret': 'system',
-    'system_list_secrets': 'system',
-    'system_delete_secret': 'system',
+    secretTool: 'system',
     'host_capability_discovery': 'host_discovery',
     'tool_search': 'tool_discovery',
     'tool_describe': 'tool_discovery',

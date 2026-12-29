@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -9,10 +10,12 @@ import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.
 
 class WebToolTile extends StatelessWidget {
   final CanonicalEvent event;
+  final bool allowInlineImages;
 
   const WebToolTile({
     super.key,
     required this.event,
+    this.allowInlineImages = true,
   });
 
   @override
@@ -236,6 +239,7 @@ class WebToolTile extends StatelessWidget {
         if (parsedHits.isEmpty)
           MarkdownBody(
             data: outputString,
+            imageBuilder: allowInlineImages ? null : AppMarkdownRenderer.inlineImagePlaceholder,
             onTapLink: (text, href, title) => _launchUrl(href),
           )
         else
@@ -382,7 +386,7 @@ class WebToolTile extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          AppLocalizations.of(context)!.httpStatus(code),
+                          AppLocalizations.of(context)!.httpStatus(code.toString()),
                           style: AppTypography.text(context,
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -394,6 +398,7 @@ class WebToolTile extends StatelessWidget {
                     const Divider(height: 12),
                     MarkdownBody(
                       data: result,
+                      imageBuilder: allowInlineImages ? null : AppMarkdownRenderer.inlineImagePlaceholder,
                       onTapLink: (text, href, title) => _launchUrl(href),
                     ),
                   ],
@@ -436,6 +441,7 @@ class WebToolTile extends StatelessWidget {
         const SizedBox(height: 4),
         MarkdownBody(
           data: output?.toString() ?? '',
+          imageBuilder: allowInlineImages ? null : AppMarkdownRenderer.inlineImagePlaceholder,
           onTapLink: (text, href, title) => _launchUrl(href),
         ),
       ],

@@ -162,6 +162,35 @@ void main() {
     expect(malformed, legacy);
   });
 
+  test('background task source requires background_tools_v1.task_source at least version 1', () {
+    final sourced = Capability.fromJson({
+      'background_tools_v1': {'version': 1, 'tools': ['shell_execute'], 'task_source': 1},
+    });
+    final future = Capability.fromJson({
+      'background_tools_v1': {'version': 1, 'tools': ['shell_execute'], 'task_source': 2},
+    });
+    final listed = Capability.fromJson({
+      'background_tools_v1': {'version': 1, 'tools': ['shell_execute']},
+    });
+    final malformed = Capability.fromJson({
+      'background_tools_v1': {'task_source': 'yes'},
+    });
+    final legacy = Capability.fromJson(const {});
+
+    expect(sourced.supportsBackgroundTaskSource, isTrue);
+    expect(future.supportsBackgroundTaskSource, isTrue, reason: 'higher task_source versions stay readable');
+    expect(listed.supportsBackgroundTaskSource, isFalse);
+    expect(malformed.supportsBackgroundTaskSource, isFalse);
+    expect(legacy.supportsBackgroundTaskSource, isFalse);
+    expect(sourced, isNot(listed));
+    expect(
+      Capability.fromJson({
+        'background_tools_v1': {'version': 1, 'task_source': 0},
+      }),
+      legacy,
+    );
+  });
+
   test('capability equality includes list content', () {
     const first = Capability(
       supportsStop: true,

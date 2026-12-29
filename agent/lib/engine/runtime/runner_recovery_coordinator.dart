@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 
 import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/image/image_worker.dart';
+import '../../capabilities/hooks/session_start_hooks.dart';
 import '../../capabilities/models/tool_schema.dart';
 import '../../core/agent_runtime_service.dart';
 import '../../core/config.dart';
@@ -26,79 +27,18 @@ import '../../evolution/db/runtime/session_route_mutation_coordinator.dart';
 import '../../evolution/db/session_history_revision_repository.dart';
 import '../../evolution/models/session_route_transition.dart';
 import '../adapters/llm_http_exception.dart';
-import '../adapters/llm_request_options.dart';
 import '../adapters/provider_history_projection_exception.dart';
 import '../adapters/provider_request_cancelled_exception.dart';
 import '../adapters/provider_state_rejected_exception.dart';
 import '../adapters/rate_limited_llm_adapter.dart';
-import '../agent_context_assembler.dart';
 import '../compaction/compaction.dart';
 import '../context/context.dart';
 import 'compaction_coordinator.dart';
 import 'response_continuation_coordinator.dart';
 import 'transient_retry_ladder.dart';
-import 'turn_route_state.dart';
+import 'runner_recovery_host.dart';
 
-/// Host interface providing state and callbacks to [RunnerRecoveryCoordinator]
-/// so the recovery coordinator does not own the runner or history directly.
-abstract class RunnerRecoveryHost {
-  String get sessionId;
-  String? get authoritativeRunId;
-  String? get authoritativeWorkItemId;
-  int? get authoritativeGeneration;
-  TurnRouteState get turnRoute;
-  List<Message> get history;
-  set history(List<Message> newHistory);
-
-  /// `message_id` of the newest durable history row; anchors an automatic
-  /// failover notice to the timeline position the user saw it at.
-  String? latestPersistedMessageId();
-  void saveHistory();
-  Future<int?> getContextTokens();
-  String assembleSystemPrompt();
-  AgentContextAssembler get contextAssembler;
-  List<IndexedConversationMessage> compactionTimelineForSession();
-  int currentProjectionRevision();
-  LLMRequestOptions compactionRequestOptions(
-    String? providerInstanceId, {
-    required String compactionId,
-  });
-  void refreshCanonicalHistoryAfterCompaction();
-  bool claimOwnedAutomaticRetry();
-  void updateSessionProviderId(String candidateId);
-
-  /// Whether the admitted turn capability profile already belongs to
-  /// [providerInstanceId]/[modelId].
-  bool turnCapabilityProfileMatchesRoute(
-    String? providerInstanceId,
-    String? modelId,
-  );
-
-  /// Re-resolves the turn capability profile for a recovery route change
-  /// (auto-failover candidate or a changed route on a retry wake).
-  void resolveTurnCapabilityProfile({
-    required String providerInstanceId,
-    required String modelId,
-  });
-
-  /// Clears the turn capability profile when a retry wake has no route.
-  void clearTurnCapabilityProfile();
-
-  /// Per-run automatic-compaction breaker owned by the compaction
-  /// orchestrator; overflow compaction is automatic too.
-  bool get autoCompactionBlockedForRun;
-
-  /// Opens the per-run automatic-compaction breaker.
-  void markCompactionFailure();
-
-  /// Whether the current logical model step is the first step of a promoted
-  /// batch: it is dispatched un-compacted and stops honestly on hard overflow.
-  bool get promotedBatchStep;
-
-  /// Commits buffered steers as plain user rows at a settled compaction
-  /// boundary; the single delivery owner shared with preflight compaction.
-  int deliverPendingSteersAtCompactionBoundary();
-}
+export 'runner_recovery_host.dart';
 
 /// Coordinates runtime error handling, automatic failover, retry budgets,
 /// recovery notices, and provider state clearance for the agent runner.
@@ -650,6 +590,11 @@ class RunnerRecoveryCoordinator {
               force: true,
             );
             if (outcome?.status == CompactionStatus.completed) {
+              switch (host) {
+                case final SessionStartHookHost hookHost:
+                  await hookHost.runSessionStartCompactionHooks();
+              }
+              host.compactionOrchestrator.noteCompactionCompleted();
               host.refreshCanonicalHistoryAfterCompaction();
               host.deliverPendingSteersAtCompactionBoundary();
               return true;

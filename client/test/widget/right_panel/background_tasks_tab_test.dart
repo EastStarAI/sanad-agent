@@ -1,11 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_task_source.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/background_task_source_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
@@ -22,16 +27,21 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_contr
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_tab_registry_composition.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_projection.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab_host.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/background_tasks_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
+
+import '../../helpers/fake_conversation_repository.dart';
 
 CanonicalEvent movedCall({
   required String taskId,
   String? toolCallId,
   String state = 'running',
+  String command = 'sleep 10',
   DateTime? at,
 }) {
   final movedAt = at ?? DateTime.utc(2026, 1, 1, 12);
@@ -44,7 +54,7 @@ CanonicalEvent movedCall({
     sessionId: 'session-1',
     tool: {
       'name': 'shell_execute',
-      'input': {'command': 'sleep 10'},
+      'input': {'command': command},
       'output': 'partial output',
     },
     metadata: {
@@ -181,6 +191,7 @@ void main() {
     Locale locale = const Locale('en'),
     TextDirection direction = TextDirection.ltr,
     Size size = const Size(360, 800),
+    ThemeData? theme,
   }) async {
     currentEvents = events;
     currentPending = pending;
@@ -192,6 +203,7 @@ void main() {
         value: inputCubit,
         child: MaterialApp(
           locale: locale,
+          theme: theme,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Directionality(
@@ -221,12 +233,15 @@ void main() {
     expect(_titleText(tester, 'task-b'), contains('Running: sleep 10'));
     expect(_titleText(tester, 'task-a'), isNot(contains('shell_execute')));
     expect(find.byKey(const Key('background_task_id_task-a')), findsNothing);
-    expect(find.byKey(const Key('background_task_mark_task-a')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_mark_task-a')), findsNothing);
     expect(find.byKey(const Key('background_task_duration_task-a')), findsOneWidget);
 
     // A live task offers a stop glyph, not an x.
     expect(find.byKey(const Key('background_task_stop_task-a')), findsOneWidget);
     expect(find.byKey(const Key('background_task_stop_task-b')), findsOneWidget);
+    expect(find.byType(ToolRowActionButton), findsNWidgets(2));
+    expect(find.byType(AnimatedRotation), findsNWidgets(2));
+    expect(find.byType(Divider), findsNothing);
     final stopIcon = tester.widget<Icon>(
       find.descendant(
         of: find.byKey(const Key('background_task_stop_task-a')),
@@ -255,7 +270,11 @@ void main() {
     final title = find.text('Background tasks');
     final summary = find.byKey(const Key('background_tasks_summary'));
     expect(summary, findsOneWidget);
-    expect(find.text('2 running in the background, 1 waiting for you'), findsOneWidget);
+    expect(
+      find.descendant(of: summary, matching: find.byIcon(Icons.layers)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.sync_rounded), findsNothing);
     expect(tester.getTopLeft(summary).dy, greaterThan(tester.getTopLeft(title).dy));
 
     const skipActionKey = Key('background_tasks_skip_all');
@@ -271,20 +290,81 @@ void main() {
     expect(waitingAction.left - waitingCount.right, inInclusiveRange(0, 20), reason: 'Skip all follows the count');
     expect(waitingAction.left, lessThan(360 * 0.75), reason: 'the small action is not pushed to the far edge');
 
-    final runningCount = tester.getRect(
-      find.byKey(ValueKey('background_tasks_section_count_$stopActionKey')),
+    final runningTitle = tester.getRect(
+      find.byKey(ValueKey('background_tasks_section_title_$stopActionKey')),
     );
     final runningAction = tester.getRect(find.byKey(const Key('background_tasks_stop_all')));
-    expect(runningAction.left - runningCount.right, inInclusiveRange(0, 20), reason: 'Stop all follows the count');
+    expect(find.text('Running (2)'), findsOneWidget);
+    expect(runningAction.left - runningTitle.right, inInclusiveRange(0, 20), reason: 'Stop all follows the running title');
 
-    expect(find.byKey(const Key('background_tasks_running_group')), findsOneWidget);
-    expect(find.text('2 terminal runs'), findsOneWidget);
-    expect(find.byKey(const Key('tool_group_body_background-group-task-a')), findsOneWidget);
+    expect(find.byKey(const Key('background_tasks_running_group')), findsNothing);
+    expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_task-b')), findsOneWidget);
 
     final stop = tester.getRect(find.byKey(const Key('background_task_stop_task-a')));
     await tester.tapAt(Offset(stop.center.dx, stop.top + 1));
     await tester.pump();
     expect(cancelled, ['call-a'], reason: 'the edge of the touch target stops the task');
+  });
+
+  testWidgets('the summary line shows one icon-and-text part per non-zero count', (tester) async {
+    const summaryKey = Key('background_tasks_summary');
+    const runningKey = Key('background_tasks_summary_running');
+    const waitingKey = Key('background_tasks_summary_waiting');
+    final running = agentTask('task-run', state: BackgroundTaskState.running);
+    final waiting = agentTask('task-wait', state: BackgroundTaskState.awaitingUser);
+
+    await pumpAgentTab(tester, view: agentView(live: [running]));
+    expect(find.byKey(summaryKey), findsOneWidget);
+    expect(find.byKey(runningKey), findsOneWidget);
+    expect(find.byKey(waitingKey), findsNothing);
+    expect(find.descendant(of: find.byKey(runningKey), matching: find.byIcon(Icons.layers)), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(runningKey), matching: find.text('1 running in the background')),
+      findsOneWidget,
+    );
+
+    await pumpAgentTab(tester, view: agentView(live: [waiting]));
+    expect(find.byKey(summaryKey), findsOneWidget);
+    expect(find.byKey(runningKey), findsNothing);
+    expect(find.byKey(waitingKey), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(waitingKey), matching: find.byIcon(Icons.front_hand_outlined)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byKey(waitingKey), matching: find.text('1 waiting for you')),
+      findsOneWidget,
+    );
+
+    await pumpAgentTab(tester, view: agentView(live: [running, waiting]), size: const Size(800, 1200));
+    expect(find.byKey(runningKey), findsOneWidget);
+    expect(find.byKey(waitingKey), findsOneWidget);
+    expect(find.text('1 running in the background, 1 waiting for you'), findsNothing);
+    expect(
+      tester.getRect(find.byKey(runningKey)).right,
+      lessThan(tester.getRect(find.byKey(waitingKey)).left),
+      reason: 'the running part comes first with a gap, no separator',
+    );
+    await pumpAgentTab(
+      tester,
+      view: agentView(live: [running, waiting]),
+      locale: const Locale('ar'),
+      direction: TextDirection.rtl,
+      size: const Size(800, 1200),
+    );
+    expect(
+      tester.getRect(find.byKey(waitingKey)).right,
+      lessThanOrEqualTo(tester.getRect(find.byKey(runningKey)).left),
+      reason: 'RTL puts the waiting part first',
+    );
+
+    await pumpAgentTab(
+      tester,
+      view: agentView(finished: [agentTask('task-done', state: BackgroundTaskState.done)]),
+    );
+    expect(find.byKey(const Key('background_tasks_finished_section')), findsOneWidget);
+    expect(find.byKey(summaryKey), findsNothing);
   });
 
   testWidgets('running Background tasks rows stay 28 high with or without Stop', (tester) async {
@@ -773,6 +853,8 @@ void main() {
   });
 
   testWidgets('360-wide Arabic RTL sheet keeps touch targets and never overflows', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
     const liveId = 'task-live-0123456789abcdefghijklmnop';
     const secondId = 'task-two-0123456789abcdefghijklmnop';
     await pumpSheet(
@@ -788,7 +870,7 @@ void main() {
     );
 
     final stopSize = tester.getSize(find.byKey(const Key('background_task_stop_$liveId')));
-    expect(stopSize.width, 48);
+    expect(stopSize.width, ToolRowActionButton.phoneActionWidth);
     expect(
       stopSize.height,
       tester
@@ -822,7 +904,7 @@ void main() {
         size: const Size(360, 800),
       );
       final l10n = lookupAppLocalizations(locale);
-      final title = find.text(l10n.backgroundTasksRunningSection);
+      final title = find.text(l10n.backgroundTasksRunningTitle(1));
       expect(title, findsOneWidget);
       final widget = tester.widget<Text>(title);
       expect(widget.overflow, isNot(TextOverflow.ellipsis));
@@ -865,13 +947,22 @@ void main() {
     );
   });
 
-  testWidgets('360-wide Arabic RTL sheet is mirrored and shows the running command', (tester) async {
+  testWidgets('340-wide Arabic RTL sheet preserves the running word and truncates only the command', (tester) async {
+    await tester.runAsync(() async {
+      final loader = FontLoader('Cairo');
+      for (final weight in ['Regular', 'Medium', 'SemiBold']) {
+        loader.addFont(rootBundle.load('assets/fonts/Cairo-$weight.ttf'));
+      }
+      await loader.load();
+    });
+    final command = 'sleep 10 && ${List.filled(20, 'echo output').join(' && ')}';
     await pumpSheet(
       tester,
-      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a')],
+      events: [movedCall(taskId: 'task-a', toolCallId: 'call-a', command: command)],
       locale: const Locale('ar'),
       direction: TextDirection.rtl,
-      size: const Size(360, 800),
+      size: const Size(340, 800),
+      theme: ThemeData(fontFamily: 'Cairo'),
     );
 
     expect(find.byKey(const Key('background_task_task-a')), findsOneWidget);
@@ -881,16 +972,385 @@ void main() {
     );
     expect(find.text('المهام في الخلفية'), findsOneWidget);
     expect(find.byKey(const Key('background_task_id_task-a')), findsNothing);
-    expect(_titleText(tester, 'task-a'), contains('sleep 10'));
+    final title = find.byKey(const Key('background_task_title_task-a'));
+    final prefix = '${lookupAppLocalizations(const Locale('ar')).statusRunning}: ';
+    final paragraphs = tester.renderObjectList<RenderParagraph>(
+      find.descendant(of: title, matching: find.byType(RichText)),
+    ).toList();
+    final word = paragraphs.singleWhere((paragraph) => paragraph.text.toPlainText() == prefix);
+    final detail = paragraphs.singleWhere((paragraph) => paragraph.text.toPlainText() == command);
+    expect(word.size.width, closeTo(word.getMaxIntrinsicWidth(double.infinity), 0.01));
+    expect(word.didExceedMaxLines, isFalse);
+    expect(detail.didExceedMaxLines, isTrue);
+    expect(detail.textDirection, TextDirection.ltr);
+    expect(find.bySemanticsLabel(RegExp(RegExp.escape('$prefix$command'))), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('background_task_title_task-a')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('background_task_details_task-a')), findsOneWidget);
   });
+
+  // ─── Agent task source (Task 929) ────────────────────────────────────────────
+
+  testWidgets('Agent list: running row reads the description, opened it shows live output and polls until closed or ended', (tester) async {
+    final reads = <String>[];
+    var output = '';
+    Future<AgentBackgroundTaskOutput?> read(String taskId) async {
+      reads.add(taskId);
+      return AgentBackgroundTaskOutput(
+        taskId: taskId,
+        state: BackgroundTaskState.running,
+        output: output,
+        truncated: false,
+      );
+    }
+
+    await pumpAgentTab(
+      tester,
+      view: agentView(live: [agentTask('task-live', description: 'Watch for new events', command: 'node supervisor.mjs watch --once')]),
+      onReadOutput: read,
+    );
+
+    expect(_titleText(tester, 'task-live'), contains('Running: Watch for new events'));
+    expect(find.byKey(const Key('background_task_duration_task-live')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_stop_task-live')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('background_task_task-live')));
+    await tester.pump();
+    expect(reads, ['task-live']);
+    expect(find.byKey(const Key('background_task_output_task-live')), findsOneWidget);
+    expect(find.text('No output yet'), findsOneWidget);
+    expect(find.textContaining('node supervisor.mjs watch --once'), findsOneWidget);
+
+    output = 'listening on :3000';
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(reads.length, 2, reason: 'the opened running task polls about every two seconds');
+    expect(find.textContaining('listening on :3000'), findsOneWidget);
+
+    // Closing the row stops the poll and keeps the read at two.
+    await tester.tap(find.byKey(const Key('background_task_task-live')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 6));
+    expect(reads.length, 2, reason: 'a closed task stops polling');
+
+    // Reopened, then the task ends: one last read and no more polling.
+    await tester.tap(find.byKey(const Key('background_task_task-live')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(reads.length, 4);
+    await pumpAgentTab(
+      tester,
+      view: agentView(
+        live: const [],
+        finished: [agentTask('task-live', description: 'Watch for new events', command: 'node supervisor.mjs watch --once', state: BackgroundTaskState.done)],
+      ),
+      onReadOutput: read,
+    );
+    await tester.pump();
+    expect(reads.length, 5, reason: 'one last read when the running task ends');
+    await tester.pump(const Duration(seconds: 6));
+    expect(reads.length, 5, reason: 'an ended task stops polling');
+  });
+
+  testWidgets('Agent list: Finished shows newest first, Load more only with more, opening reads the result once', (tester) async {
+    final reads = <String>[];
+    var loadMoreCalls = 0;
+    Future<AgentBackgroundTaskOutput?> read(String taskId) async {
+      reads.add(taskId);
+      return AgentBackgroundTaskOutput(
+        taskId: taskId,
+        state: BackgroundTaskState.done,
+        output: 'All tests passed!',
+        truncated: false,
+      );
+    }
+
+    await pumpAgentTab(
+      tester,
+      view: agentView(
+        finished: [
+          agentTask('task-new', description: 'Run the client tests', command: 'sanad-dev test', state: BackgroundTaskState.done, runtimeMs: 724000),
+          agentTask('task-old', description: 'Follow the server log', command: 'tail -f log', state: BackgroundTaskState.cancelled, runtimeMs: 190000),
+        ],
+        hasMore: true,
+      ),
+      onReadOutput: read,
+      onLoadMore: () async => loadMoreCalls++,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('background_tasks_finished_section')), findsOneWidget);
+    expect(_titleText(tester, 'task-new'), contains('Ran: Run the client tests'));
+    expect(_titleText(tester, 'task-old'), contains('Cancelled: Follow the server log'));
+    expect(
+      tester.getTopLeft(find.byKey(const Key('background_task_task-new'))).dy,
+      lessThan(tester.getTopLeft(find.byKey(const Key('background_task_task-old'))).dy),
+      reason: 'newest finish first',
+    );
+    expect(find.text('12m 4s'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('background_tasks_load_more')));
+    await tester.pump();
+    expect(loadMoreCalls, 1);
+
+    await tester.tap(find.byKey(const Key('background_task_task-new')));
+    await tester.pump();
+    await tester.pump();
+    expect(reads, ['task-new']);
+    expect(find.textContaining('All tests passed!'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    expect(reads, ['task-new'], reason: 'a finished task never polls');
+  });
+
+  testWidgets('Agent list: an opened finished task shows only the output phrase for done, failed and cancelled results', (tester) async {
+    final outputs = <String, String>{
+      'task-done': jsonEncode({
+        'output': 'Command executed successfully (no output).',
+        'duration_ms': 23541,
+        'exit_code': 0,
+      }),
+      'task-failed': jsonEncode({
+        'isError': true,
+        'output': 'Command failed with exit code 2.',
+        'duration_ms': 120,
+        'exit_code': 2,
+      }),
+      'task-cancelled': jsonEncode({
+        'isError': true,
+        'output': 'Command cancelled by user.',
+        'duration_ms': 38556,
+        'cleanup_outcome': 'exited',
+        'terminal_reason': 'cancelled_by_user',
+      }),
+    };
+    Future<AgentBackgroundTaskOutput?> read(String taskId) async => AgentBackgroundTaskOutput(
+      taskId: taskId,
+      state: BackgroundTaskState.done,
+      output: outputs[taskId]!,
+      truncated: false,
+    );
+
+    await pumpAgentTab(
+      tester,
+      view: agentView(
+        finished: [
+          agentTask('task-done', state: BackgroundTaskState.done),
+          agentTask('task-failed', state: BackgroundTaskState.error),
+          agentTask('task-cancelled', state: BackgroundTaskState.cancelled),
+        ],
+      ),
+      onReadOutput: read,
+      size: const Size(800, 1600),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> openAndExpect(String taskId, String expected) async {
+      await tester.tap(find.byKey(Key('background_task_$taskId')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(expected), findsOneWidget, reason: '$taskId shows its output phrase');
+      expect(find.textContaining('"duration_ms"'), findsNothing, reason: '$taskId hides the result envelope');
+      expect(find.textContaining('"output"'), findsNothing, reason: '$taskId hides the result envelope');
+    }
+
+    await openAndExpect('task-done', 'Command executed successfully (no output).');
+    await openAndExpect('task-failed', 'Command failed with exit code 2.');
+    await openAndExpect('task-cancelled', 'Command cancelled by user.');
+  });
+
+  testWidgets('Agent list: failed, timed out and interrupted finished rows keep their state words', (tester) async {
+    await pumpAgentTab(
+      tester,
+      view: agentView(
+        finished: [
+          agentTask('task-failed', state: BackgroundTaskState.error),
+          agentTask('task-timeout', state: BackgroundTaskState.timedOut),
+          agentTask('task-interrupted', state: BackgroundTaskState.interrupted),
+        ],
+      ),
+      size: const Size(800, 1200),
+    );
+    expect(_titleText(tester, 'task-failed'), contains('Failed'));
+    expect(_titleText(tester, 'task-timeout'), contains('Timed out'));
+    expect(_titleText(tester, 'task-interrupted'), contains('Interrupted'));
+    expect(find.byKey(const Key('background_tasks_load_more')), findsNothing, reason: 'no more pages, no button');
+  });
+
+  testWidgets('Agent list: 360-wide Arabic RTL shows the Arabic finished section, Load more and no-output text', (tester) async {
+    await pumpAgentTab(
+      tester,
+      view: agentView(
+        live: [agentTask('task-live', description: 'مراقبة الأحداث الجديدة', command: 'node watch.js')],
+        finished: [agentTask('task-done', description: 'تشغيل الاختبارات', state: BackgroundTaskState.done)],
+        hasMore: true,
+      ),
+      locale: const Locale('ar'),
+      direction: TextDirection.rtl,
+      size: const Size(360, 800),
+      onLoadMore: () async {},
+      onReadOutput: (id) async => AgentBackgroundTaskOutput(
+        taskId: id,
+        state: BackgroundTaskState.running,
+        output: '',
+        truncated: false,
+      ),
+    );
+
+    expect(find.text('منتهية'), findsOneWidget);
+    expect(find.text('تحميل المزيد'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('background_task_task-live')));
+    await tester.pump();
+    expect(find.text('لا توجد مخرجات بعد'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('older Agent keeps today\'s rows: no Finished section and the metadata details', (tester) async {
+    await pumpAgentTab(
+      tester,
+      view: BackgroundTasksView.fromState([movedCall(taskId: 'task-a', toolCallId: 'call-a')], pendingRequests: const [], sessionId: 'session-1'),
+      size: const Size(800, 1200),
+    );
+    expect(find.byKey(const Key('background_tasks_finished_section')), findsNothing);
+    expect(find.byKey(const Key('background_tasks_load_more')), findsNothing);
+    await tester.tap(find.byKey(const Key('background_task_task-a')));
+    await tester.pump();
+    expect(find.byKey(const Key('background_task_details_task-a')), findsOneWidget);
+    expect(find.byKey(const Key('background_task_output_task-a')), findsNothing);
+  });
+
+  testWidgets('opening the panel reads the Agent list once and counts the same Agent view', (tester) async {
+    final agent = DeviceConfig(id: 'device-1', name: 'Mac', isOnline: true);
+    final repository = _ListOnlyRepository()
+      ..response = AgentBackgroundTaskList(
+        live: [agentTask('task-old', description: 'Watch for new events')],
+        finished: const [],
+        hasMore: false,
+        nextCursor: null,
+      );
+    final deviceCubit = _StubDeviceCubit(agent);
+    final sessionCubit = _StubSessionCubit(
+      Session(id: 'session-1', title: 'Conversation', deviceId: 'device-1', createdAt: DateTime.utc(2026), updatedAt: DateTime.utc(2026)),
+    );
+    final source = BackgroundTaskSourceCubit(
+      agentStates: deviceCubit.stream,
+      agentState: () => deviceCubit.state,
+      sessionStates: sessionCubit.stream,
+      sessionState: () => sessionCubit.state,
+      repository: repository,
+      supportsTaskSource: (_) => true,
+    );
+    final messagesCubit = _StubMessagesCubit(const [], sessionId: 'session-1');
+    await tester.pumpWidget(
+      BlocProvider<SessionMessagesCubit>.value(
+        value: messagesCubit,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: BackgroundTasksTabHost(source: source)),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    // One read on the conversation bind and one when the panel opened, none else.
+    expect(repository.requests, ['session-1', 'session-1']);
+    expect(find.byKey(const Key('background_task_task-old')), findsOneWidget);
+    expect(find.text('1 running in the background'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 30));
+    expect(repository.requests.length, 2, reason: 'the list is never polled');
+    unawaited(source.close());
+  });
 }
 
-String _titleText(WidgetTester tester, String taskId) =>
-    tester.widget<RichText>(find.byKey(Key('background_task_title_$taskId'))).text.toPlainText();
+String _titleText(WidgetTester tester, String taskId) {
+  final title = find.byKey(Key('background_task_title_$taskId'));
+  final parts = find.descendant(of: title, matching: find.byType(RichText));
+  if (parts.evaluate().isEmpty) {
+    return tester.widget<RichText>(title).text.toPlainText();
+  }
+  return tester.widgetList<RichText>(parts).map((rich) => rich.text.toPlainText()).join();
+}
+
+AgentBackgroundTask agentTask(
+  String id, {
+  String description = 'Watch for new events',
+  String command = 'node watch.js',
+  BackgroundTaskState state = BackgroundTaskState.running,
+  int? runtimeMs,
+}) => AgentBackgroundTask(
+  taskId: id,
+  toolCallId: 'call-$id',
+  toolName: 'shell_execute',
+  arguments: {'command': command, 'description': description},
+  state: state,
+  startedAt: DateTime.utc(2026, 12, 28, 9),
+  movedAt: DateTime.utc(2026, 12, 28, 9),
+  finishedAt: state == BackgroundTaskState.running ? null : DateTime.utc(2026, 12, 28, 9, 12),
+  runtimeMs: runtimeMs,
+);
+
+BackgroundTasksView agentView({
+  List<AgentBackgroundTask> live = const [],
+  List<AgentBackgroundTask> finished = const [],
+  bool hasMore = false,
+}) => BackgroundTasksView.fromAgentTasks(
+  live: live,
+  finished: finished,
+  hasMoreFinished: hasMore,
+  sessionId: 'session-1',
+);
+
+Future<void> pumpAgentTab(
+  WidgetTester tester, {
+  required BackgroundTasksView view,
+  Future<AgentBackgroundTaskOutput?> Function(String taskId)? onReadOutput,
+  Future<void> Function()? onLoadMore,
+  Locale locale = const Locale('en'),
+  TextDirection direction = TextDirection.ltr,
+  Size size = const Size(360, 800),
+}) async {
+  tester.view.devicePixelRatio = 1.0;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      locale: locale,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Directionality(
+        textDirection: direction,
+        child: Scaffold(
+          body: BackgroundTasksTab(
+            view: view,
+            onReadOutput: onReadOutput,
+            onLoadMoreFinished: onLoadMore,
+            onCancelTask: (id) async => true,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+/// A minimal repository for the host's open read: only the list answer.
+class _ListOnlyRepository extends FakeConversationRepository {
+  AgentBackgroundTaskList? response;
+  final List<String> requests = [];
+
+  @override
+  Future<AgentBackgroundTaskList?> loadBackgroundTasks(
+    DeviceConfig agent,
+    String sessionId, {
+    int limit = 10,
+    String? cursor,
+  }) async {
+    requests.add(sessionId);
+    return response;
+  }
+}
 
 class _RecordingInputCubit extends Cubit<ConversationInputState> implements ConversationInputCubit {
   _RecordingInputCubit() : super(const ConversationInputState());
@@ -969,7 +1429,8 @@ class _StubSessionCubit extends Cubit<SessionState> implements SessionCubit {
 }
 
 class _StubMessagesCubit extends Cubit<SessionMessagesState> implements SessionMessagesCubit {
-  _StubMessagesCubit(List<CanonicalEvent> messages) : super(SessionMessagesState(messages: messages));
+  _StubMessagesCubit(List<CanonicalEvent> messages, {String? sessionId})
+    : super(SessionMessagesState(messages: messages, activeSessionId: sessionId));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

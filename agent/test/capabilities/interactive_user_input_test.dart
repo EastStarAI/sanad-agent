@@ -117,6 +117,35 @@ void main() {
     expect(checkpoints.byRequestId, isEmpty);
   });
 
+  for (final toolName in ['system_ask_user', 'system_request_secret']) {
+    test('model stop of a live $toolName names the assistant', () async {
+      final scope = RunCancellationScope(
+        sessionId: 'card-session',
+        runId: 'run-card',
+        workItemId: null,
+        generation: 1,
+      );
+      final asking = input.request(
+        toolName: toolName,
+        checkpointPrefix: 'card',
+        context: contextFor(scope),
+        args: const {},
+        fields: const {},
+      );
+      final checked = expectLater(
+        asking,
+        throwsA(isA<InteractiveInputCancelled>().having(
+          (error) => error.message,
+          'message',
+          'The task was cancelled by the assistant; the request was not answered.',
+        )),
+      );
+      await scope.cancel(reason: RunCancellationReason.assistantStop);
+      await checked;
+      expect(checkpoints.byRequestId, isEmpty);
+    });
+  }
+
   test('without a timeout the card stays open', () async {
     final scope = RunCancellationScope(
       sessionId: 'card-session',

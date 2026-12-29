@@ -429,4 +429,204 @@ void main() {
 
     expect(tasks.findTask('task-cascade'), isNull);
   });
+
+  group('the Client task source reads', () {
+    test('live counts count running and awaiting rows only, per session', () {
+      final otherSession = SessionManager().createSession('model-252').sessionId;
+      tasks.insertTask(record(taskId: 'task-run'));
+      tasks.insertTask(
+        record(taskId: 'task-wait', status: BackgroundToolTaskStatus.awaitingUser),
+      );
+      tasks.insertTask(
+        record(taskId: 'task-done', status: BackgroundToolTaskStatus.done),
+      );
+      tasks.insertTask(record(taskId: 'task-other', forSession: otherSession));
+
+      expect(
+        tasks.unfinishedCountsForSession(sessionId),
+        (running: 1, awaiting: 1),
+      );
+      expect(tasks.unfinishedCountsBySession([sessionId, otherSession, 'nobody']), {
+        sessionId: (running: 1, awaiting: 1),
+        otherSession: (running: 1, awaiting: 0),
+      });
+      expect(
+        tasks.findUnfinishedTasksForSession(sessionId).map((task) => task.taskId),
+        ['task-run', 'task-wait'],
+      );
+    });
+
+    test('a finished page walks every delivered row newest first, once', () {
+      final otherSession = SessionManager().createSession('model-252').sessionId;
+      final base = DateTime.utc(2026, 12, 28, 8);
+      BackgroundToolTaskRecord finishedAt(
+        String taskId,
+        DateTime at, {
+        String? forSession,
+      }) => BackgroundToolTaskRecord(
+        taskId: taskId,
+        sessionId: forSession ?? sessionId,
+        toolCallId: 'call-$taskId',
+        toolName: 'shell_execute',
+        runId: 'run-1',
+        generation: 3,
+        status: BackgroundToolTaskStatus.delivered,
+        movedAt: at,
+        resultMessageId: 'background:$taskId',
+        createdAt: at.subtract(const Duration(minutes: 1)),
+        updatedAt: at,
+      );
+      for (var index = 0; index < 25; index++) {
+        tasks.insertTask(
+          finishedAt('task-page-$index', base.add(Duration(minutes: index))),
+        );
+      }
+      tasks.insertTask(record(taskId: 'task-live'));
+      tasks.insertTask(
+        finishedAt('task-foreign', base, forSession: otherSession),
+      );
+
+      final seen = <String>[];
+      DateTime? beforeAt;
+      String? beforeId;
+      var hasMore = true;
+      while (hasMore) {
+        final page = tasks.findFinishedPage(
+          sessionId,
+          limit: 10,
+          beforeUpdatedAt: beforeAt,
+          beforeTaskId: beforeId,
+        );
+        hasMore = page.hasMore;
+        seen.addAll(page.records.map((task) => task.taskId));
+        if (page.records.isEmpty) break;
+        beforeAt = page.records.last.updatedAt;
+        beforeId = page.records.last.taskId;
+      }
+
+      expect(seen, hasLength(25));
+      expect(seen.toSet(), hasLength(25));
+      expect(
+        seen,
+        [for (var index = 24; index >= 0; index--) 'task-page-$index'],
+      );
+    });
+
+    test('a commands-only page filters tool names without changing the model list', () {
+      final base = DateTime.utc(2026, 12, 28, 8);
+      BackgroundToolTaskRecord finished(
+        String taskId,
+        int minute,
+        String toolName,
+      ) => BackgroundToolTaskRecord(
+        taskId: taskId,
+        sessionId: sessionId,
+        toolCallId: 'call-$taskId',
+        toolName: toolName,
+        runId: 'run-1',
+        generation: 3,
+        status: BackgroundToolTaskStatus.delivered,
+        movedAt: base,
+        createdAt: base,
+        updatedAt: base.add(Duration(minutes: minute)),
+      );
+      tasks.insertTask(finished('task-shell-a', 0, 'shell_execute'));
+      tasks.insertTask(finished('task-asked', 1, 'system_ask_user'));
+      tasks.insertTask(finished('task-secret', 2, 'system_request_secret'));
+      tasks.insertTask(finished('task-shell-b', 3, 'shell_execute'));
+      tasks.insertTask(finished('task-other', 4, 'other_tool'));
+
+      final first = tasks.findFinishedPage(
+        sessionId,
+        limit: 1,
+        commandsOnly: true,
+      );
+      expect(first.records.single.taskId, 'task-shell-b');
+      expect(first.hasMore, isTrue);
+      final rest = tasks.findFinishedPage(
+        sessionId,
+        limit: 10,
+        beforeUpdatedAt: first.records.single.updatedAt,
+        beforeTaskId: first.records.single.taskId,
+        commandsOnly: true,
+      );
+      expect(rest.records.map((task) => task.taskId), ['task-shell-a']);
+      expect(rest.hasMore, isFalse);
+
+      final modelList = tasks.findListForSession(sessionId);
+      expect(
+        modelList.recentFinished.map((task) => task.taskId),
+        ['task-shell-a', 'task-asked', 'task-secret', 'task-shell-b', 'task-other'],
+      );
+      expect(modelList.olderFinishedCount, 0);
+    });
+
+    test('delivery keeps the finish place and the list view reads the same rows', () {
+      final base = DateTime.utc(2026, 12, 28, 9);
+      BackgroundToolTaskRecord finished(String taskId, int minute) =>
+          BackgroundToolTaskRecord(
+            taskId: taskId,
+            sessionId: sessionId,
+            toolCallId: 'call-$taskId',
+            toolName: 'shell_execute',
+            runId: 'run-1',
+            generation: 3,
+            status: BackgroundToolTaskStatus.done,
+            movedAt: base,
+            createdAt: base,
+            updatedAt: base.add(Duration(minutes: minute)),
+          );
+      tasks.insertTask(finished('task-a', 0));
+      tasks.insertTask(finished('task-b', 1));
+      tasks.insertTask(finished('task-c', 2));
+      tasks.insertTask(record(taskId: 'task-live'));
+
+      // A page read before delivery keeps its cursor: delivery changes the
+      // bookkeeping state, not the finish instant.
+      final firstPage = tasks.findFinishedPage(sessionId, limit: 1);
+      expect(firstPage.records.single.taskId, 'task-c');
+      tasks.transition(
+        taskId: 'task-c',
+        to: BackgroundToolTaskStatus.delivered,
+        at: base.add(const Duration(hours: 1)),
+      );
+      final rest = tasks.findFinishedPage(
+        sessionId,
+        limit: 10,
+        beforeUpdatedAt: firstPage.records.single.updatedAt,
+        beforeTaskId: firstPage.records.single.taskId,
+      );
+      expect(rest.records.map((task) => task.taskId), ['task-b', 'task-a']);
+      expect(rest.hasMore, isFalse);
+
+      final list = tasks.findListForSession(sessionId, recentFinishedLimit: 2);
+      expect(list.live.map((task) => task.taskId), ['task-live']);
+      expect(
+        list.recentFinished.map((task) => task.taskId),
+        ['task-b', 'task-c'],
+      );
+      expect(list.olderFinishedCount, 1);
+    });
+
+    test('every committed change reports its session exactly once per write', () {
+      final changed = <String>[];
+      final watched = BackgroundToolTaskRepository(
+        state,
+        onSessionChanged: changed.add,
+      );
+      watched.insertTask(record(taskId: 'task-notify'));
+      watched.transition(
+        taskId: 'task-notify',
+        to: BackgroundToolTaskStatus.awaitingUser,
+      );
+      watched.transition(
+        taskId: 'task-missing',
+        to: BackgroundToolTaskStatus.done,
+      );
+      watched.deleteTask('task-notify');
+      watched.deleteTask('task-notify');
+
+      expect(changed, [sessionId, sessionId, sessionId]);
+    });
+  });
 }

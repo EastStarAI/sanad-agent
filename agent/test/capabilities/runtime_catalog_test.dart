@@ -282,11 +282,7 @@ Use the review skill.''');
           .map((tool) => tool.schema.name)
           .toSet();
 
-      const secretTools = {
-        'system_request_secret',
-        'system_list_secrets',
-        'system_delete_secret',
-      };
+      const secretTools = {'system_secrets'};
 
       test('are offered on an owner turn', () async {
         expect(await names('owner'), containsAll(secretTools));

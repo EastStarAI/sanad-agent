@@ -656,4 +656,61 @@ void main() {
     expect(secret.toString(), isNot(contains('Deploy token')));
     expect(secret.toString(), isNot(contains('The deploy needs a token')));
   });
+
+  test('model stop of a waiting permission does not blame the user', () async {
+    insertTask('permission', status: BackgroundToolTaskStatus.cancelled);
+    final stopped = task('permission');
+    await stopped.cancellationScope.cancel(
+      reason: RunCancellationReason.assistantStop,
+    );
+    delivery.onTaskSettled(
+      stopped,
+      ToolExecutionResult.text(
+        'The user cancelled the task; the request was not answered.',
+        isError: true,
+        errorCode: ToolResultErrorCode.permissionDenied,
+      ),
+      BackgroundToolTaskStatus.cancelled,
+    );
+
+    await delivery.retry(sessionId);
+
+    final entry = fresh.rows.single;
+    expect(entry.content, contains('cancelled by the assistant'));
+    expect(entry.content, isNot(contains('The user cancelled')));
+    expect(entry.metadata?['background_task_status'], 'cancelled');
+  });
+
+  for (final reason in [
+    RunCancellationReason.assistantStop,
+    RunCancellationReason.userStop,
+  ]) {
+    test('${reason.name} names the stopper in the second entry', () async {
+      insertTask('task-stopped', status: BackgroundToolTaskStatus.cancelled);
+      final stopped = task('task-stopped');
+      await stopped.cancellationScope.cancel(reason: reason);
+      delivery.onTaskSettled(
+        stopped,
+        ToolExecutionResult.text(
+          reason == RunCancellationReason.assistantStop
+              ? 'Command stopped by the assistant.'
+              : 'Command cancelled by user.',
+          isError: true,
+        ),
+        BackgroundToolTaskStatus.cancelled,
+      );
+
+      await delivery.retry(sessionId);
+
+      expect(fresh.rows, hasLength(1));
+      expect(
+        fresh.rows.single.content,
+        contains(
+          reason == RunCancellationReason.assistantStop
+              ? 'cancelled by the assistant'
+              : 'cancelled by the user',
+        ),
+      );
+    });
+  }
 }

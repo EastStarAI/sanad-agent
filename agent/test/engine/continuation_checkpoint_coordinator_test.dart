@@ -176,4 +176,24 @@ void main() {
       );
     },
   );
+
+  test('checkpoint remembers which running calls may not move', () {
+    coordinator.saveCheckpoint(
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      currentlyExecutingToolCallIds: const ['call-1', 'call-2'],
+      backgroundMoveBlockedToolCallIds: const ['call-1'],
+    );
+
+    var metadata = repository
+        .findActiveWorkItem(sessionId)!
+        .continuationMetadata;
+    expect(metadata['tool_background_move'], {'call-1': false});
+
+    coordinator.saveCheckpoint(
+      ctx: (currentTurnStartIndex: 0, currentModelStepId: 'step-1'),
+      currentlyExecutingToolCallIds: const ['call-2'],
+    );
+    metadata = repository.findActiveWorkItem(sessionId)!.continuationMetadata;
+    expect(metadata['tool_background_move'], isNull);
+  });
 }

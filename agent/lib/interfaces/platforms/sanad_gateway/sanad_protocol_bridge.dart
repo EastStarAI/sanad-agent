@@ -30,6 +30,7 @@ import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.d
 import 'package:sanad_agent/capabilities/secrets/user_secret_catalog.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -47,10 +48,12 @@ import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
 import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
 
 import 'handlers/appearance_command_handler.dart';
+import 'handlers/background_task_query_handler.dart';
 import 'handlers/device_settings_command_handler.dart';
 import 'handlers/device_control_command_handler.dart';
 import 'handlers/provider_command_handler.dart';
@@ -89,6 +92,7 @@ class SanadProtocolBridge {
   ProviderCommandHandler? __providerHandler;
   SessionQueryHandler? __sessionQueryHandler;
   SessionStatusHandler? __sessionStatusHandler;
+  BackgroundTaskQueryHandler? __backgroundTaskQueryHandler;
   WorkspaceCommandHandler? __workspaceHandler;
   McpCommandHandler? __mcpHandler;
   CapabilityDiscoveryCommandHandler? __capabilityDiscoveryHandler;
@@ -181,6 +185,22 @@ class SanadProtocolBridge {
             : null,
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,
+      );
+
+  /// Task 927: the Client's background task source reads (list and output).
+  BackgroundTaskQueryHandler get _backgroundTaskQueryHandler =>
+      __backgroundTaskQueryHandler ??= BackgroundTaskQueryHandler(
+        sessionManager: getIt<SessionManager>(),
+        bridge: this,
+        persistedState: getIt.isRegistered<PersistedRuntimeStateRepository>()
+            ? getIt<PersistedRuntimeStateRepository>()
+            : null,
+        backgroundTasks: getIt.isRegistered<ToolBackgroundRegistry>()
+            ? getIt<ToolBackgroundRegistry>()
+            : null,
+        delivery: getIt.isRegistered<BackgroundResultDeliveryService>()
+            ? getIt<BackgroundResultDeliveryService>()
+            : null,
       );
 
   SessionStatusHandler get _sessionStatusHandler =>
@@ -452,32 +472,8 @@ class SanadProtocolBridge {
     return CanonicalToAgent.translate(data, platformId);
   }
 
-  CanonicalEvent translateResponse(GatewayResponse response) {
-    final metadata = response.message.metadata;
-    final canonicalEventType = metadata?['canonical_event_type'] as String?;
-    final rawCanonicalPayload = metadata?['canonical_payload'];
-    final canonicalPayload = rawCanonicalPayload is Map<String, dynamic>
-        ? rawCanonicalPayload
-        : rawCanonicalPayload is Map
-        ? Map<String, dynamic>.from(rawCanonicalPayload)
-        : null;
-    if (canonicalEventType != null && canonicalPayload != null) {
-      return CanonicalEvent(
-        type: canonicalEventType,
-        sessionId: response.sessionId,
-        runId: response.runId,
-        payload: {
-          ...canonicalPayload,
-          if (response.turnId != null &&
-              !canonicalPayload.containsKey('turn_id'))
-            'turn_id': response.turnId,
-        },
-        eventId: response.eventId,
-        delivery: response.delivery,
-      );
-    }
-    return AgentToCanonical.translate(response);
-  }
+  CanonicalEvent translateResponse(GatewayResponse response) =>
+      AgentToCanonical.translateResponse(response);
 
   Future<bool> handleCommand(
     Map<String, dynamic> data,
@@ -528,6 +524,16 @@ class SanadProtocolBridge {
       case CanonicalEventTypes.sessionStreamState:
         await emitEnvelope(
           _sessionQueryHandler.buildStreamStateEnvelope(event),
+        );
+        return;
+      case CanonicalEventTypes.getBackgroundTasks:
+        await emitEnvelope(
+          _backgroundTaskQueryHandler.buildListEnvelope(event),
+        );
+        return;
+      case CanonicalEventTypes.getBackgroundTaskOutput:
+        await emitEnvelope(
+          _backgroundTaskQueryHandler.buildOutputEnvelope(event),
         );
         return;
       case CanonicalEventTypes.sessionPendingSteerCancel:

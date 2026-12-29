@@ -65,8 +65,13 @@ The wire path is workspace-relative. Before any bytes:
   canonical workspace root;
 - the canonical target is refused as `protected_path` if it is within the
   workspace's `.sanad` or a canonical protected root (default: Sanad state
-  home). These names are case-folded on all volumes to avoid relying on the
-  mount's case sensitivity;
+  home). Sanad creates managed workspaces under the identity Home's `workspaces`
+  directory. When identity and state share a Home, only files strictly inside an
+  authorized workspace strictly below that canonical directory are exempt from
+  the state-home refusal. The managed directory itself, other state directories,
+  `.sanad` metadata under the managed directory, and other protected roots are
+  not exempt. The refusal checks fold case; the exception uses exact canonical
+  paths so a case-variant sibling on a case-sensitive volume cannot qualify;
 - one best-effort recheck after the read compares the resolved path and the
   size, modification and change time of the file; a visible difference is
   refused.
@@ -166,6 +171,9 @@ no-follow open.
 caller refusals, a registered-untrusted workspace refused before any file I/O,
 table-driven traversal/rooted/drive-relative paths, out-of-workspace symlink
 files and ancestors, special files, protected state through a canonical alias,
+managed reads (first page, later page, refresh) through a symlinked Home ancestor,
+and refusals for split state, other protected roots, metadata, credentials,
+and registration at or above the managed directory,
 the over-cap refusal before open, the exact admitted read, short reads, growth
 during a read, a post-open failure, a slow open that keeps its slot until it
 closes, bounded jobs, paging, revision refusal, caps, binary states, multiline

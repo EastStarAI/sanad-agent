@@ -93,6 +93,9 @@ class SessionHistoryProjector {
     final activeToolStartedAt = Map<String, dynamic>.from(
       activeContinuation['tool_started_at'] as Map? ?? const {},
     );
+    final activeToolBackgroundMove = Map<String, dynamic>.from(
+      activeContinuation['tool_background_move'] as Map? ?? const {},
+    );
     for (
       var messageIndex = 0;
       messageIndex < persistedMessages.length;
@@ -115,9 +118,11 @@ class SessionHistoryProjector {
           // A machine-origin entry is never the user's own row: it has its own
           // canonical type, which a reader that does not know it ignores,
           // instead of rendering the result as a user bubble.
-          'type': MessageHistoryIdentity.isMachineOrigin(message)
-              ? CanonicalEventTypes.backgroundResult
-              : 'user_message',
+          'type': MessageHistoryIdentity.isHookOutput(message)
+              ? CanonicalEventTypes.hookOutput
+              : MessageHistoryIdentity.isBackgroundResult(message)
+                  ? CanonicalEventTypes.backgroundResult
+                  : 'user_message',
           'content': message.content ?? '',
           if (message.attachments.isNotEmpty)
             'attachments': UserAttachmentPolicy.publicProjection(
@@ -254,6 +259,8 @@ class SessionHistoryProjector {
             'model_step_id': ?modelStepId,
             'tool_call_id': toolCall.id,
             'workspace_relative_path': ?workspaceRelativePath,
+            if (isExecuting && activeToolBackgroundMove[toolCall.id] == false)
+              'background_move': false,
             if (message.metadata?['context_usage'] != null)
               'context_usage': message.metadata!['context_usage'],
             'created_at': toolCreatedAt,

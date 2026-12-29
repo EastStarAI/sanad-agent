@@ -56,6 +56,7 @@ class TurnEventPublisher {
     int? runtimeMs,
     String? errorCode,
     Map<String, dynamic>? background,
+    bool? backgroundMove,
     required void Function() onResetFullContent,
   }) async {
     if (!ownsRun(owner) || !owner.cancellationScope.isPublicationOpen) {
@@ -94,6 +95,7 @@ class TurnEventPublisher {
             metadata: {
               if (startedAt != null) 'started_at': startedAt.toIso8601String(),
               'workspace_relative_path': ?workspaceRelativePath,
+              'background_move': ?backgroundMove,
             },
           ),
           isComplete: false,

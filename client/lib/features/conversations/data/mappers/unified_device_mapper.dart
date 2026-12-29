@@ -90,6 +90,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       // Agent attaches it to the first history row, and it must survive the
       // history decode exactly like it does the live one.
       'background': row['background'] ?? metadata['background'],
+      'background_move': row['background_move'] ?? metadata['background_move'],
       'previous_provider_display_name':
           row['previous_provider_display_name'] ?? metadata['previous_provider_display_name'],
       'provider_display_name': row['provider_display_name'] ?? metadata['provider_display_name'],
@@ -225,11 +226,31 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           eventId: eventId,
         );
 
+      case 'hook_output':
+        return _hookOutputEvent(
+          metadata: metadata,
+          text: text,
+          timestamp: timestamp,
+          sessionId: sessionId,
+          runId: runId,
+          eventId: eventId,
+        );
+
       case 'user_message':
       // Legacy rows persisted as 'text' before the refactor.
       case 'text':
         if (metadata?['origin_kind']?.toString().trim() == 'background_result') {
           return _backgroundResultEvent(
+            metadata: metadata,
+            text: text,
+            timestamp: timestamp,
+            sessionId: sessionId,
+            runId: runId,
+            eventId: eventId,
+          );
+        }
+        if (metadata?['origin_kind']?.toString().trim() == 'hook') {
+          return _hookOutputEvent(
             metadata: metadata,
             text: text,
             timestamp: timestamp,
@@ -800,6 +821,36 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     );
   }
 
+  /// One configured hook's output, from a live event or a history row. Its id
+  /// is the durable `message_id` on both paths so live and reload fold into
+  /// one entry; the dedicated type lets an older Client ignore it.
+  CanonicalEvent _hookOutputEvent({
+    required Map<String, dynamic>? metadata,
+    required String text,
+    required DateTime timestamp,
+    required String? sessionId,
+    required String? runId,
+    required String? eventId,
+  }) {
+    final hookMessageId = _stringId(metadata?['message_id']);
+    return CanonicalEvent(
+      id: hookMessageId ?? eventId ?? 'hook_${timestamp.microsecondsSinceEpoch}',
+      kind: EventKind.informational,
+      status: EventStatus.done,
+      text: text,
+      timestamp: timestamp,
+      sessionId: sessionId,
+      runId: runId,
+      eventId: eventId,
+      metadata: {
+        ...?metadata,
+        'origin_kind': 'hook',
+        'informational': true,
+        'informational_kind': 'hook',
+      },
+    );
+  }
+
   EventStatus _backgroundResultStatus(Object? raw) => switch (raw?.toString()) {
     'cancelled' => EventStatus.cancelled,
     'error' || 'failed' || 'timedOut' || 'timed_out' || 'interrupted' =>
@@ -890,6 +941,9 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       // Additive background state of a moved call (Plan 252). An older Client
       // ignores the key and keeps the event's own status.
       if (event['background'] is Map) 'background': event['background'],
+      // Additive start-event move permission; absent means allowed.
+      if (event['background_move'] is bool)
+        'background_move': event['background_move'],
       if (event['origin_kind'] != null) 'origin_kind': event['origin_kind'],
       if (event['background_task_id'] != null)
         'background_task_id': event['background_task_id'],

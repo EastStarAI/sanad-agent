@@ -17,6 +17,8 @@ mixin SanadGatewayBehavior {
     CanonicalEventTypes.getSessionHistory,
     CanonicalEventTypes.sessionStreamState,
     CanonicalEventTypes.getSessions,
+    CanonicalEventTypes.getBackgroundTasks,
+    CanonicalEventTypes.getBackgroundTaskOutput,
   };
 
   static bool isReadOnlyProbeCommand(String commandName) =>

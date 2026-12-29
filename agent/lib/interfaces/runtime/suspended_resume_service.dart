@@ -414,6 +414,7 @@ class SuspendedResumeService {
               int? runtimeMs,
               String? errorCode,
               Map<String, dynamic>? background,
+              bool? backgroundMove,
             }) async {
               if (!canPublish()) return;
               await emitResponse(
@@ -429,6 +430,7 @@ class SuspendedResumeService {
                       'terminal_at': ?terminalAt?.toIso8601String(),
                       'runtime_ms': ?runtimeMs,
                       if (!isStart) 'error_code': ?errorCode,
+                      if (isStart) 'background_move': ?backgroundMove,
                       if (!isStart)
                         'background':
                             ?(background ??

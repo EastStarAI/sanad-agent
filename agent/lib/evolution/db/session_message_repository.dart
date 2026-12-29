@@ -259,6 +259,36 @@ class SessionMessageRepository {
     ).map((entry) => entry.message).toList(growable: false);
   }
 
+  /// Active messages carrying any of [messageIds], keyed by message id.
+  ///
+  /// One bounded session-scoped query for a reader that already knows the
+  /// exact history rows it needs (a finished background task's second entry);
+  /// it never loads the session's history.
+  Map<String, Message> activeMessagesByMessageIds(
+    String sessionId,
+    Iterable<String> messageIds,
+  ) {
+    final ids = messageIds.where((id) => id.isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return const {};
+    final placeholders = List.filled(ids.length, '?').join(', ');
+    final rows = _db.select(
+      '''
+      SELECT * FROM messages
+      WHERE session_id = ? AND message_id IN ($placeholders)
+        AND (history_status = 'active' OR history_status IS NULL)
+      ORDER BY id DESC
+      ''',
+      [sessionId, ...ids],
+    );
+    final messages = <String, Message>{};
+    for (final row in rows) {
+      final id = row['message_id'] as String?;
+      if (id == null || id.isEmpty || messages.containsKey(id)) continue;
+      messages[id] = MessageHistoryIdentity.fromRow(row);
+    }
+    return messages;
+  }
+
   /// Whole-session projected history counts without reading a history page,
   /// projecting rows, decoding message objects, or retaining row content.
   SessionHistorySummary summarizeProjectedHistory(String sessionId) =>
@@ -371,9 +401,23 @@ class SessionMessageRepository {
             AND COALESCE(
               json_extract(data, '\$.metadata.origin_kind'),
               ''
-            ) != '${MessageHistoryIdentity.backgroundResultOriginKind}'
+            ) NOT IN (
+              '${MessageHistoryIdentity.backgroundResultOriginKind}',
+              '${MessageHistoryIdentity.hookOriginKind}'
+            )
           THEN 1 ELSE 0
-        END AS is_root_user
+        END AS is_root_user,
+        CASE
+          WHEN role = 'user'
+            AND COALESCE(
+              json_extract(data, '\$.metadata.origin_kind'),
+              ''
+            ) IN (
+              '${MessageHistoryIdentity.backgroundResultOriginKind}',
+              '${MessageHistoryIdentity.hookOriginKind}'
+            )
+          THEN 1 ELSE 0
+        END AS is_machine_origin
       FROM (
         SELECT
           id,
@@ -412,6 +456,7 @@ class SessionMessageRepository {
             content: row['content']?.toString(),
             embeddedUserMessages: embeddedUserMessages,
             isRootUser: _sqliteFlag(row['is_root_user']),
+            isMachineOrigin: _sqliteFlag(row['is_machine_origin']),
             hasTerminalStamp: _sqliteFlag(row['has_terminal_stamp']),
           ),
         );
@@ -642,7 +687,10 @@ class SessionMessageRepository {
         AND COALESCE(
           json_extract(data, '\$.metadata.${MessageHistoryIdentity.originKindKey}'),
           ''
-        ) != '${MessageHistoryIdentity.backgroundResultOriginKind}'
+        ) NOT IN (
+          '${MessageHistoryIdentity.backgroundResultOriginKind}',
+          '${MessageHistoryIdentity.hookOriginKind}'
+        )
         AND json_extract(data, '\$.role') = 'user'
         AND (history_status = 'active' OR history_status IS NULL)
       ''',

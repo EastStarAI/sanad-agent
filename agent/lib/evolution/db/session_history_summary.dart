@@ -19,6 +19,7 @@ class SessionHistorySummaryRow {
   final String? content;
   final int embeddedUserMessages;
   final bool isRootUser;
+  final bool isMachineOrigin;
   final bool hasTerminalStamp;
 
   const SessionHistorySummaryRow({
@@ -30,6 +31,7 @@ class SessionHistorySummaryRow {
     required this.content,
     required this.embeddedUserMessages,
     required this.isRootUser,
+    this.isMachineOrigin = false,
     required this.hasTerminalStamp,
   });
 
@@ -111,6 +113,7 @@ class SessionHistorySummary {
                 )
               : 0,
           isRootUser: MessageHistoryIdentity.isRootUser(message),
+          isMachineOrigin: MessageHistoryIdentity.isMachineOrigin(message),
           hasTerminalStamp:
               role == MessageRole.assistant.name &&
               TerminalAssistantClassifier.hasStamp(message),
@@ -153,6 +156,7 @@ class SessionHistorySummary {
 /// without retaining any message or row list.
 class SessionHistorySummaryBuilder {
   int _userMessages = 0;
+  int _machineRows = 0;
   int _finalAnswers = 0;
   int _toolCalls = 0;
   int _toolResults = 0;
@@ -164,7 +168,11 @@ class SessionHistorySummaryBuilder {
     _resolvePending(nextIsRootUser: row.isRootUser);
     final role = row.role;
     if (role == MessageRole.user.name) {
-      _userMessages++;
+      if (row.isMachineOrigin) {
+        _machineRows++;
+      } else {
+        _userMessages++;
+      }
       return;
     }
     if (role == MessageRole.assistant.name && row.supersededBySteer) {
@@ -208,6 +216,7 @@ class SessionHistorySummaryBuilder {
     return SessionHistorySummary(
       messageCount:
           _userMessages +
+          _machineRows +
           _finalAnswers +
           _toolCalls +
           _toolResults +

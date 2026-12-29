@@ -2,6 +2,7 @@ import 'package:sanad_agent/capabilities/skills/skill_identity.dart';
 import 'package:sanad_agent/capabilities/skills/skill_load_service.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 
 import 'compaction_request_budget.dart';
 import 'compaction_token_estimator.dart';
@@ -231,14 +232,30 @@ class CompactionTailSelector {
     CompactionMessageRange? previousSourceEnd,
   }) {
     final startIndex = _sourceStartIndex(timeline, previousSourceEnd);
-    final tailStart = (timeline.length - minimumRecentMessages).clamp(
-      startIndex + 1,
-      timeline.length - 1,
-    );
+    final tailStart = _minimumTailAnchor(timeline, startIndex);
     return _expandTailStart(
       timeline,
       tailStart,
     ).clamp(startIndex + 1, timeline.length - 1);
+  }
+
+  /// Timeline index of the [minimumRecentMessages]-th newest real row, skipping
+  /// machine entries: a hook or background result never counts as the newest
+  /// exchange or toward the minimum tail. With no real row, the newest row
+  /// stands as before.
+  int _minimumTailAnchor(
+    List<IndexedConversationMessage> timeline,
+    int startIndex,
+  ) {
+    var remaining = minimumRecentMessages;
+    for (var index = timeline.length - 1; index > startIndex; index--) {
+      if (MessageHistoryIdentity.isMachineOrigin(timeline[index].message)) {
+        continue;
+      }
+      remaining--;
+      if (remaining <= 0) return index;
+    }
+    return timeline.length - 1;
   }
 
   /// Timeline index of the first row after the previous summarized range.
@@ -324,7 +341,10 @@ class CompactionTailSelector {
     var start = index;
     while (start > 0) {
       final current = timeline[start].message;
-      final previous = timeline[start - 1].message;
+      if (MessageHistoryIdentity.isMachineOrigin(current)) {
+        start--;
+        continue;
+      }
       if (current.role == MessageRole.tool) {
         final ownerIndex = _owningAssistantIndex(timeline, start);
         if (ownerIndex != null) {
@@ -332,14 +352,29 @@ class CompactionTailSelector {
           continue;
         }
       }
-      if (current.role == MessageRole.assistant &&
-          previous.role == MessageRole.user) {
-        start--;
-        continue;
+      if (current.role == MessageRole.assistant) {
+        final previousIndex = _previousNonMachineIndex(timeline, start - 1);
+        if (previousIndex >= 0 &&
+            timeline[previousIndex].message.role == MessageRole.user) {
+          start = previousIndex;
+          continue;
+        }
       }
       break;
     }
     return start;
+  }
+
+  int _previousNonMachineIndex(
+    List<IndexedConversationMessage> timeline,
+    int index,
+  ) {
+    var cursor = index;
+    while (cursor >= 0 &&
+        MessageHistoryIdentity.isMachineOrigin(timeline[cursor].message)) {
+      cursor--;
+    }
+    return cursor;
   }
 
   int? _owningAssistantIndex(

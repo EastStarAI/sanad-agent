@@ -62,7 +62,7 @@ class BackgroundTasksStatusIndicator extends StatelessWidget {
                       _countChip(
                         context,
                         key: const Key('background_tasks_status_indicator_running_count'),
-                        icon: Icons.sync_rounded,
+                        icon: Icons.layers,
                         count: runningCount,
                         color: color,
                       ),

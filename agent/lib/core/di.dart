@@ -30,6 +30,7 @@ import 'package:sanad_agent/capabilities/runtime/web_search/web_fetch_service.da
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
+import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_catalog.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
@@ -81,6 +82,7 @@ import 'package:sanad_agent/interfaces/runtime/compaction_lifecycle_relay.dart';
 import 'package:sanad_agent/interfaces/runtime/background_card_answer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/background_task_restart_reconciler.dart';
+import 'package:sanad_agent/interfaces/runtime/background_task_summary_publisher.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
@@ -212,6 +214,22 @@ void setupDI() {
     () => PersistedRuntimeStateRepository.fromState(
       getIt<AgentStateDatabase>(),
       attachmentStore: getIt<AttachmentStore>(),
+      // Task 927: every committed background task write publishes the
+      // session's new live counts on the family channel.
+      onBackgroundTasksChanged: (sessionId) {
+        if (!getIt.isRegistered<BackgroundTaskSummaryPublisher>()) return;
+        getIt<BackgroundTaskSummaryPublisher>().publishFor(sessionId);
+      },
+    ),
+  );
+  getIt.registerLazySingleton<BackgroundTaskSummaryPublisher>(
+    () => BackgroundTaskSummaryPublisher(
+      repository: () =>
+          getIt<PersistedRuntimeStateRepository>().backgroundTasks,
+      publishFamilyEvent: (event) {
+        if (!getIt.isRegistered<GatewayManager>()) return;
+        getIt<GatewayManager>().publishFamilyEvent(event);
+      },
     ),
   );
   // The second entry of a finished background task: one delivery service in
@@ -239,6 +257,35 @@ void setupDI() {
       publishFamilyEvent: (event) {
         if (!getIt.isRegistered<GatewayManager>()) return;
         getIt<GatewayManager>().publishFamilyEvent(event);
+      },
+    ),
+  );
+  // Configured SessionStart hooks: one process-wide owner keeps the
+  // once-per-conversation gate across rebuilt or evicted runners.
+  getIt.registerLazySingleton<SessionStartHookService>(
+    () => SessionStartHookService(
+      workspacePathFor: (sessionId) {
+        if (!getIt.isRegistered<SessionManager>()) return null;
+        final manager = getIt<SessionManager>();
+        final metadata = manager.getSessionMetadata(sessionId);
+        if (metadata == null) return null;
+        for (final key in const ['workspace_path', 'execution_root']) {
+          final value = metadata[key]?.toString().trim() ?? '';
+          if (value.isNotEmpty) return value;
+        }
+        final workspaceId = metadata['workspace_id']?.toString().trim() ?? '';
+        if (workspaceId.isEmpty) return null;
+        final path =
+            manager.db.getWorkspaceById(workspaceId)?['path']
+                ?.toString()
+                .trim() ?? '';
+        return path.isEmpty ? null : path;
+      },
+      onEntryAppended: (sessionId, message) {
+        if (!getIt.isRegistered<GatewayManager>()) return;
+        getIt<GatewayManager>().publishFamilyEvent(
+          SessionStartHookService.entryEvent(sessionId, message),
+        );
       },
     ),
   );

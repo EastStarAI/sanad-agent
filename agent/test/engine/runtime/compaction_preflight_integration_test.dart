@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
 import 'package:sanad_agent/engine/adapters/provider_profile.dart';
+import 'package:sanad_agent/capabilities/hooks/session_start_hooks.dart';
+import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
@@ -35,6 +37,7 @@ import 'package:sanad_agent/evolution/compaction/compaction_summary_projection.d
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
@@ -747,6 +750,216 @@ compaction:
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       expect(hasTerminal(), isTrue);
+    },
+  );
+
+  test(
+    'a completed manual compaction starts the automatic compaction cooldown',
+    () async {
+      const sessionId = 'session-manual-cooldown';
+      final now = DateTime.utc(2026, 10, 21);
+      sessions.saveSession(
+        SessionState(
+          sessionId: sessionId,
+          model: 'gpt-4o',
+          providerId: 'provider-1',
+          createdAt: now,
+          updatedAt: now,
+          lastUserMessageAt: now,
+        ),
+      );
+      sessions.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'goal: manual cooldown'),
+        for (var i = 0; i < 200; i++)
+          Message(
+            role: MessageRole.user,
+            content: 'large request $i ${'x' * 1000}',
+          ),
+      ]);
+      final adapter = _PreflightAdapter(contextLimit: 400_000);
+      (getIt<AgentRuntimeService>() as _FakeRuntimeService).turnAdapter =
+          adapter;
+      final manualRunner = AgentRunner(
+        adapter,
+        ToolsRegistry(),
+        sessionManager,
+        existingSessionId: sessionId,
+      );
+      getIt.registerFactoryParam<AgentRunner, String, void>(
+        (_, _) => manualRunner,
+      );
+      getIt.registerSingleton<LocalRuntimeOrchestrator>(
+        _ParityRuntimeOrchestrator('workspace runtime context'),
+      );
+      getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
+      getIt.registerSingleton<SessionManager>(sessionManager);
+      final orchestrator = SessionRunOrchestrator();
+
+      final reply = await orchestrator.handleCompactCommand(
+        sessionId: sessionId,
+        requestId: 'req-manual-cooldown',
+      );
+      expect(reply['outcome'], 'accepted', reason: '$reply');
+      bool finished() =>
+          boundaries
+              .listLifecycleForSession(sessionId)
+              .any((row) => row.status != CompactionStatus.started) &&
+          orchestrator.manualCompactionOwner(sessionId) == null;
+      for (var i = 0; i < 400 && !finished(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(finished(), isTrue, reason: 'manual compaction did not settle');
+      expect(boundaries.listLifecycleForSession(sessionId), hasLength(1));
+
+      final prospective = manualRunner.buildEffectiveHistory();
+      manualRunner.debugSetConfirmedInputUsageBaseline(
+        ConfirmedInputUsageBaseline(
+          routeSignature: getIt<AgentRuntimeService>().resolveSignature(
+            providerId: 'provider-1',
+            modelId: 'gpt-4o',
+          ),
+          inputTokens: 370_000,
+          conversationMessages: prospective,
+          systemPrompt: '',
+          runtimeContext: '',
+          toolSchemas: [
+            for (final schema in manualRunner.registry.payloadSchemas)
+              schema.toJson(),
+          ],
+        ),
+      );
+
+      await manualRunner.debugPrepareProviderHistory();
+
+      final pressure = manualRunner.debugLastPreflightPressure;
+      expect(pressure?.exceedsThreshold, isTrue, reason: '$pressure');
+      expect(
+        pressure!.estimatedRequestTokens,
+        lessThanOrEqualTo(pressure.effectiveInputBudget),
+      );
+      expect(
+        boundaries.listLifecycleForSession(sessionId),
+        hasLength(1),
+        reason: 'the cooldown must block a second automatic compaction right '
+            'after a manual compaction',
+      );
+    },
+  );
+
+  test(
+    'Stop during an idle manual compact hook cancels its process tree and '
+    'appends nothing',
+    () async {
+      const sessionId = 'session-hook-stop';
+      final now = DateTime.utc(2026, 10, 21);
+      sessions.saveSession(
+        SessionState(
+          sessionId: sessionId,
+          model: 'gpt-4o',
+          createdAt: now,
+          updatedAt: now,
+          lastUserMessageAt: now,
+        ),
+      );
+      sessions.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'goal: stop the compact hook'),
+        for (var i = 0; i < 160; i++)
+          Message(
+            role: MessageRole.user,
+            content: 'large request $i ${'x' * 500}',
+          ),
+      ]);
+      final workspace = Directory('${sanadHome.path}/workspace')..createSync();
+      final store = SanadSettingsStore(homeDirectoryPath: sanadHome.path);
+      final readyFile = File('${sanadHome.path}/hook-ready');
+      final pidFile = File('${sanadHome.path}/hook-child.pid');
+      final doneFile = File('${sanadHome.path}/hook-done');
+      final slowCommand =
+          "sleep 5 & child=\$!; printf '%s' \"\$child\" > "
+          "'${pidFile.path}'; printf ready > '${readyFile.path}'; "
+          'wait \$child; printf done > \'${doneFile.path}\'';
+      await store.saveWorkspaceSettingsDocument(workspace.path, {
+        'hooks': {
+          'SessionStart': [
+            {
+              'matcher': 'compact',
+              'hooks': [
+                {'type': 'command', 'command': 'printf before-stop'},
+                {'type': 'command', 'command': slowCommand},
+              ],
+            },
+          ],
+        },
+      });
+      getIt.registerSingleton<SessionStartHookService>(
+        SessionStartHookService(
+          settingsStore: store,
+          workspacePathFor: (_) => workspace.path,
+          userHomeDirectory: workspace.path,
+        ),
+      );
+      final manualRunner = AgentRunner(
+        _PreflightAdapter(),
+        ToolsRegistry(),
+        sessionManager,
+        existingSessionId: sessionId,
+      );
+      getIt.registerFactoryParam<AgentRunner, String, void>(
+        (_, _) => manualRunner,
+      );
+      getIt.registerSingleton<LocalRuntimeOrchestrator>(
+        _ParityRuntimeOrchestrator('workspace runtime context'),
+      );
+      getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
+      getIt.registerSingleton<SessionManager>(sessionManager);
+      final orchestrator = SessionRunOrchestrator();
+
+      final reply = await orchestrator.handleCompactCommand(
+        sessionId: sessionId,
+        requestId: 'req-hook-stop',
+      );
+      expect(reply['outcome'], 'accepted', reason: '$reply');
+      for (
+        var i = 0;
+        i < 800 && !(readyFile.existsSync() && pidFile.existsSync());
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(readyFile.existsSync(), isTrue, reason: 'compact hook never ran');
+      final childPid = int.tryParse(pidFile.readAsStringSync().trim());
+      expect(childPid, isNotNull);
+      addTearDown(() {
+        try {
+          Process.killPid(childPid!, ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+
+      await orchestrator.requestStop(sessionId);
+
+      expect(orchestrator.manualCompactionOwner(sessionId), isNull);
+      expect(orchestrator.isSessionCompacting(sessionId), isFalse);
+      expect(orchestrator.isSessionBusy(sessionId), isFalse);
+      Future<bool> childAlive() async {
+        final probe = await Process.run('/bin/kill', ['-0', '$childPid']);
+        return probe.exitCode == 0;
+      }
+
+      var alive = true;
+      for (var i = 0; i < 100 && alive; i++) {
+        alive = await childAlive();
+        if (alive) await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(alive, isFalse, reason: 'Stop must kill the hook process tree');
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(doneFile.existsSync(), isFalse);
+      expect(
+        sessions
+            .getMessages(sessionId)
+            .where(MessageHistoryIdentity.isHookOutput),
+        isEmpty,
+        reason: 'a stopped manual compact hook must append nothing',
+      );
     },
   );
 

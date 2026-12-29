@@ -69,15 +69,36 @@ void main() {
     expect(historyTrace(back: const [], current: null, forward: const []), 'back=[] current=null fwd=[]');
   });
 
-  test('light and dark themes use the neutral default primary', () {
-    const neutralPrimary = Color(0xFF252525);
+  test('every theme style keeps the blue default primary', () {
+    // The base schemes keep the Sanad blue; the applied theme resolves the
+    // swatch's light or dark variant from the style's brightness.
+    expect(AppColorScheme.light.primary, const Color(0xFF60A5FA));
+    expect(AppColorScheme.dark.primary, const Color(0xFF60A5FA));
+    expect(AppColorScheme.midnight.primary, const Color(0xFF60A5FA));
+    expect(AppColorScheme.sepia.primary, const Color(0xFFB45309));
+    expect(AppColorScheme.light.onPrimary, const Color(0xFF0A0A0A));
+    expect(AppColorScheme.dark.onPrimary, const Color(0xFF0A0A0A));
+    expect(AppColorScheme.sepia.onPrimary, Colors.white);
 
-    expect(AppColorScheme.light.primary, neutralPrimary);
-    expect(AppColorScheme.dark.primary, neutralPrimary);
-    expect(AppColorScheme.light.onPrimary, Colors.white);
-    expect(AppColorScheme.dark.onPrimary, Colors.white);
-    expect(AppColorScheme.midnight.primary, const Color(0xFFE8E8E8));
-    expect(AppColorScheme.sepia.primary, const Color(0xFF3B2A18));
+    const expected = <AppThemeStyle, Color>{
+      AppThemeStyle.light: Color(0xFF2563EB),
+      AppThemeStyle.dark: Color(0xFF60A5FA),
+      AppThemeStyle.midnight: Color(0xFF60A5FA),
+      AppThemeStyle.sepia: Color(0xFF2563EB),
+    };
+    expected.forEach((style, primary) {
+      expect(
+        AppThemes.themeForStyle(style).colorScheme.primary,
+        primary,
+        reason: '$style default primary',
+      );
+    });
+
+    // A stored legacy id resolves to the default without a migration.
+    expect(AppPrimaryColor.fromId('blue'), AppPrimaryColor.blue);
+    expect(AppPrimaryColor.fromId('neutral'), AppPrimaryColor.blue);
+    expect(AppPrimaryColor.fromId('no-such-id'), AppPrimaryColor.blue);
+    expect(AppThemes.dark.scaffoldBackgroundColor, const Color(0xFF252525));
   });
 
   test('light theme provides distinct surface, card, and outline contrast levels', () {
@@ -98,10 +119,13 @@ void main() {
     final theme = AppThemes.dark;
 
     expect(theme.cardTheme.color, const Color(0xFF1A1A1A));
-    expect(theme.scaffoldBackgroundColor, const Color(0xFF1E1E1E));
+    expect(theme.scaffoldBackgroundColor, const Color(0xFF252525));
+    expect(dark.surfaceContainerHigh, theme.scaffoldBackgroundColor);
+    expect(dark.surfaceContainer, const Color(0xFF2A2A2A));
+    expect(dark.surfaceContainerHighest, const Color(0xFF323232));
     expect(dark.surface, const Color(0xFF141414));
-    expect(dark.outline, const Color(0xFF343434));
-    expect(theme.dividerTheme.color, const Color(0xFF2C2C2C));
+    expect(dark.outline, const Color(0xFF3B3B3B));
+    expect(theme.dividerTheme.color, const Color(0xFF333333));
   });
 
   group('AppThemes TooltipTheme', () {
@@ -123,7 +147,7 @@ void main() {
       expect(tooltipTheme, isNotNull);
       final decoration = tooltipTheme.decoration as BoxDecoration?;
       expect(decoration, isNotNull);
-      expect(decoration!.color, const Color(0xFF252525));
+      expect(decoration!.color, const Color(0xFF2C2C2C));
       expect(tooltipTheme.textStyle?.color, Colors.white);
     });
 
@@ -183,13 +207,13 @@ void main() {
       });
     });
 
-    test('dark and midnight active label never reuses an unreadable primary', () {
-      // The neutral primary is the approved foundation; dark surfaces simply
-      // cannot host it as text.
-      expect(AppThemes.dark.colorScheme.primary, const Color(0xFF252525));
+    test('the active label is the readable primary or its fallback', () {
+      // The blue primary clears AA on the dark surfaces; on the light surface
+      // the contrast fallback keeps the label on onSurface.
+      expect(AppThemes.dark.colorScheme.primary, const Color(0xFF60A5FA));
       expect(
         AppThemes.dark.tabBarTheme.labelColor,
-        AppThemes.dark.colorScheme.onSurface,
+        AppThemes.dark.colorScheme.primary,
       );
       expect(
         AppThemes.midnight.tabBarTheme.labelColor,
@@ -197,7 +221,7 @@ void main() {
       );
       expect(
         AppThemes.light.tabBarTheme.labelColor,
-        AppThemes.light.colorScheme.primary,
+        AppThemes.light.colorScheme.onSurface,
       );
     });
 

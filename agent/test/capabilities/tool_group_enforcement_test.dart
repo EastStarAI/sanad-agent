@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
@@ -22,6 +23,8 @@ import 'package:sanad_agent/core/models/view_image_media_metadata.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/deferred_tool_result.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_rejection.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -109,6 +112,51 @@ class _RecordingTool extends BaseTool implements ToolSpecProvider {
   }) async {
     runs++;
     return ToolExecutionResult.text('ran ${toolSpec.name}');
+  }
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async => (await executeResult(args, context: context)).displayText;
+}
+
+/// A background-capable tool held open until its test releases the gate.
+class _SlowBackgroundTool extends SpecBackedTool {
+  _SlowBackgroundTool(this.gate);
+
+  final Future<ToolExecutionResult> gate;
+  Map<String, dynamic>? lastArguments;
+
+  @override
+  bool get backgroundCapable => true;
+
+  @override
+  LocalToolSpec get toolSpec => const LocalToolSpec(
+    name: 'slow_bg',
+    displayName: 'slow_bg',
+    description: 'Slow background-capable test tool.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'cmd': {'type': 'string'},
+      },
+      'required': ['cmd'],
+    },
+    source: {'type': 'builtin_local', 'id': 'sanad-agent.test'},
+    category: 'shell_execution',
+    workspaceRequired: false,
+    approval: {'mode': 'default', 'sensitive': false},
+    execution: {'target': 'local_runtime'},
+  );
+
+  @override
+  Future<ToolExecutionResult> executeResult(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) {
+    lastArguments = args;
+    return gate;
   }
 
   @override
@@ -267,6 +315,255 @@ void main() {
       expect(registry.blockedReason('file_read'), contains(ToolGroups.files));
     });
 
+    test('the background group hides the background tool and its arguments', () async {
+      await runTurn(workspaceA.path);
+      expect(payloadNames(), contains('background_task'));
+      expect(registry.backgroundToolsAllowed, isTrue);
+      LocalToolSpec payloadSpec(String name) =>
+          registry.payloadSpecs.firstWhere((spec) => spec.name == name);
+      Set<Object?> propertiesOf(String name) =>
+          ((payloadSpec(name).inputSchema['properties'] as Map).keys
+                  as Iterable<Object?>)
+              .toSet();
+      expect(
+        propertiesOf('shell_execute'),
+        containsAll(<Object?>['background', 'background_after_ms', 'timeout_ms']),
+      );
+      expect(
+        payloadSpec('shell_execute').description,
+        contains('A long command moves to the background by itself.'),
+      );
+
+      await store.setGroup(
+        workspaceA.path,
+        groupId: 'background_tasks',
+        enabled: false,
+      );
+      await runTurn(workspaceA.path);
+
+      // The model loses background_task and the background arguments, while
+      // timeout_ms stays and the other groups keep their tools.
+      expect(payloadNames(), isNot(contains('background_task')));
+      expect(registry.getTool('background_task'), isNull);
+      expect(registry.blockedReason('background_task'), isNotNull);
+      expect(registry.backgroundToolsAllowed, isFalse);
+      for (final name in [
+        'shell_execute',
+        'system_ask_user',
+        'system_secrets',
+      ]) {
+        expect(propertiesOf(name), isNot(contains('background')), reason: name);
+        expect(
+          propertiesOf(name),
+          isNot(contains('background_after_ms')),
+          reason: name,
+        );
+        expect(propertiesOf(name), contains('timeout_ms'), reason: name);
+        expect(
+          payloadSpec(name).description,
+          isNot(contains('moves to the background')),
+          reason: name,
+        );
+      }
+      expect(payloadNames(), contains('system_ask_user'));
+      expect(registry.blockedReason('system_ask_user'), isNull);
+
+      // The switch is per workspace.
+      await runTurn(workspaceB.path);
+      expect(payloadNames(), contains('background_task'));
+      expect(registry.backgroundToolsAllowed, isTrue);
+      expect(propertiesOf('shell_execute'), contains('background'));
+    });
+
+    test('a background-capable start event carries background_move only when blocked', () async {
+      final state = AgentStateDatabase.inMemory();
+      getIt.registerSingleton<AgentStateDatabase>(state);
+      getIt.registerSingleton<PersistedRuntimeStateRepository>(
+        PersistedRuntimeStateRepository.fromState(state),
+      );
+      addTearDown(() {
+        state.dispose();
+        if (getIt.isRegistered<AgentStateDatabase>()) {
+          getIt.unregister<AgentStateDatabase>();
+        }
+        if (getIt.isRegistered<PersistedRuntimeStateRepository>()) {
+          getIt.unregister<PersistedRuntimeStateRepository>();
+        }
+      });
+      state.db.execute('''
+        INSERT INTO sessions (session_id, model, created_at, updated_at)
+        VALUES ('thread-event-flag', 'model-test', '2026-12-01', '2026-12-01')
+      ''');
+      final tool = _SlowBackgroundTool(
+        Future.value(ToolExecutionResult.text('ok')),
+      );
+      registry.registerTool(tool);
+
+      Future<bool?> startFlagFor(String callId) async {
+        bool? flag;
+        final coordinator = ToolExecutionCoordinator(
+          sessionId: 'thread-event-flag',
+          registry: registry,
+          sessionManager: SessionManager(),
+          pluginManager: PluginManager(),
+          checkpointCoordinator: ContinuationCheckpointCoordinator(
+            sessionId: 'thread-event-flag',
+          ),
+          deferredToolResultResolver: DeferredToolResultResolver(
+            environment: {'SANAD_HOME': homeDir.path},
+          ),
+        );
+        await coordinator.executeToolCalls(
+          [
+            ToolCall(
+              id: callId,
+              name: 'slow_bg',
+              arguments: const {'cmd': 'work'},
+            ),
+          ],
+          parallel: false,
+          callbacks: _RecordingCallbacks(),
+          ctx: (currentTurnStartIndex: 0, currentModelStepId: 'model-step-1'),
+          cancellationScope: RunCancellationScope(
+            sessionId: 'thread-event-flag',
+            runId: 'run-$callId',
+            workItemId: null,
+            generation: 1,
+          ),
+          onToolEvent:
+              ({
+                required String toolName,
+                String? input,
+                String? output,
+                dynamic media,
+                required bool isError,
+                required bool isStart,
+                String? toolRunId,
+                DateTime? startedAt,
+                DateTime? terminalAt,
+                int? runtimeMs,
+                String? errorCode,
+                Map<String, dynamic>? background,
+                bool? backgroundMove,
+              }) async {
+                if (isStart) flag = backgroundMove;
+              },
+        );
+        return flag;
+      }
+
+      await runTurn(workspaceA.path);
+      expect(await startFlagFor('call-allowed'), isNull);
+
+      await store.setGroup(
+        workspaceA.path,
+        groupId: 'background_tasks',
+        enabled: false,
+      );
+      await runTurn(workspaceA.path);
+      expect(await startFlagFor('call-blocked'), isFalse);
+    });
+
+    test('no call moves and a manual move is refused while the group is off', () async {
+      final state = AgentStateDatabase.inMemory();
+      final persisted = PersistedRuntimeStateRepository.fromState(state);
+      getIt.registerSingleton<AgentStateDatabase>(state);
+      getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+      final background = ToolBackgroundRegistry(
+        repository: persisted.backgroundTasks,
+        moveAfter: const Duration(milliseconds: 30),
+      );
+      getIt.registerSingleton<ToolBackgroundRegistry>(background);
+      addTearDown(() {
+        state.dispose();
+        if (getIt.isRegistered<ToolBackgroundRegistry>()) {
+          getIt.unregister<ToolBackgroundRegistry>();
+        }
+        if (getIt.isRegistered<AgentStateDatabase>()) {
+          getIt.unregister<AgentStateDatabase>();
+        }
+        if (getIt.isRegistered<PersistedRuntimeStateRepository>()) {
+          getIt.unregister<PersistedRuntimeStateRepository>();
+        }
+      });
+      state.db.execute('''
+        INSERT INTO sessions (session_id, model, created_at, updated_at)
+        VALUES ('thread-tool-groups', 'model-test', '2026-12-01', '2026-12-01')
+      ''');
+      await store.setGroup(
+        workspaceA.path,
+        groupId: 'background_tasks',
+        enabled: false,
+      );
+      await runTurn(workspaceA.path);
+
+      final gate = Completer<ToolExecutionResult>();
+      final tool = _SlowBackgroundTool(gate.future);
+      registry.registerTool(tool);
+      final coordinator = ToolExecutionCoordinator(
+        sessionId: 'thread-tool-groups',
+        registry: registry,
+        sessionManager: SessionManager(),
+        pluginManager: PluginManager(),
+        checkpointCoordinator: ContinuationCheckpointCoordinator(
+          sessionId: 'thread-tool-groups',
+        ),
+        deferredToolResultResolver: DeferredToolResultResolver(
+          environment: {'SANAD_HOME': homeDir.path},
+        ),
+      );
+      final callbacks = _RecordingCallbacks();
+      final execution = coordinator.executeToolCalls(
+        [
+          ToolCall(
+            id: 'call-bg',
+            name: 'slow_bg',
+            arguments: const {
+              'cmd': 'work',
+              'background': true,
+              'background_after_ms': 1000,
+            },
+          ),
+        ],
+        parallel: false,
+        callbacks: callbacks,
+        ctx: (currentTurnStartIndex: 0, currentModelStepId: 'model-step-1'),
+        cancellationScope: RunCancellationScope(
+          sessionId: 'thread-tool-groups',
+          runId: 'run-bg',
+          workItemId: null,
+          generation: 1,
+        ),
+      );
+
+      // Past the move limit the call stays in the foreground, a manual move is
+      // refused, and no durable task is written.
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(background.requestMove('thread-tool-groups', 'call-bg'), isFalse);
+      expect(
+        persisted.backgroundTasks.findTasksForSession('thread-tool-groups'),
+        isEmpty,
+      );
+      expect(tool.lastArguments, {'cmd': 'work'});
+
+      gate.complete(ToolExecutionResult.text('foreground done'));
+      await execution;
+
+      expect(
+        callbacks.results['call-bg'],
+        contains('background is not available in this turn; ignored.'),
+      );
+      expect(
+        callbacks.results['call-bg'],
+        contains('background_after_ms is not available in this turn; ignored.'),
+      );
+      expect(callbacks.results['call-bg'], endsWith('foreground done'));
+      expect(
+        persisted.backgroundTasks.findTasksForSession('thread-tool-groups'),
+        isEmpty,
+      );
+    });
+
     test('the executor rejects a disabled tool that is invoked anyway', () async {
       final state = AgentStateDatabase.inMemory();
       final persisted = PersistedRuntimeStateRepository.fromState(state);
@@ -335,6 +632,7 @@ void main() {
               int? runtimeMs,
               String? errorCode,
               Map<String, dynamic>? background,
+              bool? backgroundMove,
             }) async {
               if (!isStart) typedErrorCodes[toolRunId ?? ''] = errorCode;
             },

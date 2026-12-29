@@ -16,6 +16,19 @@ Map<String, dynamic> _backgroundBlock() => {
   'moved_at': '2026-12-23T10:00:00.000Z',
 };
 
+GatewayResponse _toolStart({Map<String, dynamic>? metadata}) =>
+    GatewayResponse(
+      sessionId: 'session-252ab',
+      message: Message(
+        role: MessageRole.tool,
+        content: '{"command":"sleep 10"}',
+        metadata: metadata,
+      ),
+      toolName: 'shell_execute',
+      toolCallId: 'call-bg-1',
+      isToolUse: true,
+    );
+
 GatewayResponse _toolResult({Map<String, dynamic>? metadata}) =>
     GatewayResponse(
       sessionId: 'session-252ab',
@@ -41,6 +54,20 @@ Map<String, Object?> _legacyToolResultView(CanonicalEvent event) => {
 };
 
 void main() {
+  group('AgentToCanonical tool_use background move metadata', () {
+    test('projects background_move false only onto a blocked start event', () {
+      final blocked = AgentToCanonical.translate(
+        _toolStart(metadata: {'background_move': false}),
+      );
+      final allowed = AgentToCanonical.translate(_toolStart());
+
+      expect(blocked.type, 'tool_use');
+      expect(blocked.payload['background_move'], isFalse);
+      expect(allowed.payload.containsKey('background_move'), isFalse);
+      expect(allowed.payload['status'], 'running');
+    });
+  });
+
   group('AgentToCanonical tool_result background metadata', () {
     test('projects the background block onto the terminal payload', () {
       final event = AgentToCanonical.translate(

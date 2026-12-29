@@ -433,7 +433,7 @@ requires transport-derived device-owner authority, and a Client-created schedule
 - **Event: `capabilities` (Backend → Client)**
   - Returns device capabilities (e.g. supported plugins, tools, file browsing).
   - `stream_sequence_v1` advertises that assistant deltas carry `stream_seq` and that the daemon answers `session.stream_state`. It is additive: a consumer that never reads it keeps arrival order, and an older Agent simply omits the key.
-  - `background_tools_v1` (`{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_request_secret"]}`) advertises the tools that accept `tool_background_request` and `tool_cancel_request` (§4.7). An older Agent omits it; a Client that sees no list shows no background control.
+  - `background_tools_v1` (`{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_secrets", "system_request_secret"], "task_source": 1}`) advertises the tools that accept `tool_background_request` and `tool_cancel_request` (§4.7) and, in the additive `task_source` member, the Client's background task source (the two task reads, the `sessions_list` counts and the live counts signal, Task 927). `system_request_secret` is the legacy Plan 84 name kept so an older Client keeps the form's background controls. An older Agent omits it; a Client that sees no list shows no background control, and one that sees no `task_source` keeps its history-only view.
   - `agent_version` is the running Agent release version (for example `1.0.28`), additive inside the nested `capabilities` object and independent of the `bridge_version` protocol sentinel. Older Agents omit it; Clients treat absence as unknown and never substitute the Client version.
   - Must remain safe on first run with zero configured providers or zero legacy data. This event is not allowed to depend on default-provider resolution or live LLM adapter creation.
   - Provider model catalogs are not part of `capabilities`; they are queried through provider-runtime commands such as `model.snapshot` and `model.refresh`.
@@ -490,11 +490,12 @@ requires transport-derived device-owner authority, and a Client-created schedule
   - Supported sub-event names (`payload.event` or `event` type):
     - `user_message`: Acknowledges incoming message.
     - `step_start`: Begins processing a turn.
-    - `thought_stream` / `thought`: Real-time thought tokens.
+    - `thought_stream`: Streaming thought/answer text delta; `thought`: a completed non-terminal step carrying its full text (not a delta to append after its stream).
     - `tool_use`: Details of the tool being called.
     - `execute_tool`: Requests local agent command line / browser execution.
     - `tool_result`: The output of a tool run.
     - `background_result`: The machine-origin second entry of a finished background task (see the Background Tools wire contract).
+    - `hook_output`: The machine-origin entry of a configured SessionStart hook's delivered output (see the `hook_output` event contract below and [SessionStart Hook Architecture](session_start_hooks.md)).
     - `final_answer`: The final response text.
     - `session_title`: Updates the session's chat title.
     - `workspace.policy_changed`: Emitted when a workspace permission policy changes (payload: `{ "workspace_id": "id", "permissionMode": "default" | "full_access" }`).
@@ -1388,9 +1389,14 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
   change), and an older Client ignores the key and renders the tool event exactly
   as before.
 - **Capability `background_tools_v1` (Agent → Client, inside `capabilities`):**
-  `{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_request_secret"]}`.
-  `tools` lists the tools that accept the two commands. An older Agent omits the key; a Client that sees no
+  `{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_secrets", "system_request_secret"], "task_source": 1}`.
+  `system_request_secret` is the legacy Plan 84 name for the request form.
+  `tools` lists the tools that accept the two commands. `task_source` (Task 927,
+  additive) announces the Client's background task source below. An older Agent
+  omits the key or the member; a Client that sees no
   list shows no background control and sends no request.
+- **Additive field `background_move` (Agent → Client, inside a `tool_use` payload and a still-running `session_history` `tool_use` row):**
+  `false` means this foreground call may not be moved to the background (`background_tasks` group off globally or for its workspace, or a foreground-only turn); absent means allowed for older Agents. An older Client ignores the key; a current Client hides only the Send-to-background control, keeping Stop, the background mark, the panel and its entry.
 - **Command: `tool_background_request` (Client → Agent)**
   - Payload: `{"request_id": "uuid", "session_id": "uuid", "tool_call_id": "call-id"}`.
   - Moves one still-running call to the background now instead of waiting for
@@ -1447,6 +1453,109 @@ behaviour is owned by `agent/lib/engine/runtime/AGENTS.md`.
     and does not break.
   - A running turn takes it after its safe point; an idle conversation is woken
     by the same event.
+- **Event: `hook_output` (Agent → Client, one per configured hook output
+  entry):** published after the hook entry's machine-origin history row is
+  committed. It travels on the same canonical event channel as a conversation's
+  other events and is not a `user_message`.
+  ```json
+  {"content": "...", "timestamp": "...", "message_id": "hook:<uuid>",
+   "history_status": "active", "replay_eligible": false,
+   "origin_kind": "hook", "hook_event": "SessionStart",
+   "hook_source": "startup|resume|compact",
+   "metadata": {"message_id": "hook:<uuid>", "origin_kind": "hook",
+                "hook_event": "SessionStart", "hook_source": "...",
+                "received_at": "..."}}
+  ```
+  - `message_id`, `origin_kind`, `hook_event`, `hook_source`, and
+    `received_at` match the durable row and its `hook_output` history
+    projection, so a live arrival, a reload, a reconnect, and a second device
+    fold into exactly one entry. `hook_source` is the SessionStart condition
+    (`startup`, `resume`, or `compact`).
+  - It is a machine-origin entry, carrying `origin_kind: hook` in its history
+    metadata, never a `user_message`: a reader that does not know the event
+    type ignores it, so an older Client shows no user bubble and does not
+    break.
+  - Hook output adds no conversation control and never changes title, unread
+    state, notification state, or user-message count. Its content is bounded
+    to 50,000 characters with a visible truncation note; failed or empty hook
+    runs publish no event.
+- **Command: `get_background_tasks` (Client → Agent, Task 927)**
+  - Payload: `{"request_id": "uuid", "session_id": "uuid", "limit": 10, "cursor": "opaque"}`.
+    `limit` is optional (`1..50`, default `10`); `cursor` is the opaque
+    `next_cursor` of the previous page and is bound to that session.
+  - Reply: `background_tasks_list`
+    ```json
+    {"request_id": "uuid", "session_id": "uuid",
+     "live": [{"task_id": "t1", "tool_call_id": "call-1", "tool_name": "shell_execute",
+               "arguments": {"command": "npm run dev"}, "state": "running",
+               "started_at": "...", "moved_at": "..."}],
+     "finished": [{"task_id": "t0", "tool_call_id": "call-0", "tool_name": "shell_execute",
+                   "arguments": {"command": "npm test"}, "state": "done",
+                   "started_at": "...", "moved_at": "...", "finished_at": "...",
+                   "runtime_ms": 12000}],
+     "has_more": false}
+    ```
+  - `live` lists every task still running or awaiting the user, oldest first,
+    from the durable `background_tool_tasks` rows plus the live registry. It is
+    the same on every page and never reads the loaded history window, so a task
+    that moved more than 100 messages ago is still listed.
+  - `finished` is one page of the session's finished command tasks, newest
+    finish first; `has_more` with `next_cursor` walks it with no gap and no
+    repeat. The query includes only `shell_execute` before applying the page
+    limit, so other tools do not consume slots. Questions and secret requests
+    are listed only in `live` while they wait.
+  - One item carries `task_id`, `tool_call_id`, `tool_name`, `arguments` (the
+    display projection the ordinary row uses, names only for a secret request),
+    `state`, `started_at`, optional `moved_at`/`finished_at`/`runtime_ms` and no
+    output. `state` is the durable status name (`running`, `awaiting_user`) for
+    a live task and the delivered outcome (`done`, `error`, `cancelled`,
+    `timedOut`, `interrupted`) for a finished one. A finished task's
+    `finished_at` is its finish transition and `started_at` is that minus
+    `runtime_ms` when the delivered entry carries the runtime, else the record's
+    move time. While the entry is still owed (delivery waits for an active
+    turn), the item already carries the state, arguments and runtime that entry
+    will hold.
+  - Errors under `payload.error`: `invalid_request` (no `session_id`),
+    `invalid_limit`, `invalid_cursor` (malformed or another session's cursor).
+- **Command: `get_background_task_output` (Client → Agent, Task 927)**
+  - Payload: `{"request_id": "uuid", "session_id": "uuid", "task_id": "uuid"}`.
+  - Reply: `background_task_output`
+    ```json
+    {"request_id": "uuid", "session_id": "uuid", "task_id": "t1",
+     "state": "running", "output": "...", "truncated": true}
+    ```
+  - A running task answers its latest partial output from the live registry,
+    bounded to the last 8000 characters (`truncated: true` when cut). A finished
+    task answers its delivered result from the stored second entry: the pinned
+    `Output:` section, and for a card answer the entry text itself (a finished
+    question or secret request still answers by its task id, though the list
+    does not show it). A finished shell result carried as one JSON result
+    envelope keeps the whole envelope and applies the same 8000-character tail
+    bound to its `output` field (`truncated: true` when cut), so the Client can
+    still parse it; plain delivered text keeps the ordinary whole-text bound.
+    While that
+    entry is still owed, the reply is the delivery owner's settled result
+    projected exactly as the entry will be, under the same bound. Another
+    session's task or an unknown id answers `error` with code `task_not_found`;
+    a missing `session_id` or `task_id` answers `invalid_request`.
+  - A secret request never answers a value: its `arguments` are field names only
+    and its delivered answer names the stored fields, never what the user typed.
+- **Live counts signal (Agent → Client, Task 927):** every committed change to a
+  session's `background_tool_tasks` rows (a task moves, waits, resumes, ends, is
+  cancelled or is removed) publishes, only when the counts changed, one
+  `session.background_tasks_changed` event on the same family channel as the conversation's
+  other events:
+  ```json
+  {"session_id": "uuid", "background_tasks": {"running": 1, "awaiting": 0}}
+  ```
+  It always carries both counts, so the last task ending publishes
+  `{"running": 0, "awaiting": 0}` and the Client clears the count; a deadline,
+  fingerprint or `delivered` rewrite changes no count and publishes nothing.
+  An older Client ignores the event rather than treating it as conversation activity.
+- **`sessions_list` rows (Task 927):** each session row carries the same
+  `background_tasks` summary, read in one query for the whole page, and omits
+  the field when both counts are zero, so a session with no background task
+  answers exactly as before.
 
 ## 5. Runtime-Owned Suspension Flow (Permissions & Ask User)
 
@@ -1591,7 +1700,7 @@ Canonical conversation events carry ownership and presentation identities indepe
 | `tool_use`, `tool_result` | `run_id` | `tool_call_id` |
 | every canonical envelope | unchanged | opaque string `event_id` |
 
-A model step begins before each LLM invocation. Deltas merge only within that step; a later invocation after a tool or steer creates a new step. Tool use/result merge only when their `tool_call_id` matches. A final answer replaces only the running projection for its own `model_step_id` and preserves earlier completed thoughts. In a parallel tool group, a finished non-media call publishes its live completion event after its own checkpoint write without waiting for slower siblings, while durable history rows still land in original call order when the batch commits.
+A model step begins before each LLM invocation. Deltas merge only within that step; a later invocation after a tool, a steer, or a flushed machine-entry continuation creates a new step. Tool use/result merge only when their `tool_call_id` matches. A final answer replaces only the running projection for its own `model_step_id` and preserves earlier completed thoughts. In a parallel tool group, a finished non-media call publishes its live completion event after its own checkpoint write without waiting for slower siblings, while durable history rows still land in original call order when the batch commits.
 
 `tool_use` also carries the `model_step_id` that produced the call and closes that thought projection as completed. An active-run `stopped` event carries `run_id + model_step_id`, plus `kept_request_ids` when it keeps the cards of background-owned calls; the client removes only that unfinished projection. Recovery-only Stop may omit `model_step_id` and must preserve every stored thought because it has no active model projection to cancel.
 

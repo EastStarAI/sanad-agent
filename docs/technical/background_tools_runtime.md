@@ -71,6 +71,56 @@ contract as it is now, with the restart rules in one place.
   still lists the call in `currently_executing_tools`: session recovery owns it
   then.
 
+## The Client's task source
+
+Task 927 makes the Agent the Client's source of background tasks, so the panel
+and the sidebar never depend on the loaded history window. Everything is
+additive and announced by the `task_source` member of `background_tools_v1`;
+the wire shapes live in §4.7 of
+[communication_protocols.md](communication_protocols.md).
+
+- `BackgroundTaskQueryHandler`
+  (`interfaces/platforms/sanad_gateway/handlers/`) owns the two reads.
+  `get_background_tasks` answers the session's live tasks (`running` and
+  `awaiting_user`) from the durable rows plus the registry, and one keyset page
+  of finished command tasks, newest finish first (10 by default, 50 at most,
+  opaque session-bound cursor). A finished question or secret request is
+  filtered out by the page query (`commandsOnly`), so the page still has its
+  full size and the cursor is right with them in between; those tools appear
+  only in `live` while they wait, and the model's own `findListForSession` view
+  is unchanged. `get_background_task_output` answers a running task's
+  latest partial output from the registry (bounded to the last 8000
+  characters) and a finished task's delivered result from its stored second
+  entry: the pinned `Output:` section, or the entry text itself for a card
+  answer. A finished shell result carried as one JSON result envelope keeps the
+  whole envelope and applies the 8000-character tail bound only to its `output`
+  field, so the Client can still parse it; plain delivered text keeps the
+  ordinary whole-text bound. Another session's task is `task_not_found`.
+  Neither read reads the
+  loaded history page. While a finished task's second entry is still owed
+  (delivery waits for an active turn or a compaction), both reads take the
+  projection from the owning `BackgroundResultDeliveryService`
+  (`pendingSecondEntry`): the state, arguments and runtime that entry will
+  carry, and its rendered output bounded the same way, so a
+  read during the wait and after delivery agree.
+- A finished task's outcome, arguments and runtime are found after a restart
+  from the two durable rows that survive it: the `background_tool_tasks` row
+  (`delivered`, its `result_message_id` = `background:<taskId>`, and the
+  move/finish instants) and the second-entry message row, whose metadata
+  carries `background_task_status`, `background_tool_arguments` (the same
+  display projection the ordinary row uses, names only for a secret request)
+  and `background_runtime_ms`. A restored terminal record with no pending
+  delivery answers from the record and claims no runtime.
+- `BackgroundTaskSummaryPublisher` (`interfaces/runtime/`) publishes a
+  session's new counts (`{running, awaiting}`) on the family channel as `session.background_tasks_changed`
+  whenever a committed `background_tool_tasks` write changes them;
+  the repository reports each committed write, and an unchanged count (a
+  deadline or fingerprint rewrite, the `delivered` transition) publishes
+  nothing. Ending the last task publishes zeros, so the Client can clear its
+  indicator.
+- `sessions_list` rows carry the same summary, read by one grouped query for
+  the whole page, and omit it when both counts are zero.
+
 ## Restart
 
 The registry is empty after a restart; the durable records are the only truth.
@@ -261,9 +311,17 @@ ordinary tool-call precedence is unchanged. The tab projects
 through `BackgroundTasksProjection`, which gates the per-task work on a cheap
 change signal: the background-relevant events compared by identity plus the
 session's waiting list compared by value, so a streamed text delta re-projects
-nothing while both live transitions update the row immediately.
+nothing while both live transitions update the row immediately. When the Agent
+advertises `background_tools_v1.task_source`, the tab and the status pill instead
+read the Agent list once through `BackgroundTaskSourceCubit`
+(`get_background_tasks`, keyset page of 10) and the history-only projection is
+only the fallback for an older Agent. A list-change refresh keeps every page
+already loaded: it re-reads enough rows to cover what the list currently shows
+(capped at the Agent's 50-row page), follows the cursor only while more loaded
+finished rows remain, and on a failed refresh leaves the loaded pages and
+`Load more` usable instead of clearing the list or disabling paging.
 
-The tab renders one list in two sections. "Waiting for you" holds every
+The tab renders one list in three sections. "Waiting for you" holds every
 effective pending request - question, permission, or secret - whether or not
 its task moved to the background, plus a durable `awaiting_user` task whose
 card this Client does not hold (a compact row with details); a task with a
@@ -272,18 +330,42 @@ same `ConversationPermissionCard` answerable in place (card keyed
 `waiting_request_card_<id>` inside the request-keyed list item
 `waiting_request_item_<id>`, shared `WaitingCardFrame`, reveal target keyed
 `waiting_request_<id>`); tapping the item header closes the sheet first and
-reveals the timeline card through `PendingCardRevealController`. A one-line
-summary under the sheet title states the running and waiting counts. "Running in
-the background" holds live background tasks that have no waiting card and
-renders them inside the conversation's own `ToolGroupTile` header, thin border
-and side chevron (`body` carries the shared one-line tool rows: localized
-`Running: <command>` title, layers mark and stop action directly after it, the
-ticking duration at the end, no long
-task id, and expandable details). Section headers keep the complete localized
-title (wrapped when narrow, never ellipsized), the plain count, and the
-small-text Skip all / Stop all action directly after the title in reading order,
-never pushed to the far edge or overlapping; bulk Stop is disabled while the
-Agent is offline. Skip all sends `allowed: false` with
+reveals the timeline card through `PendingCardRevealController`. The summary
+under the sheet title states the running and waiting counts from the
+same `BackgroundTasksView` the status pill reads, as two icon-and-text parts
+(`background_tasks_summary_running` with the layers icon,
+`background_tasks_summary_waiting` with the raised-hand icon) separated only
+by a gap and wrapping on a narrow panel in the text direction's order; a part
+appears only while its count is above zero, and with both counts at zero the
+summary and its padding are absent. The running section title is
+the localized `Running (N)` title with the bulk Stop action directly
+after it; the finished section title is the localized `Finished`.
+"Running" holds live background tasks that have no waiting card. A terminal
+command (running or finished) uses the conversation's ordinary terminal row
+parts: the ordinary status mark and state word, the model's description
+(command fallback), the chevron that turns when opened, Stop directly after the
+chevron, the duration at the end, and the same colours, typography, time format
+and side inset, without row dividers or a layers mark. Non-terminal running
+kinds keep their compact previous row. A running row shows the same
+`Running (N)` header; opening a running row shows its command and partial
+output, polled through `get_background_task_output` about every two seconds
+only while the row stays open and the task still runs; polling stops when the
+row closes, the task ends, the panel is hidden or the app goes to the
+background, with one final read when the task ends while open. Empty output
+reads `No output yet`; the opened body uses the same `ToolRowExpandedBox`
+terminal wrapper as the conversation row. "Finished" holds the 10 newest finished terminal commands,
+newest finish first, with failed, cancelled, timed out and interrupted rows
+keeping their ordinary state words; an opened finished row shows the command
+and result through the reused `TerminalToolTile`. A `Load more` button appears
+only while the Agent reports `has_more`, and extends the same page by its opaque
+cursor. Finished questions and secrets never appear here: the Agent's finished
+page is commands only, and questions or secrets exist only in `live` while they
+wait. Waiting section headers keep the complete localized title (wrapped when
+narrow, never ellipsized) with the plain waiting count and the small-text Skip
+all action directly after it; the running header carries its count in the
+title and Stop all directly after it, never pushed to the far edge or
+overlapping. Bulk Stop is disabled while the Agent is offline. Skip all sends
+`allowed: false` with
 `decision: 'skip'` through the same suspended-request path as a single skip and
 never runs a skipped permission's command; for a question request it sends
 `allowed: true` with one `user skipped this questions` entry per question. A
@@ -295,9 +377,10 @@ answer or cancel that never left the Client (the Agent is unreachable) removes
 nothing and shows one "not sent" message, so the pending request stays in
 sight. A finished task leaves both sections and stays in the conversation.
 
-The same `BackgroundTasksProjection` instance feeds the status indicator the
+The same `BackgroundTasksView` feeds the tab, its summary, and the status
+indicator the
 activity bar shows beside the elapsed timer: it renders one compact pill of
-non-zero icon-plus-count pairs (sync icon + running count, raised-hand icon +
+non-zero icon-plus-count pairs (layers icon + running count, raised-hand icon +
 waiting count), carries the full localized sentence ("N running in the
 background", "M waiting for you") in semantics and tooltip instead of visible
 text, counts an unheld waiting task like a waiting card, keeps the bar visible
@@ -308,7 +391,18 @@ shows the pill alone, and an idle bar with nothing to show is hidden. The pill s
 bar's natural height with vertical padding instead of inside a fixed-height
 clipping box, so a narrow bar or large text size never cuts it; section and
 activity rows never ellipsize its counts. There is one waiting list and one
-store for the tab, the indicator, and the timeline cards.
+store for the tab, the indicator, and the timeline cards. On an older Agent
+without `background_tools_v1.task_source` the tab keeps the history-only
+projection with the same ordinary terminal row look, no Finished section, and
+the sidebar shows no background pulse.
+
+The sidebar row of a stopped conversation whose Agent reports a running
+background task (`sessions_list` row or `session.background_tasks_changed`)
+shows the same working pulse as a running turn; a waiting question or
+permission keeps its own indicator first, a running conversation stays as
+today, and a session from an older Agent never pulses. Each Agent-reported
+session summary is stored per session beside the execution snapshot so the
+pulse and the list stay in step.
 
 A moved call's timeline row presents its state from that same structured
 `background` block, never from the first entry's model-directed text. An
@@ -316,13 +410,22 @@ awaiting question renders its question with the localized waiting line and keeps
 the ordinary header, so it shows the same background mark and the same Stop
 while it waits, with its waiting card unchanged and its own row collapsed until
 the reader taps it; an
-awaiting secret or permission row renders its localized waiting line in place
-of the tool body; and a cancelled, timed out or interrupted task renders its
-localized outcome. A parsed answer always wins over the state, so the row shows
+awaiting secret or permission row renders its localized waiting line outside
+an opened terminal body; and a cancelled, timed out or interrupted task renders its
+localized outcome. A moved terminal command's opened body replaces the
+empty-output placeholder with that background state line - `Waiting for you`
+while the command awaits permission, running or finished
+in the background, or the cancelled, timed out or interrupted outcome - keeping
+any earlier output above it and placing the underlined `Open background tasks`
+link on the same line when the panel is reachable and the tool is advertised
+(text only otherwise, never a button or a separate line). A parsed answer always wins over the state, so the row shows
 the real answer live and after a reload, and an older row without the block
-keeps the neutral fallback instead of a new guess. A finished background tool
-appears again at the place where its result arrived, as the same ordinary tool
-row: the Client pairs the machine-origin `background_result` entry with its call
+keeps the neutral fallback instead of a new guess. A finished background terminal
+command joins the ordinary contiguous tool run at the place where its result
+arrived. Non-terminal and unnamed results stay standalone. The completed terminal
+title reads `Finished in the background`
+instead of `Ran`, while failed, cancelled and timed out keep their words: the
+Client pairs the machine-origin `background_result` entry with its call
 by task id and draws the entry through the ordinary tile (same icon, name,
 arguments, duration and expandable output; a question with its answer; secret
 names and outcome, never values), with the ordinary terminal states for failed,
@@ -394,11 +497,17 @@ when the Background tasks panel is reachable and the scope advertises that tool,
 the mark is a tappable control keyed `tool_open_background_tasks_<callId>` that
 opens the panel, otherwise it is a quiet tooltip. The start controls are icon-only
 and only for live work: a foreground running call gets Send to background
-(`Icons.layers_outlined`, key `tool_send_to_background_<callId>`), a call whose
+(`Icons.layers_outlined`, key `tool_send_to_background_<callId>`) unless its
+event carries `background_move: false`, a call whose
 background task is running gets Stop (`Icons.stop_rounded`, key
 `tool_cancel_call_<callId>`) in the same muted action colour as Send, never the
 error or primary colour, and a settled call gets nothing. The Background tasks
-list renders the same row with the same heights. No phone row wraps the task id. While
+list reuses the conversation row's shared parts in `tool_row.dart` - the
+`ToolRowHeader` shell, `ToolRowRunningMark`/`ToolRowFileMark` status marks,
+`ToolRowTitle`/`ToolRowTitleText` title styling with chevron and error
+adornments, `ToolRowSettledDuration`, and the `ToolRowExpandedBox`
+terminal wrapper - so both rows keep the same heights and appearance; the
+panel passes no background mark. No phone row wraps the task id. While
 the Agent is offline the Background tasks list disables its stop icon with a
 localized offline tooltip, live and in the phone sheet, instead of dropping a
 cancel request on a closed connection. The plus-menu availability check
@@ -407,6 +516,27 @@ cancel request on a closed connection. The plus-menu availability check
 of presenting as an unsupported Agent.
 
 ## Stop
+
+A `background_task` `stop` is the model ending its own task: the registry
+cancels the task scope with `RunCancellationReason.assistantStop`, so the
+command result says `Command stopped by the assistant.` with terminal reason
+`stopped_by_assistant` and the second entry says `cancelled by the assistant`.
+The durable task state stays `cancelled`. The user's own Stop (tool-row x,
+panel stop icon, list Cancel), a timeout, session deletion and a restart keep
+their exact wording and state. A claimed call whose scope closes while it runs
+reports `Error: Command stopped by the assistant.` for that stop alone.
+A question or secret wait, including one restored after restart, instead says
+that the task was cancelled by the assistant and the request was not answered.
+
+The `list` action is bounded: every live task (running or awaiting the user),
+then the 5 most recently finished tasks, then one line with the count of older
+finished tasks when there are any. `BackgroundToolTaskRepository.findListForSession`
+builds that view from the same `findUnfinishedTasksForSession` live rows and the
+first `findFinishedPage` page (`updated_at`, `task_id` finish order) plus the
+finished count, so it never reads the whole table and the list action and the
+Client's paged source cannot disagree. `output` and
+`stop` still resolve any task id of the conversation, including an unlisted
+finished one.
 
 Stop ends the session's interactive waits but not a call the background still
 owns. `SessionStopCoordinator` keeps the checkpoint of every card whose call
@@ -433,7 +563,7 @@ wrapper that adds them to every background-capable tool's spec. Each capable
 tool supplies only its wording (`BaseTool.backgroundWording`): `shell_execute`
 speaks of the command and alone carries the sentence about `&`, `nohup` and
 repeated checks; `system_ask_user` speaks of the question card and its answer;
-`system_request_secret` speaks of the secret form and its result.
+the `request` action of `system_secrets` speaks of the secret form and its result; `save`, `delete` and `list` behave as non-background tools and never move.
 `system_ask_user` returns an answer received in the foreground to the same
 turn. With `background: true` the card shows and the turn continues at once;
 after `background_after_ms` a still-waiting card moves to the background.
@@ -444,17 +574,39 @@ minute) and clamps to `1000..600000`; its description states that default and
 range, built from the same constants. `timeout_ms` has no default and bounds
 the whole call, in the background too. Both durations are in milliseconds.
 
+## Background tools group
+
+`ToolGroups.backgroundTasks` is one all-together group holding `background_task`
+and the background arguments of every capable tool. Switching it off in the
+global baseline or a workspace makes `LocalRuntimeCatalog.buildTools` apply
+`turnAllowsBackgroundTools(request.metadata) && toolGroupPolicy.isGroupEnabled(ToolGroups.backgroundTasks)`
+to `ToolsRegistry.applyBackgroundToolsAllowed`. The model then sees neither
+`background_task` nor `background`/`background_after_ms` (description sentence
+included), `timeout_ms` stays, and the executor passes `allowMove: false` so
+arguments, the move timer, and manual move requests cannot move a call. Tasks
+already running keep running, deliver, and remain stoppable from the Background
+tasks panel. `background_tools_v1` stays advertised because it is device-level
+and also gates the panel list and Stop controls. Instead, a background-capable
+call's `tool_use` start event carries the additive `background_move: false` flag
+when the effective policy disallows moving (global or workspace group off, or a
+foreground-only turn); absent means allowed, so older peers keep their behavior.
+The Client hides only Send to background when the flag is false; Stop, the mark,
+the panel, its menu entry and the inline link stay. A still-running call rebuilt
+from history receives the same flag from the checkpoint's `tool_background_move`
+metadata.
+
 ## Delegated runs
 
-A turn started by `sanad run` completes on its first `turn_completed`, and a
-`delegate_task` sub-runner returns on its first final message, so neither can
-receive a later background result.
+`sanad run` and `delegate_task` finish on their first terminal answer. Neither
+starts background work. A `sanad run --session` turn can still receive the
+result of an already-running task started by an earlier turn in that session.
 
 - `sanad run` reuses its existing per-turn `run_command` metadata marker
   (`runCommandTurnMetadataKey`). `LocalRuntimeOrchestrator.buildSessionMetadata`
   strips it so it never persists as session metadata; a later owner turn in the
   same conversation keeps the full feature.
-- `LocalRuntimeCatalog.buildTools` applies `turnAllowsBackgroundTools(request.metadata)`
+- `LocalRuntimeCatalog.buildTools` applies
+  `turnAllowsBackgroundTools(request.metadata) && toolGroupPolicy.isGroupEnabled(ToolGroups.backgroundTasks)`
   to `ToolsRegistry.applyBackgroundToolsAllowed`; `DelegateTaskTool` sets it to
   `false` on its sub-runner's registry and attaches a `RunCancellationScope`
   around `subAgent.sendMessage`, so the production sub-turn arms `timeout_ms`

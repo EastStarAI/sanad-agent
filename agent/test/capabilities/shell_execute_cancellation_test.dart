@@ -60,6 +60,47 @@ void main() {
     );
 
     test(
+      'assistant stop reports the assistant wording',
+      () async {
+        final scope = RunCancellationScope(
+          sessionId: 'session-assistant-stop',
+          runId: 'run-assistant-stop',
+          workItemId: 'work-assistant-stop',
+          generation: 1,
+        );
+        final tool = ShellExecuteTool(workspacePath: workspaceDir.path);
+        final command = Platform.isWindows
+            ? 'ping -n 60 127.0.0.1 > nul'
+            : 'tail -f /dev/null';
+
+        final executeFuture = tool.execute(
+          {'command': command, 'timeout_ms': 60000},
+          context: ToolContext(
+            sessionId: scope.sessionId,
+            cancellationScope: scope,
+            runId: scope.runId,
+            generation: scope.generation,
+          ),
+        );
+
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        await scope.cancel(reason: RunCancellationReason.assistantStop);
+
+        final resultString = await executeFuture;
+        final result = jsonDecode(resultString) as Map<String, dynamic>;
+
+        expect(result['isError'], isTrue);
+        expect(
+          result['output'],
+          contains('Command stopped by the assistant.'),
+        );
+        expect(result['output'], isNot(contains('cancelled by user')));
+        expect(result['terminal_reason'], 'stopped_by_assistant');
+      },
+      skip: Platform.isWindows,
+    );
+
+    test(
       'timeout and user cancellation do not publish duplicate terminals',
       () async {
         final scope = RunCancellationScope(

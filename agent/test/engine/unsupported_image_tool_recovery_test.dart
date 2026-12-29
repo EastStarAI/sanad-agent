@@ -32,6 +32,7 @@ import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/runner_context_projector.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -589,7 +590,7 @@ model_capabilities:
         admissionId: 'adm-attach-1',
       );
 
-      final projected = await AgentRunner.projectUserAttachmentsForProvider(
+      final projected = await RunnerContextProjector.projectUserAttachmentsForProvider(
         store: store,
         sessionId: session.sessionId,
         messages: [

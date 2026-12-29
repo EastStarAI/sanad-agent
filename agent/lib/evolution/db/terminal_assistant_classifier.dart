@@ -85,7 +85,7 @@ class TerminalAssistantClassifier {
      WHERE nx.session_id = $alias.session_id
        AND nx.id > $alias.id
        AND (nx.history_status = '${MessageHistoryIdentity.active}' OR nx.history_status IS NULL)
-       AND COALESCE(json_extract(nx.data, '\$.metadata.${MessageHistoryIdentity.originKindKey}'), '') != '${MessageHistoryIdentity.backgroundResultOriginKind}'
+       AND COALESCE(json_extract(nx.data, '\$.metadata.${MessageHistoryIdentity.originKindKey}'), '') NOT IN ('${MessageHistoryIdentity.backgroundResultOriginKind}', '${MessageHistoryIdentity.hookOriginKind}')
      ORDER BY nx.id ASC
      LIMIT 1
    ), 1) = 1

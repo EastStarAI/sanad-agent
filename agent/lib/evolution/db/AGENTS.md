@@ -34,7 +34,7 @@ This contract applies to `agent/lib/evolution/db/`.
 - Composition facades may delegate but must not duplicate SQL or maintain parallel state.
 - Session database responsibilities are decomposed into cohesive owners behind the `SessionDB` facade:
   - `SessionRepository`: session lifecycle, metadata, titles, and workspace records.
-  - `SessionMessageRepository`: message replace, append and read, projection, and originating tool-call lookup; it delegates history-page reads to `SessionHistoryPageReader`. It is the only owner of the history-rewrite algorithm.
+  - `SessionMessageRepository`: message replace, append and read, projection, originating tool-call lookup, and the bounded active-row read by message ids (`activeMessagesByMessageIds`, one session-scoped query that a finished background task's output read uses without loading history); it delegates history-page reads to `SessionHistoryPageReader`. It is the only owner of the history-rewrite algorithm.
   - `SessionHistoryPageReader` (`session_history_page_reader.dart`): persisted history page assembly, keyset cursor validation, byte budgeting, and the per-page `displayed_history_generation` token, read inside one snapshot; `SessionMessageRepository.getPersistedMessagePage` only delegates to it.
   - `ScheduledTaskRepository`: every `scheduled_tasks` read and write (create/upsert, single read, ordered list, delete) plus the schema-tolerant `inspectScheduledTasks` read (PRAGMA/SELECT only; missing and pre-112 tables) used by read-only inspection; the table schema and its additive migration live in `schema/scheduling_schema.dart` and stay reachable as `AgentStateDatabase.migrateScheduledTasks` for the migration suites.
   - `ScheduledTaskRepository` write authority: `owner_kind` is written once at insert and is immutable afterwards — no save and no method may change it. The six editable settings (`name`, `conversation_mode`, `run_session_id`, `workspace_id`, `provider_instance_id`, `model`) are insert-only in `saveScheduledTask`, so a scheduler re-save with legacy parameters preserves them byte-for-byte, and `updateScheduleSettings` (omit keeps, null clears, `owner_kind` never touched) is their single edit path.
@@ -73,12 +73,18 @@ This contract applies to `agent/lib/evolution/db/`.
 - Persist `message_id`, `turn_id`, `history_status`, `input_kind`, and
   `origin_message_id` as first-class message columns. Normal reads return
   `active` rows only; superseded rows stay stored.
-- A machine-origin entry (a finished background task result) is marked by
-  `origin_kind: background_result` in metadata, never by `input_kind`: that
-  column keeps meaning `root_turn` versus legacy `steer`, so a reader that
-  treats a null kind as a root input is protected by the origin check instead.
-  Machine entries are never a root or last user, a title or search source, or a
-  fork root, and the route-notice next-root lookup skips them.
+- A machine-origin entry (a finished background task result or a configured
+  hook's output) is marked by `origin_kind` (`background_result` or `hook`) in
+  metadata, never by `input_kind`: that column keeps meaning `root_turn` versus
+  legacy `steer`, so a reader that treats a null kind as a root input is
+  protected by the origin check instead. `MessageHistoryIdentity.isMachineOrigin`
+  is the single predicate; SQL lookups for root/last user, next root, and
+  terminal-assistant classification exclude both kinds and never only
+  `background_result`. Machine entries are never a root or last user, a title
+  or search source, or a fork root, and the route-notice next-root lookup skips
+  them. Hook entries are neutral context for the model (`hookOutputLabel`), not
+  untrusted tool output, and remain counted in history `messageCount` while
+  excluded from user-message counts.
 - New steered user rows and send-now promoted rows of one batch are persisted\n  as ordinary `input_kind: root_turn` rows with their own `message_id` and raw\n  `request_id`; promoted rows of one batch share one fresh batch `turn_id`\n  owned by the first receipt-order anchor. `input_kind: steer` is legacy\n  read-only compatibility and
   schema initialization never rewrites legacy embedded steer rows.
 - `sessions.history_revision` is independent from execution and route revisions. Soft rewind revalidates the exact active replay-eligible root row (`message_id`, `turn_id`, `request_id`), supersedes that row and every later active row, calls `CompactionRewindSupersessionRepository` to mark terminal `session_compaction_operations` rows whose retained-tail end is at or after the target row superseded with `superseded_by_turn_id` in the same transaction (completed/failed status, summary, and diagnostics stay stored for diagnostics lookup; marked rows leave active boundary reads, lifecycle hydration, and fork cloning; in-flight `started` rows stay owned by their lifecycle; compaction is non-destructive, so earlier active rows resume projection), and accepts the replacement user record in one transaction with that compare-and-swap.

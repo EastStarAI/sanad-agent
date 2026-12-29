@@ -494,6 +494,76 @@ void main() {
       );
     });
 
+    testWidgets('the background group row localizes its copy, icon, and switch', (
+      tester,
+    ) async {
+      groupsClient.extraGroups = const [
+        ToolGroupEntry(
+          id: 'background_tasks',
+          toolCount: 1,
+          enabled: true,
+          kind: ToolGroupControlKind.allTogether,
+          copyKey: 'tool_group.background_tasks',
+          title: 'Agent fallback title',
+          description: 'Agent fallback description',
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'background_task',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: false,
+            ),
+          ],
+        ),
+      ];
+      await _pumpToolsTab(tester, device);
+
+      final row = find.byKey(
+        const Key('capabilities_tool_group_core:background_tasks'),
+      );
+      expect(row, findsOneWidget);
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('Background tasks'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.byIcon(Icons.layers_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('1 tool · one switch'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(row);
+      await _pumpFrames(tester);
+      expect(
+        find.text(
+          'Let the agent run tasks in the background and keep working while they finish.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_switch_core:background_tasks')),
+      );
+      await _pumpFrames(tester);
+      expect(groupsClient.lastWrittenGroupId, 'background_tasks');
+      expect(groupsClient.lastWriteScope, ToolControlScope.workspace);
+      expect(groupsClient.writtenValues, contains(false));
+    });
+
     testWidgets('an empty group is not a row', (tester) async {
       groupsClient.extraGroups = const [
         ToolGroupEntry(id: 'other', toolCount: 0, enabled: true),

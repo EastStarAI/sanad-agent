@@ -378,6 +378,24 @@ Clarifying questions divide groups: the running ask-user call remains hidden
 while the composer presents the question, and completed question/answer content
 appears without a redundant generic tool header.
 
+Every tool without a dedicated view uses the fields view: its row names the real
+service and tool plus the main input (`ClickUp: Get Task  TASK-12`), a deferred
+call through `tool_call` reads that real name and arguments from inside the
+bridge, and the opened body lists the inputs as readable name/value fields, a
+thin divider, then the result as fields or text instead of JSON. Nested objects
+show their telling value or indented fields and a list is one line per item; a
+plain or unparsable result stays text, an MCP `content` block wrapper shows its
+text, and long text renders through the Markdown renderer. `Show original JSON`
+swaps the body for the raw input and output and back, with its Arabic
+counterpart in the catalog. A
+running tool shows its input as fields, and a bridged file, terminal, web,
+question, skill or image call keeps the view of its real name when it works by
+itself. Field names stay on the start side of the LTR tool body while each
+value keeps its own text direction, and a very large result is bounded in the
+fields view while the raw view stays complete. Group headers count a bridged
+call under its real tool. Fields-view Markdown is inert; bridged dedicated
+views keep their links but do not load inline Markdown images automatically.
+
 While the agent is working:
 
 - a normal send can steer the active run at the next safe boundary;

@@ -49,6 +49,11 @@ This contract applies to `agent/lib/capabilities/`.
 - Connector groups are never stored in this document. Their state stays with the connector's own `enabled` flag and `disabledTools` list, which `McpRuntimeManager` already enforces on reconnect and on execution; the tool documents add only `disabled_connectors` and per-connector-tool narrowing and never mutate connector configuration, credentials, or OAuth. A connector tool is reported by its connector entry (never copied into an agent group), and its name is the source `original_name` when the server reports one, falling back to `mcp__<server>__<tool>`.
 - A group id a build does not classify is refused by the write path (`unsupported_group`) instead of being stored as a switch that names no members.
 
+## SessionStart Hooks Boundary
+- `capabilities/hooks/` is the sole owner of configured SessionStart hooks: settings parsing, command execution, the turn/compaction gates, and machine-entry delivery. Hooks come only from the Home-owned general and workspace settings files through `SanadSettingsStore`; the project folder's `.sanad/settings.json` is never a hook source and its legacy migration drops `hooks`.
+- Hooks are user-configured commands, never model tool calls or workspace policy. A hook command runs through the shared shell launcher with `ChildProcessPurpose.hook` (Direct environment minus Sanad credentials, no user secrets or request overrides), its own process tree, timeout, and cancellation. Failures add no output and log one warning without output; combined output is bounded to 50,000 characters with a visible truncation note.
+- Hook output is one machine-origin entry (`origin_kind: hook`) appended through the runner's `appendMachineEntry`, never a second history writer, root user input, title/search/fork root, or user-message count. The model sees the neutral hook-output label, never the untrusted tool-output wrapper. Startup/resume fire at most once per conversation per process; compact fires only after completed compaction; the sub-agent `sendMessage` path is not hooked.
+
 ## Replay and Identity
 - Tool restart replay defaults to unsafe and requires explicit opt-in by the tool contract.
 - Carry tool-call identity through execution context, permission checkpoints, resumed results, persistence, and canonical history.

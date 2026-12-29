@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/workspace_file_content_policy.dart';
+import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
 import 'package:test/test.dart';
 
@@ -239,6 +241,145 @@ void main() {
           _refusedWith(WorkspaceFileReadErrorCode.protectedPath),
         );
         expect(harness.opened, 0);
+      });
+    });
+
+    group('managed workspace', () {
+      test('opens, pages and refreshes a managed workspace file', () async {
+        harness.useManagedWorkspace();
+        if (!Platform.isWindows) {
+          final alias = Link(p.join(harness.tempPath, 'parent-alias'))
+            ..createSync(harness.tempPath);
+          final aliasedHome = p.join(alias.path, 'state');
+          setSanadHomeOverride(aliasedHome);
+          setSanadStateHomeOverride(aliasedHome);
+        }
+        await harness.write('notes.txt', 'first\nsecond');
+        final reader = harness.buildReader();
+        final page = await harness.read(reader, 'notes.txt', limit: 1);
+        expect(page.content, 'first');
+        final next = await harness.read(
+          reader,
+          'notes.txt',
+          offset: page.nextOffset!,
+          limit: 1,
+          expectedRevision: page.revision,
+        );
+        expect(next.content, 'second');
+        await harness.write('notes.txt', 'updated');
+        expect((await harness.read(reader, 'notes.txt')).content, 'updated');
+      });
+
+      test('a split state home does not get the managed exception', () async {
+        harness.useManagedWorkspace();
+        await harness.write('notes.txt', 'private state');
+        final identity = Directory(p.join(harness.tempPath, 'identity'))
+          ..createSync();
+        setSanadHomeOverride(identity.path);
+        final reader = harness.buildReader();
+        await expectLater(
+          harness.read(reader, 'notes.txt'),
+          _refusedWith(WorkspaceFileReadErrorCode.protectedPath),
+        );
+        final managed = Directory(
+          p.join(
+            identity.path,
+            SanadHomeBootstrap.managedWorkspacesDirectoryName,
+            'demo',
+          ),
+        )..createSync(recursive: true);
+        harness.trustedRoots[_workspaceId] = managed.path;
+        File(p.join(managed.path, 'notes.txt')).writeAsStringSync('workspace');
+        expect((await harness.read(reader, 'notes.txt')).content, 'workspace');
+      });
+
+      test(
+        'keeps other protected roots and workspace metadata refused',
+        () async {
+          final managed = harness.useManagedWorkspace();
+          await harness.write('restricted/notes.txt', 'private');
+          await harness.write('.sanad/notes.txt', 'private metadata');
+          await harness.write('.ssh/id_ed25519', 'credential');
+          final reader = harness.buildReader(
+            protectedRoots: () => [
+              harness.stateDir.path,
+              harness.pathOf('restricted'),
+            ],
+          );
+          for (final path in ['restricted/notes.txt', '.sanad/notes.txt']) {
+            await expectLater(
+              harness.read(reader, path),
+              _refusedWith(WorkspaceFileReadErrorCode.protectedPath),
+            );
+          }
+          await expectLater(
+            harness.read(reader, '.ssh/id_ed25519'),
+            _refusedWith(WorkspaceFileReadErrorCode.credentialFile),
+          );
+          harness.trustedRoots[_workspaceId] = p.join(managed.path, '.sanad');
+          await expectLater(
+            harness.read(reader, 'notes.txt'),
+            _refusedWith(WorkspaceFileReadErrorCode.protectedPath),
+          );
+        },
+      );
+
+      test(
+        'keeps state files refused with the workspace at or above state home',
+        () async {
+          harness.useManagedWorkspace();
+          File(
+            p.join(harness.stateDir.path, 'state.db'),
+          ).writeAsStringSync('secret');
+          final other = Directory(p.join(harness.stateDir.path, 'other'))
+            ..createSync();
+          File(p.join(other.path, 'file.txt')).writeAsStringSync('secret');
+          final reader = harness.buildReader();
+          harness.trustedRoots[_workspaceId] = harness.stateDir.path;
+          await expectLater(
+            harness.read(reader, 'state.db'),
+            _refusedWith(WorkspaceFileReadErrorCode.protectedPath),
+          );
+          await expectLater(
+            harness.read(reader, 'other/file.txt'),
+            _refusedWith(WorkspaceFileReadErrorCode.protectedPath),
+          );
+          harness.trustedRoots[_workspaceId] = harness.workspace.parent.path;
+          await harness.write('notes.txt', 'workspace file');
+          await expectLater(
+            harness.read(reader, 'managed/notes.txt'),
+            _refusedWith(WorkspaceFileReadErrorCode.protectedPath),
+          );
+          harness.trustedRoots[_workspaceId] = harness.tempPath;
+          await expectLater(
+            harness.read(reader, 'state/state.db'),
+            _refusedWith(WorkspaceFileReadErrorCode.protectedPath),
+          );
+        },
+      );
+
+      test('refuses a link from a managed workspace into state home', () async {
+        if (Platform.isWindows) return;
+        harness.useManagedWorkspace();
+        File(
+          p.join(harness.stateDir.path, 'state.db'),
+        ).writeAsStringSync('secret');
+        final other = Directory(p.join(harness.stateDir.path, 'other'))
+          ..createSync();
+        File(p.join(other.path, 'file.txt')).writeAsStringSync('secret');
+        Link(
+          harness.pathOf('db-link'),
+        ).createSync(p.join(harness.stateDir.path, 'state.db'));
+        Link(harness.pathOf('other-link')).createSync(other.path);
+        final reader = harness.buildReader();
+        await expectLater(
+          harness.read(reader, 'db-link'),
+          _refusedWith(WorkspaceFileReadErrorCode.symlinkRefused),
+        );
+        await expectLater(
+          harness.read(reader, 'other-link/file.txt'),
+          _refusedWith(WorkspaceFileReadErrorCode.symlinkRefused),
+        );
       });
     });
 
@@ -600,7 +741,26 @@ class _Harness {
   }
 
   Future<void> tearDown() async {
+    setSanadHomeOverride(null);
+    setSanadStateHomeOverride(null);
     if (_temp.existsSync()) await _temp.delete(recursive: true);
+  }
+
+  /// Registers a folder inside the state home's managed workspaces directory
+  /// as the trusted workspace and points the reader's state home there.
+  Directory useManagedWorkspace({String name = 'managed'}) {
+    setSanadHomeOverride(stateDir.path);
+    setSanadStateHomeOverride(stateDir.path);
+    final managed = Directory(
+      p.join(
+        stateDir.path,
+        SanadHomeBootstrap.managedWorkspacesDirectoryName,
+        name,
+      ),
+    )..createSync(recursive: true);
+    workspace = managed;
+    trustedRoots[_workspaceId] = managed.path;
+    return managed;
   }
 
   Future<void> write(String relativePath, String content) async {

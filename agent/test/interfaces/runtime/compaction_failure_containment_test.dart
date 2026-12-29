@@ -439,6 +439,25 @@ void main() {
     );
 
     group('Pre-claim preparation failure containment', () {
+      test('runner construction failure releases manual admission', () async {
+        var attempts = 0;
+        getIt.registerFactoryParam<AgentRunner, String, void>((_, _) {
+          attempts++;
+          throw StateError('runner unavailable');
+        });
+
+        for (final requestId in ['req-first', 'req-retry']) {
+          final result = await orchestrator.handleCompactCommand(
+            sessionId: 'session-alpha',
+            requestId: requestId,
+          );
+          expect(result['outcome'], 'failed');
+          expect(result['failure_stage'], CompactionFailureStage.preparation);
+        }
+        expect(attempts, 2);
+        expect(boundaryRepo.findStartedForSession('session-alpha'), isNull);
+      });
+
       test('unsupported thinking selection in runner preparation is contained without creating claim', () async {
         const thinkingError = ThinkingSelectionException(
           code: ThinkingSelectionErrorCode.capabilityUnsupported,

@@ -17,7 +17,8 @@ A missing Required row stops `tracker` mode: use its fallback, or stay in `local
 | Custom fields of type number, single list, multi list, and boolean | D4, D8, D44, D47 | Record the value in a tag or in the card description and read it from there. |
 | Tags compared case-insensitively | D5 | Normalize case in the CLI before every compare and write. |
 | Subtasks and a blocking relation | D10 | Link parent and children in the description and record the blocker as a tag or link. |
-| Comments carrying their author | D6 | The badge line names the role and tag; the key's user is taken as the author. |
+| Comments carrying their author | — | Take the key's user as author when known. If the watcher cannot identify the author, use `local` mode unless the account contract's fallback applies. |
+| An assignee per card, and a separate account per coordinator or planner | — | Use the tag and signature fallback in the [account contract](../SKILL.md#3-communication). |
 | Attachments | D8, D32 | Keep the file beside the task and link it in a comment. |
 | Saved filtered queries | D9, D40 | Run the same filter as an ad-hoc query; the view stays transient and capped. |
 | Import, export, and backup | D28, T6, D30 | Missing import: an owner-approved manual import path, or `local` mode. Missing native backup: the inbox event log plus a one-time export when export exists; with no usable baseline export, `local` mode. |
@@ -50,6 +51,7 @@ Required:
 - [ ] Are tags compared case-insensitively?
 - [ ] Does it have subtasks and a blocking relation?
 - [ ] Do comments carry their author?
+- [ ] Does a card carry an assignee, with a separate account for each agent?
 - [ ] Does it accept attachments?
 - [ ] Can it save filtered queries?
 - [ ] Can its data be imported, exported, and backed up?
