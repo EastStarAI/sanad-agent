@@ -353,6 +353,8 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
         return l10n.runtimeHintLocalRuntime;
       case 'storage_full':
         return l10n.runtimeHintStorageFull;
+      case 'empty_reply':
+        return l10n.runtimeHintEmptyReply;
       default:
         return null;
     }
@@ -385,6 +387,7 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
       'tool_runtime_error' => (l10n.runtimeTitleToolRuntime, false),
       'local_runtime_error' => (l10n.runtimeTitleLocalRuntime, false),
       'storage_full' => (l10n.runtimeTitleStorageFull, false),
+      'empty_reply' => (l10n.runtimeTitleEmptyReply, false),
       _ => (null, false),
     };
     if (title == null) return notice.title;
