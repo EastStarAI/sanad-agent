@@ -51,6 +51,10 @@ Readiness (separate from the load directive): for every role named in an externa
 
 Include a scope-discipline paragraph: stay strictly inside the brief, do not re-explore or re-verify settled decisions, act once the next edit is clear, and list out-of-scope findings as a one-line follow-up.
 
+For delegated roles other than tester and ops, include this boundary in the brief only if the role's skills do not already state it: never start a runtime, an environment, or a copy of the app with any Home, even a temporary one; list what only a live run can prove in the report for the live test.
+
+A live test brief has at most six rows, the main path only.
+
 ## Delegation names
 
 Name a delegation run folder `<role>-<short branch slug>`, with `-r2`, `-r3` on repeats; mechanics belong to `delegate-task-supervisor`.
