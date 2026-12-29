@@ -360,5 +360,57 @@ exit 0
       },
       skip: Platform.isWindows,
     );
+
+    test(
+      'a git command inside a run with fsmonitor leaves no helper and the run ends',
+      () async {
+        final repo = fixture.workspace.path;
+        final agentDir = p.join(repo, 'agent');
+        await runRunnerProbeGit(repo, ['init']);
+        await runRunnerProbeGit(repo, ['config', 'user.name', 'Test']);
+        await runRunnerProbeGit(repo, ['config', 'user.email', 'test@example.com']);
+        await runRunnerProbeGit(repo, ['add', '.']);
+        await runRunnerProbeGit(repo, ['commit', '-m', 'base']);
+        await runRunnerProbeGit(repo, ['config', 'core.fsmonitor', 'true']);
+        addTearDown(() async {
+          await Process.run('git', [
+            '-c',
+            'core.fsmonitor=false',
+            '-C',
+            repo,
+            'fsmonitor--daemon',
+            'stop',
+          ]);
+        });
+        final recorded = File(p.join(repo, 'git-probe.txt'));
+        await fixture.fakeTestScript.writeAsString('''
+#!/bin/sh
+git -C "\$PWD" status --porcelain > /dev/null || exit 1
+git -C "\$PWD" config --get core.quotepath > "${recorded.path}"
+exit 0
+''');
+
+        final result = await fixture.runCli(
+          ['test', 'test/a_test.dart'],
+          callerDirectory: agentDir,
+          environment: {
+            'GIT_CONFIG_COUNT': '1',
+            'GIT_CONFIG_KEY_0': 'core.quotepath',
+            'GIT_CONFIG_VALUE_0': 'true',
+          },
+          timeout: const Duration(seconds: 20),
+        );
+        expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+        expect(recorded.readAsStringSync().trim(), 'true');
+        final daemon = await Process.run('git', [
+          '-C',
+          repo,
+          'fsmonitor--daemon',
+          'status',
+        ]);
+        expect(daemon.stdout, contains('not watching'));
+      },
+      skip: Platform.isWindows,
+    );
   });
 }

@@ -418,6 +418,7 @@ Future<int> _runSharedTestRunnerWorkload(
         ...Platform.environment,
         if (unpreparedHomePath != null) 'SANAD_HOME': unpreparedHomePath,
         sharedTestRunnerRunMarkerVariable: marker,
+        ...sharedTestRunnerFsmonitorDisabledEnvironment(Platform.environment),
       },
     );
   } on ProcessException catch (error) {
@@ -438,6 +439,23 @@ Future<int> _runSharedTestRunnerWorkload(
   await errorDone;
   await info.close();
   return sharedTestRunnerShellExit(rawExit);
+}
+
+/// Git environment that keeps `core.fsmonitor` off for the whole test tree.
+///
+/// A detached `git fsmonitor--daemon run --detach` started by the first Git
+/// command inherits the run marker and stays alive for ever, holding the slot
+/// after the tests exit. Environment config entries join any entries the caller
+/// already passed, so existing overrides keep working.
+Map<String, String> sharedTestRunnerFsmonitorDisabledEnvironment(
+  Map<String, String> environment,
+) {
+  final count = int.tryParse(environment['GIT_CONFIG_COUNT'] ?? '') ?? 0;
+  return {
+    'GIT_CONFIG_COUNT': '${count + 1}',
+    'GIT_CONFIG_KEY_$count': 'core.fsmonitor',
+    'GIT_CONFIG_VALUE_$count': 'false',
+  };
 }
 
 /// Retains the final [byteLimit] bytes of child output in a ring buffer.
