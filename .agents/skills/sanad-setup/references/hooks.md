@@ -130,6 +130,37 @@ from its environment.
   terminal. They run with the user's permissions, so inspect the command and
   confirm the user wants those side effects before saving it.
 
+## One conversation only
+
+When the user asks for a hook "in this conversation", use this recipe and never
+a workspace file. There is no separate conversation level yet: hooks live only
+in the general and workspace files.
+
+1. Tell the user there is no conversation level and explain this check. Keep
+   the hook in the general `<Agent Home>/settings.json`.
+2. Find the conversation's session id with the resolved `sanad session list`,
+   confirming the id with the user when it is not clear.
+3. Merge into the general settings file, as described above, a SessionStart
+   group whose matcher covers the requested condition (for example `compact`)
+   and whose command wraps the real command with an id check on standard input:
+
+   ```sh
+   I=$(cat); case "$I" in *'"session_id":"<SESSION_ID>"'*) <command> ;; esac
+   ```
+
+   The wrapper receives compact JSON on standard input and checks the exact
+   `session_id` field. For other conversations it prints nothing, so nothing is
+   added.
+4. Validate the JSON, read it back, and use the ordinary approval path.
+5. Check the command before reporting success: run it once with this id on
+   standard input (`{"session_id":"<id>"}`, no spaces around `:`) and once with
+   another id. Check for the intended output on a match and none on a mismatch.
+6. This recipe is for macOS and Linux, where hooks run with `sh -c`. On
+   Windows, hooks run with `cmd.exe`, which does not accept this shell syntax;
+   tell the user no Windows form is provided.
+7. When the conversation is finished, remove the entry from the general
+   settings file and keep every unrelated key and hook.
+
 ## Test and verify
 
 1. Before saving, show the exact command, condition, timeout, and settings file
