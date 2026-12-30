@@ -30,6 +30,7 @@ import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/failed_turn_pending_close_coordinator.dart';
+import 'package:sanad_agent/interfaces/runtime/work_turn_notification.dart';
 
 export 'active_run.dart';
 
@@ -170,7 +171,6 @@ class SessionTurnExecutor {
     onRecoveryRequired,
     required FutureOr<void> Function() onTurnComplete,
     FutureOr<void> Function()? onTurnClosed,
-    void Function(WorkNotificationOutcome outcome)? onWorkEnded,
   }) async {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
@@ -631,7 +631,11 @@ class SessionTurnExecutor {
         },
         onTurnClosed: () async {
           await onTurnClosed?.call();
-          onWorkEnded?.call(WorkNotificationOutcome.failed);
+          notifyWorkTurnEnded(
+            event: event,
+            turnRequest: turnRequest,
+            outcome: WorkNotificationOutcome.failed,
+          );
         },
       );
     } on ThinkingSelectionException catch (e) {
@@ -819,7 +823,13 @@ class SessionTurnExecutor {
         // retiring runner that can no longer flush its queue.
         if (wasOwner) {
           await onTurnComplete();
-          if (workOutcome != null) onWorkEnded?.call(workOutcome!);
+          if (workOutcome != null) {
+            notifyWorkTurnEnded(
+              event: event,
+              turnRequest: turnRequest,
+              outcome: workOutcome,
+            );
+          }
         }
       }
     }

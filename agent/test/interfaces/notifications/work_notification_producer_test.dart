@@ -4,7 +4,6 @@ import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
-import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
 import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';

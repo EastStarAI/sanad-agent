@@ -144,16 +144,24 @@ class NotificationPreferences extends Equatable {
         'enabled': enabled,
         'kinds': <String, String>{
           for (final kind in NotificationKind.values)
-            if (!isKindEnabled(kind))
-              // An absent default-off kind means off; only a default-on kind
-              // needs an explicit off token.
-              if (kind.isEnabledByDefault) kind.wire: _offToken
-            else if (kindUrgencyOverrides[kind] case final urgency?)
-              kind.wire: urgency.wire
-            else if (!kind.isEnabledByDefault)
-              kind.wire: _onToken,
+            if (_declarationTokenFor(kind) case final token?)
+              kind.wire: token,
         },
       };
+
+  /// One declaration token for [kind], or `null` to mean the product default.
+  ///
+  /// An absent default-off kind already means off; only a default-on kind needs
+  /// an explicit `off`, and only an enabled default-off kind needs `on`.
+  String? _declarationTokenFor(NotificationKind kind) {
+    if (!isKindEnabled(kind)) {
+      return kind.isEnabledByDefault ? _offToken : null;
+    }
+    if (kindUrgencyOverrides[kind] case final urgency?) {
+      return urgency.wire;
+    }
+    return kind.isEnabledByDefault ? null : _onToken;
+  }
 
   /// The token a declaration uses for a kind the user turned off.
   static const String _offToken = 'off';

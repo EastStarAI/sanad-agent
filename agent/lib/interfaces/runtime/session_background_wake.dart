@@ -25,43 +25,6 @@ extension SessionBackgroundWake on SessionRunOrchestrator {
   bool hasQueuedEvents(String sessionId) =>
       _queueCoordinator.hasQueuedEvents(sessionId);
 
-  /// The single end-of-work decision for a finished turn.
-  ///
-  /// One call per run, after the turn executor has released the session and
-  /// drained any queued successor. `WorkNotificationProducer` decides
-  /// `completed`/`failed` and all suppressions there; the executor calls this
-  /// only for a real completion or a terminal failure, never for Stop.
-  void _notifyTurnWorkEnded({
-    required GatewayEvent event,
-    required AgentTurnRequest turnRequest,
-    required WorkNotificationOutcome outcome,
-  }) {
-    if (!getIt.isRegistered<WorkNotificationProducer>()) return;
-    final requestId = turnRequest.requestId?.trim();
-    final effectiveRequestId = (requestId == null || requestId.isEmpty)
-        ? (event.runId?.trim().isNotEmpty == true
-              ? event.runId!.trim()
-              : 'turn:${DateTime.now().microsecondsSinceEpoch}')
-        : requestId;
-    final runCommand =
-        turnRequest.metadata[runCommandTurnMetadataKey] == true ||
-        runCommandMarkerInEventMetadata(event.metadata) ||
-        runCommandMarkerInEventMetadata(turnRequest.metadata);
-    final origin =
-        event.origin ??
-        (getIt.isRegistered<PlatformRuntimeBridge>()
-            ? getIt<PlatformRuntimeBridge>().sessionOrigin(event.sessionId)
-            : null);
-    getIt<WorkNotificationProducer>().onTurnEnded(
-      sessionId: event.sessionId,
-      requestId: effectiveRequestId,
-      outcome: outcome,
-      isScheduled: event.platformId == 'cron',
-      runCommand: runCommand,
-      origin: origin,
-    );
-  }
-
   /// Release the session after a turn ended and retry any delivery the
   /// retiring runner left pending.
   void _notifyTurnComplete(String sessionId) {

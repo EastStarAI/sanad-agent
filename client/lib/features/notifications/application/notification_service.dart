@@ -752,7 +752,7 @@ class NotificationService {
       final keyKind = NotificationKind.fromWire(key.substring(prefix.length));
       if (keyKind == null) return false;
       if (asksOnly && keyKind.isResult) return false;
-      if (kind != null && keyKind?.wire != kind) return false;
+      if (kind != null && keyKind.wire != kind) return false;
       if (deviceId != null && storedDeviceId != null && storedDeviceId.isNotEmpty && storedDeviceId != deviceId) {
         return false;
       }

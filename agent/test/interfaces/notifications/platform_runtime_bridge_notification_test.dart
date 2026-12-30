@@ -177,7 +177,10 @@ void main() {
 
       final dispatched = harness.dispatches.single;
       expect(dispatched['kind'], 'user_question');
-      expect(dispatched['body'], 'Which database should I target?');
+      expect(
+        dispatched['body'],
+        'Answer requested: Which database should I target?',
+      );
       expect(
         (dispatched['actions'] as List).map((action) => (action as Map)['id']),
         ['answer', 'open'],
@@ -207,7 +210,7 @@ void main() {
         expect(dispatched['kind'], 'user_question');
         expect(
           dispatched['body'],
-          'A deployment token is required to continue.',
+          'Answer requested: A deployment token is required to continue.',
         );
         expect(dispatched.toString(), isNot(contains('DEPLOY_TOKEN')));
 
