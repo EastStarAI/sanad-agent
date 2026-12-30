@@ -357,6 +357,177 @@ void main() {
       }
     },
   );
+
+  // Card 534: a timeout settlement written before the stop (decision_ready)
+  // is delivered once by startup resume; a deadline that passed while the
+  // Agent was off settles the same way at startup.
+  for (final toolName in ['system_ask_user', SecretToolNames.request]) {
+    final isSecret = toolName == SecretToolNames.request;
+    final timedOutDecision = <String, dynamic>{
+      'cancelled': true,
+      'allowed': false,
+      'outcome': 'timed_out',
+      if (isSecret) SecretAcquisition.outcomeKey: 'timed_out',
+    };
+
+    test(
+      'stop between the $toolName timeout write and delivery resumes timed '
+      'out exactly once after restart',
+      () async {
+        await SanadHomeBootstrap.identity().prepare();
+        await getIt.reset();
+        getIt.allowReassignment = true;
+        SessionManager.resetForTesting();
+        final state = AgentStateDatabase.inMemory();
+        try {
+          getIt.registerSingleton<AgentStateDatabase>(state);
+          state.db.execute('''
+            INSERT INTO sessions (session_id, model, created_at, updated_at)
+            VALUES ('$_sessionId', 'model-a', '2026-12-24', '2026-12-24')
+          ''');
+          final persisted = PersistedRuntimeStateRepository.fromState(state);
+          getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+          final sessionManager = SessionManager();
+          getIt.registerSingleton<SessionManager>(sessionManager);
+          await _seedHistory(
+            sessionManager,
+            toolName: toolName,
+            toolCallId: _toolCallId,
+          );
+          await _seedWorkItem(
+            persisted,
+            state: SessionWorkState.waiting,
+            toolCallId: _toolCallId,
+          );
+          await _seedCheckpoint(
+            state,
+            status: 'decision_ready',
+            requestId: _requestId,
+            toolCallId: _toolCallId,
+            toolName: toolName,
+            arguments: _toolArgumentsFor(_dummyScenario(toolName)),
+            resolvedDecision: timedOutDecision,
+          );
+
+          final recovery = await _RecoveryHarness.start(state);
+          await recovery.recover();
+
+          expect(recovery.decisionResumes, hasLength(1));
+          final output = recovery.decisionResumes.single.forcedOutput;
+          if (isSecret) {
+            expect(output, contains('"status":"timed_out"'));
+          } else {
+            expect(output, contains('timed out'));
+          }
+          recovery.expectNoOpenWait();
+
+          await recovery.recover();
+          expect(
+            recovery.decisionResumes,
+            hasLength(1),
+            reason: 'the timed-out outcome is delivered exactly once',
+          );
+        } finally {
+          await getIt.reset();
+          SessionManager.resetForTesting();
+          state.dispose();
+        }
+      },
+    );
+
+    test(
+      'a $toolName whose time ran out while the Agent was off settles timed '
+      'out at startup; with time left it stays open',
+      () async {
+        for (final expired in [true, false]) {
+          await SanadHomeBootstrap.identity().prepare();
+          await getIt.reset();
+          getIt.allowReassignment = true;
+          SessionManager.resetForTesting();
+          final state = AgentStateDatabase.inMemory();
+          try {
+            getIt.registerSingleton<AgentStateDatabase>(state);
+            state.db.execute('''
+              INSERT INTO sessions (session_id, model, created_at, updated_at)
+              VALUES ('$_sessionId', 'model-a', '2026-12-24', '2026-12-24')
+            ''');
+            final persisted = PersistedRuntimeStateRepository.fromState(state);
+            getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+            final sessionManager = SessionManager();
+            getIt.registerSingleton<SessionManager>(sessionManager);
+            final scenario = _dummyScenario(toolName);
+            sessionManager.saveSessionHistory(_sessionId, [
+              Message(role: MessageRole.user, content: 'ask in background'),
+              Message(
+                role: MessageRole.assistant,
+                toolCalls: [
+                  ToolCall(
+                    id: _toolCallId,
+                    name: toolName,
+                    arguments: _toolArgumentsFor(scenario),
+                  ),
+                ],
+              ),
+              Message(
+                role: MessageRole.tool,
+                toolCallId: _toolCallId,
+                content:
+                    'partial\nStill running in the background as task $_taskId. '
+                    'The result will arrive in this conversation by itself.',
+                metadata: const {'tool_call_id': _toolCallId, 'is_error': false},
+              ),
+            ]);
+            await _seedCheckpoint(
+              state,
+              status: 'awaiting_permission',
+              requestId: _requestId,
+              toolCallId: _toolCallId,
+              toolName: toolName,
+              arguments: _toolArgumentsFor(scenario),
+            );
+            await _seedBackgroundTask(
+              persisted,
+              toolCallId: _toolCallId,
+              toolName: toolName,
+              deadlineAt: expired
+                  ? DateTime.now().toUtc().subtract(
+                      const Duration(minutes: 1),
+                    )
+                  : DateTime.now().toUtc().add(const Duration(hours: 1)),
+            );
+
+            final recovery = await _RecoveryHarness.start(state);
+            await recovery.recover();
+
+            if (expired) {
+              expect(recovery.decisionResumes, hasLength(1));
+              final output = recovery.decisionResumes.single.forcedOutput;
+              if (isSecret) {
+                expect(output, contains('"status":"timed_out"'));
+              } else {
+                expect(output, contains('timed out'));
+              }
+              recovery.expectNoOpenWait();
+            } else {
+              expect(
+                recovery.decisionResumes,
+                isEmpty,
+                reason: 'a card whose time is not over stays open',
+              );
+              expect(
+                _checkpointByRequest(state, _requestId)?.status,
+                'awaiting_permission',
+              );
+            }
+          } finally {
+            await getIt.reset();
+            SessionManager.resetForTesting();
+            state.dispose();
+          }
+        }
+      },
+    );
+  }
 }
 
 const _sessionId = 'session-answer-crash';
@@ -991,6 +1162,7 @@ Future<void> _seedBackgroundTask(
   required String toolName,
   BackgroundToolTaskStatus status = BackgroundToolTaskStatus.awaitingUser,
   Map<String, dynamic>? processFingerprint,
+  DateTime? deadlineAt,
 }) async {
   final now = DateTime.utc(2026, 12, 24);
   persisted.backgroundTasks.insertTask(
@@ -1003,6 +1175,7 @@ Future<void> _seedBackgroundTask(
       generation: 1,
       status: status,
       movedAt: now,
+      deadlineAt: deadlineAt,
       processFingerprint: processFingerprint,
       createdAt: now,
       updatedAt: now,

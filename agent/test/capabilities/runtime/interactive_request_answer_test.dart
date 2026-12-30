@@ -1197,7 +1197,7 @@ void main() {
       });
     }
 
-    test('a stored timeout decision does not resume', () async {
+    test('a stored timeout decision resumes as the timed-out answer', () async {
       const decision = {'cancelled': true, 'outcome': 'timed_out'};
       await seed(
         toolName: 'system_ask_user',
@@ -1214,8 +1214,9 @@ void main() {
         decision: decision,
         emitResponse: (_) async {},
       );
-      expect(resumed, isFalse);
-      expect(capturedForcedOutput, isNull);
+      expect(resumed, isTrue);
+      expect(capturedForcedOutput, contains('timed out'));
+      expect(capturedForcedIsError, isTrue);
     });
 
     test('the background entry is byte-identical to the live and restored '

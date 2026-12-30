@@ -1,4 +1,6 @@
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/runtime/interactive_request_answer.dart';
+import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
@@ -107,6 +109,7 @@ class SessionStartupRecoveryCoordinator {
     await backgroundReconciler?.settleAfterRestart();
     final restorer = _createRecoveryRestorer();
     await restorer.restorePersistedState();
+    await _settleExpiredWaits();
     final decisionResumer = _resumePersistedSuspendedDecision;
     final backgroundDecisionResumer = _resumePersistedBackgroundDecision;
     if (decisionResumer != null || backgroundDecisionResumer != null) {
@@ -147,6 +150,43 @@ class SessionStartupRecoveryCoordinator {
           'background suspended decision',
         );
       }
+    }
+  }
+
+  /// Settles question/secret waits whose durable task deadline passed while
+  /// the Agent was off, with the same status-checked write the live timeout
+  /// uses. The reclaim loop below then delivers the timed-out outcome once;
+  /// a wait whose deadline has not passed is untouched and stays open.
+  Future<void> _settleExpiredWaits() async {
+    final persisted = _getPersistedState();
+    if (persisted == null) return;
+    final now = DateTime.now();
+    for (final checkpoint in await listRecoverableSuspensions()) {
+      if (checkpoint.status != 'awaiting_permission' ||
+          checkpoint.resolvedDecision != null) {
+        continue;
+      }
+      if (checkpoint.toolName != InteractiveRequestAnswer.askUserToolName &&
+          checkpoint.toolName != SecretToolNames.request) {
+        continue;
+      }
+      DateTime? deadline;
+      for (final task in persisted.backgroundTasks.findTasksForSession(
+        checkpoint.sessionId,
+      )) {
+        if (task.toolCallId == checkpoint.toolCallId && !task.status.isTerminal) {
+          deadline = task.deadlineAt;
+          break;
+        }
+      }
+      if (deadline == null || deadline.isAfter(now)) continue;
+      persisted.claimSuspendedCheckpointDecision(
+        requestId: checkpoint.requestId,
+        status: 'decision_ready',
+        resolvedDecision: InteractiveRequestAnswer.timedOutDecision(
+          checkpoint.toolName,
+        ),
+      );
     }
   }
 
