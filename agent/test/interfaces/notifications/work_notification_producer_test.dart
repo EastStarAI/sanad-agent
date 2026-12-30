@@ -461,6 +461,19 @@ void main() {
         expect(restarted.dispatches, isEmpty);
       });
 
+      test('a stopped last carrying turn closes silently', () {
+        startRun('run-1');
+        insertTask('task-1', 'run-1', BackgroundToolTaskStatus.done);
+        markDelivered('task-1');
+        endTurn('run-1', outcome: WorkNotificationOutcome.stopped);
+        expect(harness.dispatchedKinds, isEmpty);
+        expect(
+          SessionDB.fromState(state).scheduledTaskRuns.getRun('run-1')!.status,
+          ScheduledTaskRunStatus.succeeded,
+          reason: 'stopped closes the row, never leaves it running',
+        );
+      });
+
       test('a failed last turn decides failed', () {
         startRun('run-1');
         insertTask('task-1', 'run-1', BackgroundToolTaskStatus.done);

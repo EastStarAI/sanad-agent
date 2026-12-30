@@ -12,7 +12,7 @@ import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
 
 export 'package:sanad_agent/engine/runtime/work_notification_attribution.dart'
-    show WorkNotificationAttribution;
+    show WorkNotificationAttribution, ScheduledRunCloseReason;
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -63,8 +63,10 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     required String sessionId,
     required String scheduleId,
     required String runId,
+    required ScheduledRunCloseReason reason,
+    String? activeTurnRunId,
   })?
-  _onScheduledRunCovered;
+  _onScheduledRunClose;
   final Logger _logger = Logger('BackgroundResultDelivery');
 
   final Map<String, List<_PendingResult>> _pending = {};
@@ -100,8 +102,10 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
       required String sessionId,
       required String scheduleId,
       required String runId,
+      required ScheduledRunCloseReason reason,
+      String? activeTurnRunId,
     })?
-    onScheduledRunCovered,
+    onScheduledRunClose,
   }) : _repository = repository,
        _serialize = serializeOperation,
        _runnerFor = runnerFor,
@@ -114,7 +118,7 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
        _retryAfterCompaction = retryAfterCompaction,
        _publishFamilyEvent = publishFamilyEvent,
        _onTaskSettledNotification = onTaskSettledNotification,
-       _onScheduledRunCovered = onScheduledRunCovered;
+       _onScheduledRunClose = onScheduledRunClose;
 
   @override
   void onTaskSettled(
@@ -267,17 +271,17 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
     WorkNotificationAttribution attribution,
     List<WorkNotificationAttribution> scheduledDelivered,
   ) async {
-    // A scheduled run whose result this round delivered inside another turn
-    // (busy, queued, or a wake carrying a different run) is covered by that
-    // turn's own outcome: close it silently instead of leaving it running.
+    // Every scheduled run delivered this round closes through the one
+    // table as covered; the wake's own run is passed as the active turn's
+    // run id, so the table leaves it for the wake turn's end to decide.
     void coverExcept(String? carriedRunId) {
       for (final scheduled in scheduledDelivered) {
-        final runId = scheduled.scheduleRunId;
-        if (runId == null || runId.isEmpty || runId == carriedRunId) continue;
-        _onScheduledRunCovered?.call(
+        _onScheduledRunClose?.call(
           sessionId: sessionId,
           scheduleId: scheduled.scheduleId ?? '',
-          runId: runId,
+          runId: scheduled.scheduleRunId ?? '',
+          reason: ScheduledRunCloseReason.covered,
+          activeTurnRunId: carriedRunId,
         );
       }
     }
@@ -614,13 +618,15 @@ class BackgroundResultDeliveryService implements BackgroundEntryDelivery {
       ? (item.record.attribution ?? item.pending.task.attribution)
       : item.pending.task.attribution;
 
+  /// Asks for a covered close of one delivered item's scheduled run; the
+  /// close table (open work, active turn, already closed) decides.
   void _coverScheduled(String sessionId, WorkNotificationAttribution attribution) {
-    final runId = attribution.scheduleRunId;
-    if (!attribution.isScheduled || runId == null || runId.isEmpty) return;
-    _onScheduledRunCovered?.call(
+    if (!attribution.isScheduled) return;
+    _onScheduledRunClose?.call(
       sessionId: sessionId,
       scheduleId: attribution.scheduleId ?? '',
-      runId: runId,
+      runId: attribution.scheduleRunId ?? '',
+      reason: ScheduledRunCloseReason.covered,
     );
   }
 }

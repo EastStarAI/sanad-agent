@@ -151,6 +151,15 @@ class WorkNotificationAttribution {
 bool isRunCommandTurnMetadata(Map<String, dynamic>? metadata) =>
     metadata?[runCommandTurnMetadataKey] == true;
 
+/// Why a scheduled run is being closed, for the one close table in
+/// `decideScheduledRunClose` (work_notification_producer.dart).
+///
+/// [turnAnswered] / [turnFailed] come from a turn carrying the run id;
+/// [turnStopped] is the user stopping such a turn (its own turn or its wake
+/// turn); [covered] means the run's result was delivered inside another
+/// turn, so no turn will ever carry the run id again.
+enum ScheduledRunCloseReason { turnAnswered, turnFailed, turnStopped, covered }
+
 /// Whether durable event metadata records a delegated `sanad run` turn.
 ///
 /// The marker rides at the top level for an in-process event and inside the

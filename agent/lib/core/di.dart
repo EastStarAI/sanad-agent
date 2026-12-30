@@ -230,6 +230,25 @@ void setupDI() {
       publishFamilyEvent: (event) => getIt<GatewayManager>().publishFamilyEvent(event),
     ),
   );
+  // The one scheduled-run close: delivery and the restart reconciler ask;
+  // the producer's close table decides and notifies.
+  void closeScheduledRun({
+    required String sessionId,
+    required String scheduleId,
+    required String runId,
+    required ScheduledRunCloseReason reason,
+    String? activeTurnRunId,
+  }) {
+    if (!getIt.isRegistered<WorkNotificationProducer>()) return;
+    getIt<WorkNotificationProducer>().closeScheduledRun(
+      sessionId: sessionId,
+      scheduleId: scheduleId,
+      runId: runId,
+      reason: reason,
+      activeTurnRunId: activeTurnRunId,
+    );
+  }
+
   // The second entry of a finished background task: one delivery service in
   // the session decision chain, shared by the running-turn append and the
   // idle wake.
@@ -269,19 +288,7 @@ void setupDI() {
               attribution: attribution,
             );
           },
-      onScheduledRunCovered:
-          ({
-            required String sessionId,
-            required String scheduleId,
-            required String runId,
-          }) => terminalizeScheduledRunRow(
-            persisted: getIt<PersistedRuntimeStateRepository>(),
-            recorder: getIt<CronScheduler>().runRecorder,
-            sessionId: sessionId,
-            scheduleId: scheduleId,
-            runId: runId,
-            succeeded: true,
-          ),
+      onScheduledRunClose: closeScheduledRun,
     ),
   );
   // Configured SessionStart hooks: one process-wide owner keeps the
@@ -359,19 +366,7 @@ void setupDI() {
           getIt<SessionRunOrchestrator>().isSessionBusy(sessionId),
       hasQueuedEvents: (sessionId) =>
           getIt<SessionRunOrchestrator>().hasQueuedEvents(sessionId),
-      onScheduledRunCovered:
-          ({
-            required String sessionId,
-            required String scheduleId,
-            required String runId,
-          }) => terminalizeScheduledRunRow(
-            persisted: getIt<PersistedRuntimeStateRepository>(),
-            recorder: getIt<CronScheduler>().runRecorder,
-            sessionId: sessionId,
-            scheduleId: scheduleId,
-            runId: runId,
-            succeeded: true,
-          ),
+      onScheduledRunClose: closeScheduledRun,
     ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(

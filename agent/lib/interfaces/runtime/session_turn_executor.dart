@@ -202,6 +202,12 @@ class SessionTurnExecutor {
     ActiveRun? activeRun;
     WorkNotificationOutcome? workOutcome;
 
+    final turnAttribution = WorkNotificationAttribution.resolve(
+      eventMetadata: event.metadata,
+      requestMetadata: turnRequest.metadata,
+      cronPlatform: event.platformId == 'cron',
+      runId: event.runId,
+    );
     try {
       activeRun = ActiveRun(
         sessionId: event.sessionId,
@@ -213,12 +219,11 @@ class SessionTurnExecutor {
         turnId: existingTurnId?.isEmpty == true ? null : existingTurnId,
         // The one origin resolution for this work: it rides the run scope
         // into every background task the turn starts, wake included.
-        attribution: WorkNotificationAttribution.resolve(
-          eventMetadata: event.metadata,
-          requestMetadata: turnRequest.metadata,
-          cronPlatform: event.platformId == 'cron',
-          runId: event.runId,
-        ),
+        attribution: turnAttribution,
+      );
+      notifyWorkTurnStarted(
+        sessionId: event.sessionId,
+        attribution: turnAttribution,
       );
       final owner = activeRun;
       Message? committedRoot;
@@ -837,6 +842,14 @@ class SessionTurnExecutor {
               event: event,
               turnRequest: turnRequest,
               outcome: workOutcome,
+            );
+          } else if (activeRun.stopRequested) {
+            // A user Stop of this turn (its own turn or its wake turn)
+            // closes a scheduled run it carried, silently.
+            notifyWorkTurnEnded(
+              event: event,
+              turnRequest: turnRequest,
+              outcome: WorkNotificationOutcome.stopped,
             );
           }
         }

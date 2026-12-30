@@ -23,6 +23,9 @@ enum WorkNotificationOutcome {
 
   /// The turn stopped on a terminal error or exhausted provider limit.
   failed,
+
+  /// The user stopped this turn.
+  stopped,
 }
 
 /// Terminalizes one scheduled run row and reports whether that call was the
@@ -97,6 +100,61 @@ bool terminalizeScheduledRunRow({
   );
 }
 
+/// What one [decideScheduledRunClose] call did.
+enum ScheduledRunCloseOutcome { ignored, silent, succeeded, failed }
+
+/// The one scheduled-run close table; every closer (turn end, delivery,
+/// restart reconciler) funnels here with its reason and no conditions of
+/// its own:
+///
+/// 1. Work of the run still open (an undelivered task of this run) ->
+///    ignored; the next carrying turn decides.
+/// 2. `covered` while the active turn carries the same run id -> ignored;
+///    that turn's end decides.
+/// 3. Answered -> close succeeded + `scheduled_result`; failed -> close
+///    failed + `failed`; stopped or covered -> close silently.
+/// 4. Already closed (decided set, or the row terminalize refusing) ->
+///    ignored.
+ScheduledRunCloseOutcome decideScheduledRunClose({
+  required String sessionId,
+  required String scheduleId,
+  required String runId,
+  required ScheduledRunCloseReason reason,
+  String? activeTurnRunId,
+  required bool Function(String sessionId, String runId) hasOpenRunWork,
+  required ScheduledRunTerminalSink terminalize,
+  Set<String>? decidedRuns,
+}) {
+  if (runId.isEmpty) return ScheduledRunCloseOutcome.ignored;
+  if (reason == ScheduledRunCloseReason.covered &&
+      activeTurnRunId == runId) {
+    return ScheduledRunCloseOutcome.ignored;
+  }
+  if (decidedRuns?.contains(runId) ?? false) {
+    return ScheduledRunCloseOutcome.ignored;
+  }
+  if (hasOpenRunWork(sessionId, runId)) {
+    return ScheduledRunCloseOutcome.ignored;
+  }
+  decidedRuns?.add(runId);
+  final succeeded = reason != ScheduledRunCloseReason.turnFailed;
+  if (!terminalize(
+    sessionId: sessionId,
+    scheduleId: scheduleId,
+    runId: runId,
+    succeeded: succeeded,
+  )) {
+    return ScheduledRunCloseOutcome.ignored;
+  }
+  return switch (reason) {
+    ScheduledRunCloseReason.turnAnswered =>
+      ScheduledRunCloseOutcome.succeeded,
+    ScheduledRunCloseReason.turnFailed => ScheduledRunCloseOutcome.failed,
+    ScheduledRunCloseReason.turnStopped ||
+    ScheduledRunCloseReason.covered => ScheduledRunCloseOutcome.silent,
+  };
+}
+
 /// Records finished work on the shared notification dispatcher.
 class WorkNotificationProducer {
   WorkNotificationProducer({
@@ -130,18 +188,30 @@ class WorkNotificationProducer {
   /// per run, whatever turns come afterwards.
   final Set<String> _decidedScheduleRuns = {};
 
+  /// The scheduled run id the session's active turn carries, if any, so a
+  /// `covered` close can tell whether that turn's end will decide instead.
+  final Map<String, String?> _activeTurnRunBySession = {};
+
   static bool _noOpenRunWork(String sessionId, String runId) => false;
 
   static OriginContext? _noOrigin(String sessionId) => null;
 
+  /// Records the run id the session's new turn carries (null for an
+  /// ordinary turn), so a later `covered` close can defer to this turn's
+  /// end. Called once at every turn start.
+  void onTurnStarted({
+    required String sessionId,
+    required WorkNotificationAttribution attribution,
+  }) {
+    _activeTurnRunBySession[sessionId] = attribution.scheduleRunId;
+  }
+
   /// Decides the one notification for a finished turn.
   ///
   /// [attribution] carries the work's origin. A scheduled turn carrying its
-  /// exact run id is decided here, at turn end: while a task of the same run
-  /// is still active nothing is decided yet, and the wake turn that follows
-  /// the task decides from its recorded cause. A CLI turn never notifies. A
-  /// muted conversation is filtered by the dispatcher; a stopped turn never
-  /// reaches this method.
+  /// exact run id closes its run here through the one close table; a user
+  /// Stop of such a turn closes it silently. A CLI turn never notifies. A
+  /// muted conversation is filtered by the dispatcher.
   void onTurnEnded({
     required String sessionId,
     required String requestId,
@@ -149,15 +219,26 @@ class WorkNotificationProducer {
     WorkNotificationAttribution attribution = WorkNotificationAttribution.user,
     OriginContext? origin,
   }) {
+    _activeTurnRunBySession.remove(sessionId);
     if (attribution.isScheduled) {
-      _decideScheduledRun(
+      closeScheduledRun(
         sessionId: sessionId,
-        attribution: attribution,
-        outcome: outcome,
+        scheduleId: attribution.scheduleId ?? '',
+        runId: attribution.scheduleRunId ?? '',
+        reason: switch (outcome) {
+          WorkNotificationOutcome.completed =>
+            ScheduledRunCloseReason.turnAnswered,
+          WorkNotificationOutcome.failed =>
+            ScheduledRunCloseReason.turnFailed,
+          WorkNotificationOutcome.stopped =>
+            ScheduledRunCloseReason.turnStopped,
+        },
+        activeTurnRunId: attribution.scheduleRunId,
       );
       return;
     }
     if (attribution.suppressesNotifications) return;
+    if (outcome == WorkNotificationOutcome.stopped) return;
     if (outcome == WorkNotificationOutcome.completed &&
         _workContinues(sessionId)) {
       return;
@@ -170,6 +251,49 @@ class WorkNotificationProducer {
       requestId: requestId,
       kind: kind,
       origin: origin ?? _sessionOrigin(sessionId),
+    );
+  }
+
+  /// Closes one scheduled run through [decideScheduledRunClose] and emits
+  /// the notification the table prescribes. [activeTurnRunId] defaults to
+  /// the run the session's active turn carries.
+  void closeScheduledRun({
+    required String sessionId,
+    required String scheduleId,
+    required String runId,
+    required ScheduledRunCloseReason reason,
+    String? activeTurnRunId,
+  }) {
+    final outcome = decideScheduledRunClose(
+      sessionId: sessionId,
+      scheduleId: scheduleId,
+      runId: runId,
+      reason: reason,
+      activeTurnRunId:
+          activeTurnRunId ?? _activeTurnRunBySession[sessionId],
+      hasOpenRunWork: _hasOpenRunWork,
+      terminalize:
+          _onScheduledRunTerminal ??
+          ({
+            required String sessionId,
+            required String scheduleId,
+            required String runId,
+            required bool succeeded,
+          }) => true,
+      decidedRuns: _decidedScheduleRuns,
+    );
+    final kind = switch (outcome) {
+      ScheduledRunCloseOutcome.succeeded => NotificationKind.scheduledResult,
+      ScheduledRunCloseOutcome.failed => NotificationKind.failed,
+      ScheduledRunCloseOutcome.ignored ||
+      ScheduledRunCloseOutcome.silent => null,
+    };
+    if (kind == null) return;
+    _emit(
+      sessionId: sessionId,
+      requestId: runId,
+      kind: kind,
+      origin: null,
     );
   }
 
@@ -196,41 +320,6 @@ class WorkNotificationProducer {
       requestId: 'background:$taskId',
       kind: NotificationKind.backgroundTaskDone,
       origin: _sessionOrigin(sessionId),
-    );
-  }
-
-  /// The one scheduled-run decision, taken at the end of the LAST turn
-  /// carrying the run id: that turn answered -> `scheduled_result`, that
-  /// turn ended by an error -> `failed`. While work of this exact run is
-  /// still open the decision waits for the next carrying turn; a task's own
-  /// status never decides the kind.
-  void _decideScheduledRun({
-    required String sessionId,
-    required WorkNotificationAttribution attribution,
-    required WorkNotificationOutcome outcome,
-  }) {
-    final runId = attribution.scheduleRunId;
-    if (runId == null || runId.isEmpty) return;
-    if (_decidedScheduleRuns.contains(runId)) return;
-    if (_hasOpenRunWork(sessionId, runId)) return;
-    _decidedScheduleRuns.add(runId);
-    final succeeded = outcome != WorkNotificationOutcome.failed;
-    final applied =
-        _onScheduledRunTerminal?.call(
-          sessionId: sessionId,
-          scheduleId: attribution.scheduleId ?? '',
-          runId: runId,
-          succeeded: succeeded,
-        ) ??
-        true;
-    if (!applied) return;
-    _emit(
-      sessionId: sessionId,
-      requestId: runId,
-      kind: succeeded
-          ? NotificationKind.scheduledResult
-          : NotificationKind.failed,
-      origin: null,
     );
   }
 

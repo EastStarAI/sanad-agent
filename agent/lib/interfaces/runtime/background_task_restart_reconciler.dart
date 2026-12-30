@@ -56,8 +56,10 @@ class BackgroundTaskRestartReconciler {
     required String sessionId,
     required String scheduleId,
     required String runId,
+    required ScheduledRunCloseReason reason,
+    String? activeTurnRunId,
   })?
-  _onScheduledRunCovered;
+  _onScheduledRunClose;
 
   final List<_SettledRecord> _settled = [];
   final List<BackgroundToolTaskRecord> _wakeNeeded = [];
@@ -78,10 +80,12 @@ class BackgroundTaskRestartReconciler {
       required String sessionId,
       required String scheduleId,
       required String runId,
+      required ScheduledRunCloseReason reason,
+      String? activeTurnRunId,
     })?
-    onScheduledRunCovered,
+    onScheduledRunClose,
     ProcessTreeTerminator terminate = ProcessTreeController.terminatePersisted,
-  }) : _onScheduledRunCovered = onScheduledRunCovered,
+  }) : _onScheduledRunClose = onScheduledRunClose,
        _repository = repository,
        _delivery = delivery,
        _activeWorkItemFor = activeWorkItemFor,
@@ -119,6 +123,12 @@ class BackgroundTaskRestartReconciler {
               _wakeNeeded.add(record);
             }
           }
+          // Crash between the entry append and the covered close (or a
+          // user stop that never woke): no wake will carry this run, so
+          // close it covered now instead of leaving it running forever.
+          // The close table itself ignores already-closed runs and runs
+          // whose other work is still open.
+          if (record.stoppedByUser) _closeCovered(record);
           continue;
         }
         if (record.status.isTerminal) {
@@ -275,24 +285,27 @@ class BackgroundTaskRestartReconciler {
     }
   }
 
+  /// Asks for a covered close of a restored scheduled task's run; the
+  /// close table decides (open work, active turn, already closed).
+  void _closeCovered(BackgroundToolTaskRecord record) {
+    final attribution = record.attribution;
+    if (attribution == null || !attribution.isScheduled) return;
+    _onScheduledRunClose?.call(
+      sessionId: record.sessionId,
+      scheduleId: attribution.scheduleId ?? '',
+      runId: attribution.scheduleRunId ?? '',
+      reason: ScheduledRunCloseReason.covered,
+    );
+  }
+
   Future<void> _wakeIfIdle(BackgroundToolTaskRecord record) async {
     try {
       if (_isSessionBusy(record.sessionId) ||
           _hasQueuedEvents(record.sessionId)) {
         // Another turn will read this entry instead of a wake carrying the
-        // run: close a scheduled run covered, never leave it running.
-        final attribution = record.attribution;
-        final runId = attribution?.scheduleRunId;
-        if (attribution != null &&
-            attribution.isScheduled &&
-            runId != null &&
-            runId.isNotEmpty) {
-          _onScheduledRunCovered?.call(
-            sessionId: record.sessionId,
-            scheduleId: attribution.scheduleId ?? '',
-            runId: runId,
-          );
-        }
+        // run: ask for a covered close; the table defers to that turn's
+        // end when it carries this run.
+        _closeCovered(record);
         return;
       }
       await _startWake(
