@@ -42,6 +42,7 @@ void main() {
   late SessionMessagesCubit messagesCubit;
   var cacheFlushCalls = 0;
   var failCacheFlush = false;
+  Completer<void>? cacheFlushGate;
 
   Future<void> waitFor(bool Function() condition, {String? reason}) async {
     for (var i = 0; i < 500; i++) {
@@ -65,11 +66,13 @@ void main() {
     conversationCacheStore = ConversationCacheStore();
     cacheFlushCalls = 0;
     failCacheFlush = false;
+    cacheFlushGate = null;
     conversationCacheRepository = ConversationCacheRepository(
       cache: conversationCacheStore,
       transport: conversationRepository,
       flushPersistence: () async {
         cacheFlushCalls++;
+        await cacheFlushGate?.future;
         if (failCacheFlush) {
           throw StateError('Simulated cache flush failure');
         }
@@ -369,13 +372,15 @@ void main() {
         await gate.future;
       };
 
+      final flush = cacheFlushGate = Completer<void>();
       final first = messagesCubit.deleteQueuedMessage(requestId: 'queued-1');
+      final second = messagesCubit.deleteQueuedMessage(requestId: 'queued-1');
+      expect(conversationRepository.deleteQueuedMessageRequests, isEmpty);
+      flush.complete();
       await waitFor(() => sentRequest != null, reason: 'queued delete sent');
-      await messagesCubit.deleteQueuedMessage(requestId: 'queued-1');
-      expect(conversationRepository.deleteQueuedMessageRequests, hasLength(1));
-
       gate.complete();
-      await first;
+      await Future.wait([first, second]);
+      expect(conversationRepository.deleteQueuedMessageRequests, hasLength(1));
 
       expect(sentRequest, isNotNull);
       final request = sentRequest!;

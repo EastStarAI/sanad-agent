@@ -49,6 +49,7 @@ class SessionInterventionCoordinator {
 
   final Set<String> _initiatedStopRequestIds = {};
   final Map<String, String> _stopRecoveryClaimIds = {};
+  final Set<String> _queuedDeletesFlushing = {};
 
   /// Stop-recovery acknowledgments currently in flight.
   ///
@@ -207,7 +208,7 @@ class SessionInterventionCoordinator {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
     if (agent == null || sessionId == null || requestId.isEmpty) return;
-    if (getState().queuedMutationRequestIds.contains(requestId)) return;
+    if (getState().queuedMutationRequestIds.contains(requestId) || !_queuedDeletesFlushing.add(requestId)) return;
     final commandRequestId = const Uuid().v4();
     final recoveryOwnerToken = const Uuid().v4();
     final cache = sessionCubit.conversationCacheRepository;
@@ -220,6 +221,8 @@ class SessionInterventionCoordinator {
       );
     } catch (_) {
       return;
+    } finally {
+      _queuedDeletesFlushing.remove(requestId);
     }
     emit(
       getState().copyWith(

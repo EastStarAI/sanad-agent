@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
@@ -51,7 +52,7 @@ void main() {
     final event = CanonicalEvent(
       id: 'user_raw-request',
       kind: EventKind.userMessage,
-      text: 'see [name.pdf](file:///tmp/name.pdf) done',
+      text: 'see [name.pdf](file:///tmp/name.pdf) **literal**\nsecond line\nthird line\nfourth line',
       timestamp: DateTime.utc(2026, 7, 15),
       metadata: const {'request_id': 'raw-request', 'queued': true},
     );
@@ -72,6 +73,18 @@ void main() {
       ),
     );
 
+    final preview = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.byType(QueuedMessageRow),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is RichText && widget.text.toPlainText().startsWith('see '),
+        ),
+      ).first,
+    );
+    expect(preview.text.toPlainText(), contains('**literal**'));
+    expect(preview.maxLines, 2);
+    expect(preview.overflow, TextOverflow.ellipsis);
+    expect(preview.didExceedMaxLines, isTrue);
     expect(find.byType(UserMessageFileChip), findsOneWidget);
     expect(find.text('name.pdf'), findsOneWidget);
     expect(find.textContaining('file://'), findsNothing);
