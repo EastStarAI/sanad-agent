@@ -401,9 +401,11 @@ class SuspendedResumeService {
         runtimeSystemPrompt: runtimeSystemPrompt,
         forcedOutput: forcedOutput,
         forcedIsError: forcedIsError,
-        // A user denial never ran the tool: record the typed refusal.
-        forcedErrorCode:
-            !isAskUser && !isSecretRequest && decision['allowed'] != true
+        // A user denial never ran the tool: record the typed refusal. A
+        // stored timeout records timedOut, like the live timeout.
+        forcedErrorCode: answer.outcome == InteractiveRequestOutcome.timedOut
+            ? ToolResultErrorCode.timedOut
+            : !isAskUser && !isSecretRequest && decision['allowed'] != true
             ? ToolResultErrorCode.permissionDenied
             : null,
         onToolEvent:

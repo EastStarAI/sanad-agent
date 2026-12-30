@@ -528,6 +528,192 @@ void main() {
       },
     );
   }
+
+  test(
+    'two expired moved questions of one conversation resume one after the '
+    'other; another conversation resumes in parallel and nothing waits',
+    () async {
+      await SanadHomeBootstrap.identity().prepare();
+      await getIt.reset();
+      getIt.allowReassignment = true;
+      SessionManager.resetForTesting();
+      final state = AgentStateDatabase.inMemory();
+      try {
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        state.db.execute('''
+          INSERT INTO sessions (session_id, model, created_at, updated_at)
+          VALUES ('$_sessionId', 'model-a', '2026-12-24', '2026-12-24')
+        ''');
+        state.db.execute('''
+          INSERT INTO sessions (session_id, model, created_at, updated_at)
+          VALUES ('session-other-534', 'model-a', '2026-12-24', '2026-12-24')
+        ''');
+        final persisted = PersistedRuntimeStateRepository.fromState(state);
+        getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+        final sessionManager = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessionManager);
+        final scenario = _dummyScenario('system_ask_user');
+        final args = _toolArgumentsFor(scenario);
+        Message moveNotice(String call, String task) => Message(
+          role: MessageRole.tool,
+          toolCallId: call,
+          content:
+              'partial\nStill running in the background as task $task. '
+              'The result will arrive in this conversation by itself.',
+          metadata: {'tool_call_id': call, 'is_error': false},
+        );
+        sessionManager.saveSessionHistory(_sessionId, [
+          Message(role: MessageRole.user, content: 'ask twice'),
+          Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(id: 'call-a1', name: 'system_ask_user', arguments: args),
+              ToolCall(id: 'call-a2', name: 'system_ask_user', arguments: args),
+            ],
+          ),
+          moveNotice('call-a1', 'task-a1'),
+          moveNotice('call-a2', 'task-a2'),
+        ]);
+        sessionManager.saveSessionHistory('session-other-534', [
+          Message(role: MessageRole.user, content: 'ask elsewhere'),
+          Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(id: 'call-b1', name: 'system_ask_user', arguments: args),
+            ],
+          ),
+          moveNotice('call-b1', 'task-b1'),
+        ]);
+        final now = DateTime.utc(2026, 12, 24);
+        final expiredAt = DateTime.now().toUtc().subtract(
+          const Duration(minutes: 1),
+        );
+        Future<void> seedCard(
+          String session,
+          String call,
+          String task,
+          String request,
+          int minute, {
+          Map<String, dynamic>? decision,
+          DateTime? deadlineAt,
+        }) async {
+          final created = now.add(Duration(minutes: minute));
+          SessionDB.fromState(state).saveSuspendedCheckpoint(
+            SuspendedCheckpoint(
+              checkpointId: 'cp-$request',
+              sessionId: session,
+              requestId: request,
+              toolCallId: call,
+              toolName: 'system_ask_user',
+              status: decision == null
+                  ? 'awaiting_permission'
+                  : 'decision_ready',
+              toolArguments: args,
+              permissionPayload: {
+                'request_id': request,
+                'tool_name': 'system_ask_user',
+                'tool_call_id': call,
+                'session_id': session,
+                ...args,
+              },
+              resolvedDecision: decision,
+              createdAt: created,
+              updatedAt: created,
+            ),
+          );
+          persisted.backgroundTasks.insertTask(
+            BackgroundToolTaskRecord(
+              taskId: task,
+              sessionId: session,
+              toolCallId: call,
+              toolName: 'system_ask_user',
+              runId: 'run-$task',
+              generation: 1,
+              status: BackgroundToolTaskStatus.awaitingUser,
+              movedAt: created,
+              deadlineAt: deadlineAt,
+              createdAt: created,
+              updatedAt: created,
+            ),
+          );
+        }
+
+        await seedCard(
+          _sessionId,
+          'call-a1',
+          'task-a1',
+          'req-a1',
+          1,
+          deadlineAt: expiredAt,
+        );
+        await seedCard(
+          _sessionId,
+          'call-a2',
+          'task-a2',
+          'req-a2',
+          2,
+          deadlineAt: expiredAt,
+        );
+        await seedCard(
+          'session-other-534',
+          'call-b1',
+          'task-b1',
+          'req-b1',
+          3,
+          decision: const {'answer': 'other answer'},
+        );
+
+        final gate = Completer<void>();
+        final recovery = await _RecoveryHarness.start(state, resumeGate: gate);
+        await recovery.coordinator.restorePersistedState();
+        await _pumpUntil(
+          () => recovery.resumeEvents.contains('start:call-a1'),
+          reason: 'first expired card did not start',
+        );
+        await _pumpUntil(
+          () => recovery.resumeEvents.contains('start:call-b1'),
+          reason: 'the other conversation did not resume in parallel',
+        );
+        await _pumpTurns(40);
+        expect(
+          recovery.resumeEvents,
+          isNot(contains('start:call-a2')),
+          reason: 'one conversation resumes its cards one after the other',
+        );
+        gate.complete();
+        await recovery.reconciler.deliverSettled();
+        await _pumpUntil(
+          () => recovery.decisionResumes.length == 3,
+          reason: 'all three cards did not resume',
+        );
+        await _pumpTurns(80);
+
+        expect(
+          recovery.resumeEvents.indexOf('end:call-a1'),
+          lessThan(recovery.resumeEvents.indexOf('start:call-a2')),
+        );
+        final byCall = {
+          for (final r in recovery.decisionResumes) r.toolCallId: r,
+        };
+        expect(byCall.keys, {'call-a1', 'call-a2', 'call-b1'});
+        for (final call in ['call-a1', 'call-a2']) {
+          expect(byCall[call]!.forcedOutput, contains('timed out'));
+          expect(
+            byCall[call]!.forcedErrorCode,
+            ToolResultErrorCode.timedOut,
+            reason: 'a stored timeout records timedOut like the live one',
+          );
+        }
+        expect(byCall['call-b1']!.forcedOutput, contains('other answer'));
+        recovery.expectNoOpenWait();
+        expect(_checkpointByRequest(state, 'req-b1'), isNull);
+      } finally {
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        state.dispose();
+      }
+    },
+  );
 }
 
 const _sessionId = 'session-answer-crash';
@@ -1451,6 +1637,7 @@ class _RecoveryHarness {
     required this.resumeSuspendedCalls,
     required this.wakes,
     required this.terminatedFingerprints,
+    required this.resumeEvents,
     required this.coordinator,
   });
 
@@ -1470,6 +1657,7 @@ class _RecoveryHarness {
   final List<String> resumeSuspendedCalls;
   final List<String> wakes;
   final List<String> terminatedFingerprints;
+  final List<String> resumeEvents;
   final SessionStartupRecoveryCoordinator coordinator;
 
   int get executedTools =>
@@ -1479,6 +1667,7 @@ class _RecoveryHarness {
   static Future<_RecoveryHarness> start(
     AgentStateDatabase state, {
     SecretVaults? vaults,
+    Completer<void>? resumeGate,
   }) async {
     await getIt.reset();
     getIt.allowReassignment = true;
@@ -1515,6 +1704,7 @@ class _RecoveryHarness {
     );
 
     final decisionResumes = <_ResumeRecord>[];
+    final resumeEvents = <String>[];
     final restoredTurnIsResume = <bool>[];
     final resumeSuspendedCalls = <String>[];
     final wakes = <String>[];
@@ -1555,9 +1745,11 @@ class _RecoveryHarness {
         onReasoningDelta: anyNamed('onReasoningDelta'),
       ),
     ).thenAnswer((invocation) async* {
+      final toolCallId = invocation.namedArguments[#toolCallId] as String;
+      resumeEvents.add('start:$toolCallId');
       decisionResumes.add(
         _ResumeRecord(
-          toolCallId: invocation.namedArguments[#toolCallId] as String,
+          toolCallId: toolCallId,
           toolName: invocation.namedArguments[#toolName] as String,
           forcedOutput: invocation.namedArguments[#forcedOutput] as String?,
           forcedIsError:
@@ -1567,7 +1759,11 @@ class _RecoveryHarness {
                   as ToolResultErrorCode?,
         ),
       );
+      if (resumeGate != null && toolCallId.startsWith('call-a')) {
+        await resumeGate.future;
+      }
       yield 'continued';
+      resumeEvents.add('end:$toolCallId');
     });
     getIt.registerFactoryParam<AgentRunner, String, void>(
       (sessionId, _) => runner,
@@ -1716,6 +1912,7 @@ class _RecoveryHarness {
       resumeSuspendedCalls: resumeSuspendedCalls,
       wakes: wakes,
       terminatedFingerprints: terminatedFingerprints,
+      resumeEvents: resumeEvents,
       coordinator: coordinator,
     );
   }

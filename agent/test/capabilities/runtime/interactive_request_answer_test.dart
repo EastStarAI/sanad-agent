@@ -968,6 +968,7 @@ void main() {
     late SuspendedResumeService service;
     String? capturedForcedOutput;
     bool? capturedForcedIsError;
+    ToolResultErrorCode? capturedForcedErrorCode;
 
     setUp(() async {
       await getIt.reset();
@@ -975,6 +976,7 @@ void main() {
       getIt.allowReassignment = true;
       capturedForcedOutput = null;
       capturedForcedIsError = null;
+      capturedForcedErrorCode = null;
 
       stateDb = AgentStateDatabase.inMemory();
       repo = PersistedRuntimeStateRepository(stateDb.db);
@@ -1033,6 +1035,9 @@ void main() {
             invocation.namedArguments[#forcedOutput] as String?;
         capturedForcedIsError =
             invocation.namedArguments[#forcedIsError] as bool?;
+        capturedForcedErrorCode =
+            invocation.namedArguments[#forcedErrorCode]
+                as ToolResultErrorCode?;
         yield 'continued';
       });
       when(runner.endAuthoritativeRun(any)).thenReturn(null);
@@ -1217,6 +1222,7 @@ void main() {
       expect(resumed, isTrue);
       expect(capturedForcedOutput, contains('timed out'));
       expect(capturedForcedIsError, isTrue);
+      expect(capturedForcedErrorCode, ToolResultErrorCode.timedOut);
     });
 
     test('the background entry is byte-identical to the live and restored '

@@ -190,12 +190,21 @@ class SessionStartupRecoveryCoordinator {
     }
   }
 
+  /// Per-conversation reclaim chains: one conversation's persisted decisions
+  /// resume one after the other (the next starts when the last ended, in
+  /// success or failure), while different conversations stay parallel. Two
+  /// concurrent resumes of one conversation would rewrite the same history.
+  final Map<String, Future<void>> _reclaimChains = {};
+
   void _scheduleReclaim(
     PersistedSuspendedDecisionResumer resumer,
     SuspendedCheckpoint checkpoint,
     String label,
   ) {
-    Future.microtask(() async {
+    final previous =
+        _reclaimChains[checkpoint.sessionId] ?? Future<void>.value();
+    late final Future<void> chained;
+    chained = previous.then((_) async {
       try {
         await resumer(
           checkpoint: checkpoint,
@@ -208,7 +217,12 @@ class SessionStartupRecoveryCoordinator {
           stackTrace,
         );
       }
+    }).whenComplete(() {
+      if (identical(_reclaimChains[checkpoint.sessionId], chained)) {
+        _reclaimChains.remove(checkpoint.sessionId);
+      }
     });
+    _reclaimChains[checkpoint.sessionId] = chained;
   }
 
   /// Gate F.1 fallback: when startup restore fails partway, do not leave
