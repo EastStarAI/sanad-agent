@@ -250,6 +250,7 @@ class ComposerSendStopButton extends StatelessWidget {
     final hint = _sendHint(
       l10n,
       executing: executionSnapshot?.isExecuting == true,
+      hasUnavailableAttachment: attachments.any((attachment) => attachment.isUnavailable),
     );
     return SizedBox(
       width: 32,
@@ -280,11 +281,23 @@ class ComposerSendStopButton extends StatelessWidget {
   /// The send button's hint: one line per keyboard shortcut the composer
   /// really handles - Enter submits (it steers while a reply runs), Shift+Enter
   /// inserts a newline and Cmd/Ctrl+Enter queues the message. A phone has no
-  /// keyboard, so it keeps the short text.
-  String _sendHint(AppLocalizations l10n, {required bool executing}) {
-    if (AppPlatform.isMobile) return l10n.composerSendTooltip;
-    if (!executing) return l10n.composerSendHintIdle;
-    final modifier = AppPlatform.isMacOS ? l10n.composerKeyModifierMac : l10n.composerKeyModifierCtrl;
-    return l10n.composerSendHintSteer(modifier);
+  /// keyboard, so it keeps the short text. While an unavailable file blocks
+  /// sending, the hint adds the line that tells the user to remove it.
+  String _sendHint(
+    AppLocalizations l10n, {
+    required bool executing,
+    bool hasUnavailableAttachment = false,
+  }) {
+    final String base;
+    if (AppPlatform.isMobile) {
+      base = l10n.composerSendTooltip;
+    } else if (!executing) {
+      base = l10n.composerSendHintIdle;
+    } else {
+      final modifier = AppPlatform.isMacOS ? l10n.composerKeyModifierMac : l10n.composerKeyModifierCtrl;
+      base = l10n.composerSendHintSteer(modifier);
+    }
+    if (!hasUnavailableAttachment) return base;
+    return '$base$_lineBreak${l10n.composerSendBlockedUnavailableAttachments}';
   }
 }

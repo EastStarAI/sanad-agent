@@ -4,6 +4,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:logging/logging.dart';
 import 'package:mcp_client/mcp_client.dart' show Tool;
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
@@ -38,6 +40,8 @@ import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_executor_trace.dart';
 import 'package:sanad_agent/engine/runtime/runner_construction_trace.dart';
 import 'package:test/test.dart';
+
+import '../../engine/adapters/projection_fixtures.dart';
 
 const _userSentinel = 'SENTINEL_USER_MESSAGE_526_T2';
 const _priorSentinel = 'SENTINEL_PRIOR_HISTORY_526_T2';
@@ -925,6 +929,188 @@ Use the review skill.''');
       await getIt.reset();
       setSanadHomeOverride(null);
       if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    }
+  });
+
+  test('summary stages stay quiet below 500 ms and emit once with parts above', () {
+    final capture = _LogCapture();
+    final previousClock = TurnStageTrace.debugClockFactory;
+    try {
+      var now = Duration.zero;
+      TurnStageTrace.debugClockFactory = () => () => now;
+      final trace = TurnStageTrace.start(
+        enabled: true,
+        sessionId: 'summary-session',
+        requestId: 'summary-request',
+      )!;
+      trace.runZoned(() {
+        trace.markPhase('root_commit');
+        trace.noteSummaryPart(
+          'root_commit',
+          'ctor',
+          const Duration(milliseconds: 10),
+        );
+        now += const Duration(milliseconds: 100);
+        trace.finishPhase('root_commit');
+        expect(capture.lines, isEmpty);
+
+        trace.markPhase('first_model_send');
+        now += const Duration(milliseconds: 600);
+        trace.noteSummaryPart(
+          'first_model_send',
+          'baseline',
+          const Duration(milliseconds: 25),
+        );
+        trace.finishPhase('first_model_send');
+        trace.finishPhase('first_model_send');
+      });
+      final parsed = _parseLines(capture.lines);
+      expect(parsed.map((entry) => entry.$1), ['first_model_send']);
+      final fields = parsed.single.$2;
+      expect(fields['ms'], equals('600.00'));
+      expect(fields['baseline'], equals('25.00'));
+      expect(fields['file_ms'], equals('0.00'));
+      expect(fields['isolate_ms'], equals('600.00'));
+    } finally {
+      TurnStageTrace.debugClockFactory = previousClock;
+      capture.dispose();
+    }
+  });
+
+  test('finishPhase clears its start so later clock time cannot emit it', () {
+    final capture = _LogCapture();
+    final previousClock = TurnStageTrace.debugClockFactory;
+    try {
+      var now = Duration.zero;
+      TurnStageTrace.debugClockFactory = () => () => now;
+      final trace = TurnStageTrace.start(
+        enabled: true,
+        sessionId: 'cleared-phase-session',
+        requestId: 'cleared-phase-request',
+      )!;
+      trace.runZoned(() {
+        trace.markPhase('first_model_send');
+        now += const Duration(milliseconds: 100);
+        trace.finishPhase('first_model_send');
+        expect(capture.lines, isEmpty);
+
+        now += const Duration(milliseconds: 900);
+        trace.finishPhase('first_model_send');
+        expect(capture.lines, isEmpty);
+
+        trace.markPhase('first_model_send');
+        now += const Duration(milliseconds: 600);
+        trace.finishPhase('first_model_send');
+      });
+      final parsed = _parseLines(capture.lines);
+      expect(parsed.map((entry) => entry.$1), ['first_model_send']);
+      expect(parsed.single.$2['ms'], equals('600.00'));
+    } finally {
+      TurnStageTrace.debugClockFactory = previousClock;
+      capture.dispose();
+    }
+  });
+
+  test('summary separates tracked file access from isolate time', () async {
+    final capture = _LogCapture();
+    final previousClock = TurnStageTrace.debugClockFactory;
+    try {
+      var now = Duration.zero;
+      TurnStageTrace.debugClockFactory = () => () => now;
+      final trace = TurnStageTrace.start(
+        enabled: true,
+        sessionId: 'file-access-session',
+        requestId: 'file-access-request',
+      )!;
+      final first = Completer<void>();
+      final second = Completer<void>();
+      await trace.runZoned(() async {
+        trace.markPhase('first_model_send');
+        final firstWait = TurnStageTrace.trackFileAccess(() => first.future);
+        final secondWait = TurnStageTrace.trackFileAccess(() => second.future);
+        now += const Duration(milliseconds: 200);
+        first.complete();
+        await firstWait;
+        now += const Duration(milliseconds: 100);
+        second.complete();
+        await secondWait;
+        now += const Duration(milliseconds: 300);
+        trace.finishPhase('first_model_send');
+      });
+      final fields = _parseLines(capture.lines).single.$2;
+      expect(fields['ms'], equals('600.00'));
+      expect(fields['file_ms'], equals('300.00'));
+      expect(fields['isolate_ms'], equals('300.00'));
+    } finally {
+      TurnStageTrace.debugClockFactory = previousClock;
+      capture.dispose();
+    }
+  });
+
+  test('slow first model send emits one summary from the send boundary', () async {
+    final capture = _LogCapture();
+    final previousClock = TurnStageTrace.debugClockFactory;
+    try {
+      var now = Duration.zero;
+      TurnStageTrace.debugClockFactory = () => () => now;
+      final trace = TurnStageTrace.start(
+        enabled: true,
+        sessionId: 'send-summary-session',
+        requestId: 'send-summary-request',
+      )!;
+      final adapter = goAdapter(
+        MockClient(
+          (_) async => http.Response.bytes(
+            utf8.encode(
+              sse([
+                {
+                  'choices': [
+                    {
+                      'delta': {'content': 'ok'},
+                      'finish_reason': 'stop',
+                    },
+                  ],
+                },
+              ]),
+            ),
+            200,
+            headers: const {'content-type': 'text/event-stream'},
+          ),
+        ),
+      );
+      await trace.runZoned(() async {
+        trace.markPhase('first_model_send');
+        await Future<void>.delayed(Duration.zero);
+        now += const Duration(milliseconds: 600);
+        trace.noteSummaryPart(
+          'first_model_send',
+          'notify_hooks',
+          const Duration(milliseconds: 200),
+        );
+        await adapter
+            .generateStream(
+              [
+                Message(
+                  role: MessageRole.user,
+                  content: _userSentinel,
+                ),
+              ],
+              modelOverride: deepseek,
+            )
+            .toList();
+      });
+      final sendLines = capture.lines
+          .where((line) => line.contains('stage=first_model_send'))
+          .toList();
+      expect(sendLines, hasLength(1));
+      expect(sendLines.single, contains('notify_hooks=200.00'));
+      expect(sendLines.single, contains('build_encode='));
+      expect(sendLines.single, contains('file_ms='));
+      expect(sendLines.single, contains('isolate_ms='));
+      expect(sendLines.single, isNot(contains('SENTINEL')));
+    } finally {
+      TurnStageTrace.debugClockFactory = previousClock;
+      await capture.dispose();
     }
   });
 }

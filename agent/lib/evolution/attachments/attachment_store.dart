@@ -255,6 +255,16 @@ final class AttachmentStore {
     return p.isWithin(_root.path, canonical) ? canonical : null;
   }
 
+  /// Whether the staged payload stored at [relativePath] still exists inside
+  /// this store. Recovery descriptors advertise media identity only when this
+  /// is true, so a removed payload never sends the Client on a doomed read.
+  bool stagedPayloadExists(String relativePath) {
+    if (relativePath.trim().isEmpty) return false;
+    final candidate = p.normalize(p.join(_root.path, relativePath));
+    if (!p.isWithin(_root.path, candidate)) return false;
+    return File(candidate).existsSync();
+  }
+
   /// Resolves one still-staged attachment for authenticated media retrieval.
   ///
   /// Pending steer rows are not history messages yet, so their previews must

@@ -85,6 +85,7 @@
       }
     }
   },
+  "composerSendBlockedUnavailableAttachments": "Remove unavailable files to send",
   "composerKeyModifierMac": "Cmd",
   "composerKeyModifierCtrl": "Ctrl",
   "composerStopTooltip": "Stop response",

@@ -8,6 +8,7 @@ import '../../core/di.dart';
 import '../../core/models/message.dart';
 import '../../evolution/db/message_history_identity.dart';
 import '../../core/models/user_attachment.dart';
+import '../../core/utils/turn_stage_trace.dart';
 import '../../evolution/attachments/attachment_store.dart';
 import '../../evolution/compaction/model_projection_builder.dart';
 import '../../evolution/memory/file_memory_store.dart';
@@ -99,25 +100,50 @@ class RunnerContextProjector {
   Future<List<Message>> prepareProviderHistory({
     String? runtimeSystemPrompt,
   }) async {
+    final trace = TurnStageTrace.current;
+    final buildWatch = trace?.begin();
     var effectiveHistory = buildEffectiveHistory(
       runtimeSystemPrompt: runtimeSystemPrompt,
     );
     effectiveHistory = await host.pluginManager.runPreExecution(
       effectiveHistory,
     );
+    trace?.noteSummaryPart(
+      'first_model_send',
+      'sql_decode_project',
+      buildWatch?.finish(),
+    );
+    final preflightWatch = trace?.begin();
     try {
       if (await host.maybeRunPreflightCompaction(
         runtimeSystemPrompt: runtimeSystemPrompt,
         prospectiveHistory: effectiveHistory,
       )) {
+        trace?.noteSummaryPart(
+          'first_model_send',
+          'preflight_compaction',
+          preflightWatch?.finish(),
+        );
         // A steer sent during the compaction belongs to the first request
         // after it, not to an extra request after the answer.
         host.deliverPendingSteersAtCompactionBoundary();
+        final rebuildWatch = trace?.begin();
         effectiveHistory = buildEffectiveHistory(
           runtimeSystemPrompt: runtimeSystemPrompt,
         );
         effectiveHistory = await host.pluginManager.runPreExecution(
           effectiveHistory,
+        );
+        trace?.noteSummaryPart(
+          'first_model_send',
+          'sql_decode_project',
+          rebuildWatch?.finish(),
+        );
+      } else {
+        trace?.noteSummaryPart(
+          'first_model_send',
+          'preflight_compaction',
+          preflightWatch?.finish(),
         );
       }
     } on LocalAttachmentFailure catch (error) {
@@ -128,7 +154,14 @@ class RunnerContextProjector {
         modelId: routing.model,
       );
     }
-    return _projectUserAttachments(effectiveHistory);
+    final projectWatch = trace?.begin();
+    final projected = await _projectUserAttachments(effectiveHistory);
+    trace?.noteSummaryPart(
+      'first_model_send',
+      'sql_decode_project',
+      projectWatch?.finish(),
+    );
+    return projected;
   }
 
   /// Projects agent-local attachments into provider-visible content.
