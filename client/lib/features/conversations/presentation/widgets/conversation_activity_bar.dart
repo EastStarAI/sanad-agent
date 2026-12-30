@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_surface.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
@@ -26,6 +27,7 @@ class ConversationActivityBar extends StatefulWidget {
     this.showActivity = true,
     this.waitingIndicator,
     this.waitingCount,
+    this.showComposerBlur = true,
   });
 
   final ConversationActivity? activity;
@@ -48,6 +50,10 @@ class ConversationActivityBar extends StatefulWidget {
   /// appear only while this is positive; a background-only indicator uses no
   /// label.
   final int? waitingCount;
+
+  /// Whether the composer uses its translucent blur surface. The bar shares
+  /// that material, so it stays solid exactly when the composer does.
+  final bool showComposerBlur;
 
   static const List<String> arabicPhrases = [
     'أفكر في الحل الأنسب…',
@@ -231,85 +237,91 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
         !showActivity && waitingIndicator != null && (widget.waitingCount == null || widget.waitingCount! > 0);
     final l10n = AppLocalizations.of(context)!;
 
-    final isDark = theme.brightness == Brightness.dark;
-    final containerColor = isDark
-        ? colors.surface.withValues(alpha: 0.58)
-        : colors.surfaceContainerHigh.withValues(alpha: 0.68);
-    final borderColor = colors.outline.withValues(alpha: isDark ? 0.38 : 0.32);
+    // The bar is the composer's own surface grown upward: it takes the
+    // composer's fill, outline, blur and corner radius, rounds only its top
+    // corners, and carries no bottom edge of its own, so the composer's top
+    // edge is the seam where the two meet. Its height follows its content.
+    final showComposerBlur = widget.showComposerBlur;
+    final topRadius = BorderRadius.only(
+      topLeft: ComposerSurface.radius.topLeft,
+      topRight: ComposerSurface.radius.topRight,
+    );
+    final outline = BorderSide(color: colors.outline.withValues(alpha: ComposerSurface.outlineAlpha), width: 1.0);
 
-    final content = ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: GlassBackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-        child: Container(
-          decoration: BoxDecoration(
-            color: containerColor,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: borderColor,
-              width: 1.0,
-            ),
-          ),
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.max,
-            mainAxisAlignment: showActivity || waitingOnly ? MainAxisAlignment.start : MainAxisAlignment.end,
-            children: [
-              if (showActivity) ...[
-                SizedBox.square(
-                  dimension: kActivityDotsStatusSize,
-                  child: ActivityDotsIndicator(
-                    key: const Key('conversation_activity_progress'),
-                    color: colors.primary,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    text!,
-                    key: const Key('conversation_activity_text'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.start,
-                    style: AppTypography.text(
-                      context,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 0.3,
-                      color: colors.primary,
-                    ),
-                  ),
-                ),
-              ],
-              if (waitingOnly) ...[
-                Icon(Icons.front_hand_outlined, size: 16, color: colors.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l10n.backgroundTasksWaitingSection,
-                    key: const Key('conversation_waiting_only_label'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.text(
-                      context,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 0.3,
-                      color: colors.primary,
-                    ),
-                  ),
-                ),
-              ],
-              if (waitingIndicator != null)
-                Padding(
-                  padding: EdgeInsetsDirectional.only(start: showActivity || waitingOnly ? 8 : 0),
-                  child: waitingIndicator,
-                ),
-              if (showActivity) _buildElapsedText(context, colors),
-            ],
-          ),
-        ),
+    final surface = Container(
+      key: const Key('conversation_activity_bar_surface'),
+      decoration: BoxDecoration(
+        color: ComposerSurface.fill(colors, translucent: showComposerBlur),
+        borderRadius: topRadius,
+        border: Border(top: outline, left: outline, right: outline),
       ),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.max,
+        mainAxisAlignment: showActivity || waitingOnly ? MainAxisAlignment.start : MainAxisAlignment.end,
+        children: [
+          if (showActivity) ...[
+            SizedBox.square(
+              dimension: kActivityDotsStatusSize,
+              child: ActivityDotsIndicator(
+                key: const Key('conversation_activity_progress'),
+                color: colors.primary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text!,
+                key: const Key('conversation_activity_text'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.start,
+                style: AppTypography.text(
+                  context,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: 0.3,
+                  color: colors.primary,
+                ),
+              ),
+            ),
+          ],
+          if (waitingOnly) ...[
+            Icon(Icons.front_hand_outlined, size: 16, color: colors.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.backgroundTasksWaitingSection,
+                key: const Key('conversation_waiting_only_label'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.text(
+                  context,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: 0.3,
+                  color: colors.primary,
+                ),
+              ),
+            ),
+          ],
+          if (waitingIndicator != null)
+            Padding(
+              padding: EdgeInsetsDirectional.only(start: showActivity || waitingOnly ? 8 : 0),
+              child: waitingIndicator,
+            ),
+          if (showActivity) _buildElapsedText(context, colors),
+        ],
+      ),
+    );
+    final content = ClipRRect(
+      borderRadius: topRadius,
+      child: showComposerBlur
+          ? GlassBackdropFilter(
+              filter: ImageFilter.blur(sigmaX: ComposerSurface.blurSigma, sigmaY: ComposerSurface.blurSigma),
+              child: surface,
+            )
+          : surface,
     );
     if (!showActivity) return content;
     return Semantics(
