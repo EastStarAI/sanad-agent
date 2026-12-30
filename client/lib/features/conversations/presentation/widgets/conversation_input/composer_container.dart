@@ -460,7 +460,7 @@ class ComposerContainer extends StatelessWidget {
     // row must take the Wrap branch there instead of overflowing.
     return LayoutBuilder(
       builder: (context, constraints) {
-        final rowCompact = isCompact || constraints.maxWidth < 600;
+        final rowCompact = isCompact || (sessionId != null && constraints.maxWidth < 600);
         return Container(
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
           decoration: BoxDecoration(

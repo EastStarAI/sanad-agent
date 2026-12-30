@@ -194,73 +194,80 @@ void main() {
   // docked right panel leaves a ~360px pane; the bottom row must use the
   // Wrap+Flexible branch there instead of overflowing.
   for (final locale in [const Locale('en'), const Locale('ar')]) {
-    testWidgets('narrow composer pane in wide window does not overflow (${locale.languageCode})', (tester) async {
-      tester.view.devicePixelRatio = 1.0;
-      tester.view.physicalSize = const Size(1200, 800);
-      addTearDown(tester.view.reset);
-      final longSlice = ConversationInputSlice(
-        isProcessing: false,
-        nextMessageModel: 'a-very-long-model-name-for-overflow-test',
-        nextMessageProviderId: 'provider-1',
-        nextMessageThinkingMode: null,
-        availableWorkspaces: const [workspace],
-        selectedWorkspace: workspace,
-        isLoadingWorkspaces: false,
-        requiresWorkspace: false,
-        permissionMode: WorkspacePermissionMode.defaultMode,
-        isLoadingPermissionMode: false,
-        pendingSuspendedRequest: null,
-        runtimeNotice: null,
-        queuedMessages: const [],
-      );
-      final sessionCubit = _StubSessionCubit();
-      final messagesCubit = _StubSessionMessagesCubit();
-      addTearDown(sessionCubit.close);
-      addTearDown(messagesCubit.close);
-      await tester.pumpWidget(
-        MultiBlocProvider(
-          providers: [
-            BlocProvider<ComposerSlashCommandsCubit>.value(value: slashCubit),
-            BlocProvider<VoiceStreamCubit>.value(value: voiceCubit),
-            BlocProvider<SessionCubit>.value(value: sessionCubit),
-            BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
-          ],
-          child: MaterialApp(
-            locale: locale,
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: kSupportedLocales,
-            home: Scaffold(
-              body: Align(
-                alignment: Alignment.topLeft,
-                child: SizedBox(
-                  width: 360,
-                  child: ConversationInputComposer(
-                    chatController: chatController,
-                    chatFocusNode: focusNode,
-                    agentSlice: agentSlice,
-                    inputSlice: longSlice,
-                    capabilities: capabilities,
-                    inputBgColor: Colors.white,
-                    borderColor: Colors.grey,
-                    dimTextColor: Colors.black54,
-                    chipBgColor: Colors.grey.shade200,
-                    onSelectSlashSuggestion: (_) {},
-                    onSendAttempt: ({MessageDeliveryIntent intent = MessageDeliveryIntent.auto, sendStamp}) {},
-                    onStop: () {},
-                    sessionId: 'session-1',
-                    onConfirmFullAccess: () async => true,
-                    agentSelectorKey: GlobalKey<PopupMenuButtonState<String>>(),
-                    onPickAndCreateWorkspace: (_) async {},
+    for (final (width, sessionId) in [(360.0, 'session-1'), (600.0, 'session-1'), (560.0, null)]) {
+      testWidgets('composer at $width, session $sessionId (${locale.languageCode})', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(1200, 800);
+        addTearDown(tester.view.reset);
+        final longSlice = ConversationInputSlice(
+          isProcessing: false,
+          nextMessageModel: sessionId == null ? 'gpt-4' : 'a-very-long-model-name-for-overflow-test',
+          nextMessageProviderId: 'provider-1',
+          nextMessageThinkingMode: null,
+          availableWorkspaces: const [workspace],
+          selectedWorkspace: workspace,
+          isLoadingWorkspaces: false,
+          requiresWorkspace: false,
+          permissionMode: WorkspacePermissionMode.defaultMode,
+          isLoadingPermissionMode: false,
+          pendingSuspendedRequest: null,
+          runtimeNotice: null,
+          queuedMessages: const [],
+        );
+        final sessionCubit = _StubSessionCubit();
+        final messagesCubit = _StubSessionMessagesCubit();
+        addTearDown(sessionCubit.close);
+        addTearDown(messagesCubit.close);
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ComposerSlashCommandsCubit>.value(value: slashCubit),
+              BlocProvider<VoiceStreamCubit>.value(value: voiceCubit),
+              BlocProvider<SessionCubit>.value(value: sessionCubit),
+              BlocProvider<SessionMessagesCubit>.value(value: messagesCubit),
+            ],
+            child: MaterialApp(
+              locale: locale,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: kSupportedLocales,
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: width,
+                    child: ConversationInputComposer(
+                      chatController: chatController,
+                      chatFocusNode: focusNode,
+                      agentSlice: agentSlice,
+                      inputSlice: longSlice,
+                      capabilities: capabilities,
+                      inputBgColor: Colors.white,
+                      borderColor: Colors.grey,
+                      dimTextColor: Colors.black54,
+                      chipBgColor: Colors.grey.shade200,
+                      onSelectSlashSuggestion: (_) {},
+                      onSendAttempt: ({MessageDeliveryIntent intent = MessageDeliveryIntent.auto, sendStamp}) {},
+                      onStop: () {},
+                      sessionId: sessionId,
+                      onConfirmFullAccess: () async => true,
+                      agentSelectorKey: GlobalKey<PopupMenuButtonState<String>>(),
+                      onPickAndCreateWorkspace: (_) async {},
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pump();
-      expect(tester.takeException(), isNull, reason: 'no RenderFlex overflow at 360px pane in a 1200px window');
-    });
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: 'no RenderFlex overflow at $width in a 1200px window');
+        if (sessionId == null) {
+          final model = tester.getRect(find.byKey(const Key('model_selector_btn')));
+          final thinking = tester.getRect(find.byKey(const Key('route_thinking_mode_unavailable')));
+          expect(locale.languageCode == 'ar' ? model.left - thinking.right : thinking.left - model.right, 8);
+        }
+      });
+    }
   }
 
   testWidgets('context chips keep every key, semantics node, and string', (tester) async {
@@ -284,7 +291,6 @@ void main() {
 
     expect(_surfaceSnapshot(tester), _workspaceMenuSurface);
   });
-
 }
 
 /// String keys, semantics labels, tooltips, and visible strings currently in

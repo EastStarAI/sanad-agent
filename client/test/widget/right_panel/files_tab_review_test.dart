@@ -540,12 +540,14 @@ void main() {
 
       final field = tester.widget<TextField>(find.byKey(searchKey));
       final decoration = field.decoration!;
-      // Card 515 p3: hint/input size matches the tree rows (bodySmall), not
-      // the Material default.
       final bodySmall = Theme.of(screen).textTheme.bodySmall;
-      expect(field.style?.fontSize, bodySmall?.fontSize, reason: 'search text matches tree rows');
-      expect(decoration.hintStyle?.fontSize, bodySmall?.fontSize, reason: 'search hint matches tree rows');
-      expect(decoration.filled, isTrue, reason: 'the search field is filled');
+        expect(
+          decoration.hintStyle,
+          TextStyle(fontSize: bodySmall?.fontSize),
+          reason: 'only the hint size changes; Material still owns its color',
+        );
+        expect(field.style, isNull, reason: 'typed input keeps its previous style');
+        expect(decoration.filled, isTrue, reason: 'the search field is filled');
       expect(decoration.fillColor, scheme.onSurface.withValues(alpha: 0.06));
       expect(decoration.hintText, l10n.rightPanelFilesSearchHint);
       expect(decoration.hintText, isNot(contains('?')));
@@ -665,19 +667,35 @@ void main() {
     expect(find.byType(FileViewerTab), findsOneWidget);
   });
 
-  // Card 515 p2: dragging the tree to its maximum must reserve a minimum
-  // file-pane width instead of squeezing the open file to zero.
-  testWidgets('tree at maximum width keeps a minimum file pane', (tester) async {
+  testWidgets('empty Files at the default dock width keeps the default tree width', (tester) async {
     transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', const []);
-    panel.open(RightPanelTab.file('lib/a.dart'));
-    await pumpTab(tester, openPanel: false);
-    panel.setTreeWidth(10000);
-    await tester.pumpAndSettle();
-    final fileWidth = tester.getSize(find.byKey(const Key('right_panel_file_pane'))).width;
-    expect(fileWidth, greaterThanOrEqualTo(200), reason: 'file pane keeps its minimum at max tree width');
-    final treeWidth = tester.getSize(find.byKey(const Key('right_panel_tree_pane'))).width;
-    expect(treeWidth + fileWidth, lessThanOrEqualTo(800));
+    await pumpTab(tester, size: const Size(380, 600));
+    expect(tester.getSize(find.byKey(const Key('right_panel_tree_pane'))).width, 180);
   });
+
+  for (final (locale, rtl) in locales) {
+    testWidgets('legacy tree width and divider drag preserve the file (${locale.languageCode})', (tester) async {
+      transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo', const []);
+      const tab = RightPanelTab.file('lib/a.dart');
+      final pane = find.byKey(const Key('right_panel_file_pane'));
+      final divider = find.byKey(const Key('right_panel_tree_resize_handle'));
+      panel.setTreeWidth(790); // The previous maximum of an 800 px panel.
+      await pumpTab(tester, locale: locale, tab: tab);
+      expect(tester.getSize(pane).width, 200);
+      expect(panel.treeWidth, 790, reason: 'layout clamps the effective width, not the stored preference');
+      panel.setTreeWidth(180);
+      await tester.pumpAndSettle();
+      await tester.drag(divider, Offset(rtl ? 580 : -580, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pane).width, 200);
+
+      tester.view.physicalSize = const Size(340, 600);
+      await tester.pumpAndSettle();
+      expect(divider, findsNothing);
+      expect(find.byType(FileViewerTab), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   // Card 515 p4 probe, kept as a guard: with an Arabic basename and a long
   // Arabic folder path, the name stays whole while free space remains and
