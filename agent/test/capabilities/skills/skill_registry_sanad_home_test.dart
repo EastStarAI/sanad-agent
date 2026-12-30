@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -175,6 +176,57 @@ void main() {
         () => registry.list(workspacePath: root.path),
       );
       expect(removed.skills.map((skill) => skill.name), ['beta']);
+    },
+  );
+
+  test(
+    'invalidates cached skill on mode change and same-size replacement',
+    () async {
+      final root = Directory.systemTemp.createTempSync('skill-registry-fresh-');
+      addTearDown(() {
+        try {
+          if (root.existsSync()) root.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final alphaDir = Directory(p.join(root.path, 'skills', 'alpha'))
+        ..createSync(recursive: true);
+      final alphaFile = File(p.join(alphaDir.path, 'SKILL.md'))
+        ..writeAsStringSync(
+          '---\nname: alpha\ndescription: First description.\n---\n# Alpha\n',
+        );
+      final registry = SkillRegistry(
+        environment: {'SANAD_HOME': root.path, 'HOME': root.path},
+      );
+
+      final first = await registry.list(workspacePath: root.path);
+      expect(first.skills.single.description, 'First description.');
+
+      Process.runSync('chmod', ['000', alphaFile.path]);
+      try {
+        await expectLater(
+          registry.list(workspacePath: root.path),
+          throwsA(isA<FileSystemException>()),
+        );
+      } finally {
+        Process.runSync('chmod', ['644', alphaFile.path]);
+      }
+      final restored = await registry.list(workspacePath: root.path);
+      expect(restored.skills.single.description, 'First description.');
+
+      final original = alphaFile.statSync();
+      const replacement =
+          '---\nname: alpha\ndescription: Other description.\n---\n# Alpha\n';
+      expect(utf8.encode(replacement).length, equals(original.size));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final temp = File(p.join(alphaDir.path, 'SKILL.replacement'))
+        ..writeAsStringSync(replacement)
+        ..setLastModifiedSync(original.modified);
+      alphaFile.deleteSync();
+      temp.renameSync(alphaFile.path);
+      alphaFile.setLastModifiedSync(original.modified);
+
+      final replaced = await registry.list(workspacePath: root.path);
+      expect(replaced.skills.single.description, 'Other description.');
     },
   );
 }

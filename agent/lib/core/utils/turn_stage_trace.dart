@@ -97,6 +97,10 @@ class TurnStageTrace {
   final Map<String, Duration> _phaseStarts = <String, Duration>{};
   final Map<String, Map<String, Duration>> _summaryParts =
       <String, Map<String, Duration>>{};
+  final Map<String, Duration> _fileAccess = <String, Duration>{};
+  int _fileAccessDepth = 0;
+  Duration? _fileAccessStartedAt;
+  String? _fileAccessPhase;
   final Set<String> _summaryEmitted = <String>{};
 
   TurnStageTrace._({
@@ -186,6 +190,15 @@ class TurnStageTrace {
   static R runIfActive<R>(TurnStageTrace? trace, R Function() body) =>
       trace == null ? body() : trace.runZoned(body);
 
+  /// Attributes wall time awaited inside [body] to the latest marked summary
+  /// phase. Concurrent tracked waits share one union interval so parallel
+  /// file operations are not double-counted.
+  static Future<T> trackFileAccess<T>(Future<T> Function() body) {
+    final trace = current;
+    if (trace == null) return body();
+    return trace._trackFileAccess(body);
+  }
+
   /// Runs [body] in a fresh trace zone that never inherits a caller's trace.
   ///
   /// Used for queued handoff work even when tracing is disabled so an older
@@ -244,15 +257,54 @@ class TurnStageTrace {
     stage(
       name,
       duration: elapsed,
-      fields: {...?_summaryParts[name]},
+      fields: {
+        ...?_summaryParts[name],
+        'file_ms': _fileAccess[name] ?? Duration.zero,
+        'isolate_ms': _nonNegative(elapsed - (_fileAccess[name] ?? Duration.zero)),
+      },
     );
   }
 
   /// Emits the summary for a marked [phase] from its mark until now.
   void finishPhase(String phase, {Duration threshold = summaryThreshold}) {
-    final start = _phaseStarts[phase];
+    final start = _phaseStarts.remove(phase);
     if (start == null) return;
-    emitSummary(phase, _elapsedNow() - start, threshold: threshold);
+    emitSummary(phase, _nonNegative(_elapsedNow() - start), threshold: threshold);
+  }
+
+  Duration _nonNegative(Duration value) =>
+      value.isNegative ? Duration.zero : value;
+
+  Future<T> _trackFileAccess<T>(Future<T> Function() body) async {
+    _beginFileAccess();
+    try {
+      return await body();
+    } finally {
+      _endFileAccess();
+    }
+  }
+
+  void _beginFileAccess() {
+    if (_fileAccessDepth++ > 0) return;
+    _fileAccessStartedAt = _clock();
+    _fileAccessPhase = _phaseStarts.isEmpty ? null : _phaseStarts.keys.last;
+  }
+
+  void _endFileAccess() {
+    if (_fileAccessDepth <= 0) return;
+    _fileAccessDepth--;
+    if (_fileAccessDepth > 0) return;
+    final start = _fileAccessStartedAt;
+    final phase = _fileAccessPhase;
+    _fileAccessStartedAt = null;
+    _fileAccessPhase = null;
+    if (start == null || phase == null) return;
+    final elapsed = _nonNegative(_clock() - start);
+    if (_fileAccess.length >= maxSummaryPhases &&
+        !_fileAccess.containsKey(phase)) {
+      return;
+    }
+    _fileAccess[phase] = (_fileAccess[phase] ?? Duration.zero) + elapsed;
   }
 
   /// Whether [name] has remaining budget and per-stage capacity.

@@ -1188,9 +1188,9 @@ Use the review skill.''');
         expect(cold, equals(expected));
         expect(counts.reads, greaterThan(0));
         expect(
-          counts.listedPaths.length,
-          equals(counts.listedPaths.toSet().length),
-          reason: 'one directory listing per directory per turn',
+          counts.listedPaths.toSet(),
+          equals({p.normalize(p.absolute('${workspaceDir.path}/.agents/skills'))}),
+          reason: 'only confirmed skill roots are listed',
         );
 
         counts.reset();
@@ -1204,12 +1204,110 @@ Use the review skill.''');
         expect(warm, equals(expected));
         expect(counts.reads, 0);
         expect(
-          counts.listedPaths.length,
-          equals(counts.listedPaths.toSet().length),
-          reason: 'one directory listing per directory per turn',
+          counts.listedPaths.toSet(),
+          equals({p.normalize(p.absolute('${workspaceDir.path}/.agents/skills'))}),
+          reason: 'only confirmed skill roots are listed',
         );
       },
     );
+
+    test('works through a traverse-only ancestor and HOME without listing them', () async {
+      final homeSkills = Directory('${homeDir.path}/skills/omega')
+        ..createSync(recursive: true);
+      File('${homeSkills.path}/SKILL.md').writeAsStringSync(
+        '---\nname: omega\ndescription: Home skill.\n---\n',
+      );
+      final counts = IoOperationCounts();
+      Process.runSync('chmod', ['111', tempRoot.path, homeDir.path]);
+      try {
+        final context = await countIoOperations(
+          counts,
+          () => builder().build(
+            workspacePath: workspaceDir.path,
+            workspaceName: 'workspace',
+          ),
+        );
+        expect(context, contains('Local contract body.'));
+        expect(context, contains('name: omega'));
+        expect(counts.listedPaths, isNot(contains(tempRoot.path)));
+        expect(counts.listedPaths, isNot(contains(homeDir.path)));
+      } finally {
+        Process.runSync('chmod', ['755', tempRoot.path, homeDir.path]);
+      }
+    });
+
+    test('invalidates instruction cache on mode change and same-size replacement', () async {
+      await builder().build(
+        workspacePath: workspaceDir.path,
+        workspaceName: 'workspace',
+      );
+      final agentsFile = File('${workspaceDir.path}/AGENTS.md');
+      Process.runSync('chmod', ['000', agentsFile.path]);
+      try {
+        await expectLater(
+          builder().build(
+            workspacePath: workspaceDir.path,
+            workspaceName: 'workspace',
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+      } finally {
+        Process.runSync('chmod', ['644', agentsFile.path]);
+      }
+
+      final counts = IoOperationCounts();
+      final restored = await countIoOperations(
+        counts,
+        () => builder().build(
+          workspacePath: workspaceDir.path,
+          workspaceName: 'workspace',
+        ),
+      );
+      expect(restored, contains('Local contract body.'));
+      expect(counts.reads, greaterThan(0));
+
+      final original = agentsFile.statSync();
+      const replacement = 'Other contract body.\n';
+      expect(utf8.encode(replacement).length, equals(original.size));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final temp = File('${workspaceDir.path}/AGENTS.replacement')
+        ..writeAsStringSync(replacement)
+        ..setLastModifiedSync(original.modified);
+      agentsFile.deleteSync();
+      temp.renameSync(agentsFile.path);
+      agentsFile.setLastModifiedSync(original.modified);
+      counts.reset();
+      final replaced = await countIoOperations(
+        counts,
+        () => builder().build(
+          workspacePath: workspaceDir.path,
+          workspaceName: 'workspace',
+        ),
+      );
+      expect(counts.reads, greaterThan(0));
+      expect(replaced, contains('Other contract body.'));
+      expect(replaced, isNot(contains('Local contract body.')));
+    });
+
+    test('independent discovery waits run side by side', () async {
+      final counts = IoOperationCounts();
+      final watch = Stopwatch()..start();
+      await countIoOperations(
+        counts,
+        () => builder().build(
+          workspacePath: workspaceDir.path,
+          workspaceName: 'workspace',
+        ),
+        operationDelay: const Duration(milliseconds: 15),
+      );
+      watch.stop();
+      expect(counts.stats, greaterThan(10));
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(counts.stats * 15 ~/ 2),
+        reason: 'independent stats must overlap instead of waiting sequentially',
+      );
+    });
 
     test('sees changed, added, and removed instructions and skills next turn', () async {
       final counts = IoOperationCounts();

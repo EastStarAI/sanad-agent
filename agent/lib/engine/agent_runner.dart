@@ -699,7 +699,7 @@ class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry,
         'Committed user message is missing from session history.',
       );
     }
-    trace?.markPhase('first_model_send');
+    recordRootCommitTrace(trace);
     _currentTurnStartIndex = index;
     return history[index];
   }

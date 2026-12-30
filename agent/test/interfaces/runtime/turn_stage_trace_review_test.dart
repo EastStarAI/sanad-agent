@@ -674,6 +674,8 @@ void main() {
             'capability',
             'reload',
             'append',
+            'file_ms',
+            'isolate_ms',
           ]) {
             expect(fields.containsKey(part), isTrue, reason: part);
           }

@@ -38,9 +38,10 @@ description: "Regression matrix for metadata-only admission, atomic root-message
 | Controlled-clock admission, enqueue, discovery, attachment append/persist, and plugin notify | `intake` at 0; `admission` 3 ms, `enqueue` 4 ms, `mcp_server` 2 ms, attachment persistence `append_root` 5 ms, `notify_message` 6 ms; exact singleton milestones, order, and correlation | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
 | Send and terminal turn with slow discovery and a fake clock | One bounded ordered trace covers `intake` through terminal emit with durations/counts only, exact singleton milestones, and no sentinel content or user path; helper formatting microbenchmark stays bounded on a 2,000-row synthetic list | `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
 | Matched tracing-off/on consecutive turns | At root log level `INFO`, each cold and warm turn emits zero markers when off and 10..`maxStageLines` markers when on, with no wall-clock measurement | `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` |
-| Unchanged skill and instruction files on a second message | Zero file reads on the warm preparation; prompt bytes and ordering stay identical; each directory is listed at most once per turn | `agent/test/capabilities/skills/skill_registry_sanad_home_test.dart`, `agent/test/capabilities/runtime_catalog_test.dart` |
-| Changed, added, or removed skill and instruction files | Next message observes the change (same-size edits detected by microsecond mtime), the addition, or the removal without timers or watchers | `agent/test/capabilities/skills/skill_registry_sanad_home_test.dart`, `agent/test/capabilities/runtime_catalog_test.dart` |
-| Slow root commit and first model send summaries | Below 500 ms emits nothing; above 500 ms emits one once-only `root_commit` or `first_model_send` line with named parts and no message text | `agent/test/interfaces/runtime/turn_stage_trace_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| Unchanged skill and instruction files on a second message | Zero file reads on the warm preparation; prompt bytes and ordering stay identical; only confirmed skill roots are listed (never ancestor directories, `HOME`, or `SANAD_HOME`), each at most once per turn | `agent/test/capabilities/skills/skill_registry_sanad_home_test.dart`, `agent/test/capabilities/runtime_catalog_test.dart` |
+| Changed, added, or removed skill and instruction files | Next message observes the change, including mode changes and same-size same-mtime replacements via size, mode, mtime, and ctime, plus additions and removals, without timers or watchers | `agent/test/capabilities/skills/skill_registry_sanad_home_test.dart`, `agent/test/capabilities/runtime_catalog_test.dart` |
+| Traverse-only ancestor/HOME and independent discovery waits | Discovery works without listing protected ancestors or `HOME`; delayed independent file waits overlap instead of running sequentially | `agent/test/capabilities/runtime_catalog_test.dart` |
+| Slow root commit and first model send summaries | Below 500 ms emits nothing; above 500 ms emits one once-only `root_commit` or `first_model_send` line with named parts, separate `file_ms`/`isolate_ms` numbers, and no message text; a finished phase cannot emit later | `agent/test/interfaces/runtime/turn_stage_trace_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
 
 ## Turn stage attribution trace
 
@@ -115,7 +116,9 @@ persistence (parts `chain_wait`, `ctor`, `metadata`, `tools_mcp`,
 `first_model_send` spans root commit through the transport send boundary (parts
 `notify_hooks`, `sql_decode_project`, `preflight_compaction`, `baseline`,
 `limiter_dump`, `build_encode`). Each summary is emitted once, carries only
-named part durations, and includes no message text.
+named part durations, `file_ms` (union wall time of tracked awaited file
+access) and `isolate_ms` (remaining phase wall time), and includes no message
+text; a finished phase drops its start so later work cannot emit it.
 
 Fields carry only ids/digests, counts, character counts, booleans, closed-set
 tokens, and monotonic durations. Message content, attachment payloads,

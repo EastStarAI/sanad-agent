@@ -24,7 +24,7 @@ This contract applies to `agent/lib/capabilities/runtime/`.
 - Apply head-plus-tail truncation when instruction content exceeds budget.
 - Omit tool inventories and per-turn timestamps from workspace context.
 - Skill summaries and workspace instructions come from daemon-owned registries/files, never client discovery.
-- Instruction file text is cached only when path, size, and microsecond modification time are unchanged, in a bounded entry/character cache; independent stats and reads run concurrently, and `TurnDirectorySnapshot` prevents listing the same directory twice within one turn across instruction and skill discovery. Discovery keeps the existing prompt bytes and order and sees changes/additions/removals on the next message.
+- Instruction file text is cached only when path, size, mode, microsecond modification time, and changed time are unchanged, in a bounded entry/character cache. Instruction candidates are checked directly side by side; `TurnDirectorySnapshot` lists each confirmed skill root at most once per turn and never lists ancestor directories, `HOME`, or `SANAD_HOME`. Discovery keeps the existing prompt bytes and order and sees changes, mode changes, replacements, additions, and removals on the next message.
 - When no valid workspace is attached, emit one concise context sentence stating that file and terminal tools are unavailable and direct workspace-dependent requests to the upper-left workspace control.
 
 ## Workspace Services

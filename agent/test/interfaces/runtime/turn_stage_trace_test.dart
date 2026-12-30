@@ -969,6 +969,78 @@ Use the review skill.''');
       final fields = parsed.single.$2;
       expect(fields['ms'], equals('600.00'));
       expect(fields['baseline'], equals('25.00'));
+      expect(fields['file_ms'], equals('0.00'));
+      expect(fields['isolate_ms'], equals('600.00'));
+    } finally {
+      TurnStageTrace.debugClockFactory = previousClock;
+      capture.dispose();
+    }
+  });
+
+  test('finishPhase clears its start so later clock time cannot emit it', () {
+    final capture = _LogCapture();
+    final previousClock = TurnStageTrace.debugClockFactory;
+    try {
+      var now = Duration.zero;
+      TurnStageTrace.debugClockFactory = () => () => now;
+      final trace = TurnStageTrace.start(
+        enabled: true,
+        sessionId: 'cleared-phase-session',
+        requestId: 'cleared-phase-request',
+      )!;
+      trace.runZoned(() {
+        trace.markPhase('first_model_send');
+        now += const Duration(milliseconds: 100);
+        trace.finishPhase('first_model_send');
+        expect(capture.lines, isEmpty);
+
+        now += const Duration(milliseconds: 900);
+        trace.finishPhase('first_model_send');
+        expect(capture.lines, isEmpty);
+
+        trace.markPhase('first_model_send');
+        now += const Duration(milliseconds: 600);
+        trace.finishPhase('first_model_send');
+      });
+      final parsed = _parseLines(capture.lines);
+      expect(parsed.map((entry) => entry.$1), ['first_model_send']);
+      expect(parsed.single.$2['ms'], equals('600.00'));
+    } finally {
+      TurnStageTrace.debugClockFactory = previousClock;
+      capture.dispose();
+    }
+  });
+
+  test('summary separates tracked file access from isolate time', () async {
+    final capture = _LogCapture();
+    final previousClock = TurnStageTrace.debugClockFactory;
+    try {
+      var now = Duration.zero;
+      TurnStageTrace.debugClockFactory = () => () => now;
+      final trace = TurnStageTrace.start(
+        enabled: true,
+        sessionId: 'file-access-session',
+        requestId: 'file-access-request',
+      )!;
+      final first = Completer<void>();
+      final second = Completer<void>();
+      await trace.runZoned(() async {
+        trace.markPhase('first_model_send');
+        final firstWait = TurnStageTrace.trackFileAccess(() => first.future);
+        final secondWait = TurnStageTrace.trackFileAccess(() => second.future);
+        now += const Duration(milliseconds: 200);
+        first.complete();
+        await firstWait;
+        now += const Duration(milliseconds: 100);
+        second.complete();
+        await secondWait;
+        now += const Duration(milliseconds: 300);
+        trace.finishPhase('first_model_send');
+      });
+      final fields = _parseLines(capture.lines).single.$2;
+      expect(fields['ms'], equals('600.00'));
+      expect(fields['file_ms'], equals('300.00'));
+      expect(fields['isolate_ms'], equals('300.00'));
     } finally {
       TurnStageTrace.debugClockFactory = previousClock;
       capture.dispose();
@@ -1033,6 +1105,8 @@ Use the review skill.''');
       expect(sendLines, hasLength(1));
       expect(sendLines.single, contains('notify_hooks=200.00'));
       expect(sendLines.single, contains('build_encode='));
+      expect(sendLines.single, contains('file_ms='));
+      expect(sendLines.single, contains('isolate_ms='));
       expect(sendLines.single, isNot(contains('SENTINEL')));
     } finally {
       TurnStageTrace.debugClockFactory = previousClock;

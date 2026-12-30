@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import '../core/sanad_home/sanad_home_bootstrap.dart';
 import '../core/models/message.dart';
+import '../core/utils/turn_stage_trace.dart';
 import '../core/di.dart';
 import '../core/config.dart';
 import 'llm_payload_sanitizer.dart';
@@ -513,7 +514,9 @@ class LLMRequestDumper {
               LLMPayloadSanitizer.sanitizePayload(rawPayload);
           final jsonString =
               const JsonEncoder.withIndent('  ').convert(sanitizedPayload);
-          await boundary.writeConfigText(relativePath, jsonString);
+      await TurnStageTrace.trackFileAccess(
+        () => boundary.writeConfigText(relativePath, jsonString),
+      );
 
           targetPath = boundary.child(relativePath);
           _activeUnkeyedNormalDumpPath = targetPath;

@@ -5,13 +5,15 @@ import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/skills/skill_inventory.dart';
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
 import 'package:sanad_agent/core/utils/bounded_lru_cache.dart';
+import 'package:sanad_agent/core/utils/file_freshness.dart';
 import 'package:sanad_agent/core/utils/turn_directory_snapshot.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 
 import 'workspace_path_resolver.dart';
 
 /// Retention bounds for unchanged instruction files. Reuse still requires the
-/// file's size and modification time to match the cached snapshot.
+/// file's size, mode, modification time, and changed time to match the cached
+/// snapshot.
 const int _instructionSnapshotMaxEntries = 32;
 const int _instructionSnapshotMaxChars = 1024 * 1024;
 final BoundedLruCache<String, _InstructionSnapshot> _instructionSnapshots =
@@ -22,13 +24,11 @@ final BoundedLruCache<String, _InstructionSnapshot> _instructionSnapshots =
     );
 
 class _InstructionSnapshot {
-  final int size;
-  final int modifiedMicros;
+  final FileFreshness freshness;
   final String contents;
 
   const _InstructionSnapshot({
-    required this.size,
-    required this.modifiedMicros,
+    required this.freshness,
     required this.contents,
   });
 }
@@ -202,59 +202,37 @@ class RuntimeContextBuilder {
   Future<List<_DiscoveredInstruction>> _discoverInstructionFiles(
     String root,
   ) async {
-    final directories = <Directory>[];
+    final candidates = <File>[];
+    final seen = <String>{};
     var current = Directory(root);
     while (true) {
-      directories.add(current);
-      final parentPath = current.parent.path;
-      if (parentPath == current.path) {
-        break;
+      final dirPath = current.path;
+      for (final name in const ['AGENTS.md', 'CLAUDE.md']) {
+        final file = File(p.join(dirPath, name));
+        if (seen.add(file.path)) candidates.add(file);
       }
-      current = current.parent;
+      for (final name in const ['AGENTS.md', 'instructions.md']) {
+        final file = File(p.join(dirPath, '.sanad', name));
+        if (seen.add(file.path)) candidates.add(file);
+      }
+      final parent = current.parent;
+      if (parent.path == current.path) break;
+      current = parent;
     }
-    final seen = <String>{};
-    final existing = <File>[];
-    final snapshot = TurnDirectorySnapshot.current!;
-    for (final dir in directories) {
-      for (final file in [
-        File(p.join(dir.path, 'AGENTS.md')),
-        File(p.join(dir.path, 'CLAUDE.md')),
-      ]) {
-        if (!seen.add(file.path)) continue;
-        if (await snapshot.hasFile(dir.path, p.basename(file.path))) {
-          existing.add(file);
-        }
-      }
-      final sanadDir = p.join(dir.path, '.sanad');
-      final nested = <File>[];
-      for (final name in ['AGENTS.md', 'instructions.md']) {
-        final file = File(p.join(sanadDir, name));
-        if (seen.add(file.path)) nested.add(file);
-      }
-      if (nested.isEmpty) continue;
-      if (!await snapshot.hasDirectory(dir.path, '.sanad')) continue;
-      for (final file in nested) {
-        if (await snapshot.hasFile(sanadDir, p.basename(file.path))) {
-          existing.add(file);
-        }
-      }
-    }
-    if (existing.isEmpty) return const [];
-    final stats = await Future.wait(existing.map(_statFileOrNull));
+    if (candidates.isEmpty) return const [];
+    final stats = await Future.wait(candidates.map(_statFileOrNull));
     final files = <_DiscoveredInstruction>[];
-    for (var index = 0; index < existing.length; index++) {
+    for (var index = 0; index < candidates.length; index++) {
       final stat = stats[index];
-      if (stat == null || stat.type != FileSystemEntityType.file) {
-        continue;
-      }
-      files.add(_DiscoveredInstruction(existing[index], stat));
+      if (stat == null || stat.type != FileSystemEntityType.file) continue;
+      files.add(_DiscoveredInstruction(candidates[index], stat));
     }
     return files;
   }
 
   Future<FileStat?> _statFileOrNull(File file) async {
     try {
-      final stat = await file.stat();
+      final stat = await TurnStageTrace.trackFileAccess(() => file.stat());
       return stat.type == FileSystemEntityType.notFound ? null : stat;
     } on FileSystemException {
       return null;
@@ -270,10 +248,11 @@ class RuntimeContextBuilder {
     if (cached != null) {
       return cached;
     }
-    final contents = await file.readAsString();
+    final contents = await TurnStageTrace.trackFileAccess(
+      () => file.readAsString(),
+    );
     final snapshot = _InstructionSnapshot(
-      size: stat.size,
-      modifiedMicros: stat.modified.microsecondsSinceEpoch,
+      freshness: fileFreshnessOf(stat),
       contents: contents,
     );
     _instructionSnapshots[file.path] = snapshot;
@@ -286,10 +265,7 @@ class RuntimeContextBuilder {
   ) {
     final cached = _instructionSnapshots[path];
     if (cached == null) return null;
-    if (cached.size != stat.size) return null;
-    if (cached.modifiedMicros != stat.modified.microsecondsSinceEpoch) {
-      return null;
-    }
+    if (cached.freshness != fileFreshnessOf(stat)) return null;
     return cached;
   }
 

@@ -22,29 +22,43 @@ class IoOperationCounts {
 /// count stat, read, and list operations without touching the filesystem.
 Future<T> countIoOperations<T>(
   IoOperationCounts counts,
-  Future<T> Function() body,
-) => IOOverrides.runZoned(
+  Future<T> Function() body, {
+  Duration operationDelay = Duration.zero,
+}) => IOOverrides.runZoned(
   body,
-  createFile: (path) =>
-      _CountingFile(path, Zone.root.run(() => File(path)), counts),
-  createDirectory: (path) =>
-      _CountingDirectory(path, Zone.root.run(() => Directory(path)), counts),
+  createFile: (path) => _CountingFile(
+    path,
+    Zone.root.run(() => File(path)),
+    counts,
+    operationDelay,
+  ),
+  createDirectory: (path) => _CountingDirectory(
+    path,
+    Zone.root.run(() => Directory(path)),
+    counts,
+    operationDelay,
+  ),
 );
 
 class _CountingFile implements File {
-  _CountingFile(this.path, this._inner, this._counts);
+  _CountingFile(this.path, this._inner, this._counts, this._delay);
 
   @override
   final String path;
   final File _inner;
   final IoOperationCounts _counts;
+  final Duration _delay;
+
+  Future<void> _pause() =>
+      _delay > Duration.zero ? Future<void>.delayed(_delay) : Future<void>.value();
 
   @override
   File get absolute => _inner.absolute;
 
   @override
-  Future<bool> exists() {
+  Future<bool> exists() async {
     _counts.stats++;
+    await _pause();
     return _inner.exists();
   }
 
@@ -55,8 +69,9 @@ class _CountingFile implements File {
   }
 
   @override
-  Future<FileStat> stat() {
+  Future<FileStat> stat() async {
     _counts.stats++;
+    await _pause();
     return _inner.stat();
   }
 
@@ -67,14 +82,16 @@ class _CountingFile implements File {
   }
 
   @override
-  Future<String> readAsString({Encoding encoding = utf8}) {
+  Future<String> readAsString({Encoding encoding = utf8}) async {
     _counts.reads++;
+    await _pause();
     return _inner.readAsString(encoding: encoding);
   }
 
   @override
-  Future<Uint8List> readAsBytes() {
+  Future<Uint8List> readAsBytes() async {
     _counts.reads++;
+    await _pause();
     return _inner.readAsBytes();
   }
 
@@ -90,12 +107,16 @@ class _CountingFile implements File {
 }
 
 class _CountingDirectory implements Directory {
-  _CountingDirectory(this.path, this._inner, this._counts);
+  _CountingDirectory(this.path, this._inner, this._counts, this._delay);
 
   @override
   final String path;
   final Directory _inner;
   final IoOperationCounts _counts;
+  final Duration _delay;
+
+  Future<void> _pause() =>
+      _delay > Duration.zero ? Future<void>.delayed(_delay) : Future<void>.value();
 
   @override
   Directory get absolute => _inner.absolute;
@@ -104,8 +125,9 @@ class _CountingDirectory implements Directory {
   Directory get parent => _inner.parent;
 
   @override
-  Future<bool> exists() {
+  Future<bool> exists() async {
     _counts.stats++;
+    await _pause();
     return _inner.exists();
   }
 
@@ -122,7 +144,12 @@ class _CountingDirectory implements Directory {
   }) {
     _counts.lists++;
     _counts.listedPaths.add(path);
-    return _inner.list(recursive: recursive, followLinks: followLinks);
+    if (_delay <= Duration.zero) {
+      return _inner.list(recursive: recursive, followLinks: followLinks);
+    }
+    return Future<void>.delayed(_delay).asStream().asyncExpand(
+      (_) => _inner.list(recursive: recursive, followLinks: followLinks),
+    );
   }
 
   @override
