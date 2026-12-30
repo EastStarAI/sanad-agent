@@ -19,9 +19,9 @@ This contract applies to `agent/lib/capabilities/permissions/`.
 
 ## Resume
 - Reapply the persisted decision before invoking the gated tool during resume.
-- One identity rule governs the answer to a waiting ask, in one place: the waiting call's identity is its session, call, tool, hash of all arguments, canonical execution root, and for a tool with a working directory its resolved directory; it is captured at the ask and computed again when the answer is used.
-- A different, unknown or older-request identity asks again, authorizes nothing and stores no scope; never fall back to a parent or display path.
-- Only an equal identity resolves everything that needs await first, then without any await in between reads the applicable session and workspace denials, stops on a denial, otherwise spends the answer once and stores any broader workspace or session choice through the same decision owner as the live path.
+- One identity rule governs the answer to a waiting ask, in one place: the waiting call's identity is its session, call, tool, hash of all arguments, canonical execution root (a known no-root state for a conversation without a project folder, never equal to a real root), and for a tool with a working directory its resolved directory found the way that tool resolves it; it is captured at the ask and computed again when the answer is used. A given root that cannot be resolved stays unknown; shell_execute without a root stays unknown.
+- A different, unknown or older-request identity asks again, authorizes nothing and stores no scope; never fall back to a parent or display path. An answer without a root is used once after a restart and a workspace choice falls back to the session as in the ordinary path.
+- Only an equal identity resolves everything that needs await first (a policy resolution awaits every binding before reading any row), then without any await in between reads the applicable session and workspace denials, stops on a denial, otherwise spends the answer once and stores any broader workspace or session choice through the same decision owner as the live path.
 - Resume through the normal runtime and canonical platform path; do not create an ad-hoc execution or delivery side channel.
 - Denial and late/already-resolved responses remain authoritative and must not execute the tool.
 

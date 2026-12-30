@@ -319,7 +319,8 @@ class PermissionManager {
   }
 
   /// The identity of the waiting call, with a tool's working directory
-  /// resolved; null when it cannot be known.
+  /// resolved; null when a root is given but cannot be resolved, or when a
+  /// tool with a working directory has no root.
   Future<_CallIdentity?> _computeCallIdentity({
     required String toolName,
     required String sessionId,
@@ -332,20 +333,31 @@ class PermissionManager {
       return null;
     }
     final rawRoot = WorkspacePolicyScope.toolRoot(metadata);
-    final root = await _realDirectory(rawRoot);
-    if (root == null) {
-      return null;
+    String? root;
+    if (rawRoot != null) {
+      root = await _realDirectory(rawRoot);
+      if (root == null) {
+        return null;
+      }
     }
     String? workingDirectory;
     if (toolName == 'shell_execute') {
-      final rawCwd = arguments['cwd']?.toString().trim() ?? '';
-      final candidate = rawCwd.isEmpty
-          ? root
-          : (p.isAbsolute(rawCwd) ? rawCwd : p.join(rawRoot!, rawCwd));
-      workingDirectory = await _realDirectory(candidate);
-      if (workingDirectory == null ||
-          (workingDirectory != root && !p.isWithin(root, workingDirectory))) {
+      if (root == null) {
         return null;
+      }
+      final rawCwd = arguments['cwd']?.toString() ?? '';
+      if (rawCwd.trim().isEmpty) {
+        workingDirectory = root;
+      } else {
+        final candidate = p.isAbsolute(rawCwd)
+            ? rawCwd
+            : p.join(rawRoot!, rawCwd);
+        workingDirectory = await _realDirectory(candidate, trim: false);
+        if (workingDirectory == null ||
+            (workingDirectory != root &&
+                !p.isWithin(root, workingDirectory))) {
+          return null;
+        }
       }
     }
     return _CallIdentity(
@@ -419,8 +431,11 @@ class PermissionManager {
     return value;
   }
 
-  static Future<String?> _realDirectory(String? rawPath) async {
-    final path = rawPath?.trim() ?? '';
+  static Future<String?> _realDirectory(
+    String? rawPath, {
+    bool trim = true,
+  }) async {
+    final path = trim ? (rawPath?.trim() ?? '') : (rawPath ?? '');
     if (path.isEmpty || !p.isAbsolute(path)) return null;
     try {
       final type = await FileSystemEntity.type(path, followLinks: true);
@@ -513,8 +528,8 @@ class PermissionManager {
 }
 
 /// The identity of the waiting tool call: session, call, tool, hash of all
-/// arguments, canonical execution root, and for a tool with a working
-/// directory its resolved directory.
+/// arguments, canonical execution root (null when the conversation has no
+/// root), and for a tool with a working directory its resolved directory.
 class _CallIdentity {
   const _CallIdentity({
     required this.sessionId,
@@ -529,7 +544,7 @@ class _CallIdentity {
   final String toolCallId;
   final String toolName;
   final String argumentsHash;
-  final String executionRoot;
+  final String? executionRoot;
   final String? workingDirectory;
 
   bool sameAs(_CallIdentity other) =>
@@ -561,7 +576,7 @@ class _CallIdentity {
         toolCallId.isEmpty ||
         toolName.isEmpty ||
         argumentsHash.isEmpty ||
-        !p.isAbsolute(executionRoot)) {
+        (executionRoot.isNotEmpty && !p.isAbsolute(executionRoot))) {
       return null;
     }
     if (toolName == 'shell_execute' &&
@@ -573,7 +588,7 @@ class _CallIdentity {
       toolCallId: toolCallId,
       toolName: toolName,
       argumentsHash: argumentsHash,
-      executionRoot: executionRoot,
+      executionRoot: executionRoot.isEmpty ? null : executionRoot,
       workingDirectory: toolName == 'shell_execute' ? workingDirectory : null,
     );
   }

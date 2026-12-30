@@ -158,9 +158,13 @@ class WorkspacePolicyStore {
     final repository = _repository();
     if (repository == null) return null;
     final canonicalRoot = _canonical(trimmed);
+    // Every await happens before the first policy row is read, so no write
+    // can land between the rows of one resolution.
+    final execBinding = await resolveBinding('$execRootPrefix$canonicalRoot');
+    final registered = await _registeredWorkspaces();
 
     final containing = <({String id, String path})>[];
-    for (final workspace in await _registeredWorkspaces()) {
+    for (final workspace in registered) {
       final workspaceRoot = _canonical(workspace.path);
       if (canonicalRoot == workspaceRoot ||
           p.isWithin(workspaceRoot, canonicalRoot)) {
@@ -183,7 +187,6 @@ class WorkspacePolicyStore {
           ),
         ),
     ];
-    final execBinding = await resolveBinding('$execRootPrefix$canonicalRoot');
     final execPolicy = execBinding == null
         ? null
         : repository.read(execBinding);
