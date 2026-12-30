@@ -37,4 +37,8 @@ final class ConversationMediaLoaderResolver {
     );
     return (viewImage: hosted, attachment: hosted);
   }
+
+  /// The attachment byte transport for [deviceId], local by default.
+  UserAttachmentMediaLoader attachmentLoaderFor(String? deviceId) =>
+      resolve(deviceId).attachment ?? ViewImageMediaRepository.local();
 }

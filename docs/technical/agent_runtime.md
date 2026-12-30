@@ -672,14 +672,19 @@ still cancelled and their `root_precommitted` markers are released.
 
 The resulting draft-recovery payload is durable and keyed by the Stop request
 id. Each recovered item may carry an additive `attachments` array of the
-still-staged files linked by its admission id (`attachment_id`, `safe_name`,
-`mime_type`, `kind`, `byte_size`), ordered by `created_at` then `attachment_id`;
-only `status = 'staged'` rows are offered, text-only items omit the field, and
-recovered pending rows keep their `attachment_ids`. Stop, `pending_delete`,
-`reconcileAfterRestart`, and recovered-item append all read this metadata
-through `recoveryAttachmentsForAdmission`; recovery never claims staged rows,
-never resends input, and leaves one-use recovery grants and composer
-restored-file previews to a separate follow-up. It remains available after
+still-staged files linked by its admission id (`attachment_id`, `media_id`,
+`sha256`, `safe_name`, `mime_type`, `kind`, `byte_size`), ordered by
+`created_at` then `attachment_id`; only `status = 'staged'` rows are offered,
+text-only items omit the field, and recovered pending rows keep their
+`attachment_ids`. `media_id` and `sha256` are emitted only while the configured
+`AttachmentStore` still finds the staged payload; a payload removed at a
+restart keeps the named descriptor without media identity so the owning client
+never starts a doomed read. When present they let the owning client fetch the
+same bytes through the existing attachment media route, which already serves
+staged rows by media identity. Stop, `pending_delete`, `reconcileAfterRestart`,
+and recovered-item append all read this metadata through
+`recoveryAttachmentsForAdmission`; recovery never claims staged rows and never
+resends input. It remains available after
 transport loss or daemon restart until the initiating client acknowledges that
 the recovered text was persisted to the session draft. Outcome replay and
 acknowledgement are idempotent. The daemon never auto-sends recovered text, and

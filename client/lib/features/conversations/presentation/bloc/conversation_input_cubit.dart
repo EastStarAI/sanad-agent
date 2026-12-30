@@ -7,6 +7,8 @@ import 'package:uuid/uuid.dart';
 
 import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachments.dart';
+import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -20,6 +22,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_fork_r
 
 import 'conversation_input_state.dart';
 import 'conversation_input_suspended_answers.dart';
+import 'recovered_draft_attachment_adoption.dart';
 import 'session_messages_cubit.dart';
 import 'session_messages_state.dart';
 
@@ -34,6 +37,10 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
   /// transient feedback and is deliberately not part of this cache.
   final Map<String, List<DraftAttachment>> _draftsByScope = {};
   String _draftScope = '';
+  final UserAttachmentMediaLoader Function(String deviceId)? _attachmentMediaLoaderFor;
+  StreamSubscription<RecoveredDraftAttachments>? _recoveredAttachmentsSubscription;
+  StreamSubscription<({String deviceId, String sessionId})>? _deletedSessionsSubscription;
+  late final RecoveredDraftAttachmentAdopter _recoveredAttachmentAdopter;
 
   /// True from the submit gesture until admission/dispatch settles. Cubit-owned
   /// so draft snapshots cannot clear the sending indicator mid-upload.
@@ -46,7 +53,41 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
 
   ConversationInputCubit({
     required this.messagesCubit,
-  }) : super(_stateFromMessages(messagesCubit.state)) {
+    UserAttachmentMediaLoader Function(String deviceId)? attachmentMediaLoaderFor,
+    Stream<({String deviceId, String sessionId})>? deletedSessions,
+  }) : _attachmentMediaLoaderFor = attachmentMediaLoaderFor,
+       super(_stateFromMessages(messagesCubit.state)) {
+    _recoveredAttachmentAdopter = RecoveredDraftAttachmentAdopter(
+      readScopeAttachments: _scopeAttachments,
+      writeScopeAttachments: _setScopeAttachments,
+      addAttachment: ({
+        required name,
+        required bytes,
+        required source,
+        required capability,
+        required scope,
+      }) => addDraftAttachment(
+        name: name,
+        bytes: bytes,
+        source: source,
+        capability: capability,
+        scope: scope,
+      ),
+      reportRejection: (scope, error) {
+        if (!isClosed && scope == _draftScope) emit(state.copyWith(attachmentError: error));
+      },
+      isClosed: () => isClosed,
+      scopeKeyFor: (agentId, sessionId) => draftScopeKey(deviceId: agentId, sessionId: sessionId),
+      attachmentMediaLoaderFor: _attachmentMediaLoaderFor,
+    );
+    _recoveredAttachmentsSubscription = messagesCubit.recoveredDraftAttachments.listen(
+      (recovered) => unawaited(_recoveredAttachmentAdopter.adopt(recovered)),
+    );
+    _deletedSessionsSubscription = deletedSessions?.listen((deleted) {
+      _recoveredAttachmentAdopter.cancelScope(
+        draftScopeKey(deviceId: deleted.deviceId, sessionId: deleted.sessionId),
+      );
+    });
     _messagesSubscription = messagesCubit.stream.listen((state) {
       final movedAttachments = _moveSubmittedToCreatedSessionScope(state.activeSessionId);
       emit(
@@ -223,6 +264,15 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
     ]);
     return const DraftAttachmentAdmission.added();
   }
+
+  /// Returns the files of one applied draft recovery to their own draft
+  /// scope through [RecoveredDraftAttachmentAdopter], which owns the
+  /// descriptor-first admission checks and the in-flight read cancellation.
+  ///
+  /// shortcut: the recovered bytes live in memory only, so a Client restart
+  /// before sending keeps the persisted recovered text but not these files.
+  Future<void> adoptRecoveredAttachments(RecoveredDraftAttachments recovered) =>
+      _recoveredAttachmentAdopter.adopt(recovered);
 
   void removeDraftAttachment(String id) {
     emit(
@@ -437,8 +487,10 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
           errorText: null,
         );
       } else if (accepted && attachments.isNotEmpty) {
+        _recoveredAttachmentAdopter.cancelScope(submittedScope);
         _settleSubmissionSuccess(submittedIds);
       } else {
+        if (accepted) _recoveredAttachmentAdopter.cancelScope(submittedScope);
         _isSubmitting = false;
         _submittedOriginScope = null;
         _submittedCreatedSessionId = null;
@@ -921,6 +973,9 @@ class ConversationInputCubit extends Cubit<ConversationInputState>
 
   @override
   Future<void> close() async {
+    _recoveredAttachmentAdopter.cancelAll();
+    await _recoveredAttachmentsSubscription?.cancel();
+    await _deletedSessionsSubscription?.cancel();
     await _messagesSubscription?.cancel();
     return super.close();
   }

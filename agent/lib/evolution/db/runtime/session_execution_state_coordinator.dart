@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../../core/models/message.dart';
+import '../../attachments/attachment_store.dart';
 import '../../models/session_execution_snapshot.dart';
 import '../../models/suspended_checkpoint.dart';
 import '../../models/stop_recovery_outcome.dart';
@@ -53,6 +54,7 @@ class SessionExecutionStateCoordinator {
     required SessionWorkItemRepository workItems,
     required SessionExecutionSnapshotRepository snapshots,
     PendingInputRepository? pendingInputs,
+    AttachmentStore? attachmentStore,
   }) : _state = state,
        _workItems = workItems,
        _snapshots = snapshots,
@@ -65,6 +67,7 @@ class SessionExecutionStateCoordinator {
       state: state,
       workItems: workItems,
       pendingInputs: pendingInputs,
+      attachmentStore: attachmentStore,
       recomputeExecution: _recomputeInTransaction,
     );
     _claims = SuspendedDecisionClaims(

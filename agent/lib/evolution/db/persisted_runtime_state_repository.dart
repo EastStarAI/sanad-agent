@@ -65,12 +65,16 @@ class PersistedRuntimeStateRepository {
        _attachmentStore = attachmentStore {
     _workItems = SessionWorkItemRepository(state);
     _executionSnapshots = SessionExecutionSnapshotRepository(state);
-    _pendingInputs = PendingInputRepository(state);
+    _pendingInputs = PendingInputRepository(
+      state,
+      attachmentStore: _attachmentStore,
+    );
     _executionState = SessionExecutionStateCoordinator(
       state: state,
       workItems: _workItems,
       snapshots: _executionSnapshots,
       pendingInputs: _pendingInputs,
+      attachmentStore: _attachmentStore,
     );
     _notices = RuntimeNoticeRepository(_db);
     _suspendedCheckpoints = SuspendedCheckpointRepository(state);

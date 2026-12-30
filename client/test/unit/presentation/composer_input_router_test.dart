@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachments.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -19,6 +20,9 @@ class _FakeSessionMessagesCubit extends Fake implements SessionMessagesCubit {
 
   @override
   Stream<SessionMessagesState> get stream => const Stream.empty();
+
+  @override
+  Stream<RecoveredDraftAttachments> get recoveredDraftAttachments => const Stream.empty();
 }
 
 void main() {
