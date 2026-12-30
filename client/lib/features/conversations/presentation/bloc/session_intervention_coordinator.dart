@@ -207,17 +207,45 @@ class SessionInterventionCoordinator {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
     if (agent == null || sessionId == null || requestId.isEmpty) return;
+    if (getState().queuedMutationRequestIds.contains(requestId)) return;
+    final commandRequestId = const Uuid().v4();
+    final recoveryOwnerToken = const Uuid().v4();
+    final cache = sessionCubit.conversationCacheRepository;
+    try {
+      await cache?.markStopRecoveryPendingAndFlush(
+        agent.id,
+        sessionId,
+        commandRequestId,
+        ownerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      return;
+    }
     emit(
       getState().copyWith(
         queuedMutationRequestIds: {...getState().queuedMutationRequestIds, requestId},
       ),
     );
-    final operationId = await conversationRepository.deleteQueuedMessage(
-      agent,
-      requestId: requestId,
-      sessionId: sessionId,
-    );
+    String? operationId;
+    try {
+      operationId = await conversationRepository.deleteQueuedMessage(
+        agent,
+        requestId: requestId,
+        sessionId: sessionId,
+        commandRequestId: commandRequestId,
+        recoveryOwnerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      operationId = null;
+    }
     if (operationId == null) {
+      try {
+        await cache?.unmarkStopRecoveryPendingAndFlush(
+          agent.id,
+          sessionId,
+          commandRequestId,
+        );
+      } catch (_) {}
       emit(
         getState().copyWith(
           queuedMutationRequestIds: {...getState().queuedMutationRequestIds}..remove(requestId),

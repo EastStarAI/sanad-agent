@@ -187,6 +187,8 @@ abstract class ConversationRepository {
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   });
   Future<String?> cancelPendingSteer(
     DeviceConfig agent, {

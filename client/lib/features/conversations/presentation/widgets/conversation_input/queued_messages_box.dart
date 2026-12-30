@@ -2,7 +2,10 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_style_helper.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/user_message_link_builder.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 
 class QueuedMessagesBox extends StatelessWidget {
@@ -137,14 +140,17 @@ class QueuedMessageRow extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final msg = message;
     final requestId = msg.requestId;
-    final preview = Text(
-      msg.text,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: 13,
-        color: colorScheme.onSurface,
+    // Same Markdown rendering as the conversation, so a file reference
+    // shows as its chip instead of raw link text; links stay inert here.
+    final preview = MarkdownBody(
+      data: msg.text,
+      softLineBreak: true,
+      styleSheet: MarkdownStyleHelper.getStyleSheet(context).copyWith(
+        p: TextStyle(fontSize: 13, color: colorScheme.onSurface),
       ),
+      builders: {
+        'a': UserMessageLinkBuilder(context, onOpenUrl: (_) async {}),
+      },
     );
 
     if (isPending) {

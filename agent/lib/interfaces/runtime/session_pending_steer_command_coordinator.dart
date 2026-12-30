@@ -95,6 +95,7 @@ class SessionPendingSteerCommandCoordinator {
     required String sessionId,
     required String targetRequestId,
     required String commandRequestId,
+    String? recoveryOwnerToken,
   }) {
     final store = _persistedState();
     final result = store == null
@@ -102,6 +103,8 @@ class SessionPendingSteerCommandCoordinator {
         : store.executionState.deleteQueuedMessage(
             sessionId: sessionId,
             requestId: targetRequestId,
+            commandRequestId: commandRequestId,
+            recoveryOwnerToken: recoveryOwnerToken,
           );
     if (result.outcome == QueueMutationOutcome.deleted ||
         result.outcome == QueueMutationOutcome.alreadyRemoved) {
@@ -114,5 +117,9 @@ class SessionPendingSteerCommandCoordinator {
       commandRequestId: commandRequestId,
       outcome: SessionCommandOutcomePublisher.wireName(result.outcome.name),
     );
+    final recoveryOutcome = result.recoveryOutcome;
+    if (recoveryOutcome != null) {
+      _outcomePublisher.stopDraftRecovery(recoveryOutcome);
+    }
   }
 }

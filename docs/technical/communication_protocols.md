@@ -1034,8 +1034,23 @@ pending -> recovered
   session's persisted draft (deduping by request id across restart), works while
   another conversation or no conversation is selected, updates only the target
   persisted draft, and never mutates the currently selected composer. Recovery
-  restores text only; additional attachment descriptors are informational and
-  never restore files to the composer or re-admit them.
+  additionally publishes the outcome's staged `attachments` once to the target
+  session's composer scope through the existing attachment admission; a file
+  that cannot be read stays named there and is never sent.
+
+- `session.queued_message_delete` uses the same recovery path: current Clients
+  send the additive optional `recovery_owner_token` after flushing a persisted
+  owner marker, and only a still-queued ordinary message deleted with a
+  non-empty token persists, in the same transaction that cancels it, a
+  `pending_delete` outcome whose single `queued` item carries the deleted text
+  and additive staged `attachments` metadata; after commit the daemon publishes
+  `session.queued_message_delete_result` and then `session.stop_draft_recovery`,
+  so the owning Client restores the text and files to that session's draft
+  exactly once and acknowledges by token. A message that already began running
+  answers `already_processed` and restores nothing, an already-removed message
+  answers `already_removed`, already-promoted batch work captures nothing, and
+  a token-less delete from an older Client deletes as before with no outcome,
+  while an older daemon ignores the unknown token field and deletes as before.
 
 #### Atomic send-now promotion (Plan 566)
 

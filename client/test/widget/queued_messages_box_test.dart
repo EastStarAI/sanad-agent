@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/queued_messages_box.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/user_message_link_builder.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
@@ -44,6 +45,37 @@ void main() {
     await tester.tap(find.byTooltip('Delete queued message'));
     expect(deletedRequestId, 'raw-request');
     expect(find.text('queued text'), findsOneWidget);
+  });
+
+  testWidgets('a file reference renders as the conversation file chip, not raw link text', (tester) async {
+    final event = CanonicalEvent(
+      id: 'user_raw-request',
+      kind: EventKind.userMessage,
+      text: 'see [name.pdf](file:///tmp/name.pdf) done',
+      timestamp: DateTime.utc(2026, 7, 15),
+      metadata: const {'request_id': 'raw-request', 'queued': true},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: QueuedMessagesBox(
+            messages: [event],
+            borderColor: Colors.grey,
+            inputBgColor: Colors.white,
+            dimTextColor: Colors.black54,
+            onSteer: (_, {required requestId}) {},
+            onDelete: ({required requestId}) {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(UserMessageFileChip), findsOneWidget);
+    expect(find.text('name.pdf'), findsOneWidget);
+    expect(find.textContaining('file://'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('pending queue mutation disables row actions and shows progress', (tester) async {

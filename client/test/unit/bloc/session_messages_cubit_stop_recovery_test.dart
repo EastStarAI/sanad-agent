@@ -349,6 +349,64 @@ void main() {
       expect(messagesCubit.state.pendingSteerCancellationRequestIds, isNot(contains('steer-disconnected')));
     });
 
+    test('deleteQueuedMessage persists its recovery marker before sending and ignores a second click', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+
+      final gate = Completer<void>();
+      Map<String, String?>? sentRequest;
+      var markerAtSend = false;
+      conversationRepository.beforeDeleteQueuedMessage = (request) async {
+        sentRequest = request;
+        final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id);
+        final commandId = request['command_request_id'];
+        final ownerToken = request['recovery_owner_token'];
+        markerAtSend =
+            commandId != null &&
+            ownerToken != null &&
+            draft?.pendingStopRecoveryIds.contains(commandId) == true &&
+            draft?.stopRecoveryOwnerTokens[commandId] == ownerToken;
+        await gate.future;
+      };
+
+      final first = messagesCubit.deleteQueuedMessage(requestId: 'queued-1');
+      await waitFor(() => sentRequest != null, reason: 'queued delete sent');
+      await messagesCubit.deleteQueuedMessage(requestId: 'queued-1');
+      expect(conversationRepository.deleteQueuedMessageRequests, hasLength(1));
+
+      gate.complete();
+      await first;
+
+      expect(sentRequest, isNotNull);
+      final request = sentRequest!;
+      expect(request['request_id'], 'queued-1');
+      expect(request['session_id'], session.id);
+      expect(request['command_request_id'], isNotNull);
+      expect(request['command_request_id'], isNotEmpty);
+      expect(request['recovery_owner_token'], isNotNull);
+      expect(request['recovery_owner_token'], isNotEmpty);
+      expect(request['command_request_id'], isNot(request['recovery_owner_token']));
+      expect(markerAtSend, isTrue);
+      expect(messagesCubit.state.queuedMutationRequestIds, contains('queued-1'));
+    });
+
+    test('disconnected queued delete clears the persisted owner marker and intent', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationRepository.deleteQueuedMessageDisconnected = true;
+
+      await messagesCubit.deleteQueuedMessage(requestId: 'queued-disconnected');
+
+      expect(
+        conversationRepository.deleteQueuedMessageRequests.single['recovery_owner_token'],
+        isNotNull,
+      );
+      final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id);
+      expect(draft?.pendingStopRecoveryIds ?? const <String>{}, isEmpty);
+      expect(draft?.stopRecoveryOwnerTokens ?? const <String, String>{}, isEmpty);
+      expect(messagesCubit.state.queuedMutationRequestIds, isNot(contains('queued-disconnected')));
+    });
+
     test('pending_delete recovery prepends deleted text once, acknowledges by token, and re-acks redelivery', () async {
       await sessionCubit.selectSession(session);
       await Future<void>.delayed(Duration.zero);
