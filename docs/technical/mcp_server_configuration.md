@@ -348,7 +348,14 @@ only while the connector identity is unchanged: resource address, stated token
 address, transport, kind of sign-in, and the executed program must match. The
 program is the command plus, for the runners and interpreters that choose it
 inside the arguments (`npx -y <package>`, `python -m <module>`, a script
-path, ...), that target. Ordinary arguments after it and version changes of
+path, ...), that target. Launcher options that name a package or source
+(`npx -p <package> <command>`, `uvx --from <source> <command>`) or take a
+value before the target (`node -r <loader> <script>`, `python -W <setting>`)
+are read with a small per-launcher table, and the named values and the
+started command count as the program; an unknown option before the target
+makes every argument up to the first plain word part of the identity, so a
+change there drops the secrets rather than keeping them. Ordinary arguments
+after it and version changes of
 the same npm registry package (for example `pkg@1` to `pkg@2`) keep the
 stored secrets; choosing another program drops them just like changing the
 command. An omitted token address is inherited; a stated address is compared

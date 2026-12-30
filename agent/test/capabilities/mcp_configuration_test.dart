@@ -450,6 +450,193 @@ void main() {
     );
   });
 
+  test('launcher options name the program: table over Save and Test', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    // Each row: the stored arguments, an ordinary later-argument change
+    // (kept), and a program change behind the launcher options (dropped).
+    final rows =
+        <({String command, List<String> base, List<String> ordinary, List<String> program})>[
+      (
+        command: 'npx',
+        base: ['-y', '-p', 'pkg-a', 'cmd-a', '--port', '1'],
+        ordinary: ['-y', '-p', 'pkg-a', 'cmd-a', '--port', '2'],
+        program: ['-y', '-p', 'pkg-b', 'cmd-a', '--port', '2'],
+      ),
+      (
+        command: 'npx',
+        base: ['--package=pkg-a', '--', 'cmd-a', 'x', '1'],
+        ordinary: ['--package=pkg-a', '--', 'cmd-a', 'x', '2'],
+        program: ['--package=pkg-a', '--', 'cmd-b', 'x', '2'],
+      ),
+      (
+        command: 'npm',
+        base: ['exec', '-y', '-p', 'pkg-a', 'cmd-a', 'x', '1'],
+        ordinary: ['exec', '-y', '-p', 'pkg-a', 'cmd-a', 'x', '2'],
+        program: ['exec', '-y', '-p', 'pkg-a', 'cmd-b', 'x', '2'],
+      ),
+      (
+        command: 'pnpm',
+        base: ['dlx', '--package', 'pkg-a', 'cmd-a', 'x', '1'],
+        ordinary: ['dlx', '--package', 'pkg-a', 'cmd-a', 'x', '2'],
+        program: ['dlx', '--package', 'pkg-a', 'cmd-b', 'x', '2'],
+      ),
+      (
+        command: 'yarn',
+        base: ['dlx', 'pkg-a', 'x', '1'],
+        ordinary: ['dlx', 'pkg-a', 'x', '2'],
+        program: ['dlx', 'pkg-b', 'x', '2'],
+      ),
+      (
+        command: 'bunx',
+        base: ['pkg-a', 'x', '1'],
+        ordinary: ['pkg-a', 'x', '2'],
+        program: ['pkg-b', 'x', '2'],
+      ),
+      (
+        command: 'uvx',
+        base: ['--from', 'src-a', 'cmd-a', 'x', '1'],
+        ordinary: ['--from', 'src-a', 'cmd-a', 'x', '2'],
+        program: ['--from', 'src-b', 'cmd-a', 'x', '2'],
+      ),
+      (
+        command: 'uv',
+        base: ['tool', 'run', '--from', 'src-a', '--with', 'dep-a', 'cmd-a', 'x', '1'],
+        ordinary: ['tool', 'run', '--from', 'src-a', '--with', 'dep-a', 'cmd-a', 'x', '2'],
+        program: ['tool', 'run', '--from', 'src-a', '--with', 'dep-b', 'cmd-a', 'x', '2'],
+      ),
+      (
+        command: 'pipx',
+        base: ['run', '--spec', 'src-a', 'cmd-a', 'x', '1'],
+        ordinary: ['run', '--spec', 'src-a', 'cmd-a', 'x', '2'],
+        program: ['run', '--spec', 'src-a', 'cmd-b', 'x', '2'],
+      ),
+      (
+        command: 'uvx',
+        base: ['--python', '3.12', 'pkg-a', 'x', '1'],
+        ordinary: ['--python', '3.13', 'pkg-a', 'x', '2'],
+        program: ['--python', '3.13', 'pkg-b', 'x', '2'],
+      ),
+      (
+        command: 'node',
+        base: ['-r', 'loader-a', 'script-a.js', 'x', '1'],
+        ordinary: ['-r', 'loader-a', 'script-a.js', 'x', '2'],
+        program: ['-r', 'loader-a', 'script-b.js', 'x', '2'],
+      ),
+      (
+        command: 'node',
+        base: ['--import', 'loader-a', 'script-a.js', 'x', '1'],
+        ordinary: ['--import', 'loader-a', 'script-a.js', 'x', '2'],
+        program: ['--import', 'loader-b', 'script-a.js', 'x', '2'],
+      ),
+      (
+        command: 'node',
+        base: ['--env-file=.env-a', 'script-a.js', 'x', '1'],
+        ordinary: ['--env-file=.env-a', 'script-a.js', 'x', '2'],
+        program: ['--env-file=.env-a', 'script-b.js', 'x', '2'],
+      ),
+      (
+        command: 'python3',
+        base: ['-W', 'ignore', '-X', 'dev', '-m', 'mod-a', 'x', '1'],
+        ordinary: ['-W', 'ignore', '-X', 'dev', '-m', 'mod-a', 'x', '2'],
+        program: ['-W', 'ignore', '-X', 'dev', '-m', 'mod-b', 'x', '2'],
+      ),
+      (
+        command: 'deno',
+        base: ['run', '--config', 'cfg-a.json', 'script-a.ts', 'x', '1'],
+        ordinary: ['run', '--config', 'cfg-a.json', 'script-a.ts', 'x', '2'],
+        program: ['run', '--config', 'cfg-a.json', 'script-b.ts', 'x', '2'],
+      ),
+      (
+        command: 'bun',
+        base: ['run', '--preload', 'setup-a.ts', 'script-a.ts', 'x', '1'],
+        ordinary: ['run', '--preload', 'setup-a.ts', 'script-a.ts', 'x', '2'],
+        program: ['run', '--preload', 'setup-a.ts', 'script-b.ts', 'x', '2'],
+      ),
+      (
+        command: 'npx',
+        base: ['--custom', '-y', 'pkg-a', 'x', '1'],
+        ordinary: ['--custom', '-y', 'pkg-a', 'x', '2'],
+        program: ['--custom', '-q', 'pkg-a', 'x', '2'],
+      ),
+    ];
+
+    McpServerConfig stored(String name) => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)[name]
+          as Map<String, dynamic>,
+    );
+
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final name = 'cli-$i';
+      final reason = 'row $i ${row.command} ${row.base}';
+      Map<String, dynamic> config(List<String> args, {bool secret = false}) => {
+        'name': name,
+        'transport': 'stdio',
+        'authType': 'none',
+        'command': row.command,
+        'args': args,
+        if (secret)
+          '_secretMutations': {
+            'secret_env': {'API_TOKEN': 'value-1'},
+          },
+      };
+
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: config(row.base, secret: true),
+      );
+      expect(stored(name).secretEnv, contains('API_TOKEN'), reason: reason);
+
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: config(row.ordinary),
+      );
+      expect(
+        stored(name).secretEnv,
+        contains('API_TOKEN'),
+        reason: 'ordinary change keeps secrets: $reason',
+      );
+
+      await runtime.inspectMcpDraft(
+        scope: 'global',
+        serverName: name,
+        draftConfig: config(row.ordinary),
+      );
+      expect(
+        manager.environment?['API_TOKEN'],
+        'value-1',
+        reason: 'Test keeps secrets for the same program: $reason',
+      );
+
+      await runtime.inspectMcpDraft(
+        scope: 'global',
+        serverName: name,
+        draftConfig: config(row.program),
+      );
+      expect(
+        manager.environment,
+        isEmpty,
+        reason: 'Test drops secrets for another program: $reason',
+      );
+
+      await runtime.saveMcpServer(
+        scope: 'global',
+        config: config(row.program),
+      );
+      expect(
+        stored(name).secretEnv,
+        isEmpty,
+        reason: 'Save drops secrets for another program: $reason',
+      );
+    }
+  });
+
   test('draft inspection keeps entered credentials transient', () async {
     final manager = _CapturingMcpRuntimeManager();
     final runtime = LocalWorkspaceRuntimeService(

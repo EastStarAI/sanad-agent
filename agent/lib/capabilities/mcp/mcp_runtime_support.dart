@@ -48,9 +48,15 @@ String? _npmPackageIdentity(String? target) => target == null
 /// For the package runners (`npx`, `uvx`, ...) and the script interpreters
 /// the executed target is chosen inside the arguments, so connector identity
 /// must name it there as well as in the command: `npx -y pkg-a` and
-/// `npx -y pkg-b` run different programs under one command. Ordinary
-/// arguments after the target are not part of it. Returns null when the
-/// command chooses no target inside its arguments.
+/// `npx -y pkg-b` run different programs under one command. Each launcher
+/// family contributes a small table of options that name a package or source
+/// or take a value before the target; those named values and the target
+/// itself are the program. Ordinary arguments after the target are not part
+/// of it. An unknown option before the target leaves the program
+/// undetermined, so the identity becomes every argument up to and including
+/// the first plain word: any change there is a changed program and drops the
+/// stored secrets instead of keeping them. Returns null when the command
+/// chooses no target inside its arguments.
 String? executedMcpProgram(McpServerConfig config) {
   final command = config.command?.trim() ?? '';
   if (command.isEmpty) return null;
@@ -61,60 +67,251 @@ String? executedMcpProgram(McpServerConfig config) {
   final args = config.args;
   if (args.isEmpty) return null;
 
-  String? firstTarget(int start) {
-    for (var i = start; i < args.length; i++) {
-      if (!args[i].startsWith('-')) return args[i];
+  // Scans launcher options from [start] up to the executed target using one
+  // family's table: [valueFlags] take the next token, [countFlags] are the
+  // value flags whose operand names code and joins the identity,
+  // [targetFlags] name the program inline (a module or code), and
+  // [boolFlags] stand alone. `--flag=value` forms are self-contained.
+  ({List<String> named, String? target, bool determined}) scan(
+    int start, {
+    required Set<String> valueFlags,
+    Set<String> countFlags = const {},
+    Set<String> targetFlags = const {},
+    Set<String> boolFlags = const {},
+  }) {
+    final named = <String>[];
+    var i = start;
+    while (i < args.length) {
+      final arg = args[i];
+      if (arg == '--') {
+        return (
+          named: named,
+          target: i + 1 < args.length ? args[i + 1] : null,
+          determined: true,
+        );
+      }
+      if (!arg.startsWith('-') || arg == '-') {
+        return (named: named, target: arg, determined: true);
+      }
+      final eq = arg.indexOf('=');
+      final flag = eq < 0 ? arg : arg.substring(0, eq);
+      if (eq >= 0) {
+        if (targetFlags.contains(flag)) {
+          return (named: named, target: arg.substring(eq + 1), determined: true);
+        }
+        if (countFlags.contains(flag)) named.add(arg.substring(eq + 1));
+        if (countFlags.contains(flag) ||
+            valueFlags.contains(flag) ||
+            boolFlags.contains(flag)) {
+          i++;
+          continue;
+        }
+        return (named: named, target: null, determined: false);
+      }
+      if (targetFlags.contains(flag) || valueFlags.contains(flag)) {
+        if (i + 1 >= args.length) {
+          return (named: named, target: null, determined: true);
+        }
+        if (targetFlags.contains(flag)) {
+          return (named: named, target: args[i + 1], determined: true);
+        }
+        if (countFlags.contains(flag)) named.add(args[i + 1]);
+        i += 2;
+        continue;
+      }
+      // Attached short form, e.g. `-ppkg-a`, `-mmod`, `-Wignore`.
+      if (!arg.startsWith('--') && arg.length > 2) {
+        final short = arg.substring(0, 2);
+        final operand = arg.substring(2);
+        if (targetFlags.contains(short)) {
+          return (named: named, target: operand, determined: true);
+        }
+        if (countFlags.contains(short)) named.add(operand);
+        if (valueFlags.contains(short) || countFlags.contains(short)) {
+          i++;
+          continue;
+        }
+      }
+      if (boolFlags.contains(arg)) {
+        i++;
+        continue;
+      }
+      return (named: named, target: null, determined: false);
     }
-    return null;
+    return (named: named, target: null, determined: true);
   }
 
-  // An interpreter runs the token after its inline/module flag, else the
-  // first non-flag argument (its script).
-  String? interpretedTarget(Set<String> valueFlags) {
-    for (var i = 0; i < args.length; i++) {
-      final arg = args[i];
-      if (valueFlags.contains(arg)) {
-        return i + 1 < args.length ? args[i + 1] : null;
+  // The fail-closed identity for an undetermined program: every argument
+  // from [start] up to and including the first plain word, verbatim.
+  String prefixIdentity(int start) {
+    var end = args.length;
+    for (var i = start; i < args.length; i++) {
+      if (!args[i].startsWith('-')) {
+        end = i + 1;
+        break;
       }
-      if (arg.contains('=') &&
-          valueFlags.any((flag) => arg.startsWith('$flag='))) {
-        return arg;
-      }
-      if (!arg.startsWith('-')) return arg;
     }
-    return null;
+    return 'argv\u0000${args.sublist(start, end).join('\u0000')}';
   }
+
+  String? identity(
+    int start,
+    ({List<String> named, String? target, bool determined}) result, {
+    bool npmNames = false,
+  }) {
+    if (!result.determined) return prefixIdentity(start);
+    String part(String value) =>
+        npmNames ? _npmPackageIdentity(value) ?? value : value;
+    final parts = [
+      for (final value in result.named) part(value),
+      if (result.target != null) part(result.target!),
+    ];
+    return parts.isEmpty ? null : parts.join('\u0000');
+  }
+
+  String? npmFamily(int start) => identity(
+    start,
+    scan(
+      start,
+      valueFlags: const {'-p', '--package'},
+      countFlags: const {'-p', '--package'},
+      boolFlags: const {'-y', '--yes', '-q', '--quiet'},
+    ),
+    npmNames: true,
+  );
+
+  String? uvFamily(int start) => identity(
+    start,
+    scan(
+      start,
+      valueFlags: const {
+        '--from',
+        '--with',
+        '-w',
+        '--spec',
+        '--python',
+        '-p',
+        '--pip-args',
+      },
+      countFlags: const {'--from', '--with', '-w', '--spec'},
+      boolFlags: const {'-q', '--quiet', '--no-progress', '--isolated'},
+    ),
+  );
 
   final isPython =
       executable == 'py' ||
       RegExp(r'^python\d*(\.\d+)*$').hasMatch(executable);
-  if (isPython) return interpretedTarget(const {'-m', '-c'});
+  if (isPython) {
+    return identity(
+      0,
+      scan(
+        0,
+        valueFlags: const {'-W', '-X'},
+        targetFlags: const {'-m', '-c'},
+        boolFlags: const {
+          '-u',
+          '-i',
+          '-B',
+          '-s',
+          '-E',
+          '-S',
+          '-v',
+          '-q',
+          '-O',
+          '-OO',
+          '--check-hash-based-pycs',
+        },
+      ),
+    );
+  }
 
   switch (executable) {
     case 'npx':
     case 'bunx':
-      return _npmPackageIdentity(firstTarget(0));
-    case 'uvx':
-      return firstTarget(0);
-    case 'pipx':
-      return firstTarget(args.first == 'run' ? 1 : 0);
-    case 'pnpm':
-    case 'yarn':
-      return switch (args.first) {
-        'dlx' => _npmPackageIdentity(firstTarget(1)),
-        'exec' => firstTarget(1),
-        _ => null,
-      };
+      return npmFamily(0);
     case 'npm':
       return (args.first == 'exec' || args.first == 'x')
-          ? _npmPackageIdentity(firstTarget(1))
+          ? npmFamily(1)
+          : null;
+    case 'pnpm':
+    case 'yarn':
+      return (args.first == 'dlx' || args.first == 'exec')
+          ? npmFamily(1)
+          : null;
+    case 'uvx':
+      return uvFamily(0);
+    case 'uv':
+      return (args.length > 1 && args[0] == 'tool' && args[1] == 'run')
+          ? uvFamily(2)
+          : null;
+    case 'pipx':
+      return uvFamily(args.first == 'run' ? 1 : 0);
+    case 'node':
+      return identity(
+        0,
+        scan(
+          0,
+          valueFlags: const {
+            '-r',
+            '--require',
+            '--import',
+            '--env-file',
+            '--input-type',
+          },
+          countFlags: const {'-r', '--require', '--import'},
+          targetFlags: const {'-e', '--eval', '-p', '--print'},
+        ),
+      );
+    case 'deno':
+      if (args.first == 'eval') {
+        return args.length > 1 ? args[1] : null;
+      }
+      return args.first == 'run'
+          ? identity(
+              1,
+              scan(
+                1,
+                valueFlags: const {
+                  '--config',
+                  '--import-map',
+                  '--lock',
+                  '--cert',
+                  '--location',
+                  '--seed',
+                  '--v8-flags',
+                },
+                boolFlags: const {
+                  '-A',
+                  '--allow-all',
+                  '-q',
+                  '--quiet',
+                  '--no-config',
+                  '--frozen',
+                },
+              ),
+            )
           : null;
     case 'bun':
-      return args.first == 'run' ? firstTarget(1) : firstTarget(0);
-    case 'deno':
-      return args.first == 'run' ? firstTarget(1) : null;
-    case 'node':
-      return interpretedTarget(const {'-e', '--eval', '-p', '--print'});
+      final start = args.first == '--bun' && args.length > 1 && args[1] == 'run'
+          ? 2
+          : args.first == 'run'
+          ? 1
+          : 0;
+      return identity(
+        start,
+        scan(
+          start,
+          valueFlags: const {
+            '--env-file',
+            '--preload',
+            '--tsconfig-override',
+            '--config',
+          },
+          countFlags: const {'--preload'},
+          targetFlags: const {'-e', '--eval'},
+          boolFlags: const {'--bun', '--smol', '--watch', '-w', '--hot'},
+        ),
+      );
     default:
       return null;
   }
