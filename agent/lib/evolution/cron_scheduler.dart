@@ -59,7 +59,8 @@ class CronScheduler extends BasePlatform {
   final SessionDB _db;
   late final ScheduleRunRecorder _runRecorder;
   late final ScheduleConversationFactory _conversationFactory;
-  ScheduleRunObserver? _runObserver;
+  final ScheduleRunFailureSink? _runFailureSink;
+  final ScheduleRunFinishedSink? _runFinishedSink;
   final PersistedRuntimeStateRepository? _persistedState;
 
   CronScheduler({
@@ -67,12 +68,13 @@ class CronScheduler extends BasePlatform {
     SessionDB? db,
     ScheduleRunRecorder? runRecorder,
     ScheduleConversationFactory? conversationFactory,
-    ScheduleRunObserver? runObserver,
     ScheduleRunFailureSink? runFailureSink,
     ScheduleRunFinishedSink? runFinishedSink,
     PersistedRuntimeStateRepository? persistedState,
     DateTime Function()? clock,
-  }) : _sessionManager = sessionManager ?? SessionManager(),
+  }) : _runFailureSink = runFailureSink,
+       _runFinishedSink = runFinishedSink,
+       _sessionManager = sessionManager ?? SessionManager(),
        _db = db ?? (sessionManager?.db ?? SessionDB()),
        _persistedState = persistedState ??
            (getIt.isRegistered<PersistedRuntimeStateRepository>()
@@ -88,38 +90,12 @@ class CronScheduler extends BasePlatform {
           sessionManager: _sessionManager,
           db: _db,
         );
-    final persisted = _persistedState;
-    _runObserver = runObserver ??
-        (persisted != null
-            ? ScheduleRunObserver(
-                recorder: _runRecorder,
-                lookupOutcome: (sessionId, runId) =>
-                    ScheduleRunObserver.defaultLookupOutcome(
-                  persisted,
-                  sessionId,
-                  runId,
-                ),
-                lookupError: (sessionId, runId) {
-                  final notice = persisted.notices.findNotice(sessionId);
-                  if (notice != null &&
-                      (notice.requestId == runId || notice.runId == runId)) {
-                    return notice.message;
-                  }
-                  return null;
-                },
-                // Task 139 S16: the publisher is injected by the composition
-                // root, so the scheduler never depends on the gateway layer.
-                onRunFailed: runFailureSink,
-                onRunFinished: runFinishedSink,
-              )
-            : null);
   }
 
   List<ScheduledTaskMetadata> get activeTasks => List.unmodifiable(_tasks);
 
   ScheduleRunRecorder get runRecorder => _runRecorder;
   ScheduleConversationFactory get conversationFactory => _conversationFactory;
-  ScheduleRunObserver? get runObserver => _runObserver;
 
   int consecutiveFailures(String scheduleId) =>
       _runRecorder.consecutiveFailures(scheduleId);
@@ -345,19 +321,19 @@ class CronScheduler extends BasePlatform {
       trigger: ScheduledTaskRunTrigger.manual,
     );
 
-    _runObserver?.track(
-      runId: runId,
-      sessionId: targetSessionId,
-      scheduleId: record.id,
-    );
-
     try {
-      _emitEvent(record.task, targetSessionId, runId: runId);
+      _emitEvent(
+        record.task,
+        targetSessionId,
+        runId: runId,
+        scheduleId: record.id,
+      );
     } catch (e, stack) {
       _logger.severe('Failed to dispatch manual run for ${record.id}: $e', e, stack);
-      _runRecorder.completeRun(
-        runId,
-        status: ScheduledTaskRunStatus.failed,
+      _terminalizeDispatchFailure(
+        scheduleId: record.id,
+        runId: runId,
+        sessionId: targetSessionId,
         error: e.toString(),
       );
       rethrow;
@@ -572,22 +548,22 @@ class CronScheduler extends BasePlatform {
       trigger: ScheduledTaskRunTrigger.scheduled,
     );
 
-    _runObserver?.track(
-      runId: runId,
-      sessionId: targetSessionId,
-      scheduleId: record.id,
-    );
-
     if (record.kind == ScheduleKind.once) {
       _tasks.removeWhere((t) => t.id == record.id);
       _sessionManager.db.deleteScheduledTask(record.id);
       try {
-        _emitEvent(record.task, targetSessionId, runId: runId);
+        _emitEvent(
+          record.task,
+          targetSessionId,
+          runId: runId,
+          scheduleId: record.id,
+        );
       } catch (e, stack) {
         _logger.severe('Failed to dispatch once task ${record.id}: $e', e, stack);
-        _runRecorder.completeRun(
-          runId,
-          status: ScheduledTaskRunStatus.failed,
+        _terminalizeDispatchFailure(
+          scheduleId: record.id,
+          runId: runId,
+          sessionId: targetSessionId,
           error: e.toString(),
         );
       }
@@ -615,12 +591,18 @@ class CronScheduler extends BasePlatform {
       _scheduleInMemory(nextRecord);
 
       try {
-        _emitEvent(record.task, targetSessionId, runId: runId);
+        _emitEvent(
+          record.task,
+          targetSessionId,
+          runId: runId,
+          scheduleId: record.id,
+        );
       } catch (e, stack) {
         _logger.severe('Failed to dispatch scheduled task ${record.id}: $e', e, stack);
-        _runRecorder.completeRun(
-          runId,
-          status: ScheduledTaskRunStatus.failed,
+        _terminalizeDispatchFailure(
+          scheduleId: record.id,
+          runId: runId,
+          sessionId: targetSessionId,
           error: e.toString(),
         );
         _saveRecord(ScheduleControl.withStatus(
@@ -642,7 +624,32 @@ class CronScheduler extends BasePlatform {
     });
   }
 
-  void _emitEvent(String task, String sessionId, {String? runId}) {
+  /// A dispatch that threw before any turn existed: the run terminalizes as
+  /// failed here, through the same one finish path as a turn-end decision.
+  void _terminalizeDispatchFailure({
+    required String scheduleId,
+    required String runId,
+    required String sessionId,
+    required String error,
+  }) {
+    terminalizeScheduledRun(
+      _runRecorder,
+      scheduleId: scheduleId,
+      runId: runId,
+      sessionId: sessionId,
+      succeeded: false,
+      error: error,
+      onRunFailed: _runFailureSink,
+      onRunFinished: _runFinishedSink,
+    );
+  }
+
+  void _emitEvent(
+    String task,
+    String sessionId, {
+    String? runId,
+    String? scheduleId,
+  }) {
     final effectiveRunId = runId ?? 'cron_${DateTime.now().millisecondsSinceEpoch}';
     final event = GatewayEvent(
       sessionId: sessionId,
@@ -655,6 +662,13 @@ class CronScheduler extends BasePlatform {
           // The run identity is the turn's request identity, so the durable
           // user message the turn commits is the run's history anchor (S9, S20).
           'request_id': effectiveRunId,
+          // The exact run this dispatch belongs to: the turn-end decision
+          // and every moved task of the run scope themselves by it.
+          'work_notification_attribution': {
+            'origin': 'scheduled',
+            'schedule_id': ?scheduleId,
+            'schedule_run_id': effectiveRunId,
+          },
           // A schedule dispatch is always its own turn, never a steer: `queue`
           // keeps the orchestrator from treating it as steerable input while a
           // turn is active (it waits and runs afterwards) and still admits it
@@ -694,11 +708,6 @@ class CronScheduler extends BasePlatform {
   Future<void> initialize({DateTime? now}) async {
     final effectiveNow = (now ?? DateTime.now()).toUtc();
     _logger.info('CronScheduler initializing from DB at $effectiveNow...');
-
-    final persisted = _persistedState;
-    if (_runObserver != null && !_runObserver!.isListening && persisted != null) {
-      _runObserver!.listen(persisted.executionState.changes);
-    }
 
     _runRecorder.recoverInterruptedRuns(
       isRunActive: (sessionId, runId) {
@@ -789,12 +798,6 @@ class CronScheduler extends BasePlatform {
         trigger: ScheduledTaskRunTrigger.recovery,
       );
 
-      _runObserver?.track(
-        runId: runId,
-        sessionId: targetSessionId,
-        scheduleId: record.id,
-      );
-
       final advanced = ScheduleControl.withStatus(
         dispatchRecord,
         lastStatus: 'fired',
@@ -808,12 +811,18 @@ class CronScheduler extends BasePlatform {
       _scheduleInMemory(advanced, now: effectiveNow);
 
       try {
-        _emitEvent(record.task, targetSessionId, runId: runId);
+        _emitEvent(
+          record.task,
+          targetSessionId,
+          runId: runId,
+          scheduleId: dispatchRecord.id,
+        );
       } catch (e, stack) {
         _logger.severe('Failed to dispatch scheduled task ${record.id}: $e', e, stack);
-        _runRecorder.completeRun(
-          runId,
-          status: ScheduledTaskRunStatus.failed,
+        _terminalizeDispatchFailure(
+          scheduleId: dispatchRecord.id,
+          runId: runId,
+          sessionId: targetSessionId,
           error: e.toString(),
         );
         _saveRecord(ScheduleControl.withStatus(
@@ -855,7 +864,6 @@ class CronScheduler extends BasePlatform {
     }
     _tasks.clear();
     _pendingEvents.clear();
-    await _runObserver?.dispose();
     await _controller.close();
     _logger.info('CronScheduler disposed.');
   }

@@ -1,6 +1,6 @@
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
 import 'package:sanad_agent/evolution/db/scheduled_task_run_repository.dart';
-import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
+import 'package:sanad_agent/evolution/scheduling/schedule_run_recorder.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/schedule_run_failure_notice.dart';
 import 'package:test/test.dart';
@@ -115,7 +115,7 @@ void main() {
     });
   });
 
-  group('Failure Surfacing Through the Observer', () {
+  group('Failure Surfacing Through Terminalization', () {
     test('publishes once per failed run and suggests pausing on the third',
         () async {
       final created = await harness.send(
@@ -133,43 +133,20 @@ void main() {
         publishFamilyEvent: published.add,
         scheduleName: (id) => harness.scheduler.getSchedule(id)?.name,
       );
-      final observer = ScheduleRunObserver(
-        recorder: harness.scheduler.runRecorder,
-        lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.failed,
-        lookupError: (sid, rid) => 'Provider refused the request',
-        onRunFailed: notice.publish,
-      );
-
       for (var attempt = 1; attempt <= 3; attempt++) {
         final runId = harness.scheduler.runRecorder.startRun(
           scheduleId: scheduleId,
           runAt: DateTime.now().toUtc(),
           trigger: ScheduledTaskRunTrigger.manual,
         );
-        observer.track(
+        terminalizeScheduledRun(
+          harness.scheduler.runRecorder,
+          scheduleId: scheduleId,
           runId: runId,
           sessionId: session.sessionId,
-          scheduleId: scheduleId,
-        );
-        observer.observe(
-          SessionExecutionSnapshot(
-            sessionId: session.sessionId,
-            state: SessionExecutionState.running,
-            workItemId: 'work_$attempt',
-            requestId: runId,
-            revision: attempt * 2,
-            updatedAt: DateTime.now().toUtc(),
-          ),
-        );
-        observer.observe(
-          SessionExecutionSnapshot(
-            sessionId: session.sessionId,
-            state: SessionExecutionState.idle,
-            workItemId: null,
-            requestId: null,
-            revision: attempt * 2 + 1,
-            updatedAt: DateTime.now().toUtc(),
-          ),
+          succeeded: false,
+          error: 'Provider refused the request',
+          onRunFailed: notice.publish,
         );
       }
 
@@ -192,8 +169,6 @@ void main() {
       }
       // Nothing disabled the schedule (S16).
       expect(harness.scheduler.getSchedule(scheduleId)!.enabled, isTrue);
-
-      await observer.dispose();
     });
 
     test('a successful run publishes nothing and resets the streak', () async {
@@ -214,40 +189,18 @@ void main() {
         status: ScheduledTaskRunStatus.failed,
       );
 
-      final observer = ScheduleRunObserver(
-        recorder: harness.scheduler.runRecorder,
-        lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.completed,
-        onRunFailed: notice.publish,
-      );
       final runId = harness.scheduler.runRecorder.startRun(
         scheduleId: scheduleId,
         runAt: DateTime.now().toUtc(),
         trigger: ScheduledTaskRunTrigger.scheduled,
       );
-      observer.track(
+      terminalizeScheduledRun(
+        harness.scheduler.runRecorder,
+        scheduleId: scheduleId,
         runId: runId,
         sessionId: session.sessionId,
-        scheduleId: scheduleId,
-      );
-      observer.observe(
-        SessionExecutionSnapshot(
-          sessionId: session.sessionId,
-          state: SessionExecutionState.running,
-          workItemId: 'work_ok',
-          requestId: runId,
-          revision: 1,
-          updatedAt: DateTime.now().toUtc(),
-        ),
-      );
-      observer.observe(
-        SessionExecutionSnapshot(
-          sessionId: session.sessionId,
-          state: SessionExecutionState.idle,
-          workItemId: null,
-          requestId: null,
-          revision: 2,
-          updatedAt: DateTime.now().toUtc(),
-        ),
+        succeeded: true,
+        onRunFailed: notice.publish,
       );
 
       expect(published, isEmpty);
@@ -256,8 +209,6 @@ void main() {
         harness.sessionManager.db.scheduledTaskRuns.getRun(runId)!.status,
         ScheduledTaskRunStatus.succeeded,
       );
-
-      await observer.dispose();
     });
   });
 }

@@ -61,6 +61,18 @@ final class _Harness {
       hasRunningBackgroundTasks: (_) => runningBackgroundTasks,
       hasPendingBackgroundDelivery: (_) => pendingDelivery,
       sessionOrigin: (_) => originForBackground ? origin : null,
+      scheduledRunTaskState: (sessionId, runId) =>
+          scheduledTaskStates[runId] ?? ScheduledRunTaskState.none,
+      onScheduledRunTerminal:
+          ({
+            required String sessionId,
+            required String scheduleId,
+            required String runId,
+            required bool succeeded,
+          }) {
+            terminalizedRuns.add((runId: runId, succeeded: succeeded));
+            return terminalizeApplies;
+          },
     );
   }
 
@@ -69,6 +81,10 @@ final class _Harness {
   final List<_RecordingTimer> timers = [];
   final ClientInstanceProfiles profiles = ClientInstanceProfiles();
   final Map<String, String> sessionTitles = {'session-1': 'Fix the build'};
+
+  final Map<String, ScheduledRunTaskState> scheduledTaskStates = {};
+  final List<({String runId, bool succeeded})> terminalizedRuns = [];
+  bool terminalizeApplies = true;
 
   bool busy = false;
   bool queued = false;
@@ -260,6 +276,87 @@ void main() {
       );
 
       expect(harness.dispatches, isEmpty);
+    });
+
+    group('scheduled decision at turn end (run-scoped)', () {
+      WorkNotificationAttribution scheduledFor(String runId) =>
+          WorkNotificationAttribution.scheduled(
+            scheduleId: 'sched-1',
+            scheduleRunId: runId,
+          );
+
+      void endTurn(
+        _Harness harness,
+        String runId, {
+        WorkNotificationOutcome outcome = WorkNotificationOutcome.completed,
+      }) {
+        harness.producer.onTurnEnded(
+          sessionId: 'session-1',
+          requestId: runId,
+          outcome: outcome,
+          attribution: scheduledFor(runId),
+          origin: _Harness.origin,
+        );
+      }
+
+      test('completed turn with no run tasks decides scheduled_result once', () {
+        final harness = _Harness();
+        endTurn(harness, 'run-1');
+        endTurn(harness, 'run-1');
+        expect(harness.dispatchedKinds, <String>['scheduled_result']);
+        expect(harness.terminalizedRuns, [(runId: 'run-1', succeeded: true)]);
+      });
+
+      test('still-active task of the same run defers; another run decides', () {
+        final harness = _Harness();
+        harness.scheduledTaskStates['run-1'] = ScheduledRunTaskState.active;
+        endTurn(harness, 'run-1');
+        expect(harness.dispatches, isEmpty);
+        expect(harness.terminalizedRuns, isEmpty);
+
+        // An older run's still-running task must not block this run.
+        endTurn(harness, 'run-2');
+        expect(harness.dispatchedKinds, <String>['scheduled_result']);
+
+        // The wake turn of run-1 decides once the task settles.
+        harness.scheduledTaskStates['run-1'] =
+            ScheduledRunTaskState.completed;
+        endTurn(harness, 'run-1');
+        expect(harness.dispatchedKinds, <String>[
+          'scheduled_result',
+          'scheduled_result',
+        ]);
+      });
+
+      test('failed turn and errored task decide failed', () {
+        final harness = _Harness();
+        harness.scheduledTaskStates['run-1'] = ScheduledRunTaskState.failed;
+        endTurn(harness, 'run-1');
+        endTurn(
+          harness,
+          'run-2',
+          outcome: WorkNotificationOutcome.failed,
+        );
+        expect(harness.dispatchedKinds, <String>['failed', 'failed']);
+        expect(harness.terminalizedRuns, [
+          (runId: 'run-1', succeeded: false),
+          (runId: 'run-2', succeeded: false),
+        ]);
+      });
+
+      test('a user-stopped task decides nothing', () {
+        final harness = _Harness();
+        harness.scheduledTaskStates['run-1'] = ScheduledRunTaskState.stopped;
+        endTurn(harness, 'run-1');
+        expect(harness.dispatches, isEmpty);
+        expect(harness.terminalizedRuns, isEmpty);
+      });
+
+      test('an already-terminalized run never announces again', () {
+        final harness = _Harness()..terminalizeApplies = false;
+        endTurn(harness, 'run-1');
+        expect(harness.dispatches, isEmpty);
+      });
     });
 
     test('scheduled runs notify scheduled_result on success and failed on error', () {

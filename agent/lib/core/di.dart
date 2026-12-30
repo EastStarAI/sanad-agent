@@ -59,6 +59,7 @@ import 'package:sanad_agent/evolution/compaction/compaction_boundary_change.dart
 import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/plugins/plugin_manager.dart';
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence_controller.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
@@ -806,6 +807,59 @@ void setupDI() {
           getIt.isRegistered<PlatformRuntimeBridge>()
           ? getIt<PlatformRuntimeBridge>().sessionOrigin(sessionId)
           : null,
+      scheduledRunTaskState: (sessionId, runId) {
+        final tasks = getIt<PersistedRuntimeStateRepository>()
+            .backgroundTasks
+            .findTasksForSession(sessionId)
+            .where((task) => task.attribution?.scheduleRunId == runId);
+        var state = ScheduledRunTaskState.none;
+        for (final task in tasks) {
+          if (!task.status.isTerminal) {
+            return ScheduledRunTaskState.active;
+          }
+          if (task.status == BackgroundToolTaskStatus.error ||
+              task.status == BackgroundToolTaskStatus.timedOut ||
+              task.status == BackgroundToolTaskStatus.interrupted) {
+            return ScheduledRunTaskState.failed;
+          }
+          if (task.status == BackgroundToolTaskStatus.done ||
+              task.status == BackgroundToolTaskStatus.delivered) {
+            state = ScheduledRunTaskState.completed;
+          } else if (task.status == BackgroundToolTaskStatus.cancelled &&
+              task.stoppedByUser &&
+              state == ScheduledRunTaskState.none) {
+            state = ScheduledRunTaskState.stopped;
+          }
+        }
+        return state;
+      },
+      onScheduledRunTerminal:
+          ({
+            required String sessionId,
+            required String scheduleId,
+            required String runId,
+            required bool succeeded,
+          }) {
+            String? error;
+            if (!succeeded) {
+              final notice = getIt<PersistedRuntimeStateRepository>()
+                  .notices
+                  .findNotice(sessionId);
+              if (notice != null &&
+                  (notice.requestId == runId || notice.runId == runId)) {
+                error = notice.message;
+              }
+            }
+            return terminalizeScheduledRun(
+              getIt<CronScheduler>().runRecorder,
+              scheduleId: scheduleId,
+              runId: runId,
+              sessionId: sessionId,
+              succeeded: succeeded,
+              error: error,
+              onRunFailed: getIt<ScheduleRunFailureNotice>().publish,
+            );
+          },
     ),
   );
   getIt.registerLazySingleton<PlatformRuntimeBridge>(

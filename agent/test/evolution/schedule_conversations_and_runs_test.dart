@@ -6,12 +6,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
-import 'package:sanad_agent/engine/runtime/work_notification_attribution.dart';
-import 'package:sanad_agent/evolution/db/agent_state_database.dart';
-import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/scheduled_task_run_repository.dart';
-import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/scheduling/schedule_model.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -266,7 +261,7 @@ void main() {
   });
 
   group('Execution State Observer & Turn Completion (Q1, D9)', () {
-    test('observer completes run as succeeded when conversation transitions to idle with completed outcome', () {
+    test('terminalize completes run as succeeded and reports finished once', () {
       final session = sessionManager.createSession('test-model');
       final schedule = scheduler.createSchedule(
         task: 'Turn success',
@@ -279,9 +274,22 @@ void main() {
       );
 
       ({String runId, String sessionId, bool succeeded})? finished;
-      final observer = ScheduleRunObserver(
-        recorder: scheduler.runRecorder,
-        lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.completed,
+      final runId = scheduler.runRecorder.startRun(
+        scheduleId: schedule.id,
+        runAt: DateTime.now().toUtc(),
+        trigger: ScheduledTaskRunTrigger.manual,
+      );
+      expect(
+        sessionManager.db.scheduledTaskRuns.getRun(runId)!.status,
+        ScheduledTaskRunStatus.running,
+      );
+
+      final applied = terminalizeScheduledRun(
+        scheduler.runRecorder,
+        scheduleId: schedule.id,
+        runId: runId,
+        sessionId: session.sessionId,
+        succeeded: true,
         onRunFinished: ({
           required runId,
           required scheduleId,
@@ -292,42 +300,8 @@ void main() {
         },
       );
 
-      final runId = scheduler.runRecorder.startRun(
-        scheduleId: schedule.id,
-        runAt: DateTime.now().toUtc(),
-        trigger: ScheduledTaskRunTrigger.manual,
-      );
-
-      observer.track(
-        runId: runId,
-        sessionId: session.sessionId,
-        scheduleId: schedule.id,
-      );
-
-      // Running snapshot
-      observer.observe(SessionExecutionSnapshot(
-        sessionId: session.sessionId,
-        state: SessionExecutionState.running,
-        workItemId: 'work_1',
-        requestId: runId,
-        revision: 1,
-        updatedAt: DateTime.now().toUtc(),
-      ));
-
-      var run = sessionManager.db.scheduledTaskRuns.getRun(runId)!;
-      expect(run.status, ScheduledTaskRunStatus.running);
-
-      // Idle snapshot (turn finished)
-      observer.observe(SessionExecutionSnapshot(
-        sessionId: session.sessionId,
-        state: SessionExecutionState.idle,
-        workItemId: null,
-        requestId: null,
-        revision: 2,
-        updatedAt: DateTime.now().toUtc(),
-      ));
-
-      run = sessionManager.db.scheduledTaskRuns.getRun(runId)!;
+      expect(applied, isTrue);
+      final run = sessionManager.db.scheduledTaskRuns.getRun(runId)!;
       expect(run.status, ScheduledTaskRunStatus.succeeded);
       expect(run.durationMs, isNotNull);
       expect(run.durationMs!, greaterThanOrEqualTo(0));
@@ -337,9 +311,20 @@ void main() {
         sessionId: session.sessionId,
         succeeded: true,
       ));
+      // A repeated decision changes nothing and reports nothing again.
+      expect(
+        terminalizeScheduledRun(
+          scheduler.runRecorder,
+          scheduleId: schedule.id,
+          runId: runId,
+          sessionId: session.sessionId,
+          succeeded: true,
+        ),
+        isFalse,
+      );
     });
 
-    test('observer completes run as failed with bounded redacted error when outcome is failed', () {
+    test('terminalize completes run as failed with bounded redacted error', () {
       final session = sessionManager.createSession('test-model');
       final schedule = scheduler.createSchedule(
         task: 'Turn failure',
@@ -353,10 +338,19 @@ void main() {
 
       var failedNotified = false;
       var finishedAsFailed = false;
-      final observer = ScheduleRunObserver(
-        recorder: scheduler.runRecorder,
-        lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.failed,
-        lookupError: (sid, rid) => 'API key sk-ant-secret123 failed: Rate limit exceeded',
+      final runId = scheduler.runRecorder.startRun(
+        scheduleId: schedule.id,
+        runAt: DateTime.now().toUtc(),
+        trigger: ScheduledTaskRunTrigger.manual,
+      );
+
+      final applied = terminalizeScheduledRun(
+        scheduler.runRecorder,
+        scheduleId: schedule.id,
+        runId: runId,
+        sessionId: session.sessionId,
+        succeeded: false,
+        error: 'API key sk-ant-secret123 failed: Rate limit exceeded',
         onRunFailed: ({
           required consecutiveFailures,
           String? error,
@@ -379,36 +373,7 @@ void main() {
         },
       );
 
-      final runId = scheduler.runRecorder.startRun(
-        scheduleId: schedule.id,
-        runAt: DateTime.now().toUtc(),
-        trigger: ScheduledTaskRunTrigger.manual,
-      );
-
-      observer.track(
-        runId: runId,
-        sessionId: session.sessionId,
-        scheduleId: schedule.id,
-      );
-
-      observer.observe(SessionExecutionSnapshot(
-        sessionId: session.sessionId,
-        state: SessionExecutionState.running,
-        workItemId: 'work_fail',
-        requestId: runId,
-        revision: 1,
-        updatedAt: DateTime.now().toUtc(),
-      ));
-
-      observer.observe(SessionExecutionSnapshot(
-        sessionId: session.sessionId,
-        state: SessionExecutionState.idle,
-        workItemId: null,
-        requestId: null,
-        revision: 2,
-        updatedAt: DateTime.now().toUtc(),
-      ));
-
+      expect(applied, isTrue);
       final run = sessionManager.db.scheduledTaskRuns.getRun(runId)!;
       expect(run.status, ScheduledTaskRunStatus.failed);
       expect(run.error, isNotNull);
@@ -530,111 +495,6 @@ void main() {
       expect(secondRun.error, isNull);
     });
 
-    group('durable outcome lookup (stop and continuation)', () {
-      late AgentStateDatabase state;
-      late PersistedRuntimeStateRepository persisted;
-      const sessionId = 'sched-outcome-session';
-
-      setUp(() {
-        state = AgentStateDatabase.inMemory();
-        persisted = PersistedRuntimeStateRepository.fromState(state);
-        state.db.execute(
-          "INSERT INTO sessions (session_id, model, created_at, updated_at) "
-          "VALUES ('$sessionId', 'gpt-4o', '2026-01-01', '2026-01-01')",
-        );
-      });
-
-      tearDown(() => state.dispose());
-
-      void insertItem(String runId, SessionWorkState itemState) {
-        persisted.workItems.insertWorkItem(
-          SessionWorkItem(
-            workItemId: 'work-$runId',
-            sessionId: sessionId,
-            requestId: runId,
-            sequence: 1,
-            attempt: 0,
-            state: itemState,
-            createdAt: DateTime.utc(2026, 1, 1),
-            updatedAt: DateTime.utc(2026, 1, 1),
-          ),
-        );
-      }
-
-      void insertScheduledTask(
-        String taskId,
-        BackgroundToolTaskStatus status,
-      ) {
-        persisted.backgroundTasks.insertTask(
-          BackgroundToolTaskRecord(
-            taskId: taskId,
-            sessionId: sessionId,
-            toolCallId: 'call-$taskId',
-            toolName: 'shell',
-            runId: 'turn-run',
-            generation: 1,
-            status: status,
-            attribution: WorkNotificationAttribution.scheduled(
-              scheduleId: 'sch-1',
-              scheduleRunId: 'run-1',
-            ),
-            movedAt: DateTime.utc(2026, 1, 2),
-            createdAt: DateTime.utc(2026, 1, 2),
-            updatedAt: DateTime.utc(2026, 1, 2),
-          ),
-        );
-      }
-
-      ScheduleRunTurnOutcome outcome(String runId) =>
-          ScheduleRunObserver.defaultLookupOutcome(
-            persisted,
-            sessionId,
-            runId,
-          );
-
-      test('a cancelled item with no failure notice is a stop, not a failure', () {
-        insertItem('run-1', SessionWorkState.cancelled);
-        expect(outcome('run-1'), ScheduleRunTurnOutcome.stopped);
-      });
-
-      test('a still-running scheduled task keeps the run active', () {
-        insertItem('run-1', SessionWorkState.completed);
-        insertScheduledTask('task-1', BackgroundToolTaskStatus.running);
-        expect(outcome('run-1'), ScheduleRunTurnOutcome.active);
-      });
-
-      test('an errored scheduled task makes the final outcome a failure', () {
-        insertItem('run-1', SessionWorkState.completed);
-        insertScheduledTask('task-1', BackgroundToolTaskStatus.error);
-        expect(outcome('run-1'), ScheduleRunTurnOutcome.failed);
-      });
-
-      test('a finished scheduled task leaves the run completed', () {
-        insertItem('run-1', SessionWorkState.completed);
-        insertScheduledTask('task-1', BackgroundToolTaskStatus.delivered);
-        expect(outcome('run-1'), ScheduleRunTurnOutcome.completed);
-      });
-    });
-
-    test('observer dispose cancels subscription and clears pending tracking', () async {
-      final observer = ScheduleRunObserver(
-        recorder: scheduler.runRecorder,
-        lookupOutcome: (sid, rid) => ScheduleRunTurnOutcome.completed,
-      );
-
-      final controller = StreamController<SessionExecutionSnapshot>.broadcast();
-      observer.listen(controller.stream);
-      expect(observer.isListening, isTrue);
-
-      observer.track(runId: 'r1', sessionId: 's1', scheduleId: 'sch1');
-      expect(observer.pendingRunIds, contains('r1'));
-
-      await observer.dispose();
-      expect(observer.isListening, isFalse);
-      expect(observer.pendingRunIds, isEmpty);
-
-      await controller.close();
-    });
   });
 
   group('Consecutive Failures and Pause Suggestion (S16, S22)', () {

@@ -5,8 +5,8 @@
 /// when it is busy — and never a mid-turn steer.
 ///
 /// The distinction is not cosmetic. A steered event never commits a root user
-/// message row for its request identity, so `ScheduleRunObserver` can neither
-/// anchor nor terminalize the run: the row would stay `running` forever with
+/// message row for its request identity, so the run could neither anchor nor
+/// terminalize: the row would stay `running` forever with
 /// `session_id`, `message_id`, and `duration_ms` NULL, and the run history could
 /// never show an outcome or an "Open conversation" position.
 ///
